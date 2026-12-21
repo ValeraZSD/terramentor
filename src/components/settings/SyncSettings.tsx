@@ -1,0 +1,721 @@
+import { useEffect, useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ExternalLink, FolderOpen, Loader2 } from 'lucide-react';
+import { api } from '../../api';
+import { desktopApi } from '../../desktopApi';
+import { k } from '../../i18n';
+import { useStore } from '../../store';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { refreshSyncState, takeSyncState, useSyncState } from '../../hooks/useSyncState';
+import { uiLocale } from '../../utils/locale';
+import { settingTargetId } from '../../utils/settingTarget';
+import Modal from '../Modal';
+import QrCode from '../QrCode';
+import Switch from '../ui/Switch';
+import { Button, ButtonLink } from '../ui/Button';
+import ProgressBar from '../ui/ProgressBar';
+import { Explain } from '../ui/Disclosure';
+import { Field, TextInput } from '../ui/Field';
+import { GROUP_CAPTION, SettingNote, SettingRow } from '../ui/SettingRow';
+import type { SyncBeginRefusal, SyncKeptItem, SyncLibraryCounts, SyncState } from '../../types';
+
+/**
+ * Settings → Account & sync: this library online, in the person's account,
+ * the same on every computer they connect (server/syncDriver.js).
+ *
+ * ONE SWITCH, "Sync with my account", labelled early access. Turning it on
+ * opens the browser at the account's connect page, where the person signs in
+ * or makes an account and presses "Connect this computer"; the browser comes
+ * back to this app by itself. Then the app says what it found and does it:
+ * one side empty is copied to the other, both full asks which to keep (the
+ * other is saved first). Turning it off asks once, then leaves both copies
+ * whole. The rows under the switch say where it stands, in the person's
+ * words, and offer the one press that helps in that state.
+ *
+ * On another device (a phone reading this computer's app) the switch is the
+ * computer's: the state is shown, the presses are not.
+ */
+export default function SyncSettings({ active }: { active: boolean }) {
+    const state = useSyncState(active);
+    if (!state?.available) return <section className={active ? 'mb-8' : 'hidden'} />;
+    return <SyncPanel active={active} state={state} />;
+}
+
+type Pending = null | 'connect' | 'cancel' | 'now' | 'choose' | 'off';
+
+function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
+    const { t } = useTranslation();
+    const navigate = useAppNavigate();
+    const addToast = useStore(s => s.addToast);
+    const [pending, setPending] = useState<Pending>(null);
+    const [refusal, setRefusal] = useState<{ why: SyncBeginRefusal | 'failed'; host: string } | null>(null);
+    const [address, setAddress] = useState('');
+    const [asking, setAsking] = useState(false);
+    const hintId = useId();
+
+    const phase = state.phase ?? 'off';
+    const locale = uiLocale();
+    const defaultHost = hostOf(state.defaultMaster ?? '') ?? 'learn.terramentor.com';
+    const typedHost = hostOf(address);
+    const host = state.connection?.host ?? state.handover?.host ?? typedHost ?? defaultHost;
+    const press = state.mayPress;
+    const canConnect = state.onComputer && press;
+    const on = phase !== 'off' || pending === 'connect';
+
+    // The press stays shown until the computer says where it is now: cleared
+    // first, the screen flashed the state from before the press (the switch
+    // went off for a moment on the way to "Finish in your browser").
+    const run = async (what: Exclude<Pending, null>, job: () => Promise<unknown>) => {
+        setPending(what);
+        try { await job(); } catch { addToast('error', t("That did not go through. Try again.")); } finally {
+            await refreshSyncState(true);
+            setPending(null);
+        }
+    };
+
+    const connect = () => run('connect', async () => {
+        setRefusal(null);
+        const r = await api.syncConnect(address.trim() || undefined);
+        if ('refused' in r) setRefusal({ why: r.refused, host: typedHost ?? defaultHost });
+    });
+    const cancel = () => run('cancel', async () => takeSyncState(await api.syncCancel()));
+    const disconnect = () => run('off', async () => { setAsking(false); takeSyncState(await api.syncDisconnect()); });
+    const syncNow = () => run('now', () => api.syncNow());
+    const choose = (keep: 'computer' | 'account') => run('choose', () => api.syncChoose(keep));
+
+    const flip = (next: boolean) => {
+        if (next) void connect();
+        else if (phase === 'waiting') void cancel();
+        else setAsking(true);
+    };
+
+    // A connect refused at the click is about that click: it goes when the state moves on.
+    useEffect(() => { if (phase !== 'off') setRefusal(null); }, [phase]);
+
+    if (state.isMaster) {
+        return (
+            <section className={active ? 'mb-8' : 'hidden'}>
+                <h2 className={GROUP_CAPTION}>{t("Sync")}</h2>
+                <div className="rounded-xl bg-white shadow-sm dark:bg-slate-800">
+                    <SettingRow
+                        label={t("Other computers sync with this library")}
+                        hint={t("They are listed under Devices & security, where each can be removed.")}
+                        control={<Button onClick={() => navigate('/settings#devices')}>{t("Open")}</Button>}
+                    />
+                </div>
+            </section>
+        );
+    }
+
+    const connected = !!state.connection && !['off', 'waiting', 'checking'].includes(phase);
+
+    return (
+        <section className={active ? 'mb-8' : 'hidden'}>
+            <h2 className={GROUP_CAPTION}>{t("Sync")}</h2>
+            <div className="mb-6 divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
+                <SettingRow
+                    id={settingTargetId('sync-account')}
+                    label={<span className="inline-flex flex-wrap items-center gap-2">{t("Sync with my account")}<EarlyAccess /></span>}
+                    alignTop
+                    detail={phase === 'off' && pending !== 'connect' ? (
+                        <div id={hintId}>
+                            {/* First: under the pitch and the server fold, it was missed. */}
+                            <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} />
+                            <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
+                            {/* A browser that opened by itself alarmed a reader who was not told it would. */}
+                            <p className="mt-1">{state.onComputer && <>{t("Turning it on opens your browser, to sign in or create an account.")}{' '}</>}{t("Before the first sync, a backup of this library is saved on this computer.")}</p>
+                            {canConnect && (
+                                // The connect press takes this detail away; open again on its
+                                // return while an address is typed, so a refused one can be corrected.
+                                <Explain summary={t("Use a server of your own")} className="mt-2" defaultOpen={address.trim() !== ''}>
+                                    <Field label={t("Server address")} help={t("The address of a Terramentor server you run yourself. Leave it empty for {{host}}.", { host: defaultHost })}>
+                                        {(id) => (
+                                            <TextInput
+                                                id={id}
+                                                type="url"
+                                                inputMode="url"
+                                                autoComplete="off"
+                                                spellCheck={false}
+                                                placeholder="https://learn.example.org"
+                                                value={address}
+                                                onChange={(e) => setAddress(e.target.value)}
+                                            />
+                                        )}
+                                    </Field>
+                                </Explain>
+                            )}
+                            {!state.onComputer && <p className="mt-1">{t("Turn sync on at the computer itself: its browser opens for the sign-in.")}</p>}
+                        </div>
+                    ) : connected && state.connection ? (
+                        // The host is said once, on the row that opens the library online.
+                        <div id={hintId}>
+                            <p>{state.connection.label
+                                ? t("Signed in as {{account}}", { account: state.connection.label })
+                                : t("Connected to {{host}}", { host })}</p>
+                            {/* Dimmed with no reason read as broken. */}
+                            {!press && <p className="mt-1">{t("View only: changing sync needs this library's password, or the computer itself.")}</p>}
+                        </div>
+                    ) : null}
+                    control={(
+                        <Switch
+                            checked={on}
+                            disabled={!press || (!on && !canConnect) || pending !== null || phase === 'checking'}
+                            onChange={flip}
+                            label={t("Sync with my account")}
+                            describedBy={hintId}
+                        />
+                    )}
+                />
+
+                {(pending === 'connect' && phase === 'off') && (
+                    <StateRow busy label={t("Opening your browser…")} />
+                )}
+
+                {phase === 'waiting' && state.handover && (
+                    // No Cancel here: the switch above is the way back (`flip`
+                    // cancels a hand-over without asking), and two ways to say
+                    // one thing made readers wonder how they differ.
+                    <SettingRow
+                        label={t("Finish in your browser")}
+                        detail={<p>{t("Sign in or create an account at {{host}}, then press Connect this computer. Your browser did not open? Press Open the page.", { host: state.handover.host })}</p>}
+                        alignTop
+                        control={<ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>}
+                    />
+                )}
+
+                {phase === 'checking' && <StateRow busy label={t("Checking your account…")} />}
+
+                {phase === 'choose' && state.choice && (
+                    <ChooseRows choice={state.choice} host={host} disabled={!press || pending !== null} onChoose={(keep) => void choose(keep)} />
+                )}
+
+                {phase === 'copying' && state.firstCopy && <CopyRow copy={state.firstCopy} locale={locale} />}
+
+                {connected && phase !== 'choose' && phase !== 'copying' && (
+                    <StatusRow state={state} host={host} locale={locale} press={press} pending={pending}
+                        onNow={() => void syncNow()} onConnect={() => void connect()} canConnect={canConnect}
+                        onUpdates={() => navigate('/settings#library')} />
+                )}
+
+                {/* Not while the first copy runs (half a library), nor offline (a press that can only fail). */}
+                {connected && state.connection && !['choose', 'copying', 'offline'].includes(phase) && (
+                    <SettingRow
+                        label={t("Your library online")}
+                        // What a person came for: the cards on the phone. Nothing said how.
+                        hint={state.connection.label
+                            ? t("Open it in any browser, on your phone or tablet too, at {{host}}: sign in there with the same account.", { host })
+                            : t("Open it in any browser, on your phone or tablet too, at {{host}}.", { host })}
+                        control={<ButtonLink href={state.connection.url} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open")}</ButtonLink>}
+                        more={state.onComputer && phoneCanReach(state.connection.url)
+                            ? <PhoneCode url={state.connection.url} signIn={!!state.connection.label} />
+                            : undefined}
+                    />
+                )}
+
+                {connected && phase !== 'choose' && state.storage && <StorageRow storage={state.storage} locale={locale} />}
+
+                {connected && phase !== 'choose' && phase !== 'copying' && <WaitingRows state={state} />}
+
+                {state.backup && <BackupRow backup={state.backup} locale={locale} onComputer={state.onComputer} />}
+            </div>
+
+            {connected && (state.kept ?? 0) > 0 && <KeptList active={active} press={press} count={state.kept ?? 0} locale={locale} />}
+
+            <Modal
+                isOpen={asking}
+                onClose={() => setAsking(false)}
+                title={t("Turn off sync on this computer?")}
+                maxWidth="max-w-lg"
+                footer={(
+                    <>
+                        <Button variant="quiet" onClick={() => setAsking(false)}>{t("Cancel")}</Button>
+                        <Button variant="primary" busy={pending === 'off'} onClick={() => void disconnect()}>{t("Turn off")}</Button>
+                    </>
+                )}
+            >
+                <div className="space-y-3 text-slate-700 dark:text-slate-300">
+                    <p>{t("Your library stays whole on this computer and in your account at {{host}}. Changes stop going between them.", { host })}</p>
+                    <p>{t("If you turn sync on again later, you choose which of the two libraries to keep.")}</p>
+                </div>
+            </Modal>
+        </section>
+    );
+}
+
+/**
+ * A state's name with its dot, at the size of a setting's name: the dot says
+ * how it is going. Green only when nothing is left behind; blue while a round
+ * runs; amber when it waits on something (paused, the clock), or something
+ * stayed on this computer; red when it needs a press. Amber while syncing
+ * read as a warning beside the real ones.
+ */
+function Status({ tone, children }: { tone: 'ok' | 'bad' | 'sync' | 'busy' | 'warn' | 'idle'; children: React.ReactNode }) {
+    const dot = tone === 'ok' ? 'bg-emerald-500' : tone === 'bad' ? 'bg-red-500' : tone === 'sync' ? 'bg-sky-500'
+        : tone === 'busy' || tone === 'warn' ? 'bg-amber-500' : 'bg-slate-400 dark:bg-slate-500';
+    return (
+        // The dot on the FIRST line: centred, it sat by the middle line of a
+        // name that wraps to three beside a button at a phone's width.
+        <span className="inline-flex items-start gap-2">
+            <span className="flex h-[1lh] shrink-0 items-center" aria-hidden="true">
+                <span className={`h-2 w-2 rounded-full ${dot}`} />
+            </span>
+            <span className="min-w-0">{children}</span>
+        </span>
+    );
+}
+
+/**
+ * The library online, as a code the phone's camera opens: typing an address on
+ * a phone was the step nobody wanted. Folded, so the row stays one line until
+ * asked. Black on white whatever the theme (QrCode), on a tile of its own.
+ */
+function PhoneCode({ url, signIn }: { url: string; signIn: boolean }) {
+    const { t } = useTranslation();
+    return (
+        <Explain summary={t("Open it on your phone")}>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                <div className="shrink-0 rounded-xl bg-white p-2 shadow-sm ring-1 ring-black/5">
+                    <QrCode text={url} label={t("Code to scan with the phone")} className="block h-36 w-36" />
+                </div>
+                <p className="min-w-0 flex-1 basis-48 text-sm text-slate-600 dark:text-slate-300">
+                    {signIn ? t("Point your phone's camera at this code, then sign in with the same account.") : t("Point your phone's camera at this code.")}
+                </p>
+            </div>
+        </Explain>
+    );
+}
+
+/** A phone that scans an address on this machine opens itself: no code for those. */
+function phoneCanReach(url: string): boolean {
+    let name: string;
+    try { name = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { return false; }
+    return !(name === 'localhost' || name.endsWith('.localhost') || /^127\./.test(name) || name === '::1' || name === '0.0.0.0');
+}
+
+/** The early-access label beside the switch's name. */
+function EarlyAccess() {
+    const { t } = useTranslation();
+    return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">{t("Early access")}</span>;
+}
+
+/** A row that says what is happening now, with the spinner when it is under way. */
+function StateRow({ label, detail, busy = false }: { label: string; detail?: React.ReactNode; busy?: boolean }) {
+    return (
+        <div className="flex items-start gap-3 px-4 py-3" role="status">
+            {busy && <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-accent-fg motion-off:animate-none" aria-hidden="true" />}
+            <div className="min-w-0">
+                <p className="font-medium text-slate-900 dark:text-white">{label}</p>
+                {detail && <div className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{detail}</div>}
+            </div>
+        </div>
+    );
+}
+
+const BEGIN_TEXT: Record<SyncBeginRefusal | 'failed', string> = {
+    offline: k("This computer is offline. Connect to the internet, then try again."),
+    // Busy and down are one thing to the person: not theirs, try later. Each
+    // says nothing changed: readers feared half a connection was left behind.
+    busy: k("{{host}} cannot be reached right now, so nothing was changed. Try again in a few minutes."),
+    unreachable: k("{{host}} cannot be reached right now, so nothing was changed. Try again in a few minutes."),
+    no_answer: k("{{host}} cannot be reached, so nothing was changed. Check the address, and that this computer is online."),
+    not_a_master: k("No Terramentor server answers at {{host}}. Check the address."),
+    bad_address: k("That is not a server address. It starts with https://, like https://learn.example.org."),
+    is_master: k("Other computers sync with this library, so it cannot sync with another."),
+    connected: k("This computer is connected already."),
+    failed: k("That did not go through. Try again."),
+};
+
+const RETURN_TEXT: Record<string, string | null> = {
+    // The person never saw a "link", and blamed themselves for being slow.
+    expired: k("Connecting took too long, so it stopped. Nothing was changed. Turn sync on again to start over."),
+    offline: k("This computer lost its connection before it could finish. Turn sync on again."),
+    busy: k("{{host}} cannot be reached right now, so nothing was changed. Try again in a few minutes."),
+    refused: k("The server did not accept this computer. Turn sync on again."),
+    // Cancelled in the browser: the person knows; nothing to say.
+    cancelled: null,
+};
+
+/** Why turning it on did not get as far as the browser, or why the browser came back without a connection. */
+function ConnectProblem({ refusal, error, host }: { refusal: { why: SyncBeginRefusal | 'failed' } | null; error: string | null; host: string }) {
+    const { t } = useTranslation();
+    const text = refusal ? BEGIN_TEXT[refusal.why] : error ? RETURN_TEXT[error] : null;
+    if (!text) return null;
+    return <p role="status" className="mb-2 font-medium text-amber-800 dark:text-amber-200">{t(text, { host })}</p>;
+}
+
+function ChooseRows({ choice, host, disabled, onChoose }: {
+    choice: NonNullable<SyncState['choice']>; host: string; disabled: boolean;
+    onChoose: (keep: 'computer' | 'account') => void;
+}) {
+    const { t } = useTranslation();
+    // Each button says on its face what it keeps, and each row where the other
+    // one's backup goes (server/syncDriver.js: keeping this computer's library
+    // has the server save its own first, `/api/sync/replace`; keeping the
+    // account's saves this computer's here first). Two "Keep this one" buttons
+    // were a coin flip to every reader. No second "are you sure": nothing is
+    // lost either way, and it would be one more step.
+    return (
+        <>
+            <StateRow
+                label={choice.replaced ? t("Your account's library was replaced from another computer") : t("This computer and your account both have a library")}
+                // A reader who wanted to think it over feared the screen would choose for them.
+                detail={<p>{t("They cannot be combined, so choose the one to keep. The other is replaced, and a backup of it is saved first.")} {t("Until you choose, nothing changes.")}</p>}
+            />
+            <SettingRow
+                label={t("This computer's library")}
+                alignTop
+                // Replacing the account's library refuses every other computer's
+                // next round (`master_changed`), and each asks this again.
+                detail={<>
+                    <p><Counts counts={choice.here} /></p>
+                    <p className="mt-0.5">{t("Keeping this one replaces the library in your account; a backup of that one is saved on {{host}}.", { host })} {t("Other computers on your account then ask which one to keep.")}</p>
+                </>}
+                control={<Button disabled={disabled} onClick={() => onChoose('computer')}>{t("Keep this computer's library")}</Button>}
+            />
+            <SettingRow
+                label={t("The library in your account")}
+                alignTop
+                detail={<>
+                    <p><Counts counts={choice.there} /></p>
+                    <p className="mt-0.5">{t("Keeping this one replaces this computer's library; a backup of that one is saved on this computer.")}</p>
+                </>}
+                control={<Button disabled={disabled} onClick={() => onChoose('account')}>{t("Keep the account's library")}</Button>}
+            />
+        </>
+    );
+}
+
+/** "2 courses · 9 topics · 41 cards": each count on one line, never "180 / cards". */
+function Counts({ counts }: { counts: SyncLibraryCounts }) {
+    const { t } = useTranslation();
+    const parts = [
+        t("{{count}} courses", { count: counts.courses }),
+        t("{{count}} topics", { count: counts.topics }),
+        t("{{count}} cards", { count: counts.cards }),
+    ];
+    if (counts.files) parts.push(t("{{count}} files", { count: counts.files }));
+    return <>{parts.map((p, i) => <span key={i}>{i > 0 && ' · '}<span className="whitespace-nowrap">{p}</span></span>)}</>;
+}
+
+function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; locale: string }) {
+    const { t } = useTranslation();
+    const up = copy.way === 'up';
+    const done = up ? copy.up.total - copy.up.left : copy.down.done;
+    const total = up ? copy.up.total : copy.down.total;
+    const label = up ? t("Putting your library online") : t("Copying your library to this computer");
+    // A share, not "40 of 100 items": nobody knew what an item was. Rounded
+    // down, so it never reads 100% while the last rows still go.
+    const percent = total > 0 ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(Math.floor((done / total) * 100) / 100) : null;
+    return (
+        <div className="px-4 py-3" role="status">
+            <p className="font-medium text-slate-900 dark:text-white">{label}</p>
+            <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0} minVisible={3} label={label} />
+            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                {percent ? t("{{percent}} done", { percent }) : t("Starting…")}
+                {' · '}{t("You can keep using Terramentor meanwhile.")}
+            </p>
+        </div>
+    );
+}
+
+function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onConnect, onUpdates }: {
+    state: SyncState; host: string; locale: string; press: boolean; pending: Pending; canConnect: boolean;
+    onNow: () => void; onConnect: () => void; onUpdates: () => void;
+}) {
+    const { t } = useTranslation();
+    const phase = state.phase;
+    const last = state.lastRound?.at ? t("Last synced {{when}}.", { when: ago(state.lastRound.at, locale, (key) => t(key)) }) : null;
+    const next = state.retryAt ? t("Next try at {{time}}.", { time: clock(state.retryAt, locale) }) : null;
+    const tryNow = press ? <Button onClick={onNow} busy={pending === 'now'}>{t("Try now")}</Button> : null;
+
+    if (phase === 'removed') {
+        // Connecting again to the same account goes on where it stopped: the
+        // change list kept every edit (server/syncDriver.js). Where it was
+        // removed is said, or a reader fears a stranger has the account.
+        return (
+            <SettingRow
+                label={<Status tone="bad">{t("This computer was removed from your account")}</Status>}
+                detail={<p>{t("It was removed in your account, on the website or on another of your devices.")} {t("Nothing here was deleted, and changes made here since are kept. Connect again and they go up.")}</p>}
+                alignTop
+                control={canConnect ? <Button variant="primary" busy={pending === 'connect'} onClick={onConnect}>{t("Connect again")}</Button> : null}
+            />
+        );
+    }
+    if (phase === 'offline') {
+        const later = state.offline === 'later';
+        return (
+            <SettingRow
+                label={<Status tone="idle">{later ? t("{{host}} is busy", { host }) : t("Offline")}</Status>}
+                detail={<p>{[later
+                    ? t("Your changes are kept on this computer and go up when it answers again.")
+                    : t("Your changes are kept on this computer and go up when the connection is back."), next].filter(Boolean).join(' ')}</p>}
+                alignTop
+                control={tryNow}
+            />
+        );
+    }
+    if (phase === 'paused') {
+        const update = state.paused?.refused === 'update_needed';
+        return (
+            <SettingRow
+                label={<Status tone="busy">{update ? t("Paused until Terramentor is updated") : t("Paused")}</Status>}
+                // A refusal is not retried on a clock (a paused round ends
+                // without one): the next change, focus or Try now asks again,
+                // so no time is promised for a try that would fail the same way.
+                detail={<p>{update
+                    ? (state.paused?.side === 'sender'
+                        ? t("{{host}} runs an older version. Your changes wait on this computer until it is updated.", { host })
+                        : t("{{host}} runs a newer version. Update this app; your changes wait on this computer meanwhile.", { host }))
+                    : t("{{host}} did not accept this computer's changes. They wait here, and nothing is lost. If this keeps happening, update Terramentor.", { host })}</p>}
+                alignTop
+                control={update && state.paused?.side !== 'sender' ? <Button onClick={onUpdates}>{t("Check for updates")}</Button> : tryNow}
+            />
+        );
+    }
+    if (phase === 'error') {
+        // Rounds go on being tried (BACKOFF_MS): it did not finish, it has not stopped.
+        const theirs = state.error?.status != null;
+        return (
+            <SettingRow
+                label={<Status tone="bad">{t("Sync did not finish")}</Status>}
+                detail={<p>{[theirs
+                    ? t("{{host}} answered with an error. Your changes are kept on this computer.", { host })
+                    : t("Something went wrong on the way to {{host}}. Your changes are kept on this computer.", { host }), next].filter(Boolean).join(' ')}</p>}
+                alignTop
+                control={tryNow}
+            />
+        );
+    }
+    const syncing = phase === 'syncing';
+    // Green "Up to date" over files that stay here, a wrong clock or a kept
+    // version was the one complaint every reader made: green only when nothing
+    // stayed behind. A change made a moment ago is no problem: grey until the
+    // next round takes it.
+    const lines = state.waiting?.lines ?? 0;
+    const kept = (state.kept ?? 0) > 0;
+    const stayed = (state.files?.local ?? 0) > 0 || state.clockWarning || kept
+        || (lines > 0 && !!state.notices?.includes('library_full'));
+    const label = syncing ? <Status tone="sync">{t("Syncing…")}</Status>
+        : stayed ? <Status tone="warn">{t("Not everything could sync")}</Status>
+        : lines > 0 ? <Status tone="idle">{t("Some changes are not synced yet")}</Status>
+        : <Status tone="ok">{t("Up to date")}</Status>;
+    // Changes that simply wait for the next round are said here, once
+    // (`soonLines`); a row of their own read as a second problem. Only the
+    // kept list is a list: "listed below" over no list sent readers looking.
+    const hint = syncing ? last : [
+        last,
+        soonLines(state) ? t("{{count}} changes go up with the next sync.", { count: lines }) : null,
+        kept ? t("What stayed on this computer is listed below.") : null,
+    ].filter(Boolean).join(' ') || null;
+    return (
+        <SettingRow
+            label={label}
+            hint={hint ?? undefined}
+            control={press ? <Button onClick={onNow} busy={syncing || pending === 'now'}>{t("Sync now")}</Button> : null}
+        />
+    );
+}
+
+function StorageRow({ storage, locale }: { storage: { used: number; limit: number }; locale: string }) {
+    const { t } = useTranslation();
+    const share = storage.used / storage.limit;
+    const full = share >= 1;
+    const tone = full ? 'danger' : share >= 0.8 ? 'warning' : 'accent';
+    // "Storage" alone, on a computer's settings, read as this computer's disk.
+    const label = t("Online storage");
+    return (
+        <div className="px-4 py-3">
+            <div className="flex items-baseline justify-between gap-4">
+                <p className="font-medium text-slate-900 dark:text-white">{label}</p>
+                <p className="text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{used}} of {{limit}}", { used: bytes(storage.used, locale), limit: bytes(storage.limit, locale) })}</p>
+            </div>
+            <ProgressBar className="mt-2" value={Math.min(storage.used, storage.limit)} max={storage.limit} tone={tone} label={label} />
+            {share >= 0.8 && (
+                <SettingNote className="mt-1.5">{full
+                    ? t("Your account is full. New files stay on this computer; your courses and study progress keep syncing.")
+                    : t("Your account is nearly full. When it is, new files stay on this computer; your courses and study progress keep syncing.")}</SettingNote>
+            )}
+        </div>
+    );
+}
+
+/** Why some files stay on this computer, one line per reason, with how many. */
+function fileReason(why: string, count: number, t: (key: string, params: { count: number }) => string): string {
+    switch (why) {
+        case 'over_plan': return t("{{count}} wait for room in your account", { count });
+        case 'library_full': return t("{{count}} wait for room on the server", { count });
+        case 'too_large': return t("{{count}} are too large to sync", { count });
+        case 'damaged': return t("{{count}} could not be read", { count });
+        case 'wrong_type': return t("{{count}} are a kind of file that does not sync", { count });
+        default: return t("{{count}} not taken by the server", { count });
+    }
+}
+
+/**
+ * Changes that only wait for the next round: idle, with nothing in their way
+ * (the library online has room, the clock is right). The state's own line
+ * says so; they get no row.
+ */
+function soonLines(state: SyncState): boolean {
+    return state.phase === 'idle' && (state.waiting?.lines ?? 0) > 0
+        && !state.notices?.includes('library_full') && !state.clockWarning;
+}
+
+/** What has not gone up yet, and why: a wrong clock, files kept here, changes waiting. */
+function WaitingRows({ state }: { state: SyncState }) {
+    const { t } = useTranslation();
+    const rows: React.ReactNode[] = [];
+    // The clock first: it is the cause of what waits below it.
+    if (state.clockWarning) {
+        rows.push(
+            <SettingRow
+                key="clock"
+                label={<Status tone="busy">{t("This computer's clock is ahead")}</Status>}
+                detail={<p>{t("It is more than a day ahead of the server. Set the right date and time on this computer; until then, changes made here stay on it.")}</p>}
+            />,
+        );
+    }
+    const files = state.files;
+    if (files && files.local > 0) {
+        const reasons = Object.entries(files.localReasons).filter(([, n]) => n > 0);
+        rows.push(
+            <SettingRow
+                key="files"
+                label={t("{{count}} files only on this computer", { count: files.local })}
+                detail={<ul>{reasons.map(([why, n]) => <li key={why}>{fileReason(why, n, (key, params) => t(key, params))}</li>)}</ul>}
+            />,
+        );
+    }
+    const lines = state.waiting?.lines ?? 0;
+    // Removed: the state above says they are kept and go up on connecting
+    // again. Offline, paused or failed, it says when the next try is.
+    if (lines > 0 && ['idle', 'offline', 'paused', 'error'].includes(state.phase ?? '') && !soonLines(state)) {
+        const full = state.notices?.includes('library_full');
+        rows.push(
+            <SettingRow
+                key="lines"
+                label={t("{{count}} changes waiting to go up", { count: lines })}
+                hint={full ? t("The library online is full. They go up when there is room.") : undefined}
+            />,
+        );
+    }
+    return <>{rows}</>;
+}
+
+function BackupRow({ backup, locale, onComputer }: { backup: { file: string; at: number }; locale: string; onComputer: boolean }) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    // No file name: every reader called it noise, and at a phone's width it
+    // took four lines on every screen. The folder holds one before-sync copy
+    // (server/syncLibrary.js `backupLibrary`), and its name says what it is.
+    return (
+        <SettingRow
+            label={t("Backup before syncing")}
+            detail={<p>{t("Saved {{when}} in this library's folder.", { when: ago(backup.at, locale, (key) => t(key)) })}</p>}
+            alignTop
+            control={onComputer ? (
+                <Button icon={<FolderOpen className="h-4 w-4" aria-hidden="true" />}
+                    onClick={() => void desktopApi.openDataDir().catch(() => addToast('error', t("Could not open the folder")))}>
+                    {t("Open folder")}
+                </Button>
+            ) : null}
+        />
+    );
+}
+
+const TABLE_WORD: Record<string, string> = {
+    projects: k("Course"), nodes: k("Topic"), flashcards: k("Card"), quizzes: k("Quiz"), documents: k("Document"),
+    lessons: k("Lesson"), resources: k("Resource"), settings: k("Setting"), exam_papers: k("Exam paper"), node_photos: k("Photo"),
+};
+/** A kept field under the name its editor gives it (server/syncDriver.js `WRITTEN_COLUMNS`). */
+const FIELD_WORD: Record<string, string> = {
+    name: k("Name"), title: k("Title"), part_title: k("Title"), front: k("Front"), back: k("Back"),
+    description: k("Description"), summary: k("Summary"), notes: k("My notes"), content: k("Text"), url: k("Link"),
+};
+const KEPT_REASON: Record<string, string> = {
+    conflict: k("Changed on another device at the same time"),
+    gone: k("Its course or topic was deleted on another device"),
+    too_large: k("Too large to sync"),
+    too_far_ahead: k("Saved while this computer's clock was ahead"),
+};
+
+/** Versions the account did not take, kept here so nothing is lost. */
+function KeptList({ active, press, count, locale }: { active: boolean; press: boolean; count: number; locale: string }) {
+    const { t } = useTranslation();
+    const [items, setItems] = useState<SyncKeptItem[] | null>(null);
+    const [gone, setGone] = useState<Set<number>>(new Set());
+    useEffect(() => {
+        if (!active) return;
+        let live = true;
+        api.getSyncKept().then(r => { if (live) setItems(r.kept); }).catch(() => { if (live) setItems([]); });
+        return () => { live = false; };
+    }, [active, count]);
+    const shown = (items ?? []).filter(i => !gone.has(i.id));
+    if (items && shown.length === 0) return null;
+    const dismiss = async (id: number) => {
+        setGone(s => new Set(s).add(id));
+        try { await api.forgetSyncKept(id); } catch { setGone(s => { const n = new Set(s); n.delete(id); return n; }); }
+        void refreshSyncState();
+    };
+    return (
+        <section className="mb-6">
+            <h2 className={GROUP_CAPTION}>{t("Kept on this computer")}</h2>
+            <div className="mb-2 px-1"><SettingNote>{t("Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.")}</SettingNote></div>
+            <div className="divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
+                {items === null && <StateRow busy label={t("Loading…")} />}
+                {shown.map(item => (
+                    <SettingRow
+                        key={item.id}
+                        label={item.title ?? t(TABLE_WORD[item.table] ?? k("Item"))}
+                        alignTop
+                        detail={<>
+                            <p>{t(TABLE_WORD[item.table] ?? k("Item"))} · {t(KEPT_REASON[item.reason] ?? k("Not accepted by the server"))} · {day(item.keptAt, locale)}</p>
+                            {item.fields.length > 0 && (
+                                <Explain summary={t("Show what was kept")} className="mt-1">
+                                    <dl className="space-y-2">
+                                        {item.fields.map(f => (
+                                            <div key={f.column}>
+                                                <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">{t(FIELD_WORD[f.column] ?? k("Text"))}</dt>
+                                                <dd className="whitespace-pre-wrap break-words text-sm text-slate-800 dark:text-slate-200">{f.text}</dd>
+                                            </div>
+                                        ))}
+                                    </dl>
+                                </Explain>
+                            )}
+                        </>}
+                        control={press ? <Button size="sm" onClick={() => void dismiss(item.id)}>{t("Dismiss")}</Button> : null}
+                    />
+                ))}
+            </div>
+        </section>
+    );
+}
+
+// ---- words for times and sizes -------------------------------------------------------
+
+function hostOf(address: string): string | null {
+    const raw = address.trim();
+    if (!raw) return null;
+    try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`).host || null; } catch { return null; }
+}
+
+/** "just now", "3 minutes ago", "yesterday", in the app's language. */
+function ago(at: number, locale: string, t: (key: string) => string): string {
+    const s = Math.round((Date.now() - at) / 1000);
+    if (s < 45) return t("just now");
+    const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    const m = Math.round(s / 60);
+    if (m < 60) return rtf.format(-m, 'minute');
+    const h = Math.round(m / 60);
+    if (h < 24) return rtf.format(-h, 'hour');
+    return rtf.format(-Math.round(h / 24), 'day');
+}
+
+const clock = (at: number, locale: string) => new Date(at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** 42.5 MB, 1.2 GB: decimal units, as the account's storage is counted. */
+function bytes(n: number, locale: string): string {
+    const [value, unit] = n >= 1e9 ? [n / 1e9, 'gigabyte'] : [n / 1e6, 'megabyte'];
+    return new Intl.NumberFormat(locale, { style: 'unit', unit, maximumFractionDigits: value < 10 ? 1 : 0 }).format(value);
+}

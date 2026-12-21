@@ -3038,6 +3038,67 @@ export interface ConnectedDevice {
 /** What the lock screen may say about Tailscale (`/api/auth/status`). */
 export type AuthTailscaleHint = 'available' | 'other-account';
 
+/** How much a library holds, as the first connection compares them (server/syncLibrary.js). */
+export interface SyncLibraryCounts {
+    courses: number;
+    topics: number;
+    cards: number;
+    reviews: number;
+    files: number;
+}
+
+/**
+ * Where this computer's sync is (`GET /api/sync-client/state`, server/syncDriver.js
+ * `status()`). `available: false` on any copy that cannot connect to an account
+ * (a server, not the desktop app).
+ */
+export type SyncPhase = 'waiting' | 'checking' | 'choose' | 'off' | 'removed' | 'copying' | 'syncing' | 'paused' | 'offline' | 'error' | 'idle';
+export type SyncConnectError = 'expired' | 'cancelled' | 'offline' | 'busy' | 'refused';
+export type SyncBeginRefusal = 'is_master' | 'connected' | 'bad_address' | 'offline' | 'busy' | 'unreachable' | 'no_answer' | 'not_a_master';
+
+export interface SyncState {
+    available: boolean;
+    /** This page is on the computer itself: only there can its browser open for the sign-in. */
+    onComputer: boolean;
+    /** This page may press (on the computer, or with the password). */
+    mayPress: boolean;
+    phase?: SyncPhase;
+    defaultMaster?: string;
+    /** Other computers sync with this library: it is a server, not a computer that connects. */
+    isMaster?: boolean;
+    connection?: { url: string; host: string; label: string | null; name: string; connectedAt: string } | null;
+    handover?: { page: string; host: string; startedAt: number; expiresAt: number } | null;
+    connectError?: SyncConnectError | null;
+    choice?: { here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean } | null;
+    firstCopy?: { way: 'up' | 'down'; up: { left: number; total: number }; down: { done: number; total: number } } | null;
+    lastRound?: { at: number; sent: number; accepted: number; merged: number; refused: number; held: number; pulled: number; applied: number; waiting: number; filesUp: number; filesDown: number } | null;
+    lastAttemptAt?: number | null;
+    retryAt?: number | null;
+    paused?: { refused: string | null; side: string | null } | null;
+    /** `offline` (no answer) or `later` (the server asked to wait), while `phase` is `offline`. */
+    offline?: 'offline' | 'later' | null;
+    error?: { kind: string; status: number | null } | null;
+    waiting?: { lines: number; inbox: number };
+    kept?: number;
+    files?: { named: number; here: number; waiting: number; local: number; localReasons: Record<string, number> } | null;
+    clockWarning?: boolean;
+    storage?: { used: number; limit: number } | null;
+    notices?: string[];
+    backup?: { file: string; at: number } | null;
+}
+
+/** A version of a row the server did not take, kept on this computer (`sync_kept`). */
+export interface SyncKeptItem {
+    id: number;
+    table: string;
+    group: string | null;
+    reason: string;
+    detail: string | null;
+    keptAt: string;
+    title: string | null;
+    fields: { column: string; text: string }[];
+}
+
 /**
  * A QR code's address, or why there is none: `url` null and `tailscale` true
  * means Tailscale runs here but passes nothing to this app yet; `command` is
