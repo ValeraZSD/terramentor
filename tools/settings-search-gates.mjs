@@ -304,18 +304,18 @@ console.log('\n5. the assistant\'s readers');
     for (const arg of ['all', '', 'password', 'api key', 'token', 'secret', 'key', 'auth_password_hash', 'ai_openai_api_key', 'devices, password, api-key, tailscale, connect-phone'])
         { run(findSetting, arg); run(readSettings, arg); }
     for (const tool of settingsTools()) for (const arg of ['all', 'password', 'ai', 'devices', 'theme']) outputs.push(JSON.stringify(tool.run(arg)));
-    const leaked = outputs.filter(o => o.includes(SEED) || o.includes('example.com') || o.includes('user:'));
+    const leaked = outputs.filter(o => o.includes(SEED) || /example\.com/.test(o) || o.includes('user:'));
     check('no seeded credential, account or address password comes out', leaked.length === 0, leaked[0]?.slice(0, 300));
     check(`the readers ran on every entry and page (${outputs.length} answers)`, outputs.length > SETTINGS_INDEX.length * 3);
 
     const theme = say(readSettings, 'theme');
     check('read_settings says what a setting is set to', /dark/i.test(theme) && theme.includes('[[go:settings:theme]]'), theme);
     const conn = say(readSettings, 'ai-connections');
-    check('connections are read as provider and model only', /OpenRouter/i.test(conn) && conn.includes('some/model') && !conn.includes('openrouter.ai'), conn);
+    check('connections are read as provider and model only', /OpenRouter/i.test(conn) && conn.includes('some/model') && !/openrouter\.ai/.test(conn), conn);
     const pw = say(readSettings, 'password');
     check('a private setting is found and said to be private, never read', /private/i.test(pw) && !pw.includes(SEED), pw);
     const searx = say(readSettings, 'advanced-search');
-    check('a search address is read as set, never written out', /address is set/.test(searx) && !searx.includes('searx.example.org'), searx);
+    check('a search address is read as set, never written out', /address is set/.test(searx) && !/searx\.example\.org/.test(searx), searx);
 
     // A key pasted into a model field, and free text that tries to end a line or
     // write a marker: the first is withheld, the second comes out as one line.

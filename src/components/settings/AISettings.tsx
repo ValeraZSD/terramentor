@@ -585,7 +585,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         model, one in use. Address, key and sign-in live in
                         the Connect dialog, tested before anything is saved;
                         what remains below is the model of the one in use. */}
-                    <div id={settingTargetId('ai-connections')} className="-mx-2 px-2 py-1">
+                    <div id={settingTargetId('ai-connections')} className="-m-2 p-2">
                         {/* WHETHER ANY AI ANSWERS, at a glance: the switch
                             above reads ON on a fresh install with nothing
                             connected, and a list of ten providers with none
