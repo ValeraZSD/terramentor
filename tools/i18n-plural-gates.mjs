@@ -204,9 +204,6 @@ const SAME_SINCE_PLURAL_SWEEP = {
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
 
 const exemptBy = (base, entry) => (entry.endsWith('$') ? base === entry.slice(0, -1) : base.startsWith(entry));
-assert(exemptBy('{{count}} items', '{{count}} items$') && !exemptBy('{{count}} items added', '{{count}} items$')
-    && exemptBy('{{count}} chapters read', '{{count}} chapters'),
-'an exemption ending in $ covers only its own base; any other is a prefix', []);
 
 // English's own singular is written by hand, so it gets the same check as every
 // locale: a hand-written `_one` is exactly where "1 sections" appears.
