@@ -199,7 +199,8 @@ export function useLiveTeacher() {
     const readAtRef = useRef(0);
     readAtRef.current = readAt;
     const statusRef = useRef<LiveStatus | null>(null);
-    statusRef.current = status;
+    // Committed status only, as `toldRecord`: whether a start offers the window list follows the screen.
+    useEffect(() => { statusRef.current = status; }, [status]);
     const chosenRef = useRef<string | null>(null);
     chosenRef.current = chosen;
     /** The microphone sends nothing while this is true. */
