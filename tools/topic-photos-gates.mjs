@@ -1911,6 +1911,13 @@ choiceReply = undefined;
     ok('an arrow placed on a photo far wider than tall is kept when stored, and one of no length is not',
         wideArrow?.length === 1 && same(storedOf(wideArrow), wideArrow) && same(storedOf([{ kind: 'arrow', at: [0.3, 0.3, 0.3, 0.3], label: 'Nowhere' }]), []),
         JSON.stringify({ wideArrow, stored: storedOf(wideArrow) }));
+    // A photo a thousand times wider than tall: the way across is a five-thousandth
+    // of its width, and a tail along it would be stored on the tip.
+    const thinArrow = cleanMarks({ marks: [{ kind: 'arrow', x: 100, y: 500, label: 'Beak' }] }, { width: 10000, height: 10 });
+    const [thinTail, thinTip] = [thinArrow?.[0]?.at?.slice(0, 2), thinArrow?.[0]?.at?.slice(2)];
+    ok('...and on one a thousand times wider than tall, its tail still lies off the tip once stored',
+        thinArrow?.length === 1 && !same(thinTail, thinTip) && same(storedOf(thinArrow), thinArrow),
+        JSON.stringify({ thinArrow, stored: storedOf(thinArrow) }));
 }
 
 // Not a model that cannot see, nor one nothing is known about.
@@ -2043,6 +2050,36 @@ const markedSubjects = calls.filter(c => c.kind === 'photo_marks').map(c => subj
 ok('a topic moved to Recently deleted while the marks pass runs has its photo neither sent to the model nor marked',
     trashedRow?.status === 'found' && trashedRow.marks == null && keptRow?.marks != null && same(markedSubjects, ['Dunnock']),
     JSON.stringify({ markedSubjects, trashed: trashedRow && [trashedRow.status, trashedRow.marks], kept: keptRow?.marks }));
+
+// ...and one moved there while its own photo's first look is out: the photo
+// with the marks drawn on it is not sent for the second look, and the pass
+// goes on to the next topic's photo. (Two names whose stub photos share a
+// colour would be one photo, kept once per course: these two differ.)
+ARCHIVE['Marked Blackcap'] = [page(1, 'Marked blackcap.jpg', { w: 1200, h: 900 })];
+ARCHIVE['Marked Siskin'] = [page(1, 'Marked siskin.jpg', { w: 1200, h: 900 })];
+const midLook = await create('Garden birds, a topic deleted mid-look');
+const [deletedTopic, afterTopic] = topicsOf(midLook.id);
+planReply = { topics: [
+    { topic: 1, examples: [{ name: 'Blackcap', search: 'Marked Blackcap', shows: 'The black cap of the blackcap.', answer: 'Blackcap' }] },
+    { topic: 2, examples: [{ name: 'Siskin', search: 'Marked Siskin', shows: 'The yellow wing bars of the siskin.', answer: 'Siskin' }] },
+] };
+choiceReply = pickFirst(1);
+markReply = (user) => {
+    if (subjectOf(user) === 'Blackcap' && deletedTopic) db.prepare('UPDATE nodes SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), deletedTopic.id);
+    // A mark the app keeps, so a second look is due.
+    return BIB(subjectOf(user) === 'Blackcap' ? 'Cap' : 'Wing bars');
+};
+checkReply = () => JSON.stringify({ marks: [{ mark: 1, ok: true }] });
+calls = [];
+if (midLook.id && deletedTopic && afterTopic) { await findCourse(midLook.id); await settle(); }
+const deletedRow = deletedTopic ? photoRows(deletedTopic.id)[0] : null;
+const afterRow = afterTopic ? photoRows(afterTopic.id)[0] : null;
+const looksAt = (kind) => calls.filter(c => c.kind === kind).map(c => subjectOf(c.user));
+ok('...and one moved there while its photo\'s first look is out gets no second look, and the next topic\'s photo is still marked',
+    same(looksAt('photo_marks'), ['Blackcap', 'Siskin']) && same(looksAt('photo_mark_check'), ['Siskin'])
+    && deletedRow?.marks == null && same(JSON.parse(afterRow?.marks ?? 'null')?.map(m => m.label), ['Wing bars']),
+    JSON.stringify({ placed: looksAt('photo_marks'), checked: looksAt('photo_mark_check'), deleted: deletedRow && [deletedRow.status, deletedRow.marks],
+        after: afterRow && [afterRow.status, afterRow.marks], calls: calls.map(c => c.kind), task: photoTask()?.status }));
 planReply = null;
 choiceReply = undefined;
 markReply = null;
