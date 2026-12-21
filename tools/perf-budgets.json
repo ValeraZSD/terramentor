@@ -4,7 +4,7 @@
         "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 782000, "measured": { "value": 680114, "on": "vite build, 2026-12-10, with photo practice and photo kinds" } },
         "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 2790000, "measured": { "value": 2427573, "on": "vite build, 2026-12-10, with photo practice and photo kinds" } },
         "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 32000, "measured": { "value": 27276, "on": "vite build, 2026-11-19" } },
-        "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 194000, "measured": { "value": 167904, "on": "vite build, 2026-11-19" } },
+        "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 223000, "measured": { "value": 194099, "on": "vite build in CI, 2026-12-21, with the phone bottom bar" } },
         "largestJsChunk": { "label": "Largest JavaScript chunk, raw", "unit": "bytes", "budget": 1730000, "measured": { "value": 1498958, "on": "vite build, 2026-11-19" } },
         "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 26600000, "measured": { "value": 23114110, "on": "vite build in CI (ubuntu-latest), 2026-12-10, twenty interface languages" } },
         "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 42700000, "measured": { "value": 37090335, "on": "vite build in CI (ubuntu-latest), 2026-12-10, twenty interface languages" } },
