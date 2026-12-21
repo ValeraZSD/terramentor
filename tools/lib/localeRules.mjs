@@ -39,10 +39,12 @@ export const ADDRESS = {
     th: "Write polite, neutral Thai with no gendered particle: never ครับ, ค่ะ or คะ. Leave 'you' out as Thai software does; where a pronoun is needed use คุณ. Buttons are short (บันทึก, ยกเลิก, ลบ, ถัดไป). Thai puts no space between words: a space only between phrases or sentences, and where Thai software puts one around a {{placeholder}} or a Latin word.",
 };
 
-/** German's formal Sie/Ihre/Ihnen anywhere but at the start of a sentence, a
- *  quotation or a sentence after a colon, where the same capitalised word is
- *  "they" or "their". */
-export const DE_FORMAL_INSIDE_SENTENCE = /(?<!(?:^|[.!?:;]|["„“«(])\s*)(?<!\p{L})(Sie|Ihre[nmrs]?|Ihnen)(?!\p{L})/u;
+/** German's formal Sie/Ihr/Ihre/Ihnen anywhere but at the start of a sentence,
+ *  a quotation, a list item or a sentence after a colon, where the same
+ *  capitalised word is "they" or "their". A full stop after an abbreviation
+ *  (z. B., d. h., bzw.) does not start a sentence; “ closes a German quotation,
+ *  so the word after it is inside the sentence. */
+export const DE_FORMAL_INSIDE_SENTENCE = /(?<!(?:^|[!?:;\n]|(?<!(?<!\p{L})(?:\p{L}|bzw|ggf|ca|evtl|inkl|vgl|Nr))\.|["„«»(·•])\s*)(?<!\p{L})(Ihr(?:e[nmrs]?)?|Sie|Ihnen)(?!\p{L})/u;
 
 /** The form of address ADDRESS rules out, so --register can find the drift. */
 export const WRONG_REGISTER = {
