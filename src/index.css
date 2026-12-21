@@ -722,7 +722,7 @@ html[data-line-spacing] .prose p { margin-bottom: 2em !important; }
      it (ui/Switch.tsx). A native tickbox is pressed through its label.
      A textarea is left out: every one is taller than the floor already.
      Height and width are two rules so that a control which asks for MORE
-     than the floor (a card plate, a 64px settings row, a 10rem menu) keeps
+     than the floor (a card plate, a settings row with its hint, a 10rem menu) keeps
      its own size: the floor would otherwise replace it. */
 html[data-larger-ui] {
   --text-xs: 0.875rem;

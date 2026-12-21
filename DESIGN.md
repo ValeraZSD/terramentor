@@ -36,9 +36,10 @@ below gets all of that without writing any theme code itself.
   primitive.
 - **The gate counts the old way.** `tools/design-system-gates.mjs` counts raw
   greys (`slate-`, `gray-`, `zinc-`, `neutral-`, `stone-`, `white`, `black`),
-  `dark:` variants, hex colours and text under 12px in every file, against
-  `tools/design-system-baseline.json`. A count may fall, never rise. After
-  moving a file onto the tokens: `node tools/design-system-gates.mjs --update`.
+  `dark:` variants, hex colours and text under 12px in every `.ts` and `.tsx`
+  file under `src` (comments aside), against `tools/design-system-baseline.json`.
+  A count may fall, never rise, and a fall is written down in the same change:
+  after moving a file onto the tokens, `node tools/design-system-gates.mjs --update`.
 
 Borrowed, and from where: foreground/background pairs, `muted` and `ring`
 (shadcn/ui); one ladder of numbered steps per hue, each with a job (Radix
@@ -94,8 +95,13 @@ a course, and on its card, the accent is that course's colour (`Layout` and
 accent has no variable of its own: `ring-focus` reads `--accent-rgb` where it
 is drawn, and a variable declared on `:root` would have kept the app's colour.
 
-Every pair above is measured by the gate in all 68 themes (2 modes x 17 tints
-x "More contrast"): words at least 4.5:1, a control's edge 3:1.
+The gate measures, in all 68 themes (2 modes x 17 tints x "More contrast"):
+every text tier on each background it is drawn on, each status colour on
+`canvas`, `surface` and `field`, and danger, warning and success on their own
+soft fill, at least 4.5:1;
+`border-strong` and `border-selected` on `surface` and `field`, at least 3:1.
+`border-control` (a field's edge), `bg-control`, `bg-track`, `bg-mark` and the
+disabled pair are not held to a ratio.
 
 ## Typography
 
@@ -107,7 +113,8 @@ x "More contrast"): words at least 4.5:1, a control's edge 3:1.
 | `text-help` | 14px | the line under a setting, a hint, a caption over a group |
 | `text-caption` | 12px (14px with larger text) | metadata, a badge. Never a sentence |
 
-Phone body text is at least 16px; nothing is under 12px (`text-2xs` and
+On a phone, body text (a paragraph, a row's name) is at least 16px and a help
+line is one step under it; nothing is under 12px (`text-2xs` and
 `text-3xs` are counted as debt). All sizes are rem, so interface scale grows
 the whole interface. Group captions are sentence case, never upper case
 (`GROUP_CAPTION`, `settings-vocabulary-gates.mjs`).
