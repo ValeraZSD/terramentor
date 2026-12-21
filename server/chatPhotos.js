@@ -355,10 +355,11 @@ const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
 /** Either marker, the copied one first: group 1 is a numbered one's number. */
 const MARKER = new RegExp(`${COPIED.source}|${NUMBERED.source}`, 'gi');
 /**
- * A fence line, also inside a blockquote (`> ```js`) or a list item (`- ```js`,
- * `1. ```js`, or indented under one): group 1 the fence, group 2 what follows it.
+ * A fence line, also inside blockquotes and list items nested in any order and
+ * depth (`> ```js`, `- ```js`, `1. > ```js`, `- > - ```js`, or indented under
+ * one): group 1 the fence, group 2 what follows it.
  */
-const FENCE_LINE = /^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})([^\n]*)$/gm;
+const FENCE_LINE = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*(`{3,}|~{3,})([^\n]*)$/gm;
 
 /**
  * Where the text's fenced code blocks run: `[start, end)`, `end` at the end of

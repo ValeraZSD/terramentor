@@ -532,6 +532,12 @@ setSetting.run('ai_web_search', 'off');
     ok('and one inside a list item, indented or on the item\'s own line',
         listed.text === `- Step:\n  \`\`\`js\n  x = 1\n  \`\`\`\n\n[[photo:${id}]]\n\n- Next.` && numbered.text === `1. \`\`\`js\n   x\n   \`\`\`\n\n[[photo:${id}]]\n\n2. Next.`,
         JSON.stringify([listed.text, numbered.text]));
+    // Nested either way round: a quote in a list item, a list item in a quote.
+    const nested = ['- > ```js\n  > x = 1; // [[photo:1]]\n  > ```\n  >\n  > After.', '> 1. ~~~\n>    x [[photo:1]]\n>    ~~~\n> 2. After.']
+        .map(t => chatPhotos.placeChatPhotos(t, one, { uuid: () => id }).text);
+    ok('and one nested in both, either way round',
+        nested[0] === `- > \`\`\`js\n  > x = 1; //\n  > \`\`\`\n\n[[photo:${id}]]\n\n  >\n  > After.` && nested[1] === `> 1. ~~~\n>    x\n>    ~~~\n\n[[photo:${id}]]\n\n> 2. After.`,
+        JSON.stringify(nested));
     const outside = chatPhotos.placeChatPhotos('```\na\n```\n\nSee:\n\n[[photo:1]]\n\nThat is it.', one, { uuid: () => id });
     ok('one outside a block stays where it was put', outside.text === `\`\`\`\na\n\`\`\`\n\nSee:\n\n[[photo:${id}]]\n\nThat is it.`, JSON.stringify(outside.text));
 }
