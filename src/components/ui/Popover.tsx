@@ -203,13 +203,18 @@ export function popoverBounds(): Box {
 /** What a touch offer keeps clear at the foot of the screen: Chrome's search
  *  bar, or the task dock when that stands taller. The dock publishes its height
  *  (`--task-dock-h`, set on the root while it shows) and floats 0.75rem off
- *  the bottom edge (`safe-bottom-3`); the safe area is already out of the bounds. */
+ *  the bottom edge (`safe-bottom-3`); the safe area is already out of the bounds.
+ *  On a phone both stand on the bottom bar (`--phone-nav-h`, which counts the
+ *  safe area as its own padding). */
 export function touchBottomKeep(): number {
     const root = document.documentElement;
     const dock = parseFloat(root.style.getPropertyValue('--task-dock-h')) || 0;
-    if (dock <= 0) return TOUCH_BOTTOM_KEEP;
-    const rem = parseFloat(getComputedStyle(root).fontSize) || 16;
-    return Math.max(TOUCH_BOTTOM_KEEP, dock + 0.75 * rem + MARGIN);
+    const bar = parseFloat(root.style.getPropertyValue('--phone-nav-h')) || 0;
+    if (dock <= 0 && bar <= 0) return TOUCH_BOTTOM_KEEP;
+    const css = getComputedStyle(root);
+    const rem = parseFloat(css.fontSize) || 16;
+    const floor = Math.max(0, bar - (parseFloat(css.getPropertyValue('--safe-bottom')) || 0));
+    return Math.max(TOUCH_BOTTOM_KEEP, floor + (dock > 0 ? dock + 0.75 * rem : 0) + MARGIN);
 }
 
 /** Calls `fn` when the visual viewport moves or resizes (a keyboard opens, a
@@ -760,7 +765,7 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
     }, [open, sheet, measure, surfaceRef]);
     if (!open) return <span ref={accentAnchor} className="hidden" aria-hidden="true" />;
     const style = sheet
-        ?{ ...accent, bottom: lift > 0 ? `calc(0.75rem + ${lift}px)` : 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
+        ?{ ...accent, bottom: lift > 0 ? `calc(0.75rem + ${lift}px)` : 'calc(0.75rem + var(--task-dock-h, 0px) + max(var(--safe-bottom), var(--phone-nav-h, 0px)))' }
         : {
             ...accent,
             left: place?.left ?? -9999,

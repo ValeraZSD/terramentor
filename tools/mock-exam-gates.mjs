@@ -593,7 +593,13 @@ try {
         check('Pause and Finish writing sit in the frame\'s footer, so a short screen never scrolls them away', /footer=\{/.test(screen) && /ClockButtons/.test(clock));
         check('the time sizes to the card and to a short screen (a phone held sideways)', /function ClockLeft[\s\S]*cqi[\s\S]*max-height/.test(screen));
         // Not new: pinned so the frame never has to pad them itself.
-        check('the frame sits in <main>, which clears the home indicator and a sideways phone\'s corners', /<main [^>]*className="[^"]*safe-px-0[^"]*safe-pb-0/.test(layout));
+        // On a phone the bottom bar pads the home indicator instead of <main>,
+        // but the frame sets exam focus, which takes the bar away and gives
+        // <main> its padding back.
+        const mainClass = layout.match(/<main [^>]*className=("[^"]*"|\{`[^`]*`\})/)?.[1] ?? '';
+        check('the frame sits in <main>, which clears the home indicator and a sideways phone\'s corners',
+            /safe-px-0/.test(mainClass) && /safe-pb-0/.test(mainClass)
+            && (!mainClass.includes('?') || /!examFocus \? '' : 'safe-pb-0'/.test(mainClass)), mainClass);
     });
 
     await block('17. extra time stretches a past paper\'s clock, and Off takes the clock away', async () => {

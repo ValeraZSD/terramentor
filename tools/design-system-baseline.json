@@ -145,8 +145,8 @@
   "dark": 5
  },
  "src/components/Layout.tsx": {
-  "raw": 18,
-  "dark": 9
+  "raw": 22,
+  "dark": 11
  },
  "src/components/LoadFailed.tsx": {
   "raw": 12,
@@ -193,6 +193,10 @@
  "src/components/PasswordAgainDialog.tsx": {
   "raw": 2,
   "dark": 2
+ },
+ "src/components/PhoneNavBar.tsx": {
+  "raw": 14,
+  "dark": 7
  },
  "src/components/PhotoPractice.tsx": {
   "raw": 36,
@@ -365,9 +369,9 @@
   "dark": 23
  },
  "src/components/Workspace.tsx": {
-  "raw": 21,
-  "dark": 9,
-  "tiny": 1
+  "raw": 36,
+  "dark": 16,
+  "tiny": 2
  },
  "src/components/WrapTopicDialog.tsx": {
   "raw": 2,
