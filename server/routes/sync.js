@@ -37,6 +37,8 @@ import db, { DB_PATH } from '../database.js';
 import vaultStorage, { mediaStorage } from '../vaultStorage.js';
 import { getSecret, setSecrets } from '../secrets.js';
 import { extension } from '../extension.js';
+import { getSetting } from '../settingsStore.js';
+import { baseLanguage, inLanguage, k } from '../clientError.js';
 import { extensionAuth, hasPasswordCredential, isAuthEnabled, isLocalRequest, ownerPresent } from '../auth.js';
 import { isDesktop } from '../desktop.js';
 import { addComputer, computerForKey, removeDevice } from '../devices.js';
@@ -265,7 +267,7 @@ app.get('/api/sync-client/return', wrap(async (req, res) => {
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         'x-not-app-shell': '1',
     });
-    res.status(result.ok ? 200 : 400).send(returnPage(result));
+    res.status(result.ok ? 200 : 400).send(returnPage(result, getSetting('ui_language', 'auto')));
 }));
 
 export const masterRoutes = app.takeRoutes();
@@ -273,8 +275,10 @@ export const masterRoutes = app.takeRoutes();
 // ---- behind the password ----------------------------------------------------------------
 
 // The self-hosted master's own connect page (src: ConnectPage) asks these.
+// `owner`: whether this browser may press Connect (the offer below asks the same),
+// so the page greys the button out before the press instead of failing at it.
 app.get('/api/sync/connect/info', (req, res) => {
-    res.json({ available: !connectedAsComputer(), name: cleanName(hostname()) });
+    res.json({ available: !connectedAsComputer(), owner: ownerPresent(req), name: cleanName(hostname()) });
 });
 
 app.post('/api/sync/connect/offer', (req, res) => {
@@ -294,19 +298,23 @@ app.post('/api/sync/connect/offer', (req, res) => {
 });
 
 // The Sync screen.
-const noDriver = (req, res) => res.json({ available: false, onComputer: isLocalRequest(req) });
+// `onComputer`: the screen is on the computer itself (only there can a browser
+// open for the sign-in). `mayPress`: this session may press the rest (app.js
+// `onTheComputer`); a phone without the password reads the state only.
+const where = (req) => ({ onComputer: isLocalRequest(req), mayPress: ownerPresent(req) });
+const noDriver = (req, res) => res.json({ available: false, ...where(req) });
 const withDriver = (fn) => wrap(async (req, res) => {
     if (!driver) return noDriver(req, res);
     res.json(await fn(req));
 });
 
-app.get('/api/sync-client/state', withDriver((req) => ({ ...driver.status(), onComputer: isLocalRequest(req) })));
+app.get('/api/sync-client/state', withDriver((req) => ({ ...driver.status(), ...where(req) })));
 app.post('/api/sync-client/connect', withDriver((req) => driver.beginConnect({ address: typeof req.body?.address === 'string' ? req.body.address : null })));
-app.post('/api/sync-client/cancel', withDriver(() => driver.cancelConnect()));
+app.post('/api/sync-client/cancel', withDriver((req) => ({ ...driver.cancelConnect(), ...where(req) })));
 app.post('/api/sync-client/choose', withDriver((req) => driver.choose(req.body?.keep)));
 app.post('/api/sync-client/now', withDriver(() => driver.syncNow()));
 app.post('/api/sync-client/focus', withDriver(() => { driver.focus(); return { ok: true }; }));
-app.post('/api/sync-client/disconnect', withDriver(() => driver.disconnect()));
+app.post('/api/sync-client/disconnect', withDriver(async (req) => ({ ...(await driver.disconnect()), ...where(req) })));
 app.get('/api/sync-client/kept', withDriver(() => ({ kept: driver.kept() })));
 app.delete('/api/sync-client/kept/:id', withDriver((req) => ({ ok: driver.forgetKept(req.params.id) })));
 
@@ -375,19 +383,40 @@ export async function stopSync() {
 
 // ---- the return page ------------------------------------------------------------------------
 
+// In the app's language (src/locales, `k` collects the keys): the person reads
+// it in their own browser, where the app cannot translate it.
 const RETURN_TEXT = {
-    ok: ['Connected', 'This computer is connected. You can close this tab and go back to Terramentor.'],
-    expired: ['That took too long', 'The connection was not made in time. Go back to Terramentor and press Connect again.'],
-    cancelled: ['Not connected', 'Nothing was connected. Go back to Terramentor to try again.'],
-    offline: ['Not connected', 'This computer could not reach the server to finish. Check the internet connection, then press Connect again in Terramentor.'],
-    refused: ['Not connected', 'The server did not accept this connection. Go back to Terramentor and press Connect again.'],
-    unknown: ['Nothing to finish', 'This computer was not waiting for a connection. Go back to Terramentor and press Connect.'],
+    // Written before the computer has looked at both libraries: two full ones
+    // bring a question in the app, so this promises no sync.
+    // "Page", not "tab": a reader who did not know the word closed the window.
+    ok: [k("This computer is connected"), k("Go back to Terramentor: sync starts there. You can close this page.")],
+    // The person never saw a "link": what they know is that it took a while.
+    expired: [k("Connecting took too long"), k("Nothing was changed. Go back to Terramentor and turn sync on again to start over.")],
+    cancelled: [k("Not connected"), k("Nothing was changed. You can close this page.")],
+    offline: [k("Not connected"), k("This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.")],
+    // Busy reads as every other server that cannot be reached: not theirs, try later.
+    busy: [k("Not connected"), k("The server cannot be reached right now. Nothing was changed: wait a few minutes, then try again in Terramentor.")],
+    refused: [k("Not connected"), k("The server did not accept this computer. Go back to Terramentor and try again.")],
+    // "Try again": with what? In the app the way is the switch.
+    unknown: [k("Nothing to finish"), k("Terramentor on this computer was not waiting for a connection. If you started one, go back to the app and turn sync on again.")],
 };
 
-function returnPage(result) {
-    const [title, text] = RETURN_TEXT[result.ok ? 'ok' : result.reason] ?? RETURN_TEXT.unknown;
+// The mark above the title: a tick when connected; a plain dash when the
+// person pressed Cancel themselves (an amber "!" read as an error they made);
+// "!" in amber when something got in the way.
+const MARK = {
+    ok: { sign: '&#10003;', light: ['#dcefe2', '#1f6b3a'], dark: ['#1f3a29', '#9fd8b2'] },
+    cancelled: { sign: '&#8211;', light: ['#e6e9e7', '#4a544e'], dark: ['#2a302c', '#b3bcb6'] },
+    trouble: { sign: '!', light: ['#f3e6d4', '#8a5a16'], dark: ['#3d2f1b', '#e8c48c'] },
+};
+
+export function returnPage(result, lang) {
+    const [title, text] = (RETURN_TEXT[result.ok ? 'ok' : result.reason] ?? RETURN_TEXT.unknown).map(key => inLanguage(lang, key));
+    const mark = MARK[result.ok ? 'ok' : result.reason === 'cancelled' ? 'cancelled' : 'trouble'];
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    const code = baseLanguage(lang);
+    const dir = ['ar', 'fa', 'he', 'ur'].includes(code) ? 'rtl' : 'ltr';
+    return `<!doctype html><html lang="${esc(code)}" dir="${dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Terramentor</title>
 <style>
 :root{color-scheme:light dark}
@@ -395,7 +424,7 @@ body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 sys
 main{max-width:28rem;padding:2rem;text-align:center}
 h1{font-size:1.5rem;margin:0 0 .5rem}
 p{margin:0;color:#4a544e}
-.mark{width:3rem;height:3rem;border-radius:50%;margin:0 auto 1rem;display:grid;place-items:center;font-size:1.5rem;background:${result.ok ? '#dcefe2' : '#f3e6d4'};color:${result.ok ? '#1f6b3a' : '#8a5a16'}}
-@media (prefers-color-scheme:dark){body{background:#151917;color:#e8ece9}p{color:#b3bcb6}.mark{background:${result.ok ? '#1f3a29' : '#3d2f1b'};color:${result.ok ? '#9fd8b2' : '#e8c48c'}}}
-</style></head><body><main><div class="mark" aria-hidden="true">${result.ok ? '&#10003;' : '!'}</div><h1>${esc(title)}</h1><p>${esc(text)}</p></main></body></html>`;
+.mark{width:3rem;height:3rem;border-radius:50%;margin:0 auto 1rem;display:grid;place-items:center;font-size:1.5rem;background:${mark.light[0]};color:${mark.light[1]}}
+@media (prefers-color-scheme:dark){body{background:#151917;color:#e8ece9}p{color:#b3bcb6}.mark{background:${mark.dark[0]};color:${mark.dark[1]}}}
+</style></head><body><main><div class="mark" aria-hidden="true">${mark.sign}</div><h1>${esc(title)}</h1><p>${esc(text)}</p></main></body></html>`;
 }

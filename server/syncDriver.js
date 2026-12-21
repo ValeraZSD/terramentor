@@ -39,7 +39,9 @@ import { backupLibrary, backupName, emptyLibrary, forgetMaster, holdsLibrary, li
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
 import { HANDOVER_TTL_MS, RETURN_PATH, cleanName, newHandover, sameSecret } from './syncConnect.js';
 
-export const DEFAULT_MASTER = 'https://learn.terramentor.com';
+// A staging or test site can stand in for the account's site
+// (`TERRAMENTOR_SYNC_MASTER`: https, or http on this machine); nothing else changes.
+export const DEFAULT_MASTER = masterOrigin(process.env.TERRAMENTOR_SYNC_MASTER) ?? 'https://learn.terramentor.com';
 export const CONNECTION_SECRET = 'sync_connection';
 export const LOCAL_CHANGE_WAIT_MS = 30_000;
 export const NEWS_EVERY_MS = 60_000;
@@ -110,6 +112,7 @@ export function createSyncDriver(deps) {
         files: null,
         interval: null,
         lastConnectError: null,
+        lastFinished: null,
     };
 
     function loadConnection() {
@@ -235,7 +238,12 @@ export function createSyncDriver(deps) {
             s.choice = { here, there, replaced };
             return;
         }
-        if (holdsLibrary(here)) return keepComputer(master, { replace: false });
+        if (holdsLibrary(here)) {
+            // Nothing here is replaced, but the first round rewrites what it
+            // pulls back: the screen promised a backup before the first sync.
+            backupHere();
+            return keepComputer(master, { replace: false });
+        }
         return keepAccount(master, { empty: false });
     }
 
@@ -281,12 +289,26 @@ export function createSyncDriver(deps) {
         const url = masterOrigin(address || s.connection?.url || DEFAULT_MASTER);
         if (!url) return { refused: 'bad_address' };
         s.lastConnectError = null;
-        // Offline at the click: say so here, not in a browser tab.
+        // What can be known at the click is said here, not in a browser tab:
+        // offline; a server that is busy (try again in a while); a front that
+        // cannot reach the library behind it; an address where no Terramentor
+        // library answers. A library answers "anything new?" without a key
+        // with 401 `not_connected`, in JSON (the site's front desk does too).
         try {
             const res = await fetchImpl(new URL('/api/sync/news', url), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000) });
-            if ([502, 503, 504].includes(res.status)) return { refused: 'unreachable', status: res.status };
-        } catch {
-            return { refused: 'offline' };
+            if (res.status === 429 || res.status === 503) return { refused: 'busy', status: res.status };
+            if (res.status === 502 || res.status === 504) return { refused: 'unreachable', status: res.status };
+            const type = res.headers.get('content-type') || '';
+            if (![200, 401].includes(res.status) || !type.includes('application/json')) return { refused: 'not_a_master', status: res.status };
+        } catch (err) {
+            // A refused connection came back from the server's machine: this
+            // computer is online and nothing listens there. Any other failure
+            // (no internet, a name that does not resolve, a timeout) looks the
+            // same from here: for the account's own site that is being
+            // offline, for a typed address it may as well be a typo.
+            const code = err?.cause?.code;
+            if (code === 'ECONNREFUSED' || code === 'ECONNRESET') return { refused: 'unreachable' };
+            return { refused: address ? 'no_answer' : 'offline' };
         }
         const h = newHandover();
         const page = new URL('/connect', url);
@@ -304,15 +326,30 @@ export function createSyncDriver(deps) {
 
     function cancelConnect() {
         s.handover = null;
+        s.lastConnectError = null;
         return status();
     }
 
     /**
      * The browser came back. Returns `{ ok }` or `{ ok: false, reason }` for
      * the page the browser shows: `unknown` (no hand-over here with that
-     * state), `expired`, `cancelled`, or why the claim failed.
+     * state), `expired` (the wait ran out, or the code was spent or ran out on
+     * the master: either way, start again), `cancelled`, `offline`, `busy`, or
+     * `refused`. The same tab reloaded gets the same page, and nothing is
+     * claimed twice.
      */
-    async function finishConnect({ code, state, error }) {
+    async function finishConnect(ask) {
+        const last = s.lastFinished;
+        if (last && sameSecret(String(ask?.state ?? ''), last.state) && now() - last.at < HANDOVER_TTL_MS) return last.result;
+        const result = await finishOnce(ask);
+        if (result.reason !== 'unknown') {
+            s.lastFinished = { state: String(ask.state), at: now(), result };
+            s.lastConnectError = result.ok ? null : result.reason;
+        }
+        return result;
+    }
+
+    async function finishOnce({ code, state, error }) {
         const h = s.handover;
         if (!h || !sameSecret(String(state ?? ''), h.state)) return { ok: false, reason: 'unknown' };
         s.handover = null;
@@ -328,8 +365,10 @@ export function createSyncDriver(deps) {
                 r = await httpMaster({ url: h.url, fetch: fetchImpl }).claim({ code, verifier: h.verifier, device, name: cleanName(computerName) });
             } catch (err) {
                 if (!wasOn) disableSync(db);
-                s.lastConnectError = failureOf(err).kind;
-                return { ok: false, reason: failureOf(err).kind === 'offline' ? 'offline' : 'refused' };
+                const kind = failureOf(err).kind;
+                const reason = kind === 'offline' ? 'offline' : kind === 'later' ? 'busy'
+                    : err?.refused === 'bad_code' ? 'expired' : 'refused';
+                return { ok: false, reason };
             }
             if (typeof r?.key !== 'string' || r.key.length < 32) {
                 if (!wasOn) disableSync(db);
@@ -463,6 +502,11 @@ export function createSyncDriver(deps) {
     }
 
     function status() {
+        // A browser that never came back: the wait ends, and the screen says so.
+        if (s.handover && now() - s.handover.startedAt > HANDOVER_TTL_MS) {
+            s.handover = null;
+            s.lastConnectError = 'expired';
+        }
         const on = syncIsOn(db);
         const rs = on ? roundState(db) : null;
         const lines = waitingLines(db);
@@ -486,6 +530,7 @@ export function createSyncDriver(deps) {
             lastRound: s.lastRound,
             lastAttemptAt: s.lastAttemptAt,
             retryAt: s.retryAt,
+            offline: s.offline,
             paused: s.paused ? { refused: s.paused.refused ?? null, side: s.paused.side ?? null } : null,
             error: s.error,
             waiting: { lines, inbox: rs?.inbox ?? 0 },
@@ -544,11 +589,17 @@ function titleOf(table, data) {
     return null;
 }
 
-/** The kept values a person may want back: text, at most 2,000 characters each. */
+/**
+ * Columns a person writes, in the order the kept list shows them. The rest
+ * (status, colour, file type, what made it) is the app's, and means nothing
+ * to copy back by hand.
+ */
+const WRITTEN_COLUMNS = ['name', 'title', 'part_title', 'front', 'back', 'description', 'summary', 'notes', 'content', 'url'];
+
+/** The kept values a person may want back: what they wrote, at most 2,000 characters each. */
 function fieldsOf(data) {
     if (!data || typeof data !== 'object') return [];
-    return Object.entries(data)
-        .filter(([c, v]) => typeof v === 'string' && v.trim() && !c.endsWith('_at') && c !== 'uuid' && !/^[0-9a-f-]{36}$/.test(v))
-        .slice(0, 12)
-        .map(([c, v]) => ({ column: c, text: v.slice(0, 2000) }));
+    return WRITTEN_COLUMNS
+        .filter(c => typeof data[c] === 'string' && data[c].trim())
+        .map(c => ({ column: c, text: data[c].slice(0, 2000) }));
 }

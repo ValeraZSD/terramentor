@@ -20,8 +20,14 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const RETURN_PATH = '/api/sync-client/return';
-/** How long a code, and a hand-over, waits. */
-export const HANDOVER_TTL_MS = 10 * 60_000;
+/**
+ * How long the desktop waits for the browser to come back: thirty minutes, as
+ * long as the site keeps the connect page's parameters, so a sign-up confirmed
+ * by a mailed link still finishes. The one-time code is made at the press of
+ * Connect and lives ten minutes from there.
+ */
+export const HANDOVER_TTL_MS = 30 * 60_000;
+export const CODE_TTL_MS = 10 * 60_000;
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 const TOKEN = /^[A-Za-z0-9_-]{32,128}$/;
@@ -66,7 +72,7 @@ export function cleanName(name) {
  * `make` keeps at most `max` codes waiting; `take` spends a code whether or not
  * its verifier matches, so a code cannot be guessed at.
  */
-export function createOffers({ ttlMs = HANDOVER_TTL_MS, max = 20 } = {}) {
+export function createOffers({ ttlMs = CODE_TTL_MS, max = 20 } = {}) {
     const codes = new Map();
     const sweep = (now) => { for (const [c, o] of codes) if (o.expires <= now) codes.delete(c); };
     return {
