@@ -514,9 +514,11 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
     const kept = (state.kept ?? 0) > 0;
     const stayed = (state.files?.local ?? 0) > 0 || state.clockWarning || kept
         || (lines > 0 && !!state.notices?.includes('library_full'));
+    // Files the account holds that have not come down yet are not "up to date" either.
+    const downloads = state.files?.waiting ?? 0;
     const label = syncing ? <Status tone="sync">{t("Syncing…")}</Status>
         : stayed ? <Status tone="warn">{t("Not everything could sync")}</Status>
-        : lines > 0 ? <Status tone="idle">{t("Some changes are not synced yet")}</Status>
+        : lines > 0 || downloads > 0 ? <Status tone="idle">{t("Some changes are not synced yet")}</Status>
         : <Status tone="ok">{t("Up to date")}</Status>;
     // Changes that simply wait for the next round are said here, once
     // (`soonLines`); a row of their own read as a second problem. Only the
@@ -605,6 +607,16 @@ function WaitingRows({ state }: { state: SyncState }) {
             />,
         );
     }
+    // Files the account holds that have not come down yet: the next rounds
+    // fetch them (a first copy counts its own).
+    if (files && files.waiting > 0 && ['idle', 'offline', 'paused', 'error'].includes(state.phase ?? '')) {
+        rows.push(
+            <SettingRow
+                key="downloads"
+                label={t("{{count}} files not on this computer yet", { count: files.waiting })}
+            />,
+        );
+    }
     const lines = state.waiting?.lines ?? 0;
     // Removed: the state above says they are kept and go up on connecting
     // again. Offline, paused or failed, it says when the next try is.
@@ -662,18 +674,27 @@ const KEPT_REASON: Record<string, string> = {
 function KeptList({ active, press, count, locale }: { active: boolean; press: boolean; count: number; locale: string }) {
     const { t } = useTranslation();
     const [items, setItems] = useState<SyncKeptItem[] | null>(null);
+    // A list that did not load is not an empty list: the section stays, with Try again.
+    const [failed, setFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    // Only dismissals still on their way: a later version can take a freed id.
     const [gone, setGone] = useState<Set<number>>(new Set());
     useEffect(() => {
         if (!active) return;
         let live = true;
-        api.getSyncKept().then(r => { if (live) setItems(r.kept); }).catch(() => { if (live) setItems([]); });
+        api.getSyncKept()
+            .then(r => { if (live) { setItems(r.kept); setFailed(false); } })
+            .catch(() => { if (live) setFailed(true); });
         return () => { live = false; };
-    }, [active, count]);
+    }, [active, count, attempt]);
     const shown = (items ?? []).filter(i => !gone.has(i.id));
-    if (items && shown.length === 0) return null;
+    if (!failed && items && shown.length === 0) return null;
     const dismiss = async (id: number) => {
         setGone(s => new Set(s).add(id));
-        try { await api.forgetSyncKept(id); } catch { setGone(s => { const n = new Set(s); n.delete(id); return n; }); }
+        let done = false;
+        try { await api.forgetSyncKept(id); done = true; } catch { /* it stays listed */ }
+        if (done) setItems(list => list?.filter(i => i.id !== id) ?? list);
+        setGone(s => { const n = new Set(s); n.delete(id); return n; });
         void refreshSyncState();
     };
     return (
@@ -681,7 +702,13 @@ function KeptList({ active, press, count, locale }: { active: boolean; press: bo
             <h2 className={GROUP_CAPTION}>{t("Kept on this computer")}</h2>
             <div className="mb-2 px-1"><SettingNote>{t("Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.")}</SettingNote></div>
             <div className="divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
-                {items === null && <StateRow busy label={t("Loading…")} />}
+                {items === null && !failed && <StateRow busy label={t("Loading…")} />}
+                {failed && (
+                    <SettingRow
+                        label={t("Could not load this list")}
+                        control={<Button onClick={() => setAttempt(n => n + 1)}>{t("Try again")}</Button>}
+                    />
+                )}
                 {shown.map(item => {
                     const kind = t(TABLE_WORD[item.table] ?? k("Item"));
                     // With no text of its own the kind heads the item; the line under it

@@ -6,7 +6,8 @@
 //     looking at both libraries, the first copy, a round);
 //   - every 5 s while the Sync section is on screen;
 //   - every 15 s while this computer is connected (cheap: a local read);
-//   - never on a copy that cannot connect (`available: false`).
+//   - never on a copy that cannot connect (`available: false`);
+//   - while no read has answered yet: after 2, 5 and 15 s, then each minute.
 // It also tells the computer when the window gets focus (a round, unless one
 // ran a moment ago), and when a round brought changes from the account, it
 // reloads what the open screens show, so an edit made on another computer
@@ -17,7 +18,7 @@
 
 import { useEffect, useState } from 'react';
 import { api, EVIDENCE_CHANGED } from '../api';
-import { useStore } from '../store';
+import { refreshCourse, useStore } from '../store';
 import type { SyncPhase, SyncState } from '../types';
 
 const BUSY: ReadonlySet<SyncPhase> = new Set(['waiting', 'checking', 'copying', 'syncing']);
@@ -31,7 +32,10 @@ let watchers = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let reading: Promise<void> | null = null;
 let started = false;
-let lastRoundAt: number | null = null;
+let seenChanges: number | null = null;
+// Reads that went unanswered in a row while the state is still unknown.
+let failedReads = 0;
+const UNKNOWN_RETRY_MS = [2000, 5000, 15_000, 60_000];
 
 function publish(s: SyncState | null) {
     shared = s;
@@ -39,7 +43,10 @@ function publish(s: SyncState | null) {
 }
 
 function nextDelay(s: SyncState | null): number | null {
-    if (!s?.available) return null;
+    // Never read yet and the last read failed: ask again, slower each time.
+    // A copy that said it cannot connect (`available: false`) is not asked again.
+    if (s == null) return failedReads > 0 ? UNKNOWN_RETRY_MS[Math.min(failedReads, UNKNOWN_RETRY_MS.length) - 1] : null;
+    if (!s.available) return null;
     if (s.phase && BUSY.has(s.phase)) return BUSY_MS;
     if (watchers > 0) return WATCHED_MS;
     return s.connection ? CONNECTED_MS : null;
@@ -52,16 +59,21 @@ function schedule() {
     if (delay != null && document.visibilityState !== 'hidden') timer = setTimeout(() => void refreshSyncState(), delay);
 }
 
-/** A round that brought changes: the open screens read the library again. */
+/**
+ * Rounds that brought changes: the open screens read the library again (the
+ * course list, the open course's outline, plan and dashboard). Counted by the
+ * computer (`changes`), so rounds between two reads (a hidden window reads
+ * nothing) still count, and the first round after this screen's first read
+ * does too; the first read itself is what the screens already show.
+ */
 function noticeRound(s: SyncState) {
-    const at = s.lastRound?.at ?? null;
-    if (at == null || at === lastRoundAt) return;
-    const first = lastRoundAt == null;
-    lastRoundAt = at;
-    if (first || !s.lastRound?.applied) return;
-    const store = useStore.getState();
-    void store.loadProjects({ silent: true });
-    if (store.currentProjectId) void store.refreshNodes();
+    const n = s.changes;
+    if (typeof n !== 'number') return;
+    const before = seenChanges;
+    seenChanges = n;
+    if (before == null || n === before) return;
+    void useStore.getState().loadProjects({ silent: true });
+    if (useStore.getState().currentProjectId) void refreshCourse().catch(() => undefined);
     window.dispatchEvent(new Event(EVIDENCE_CHANGED));
 }
 
@@ -75,10 +87,12 @@ export function refreshSyncState(fresh = false): Promise<void> {
     reading = (async () => {
         try {
             const s = await api.getSyncState();
+            failedReads = 0;
             noticeRound(s);
             publish(s);
         } catch {
             // Not answered (a lock, a restart): keep what is shown, ask again later.
+            failedReads++;
         } finally {
             reading = null;
             schedule();

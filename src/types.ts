@@ -3074,6 +3074,8 @@ export interface SyncState {
     choice?: { here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean } | null;
     firstCopy?: { way: 'up' | 'down'; up: { left: number; total: number }; down: { done: number; total: number } } | null;
     lastRound?: { at: number; sent: number; accepted: number; merged: number; refused: number; held: number; pulled: number; applied: number; waiting: number; filesUp: number; filesDown: number } | null;
+    /** Rounds that brought rows from the account since the app started: moves whenever the library changed. */
+    changes?: number;
     lastAttemptAt?: number | null;
     retryAt?: number | null;
     paused?: { refused: string | null; side: string | null } | null;

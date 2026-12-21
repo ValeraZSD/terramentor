@@ -74,13 +74,16 @@ const settle = async (w) => { for (let i = 0; i < 8; i++) await new Promise(r =>
 
 const MASTER = 'https://learn.terramentor.com';
 const HOST = 'learn.terramentor.com';
+// One instant for the fixtures and for every page's clock (`show`): "2 minutes
+// ago" is read against the same now the fixture was written at.
+const NOW = Date.parse('2026-12-21T12:00:00Z');
 const counts = (courses, topics, cards, files = 0) => ({ courses, topics, cards, reviews: 0, files });
 const base = { available: true, onComputer: true, mayPress: true, phase: 'off', defaultMaster: MASTER, isMaster: false,
     connection: null, handover: null, connectError: null, choice: null, firstCopy: null, lastRound: null,
     lastAttemptAt: null, retryAt: null, paused: null, offline: null, error: null, waiting: { lines: 0, inbox: 0 },
     kept: 0, files: null, clockWarning: false, storage: null, notices: [], backup: null };
 const connection = { url: `${MASTER}/`, host: HOST, label: 'ana@example.org', name: 'Study PC', connectedAt: '2026-12-20T10:00:00Z' };
-const on = (more) => ({ ...base, phase: 'idle', connection, lastRound: { at: Date.now() - 120_000, sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, pulled: 0, applied: 0, waiting: 0, filesUp: 0, filesDown: 0 }, ...more });
+const on = (more) => ({ ...base, phase: 'idle', connection, lastRound: { at: NOW - 120_000, sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, pulled: 0, applied: 0, waiting: 0, filesUp: 0, filesDown: 0 }, ...more });
 
 /**
  * A fresh page. `what` is 'sync' (the Settings section) or 'connect' (the
@@ -119,6 +122,7 @@ async function show(what, routes, url = 'http://localhost/settings#sync', layout
         return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json' } });
     };
     w.console.warn = () => { }; w.console.error = () => { };
+    w.Date.now = () => NOW;
     w.eval(bundle);
     const { mount, act } = w.__gate;
     const r = mount(w.document.getElementById('root'), what);
@@ -182,7 +186,7 @@ if (bundle) {
         routes['POST /api/sync-client/connect'] = () => {
             routes[STATE] = async () => {
                 await held;
-                return { ...base, phase: 'waiting', handover: { page: `${MASTER}/connect?state=abc`, host: HOST, startedAt: Date.now(), expiresAt: Date.now() + 1_800_000 } };
+                return { ...base, phase: 'waiting', handover: { page: `${MASTER}/connect?state=abc`, host: HOST, startedAt: NOW, expiresAt: NOW + 1_800_000 } };
             };
             return { url: `${MASTER}/connect?state=abc`, opened: true };
         };
@@ -264,7 +268,7 @@ if (bundle) {
     {
         const page = `${MASTER}/connect?state=abc`;
         const routes = {
-            [STATE]: { ...base, phase: 'waiting', handover: { page, host: HOST, startedAt: Date.now(), expiresAt: Date.now() + 1_800_000 } },
+            [STATE]: { ...base, phase: 'waiting', handover: { page, host: HOST, startedAt: NOW, expiresAt: NOW + 1_800_000 } },
         };
         routes['POST /api/sync-client/cancel'] = () => (routes[STATE] = { ...base });
         const s = await show('sync', routes);
@@ -412,7 +416,7 @@ if (bundle) {
             ['going up', copying('up'),
                 ['Putting your library online is not finished: your account at learn.terramentor.com holds only part of it. This computer keeps the whole library.'],
                 ['stays whole on this computer and in your account', 'The backup saved before the first sync']],
-            ['coming down, a backup saved', copying('down', { backup: { file: 'Terramentor-before-sync.db', at: Date.now() } }),
+            ['coming down, a backup saved', copying('down', { backup: { file: 'Terramentor-before-sync.db', at: NOW } }),
                 ['Copying your library to this computer is not finished: this computer holds only part of it. The whole library stays in your account at learn.terramentor.com.',
                     "The backup saved before the first sync is in this library's folder."],
                 ['stays whole on this computer and in your account']],
@@ -477,12 +481,12 @@ if (bundle) {
                 ['This computer was removed from your account', 'It was removed in your account, on the website or on another of your devices.',
                     'Nothing here was deleted, and changes made here since are kept. Connect again and they go up.'], 'Connect again'],
             // "Sync stopped" beside "Next try at": rounds go on being tried, so it never said stopped.
-            ['the server answered with an error', on({ phase: 'error', error: { kind: 'failed', status: 500 }, retryAt: Date.now() + 60_000 }),
+            ['the server answered with an error', on({ phase: 'error', error: { kind: 'failed', status: 500 }, retryAt: NOW + 60_000 }),
                 ['Sync did not finish', `${HOST} answered with an error. Your changes are kept on this computer.`, 'Next try at'], 'Try now'],
             ['something failed on the way', on({ phase: 'error', error: { kind: 'failed', status: null } }),
                 ['Sync did not finish', `Something went wrong on the way to ${HOST}. Your changes are kept on this computer.`], 'Try now'],
             // A refusal is not tried again on a clock: no time is promised.
-            ['the server turned the changes away', on({ phase: 'paused', paused: { refused: 'bad_value', side: null }, retryAt: Date.now() + 60_000 }),
+            ['the server turned the changes away', on({ phase: 'paused', paused: { refused: 'bad_value', side: null }, retryAt: NOW + 60_000 }),
                 ['Paused', `${HOST} did not accept this computer's changes. They wait here, and nothing is lost. If this keeps happening, update Terramentor.`], 'Try now'],
         ];
         for (const [name, state, words, press] of cases) {
@@ -557,6 +561,13 @@ if (bundle) {
         const at = ['This computer\'s clock is ahead', '2 files only on this computer', '3 changes waiting to go up'].map(x => t.indexOf(x));
         check('the clock row above the files and the changes', at.every(i => i >= 0) && at[0] < at[1] && at[1] < at[2], `${at.join(',')} ${t}`);
         s.close();
+        // Files the account holds that did not come down yet (a part that
+        // did not arrive this round) are not "up to date" either.
+        const d = await show('sync', { [STATE]: on({ files: { named: 4, here: 2, waiting: 2, local: 0, localReasons: {} } }) });
+        const dt = d.text();
+        check('files still to come down: not "Up to date", and how many', !dt.includes('Up to date')
+            && dt.includes('Some changes are not synced yet') && dt.includes('2 files not on this computer yet'), dt);
+        d.close();
     }
 
     section('storage, files kept here, changes waiting');
@@ -581,7 +592,7 @@ if (bundle) {
     section('the backup before the first sync');
     {
         const file = 'before-sync-2026-12-21T08-58-12-417Z.db';
-        const s = await show('sync', { [STATE]: on({ backup: { file: `C:\\data\\${file}`, at: Date.now() - 600_000 } }) });
+        const s = await show('sync', { [STATE]: on({ backup: { file: `C:\\data\\${file}`, at: NOW - 600_000 } }) });
         check('it says when and where', s.text().includes("Saved 10 minutes ago in this library's folder."), s.text());
         // Every reader called the name noise, and at a phone's width it took
         // four lines on every screen; the folder holds one before-sync file.
@@ -618,14 +629,58 @@ if (bundle) {
         check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Front', s.q('dt').map(d => d.textContent).join('|'));
         const dismiss = s.q('button').filter(b => b.textContent.trim() === 'Dismiss');
         check('a Dismiss per item', dismiss.length === 2, String(dismiss.length));
+        // As the computer answers once the item is forgotten.
         routes[STATE] = on({ kept: 1 });
+        routes['GET /api/sync-client/kept'] = { kept: [kept[1]] };
         if (dismiss[0]) await s.press(dismiss[0]);
         check('Dismiss forgets that item on the computer', s.sent('DELETE', '/api/sync-client/kept/7').length === 1);
         check('…and it leaves the list', !/Photosynthesis/.test(s.text()), s.text());
+        // The computer numbers kept versions again from the highest left: a
+        // new one can take the number an item had when it was dismissed.
+        routes['GET /api/sync-client/kept'] = { kept: [{ ...kept[0], title: 'Respiration' }, kept[1]] };
+        routes[STATE] = on({ kept: 2 });
+        routes['POST /api/sync-client/now'] = { ok: true };
+        await s.press(s.button('Sync now'));
+        check('a later version under a dismissed item\'s number is listed', /Respiration/.test(s.text()), s.text());
         s.close();
+        // A list that could not be read is not an empty list.
+        const failing = { [STATE]: on({ kept: 2 }), 'GET /api/sync-client/kept': { status: 500, body: { error: 'locked' } } };
+        const f = await show('sync', failing);
+        check('a list that did not load says so, and the section stays', /Kept on this computer/.test(f.text()) && f.text().includes('Could not load this list'), f.text());
+        failing['GET /api/sync-client/kept'] = { kept };
+        if (f.button('Try again')) await f.press(f.button('Try again'));
+        check('…Try again reads it again', /Photosynthesis/.test(f.text()) && !f.text().includes('Could not load this list'), f.text());
+        f.close();
         const e = await show('sync', { [STATE]: on({ kept: 0 }), 'GET /api/sync-client/kept': { kept: [] } });
         check('nothing kept: no list', !/Kept on this computer/.test(e.text()));
         e.close();
+    }
+
+    section('the state is read again after a first read that failed');
+    {
+        let reads = 0;
+        const s = await show('sync', { [STATE]: () => (++reads === 1 ? { status: 503, body: { error: 'starting' } } : on({})) });
+        // The hook asks again after 2 s (useSyncState `UNKNOWN_RETRY_MS`): real time, the page's own timers.
+        await new Promise(r => setTimeout(r, 2600));
+        await s.flush();
+        check('a failed first read is followed by another, and the state shows', reads >= 2 && s.text().includes('Up to date'), `${reads} ${s.text()}`);
+        s.close();
+    }
+
+    section('rounds that brought changes reload the open screens');
+    {
+        // Two rounds while the window read nothing: the one that brought rows,
+        // then an empty one. `lastRound` names only the empty one; the
+        // computer's count of rounds with changes moved.
+        const routes = { [STATE]: on({ changes: 1 }), 'POST /api/sync-client/now': { ok: true }, 'GET /api/projects': [] };
+        const s = await show('sync', routes);
+        check('the first read reloads nothing: the screens show it already', s.sent('GET', '/api/projects').length === 0);
+        routes[STATE] = on({ changes: 3, lastRound: { at: NOW - 5_000, sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, pulled: 0, applied: 0, waiting: 0, filesUp: 0, filesDown: 0 } });
+        await s.press(s.button('Sync now'));
+        check('…a later read after rows came reloads the courses, even when the newest round was empty', s.sent('GET', '/api/projects').length === 1);
+        await s.press(s.button('Sync now'));
+        check('…and the same count again reloads nothing', s.sent('GET', '/api/projects').length === 1);
+        s.close();
     }
 
     section('a phone reading without the password: the state, no presses');

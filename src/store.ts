@@ -1512,7 +1512,7 @@ function emptiedBy(before: Node[], after: Node[], parentId: number | null): Empt
 }
 
 /** Nodes, then the plan figures and the dashboard the course's shape feeds. */
-async function refreshCourse() {
+export async function refreshCourse() {
     const { refreshNodes, loadPaceData, loadDashboard, currentProjectId, projects } = useStore.getState();
     await refreshNodes();
     if (!currentProjectId) return;
