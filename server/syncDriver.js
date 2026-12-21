@@ -91,6 +91,8 @@ export function createSyncDriver(deps) {
         choiceMaster: null,
         // Bumped by Cancel and Turn off: a claim that began before either is not written.
         connectOp: 0,
+        /** @type {Promise<void> | null} the claim now out, if any */
+        claimDone: null,
         firstCopy: null,
         firstTotal: 0,
         running: null,
@@ -213,6 +215,9 @@ export function createSyncDriver(deps) {
         }
         s.notices.delete('library_full');
         const rows = await syncRound(db, master, { now: now(), askOnNewMaster: true });
+        // Counted before the file step: rows already applied stay applied
+        // when the files fail, and the screens must still reload.
+        if (rows.applied > 0) s.changes++;
         if (rows.paused) {
             if (rows.paused.refused === 'master_changed') return survey(master, { replaced: true });
             s.paused = rows.paused;
@@ -227,7 +232,6 @@ export function createSyncDriver(deps) {
         s.paused = files.paused ?? null;
         s.mark = mark;
         s.clockWarning = !!rows.clockWarning;
-        if (rows.applied > 0) s.changes++;
         s.lastRound = {
             at: now(), sent: rows.sent, accepted: rows.accepted, merged: rows.merged, refused: rows.refused, held: rows.held,
             pulled: rows.pulled, applied: rows.applied, waiting: rows.waiting, filesUp: files.sent ?? 0, filesDown: files.fetched ?? 0,
@@ -406,8 +410,15 @@ export function createSyncDriver(deps) {
         if (now() - h.startedAt > HANDOVER_TTL_MS) return { ok: false, reason: 'expired' };
         if (error) return { ok: false, reason: 'cancelled' };
         if (typeof code !== 'string' || !code) return { ok: false, reason: 'unknown' };
-        s.claiming = true;
+        // One claim at a time: a claim cancelled while out may still answer,
+        // and its undo must not turn sync off under the claim after it.
         const op = s.connectOp;
+        const prior = s.claimDone;
+        let release = () => {};
+        s.claimDone = new Promise((r) => { release = r; });
+        try { await prior; } catch { /* the claim before ended either way */ }
+        if (op !== s.connectOp) { release(); return { ok: false, reason: 'cancelled' }; }
+        s.claiming = true;
         const wasOn = syncIsOn(db);
         const undo = () => { if (!wasOn && syncIsOn(db) && !isMaster(db)) disableSync(db); };
         try {
@@ -447,7 +458,7 @@ export function createSyncDriver(deps) {
             s.error = null;
             s.account = conn.label ? { label: conn.label, storage: null } : null;
             s.accountAt = 0;
-        } finally { s.claiming = false; }
+        } finally { s.claiming = false; release(); }
         kick('connected');
         return { ok: true, label: s.connection.label };
     }

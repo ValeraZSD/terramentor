@@ -304,6 +304,37 @@ console.log('--- the hand-over ---');
         [result.reason, k.secrets.has(CONNECTION_SECRET), syncIsOn(k.db), k.status().phase], ['cancelled', false, false, 'off']);
     check('…and the key the master gave is given back', listDevices().some(x => x.via === 'sync' && x.name === 'cancelled-claim'), false);
 
+    // Cancel during a claim, then Connect again at once: the late answer to
+    // the first claim must not turn sync off under the second one.
+    const r2 = desktop('reconnected');
+    const holds = [];
+    r2.net.hook = async (url) => {
+        if (url.includes('/api/sync/connect/claim')) await new Promise(r => { holds.push(r); });
+        return null;
+    };
+    const claimFor = async () => {
+        const st = await browserConnect(r2, { pressConnect: false });
+        const of = await post('/api/sync/connect/offer', { challenge: st.p.challenge, state: st.p.state, name: st.p.name, return: st.p.return });
+        const to = new URL(of.body.redirect);
+        return r2.driver.finishConnect({ code: to.searchParams.get('code'), state: to.searchParams.get('state') });
+    };
+    const first = claimFor();
+    while (holds.length < 1) await new Promise(r => setTimeout(r, 5));
+    r2.driver.cancelConnect();
+    const second = claimFor();
+    await new Promise(r => setTimeout(r, 30));
+    holds[0]();
+    const firstResult = await first;
+    while (holds.length < 2) await new Promise(r => setTimeout(r, 5));
+    holds[1]();
+    const secondResult = await second;
+    r2.net.hook = null;
+    await r2.idle();
+    check('Cancel, then Connect again while the first claim was out: the second connects with sync on',
+        [firstResult.reason, secondResult.ok, syncIsOn(r2.db), r2.secrets.has(CONNECTION_SECRET)], ['cancelled', true, true, true]);
+    await r2.driver.disconnect();
+    await r2.idle();
+
     const page = await req('GET', '/api/sync-client/return?code=x&state=y');
     check('the return page on an app that started no hand-over says so, under a strict policy',
         [page.status, /Nothing to finish/.test(page.body), page.headers.get('content-security-policy')?.startsWith("default-src 'none'"), page.headers.get('referrer-policy')],
@@ -414,6 +445,24 @@ console.log('--- "anything new?" ---');
     A.driver.syncNow();
     await A.idle();
     check('…an empty round does not', A.status().changes - changesBefore, 1);
+    // Rows applied, then the file step lost the network: the rows are in the
+    // library, so the screens must still reload.
+    Bd.run("UPDATE flashcards SET back = 'changed on B again' WHERE front = 'Chemistry front 0.0'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    const note = A.stores.media.put(Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 200 }, (_, i) => (i * 7) % 256)]));
+    A.run("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'note.jpg', 'image/jpeg', 'image', ?)",
+        A.one('SELECT id FROM projects ORDER BY id LIMIT 1').id, note.hash, note.size);
+    let fileAsks = 0;
+    A.net.hook = async (url) => { if (url.includes('/api/sync/files')) { fileAsks++; throw new TypeError('fetch failed'); } return null; };
+    A.driver.syncNow();
+    await A.idle();
+    A.net.hook = null;
+    check('…(the file step did fail)', fileAsks > 0, true);
+    check('rows applied before the file step failed still move the change count',
+        [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.status().changes - changesBefore], ['changed on B again', 2]);
+    A.driver.syncNow();
+    await A.idle();
     const quiet = A.net.requests.length;
     clock += NEWS_EVERY_MS + 1000;
     A.driver._tick();
