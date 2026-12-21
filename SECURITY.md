@@ -138,6 +138,20 @@ different cases, covered with the other limits under "What is NOT protected".
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
     of the one window or tab you shared (in the desktop app on Windows, of the one program you
     picked and its pop-ups).
+  - **(h) Sync of a desktop library**, which is **off until you connect it** (Settings → Sync →
+    Put this library online). It reaches one address: `https://learn.terramentor.com`, or the
+    server named by `TERRAMENTOR_SYNC_MASTER`. That address must be `https`; plain `http` is
+    accepted only on this machine or with `TERRAMENTOR_SYNC_ALLOW_HTTP=1`. Connecting opens
+    that server's sign-in page in your browser and then sends it the one-time code, a PKCE
+    verifier, this library's device ID and the computer name you see in Settings; the server
+    answers with a key for this computer. While connected, the server receives the library's
+    changes (courses, cards, notes and progress) and the stored files
+    they use, and sends back the changes and files made on your other devices, plus the
+    account label and storage used shown on the Sync screen. The key and the address live in
+    the credentials file (`server/secrets.js`), never in the library, and go only to that
+    address as a `Bearer` header. Every request goes through `localEndpointFetch`
+    (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
+    followed. **Turn off** gives the key back to the server and stops all of it.
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -1514,6 +1528,9 @@ about ten minutes:
    connection still being opened at that moment closes as soon as it opens). If the AI features
    above also use a Gemini key, they reach the same host: check the teacher with them pointed
    elsewhere.
+   With a desktop library connected under Settings → Sync, the app also reaches the sync server
+   it connected to (`learn.terramentor.com` unless `TERRAMENTOR_SYNC_MASTER` names another), and
+   nothing once you press **Turn off**.
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.
