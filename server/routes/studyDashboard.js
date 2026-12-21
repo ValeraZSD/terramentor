@@ -20,7 +20,7 @@ const app = routeTable('studyDashboard');
 app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
     const { projectId } = req.params;
     const project = db.prepare('SELECT * FROM live_projects projects WHERE id = ?').get(projectId);
-    if (!project) return res.status(404).json(keyed('Project not found'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
 
     try {
         const todayDate = studyToday();

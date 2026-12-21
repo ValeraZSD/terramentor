@@ -238,6 +238,84 @@ section('a date marked "cannot move" is read-only in the panel and has no Remove
     w.close();
 }
 
+// The panel is the one place a course's dates change, so it carries what the
+// card's old date fields did: the alert waits for a whole year, and Remove
+// schedule confirms, writes and closes.
+section('the plan panel: a year typed digit by digit, and Remove schedule');
+{
+    const { w, g, host } = page((url) => /\/pace(\?|$)/.test(url)
+        ? { ok: false, status: 500, body: { error: 'down' } }
+        : { ok: true, status: 200, body: {} });
+    const course = { id: 11, name: 'Geology', kind: 'curriculum', start_date: '2026-11-01', deadline: '2027-02-01', study_days: '[1,2,3,4,5]', deadline_fixed: 0 };
+    const removed = [], closes = [], asked = [];
+    g.useStore.setState({
+        showScheduleModal: false, scheduleModalProjectId: 11, projects: [course], tree: [], paceData: null,
+        setShowScheduleModal: (v) => { closes.push(v); g.useStore.setState({ showScheduleModal: v }); },
+        scheduleProject: async () => true,
+        showConfirm: async (opts) => { asked.push(opts); return true; },
+        removeSchedule: async (...a) => { removed.push(a); return true; },
+    });
+    g.mount(host, g.h(g.ScheduleModal));
+    await g.act(async () => { g.useStore.setState({ showScheduleModal: true }); await settle(); });
+    const doc = w.document;
+    const deadlineField = () => doc.querySelectorAll('input[type="date"]')[1];
+    const alertSaid = () => [...doc.querySelectorAll('[role="dialog"] [role="alert"]')].some(a => /before the start/.test(a.textContent));
+    const type = async (value) => {
+        await g.act(async () => {
+            const set = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set;
+            set.call(deadlineField(), value);
+            deadlineField().dispatchEvent(new w.Event('input', { bubbles: true }));
+            await settle();
+        });
+    };
+    const partial = [];
+    for (const year of ['0002', '0020', '0202']) { await type(`${year}-02-01`); partial.push(alertSaid()); }
+    check('a year typed digit by digit raises no alert on each digit', partial.every(x => !x), partial.join(' '));
+    check('…while the field is marked wrong all along', deadlineField()?.getAttribute('aria-invalid') === 'true');
+    await type('2026-02-01');
+    check('a whole year before the start says so', alertSaid());
+    await type('2027-02-01');
+    const remove = [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Remove schedule');
+    check('a course with dates offers Remove schedule', !!remove);
+    await g.act(async () => { remove?.click(); await settle(); });
+    check('Remove schedule asks first', asked.length === 1 && asked[0].confirmLabel === 'Remove schedule', JSON.stringify(asked));
+    check('…then removes that course\'s schedule', removed.length === 1 && removed[0][0] === 11, JSON.stringify(removed));
+    check('…and closes the panel', closes.at(-1) === false, JSON.stringify(closes));
+    w.close();
+}
+{
+    // A course with no topics and no cards yet: the scheduler refuses it
+    // ("Add topics first"), so its dates go as a plain course write.
+    const { w, g, host } = page((url) => /\/pace(\?|$)/.test(url)
+        ? { ok: false, status: 500, body: { error: 'down' } }
+        : { ok: true, status: 200, body: {} });
+    const empty = { id: 12, name: 'Astronomy', kind: 'curriculum', start_date: null, deadline: null, study_days: '[1,2,3,4,5]', deadline_fixed: 0, topic_count: 0, card_count: 0 };
+    const scheduled = [], written = [];
+    g.useStore.setState({
+        showScheduleModal: false, scheduleModalProjectId: 12, projects: [empty], tree: [], paceData: null,
+        setShowScheduleModal: () => { },
+        scheduleProject: async (...a) => { scheduled.push(a); return true; },
+        updateProject: async (...a) => { written.push(a); return true; },
+    });
+    g.mount(host, g.h(g.ScheduleModal));
+    await g.act(async () => { g.useStore.setState({ showScheduleModal: true }); await settle(); });
+    const doc = w.document;
+    await g.act(async () => {
+        const set = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set;
+        const [from, to] = doc.querySelectorAll('input[type="date"]');
+        set.call(from, '2027-01-04'); from.dispatchEvent(new w.Event('input', { bubbles: true }));
+        set.call(to, '2027-06-01'); to.dispatchEvent(new w.Event('input', { bubbles: true }));
+        await settle();
+    });
+    const saveBtn = [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save');
+    await g.act(async () => { saveBtn?.click(); await settle(); });
+    check('a course with nothing to lay out yet still saves its dates, as a plain write',
+        scheduled.length === 0 && written.length === 1 && written[0][0] === 12
+            && written[0][1].start_date === '2027-01-04' && written[0][1].deadline === '2027-06-01' && written[0][1].study_days === '[1,2,3,4,5]',
+        JSON.stringify({ scheduled, written }));
+    w.close();
+}
+
 // ---------------------------------------------------------------------------
 section('an import with several warnings keeps them apart');
 const asFile = (name) => new File(['{"project":{"name":"Course"},"nodes":[]}'], name, { type: 'application/json' });
@@ -345,7 +423,7 @@ section('the course header names the verdict, never the plan\'s day count');
 section('a delete of a project already gone still refreshes the list');
 {
     const { w, g, fetched } = page((url) => /\/api\/projects\/7$/.test(url)
-        ? { ok: false, status: 404, body: { error: 'Project not found' } }
+        ? { ok: false, status: 404, body: { error: 'Course not found' } }
         : /\/api\/projects(\?|$)/.test(url) ? { ok: true, status: 200, body: [] } : { ok: true, status: 200, body: {} });
     g.useStore.setState({ projects: [{ id: 7, name: 'Gone already', kind: 'curriculum' }], toasts: [] });
     await g.useStore.getState().deleteProject(7);
@@ -372,7 +450,7 @@ section('undoing an Anki import whose course is already gone closes the importer
 {
     const { w, g, host, fetched } = page((url) => /\/api\/import\/anki\/commit$/.test(url)
         ? { ok: true, status: 200, body: { projectId: 9, name: 'Fixture deck', imported: 1, skipped: 0, skipReasons: {}, decks: 1 } }
-        : /\/api\/projects\/9$/.test(url) ? { ok: false, status: 404, body: { error: 'Project not found' } }
+        : /\/api\/projects\/9$/.test(url) ? { ok: false, status: 404, body: { error: 'Course not found' } }
             : /\/api\/projects(\?|$)/.test(url) ? { ok: true, status: 200, body: [] } : { ok: true, status: 200, body: {} });
     // The upload is XHR (progress events); the rest is fetch.
     g.api.inspectAnkiDeck = async () => ({

@@ -231,7 +231,7 @@ export default function VaultPanel({
         if (files.length > BULK_CONFIRM_THRESHOLD) {
             const confirmed = await showConfirm({
                 title: tr("Add {{length}} files?", { count: files.length, length: files.length }),
-                message: tr("Add {{length}} documents to this project's vault. Each is text-extracted and indexed for AI context.", { count: files.length, length: files.length }),
+                message: tr("Add {{length}} documents to this course's vault. Each is text-extracted and indexed for AI context.", { count: files.length, length: files.length }),
                 confirmLabel: tr("Add {{length}} files", { count: files.length, length: files.length }),
                 variant: 'info',
             });

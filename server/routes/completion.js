@@ -15,7 +15,7 @@ app.get('/api/projects/:projectId/completion', (req, res) => {
     const { projectId } = req.params;
     try {
         const summary = projectCompletion(projectId);
-        if (!summary) return res.status(404).json(keyed('Project not found'));
+        if (!summary) return res.status(404).json(keyed('Course not found'));
         res.json(summary);
     } catch (err) {
         console.error('[Completion] Error:', err);
