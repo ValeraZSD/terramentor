@@ -439,14 +439,14 @@ export function createSyncDriver(deps) {
         } catch { /* offline: the key stays listed on the master until it is removed there */ }
         try {
             writeSecret(CONNECTION_SECRET, '');
+            if (syncIsOn(db) && !isMaster(db)) disableSync(db);
         } catch (err) {
-            // The credentials file could not be written: the key stays here and
-            // the press fails. Sync goes on (its next round finds the key gone
-            // on the master) rather than ignoring every press from now on.
+            // The credentials file or the library could not be written: the
+            // press fails. Sync goes on (its next round finds the key gone on
+            // the master) rather than ignoring every press from now on.
             s.stopping = false;
             throw err;
         }
-        if (syncIsOn(db) && !isMaster(db)) disableSync(db);
         Object.assign(s, {
             connection: null, handover: null, choice: null, firstCopy: null, removed: false, paused: null, offline: null,
             error: null, failures: 0, retryAt: null, lastRound: null, mark: null, account: null, accountAt: 0,

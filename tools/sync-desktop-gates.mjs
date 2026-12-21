@@ -678,6 +678,20 @@ console.log('--- a sign-up that takes a while, a reloaded tab, a busy server ---
     check('…and sync is not stuck: the next round finds the key gone on the master', L.status().phase, 'removed');
     await L.driver.disconnect();
     check('…and Turn off then goes through', [L.status().phase, L.secrets.has(CONNECTION_SECRET)], ['off', false]);
+    // The library itself cannot be written at Turn off (locked, read-only):
+    // the same, the press fails and sync is not left "stopping".
+    const M = desktop('M');
+    await browserConnect(M);
+    await M.idle();
+    M.db.transaction = () => { throw new Error('the library could not be written'); };
+    const refused = await M.driver.disconnect().then(() => 'done', () => 'refused');
+    delete M.db.transaction;
+    check('a Turn off that cannot write the library fails', refused, 'refused');
+    M.driver.syncNow();
+    await M.idle();
+    check('…and sync is not stuck: the next round finds the key gone on the master', M.status().phase, 'removed');
+    await M.driver.disconnect();
+    check('…and Turn off then goes through', [M.status().phase, M.secrets.has(CONNECTION_SECRET)], ['off', false]);
     clock -= 20 * 60_000;
 
     const B2 = desktop('busy');
