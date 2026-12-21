@@ -398,11 +398,13 @@ export const CUSTOM_SHAPE_GROUPS: readonly { label: string; shapes: readonly Cus
     { label: k("Shapes"), shapes: ['dot', 'circle', 'triangle', 'square', 'hexagon', 'diamond', 'pentagon', 'plus', 'x', 'asterisk'] },
 ];
 
-/** What each offered shape is called (its button's name and tooltip). */
+/** What each offered shape is called (its button's name and tooltip). "Rose
+ *  flower", not "Rose": that key is the colour in ColorField, and most
+ *  languages name the colour and the flower differently. */
 export const CUSTOM_SHAPE_NAMES: Partial<Record<CustomShape, string>> = {
     leaf: k("Leaf"), sprout: k("Sprout"), 'leafy-green': k("Leafy greens"), shrub: k("Shrub"), clover: k("Clover"),
     'tree-pine': k("Pine"), 'tree-deciduous': k("Tree"), 'tree-palm': k("Palm tree"), mountain: k("Mountain"), tent: k("Tent"),
-    flower: k("Blossom"), 'flower-2': k("Flower"), rose: k("Rose"), cherry: k("Cherries"), apple: k("Apple"),
+    flower: k("Blossom"), 'flower-2': k("Flower"), rose: k("Rose flower"), cherry: k("Cherries"), apple: k("Apple"),
     fish: k("Fish"), shell: k("Shell"), waves: k("Waves"), anchor: k("Anchor"), sailboat: k("Sailboat"), turtle: k("Turtle"),
     moon: k("Moon"), star: k("Star"), rocket: k("Rocket"), telescope: k("Telescope"), satellite: k("Satellite"), orbit: k("Orbit"),
     sun: k("Sun"), cloud: k("Cloud"), snowflake: k("Snowflake"), droplet: k("Water drop"), rainbow: k("Rainbow"), umbrella: k("Umbrella"),
