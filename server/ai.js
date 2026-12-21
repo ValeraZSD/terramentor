@@ -1269,6 +1269,9 @@ const VISION_TRANSCRIBE_PROMPT =
 // vision model chosen on the connection in use) applies when that job has no
 // list of its own. Each model in the list gets its own timer, and the next is
 // asked only after a failure another model could fix (aiJobs.js `fallsOver`).
+// `wanted`, when given, is asked right before each model's request leaves,
+// after its probes: once it answers no, nothing is sent and the call ends with
+// an `UnwantedError` no other model is asked to fix.
 export async function transcribeImageToText(png, options = {}) {
     const { signal, model, answered, seenOnly = false } = options;
     const { chainFor } = await aiJobs();
@@ -1436,7 +1439,15 @@ function logFallback(job, index, chain, err) {
     });
 }
 
-async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt, mime = 'image/png' } = {}) {
+/** A picture call's `wanted()`, asked right before a request leaves: a no
+ *  sends nothing, and its error is final, so no other model is asked either. */
+function stillWanted(wanted) {
+    if (typeof wanted === 'function' && !wanted()) {
+        throw Object.assign(new Error('The picture is no longer wanted'), { name: 'UnwantedError', final: true });
+    }
+}
+
+async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000, prompt, mime = 'image/png' } = {}) {
     const instruction = prompt || VISION_TRANSCRIBE_PROMPT;
     const visionModel = settings.model;
     if (!visionModel) throw learnerError('No model selected — choose one in Settings → AI & Models');
@@ -1454,6 +1465,7 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
         if (settings.provider === 'openai') {
             const baseUrl = normalizeOpenAIBaseUrl(settings.baseUrl);
             await routingReady(settings);
+            stillWanted(wanted);
             const res = await wireFetch(settings)(`${baseUrl}/chat/completions`, {
                 method: 'POST',
                 headers: openAIHeaders(settings),
@@ -1504,6 +1516,7 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
         const canThink = await Promise.race([modelSupportsThinking(visionModel, settings, timeoutController.signal), stopped]);
         // A probe stopped mid-question answers no; the stop still ends the call here.
         timeoutController.signal.throwIfAborted();
+        stillWanted(wanted);
         const numPredict = 8192;
         const response = await Promise.race([
             ollama.chat({

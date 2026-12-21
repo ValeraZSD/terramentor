@@ -39,6 +39,9 @@ let onShow = null;
  *  hang-up. */
 const shown = [];
 let onShowDropped = null;
+/** Every model an Ollama picture call was sent to, and told of each. */
+const chatted = [];
+let onChat = null;
 const server = createServer((req, res) => {
     const m = /^\/v1\/models\/(.+)\/endpoints$/.exec(req.url);
     const model = m ? decodeURIComponent(m[1]) : req.url;
@@ -56,6 +59,19 @@ const server = createServer((req, res) => {
             onShow?.(asked, n);
             if (asked === 'stall') return;
             json(200, { capabilities: asked === 'llava-stub' ? ['completion', 'vision'] : ['completion'] });
+        });
+        return;
+    }
+    // An Ollama picture call: which model was sent the picture, then a failure
+    // the next model in a list is asked to fix.
+    if (req.url === '/api/chat') {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+            const asked = JSON.parse(raw || '{}').model;
+            chatted.push(asked);
+            onChat?.(asked);
+            json(500, { error: 'the model failed' });
         });
         return;
     }
@@ -153,6 +169,33 @@ try {
     const stopped = await ai.transcribeImageToText(Buffer.from('not a photo'), { seenOnly: 'listed', signal: AbortSignal.abort() })
         .then(() => 'answered', (e) => e?.name);
     check('...and a picture call from a stopped run asks no model what it sees', stopped === 'AbortError', String(stopped));
+
+    console.log('\n--- a picture no longer wanted is sent to no model ---');
+    const conns = await import('../server/aiConnections.js');
+    const jobs = await import('../server/aiJobs.js');
+    const eyes = conns.addConnection({ kind: 'ollama', baseUrl: `http://127.0.0.1:${PORT}`, model: 'first-eye' });
+    jobs.setJobRoute('vision', [{ connectionId: eyes, model: 'first-eye' }, { connectionId: eyes, model: 'second-eye' }]);
+    const ask = (options) => ai.transcribeImageToText(Buffer.from('a photo'), options).then(() => 'answered', (e) => e?.name || 'failed');
+    const sentTo = () => JSON.stringify(chatted);
+    // Wanted no more while the first model is asked whether it thinks (first,
+    // while that answer is not kept yet): no model is sent the picture.
+    let want = true;
+    onShow = (asked) => { if (asked === 'first-eye') want = false; };
+    const midProbe = await ask({ wanted: () => want });
+    onShow = null;
+    check('a picture no longer wanted while its model is asked whether it thinks is sent to no model',
+        midProbe === 'UnwantedError' && sentTo() === '[]' && shown.includes('first-eye'), `${midProbe}, sent to ${sentTo()}`);
+    chatted.length = 0;
+    const plain = await ask({});
+    check('...a picture call whose first model fails is sent to the next one', sentTo() === '["first-eye","second-eye"]', `${plain}, sent to ${sentTo()}`);
+    // Wanted no more while the first model has the picture: the second is not sent it.
+    want = true;
+    chatted.length = 0;
+    onChat = (asked) => { if (asked === 'first-eye') want = false; };
+    const midCall = await ask({ wanted: () => want });
+    onChat = null;
+    check('...and one no longer wanted while the first model has it is not sent to the next', midCall === 'UnwantedError' && sentTo() === '["first-eye"]', `${midCall}, sent to ${sentTo()}`);
+    jobs.setJobRoute('vision', []);
 
     console.log('\n--- who may act on "listed" ---');
     useModel('vendor/seeing');
