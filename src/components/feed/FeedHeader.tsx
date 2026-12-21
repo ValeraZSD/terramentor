@@ -176,7 +176,7 @@ export default function FeedHeader({ header, loading }: Props) {
                                 onClick={() => openProject(deadline.projectId)}
                                 tone={deadline.paceStatus === 'critical' ? 'red' : deadline.paceStatus === 'falling_behind' ? 'amber' : 'neutral'}
                                 shrink
-                                title={t("{{tooltip}} — open the project", { tooltip })}
+                                title={t("{{tooltip}} — open the course", { tooltip })}
                                 icon={<CalendarClock className="w-3 h-3 shrink-0" aria-hidden="true" />}
                             >
                                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: deadline.color }} aria-hidden="true" />

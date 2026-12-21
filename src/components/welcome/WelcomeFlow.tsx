@@ -328,8 +328,8 @@ export default function WelcomeFlow() {
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{ai.ready ? t("You're set up") : t("Nearly there")}</h1>
                                 <p className="mt-2 text-base text-slate-600 dark:text-slate-300">
                                     {ai.ready
-                                        ? t("Next, create your first project: describe what you want to learn, and the model drafts the course for you to edit.")
-                                        : t("Next, create your first project or import a course.")}
+                                        ? t("Next, create your first course: describe what you want to learn, and the model drafts it for you to edit.")
+                                        : t("Next, create your first course or import one.")}
                                 </p>
                             </div>
                             <ul className="divide-y divide-slate-100 dark:divide-slate-700/60 rounded-lg border border-slate-200 dark:border-slate-700">
@@ -374,7 +374,7 @@ export default function WelcomeFlow() {
                             )}
                             <StepActions onBack={() => setStep(prevStep(3))}>
                                 <Button variant="neutral" onClick={() => void finish('/')}>{t("Go to the home page")}</Button>
-                                <Button variant="primary" onClick={() => void finish('/projects', { create: true })}>{t("Create your first project")}</Button>
+                                <Button variant="primary" onClick={() => void finish('/projects', { create: true })}>{t("Create your first course")}</Button>
                             </StepActions>
                         </div>
                     )}

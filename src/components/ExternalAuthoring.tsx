@@ -316,7 +316,7 @@ export function OutlineBriefPanel({
                         {tr("“{{name}}” is in your library", { name: created.name })}
                     </p>
                     <p className="mt-1 text-sm text-emerald-700/90 dark:text-emerald-300/90 leading-relaxed">
-                        {tr("That was the outline: every topic has a title and a short overview. The teaching itself is written one phase at a time — do the first phase now, or open the project and come back to this whenever you like.")}
+                        {tr("That was the outline: every topic has a title and a short overview. The teaching itself is written one phase at a time — do the first phase now, or open the course and come back to this whenever you like.")}
                     </p>
                 </div>
 
@@ -330,10 +330,10 @@ export function OutlineBriefPanel({
                         onClick={() => onImported(created.id, created.name)}
                         trailing={<ArrowRight className="w-4 h-4" />}
                     >
-                        {tr("Open the project")}
+                        {tr("Open the course")}
                     </Button>
                     <p className="text-sm text-slate-500 dark:text-slate-400 text-center">
-                        {tr("You can come back to this screen from the project's dashboard, under “Add teaching material”.")}
+                        {tr("You can come back to this screen from the course's dashboard, under “Add teaching material”.")}
                     </p>
                 </div>
             </div>
@@ -480,7 +480,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
         return <div className="flex items-center gap-2 py-8 justify-center text-sm text-slate-500 dark:text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> {tr("Loading…")}</div>;
     }
     if (!phases.length) {
-        return <p className="py-6 text-sm text-slate-500 dark:text-slate-400">{tr("This project has no phases to write material for yet.")}</p>;
+        return <p className="py-6 text-sm text-slate-500 dark:text-slate-400">{tr("This course has no phases to write material for yet.")}</p>;
     }
 
     const done = phases.every(p => p.withMaterial >= p.leaves);
@@ -528,7 +528,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
                 </div>
                 {done && (
                     <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-                        {tr("Every topic in this project already has material. Picking a phase again will report it rather than overwrite it.")}
+                        {tr("Every topic in this course already has material. Picking a phase again will report it rather than overwrite it.")}
                     </p>
                 )}
             </Step>

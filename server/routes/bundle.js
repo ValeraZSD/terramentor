@@ -226,7 +226,7 @@ app.get('/api/export/:projectId/bundle', async (req, res) => {
     let built;
     try { built = buildBundleZip(req.params.projectId, bundleOptionsFrom(req.query)); }
     catch (err) { return res.status(500).json(errorBody(err)); }
-    if (!built) return res.status(404).json(keyed('Project not found'));
+    if (!built) return res.status(404).json(keyed('Course not found'));
     return sendArchive(res, built.zip.generateNodeStream({ type: 'nodebuffer', compression: 'DEFLATE' }),
         { filename: `${built.project.name || 'project'}.studyvault` });
 });
@@ -415,7 +415,7 @@ async function importLibraryZip(zip) {
     } catch (e) {
         throw new BundleRefusal(`Invalid library: ${underlying(e)}`);
     }
-    if (!listed.length) throw new BundleRefusal('Invalid library: it lists no projects');
+    if (!listed.length) throw new BundleRefusal('Invalid library: it lists no courses');
 
     const spent = { bytes: 0 };
     const imported = [];
