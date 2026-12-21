@@ -149,7 +149,9 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             // An empty field the learner typed in while a write is out is an
             // address emptied on purpose, on its way: it stays empty.
             const emptying = searxngEditedRef.current && searxngOut > 0;
-            setSearxngUrl((current) => ((!current && !emptying) || current.trim() === before ? read : current));
+            // An empty field equal to an empty saved address is no baseline to
+            // replace: it is either untouched (filled above) or that choice.
+            setSearxngUrl((current) => ((!current && !emptying) || (current.trim() !== '' && current.trim() === before) ? read : current));
         } else {
             if (searxngOut > 0) searxngRead = { address: (settings.searxng_url || '').trim(), savedCount: searxngCountAtOpen.current };
             setSearxngUrl((current) => current || searxngAhead);

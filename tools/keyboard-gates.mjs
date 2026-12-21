@@ -850,6 +850,31 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
         await s.close();
     }
 
+    // No address saved yet: the learner sends one, then empties the field
+    // while it is out, and the read comes back. The emptied field stays empty
+    // though it matches the empty saved address.
+    {
+        const known = await open({ ok: true, values: { searxng_url: '' } });
+        await known.close();
+        let save;
+        const s = await open(null, () => new Promise((yes) => { save = () => yes({ success: true }); }));
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://x.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, '');
+        await s.rerender(snapA);
+        check('nothing saved yet: a field emptied while a save is out stays empty when the read comes back',
+            s.field.value === '', JSON.stringify({ value: s.field.value, puts: s.puts }));
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        save();
+        await settle();
+        await s.close();
+    }
+
     // "Use the default" sent, Settings opened again, "Use the default" sent
     // there too; the first is refused, the second saved. The newer one stays.
     {
