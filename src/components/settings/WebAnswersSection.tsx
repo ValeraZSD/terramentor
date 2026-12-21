@@ -105,10 +105,15 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
 
     // A refused address puts back the saved one, or a newer one still on its
     // way, unless the field has moved on since (typed again, or "Use the
-    // default" pressed while the save was out).
+    // default" pressed while the save was out). The address put back is not
+    // one the learner typed, so a settings read may fill the field again.
     useEffect(() => {
         const putBack = (sent: string) =>
-            setSearxngUrl((current) => (current.trim() === sent ? searxngAhead : current));
+            setSearxngUrl((current) => {
+                if (current.trim() !== sent) return current;
+                searxngEditedRef.current = false;
+                return searxngAhead;
+            });
         searxngRefused.add(putBack);
         return () => { searxngRefused.delete(putBack); };
     }, []);
@@ -146,16 +151,17 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             searxngSaved = read.trim();
             searxngRead = null;
             if (searxngOut === 0) searxngAhead = searxngSaved;
-            // An empty field the learner typed in while a write is out is an
-            // address emptied on purpose, on its way: it stays empty.
-            const emptying = searxngEditedRef.current && searxngOut > 0;
+            // An empty field the learner typed in is an address emptied on
+            // purpose, saved, on its way or still to be left: it stays empty.
+            const emptying = searxngEditedRef.current;
             // An empty field equal to an empty saved address is no baseline to
             // replace: it is either untouched (filled above) or that choice.
             setSearxngUrl((current) => ((!current && !emptying) || (current.trim() !== '' && current.trim() === before) ? read : current));
         } else {
             if (searxngOut > 0) searxngRead = { address: (settings.searxng_url || '').trim(), savedCount: searxngCountAtOpen.current };
-            // The same for an address emptied on purpose while a write is out.
-            setSearxngUrl((current) => current || (searxngEditedRef.current && searxngOut > 0 ? '' : searxngAhead));
+            // The same for an address emptied on purpose, whether or not the
+            // write that was out when Settings opened has come back since.
+            setSearxngUrl((current) => current || (searxngEditedRef.current ? '' : searxngAhead));
         }
         setWebSearch(settings.ai_web_search === 'on');
     }, [snapshot]);

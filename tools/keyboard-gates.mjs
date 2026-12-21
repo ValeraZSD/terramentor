@@ -905,6 +905,56 @@ section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit ke
         await second.close();
     }
 
+    // The same, but B is saved before the read comes back: with no save out
+    // any more, the emptied field is still a choice and stays empty.
+    {
+        const known = await open(snapA);
+        await known.close();
+        let save;
+        const first = await open(snapA, () => new Promise((yes) => { save = () => yes({ success: true }); }));
+        await React.act(async () => { first.field.focus(); });
+        await type(first.field, 'http://b.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        first.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await first.close();
+        const second = await open(null);
+        await React.act(async () => { second.field.focus(); });
+        await type(second.field, 'http://x.example');
+        await type(second.field, '');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        save();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await second.rerender(snapA);
+        const shown = second.field.value;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        second.field.blur();
+        await settle();
+        check('opened while a save was out, saved before the read: a field emptied before the read stays empty, and leaving it sends the empty address',
+            shown === '' && second.puts.length === 1 && second.puts[0] === '', JSON.stringify({ shown, puts: second.puts }));
+        await second.close();
+    }
+
+    // No save out at all: a field emptied before the read comes back stays empty too.
+    {
+        const known = await open(snapA);
+        await known.close();
+        const s = await open(null);
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://x.example');
+        await type(s.field, '');
+        await s.rerender(snapA);
+        const shown = s.field.value;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        check('a field emptied before the read comes back stays empty, and leaving it sends the empty address',
+            shown === '' && s.puts.length === 1 && s.puts[0] === '', JSON.stringify({ shown, puts: s.puts }));
+        await s.close();
+    }
+
     // "Use the default" sent, Settings opened again, "Use the default" sent
     // there too; the first is refused, the second saved. The newer one stays.
     {
