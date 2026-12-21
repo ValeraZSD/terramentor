@@ -126,17 +126,17 @@ const NOUN_STAYS_SINGULAR = new Set(['tr', 'fa', 'hi']);
  *  The list is per language, read against that language's own grammar, never global. */
 const SAME_BY_DESIGN = {
     // German: "Zeichen" does not change in the plural.
-    de: ['{{count}} of them.', '{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
-    es: ['{{count}} of them.', '{{name}} —'],
-    fr: ['{{count}} of them.', '{{name}} —'],
+    de: ['{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
+    es: ['{{name}} —'],
+    fr: ['{{name}} —'],
     // Italian nouns ending in a consonant are invariable (le flashcard), so the
     // loanword reads the same after 1 and after 3 — that is the language, not a lapse.
-    it: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', 'Attaching',
+    it: ['{{name}} —', '{{count}} AI tasks', 'Attaching',
         'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.'],
-    nl: ['{{count}} of them.', '{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
-    pl: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
-    pt: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'Show them now anyway'],
-    ru: ['{{count}} of them.', '{{name}} —', 'Show them now anyway', 'and keep their'],
+    nl: ['{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
+    pl: ['{{name}} —', '{{count}} quick questions', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
+    pt: ['{{name}} —', '{{count}} quick questions', 'Show them now anyway'],
+    ru: ['{{name}} —', 'Show them now anyway', 'and keep their'],
     // Arabic avoids number agreement with a label ("العناصر المضافة: 3"), a "×" or a
     // count that sits beside another number, so these read the same for every count.
     ar: ['{{count}} items ', '{{count}} needs your choice', '{{date}}: {{done}} things done',
@@ -146,15 +146,14 @@ const SAME_BY_DESIGN = {
         'Show them now anyway'],
     // Ukrainian neuters in -ання (завдання, читання, посилання, питання) are the same
     // word after 1 and after 3, so a flat pair there is the language, not a lapse.
-    uk: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
+    uk: ['{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
         '{{count}} links found', '{{label}}: {{count}} links found', 'Show them now anyway',
         'and keep their', '{{count}} questions', 'Added {{added}} readings', 'Describe {{pending}} pictures',
         'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings', 'Show {{count}} more AI tasks',
         'Generate {{count}} questions'],
-    // English: neither sentence ties a noun to the count — "1 of them" is as
-    // right as "5 of them", and the other reads its numbers out of two
-    // placeholders that are formatted before they get here.
-    en: ['{{count}} of them.', '{{name}} —'],
+    // English: the sentence reads its numbers out of two placeholders that
+    // are formatted before they get here, so no noun follows the count.
+    en: ['{{name}} —'],
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same
