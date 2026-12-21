@@ -26,10 +26,23 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import { Button, IconButton } from './ui/Button';
 import { usePhoneNav } from '../hooks/usePhoneNav';
 import { useWordsFit } from '../hooks/useWordsFit';
+import { rowName, type RowName } from '../i18n/rowNames';
 import { FOCUS_RING } from './ui/vocabulary';
 
+/** A view's name on the phone row: the word when the row shows words, the full
+ *  name for a screen reader whenever the word is shorter or not drawn. */
+function PhoneRowName({ name, shown, className }: { name: RowName; shown: boolean; className: string }) {
+    if (!shown) return <span className="sr-only">{name.full ?? name.word}</span>;
+    return (
+        <>
+            <span className={className} aria-hidden={name.contained || undefined}>{name.word}</span>
+            {name.full && <span className="sr-only">{name.contained ? name.full : `, ${name.full}`}</span>}
+        </>
+    );
+}
+
 export default function Workspace() {
-    const { t: tr } = useTranslation();
+    const { t: tr, i18n } = useTranslation();
     const selectedNodeId = useStore(s => s.selectedNodeId);
     const detailPanelWidth = useStore(s => s.detailPanelWidth);
     const setDetailPanelWidth = useStore(s => s.setDetailPanelWidth);
@@ -198,12 +211,12 @@ export default function Workspace() {
     // of counts with no visible way to learn it, leaving a 14px ⋮ on a tree
     // row as the way in.
     const viewTabs = ([
-        { key: 'study', label: tr("Study"), icon: BookOpen, when: true },
-        { key: 'dashboard', label: cardsOnly ? tr("Deck") : tr("Dashboard"), icon: cardsOnly ? Layers : BarChart3, when: true },
+        { key: 'study', nameKey: 'Study', label: tr("Study"), icon: BookOpen, when: true },
+        { key: 'dashboard', nameKey: cardsOnly ? 'Deck' : 'Dashboard', label: cardsOnly ? tr("Deck") : tr("Dashboard"), icon: cardsOnly ? Layers : BarChart3, when: true },
         // Labelled "Outline"; the key and the URL segment stay `tree`, so links and stored state still work.
-        { key: 'tree', label: tr("Outline"), icon: LayoutGrid, when: !cardsOnly },
-        { key: 'vault', label: tr("Vault"), icon: Library, when: true },
-    ] as { key: WorkspaceView; label: string; icon: typeof LayoutGrid; when: boolean }[])
+        { key: 'tree', nameKey: 'Outline', label: tr("Outline"), icon: LayoutGrid, when: !cardsOnly },
+        { key: 'vault', nameKey: 'Vault', label: tr("Vault"), icon: Library, when: true },
+    ] as { key: WorkspaceView; nameKey: string; label: string; icon: typeof LayoutGrid; when: boolean }[])
         .filter(t => t.when || workspaceView === t.key);
 
     useEffect(() => {
@@ -237,8 +250,11 @@ export default function Workspace() {
     // nowhere else, while a course's topics are its Outline view.
     const noPhoneDrawer = phoneNav && !cardsOnly;
     const phoneDrawer = phoneNav && cardsOnly && !studyView && !nothingToNavigate;
+    // The row's own names: shorter than the views' where a language needs it.
+    const rowNames = viewTabs.map(t => rowName(i18n.language, t.nameKey, t.label));
+    const planName = rowName(i18n.language, 'Plan', tr("Plan"));
     const rowGhostRef = useRef<HTMLDivElement | null>(null);
-    const rowWords = useWordsFit(rowGhostRef, `${viewTabs.map(t => t.label).join('|')}|${phoneDrawer}|${phoneNav && !examFocus}`);
+    const rowWords = useWordsFit(rowGhostRef, `${rowNames.map(n => n.word).join('|')}|${phoneDrawer}|${phoneNav && !examFocus}`);
     // A layout effect, so the first measure lands before the first paint and
     // no frame is drawn with the row's form still unknown (`paceFull` null).
     useLayoutEffect(() => {
@@ -305,14 +321,14 @@ export default function Workspace() {
                     <div ref={rowGhostRef} aria-hidden="true" className="absolute inset-x-2 top-0 flex gap-1 overflow-hidden invisible pointer-events-none">
                         {phoneDrawer && <span className="w-11 shrink-0" />}
                         <span className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${viewTabs.length}, minmax(0, 1fr))` }}>
-                            {viewTabs.map(tab => (
+                            {viewTabs.map((tab, i) => (
                                 <span key={tab.key} className="min-w-0 px-0.5">
-                                    <span data-word="" className="block text-center text-xs font-semibold leading-tight whitespace-nowrap">{tab.label}</span>
+                                    <span data-word="" className="block text-center text-xs font-semibold leading-tight whitespace-nowrap">{rowNames[i].word}</span>
                                 </span>
                             ))}
                         </span>
                         <span className="w-px" />
-                        <span className="shrink-0 px-2 text-xs font-medium leading-tight whitespace-nowrap">{tr("Plan")}</span>
+                        <span className="shrink-0 px-2 text-xs font-medium leading-tight whitespace-nowrap">{planName.word}</span>
                     </div>
                     {phoneDrawer && (
                         <IconButton
@@ -327,7 +343,7 @@ export default function Workspace() {
                         className="grid flex-1 min-w-0 gap-1"
                         style={{ gridTemplateColumns: `repeat(${viewTabs.length}, minmax(0, 1fr))` }}
                     >
-                        {viewTabs.map(tab => {
+                        {viewTabs.map((tab, i) => {
                             const Icon = tab.icon;
                             const on = tabView === tab.key;
                             return (
@@ -349,7 +365,7 @@ export default function Workspace() {
                                             </span>
                                         )}
                                     </span>
-                                    <span className={rowWords ? `max-w-full text-center text-xs leading-tight whitespace-nowrap ${on ? 'font-semibold' : 'font-medium'}` : 'sr-only'}>{tab.label}</span>
+                                    <PhoneRowName name={rowNames[i]} shown={rowWords} className={`max-w-full text-center text-xs leading-tight whitespace-nowrap ${on ? 'font-semibold' : 'font-medium'}`} />
                                 </button>
                             );
                         })}
@@ -366,7 +382,7 @@ export default function Workspace() {
                             <CalendarClock className="w-5 h-5" aria-hidden="true" />
                             {dotVerdict && <VerdictDot verdict={dotVerdict} />}
                         </span>
-                        <span className={rowWords ? 'text-center text-xs font-medium leading-tight whitespace-nowrap' : 'sr-only'}>{tr("Plan")}</span>
+                        <PhoneRowName name={planName} shown={rowWords} className="text-center text-xs font-medium leading-tight whitespace-nowrap" />
                         {dotVerdict && <span className="sr-only">, {tr(VERDICT_LABEL[dotVerdict.band])}</span>}
                     </button>
                 </div>

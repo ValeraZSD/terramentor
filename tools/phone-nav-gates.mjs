@@ -223,6 +223,33 @@ check('...remembered on the device for the first paint (no names drawn, then dro
 check('...a device setting the server accepts (this phone, not every copy of the library)',
     /phone_nav_icons_only: client\('ui', bool\)/.test(schema) && /device: \[[\s\S]*'phone_nav_icons_only'/.test(schema) && /'phone_nav_icons_only'/.test(settingKeys));
 
+section('A course row\'s shorter names');
+{
+    const source = read('src/i18n/rowNames.ts');
+    const { rowName } = source
+        ? await import(`data:text/javascript;base64,${Buffer.from(esbuild.transformSync(source, { loader: 'ts', format: 'esm' }).code).toString('base64')}`)
+        : { rowName: (_l, _k, full) => ({ word: full, full: null, contained: false }) };
+    const KEYS = ['Study', 'Dashboard', 'Outline', 'Vault', 'Plan'];
+    const rowIn = (code) => {
+        const names = JSON.parse(read(`src/locales/${code}.json`));
+        return KEYS.map(k => ({ ...rowName(code, k, names[k]), name: names[k] }));
+    };
+    // Languages whose full names leave a 390px phone's row as bare icons.
+    for (const code of ['fr', 'ar', 'id', 'ja', 'vi']) {
+        const row = rowIn(code);
+        const cut = row.filter(n => n.word !== n.name);
+        check(`${code}: a name too long for the row has a shorter one, and the full one stays for a screen reader`,
+            cut.length > 0 && cut.every(n => [...n.word].length < [...n.name].length && n.full === n.name), row.map(n => n.word).join(' | '));
+        check(`${code}: five different names in the row`, new Set(row.map(n => n.word)).size === KEYS.length, row.map(n => n.word).join(' | '));
+    }
+    check('a language whose names fit keeps them', rowIn('de').every(n => n.word === n.name && n.full === null));
+    check('a word the full name already says is not read twice ("Kế hoạch" in "Lập kế hoạch"); another word is read with it',
+        rowName('vi', 'Plan', 'Lập kế hoạch').contained === true && rowName('fr', 'Dashboard', 'Tableau de bord').contained === false);
+    check('the row measures the names it draws, and the wide row keeps the full ones',
+        /data-word=""[^>]*>\{rowNames\[i\]\.word\}/.test(workspace) && /useWordsFit\(rowGhostRef, `\$\{rowNames\.map/.test(workspace)
+        && /'sr-only sm:not-sr-only'\}>\{tab\.label\}/.test(workspace));
+}
+
 section('Out of the way of typing');
 {
     const p = page();
