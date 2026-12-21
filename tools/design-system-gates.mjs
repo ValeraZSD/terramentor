@@ -13,16 +13,19 @@
 //      (`text-2xs`, `text-[11px]`) are counted per file and held to
 //      tools/design-system-baseline.json. A count may fall, never rise: the old
 //      screens keep their debt until they move, a new line adds none. A file
-//      that moved: `node tools/design-system-gates.mjs --update` lowers its
-//      entry (it never raises one).
+//      that moved must lower its entry in the same change, so the debt it shed
+//      cannot come back: `node tools/design-system-gates.mjs --update` (it never
+//      raises one). Comments are not counted.
 //   2. THE CONTRACT. Every token is a class Tailwind generates, a variable the
 //      light AND the dark block declare (on `:root` and again on
 //      `.page-canvas`, whose page pattern retints a rung), and a name DESIGN.md
 //      lists. A token that is the accent has no variable: its class reads
 //      `--accent-rgb` where it is drawn, as a course or a card sets its own.
-//   3. THE CONTRAST. Every text token on every background it is drawn on, in
-//      light and dark, untinted and in each of the sixteen tints, with and
-//      without "More contrast": words at least 4.5:1, a control's edge 3:1.
+//   3. THE CONTRAST. Every text token on every background it is drawn on, and
+//      the status colours on the page, a card, a field and their soft fills,
+//      in light and dark, untinted and in each of the sixteen tints, with and
+//      without "More contrast": words at least 4.5:1; the strong and selected
+//      edges 3:1. A field's own edge (`border-control`) is not measured.
 //
 //   node tools/design-system-gates.mjs            the three checks
 //   node tools/design-system-gates.mjs --update   lower the baseline to today's counts
@@ -63,10 +66,16 @@ const HEX = /#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?(?![\w-])|\[#[0-9a-fA-F]{3,4}\]/g
 const TINY = /(?<![\w-])text-(?:2xs|3xs|\[(?:[0-9]|1[01])(?:\.\d+)?px\])(?![\w-])/g;
 const KINDS = { raw: NEUTRAL, dark: DARK, hex: HEX, tiny: TINY };
 
+// A comment is not drawn: "no `dark:` twin" in a note must not count. Block
+// and JSX comments, and a `//` that starts a line or follows a space (so the
+// `//` of a URL stays).
+const uncommented = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
+
 export function countDebt(text) {
     const out = {};
+    const code = uncommented(text);
     for (const [kind, re] of Object.entries(KINDS)) {
-        const n = (text.match(re) ?? []).length;
+        const n = (code.match(re) ?? []).length;
         if (n) out[kind] = n;
     }
     return out;
@@ -86,15 +95,18 @@ function suggest(cls) {
     return hits.length ? hits.slice(0, 3).join(' / ') : null;
 }
 
-// What is scanned: every component (.tsx), and the .ts class-string modules
-// beside them (`ui/vocabulary.ts`).
+// What is scanned: every .ts and .tsx file under src, since a class string can
+// live in any module (`ui/vocabulary.ts`, `utils/aiStatus.ts`). Not the
+// translations (words, no classes) nor type declarations, nor the two files the
+// tokens are made from (their hex IS the palette).
+const SOURCES = new Set(['src/utils/themeRamp.ts', 'src/utils/designTokens.ts']);
 function scanFiles() {
     const out = [];
     const walk = (dir) => {
         for (const name of readdirSync(path.join(ROOT, dir))) {
             const rel = `${dir}/${name}`;
-            if (statSync(path.join(ROOT, rel)).isDirectory()) walk(rel);
-            else if (rel.endsWith('.tsx') || (rel.startsWith('src/components/') && rel.endsWith('.ts') && !rel.endsWith('.d.ts'))) out.push(rel);
+            if (statSync(path.join(ROOT, rel)).isDirectory()) { if (rel !== 'src/locales') walk(rel); }
+            else if (/\.tsx?$/.test(rel) && !rel.endsWith('.d.ts') && !SOURCES.has(rel)) out.push(rel);
         }
     };
     walk('src');
@@ -111,6 +123,9 @@ const counts = Object.fromEntries(scanFiles().map((f) => [f, countDebt(read(f))]
     ok('the ratchet counts raw neutrals, dark: variants, hex and text under 12px, and no token',
         c.raw === 4 && c.dark === 1 && c.hex === 2 && c.tiny === 2,
         `counted ${JSON.stringify(c)} in the control line, expected raw 4, dark 1, hex 2, tiny 2`);
+    const notes = countDebt('/* no dark: twin, not text-slate-500 */ {/* bg-white */}\n  // dark:bg-slate-800\nconst u = "https://x.test/a"; // text-2xs\nbg-white');
+    ok('a comment is not counted, a class after one is',
+        JSON.stringify(notes) === '{"raw":1}', `counted ${JSON.stringify(notes)} in the comment line, expected {"raw":1}`);
     ok('the ratchet names the token a raw class meant',
         suggest('text-slate-500') === 'text-muted' && suggest('dark:bg-white')?.startsWith('bg-surface'),
         `text-slate-500 -> ${suggest('text-slate-500')}, bg-white -> ${suggest('dark:bg-white')}`);
@@ -141,20 +156,21 @@ if (process.argv.includes('--update')) {
 }
 
 const rises = [];
-let fell = 0;
+const falls = [];
 for (const [file, c] of Object.entries(counts)) {
     const was = baseline[file] ?? {};
     for (const kind of Object.keys(KINDS)) {
         const n = c[kind] ?? 0;
         const b = was[kind] ?? 0;
         if (n > b) rises.push({ file, kind, b, n });
-        else if (n < b) fell++;
+        else if (n < b) falls.push(`${file}: ${kind} ${b} -> ${n}`);
     }
 }
-for (const file of Object.keys(baseline)) if (!(file in counts)) fell++;
+for (const file of Object.keys(baseline)) if (!(file in counts)) falls.push(`${file}: clean or gone`);
+const fell = falls.length;
 const WHAT = { raw: 'raw neutral colour classes', dark: '`dark:` variants', hex: 'hex colours', tiny: 'text classes under 12px' };
 const examples = (file, kind) => {
-    const found = [...new Set(read(file).match(KINDS[kind]) ?? [])].slice(0, 4);
+    const found = [...new Set(uncommented(read(file)).match(KINDS[kind]) ?? [])].slice(0, 4);
     return found.map((cls) => {
         const s = kind === 'raw' ? suggest(cls) : null;
         return s ? `${cls} (-> ${s})` : cls;
@@ -162,6 +178,11 @@ const examples = (file, kind) => {
 };
 ok('no file has more raw colours, dark: variants, hex or tiny text than its baseline', rises.length === 0,
     rises.map((r) => `${r.file}: ${WHAT[r.kind]} ${r.b} -> ${r.n} (e.g. ${examples(r.file, r.kind)}). Use the tokens in DESIGN.md: one class, no dark: twin. A renamed file: move its entry in ${BASELINE}`).join('\n        '));
+
+// A file that moved holds its gain: its entry comes down with it, or the debt
+// it shed could come back unseen.
+ok('the baseline is lowered to every file that now carries less', falls.length === 0,
+    `${falls.slice(0, 8).join('\n        ')}${falls.length > 8 ? `\n        and ${falls.length - 8} more` : ''}\n        Run: node tools/design-system-gates.mjs --update`);
 
 // The primitives are the vocabulary every screen copies: nothing in
 // src/components/ui/ may carry a `dark:` twin or a raw grey but the few the

@@ -25,8 +25,8 @@
   "dark": 3
  },
  "src/components/AssistantDrawer.tsx": {
-  "raw": 68,
-  "dark": 41,
+  "raw": 67,
+  "dark": 39,
   "tiny": 1
  },
  "src/components/AssistantProposals.tsx": {
@@ -71,9 +71,6 @@
  "src/components/ChatTurnError.tsx": {
   "raw": 8,
   "dark": 7
- },
- "src/components/Checkbox.tsx": {
-  "raw": 1
  },
  "src/components/CompareCard.tsx": {
   "raw": 22,
@@ -156,11 +153,11 @@
   "dark": 6
  },
  "src/components/Markdown.tsx": {
-  "raw": 61,
-  "dark": 33
+  "raw": 60,
+  "dark": 31
  },
  "src/components/MarkdownNotes.tsx": {
-  "raw": 51,
+  "raw": 50,
   "dark": 31,
   "tiny": 6
  },
@@ -254,7 +251,7 @@
   "tiny": 8
  },
  "src/components/RouteChunk.tsx": {
-  "raw": 9,
+  "raw": 8,
   "dark": 4
  },
  "src/components/ScheduleModal.tsx": {
@@ -393,8 +390,7 @@
   "dark": 10
  },
  "src/components/answer/CodeEditor.tsx": {
-  "raw": 2,
-  "dark": 3,
+  "dark": 2,
   "hex": 24
  },
  "src/components/answer/CodeInput.tsx": {
@@ -438,8 +434,8 @@
   "dark": 6
  },
  "src/components/atlas/AtlasSettingsModal.tsx": {
-  "raw": 12,
-  "dark": 6
+  "raw": 10,
+  "dark": 5
  },
  "src/components/atlas/BridgeList.tsx": {
   "raw": 26,
@@ -481,8 +477,8 @@
   "dark": 9
  },
  "src/components/atlas/chromeSurface.ts": {
-  "raw": 6,
-  "dark": 3
+  "raw": 4,
+  "dark": 2
  },
  "src/components/atlas/globeSea.ts": {
   "dark": 4
@@ -629,8 +625,8 @@
   "dark": 7
  },
  "src/components/feed/ChapterGroup.tsx": {
-  "raw": 17,
-  "dark": 9,
+  "raw": 16,
+  "dark": 8,
   "tiny": 1
  },
  "src/components/feed/CheckpointCard.tsx": {
@@ -643,8 +639,8 @@
   "dark": 4
  },
  "src/components/feed/FeedCardShell.tsx": {
-  "raw": 13,
-  "dark": 7
+  "raw": 12,
+  "dark": 6
  },
  "src/components/feed/FeedHeader.tsx": {
   "raw": 4,
@@ -671,7 +667,7 @@
  "src/components/feed/LessonCard.tsx": {
   "raw": 22,
   "dark": 12,
-  "tiny": 2
+  "tiny": 1
  },
  "src/components/feed/LessonCardsList.tsx": {
   "raw": 2,
@@ -707,9 +703,9 @@
   "dark": 6
  },
  "src/components/feed/PracticeCard.tsx": {
-  "raw": 53,
-  "dark": 33,
-  "tiny": 3
+  "raw": 51,
+  "dark": 32,
+  "tiny": 2
  },
  "src/components/feed/QuestionCard.tsx": {
   "raw": 2,
@@ -857,7 +853,7 @@
   "dark": 4
  },
  "src/components/settings/LearningSettings.tsx": {
-  "raw": 31,
+  "raw": 30,
   "dark": 16
  },
  "src/components/settings/LibrarySettings.tsx": {
@@ -882,8 +878,7 @@
  },
  "src/components/settings/ServingEndpointsPicker.tsx": {
   "raw": 30,
-  "dark": 16,
-  "hex": 1
+  "dark": 16
  },
  "src/components/settings/SettingsParts.tsx": {
   "raw": 6,
@@ -904,7 +899,7 @@
  "src/components/settings/VisualKindsPanel.tsx": {
   "raw": 34,
   "dark": 18,
-  "hex": 5,
+  "hex": 3,
   "tiny": 1
  },
  "src/components/settings/WebAnswersSection.tsx": {
@@ -931,9 +926,6 @@
   "raw": 4,
   "dark": 3
  },
- "src/components/settings/sampleReveal.ts": {
-  "hex": 2
- },
  "src/components/settings/tuningParts.tsx": {
   "raw": 14,
   "dark": 7
@@ -948,21 +940,11 @@
   "dark": 2
  },
  "src/components/ui/ColorField.tsx": {
-  "raw": 5,
-  "dark": 3,
-  "hex": 57
- },
- "src/components/ui/Disclosure.tsx": {
-  "raw": 1
- },
- "src/components/ui/Field.tsx": {
-  "raw": 2,
-  "dark": 1
+  "raw": 4,
+  "dark": 2,
+  "hex": 51
  },
  "src/components/ui/HelpMark.tsx": {
-  "raw": 1
- },
- "src/components/ui/ProgressBar.tsx": {
   "raw": 1
  },
  "src/components/ui/Select.tsx": {
@@ -993,7 +975,7 @@
   "dark": 14
  },
  "src/components/visuals/PlotReadoutPanel.tsx": {
-  "raw": 27,
+  "raw": 26,
   "dark": 17
  },
  "src/components/visuals/ScrollMeter.tsx": {
@@ -1014,18 +996,14 @@
  },
  "src/components/visuals/palette.ts": {
   "dark": 1,
-  "hex": 50
+  "hex": 47
  },
  "src/components/visuals/renderAnimation.ts": {
   "raw": 2,
-  "dark": 1,
-  "hex": 1
+  "dark": 1
  },
  "src/components/visuals/renderP5.ts": {
   "hex": 2
- },
- "src/components/visuals/renderSmiles.ts": {
-  "hex": 3
  },
  "src/components/visuals/renderWidget.ts": {
   "raw": 4,
@@ -1035,7 +1013,7 @@
   "hex": 29
  },
  "src/components/visuals/widgetTheme.ts": {
-  "hex": 4
+  "hex": 1
  },
  "src/components/welcome/ConnectModel.tsx": {
   "raw": 14,
@@ -1052,5 +1030,35 @@
  "src/components/welcome/WelcomeFlow.tsx": {
   "raw": 46,
   "dark": 24
+ },
+ "src/store.ts": {
+  "dark": 1,
+  "hex": 6
+ },
+ "src/utils/aiStatus.ts": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/utils/assistantSettings.ts": {
+  "dark": 1,
+  "hex": 40
+ },
+ "src/utils/attachImage.ts": {
+  "hex": 1
+ },
+ "src/utils/color.ts": {
+  "dark": 1,
+  "hex": 3
+ },
+ "src/utils/modelTiers.ts": {
+  "raw": 8,
+  "dark": 10
+ },
+ "src/utils/pagePattern.ts": {
+  "dark": 2,
+  "hex": 5
+ },
+ "src/utils/themeSurfaces.ts": {
+  "dark": 1
  }
 }
