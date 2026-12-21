@@ -468,7 +468,7 @@ export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare
     const askAssistant = () => {
         const question = trimmedQuery;
         flushSync(handleClose);
-        openAssistant(question);
+        openAssistant(question, { send: true });
     };
 
     // Keyboard navigation within results (walks display/grouped order)

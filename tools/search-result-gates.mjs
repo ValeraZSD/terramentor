@@ -10,7 +10,7 @@
 // see where the link lived in their course was taken off the app. Now the row's
 // main action (click, Enter) is in-app only, and the link has its own labelled
 // button in the row that opens it with `noopener,noreferrer` and does nothing else.
-// A search that found nothing offers the assistant, with the typed words unsent.
+// A search that found nothing offers the assistant, and asks it the typed words.
 //
 // The REAL store and SearchBar are bundled into jsdom; the search API answers from a
 // fixture, `window.open` is a spy and the router's location is read back.
@@ -115,7 +115,7 @@ async function open(results, { typed = 'lim', state } = {}) {
         enter: () => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }),
         down: () => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); }),
         ask: () => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.includes('Ask the assistant')),
-        assistant: () => { const { assistantOpen, assistantPrefill } = w.__gate.useStore.getState(); return { open: assistantOpen, prefill: assistantPrefill }; },
+        assistant: () => { const { assistantOpen, assistantPrefill, assistantPrefillSends } = w.__gate.useStore.getState(); return { open: assistantOpen, prefill: assistantPrefill, sends: assistantPrefillSends }; },
         close: () => w.close(),
     };
 }
@@ -237,7 +237,7 @@ section('a search that finds nothing offers the sentence to the assistant');
         check(`${how}: the offer is drawn`, !!s.ask());
         await press(s);
         const a = s.assistant();
-        check('…the assistant opens with the typed words waiting in its box', a.open && a.prefill === typed.trim(), JSON.stringify(a));
+        check('…the assistant opens and is asked the typed words', a.open && a.prefill === typed.trim() && a.sends, JSON.stringify(a));
         check('…and the search closes, with focus back on its button first', !s.searchOpen() && s.focusWasBack());
         s.close();
     }

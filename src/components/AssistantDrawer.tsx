@@ -1098,10 +1098,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useDialogFocus(open && !docked, overlayRef, { onEscape: () => onClose() });
 
     // A screen that opened the assistant with a question in hand (the project
-    // dashboard's "ask about this project") fills the composer — it never sends.
+    // dashboard's "ask about this project") fills the composer and sends nothing.
     // The learner reads it, edits it, decides. An auto-sent question would spend
     // their model on something they didn't ask for, and the reply would be
-    // sitting there before they'd read the prompt.
+    // sitting there before they'd read the prompt. Their own words under a
+    // button that says "Ask" (search) are the exception: `asking`, below.
     //
     // It can arrive while the panel is already open (search, over a docked
     // panel), and over a message half written: that message stays, with the
@@ -1110,10 +1111,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // `text` is the box as the last fill left it, `under` what was there
     // before it and `untyped` that part's untyped spans.
     const prefilledRef = useRef<{ text: string; under: string; untyped: string[] } | null>(null);
+    /** A handed-over question on its way out of the box: the box's text, until it is sent or has to wait there. */
+    const [asking, setAsking] = useState<string | null>(null);
     useEffect(() => {
         if (!open || assistantPrefill === null) return;
-        const pending = consumeAssistantPrefill();
-        if (!pending) return;
+        const handed = consumeAssistantPrefill();
+        if (!handed?.text) return;
+        const pending = handed.text;
         const last = prefilledRef.current;
         const { under, untyped } = last && last.text === inputNow.current
             ? last
@@ -1123,6 +1127,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         prefilledRef.current = { text, under, untyped };
         // The screen wrote it, not the learner: never offered back as theirs.
         untypedRef.current = [...untyped, pending];
+        // Only alone: a message half written, or files waiting with one, is
+        // not sent for them.
+        const files = composerRef.current;
+        const alone = !under.trim() && !files.busy && !files.ready.length && !files.failed.length;
+        setAsking(handed.send && alone ? text : null);
+        // The question and its answer are in the conversation, not in the list.
+        if (handed.send) setShowList(false);
         if (typingIsCheap()) requestAnimationFrame(() => inputRef.current?.focus());
     }, [open, assistantPrefill, consumeAssistantPrefill, inputRef]);
 
@@ -1987,6 +1998,27 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         }
     }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say, tr]);
 
+    // The model cannot answer, and the panel knows it before anything is
+    // typed: AI turned off, or no model on the list a chat turn reads (the
+    // server's `chatReady`, so a job with its own model is not held by an empty
+    // main model). Every way to send waits, greyed, under the notice that says
+    // why, instead of failing after the press. The computer known gone holds
+    // it too (the line says why, in the panel when it covers the header), and
+    // lets go the moment the computer answers again.
+    const cannotAnswer = status?.chatReady === false || down;
+
+    // The question search handed over goes out by itself, once the panel knows
+    // which conversation it joins and that a model can answer. One that cannot
+    // go now (no model, an answer still running, the check failed) stays in
+    // the box for Send, and never leaves later by itself.
+    useEffect(() => {
+        if (asking === null) return;
+        const mine = open && input === asking;
+        if (mine && (loadingHistory || (!status && statusLoading))) return;
+        setAsking(null);
+        if (mine && status && !cannotAnswer && !streaming) void send(asking);
+    }, [asking, open, input, loadingHistory, status, statusLoading, cannotAnswer, streaming, send]);
+
     // Coming back to the app re-reads the conversation. A phone suspends the
     // page while another app is in front; whatever this panel showed at that
     // moment is what it still shows on return, and the server has moved on
@@ -2277,14 +2309,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // failure (a job's own route that broke) keeps its own words and "Try again",
     // and so does this one once the chat job has a model of its own.
     const noModelCard = !!turnError?.noModel && isAINotConnected(status) && status?.chatReady !== true;
-    // The model cannot answer, and the panel knows it before anything is
-    // typed: AI turned off, or no model on the list a chat turn reads (the
-    // server's `chatReady`, so a job with its own model is not held by an empty
-    // main model). Every way to send waits, greyed, under the notice that says
-    // why, instead of failing after the press. The computer known gone holds
-    // it too (the line says why, in the panel when it covers the header), and
-    // lets go the moment the computer answers again.
-    const cannotAnswer = status?.chatReady === false || down;
 
     const panel = (
         <aside

@@ -1227,15 +1227,17 @@ interface AppState {
      * The global assistant's open state lives here, not in Layout, so ANY screen
      * can hand it a question — "ask about this project" from the dashboard, and
      * whatever else earns the affordance later. `assistantPrefill` is consumed
-     * once by the drawer (it fills the composer but does NOT send: the learner
-     * still owns the message).
+     * once by the drawer: it fills the composer and does NOT send, because the
+     * learner still owns a message a screen wrote. `send` is for the learner's
+     * own words under a button that says "Ask" (search with no results).
      */
     assistantOpen: boolean;
     assistantPrefill: string | null;
-    openAssistant: (prefill?: string) => void;
+    assistantPrefillSends: boolean;
+    openAssistant: (prefill?: string, how?: { send?: boolean }) => void;
     closeAssistant: () => void;
     /** Read-and-clear, so re-opening the drawer doesn't refill an old question. */
-    consumeAssistantPrefill: () => string | null;
+    consumeAssistantPrefill: () => { text: string; send: boolean } | null;
 
     ankiImportOpen: boolean;
     /** A deck dropped somewhere else in the app (the create-project dropzone
@@ -1654,12 +1656,14 @@ export const useStore = create<AppState>((set, get) => ({
     _navigate: null,
     assistantOpen: false,
     assistantPrefill: null,
-    openAssistant: (prefill) => set({ assistantOpen: true, assistantPrefill: prefill ?? null }),
+    assistantPrefillSends: false,
+    openAssistant: (prefill, how) => set({ assistantOpen: true, assistantPrefill: prefill ?? null, assistantPrefillSends: !!prefill && !!how?.send }),
     closeAssistant: () => set({ assistantOpen: false }),
     consumeAssistantPrefill: () => {
-        const pending = get().assistantPrefill;
-        if (pending !== null) set({ assistantPrefill: null });
-        return pending;
+        const { assistantPrefill: text, assistantPrefillSends: send } = get();
+        if (text === null) return null;
+        set({ assistantPrefill: null, assistantPrefillSends: false });
+        return { text, send };
     },
     ankiImportOpen: false,
     ankiImportFile: null,

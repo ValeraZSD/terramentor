@@ -14,7 +14,9 @@
 //   3. a resize drag ends on pointercancel as well as pointerup;
 //   4. a file dropped during a turn is attached, as the "+" menu and a paste attach it.
 //   5. a question handed to a panel already open waits in the box, unsent, under what the
-//      learner was writing.
+//      learner was writing;
+//   6. one the learner asked in search is sent once, by itself, and never late, twice, or
+//      together with something they were still writing.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -646,6 +648,68 @@ section('a question handed to a panel that is already open waits in its box, uns
     await hand('where is the text size?');
     check('a question that was sent and came back is kept', back.endsWith('how do I export?') && box().value === `${back}\n\nwhere is the text size?`, JSON.stringify([back, box().value]));
     p.close();
+}
+
+section('a question the learner asked in search goes out by itself, once, when it can');
+{
+    const ready = { provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: true, chatReady: true, model: 'm', enabled: true, available: true };
+    const Q = 'where do I turn off sounds';
+    const start = async () => {
+        const p = page();
+        const box = () => p.w.document.querySelector('textarea');
+        return {
+            p, box,
+            hand: (text = Q) => p.act(async () => { p.useStore.getState().openAssistant(text, { send: true }); await settle(); }),
+            type: (text) => p.act(async () => {
+                Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(box(), text);
+                box().dispatchEvent(new p.w.Event('input', { bubbles: true }));
+                await settle();
+            }),
+            status: (over = {}) => p.answer(/\/ai\/status/, json({ ...ready, ...over })),
+            list: () => p.answer(/\/ai\/conversations$/, json([])),
+            sends: () => p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).length,
+        };
+    };
+    {
+        const s = await start();
+        await s.p.mount();
+        await s.hand();
+        check('it waits in the box while the panel is still finding its conversation and model', s.sends() === 0 && s.box().value === Q, `${s.sends()} ${s.box().value}`);
+        await s.status();
+        check('…still, with only the model known', s.sends() === 0);
+        await s.list();
+        check('…then it is sent once, and the box is empty', s.sends() === 1 && s.box().value === '', `${s.sends()} "${s.box().value}"`);
+        await s.hand('and the music?');
+        check('one asked while the answer is running waits in the box', s.sends() === 1 && s.box().value === 'and the music?', `${s.sends()} "${s.box().value}"`);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.status({ chatReady: false }); await s.list();
+        await s.hand();
+        check('with no model it stays in the box', s.sends() === 0 && s.box().value === Q);
+        await s.p.act(async () => { s.p.w.document.dispatchEvent(new s.p.w.Event('visibilitychange')); await settle(); });
+        await s.status();
+        check('…and does not leave by itself when one connects later', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.status(); await s.list();
+        await s.type('my half-written message');
+        await s.hand();
+        check('a half-written message is never sent with it', s.sends() === 0 && s.box().value === `my half-written message\n\n${Q}`, `${s.sends()} ${JSON.stringify(s.box().value)}`);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.status();
+        await s.hand();
+        await s.type(`${Q} at night`);
+        await s.list();
+        check('one edited before it left is the learner\'s to send', s.sends() === 0 && s.box().value === `${Q} at night`, `${s.sends()} ${s.box().value}`);
+        s.p.close();
+    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
