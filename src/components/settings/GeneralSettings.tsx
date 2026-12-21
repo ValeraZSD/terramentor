@@ -120,6 +120,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         fit drops all four to their icons anyway. */}
                     {phoneNav && (
                         <SettingRow
+                            id={settingTargetId('bottom-bar-names')}
                             label={tr("Names in the bottom bar")}
                             hint={tr("Off: the icons alone, in a shorter bar.")}
                             control={<Switch checked={!phoneNavIconsOnly} onChange={on => void setPhoneNavIconsOnly(!on)} label={tr("Names in the bottom bar")} />}
