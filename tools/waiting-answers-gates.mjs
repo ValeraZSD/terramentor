@@ -23,13 +23,14 @@
  * VAULT_ROOT are set here, before any server module is imported.
  */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer, request } from 'node:http';
+import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { chromium, gateway as gatewayTo, listen, until } from './lib/gateway.mjs';
 import { startTabs } from './lib/headlessTabs.mjs';
 
 const args = process.argv.slice(2);
@@ -44,11 +45,7 @@ process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.HOST = '127.0.0.1';
 
-const exe = argOf('--browser') || process.env.BROWSER_PATH || (process.platform === 'win32'
-    ? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe']
-    : process.platform === 'darwin'
-        ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
-        : ['/usr/bin/google-chrome', '/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/chromium-browser']).find((p) => existsSync(p));
+const exe = chromium(argOf('--browser'));
 if (!exe) {
     rmSync(scratch, { recursive: true, force: true });
     if (process.env.CI) { console.log('FAIL  no Chromium-based browser on this runner'); process.exit(1); }
@@ -63,7 +60,6 @@ const { softDelete, restore } = await import(B + 'softDelete.js');
 const { computeSrsUpdate } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
 db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'false') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
 
-const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
 const app = createServer(createApp());
 const appPort = await listen(app);
 
@@ -170,74 +166,13 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><script>(
 
 // ---- the gateway ---------------------------------------------------------------
 
-/**
- * One device's way to the server. `rule` is asked about every /api request
- * ({method, path, id: the answer's, name: its whole header}) and says what
- * happens to it:
- *
- *   'pass'         as it is
- *   'cut'          the connection breaks before the server has it
- *   'lose'         the server has it, the connection breaks before the reply
- *   'half'         the reply's head and the first byte arrive, the rest does not
- *   'wordless'     the reply arrives without the word on what became of the answer
- *   {hold}         reaches the server once that promise resolves
- *   {reply}        the server has it, and its reply arrives once that promise resolves
- *   {status, type, body, headers?, after?}   something else answers, after so many ms
- *
- * While the rule says nothing about the page itself, the page always loads.
- */
-async function gateway() {
-    const g = { rule: () => 'pass', log: [], url: '', close: null };
-    const server = createServer((req, res) => {
-        const path = new URL(req.url, 'http://x').pathname;
-        if (path === '/page.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(script); }
-        if (path === '/blank') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>blank</title>'); }
-        if (!path.startsWith('/api/')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(HTML); }
-        const raw = req.headers['x-answer'];
-        const name = raw ? JSON.parse(raw) : null;
-        const chunks = [];
-        req.on('data', (c) => chunks.push(c));
-        req.on('error', () => { });
-        req.on('end', async () => {
-            const seen = { method: req.method, path, id: name?.id ?? null, name, zone: req.headers['x-time-zone'], reached: false };
-            let how = g.rule(seen);
-            g.log.push(seen);
-            if (how?.hold) { await how.hold; how = 'pass'; }
-            if (how === 'cut') return req.socket.destroy();
-            if (how?.status) {
-                if (how.after) await sleep(how.after);
-                res.writeHead(how.status, { 'content-type': how.type ?? 'application/json', ...how.headers });
-                return res.end(how.body ?? '{"error":"not now"}');
-            }
-            seen.reached = true;
-            const on = request({ host: '127.0.0.1', port: appPort, method: req.method, path: req.url, headers: req.headers }, (reply) => {
-                const parts = [];
-                reply.on('data', (c) => parts.push(c));
-                reply.on('end', async () => {
-                    const body = Buffer.concat(parts);
-                    seen.outcome = reply.headers['x-answer-outcome'] ?? null;
-                    if (how?.reply) await how.reply;
-                    if (how === 'lose') return req.socket.destroy();
-                    const headers = { ...reply.headers };
-                    delete headers['transfer-encoding'];
-                    headers['content-length'] = body.length;
-                    if (how === 'wordless') delete headers['x-answer-outcome'];
-                    res.writeHead(reply.statusCode, headers);
-                    if (how !== 'half') return res.end(body);
-                    res.write(body.subarray(0, 1));
-                    setTimeout(() => req.socket.destroy(), 60);
-                });
-            });
-            on.on('error', () => req.socket.destroy());
-            on.end(Buffer.concat(chunks));
-        });
-    });
-    g.url = `http://127.0.0.1:${await listen(server)}`;
-    g.close = () => { server.closeAllConnections(); server.close(); };
-    /** Every send of one answer. */
-    g.sendsOf = (id) => g.log.filter((r) => r.id === id);
-    return g;
-}
+/** One device's way to the server (lib/gateway.mjs). The page itself always loads. */
+const gateway = () => gatewayTo(appPort, (path, res) => {
+    if (path.startsWith('/api/')) return false;
+    res.writeHead(200, { 'content-type': path === '/page.js' ? 'text/javascript' : 'text/html' });
+    res.end(path === '/page.js' ? script : path === '/blank' ? '<!doctype html><title>blank</title>' : HTML);
+    return true;
+});
 const GONE = () => 'cut';
 const UP = () => 'pass';
 /** `how` for the answers, and the server there for everything else. */
@@ -331,15 +266,6 @@ const inPage = {
     },
 };
 
-const until = async (what, ms = 45_000) => {
-    const end = Date.now() + ms;
-    for (;;) {
-        const got = await what();
-        if (got) return got;
-        if (Date.now() > end) return got;
-        await sleep(60);
-    }
-};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // The first request of each kind prepares what the server needs for it, which takes seconds on a busy machine.
