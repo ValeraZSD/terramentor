@@ -721,7 +721,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     today's date and another project's deadline chip, with
                     nothing on screen saying which course was being taught or
                     how to get back. */}
-                {scoped ? studyHeader : (feedHeader && <FeedHeader header={feedHeader} loading={feedLoading} />)}
+                {scoped ? studyHeader : (feedHeader && <FeedHeader header={feedHeader} />)}
             </div>
             {/* A fixed bottom padding would only guess at how tall the task dock
                 is, and the dock floats over the last card whenever it is taller

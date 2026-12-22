@@ -5,9 +5,10 @@ import Modal from '../Modal';
 import { TodayActivity, TodayActivityEvent } from '../../types';
 import { parseDate } from '../../utils/tree';
 import {
-    BookOpen, CheckCircle2, ChevronRight, HelpCircle, Layers, Loader2, MinusCircle, XCircle,
+    BookOpen, CheckCircle2, ChevronRight, HelpCircle, Layers, Loader2, MinusCircle, RefreshCw, XCircle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Button } from '../ui/Button';
 import { Chip } from '../ui/Chip';
 import type { TFunction } from 'i18next';
 import { k } from '../../i18n';
@@ -68,8 +69,8 @@ function clockTime(iso: string): string {
 /**
  * What the learner did today, from the records themselves.
  *
- * Opened from the feed header's chips, which are counters — this is the ledger
- * they are counted from, so every number above the list can be checked against
+ * Opened from the feed header's chip, which is a counter — this is the ledger
+ * it is counted from, so every number above the list can be checked against
  * the rows below it. Each row deep-links to the topic it belongs to, because
  * "what did I get wrong this morning" is only useful if you can go back to it.
  */
@@ -86,6 +87,14 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     // a strip that re-centred on every press would move the bar just pressed.
     const [day, setDay] = useState(date);
     const [week, setWeek] = useState<TodayActivity['time']['week'] | null>(null);
+    // The dialog stays until the new feed is in, so the press is seen to work.
+    const loadFeed = useStore(s => s.loadFeed);
+    const [rebuilding, setRebuilding] = useState(false);
+    const rebuild = async () => {
+        setRebuilding(true);
+        await loadFeed();
+        onClose();
+    };
 
     useEffect(() => {
         let cancelled = false;
@@ -132,7 +141,14 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     );
 
     return (
-        <Modal isOpen onClose={onClose} title={dateLabel} maxWidth="max-w-2xl">
+        <Modal
+            isOpen onClose={onClose} title={dateLabel} maxWidth="max-w-2xl"
+            footer={reviewing == null && (
+                <Button onClick={rebuild} busy={rebuilding} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
+                    {t("Rebuild the feed")}
+                </Button>
+            )}
+        >
             {reviewing != null && (
                 <SittingReviewView evidenceId={reviewing} onBack={() => setReviewing(null)} onLeave={onClose} />
             )}
