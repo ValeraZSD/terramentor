@@ -16,12 +16,14 @@
 //   4. A press that changes the screen first (`withModel`) starts after the
 //      yes, once, and not at all after "Not now".
 //   5. The request's own time limit does not run while the question is open.
-//   6. With no such screen in the build nothing is asked and nothing waits.
+//   6. "Not now" on a generator reaches its screen as that refusal, never as a
+//      broken stream, and the mastery check then offers its questions.
+//   7. With no such screen in the build nothing is asked and nothing waits.
 
 import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom');
@@ -55,6 +57,7 @@ globalThis.fetch = window.fetch = async (url, init = {}) => {
     const path = String(url).replace(/^https?:\/\/[^/]+/, '').replace(/^\/api/, '');
     if (init.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
     if (path.startsWith('/ai/status')) return reply(200, { configured: true, reachable: true, ...(server.allowed ? {} : { modelPermission: 'needed' }) });
+    if (path.endsWith('/draw')) return reply(200, { size: 10, bankSize: 0, unverified: 0, minQuestions: 4, status: 'in_progress', questions: [] });
     if (!path.startsWith('/ai/')) return reply(200, {});
     server.sent.push(path);
     if (!server.allowed) return reply(403, { error: SENTENCE, modelPermission: true }, { 'X-Model-Permission': 'needed' });
@@ -62,21 +65,25 @@ globalThis.fetch = window.fetch = async (url, init = {}) => {
 };
 
 const load = async (name, withScreen) => {
-    const outfile = join(scratch, `${name}.mjs`);
+    const outfile = join(scratch, `${name}.cjs`);
     await build({
         stdin: {
             contents: `
                 import * as React from 'react';
                 import { createRoot } from 'react-dom/client';
                 import ModelPermissionHost from './src/components/ModelPermissionHost';
+                import MasteryGateModal from './src/components/MasteryGateModal';
                 export * from './src/api';
+                export const mountCheck = (el) => { const root = createRoot(el); root.render(React.createElement(MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Vowels', projectId: 1, onClose() {}, onPassed() {} })); return () => root.unmount(); };
                 export const mount = (el) => { const root = createRoot(el); root.render(React.createElement(ModelPermissionHost)); return () => root.unmount(); };`,
             resolveDir: repo, loader: 'tsx',
         },
-        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', packages: 'external', jsx: 'automatic',
+        bundle: true, format: 'cjs', platform: 'node', outfile, logLevel: 'silent', external: ['vega*', 'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'i18next', 'react-i18next', 'zustand'], jsx: 'automatic',
         plugins: [{
             name: 'stand-in extension',
             setup(b) {
+                b.onResolve({ filter: /\.css(\?.*)?$/ }, () => ({ path: 'style', namespace: 'none' }));
+                b.onLoad({ filter: /.*/, namespace: 'none' }, () => ({ contents: '', loader: 'js' }));
                 b.onLoad({ filter: /[\\/]src[\\/]clientExtension\.ts$/ }, () => ({
                     contents: withScreen
                         ? `export const clientExtension = { ModelPermission: ({ onAnswer }) => { globalThis.question.shown++; globalThis.question.answer = onAnswer; return null; } };`
@@ -86,7 +93,7 @@ const load = async (name, withScreen) => {
             },
         }],
     });
-    return import(pathToFileURL(outfile).href);
+    return require(outfile);
 };
 
 const question = globalThis.question = { shown: 0, answer: null };
@@ -178,9 +185,28 @@ try {
     await answer(true);
     got = await one;
     check('a question left open longer than the limit does not end the request', got.value?.correct === true, String(got.error));
+    console.log('\n6. "Not now" on a generator');
+    fresh(); await press();
+    one = settled(api.streamGenerateFlashcards(3));
+    await answer(false);
+    got = await one;
+    check('a flashcard run gives its caller the server\'s sentence', got.error?.message === SENTENCE, String(got.error));
+    fresh(); await press();
+    const box = window.document.body.appendChild(window.document.createElement('div'));
+    const close = app.mountCheck(box);
+    await answer(false);
+    await pause(60);
+    const buttons = [...box.querySelectorAll('button')].map(b => b.textContent.trim());
+    check('the mastery check offers its questions and reports no failure',
+        box.textContent.includes('AI writes the questions for you') && buttons.includes('Write the questions') && !/fail|error/i.test(box.textContent), box.textContent.slice(0, 200));
+    server.sent.length = 0;
+    [...box.querySelectorAll('button')].find(b => /^(Write the questions|Try again)$/.test(b.textContent.trim()))?.click();
+    await pause(3);
+    check('pressed, it asks again', await answer(true) && server.sent.some(p => p.includes('quiz/stream')), String(server.sent));
+    close();
     unmount();
 
-    console.log('\n6. a build with no such screen');
+    console.log('\n7. a build with no such screen');
     const plain = await load('plain', false);
     const off = plain.mount(window.document.getElementById('root'));
     fresh(); await press();

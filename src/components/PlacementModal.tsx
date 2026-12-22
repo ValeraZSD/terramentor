@@ -15,6 +15,7 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { failureText } from '../utils/failureText';
+import { isCancelledRefusal } from '../cancelledRefusal';
 import { useStudyClock } from '../hooks/useStudyClock';
 import ReportItem, { ReportLink, ReportScope, reportedLine } from './ui/ReportItem';
 import { probeRef } from '../utils/itemReports';
@@ -135,7 +136,8 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
             setPhase(next === -1 && p.questions.length > 0 && p.answeredCount > 0 ? 'done' : 'asking');
         } catch (err: any) {
             if (err?.cancelled || controller.signal.aborted) { setPhase('idle'); return; }
-            setError(failureText(err, t("The placement could not be prepared.")));
+            // "Not now" to the model question is an answer, not a failure.
+            if (!isCancelledRefusal(err?.message)) setError(failureText(err, t("The placement could not be prepared.")));
             setPhase('idle');
         } finally {
             abortRef.current = null;

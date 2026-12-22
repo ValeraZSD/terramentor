@@ -1636,7 +1636,7 @@ export const api = {
                 message = serverText(errData) ?? message;
                 raw = errData?.rawResponse ?? errData?.raw_response ?? null;
             } catch { /* body wasn't JSON — keep the status-based message */ }
-            throw Object.assign(new Error(message), { rawResponse: raw });
+            throw Object.assign(new Error(message), { rawResponse: raw, modelPermission: needsModelPermission(response) });
         }
 
         const body = response.body;
@@ -2177,6 +2177,12 @@ export const api = {
             body: JSON.stringify({ nodeId, count }),
             signal,
         });
+
+        // As `streamGenerateQuiz`: a refusal is JSON, not a stream.
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(serverText(data) ?? `Flashcard generation failed (HTTP ${response.status})`);
+        }
 
         const body = response.body;
         if (!body) throw new Error('No response body');

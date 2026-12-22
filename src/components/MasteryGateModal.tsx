@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, newAttemptId } from '../api';
-import { X, ShieldCheck, AlertTriangle, CheckCircle, XCircle, Brain, Check, Info } from 'lucide-react';
+import { X, ShieldCheck, AlertTriangle, CheckCircle, XCircle, Brain, Check, Info, PenLine } from 'lucide-react';
 import { QuizQuestion, DrawnQuestion } from '../types';
 import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
@@ -139,6 +139,8 @@ export default function MasteryGateModal({
     // the check until the verifier confirms some of them. Not a failure to
     // show raw output for; the learner comes back later.
     const [uncheckedOnly, setUncheckedOnly] = useState(false);
+    // Only the learner's yes to the model is missing (src/modelPermission.ts).
+    const [toWrite, setToWrite] = useState(false);
     // `someChecked`: a few are confirmed, too few to make a check of.
     const uncheckedMessage = (someChecked = false) => someChecked
         ? t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later.")
@@ -206,6 +208,7 @@ export default function MasteryGateModal({
         setRetake(false);
         setNotTopic(false);
         setUncheckedOnly(false);
+        setToWrite(false);
 
         let cancelled = false;
         const abort = new AbortController();
@@ -360,6 +363,18 @@ export default function MasteryGateModal({
                             }
                             break;
                         }
+                    }
+
+                    // "Not now" to the model question: nothing failed, the
+                    // questions are offered instead (as `LessonToWrite`).
+                    if (genErr?.modelPermission) {
+                        if (!cancelled) {
+                            setToWrite(true);
+                            setError(t("AI writes the questions for you"));
+                            setLoading(false);
+                            setGenerating(false);
+                        }
+                        return;
                     }
 
                     if (genErr) {
@@ -859,7 +874,8 @@ export default function MasteryGateModal({
 
                     {error && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12 text-center px-4">
-                            {uncheckedOnly
+                            {toWrite ? <PenLine className="w-10 h-10 text-accent-fg mb-3" aria-hidden="true" />
+                                : uncheckedOnly
                                 ? <Info className="w-10 h-10 text-slate-500 dark:text-slate-400 mb-3" aria-hidden="true" />
                                 : <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />}
                             <p className="text-slate-600 dark:text-slate-300">{error}</p>
@@ -1138,7 +1154,7 @@ export default function MasteryGateModal({
                         )}
                         {!uncheckedOnly && !notTopic && (
                             <Button variant="primary" wrap className="shrink-0 max-w-[60%] self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
-                                {t("Try again")}
+                                {toWrite ? t("Write the questions") : t("Try again")}
                             </Button>
                         )}
                     </DialogFooter>
