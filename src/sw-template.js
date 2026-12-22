@@ -1,6 +1,6 @@
 /* eslint-disable */
 // Service worker SOURCE. Not shipped as-is: `tools/vite-plugin-sw.mjs` fills the
-// two placeholders below at build time and emits the result as `dist/sw.js`. It
+// three placeholders below at build time and emits the result as `dist/sw.js`. It
 // is not a module the app imports — the placeholders would be nonsense inside
 // the bundle — and it lives in `src/` only because it is app source, not a
 // static file to copy.
@@ -34,6 +34,9 @@ const CACHE = `terramentor-${BUILD}`;
 // chunks Vite marked as loaded up front. Precached on install so the fallback
 // below is never a guess.
 const PRECACHE = __PRECACHE__;
+// The part of it every page of this build has loaded: the entry, what it
+// imports up front, and their stylesheets. The rest is kept for offline.
+const STARTUP = __STARTUP__;
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
@@ -63,15 +66,14 @@ self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
     // "Are you the build I am already running?" — asked by a page that loaded its
     // document from the network while this worker was still waiting. Yes when it
-    // has loaded every script and stylesheet of this build's shell, and the page
-    // then hands over without a reload (src/sw-register.ts). What it loaded
-    // beyond the shell says nothing: by the time a slow connection has this
+    // has loaded every script and stylesheet a page of this build starts with,
+    // and it then hands over without a reload (src/sw-register.ts). What it
+    // loaded beyond those says nothing: by the time a slow connection has this
     // worker installed, the page has opened parts of the app with files of
     // their own, and a no because of those loaded the page a second time.
     if (event.data && event.data.type === 'HOLDS' && event.ports && event.ports[0]) {
         const urls = Array.isArray(event.data.urls) ? event.data.urls : [];
-        const shell = PRECACHE.filter((u) => u.startsWith('/assets/'));
-        event.ports[0].postMessage(shell.length > 0 && shell.every((u) => urls.includes(u)));
+        event.ports[0].postMessage(STARTUP.length > 0 && STARTUP.every((u) => urls.includes(u)));
     }
 });
 

@@ -150,6 +150,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
         (template.match(/__BUILD__/g) || []).length, 1);
     check('__PRECACHE__ appears exactly once in the template',
         (template.match(/__PRECACHE__/g) || []).length, 1);
+    check('__STARTUP__ appears exactly once in the template',
+        (template.match(/__STARTUP__/g) || []).length, 1);
 
     ok('no static public/sw.js shadows the emitted one',
         !existsSync(join(repoRoot, 'public', 'sw.js')),
@@ -174,7 +176,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     const first = emit(bundleOf('assets/index-1.js'));
     check('it is emitted as sw.js', first.fileName, 'sw.js');
     ok('no placeholder survives into the emitted worker',
-        !first.source.includes('__BUILD__') && !first.source.includes('__PRECACHE__'));
+        !first.source.includes('__BUILD__') && !first.source.includes('__PRECACHE__') && !first.source.includes('__STARTUP__'));
     ok('the cache is named after the build',
         /const CACHE = `terramentor-\$\{BUILD\}`/.test(first.source) && /const BUILD = '[0-9a-f]{8,}'/.test(first.source));
 
@@ -820,6 +822,10 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 viteMetadata: { importedCss: new Set(['assets/index-A1.css']) } },
             'assets/vendor-react-A1.js': { type: 'chunk', isEntry: false, imports: [], viteMetadata: { importedCss: new Set() } },
             'assets/lazy-A1.js': { type: 'chunk', isEntry: false, imports: [], viteMetadata: { importedCss: new Set() } },
+            // Stored for offline, loaded by no first screen: a page of this
+            // build has none of it and is this build all the same.
+            'assets/on-demand-A1.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ON_DEMAND.map((m) => `/repo/${m}`), viteMetadata: { importedCss: new Set(['assets/on-demand-A1.css']) } },
+            'assets/KaTeX_Main-Regular-A1.woff2': { type: 'asset' },
         };
         let emitted = null;
         serviceWorkerPlugin().generateBundle.call({ emitFile: (f) => { emitted = f; } }, {}, bundle);
@@ -843,6 +849,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const same = mod.documentShell(html('/assets/index-A1.js', '/assets/index-A1.css'));
         check('the page reads its scripts and stylesheet as paths, nothing else', JSON.stringify(same),
             JSON.stringify(['/assets/index-A1.js', '/assets/vendor-react-A1.js', '/assets/index-A1.css']));
+        ok('(the worker stores the on-demand code too)', ['on-demand-A1.js', 'on-demand-A1.css', 'KaTeX_Main-Regular-A1.woff2'].every((f) => emitted.source.includes(`/assets/${f}`)));
         ok('the emitted worker says yes to the page of its own build', ask({ type: 'HOLDS', urls: same }) === true);
         // By the time a slow connection has the new worker installed, the app
         // has started and Vite has added preloads for the parts it opened.
@@ -1108,7 +1115,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
             if (resumed) {
                 Object.assign(film, { active: true, record: { version: '1.11.0', from, before: null, started: Date.now(), phase } });
                 finishUpdateMoment(Promise.resolve());
-            } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, simple: false, stayed: async () => { seen.film.push('window brought up to date'); } });
+            } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, simple: false, stayed: async (...told) => { seen.stayed = told; seen.film.push('window brought up to date'); } });
             // What UpdatePrompt does when it sees the new build by itself.
             afterUpdateMoment(() => seen.queued.push('ran'));
             if (hidden) {
@@ -1153,8 +1160,30 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     check('...also in a tab that knows an even older version', [oldBack.reloadedOn, oldBack.end?.reason], [[], 'why']);
     const silent = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null) });
     check('the old version back with no word about it ends the wait', [silent.reloadedOn, silent.end], [[], null]);
+    check('...and the window is told so, to say it', silent.stayed, [null, false]);
     const never = await install({ from: '1.10.0', server: (n) => (n <= 2 ? '1.10.0' : null) });
     check('a server that stays away: no load, and each longer wait is said, with the progress safe', [never.reloadedOn, never.said.length, never.said.every((s) => s.includes('Your progress is safe.'))], [[], 2, true]);
+}
+
+{
+    // The dialog can close while the film's file is still on its way.
+    const late = async (again) => {
+        const { loadUpdateMoment, putUpdateMomentAway } = await import(`${pathToFileURL(join(scratch, 'moment-bundle.mjs')).href}?late=${again}`);
+        const built = [];
+        let script;
+        globalThis.window = {};
+        globalThis.document = { createElement: () => (script = {}), head: { appendChild() { } } };
+        const arrived = loadUpdateMoment(false);
+        putUpdateMomentAway();
+        if (again) void loadUpdateMoment(true);
+        globalThis.window.terramentorMoment = { ready: (on, simple) => built.push([on, simple]) };
+        script.onload();
+        await arrived;
+        return built;
+    };
+    check('a film that arrives after the dialog closed is not built', await late(false), []);
+    check('...and is once the dialog is open again, with the logo asked for last', await late(true), [[true, true]]);
+    delete globalThis.document;
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle */ }

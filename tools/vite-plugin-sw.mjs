@@ -13,6 +13,7 @@
 //                 correctly see no update; and it moves whenever any hashed
 //                 asset does, which is exactly when the cache must be replaced.
 //   __PRECACHE__  the shell this build needs before it can paint.
+//   __STARTUP__   the hashed files of it that every page of this build loads.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -53,7 +54,7 @@ const MATH_FONTS = /KaTeX_(Main-Regular|Math-Italic|Size[1-4]-Regular)[^/]*\.wof
 /** The entry chunk and everything it imports up front, plus the stylesheets:
  *  what the browser must already have to paint offline, and the on-demand code
  *  above. Lazy route chunks are deliberately not here: they are cached the
- *  first time they are opened. */
+ *  first time they are opened. `startup`: the part index.html itself loads. */
 function shellFiles(bundle) {
     const out = new Set(['/', ...PUBLIC_SHELL.map(f => '/' + f)]);
     const seen = new Set();
@@ -69,6 +70,7 @@ function shellFiles(bundle) {
     for (const [fileName, chunk] of Object.entries(bundle)) {
         if (chunk.type === 'chunk' && chunk.isEntry) walk(fileName);
     }
+    const startup = [...out].filter((url) => url.startsWith('/assets/'));
     const chunks = Object.entries(bundle).filter(([, c]) => c.type === 'chunk');
     // A bundle that names its modules must hold every one: a file renamed
     // without its line above would leave the offline copy quietly short.
@@ -81,7 +83,7 @@ function shellFiles(bundle) {
         }
         for (const fileName of Object.keys(bundle)) if (MATH_FONTS.test(fileName)) out.add('/' + fileName);
     }
-    return [...out];
+    return { shell: [...out], startup };
 }
 
 export function serviceWorkerPlugin({ readPublic = (f) => readFileSync(join(root, 'public', f)) } = {}) {
@@ -93,9 +95,11 @@ export function serviceWorkerPlugin({ readPublic = (f) => readFileSync(join(root
             const hash = createHash('sha256').update(names.join('\n'));
             for (const f of PUBLIC_SHELL) hash.update(`\n${f}\n`).update(readPublic(f));
             const build = hash.digest('hex').slice(0, 12);
+            const { shell, startup } = shellFiles(bundle);
             const source = readFileSync(TEMPLATE, 'utf8')
                 .replace('__BUILD__', build)
-                .replace('__PRECACHE__', JSON.stringify(shellFiles(bundle)));
+                .replace('__PRECACHE__', JSON.stringify(shell))
+                .replace('__STARTUP__', JSON.stringify(startup));
             this.emitFile({ type: 'asset', fileName: 'sw.js', source });
         },
     };

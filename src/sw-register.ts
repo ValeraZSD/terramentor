@@ -159,7 +159,7 @@ const HOLDS_MS = 1_000;
  * shows as two white flashes about a second apart.
  *
  * Asked of the worker itself: this document has either loaded EVERY script and
- * stylesheet of that build's shell or it has not. The entry script alone is not
+ * stylesheet a page of that build starts with or it has not. The entry script alone is not
  * enough — a change to the stylesheet only can leave the entry's name as it was.
  */
 function isOwnBuild(worker: ServiceWorker): Promise<boolean> {
