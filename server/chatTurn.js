@@ -10,7 +10,7 @@ import { buildTodayBriefingContext } from './today.js';
 import { formatSourceContext, resolveCitations } from './citations.js';
 import { webSearchEnabled } from './webContext.js';
 import {
-    chatTools, createTailGuard, extractToolTail, hasDocumentTools, hasWebTool, isToolRefusalError,
+    alreadyRan, chatTools, createTailGuard, extractToolTail, hasDocumentTools, hasWebTool, isToolRefusalError,
     lateResultsBlock, LIBRARY_TEXT_BOUNDARY, MAX_CALLS_PER_TURN, OWN_TEXT_HEADING, paragraphBreak, picturesLeftOutNote,
     runNativeAgentTurn, runToolCalls, runToolRounds, storedActions, toolTailRule, wireTools,
 } from './aiTools.js';
@@ -22,7 +22,7 @@ import { settingsTools } from './settingsTools.js';
 import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
 import { typedMessages } from './askedFor.js';
 import * as tasks from './tasks.js';
-import { assistantSettingsBlock, readSettable, settingKeysIn, settingsBefore } from './assistantSettings.js';
+import { assistantSettingsBlock, readSettable, readSettingsBefore, settingKeysIn, settingsBefore } from './assistantSettings.js';
 import {
     chatNowBlock, createStampFilter, resolveTimeZone, stampHistory, stripSendStamp,
 } from './chatContext.js';
@@ -209,7 +209,7 @@ async function runLateLookups({ tail, tools, calls, items, context, own = [], qu
     const wanted = tail.calls.slice(0, Math.max(0, remaining))
         // The pre-answer pass's dedupe, verbatim: a lookup already run this
         // turn is not run again for being asked for twice.
-        .filter(c => !calls.some(d => d.tool === c.tool && d.arg.toLowerCase() === c.arg.toLowerCase()));
+        .filter(c => !alreadyRan(calls, c));
 
     let resultsBlock;
     if (wanted.length) {
@@ -263,7 +263,7 @@ function recentSettingChanges() {
     // Across every conversation: the settings are the app's, not a thread's.
     const rows = db.prepare(`
         SELECT settings_before, created_at FROM chat_messages
-        WHERE role = 'assistant' AND settings_before IS NOT NULL
+        WHERE role = 'assistant' AND settings_before IS NOT NULL AND settings_before NOT LIKE '%"held":true%'
         ORDER BY created_at DESC, id DESC LIMIT 3
     `).all();
     const out = [];
@@ -272,7 +272,9 @@ function recentSettingChanges() {
         const ms = Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(at) ? at : `${at.replace(' ', 'T')}Z`);
         const minutesAgo = Number.isFinite(ms) ? Math.max(0, Math.round((Date.now() - ms) / 60000)) : 0;
         if (minutesAgo > 24 * 60) continue;
-        try { out.push({ minutesAgo, before: JSON.parse(r.settings_before) }); } catch { /* a bad row is skipped */ }
+        const before = readSettingsBefore(r.settings_before);
+        // (one that was held back changed nothing: the query leaves it out)
+        if (before) out.push({ minutesAgo, before });
     }
     return out;
 }
@@ -547,7 +549,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const answerText = () => stripSendStamp(resolveCitations(fullResponse, ragSources).text);
     const holdSettings = async () => {
         if (!settingKeysIn(answerText()).length) return;
-        const others = ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null
+        const others = ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null || page.quotes
             || (!picked && untyped?.length !== 0) || readsOthersWords(historyRows);
         if (!others) return;
         settingsHeld = true;
@@ -574,9 +576,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             : null;
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
-        // None for markers that are held: that is how the page, and a reload,
-        // tell a change to make from one that waits for a press.
-        before = settingsHeld ? null : settingsBefore(finalContent, getSetting);
+        // `held` is how the page, and a reload, tell a change to make from one
+        // that waits for a press; what it would replace is kept for its Undo.
+        before = settingsBefore(finalContent, getSetting);
+        if (before && settingsHeld) before = { ...before, held: true };
         answeredBy = chatModelIdentity(() => firstChoice('conversation'));
         const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(conversationId, 'assistant', finalContent,

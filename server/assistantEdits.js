@@ -445,5 +445,8 @@ export function editBySource(source) {
         const doc = db.prepare('SELECT project_id, node_id FROM documents /* with deleted */ WHERE id = ?').get(JSON.parse(rec.after).documentId);
         if (doc) Object.assign(edit, { kept: ['attachment'], current: { projectId: doc.project_id, nodeId: doc.node_id ?? null } });
     }
+    // The same for a setting or a search link (server/settingChanges.js).
+    const { ended } = JSON.parse(rec.before);
+    if ((rec.kind === 'setting' || rec.kind === 'search_link') && ended) Object.assign(edit, ended.kept ? { kept: ['value'] } : { gone: true });
     return edit;
 }

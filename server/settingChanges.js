@@ -197,7 +197,10 @@ export function parseValue(key, words) {
         value = /^\d{1,6}$/.test(said) ? String(Number(said)) : null;
     }
     if (value === null) return no;
-    try { return { value: checkSetting(key, value) }; } catch { return no; }
+    try { return { value: checkSetting(key, value) }; } catch (e) {
+        // Not theirs to set here (server/extension.js `settingRefusal`): the reason, not "a bad value".
+        return Number(/** @type {any} */ (e)?.status) === 403 ? { refused: flat(/** @type {Error} */ (e).message) } : no;
+    }
 }
 
 // ---- Proposing: what would change, judged, nothing written ------------------------
@@ -258,6 +261,8 @@ function linkTemplate(words) {
     url = url.replace(/%7B(query|lang)%7D/gi, '{$1}').replace(/%s|\{(?:searchTerms|search|q|term|terms|topic)\}/gi, '{query}').replace(/\{(QUERY|LANG)\}/gi, (_, p) => `{${p.toLowerCase()}}`);
     const m = url.match(/^(https?:\/\/)([^/?#]*)(.*)$/i);
     if (!m) return url;
+    // What a browser would take for a slash the reader takes for part of the site.
+    if (url.includes('\\')) return null;
     let host = m[2];
     // eslint-disable-next-line no-control-regex
     if (/[^\x00-\x7f]/.test(host)) {
@@ -274,7 +279,7 @@ const manifestOf = (name, url, id) => ({ id, kind: KIND_SEARCH_PROVIDER, label: 
  * again: the answer names it.
  * @param {string} nameWords
  * @param {string} urlWords
- * @returns {Proposal & { existing?: { id: string, name: string, enabled: boolean } }}
+ * @returns {Proposal & { existing?: { id: string, name: string, url: string, enabled: boolean, same: boolean } }} `same`: that very address
  */
 export function proposeLinkAdd(nameWords, urlWords) {
     const url = linkTemplate(urlWords);
@@ -284,7 +289,7 @@ export function proposeLinkAdd(nameWords, urlWords) {
     if (!name) return { refused: `Give it a name of at most ${LINK_NAME_MAX} characters.` };
     const all = listProviders({ kind: KIND_SEARCH_PROVIDER });
     const there = all.find(p => p.urlTemplate === url) ?? all.find(p => sameName(nameOf(p), name));
-    if (there) return { existing: { id: there.id, name: nameOf(there), enabled: there.enabled } };
+    if (there) return { existing: { ...linkOf(there), enabled: there.enabled, same: there.urlTemplate === url } };
     const judged = validateManifest(manifestOf(name, url, providerIdFor(name, all.map(p => p.id))));
     if (!judged.ok) return { refused: `${judged.error}. An address looks like https://example.org/search?q={query}.` };
     return { change: { ref: ref(), what: 'link_add', state: 'waiting', entry: 'search-links', link: { name, url: judged.manifest.urlTemplate } } };
@@ -362,7 +367,7 @@ export function applyChange(change) {
         })();
     } else if (change.what === 'link_add') {
         const again = proposeLinkAdd(change.link?.name ?? '', change.link?.url ?? '');
-        if (again.existing) throw new EditError(409, k('There is already a search link with this name or address.'), { change, gone: false });
+        if (again.existing) throw new EditError(409, k('There is already a search link with this name or address.'), { change, gone: false, same: again.existing.same });
         if (!again.change?.link) throw new EditError(400, k('That address cannot be a search link.'));
         const { name, url } = again.change.link;
         const id = providerIdFor(name, listProviders().map(p => p.id));
@@ -448,7 +453,10 @@ export function undoSettingEdit(rec) {
             } else if (p.enabled !== after.enabled) kept = true;
             else setProviderEnabled(after.id, before.enabled);
         }
-        db.prepare('UPDATE assistant_edits SET undone_at = ? WHERE id = ?').run(nowIso(), rec.id);
+        // How it ended stays on the record: a box drawn again after a reload says the same.
+        const ended = gone ? { gone } : kept ? { kept } : null;
+        db.prepare('UPDATE assistant_edits SET undone_at = ?, before = ? WHERE id = ?')
+            .run(nowIso(), ended ? JSON.stringify({ ...before, ended }) : rec.before, rec.id);
     })();
     logActivity({ area: 'assistant', event: `assistant.${rec.kind}.undone` });
     if (gone) return { gone: true };

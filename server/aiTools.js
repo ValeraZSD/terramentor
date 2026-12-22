@@ -542,6 +542,8 @@ export function parseToolCalls(text, tools) {
 
 /** Same tool asking for the same thing twice in one turn runs once. */
 const sameCall = (a, b) => a.tool === b.tool && a.arg.toLowerCase() === b.arg.toLowerCase();
+/** Whether this turn already ran it. One that came to nothing and may be tried again (`again`) does not count. */
+export const alreadyRan = (calls, c) => calls.some(d => !d.again && sameCall(d, c));
 
 /**
  * Run a batch of vetted calls: announce them, run them, fold what came back into the turn's `items`
@@ -633,6 +635,7 @@ export async function runToolCalls({ wanted, tools, calls, items, context, own =
             (apart ? mine.own : mine.context).push(text);
         }
         if (value?.change) { call.change = value.change; stepped = true; }
+        if (value?.again) call.again = true;
         for (const tool of (value?.reveal || [])) {
             stepped = true;
             if (!tools.some(t => t.name === tool.name)) tools.push(tool);
@@ -942,7 +945,7 @@ export async function runNativeAgentTurn({
 
         const wanted = [];
         const notes = new Map();
-        const seen = new Set(calls.map(c => nativeCallKey(c.tool, c.arg)));
+        const seen = new Set(calls.filter(c => !c.again).map(c => nativeCallKey(c.tool, c.arg)));
         for (const rc of roundCalls) {
             const tool = tools.find(t => t.name === rc.name);
             // One another tool brings: where to begin, not that it does not exist.
@@ -1098,7 +1101,7 @@ export async function runToolRounds({ question, tools = [], pageContext = '', hi
                 // A model asked twice will ask for the same thing twice;
                 // rerunning wastes a round trip and lists the page as two
                 // sources.
-                .filter(c => !calls.some(d => sameCall(d, c)));
+                .filter(c => !alreadyRan(calls, c));
             if (!wanted.length) break;
 
             // Position 0/0 before an answer: these rows stand at the very top of the turn.

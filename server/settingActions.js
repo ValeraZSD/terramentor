@@ -131,7 +131,8 @@ function howLines(/** @type {SettingsIndexEntry} */ entry, guide) {
 
 /** `{ context, count, label, summary }`, the app's own words and not library text. */
 const answer = (context, label, summary, more = {}) => ({ own: true, context, count: 1, label, summary, ...more });
-const refuse = (why, label) => answer(`NOT CHANGED: ${why}`, label, 'not changed', { count: 0 });
+/** Nothing came of it, so the same call may be made again: what it lacked may be there by then. */
+const refuse = (why, label) => answer(`NOT CHANGED: ${why}`, label, 'not changed', { count: 0, again: true });
 
 const ON_WORDS = /^(on|true|yes|enabled?|1)$/i;
 const OFF_WORDS = /^(off|false|no|disabled?|0)$/i;
@@ -185,7 +186,7 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
         }
         made.push(change);
         const reason = why || (atOnce ? ' It was not saved at once because their own typed words do not plainly ask for exactly this.' : '');
-        return answer(`NOT CHANGED YET: ${line}. It stands under your answer with "${PRESS[change.what]}" to press.${reason} Say it is ready for them to press; never say it is done.`, label, 'waits for their press', { change });
+        return answer(`NOT CHANGED YET: ${line}. It stands under your answer with "${PRESS[change.what]}" to press.${reason} Say in one short sentence what you prepared, worded so that it is still true after they press; the box says what to press. Never say it is done.`, label, 'waits for their press', { change });
     }
 
     const linkTitle = () => settingNames(settingEntry('search-links'), uiLanguage(acceptLanguage)).title;
@@ -256,10 +257,10 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
             const { name, url } = nameAndAddress(line);
             const { change, existing, refused } = proposeLinkAdd(name, url);
             if (existing) {
-                return answer(`ALREADY THERE: "${flat(existing.name)}" is one of their search links and is ${existing.enabled ? 'on' : `off. To turn it on, call switch_search_link with "${flat(existing.name)} on"`}.`, flat(existing.name), 'already there');
+                return answer(`ALREADY THERE: "${flat(existing.name)}" is one of their search links, opens ${linkHost(existing.url)} and is ${existing.enabled ? 'on' : `off. To turn it on, call switch_search_link with "${flat(existing.name)} on"`}.${existing.same ? '' : ' The address you gave is another one and was not added: two links cannot share a name.'}`, flat(existing.name), 'already there');
             }
             if (!change?.link) return refuse(refused ?? 'that address cannot be a search link.', quoted(name) || linkTitle());
-            return carryOut(change, change.link.name, { atOnce: true, link: { name: change.link.name, host: linkHost(change.link.url) } });
+            return carryOut(change, change.link.name, { atOnce: true, link: { url: change.link.url } });
         },
     };
 
