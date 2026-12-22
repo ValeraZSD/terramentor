@@ -421,7 +421,7 @@ html:not(.dark) body::after {
    thumb disappeared into the filled half of its own track. */
 .app-slider::-webkit-slider-thumb {
   appearance: none;
-  margin-top: -7px;
+  margin-top: calc((0.375rem - 1.25rem) / 2); /* centred on the track */
   height: 1.25rem;
   width: 1.25rem;
   border-radius: 9999px;
@@ -786,6 +786,10 @@ html[data-larger-ui] [data-larger-wraps] [data-own-line] {
 }
 html[data-larger-ui] [data-sidebar-row] {
   padding-block: 0.25rem;
+}
+/* A stepper (ui/Stepper.tsx) clips its buttons to its own height. */
+html[data-larger-ui] [data-stepper] {
+  min-height: var(--target-floor);
 }
 html[data-larger-ui] [data-fold-spacer] {
   width: var(--target-floor);

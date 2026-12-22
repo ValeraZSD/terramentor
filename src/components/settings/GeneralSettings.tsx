@@ -78,7 +78,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                                     valueText={`${uiScale}%`}
                                     className="flex-1 min-w-[5.5rem]"
                                 />
-                                <span className="flex shrink-0 items-center gap-3">
+                                <span className="flex flex-wrap items-center gap-3">
                                     <Stepper
                                         value={uiScale}
                                         min={MIN_UI_SCALE}
