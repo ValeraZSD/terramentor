@@ -17,6 +17,8 @@
  * under its own name, which the server writes once, and kept until it has it. Each entry says
  * which topic it means by `uuid` too (`src/offline/topicNames.ts`; the outline, the feed and the
  * card lists bring them), so an older library put back does not count them on another topic.
+ * That is the topic the screen claimed the clock for: by the time the minutes are handed over
+ * its number can be another's.
  * A flush that only asks for today's total is not kept.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
@@ -68,9 +70,13 @@ function onActivity() {
         if (!here()) return;
         clock.arrive(now);
     }
+    learnNames();
     clock.act(now);
     changed();
 }
+
+/** A screen can claim the clock before any reply has said which topic its number is. */
+const learnNames = () => clock.name((nodeId) => topicName(nodeId)?.[1]);
 
 function leave() {
     clock.leave(Date.now());
@@ -85,9 +91,8 @@ function arrive() {
 /** Minutes as an answer: kept on this device, sent now or later. What becomes of them is heard below, whoever sends them. */
 async function give(entries: StudyEntry[], keepalive: boolean): Promise<void> {
     const flushId = newAttemptId();
-    const named = entries.map((e) => ({ ...e, uuid: topicName(e.nodeId)?.[1] }));
     try {
-        await giveAnswer({ kind: 'study-time', id: flushId, method: 'POST', path: '/study-time', body: { flushId, entries: named }, subject: `study-time:${flushId}` }, { keepalive });
+        await giveAnswer({ kind: 'study-time', id: flushId, method: 'POST', path: '/study-time', body: { flushId, entries }, subject: `study-time:${flushId}` }, { keepalive });
     } catch { /* refused: their topics are gone, and the minutes with them */ }
 }
 
@@ -109,6 +114,7 @@ function flush({ leaving = false } = {}): Promise<void> {
     const since = Date.now() - lastFlushAt;
     // Below zero: the clock was put back.
     if (down && !leaving && since >= 0 && since < KEEP_EVERY_MS) return Promise.resolve();
+    learnNames();
     const entries = clock.take();
     // Nothing counted, and today's total is not known, or is of the day before:
     // a page left open past midnight. Once per device date, for a server whose
@@ -189,7 +195,7 @@ export function useStudyClock(
 
     useEffect(() => {
         if (!enabled) return;
-        clock.claim(id.current, nodeId != null && activity ? { nodeId, activity } : null, layer, Date.now());
+        clock.claim(id.current, nodeId != null && activity ? { nodeId, uuid: topicName(nodeId)?.[1], activity } : null, layer, Date.now());
     }, [enabled, nodeId, activity, layer]);
 }
 

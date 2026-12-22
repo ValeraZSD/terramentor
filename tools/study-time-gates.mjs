@@ -192,6 +192,30 @@ section('1. the clock: what counts');
     eq('no claim at all: nothing is studied, nothing counts', credited(c), {});
 }
 {
+    // An older library put back can give a topic's number to another topic.
+    const named = (c) => c.pending().map(e => [e.uuid ?? null, e.ms]);
+    const c = studying({ ...A, uuid: 'first' });
+    c.act(T0 + 30 * S);
+    c.name(() => 'second');
+    c.act(T0 + 60 * S);
+    eq('time is counted under the identity its topic had when the screen claimed the clock', named(c), [['first', 60 * S]]);
+    c.claim(1, { ...A, uuid: 'second' }, 'page', T0 + 60 * S);
+    c.act(T0 + 90 * S);
+    eq('…and kept apart from another topic that has the number now', named(c), [['first', 60 * S], ['second', 30 * S]]);
+
+    const own = { ...A };
+    const late = studying(own);
+    late.act(T0 + 30 * S);
+    late.name(() => undefined);
+    eq('a topic no reply has named yet counts without an identity', named(late), [[null, 30 * S]]);
+    late.name(() => 'first');
+    late.act(T0 + 60 * S);
+    late.name(() => 'second');
+    late.act(T0 + 90 * S);
+    eq('…and takes the first one it learns, for what is counted already too', named(late), [['first', 90 * S]]);
+    eq('…without writing on what the screen handed in', own, A);
+}
+{
     const c = studying(A, Date.parse('2026-10-04T10:59:30Z'));
     c.act(Date.parse('2026-10-04T11:00:30Z'));
     eq('a span across an hour boundary is split into both hours', c.pending().map(e => [e.hour, e.ms]),
@@ -210,6 +234,9 @@ section('1. the clock: what counts');
     c.act(T0 + 90 * S);
     c.restore(taken);
     eq('restore() merges a failed batch back with what came since', c.pending().map(e => e.ms), [90 * S]);
+    eq('…but not with another topic that has the same number', (() => { c.restore([{ ...taken[0], uuid: 'other' }]); return c.pending().map(e => [e.uuid ?? null, e.ms]); })(), [[null, 90 * S], ['other', 60 * S]]);
+    c.take();
+    c.restore([{ ...taken[0], ms: 90 * S }]);
     eq('sumForDay counts one day', sumForDay(c.pending(), '2026-10-04'), 90 * S);
     eq('…and not another', sumForDay(c.pending(), '2026-10-05'), 0);
 }
