@@ -43,6 +43,20 @@ export function webSearchEnabled() {
     }
 }
 
+let timesTurnedOff = 0;
+/** The settings writer says the switch was turned off (server/routes/settings.js). */
+export function webSearchTurnedOff() { timesTurnedOff++; }
+
+/**
+ * Leave to ask the web, for one lookup: asked again before each request, it
+ * holds only while the switch has stayed on since. Turned off and on again, a
+ * request that was still waiting stays unsent.
+ */
+export function webSearchLeave() {
+    const then = timesTurnedOff;
+    return () => timesTurnedOff === then && webSearchEnabled();
+}
+
 /**
  * Search the web for one turn and return citable sources.
  *

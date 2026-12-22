@@ -28,7 +28,7 @@ import db from './database.js';
 import vaultStorage, { mediaStorage } from './vaultStorage.js';
 import { freeVaultBlobs } from './vaultBlobs.js';
 import { downloadPhoto, plainText, searchCommons, untilAborted } from './topicPhotos.js';
-import { webSearchEnabled } from './webContext.js';
+import { webSearchEnabled, webSearchLeave } from './webContext.js';
 import { chatModelSees } from './chatAttachments.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { CITATION_MARKER } from './citations.js';
@@ -218,9 +218,13 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             // The switch as it stands now: one turned off while the answer is
             // written stops the archive at once (SECURITY.md: "Only while").
             let web = webAtStart && webSearchEnabled();
+            const mayAsk = webSearchLeave();
             const query = searchWords(raw);
             if (!query) return { context: 'That photo lookup named nothing to search for.', count: 0, summary: 'nothing' };
-            const before = fetched.get(query);
+            let before = fetched.get(query);
+            // Cut short by the switch, and on again: searched afresh while a lookup
+            // is left, else answered from the photos it did bring.
+            if (before?.cutShort && web && (lookups < PHOTO_LOOKUPS_PER_TURN || !before.found.length)) before = undefined;
             if (!before && lookups >= PHOTO_LOOKUPS_PER_TURN) {
                 return { context: `This turn has already run its ${PHOTO_LOOKUPS_PER_TURN} photo lookups. Use the photos already listed, or say plainly that you found none.`, count: 0, summary: 'not run' };
             }
@@ -250,11 +254,12 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             let archiveDown = web && archiveBusy;
             // Web search was turned off after a first request had gone out.
             let cutShort = false;
-            // Then what it found is not all of it: the same search may be run again.
+            // Turned off before the search was done, sent or not.
             let turnedOff = false;
             if (before) {
                 // Answered from what this search already found: nothing is sent.
                 archiveDown = before.archiveDown;
+                cutShort = !!before.cutShort;
                 for (const e of before.found) {
                     if (staged.length >= PHOTOS_PER_LOOKUP) break;
                     if (!listed(e) && e.buf) staged.push(e);
@@ -265,7 +270,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 const record = { found: [], archiveDown: false, error: null };
                 let candidates = [];
                 try {
-                    candidates = await searchCommons(query, { signal: archiveSignal, stats, mayAsk: webSearchEnabled });
+                    candidates = await searchCommons(query, { signal: archiveSignal, stats, mayAsk });
                 } catch (err) {
                     if (err?.name === 'AbortError' || signal?.aborted) throw err;
                     if (err?.name === 'ArchiveOff') { web = false; turnedOff = true; cutShort = stats.requests > 0; if (!cutShort) lookups--; }
@@ -292,7 +297,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                     tries++;
                     let photo;
                     try {
-                        photo = await downloadPhoto(c, { signal: archiveSignal, stats, mayAsk: webSearchEnabled });
+                        photo = await downloadPhoto(c, { signal: archiveSignal, stats, mayAsk });
                     } catch (err) {
                         if (err?.name === 'AbortError' || signal?.aborted) throw err;
                         // Turned off between two photos: what is here stays, nothing more is asked.
@@ -317,7 +322,9 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 // Every download failing is the archive not answering, not "no such photo".
                 if (tries > 0 && !got) archiveDown = true;
                 record.archiveDown = archiveDown;
-                if (!turnedOff) fetched.set(query, record);
+                record.cutShort = cutShort;
+                // One never sent gave its lookup back, and is not remembered.
+                if (!turnedOff || cutShort) fetched.set(query, record);
             }
             // A search that asked the archive nothing (the library filled it, web
             // search off, the archive busy) is remembered too, so it is not spent twice.
@@ -336,9 +343,10 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 if (!prior) found.push(add(e));
                 else if (!already.includes(prior)) already.push(prior);
             }
-            const head = web || before?.found.length
+            const head = cutShort || (turnedOff && webSearchEnabled())
+                ? 'Web search was turned off while the archive was being asked, so these are the photos found until then.\n'
+                : web || before?.found.length
                 ? (archiveDown ? 'Wikimedia Commons did not answer in full just now, so these are the photos that could be listed.\n' : '')
-                : cutShort ? 'Web search was turned off while the archive was being asked, so these are the photos found until then.\n'
                 : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
             const named = already.length
                 ? `Already listed for this answer: ${already.map(e => `Photo ${e.n}`).join(', ')}; place one by that number.`

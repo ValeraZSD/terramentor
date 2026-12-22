@@ -13,6 +13,7 @@ import { refreshDesktopIcon } from '../desktopIcon.js';
 import { currentAppIcon } from '../appIconSettings.js';
 import { scheduleSearchWords } from '../searchWords.js';
 import { scheduleWordListResume } from '../wordListDeck.js';
+import { webSearchTurnedOff } from '../webContext.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -77,6 +78,8 @@ app.put('/api/settings/:key', (req, res) => {
     if (req.params.key === 'ai_provider' || req.params.key === 'ai_openai_base_url') {
         db.prepare("DELETE FROM settings WHERE key = 'ai_api_format'").run();
     }
+    // Requests still waiting to go to the web stay unsent, even if it is turned on again.
+    if (req.params.key === 'ai_web_search' && value === 'off') webSearchTurnedOff();
     // The log reads its own switch through a cache, so the switch has to say
     // when it moved. (Written before the log line below, so turning it ON
     // records that it was turned on and turning it OFF records nothing.)

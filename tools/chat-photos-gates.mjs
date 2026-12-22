@@ -653,6 +653,33 @@ turn = chatPhotos.createPhotoTurn(noSight);
     turn = chatPhotos.createPhotoTurn(noSight);
     const late = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
     ok('turned off after the search answered: no photo of it is fetched, and the model is told', archive.requests.length === 1 && turn.list.length === 0 && /^Web search was turned off/.test(late.context), JSON.stringify({ sent: archive.requests.length, late: late.context }));
+    // Off and on again, through the settings writer, while a request waits: it stays unsent.
+    const setSwitch = (value) => fetch(`${base}/api/settings/ai_web_search`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ value }) }).then(r => r.status);
+    await setSwitch('on');
+    let open;
+    const shut = new Promise(r => { open = r; });
+    topicPhotos.setPhotoFetchForTest(async (url, init) => { await shut; return fakeArchive(url, init); });
+    archive.requests.length = 0;
+    const first = topicPhotos.searchCommons('Dutch give way sign', { stats: { requests: 0, waited: 0 } });
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const queued = turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    await sleep(20);
+    const wrote = [await setSwitch('off'), await setSwitch('on')];
+    open();
+    await first;
+    const unsent = await queued;
+    ok('web search turned off and on again while a search is queued: it is still never sent', wrote.every(s => s === 200) && archive.requests.length === 1 && /^Web search was turned off/.test(unsent.context), JSON.stringify({ wrote, sent: archive.requests.length, unsent: unsent.context }));
+    // Off once one photo is here: the answer retried without pictures still has that photo.
+    topicPhotos.setPhotoFetchForTest(async (url, init) => { const res = await fakeArchive(url, init); if (archive.requests.length === 2) setSetting.run('ai_web_search', 'off'); return res; });
+    archive.requests.length = 0;
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const start = turn.mark();
+    const partly = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    await turn.tool.run('a second search').catch(() => null);
+    const had = turn.list.length;
+    turn.rewind(start);
+    const again = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    ok('a search cut off after its first photo keeps that photo when the answer is retried', had === 1 && turn.list.length === 1 && archive.requests.length === 2 && /^Web search was turned off/.test(again.context), JSON.stringify({ had, now: turn.list.length, sent: archive.requests.length, partly: partly.context.slice(0, 120), again: again.context.slice(0, 200) }));
     topicPhotos.setPhotoFetchForTest(fakeArchive);
 }
 setSetting.run('ai_web_search', 'off');
