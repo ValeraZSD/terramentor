@@ -440,7 +440,7 @@ console.log('\n--- before the app\'s code ---');
     const boot = src('public/theme-boot.js');
     /** Whether theme-boot has this load ease from the empty tab's colour. */
     const eases = ({ dark = false, still = false, cache = {}, type = 'navigate', opened = false, installed = false } = {}) => {
-        const box = new JSDOM(page.replace(/<script[^>]*><\/script>/g, ''), { url: 'http://app.test/', runScripts: 'outside-only' });
+        const box = new JSDOM(page, { url: 'http://app.test/', runScripts: 'outside-only' });
         const win = box.window;
         win.matchMedia = (q) => ({ matches: /dark/.test(q) ? dark : /reduce/.test(q) ? still : /display-mode: browser/.test(q) ? !installed : false });
         win.performance.getEntriesByType = (t) => (t === 'navigation' ? [{ type }] : []);
