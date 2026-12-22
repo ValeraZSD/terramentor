@@ -401,13 +401,19 @@ globalThis.__pushTasks([]);
 console.log('\n--- on a phone the bar is a row of the page -------------------------');
 {
     const root = window.document.documentElement.style;
-    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches('[data-task-bar]') ? 56 : 0; } });
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches('[data-task-list]') ? 200 : this.matches('[data-task-bar]') ? 56 + (this.querySelector('[data-task-list]') ? 200 : 0) : 0; } });
     globalThis.__pushTasks([task({ finishedAt: ago(0) })]);
     const bar = () => $$('[data-task-bar]')[0];
     globalThis.__pushTasks([]);
     globalThis.__pushTasks([task({ finishedAt: ago(0) })]);
     check('on a wide window it floats and publishes the height it covers',
         [/\bfixed\b/.test(bar().className), root.getPropertyValue('--task-dock-h'), root.getPropertyValue('--phone-task-h')], [true, '56px', '0px']);
+    globalThis.__pushTasks(queue);
+    await click(summary());
+    // The harness has no layout, so the change of size is said by hand.
+    await setPhone(true); await setPhone(false);
+    check('an open list moves nothing on the page: the closed height stands', [!!$$('[data-task-list]')[0], root.getPropertyValue('--task-dock-h')], [true, '56px']);
+    globalThis.__pushTasks([task({ finishedAt: ago(0) })]);
     await setPhone(true);
     check('on a phone it is in the page flow', [/\bfixed\b/.test(bar().className), bar().style.transform], [false, '']);
     check('...so it covers nothing, and only what stands on the bottom bars counts it',

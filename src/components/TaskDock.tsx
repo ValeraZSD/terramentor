@@ -499,9 +499,10 @@ export default function TaskDock() {
         if (ok && now && isActive(now)) cancelAiTask(task.id);
     };
 
-    // A row of the page on a phone, a floating card elsewhere. The card's
+    // A row of the page on a phone, a floating card elsewhere. The CLOSED card's
     // height is published as `--task-dock-h`, for what must keep clear of
-    // something floating over it; the phone's row covers nothing, so there it
+    // something floating over it (an open list is there for a look, and moving
+    // the page for it put the map's zoom buttons over its switch); the phone's row covers nothing, so there it
     // is 0px and the row's own height is `--phone-task-h`, for what stands on
     // the bottom bars. Measured, not guessed; 0px whenever the bar is not up.
     // Typing on a phone leaves no room for it, as for the places under it: the
@@ -515,7 +516,10 @@ export default function TaskDock() {
             root.style.setProperty('--phone-task-h', '0px');
         };
         if (!shown || !el) { clear(); return; }
-        const publish = () => root.style.setProperty(phone ? '--phone-task-h' : '--task-dock-h', `${el.offsetHeight}px`);
+        const publish = () => {
+            const list = el.querySelector<HTMLElement>('[data-task-list]')?.offsetHeight ?? 0;
+            root.style.setProperty(phone ? '--phone-task-h' : '--task-dock-h', `${el.offsetHeight - (phone ? 0 : list)}px`);
+        };
         clear();
         publish();
         const ro = new ResizeObserver(publish);
