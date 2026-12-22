@@ -1643,7 +1643,13 @@ proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp`
 refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
 template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
 neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
-config sets that option, so it was not reachable).
+config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 8.1.1 through
+`rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
+courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
+through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
+7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing), `postcss-selector-parser` 6.1.5
+→ 6.1.6 (slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
+`@modelcontextprotocol/node` (a path mix-up in its AWS Lambda adapters, which are not used here).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 
