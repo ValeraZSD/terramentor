@@ -1886,6 +1886,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 ctx.lineTo(mid.x - ux * ARROW_SIZE - uy * ARROW_SIZE * 0.7, mid.y - uy * ARROW_SIZE + ux * ARROW_SIZE * 0.7);
                 ctx.lineTo(mid.x - ux * ARROW_SIZE + uy * ARROW_SIZE * 0.7, mid.y - uy * ARROW_SIZE - ux * ARROW_SIZE * 0.7);
                 ctx.closePath();
+                // The casing of the line it sits on, or a pale mark is lost on a
+                // pale city.
+                const markA = ctx.globalAlpha;
+                ctx.globalAlpha = JOURNEY_HALO_ALPHA;
+                ctx.strokeStyle = palette.lit;
+                ctx.lineWidth = JOURNEY_HALO_WIDTH;
+                ctx.stroke();
+                ctx.globalAlpha = markA;
                 ctx.fillStyle = palette.ink;
                 ctx.fill();
             }
