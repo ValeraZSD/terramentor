@@ -33,17 +33,18 @@ export function CourseStanding({ projectId, done, total, percent, verdict, deadl
     const { t } = useTranslation();
     const num = useNumberFormat();
     const openPlan = useStore(s => s.setShowScheduleModal);
-    // The verdict and the counts are read apart. One for another date, or one that says
-    // "done" with a topic open again, is from before the change and is not said.
+    // The verdict and the counts are read apart. One for another date, or one the counts
+    // contradict about being finished, is from before the change and is not said.
+    const allDone = percent === 100 && done >= total;
     const judged = verdict && verdict.band !== 'no_date' && verdict.deadline === deadline
-        && !(verdict.band === 'done' && done < total) ? verdict : null;
+        && (verdict.band === 'done' ? done >= total : !allDone) ? verdict : null;
     const line = judged && (judged.band === 'learning' && !judged.early
         ? t("After two weeks of study the app compares this date with your own pace.")
         : verdictLine(judged, t, num));
 
     const today = todayStr();
     // The share is rounded: the verdict says whether every topic is done, or the count without one.
-    const finished = judged ? judged.band === 'done' : percent === 100 && done >= total;
+    const finished = judged ? judged.band === 'done' : allDone;
     // "Finish by" a day already gone is no plan: the date is said as passed, once.
     const passed = !!deadline && deadline < today && !finished;
 

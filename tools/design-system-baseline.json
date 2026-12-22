@@ -375,7 +375,6 @@
   "dark": 10
  },
  "src/components/answer/CodeEditor.tsx": {
-  "dark": 2,
   "hex": 24
  },
  "src/components/answer/CodeInput.tsx": {
@@ -416,11 +415,11 @@
  },
  "src/components/atlas/AtlasRenderStage.tsx": {
   "raw": 10,
-  "dark": 6
+  "dark": 5
  },
  "src/components/atlas/AtlasSettingsModal.tsx": {
   "raw": 10,
-  "dark": 5
+  "dark": 4
  },
  "src/components/atlas/BridgeList.tsx": {
   "raw": 26,
@@ -432,7 +431,7 @@
  },
  "src/components/atlas/GlobeMap.tsx": {
   "raw": 2,
-  "dark": 2
+  "dark": 1
  },
  "src/components/atlas/MapControls.tsx": {
   "raw": 6,
@@ -440,7 +439,7 @@
  },
  "src/components/atlas/RegionList.tsx": {
   "raw": 19,
-  "dark": 10,
+  "dark": 9,
   "hex": 1,
   "tiny": 1
  },
@@ -458,15 +457,9 @@
   "dark": 8,
   "tiny": 3
  },
- "src/components/atlas/atlasColors.ts": {
-  "dark": 9
- },
  "src/components/atlas/chromeSurface.ts": {
   "raw": 4,
   "dark": 2
- },
- "src/components/atlas/globeSea.ts": {
-  "dark": 4
  },
  "src/components/attachments/AttachMenu.tsx": {
   "raw": 6,
@@ -669,9 +662,9 @@
   "dark": 6
  },
  "src/components/feed/PracticeCard.tsx": {
-  "raw": 51,
-  "dark": 32,
-  "tiny": 2
+  "raw": 53,
+  "dark": 33,
+  "tiny": 3
  },
  "src/components/feed/QuestionCard.tsx": {
   "raw": 2,
@@ -782,7 +775,7 @@
  },
  "src/components/settings/AppearanceControls.tsx": {
   "raw": 7,
-  "dark": 4,
+  "dark": 3,
   "tiny": 1
  },
  "src/components/settings/BackgroundEditor.tsx": {
@@ -950,7 +943,6 @@
   "hex": 17
  },
  "src/components/visuals/palette.ts": {
-  "dark": 1,
   "hex": 47
  },
  "src/components/visuals/renderAnimation.ts": {
@@ -987,7 +979,6 @@
   "dark": 24
  },
  "src/store.ts": {
-  "dark": 1,
   "hex": 6
  },
  "src/utils/aiStatus.ts": {
@@ -995,14 +986,12 @@
   "dark": 2
  },
  "src/utils/assistantSettings.ts": {
-  "dark": 1,
   "hex": 40
  },
  "src/utils/attachImage.ts": {
   "hex": 1
  },
  "src/utils/color.ts": {
-  "dark": 1,
   "hex": 3
  },
  "src/utils/modelTiers.ts": {
@@ -1010,10 +999,6 @@
   "dark": 10
  },
  "src/utils/pagePattern.ts": {
-  "dark": 2,
   "hex": 5
- },
- "src/utils/themeSurfaces.ts": {
-  "dark": 1
  }
 }

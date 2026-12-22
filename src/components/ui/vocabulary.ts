@@ -99,10 +99,13 @@ export const CONTROL_BASE =
  * wash of the tint that nobody read as a button (the New project dialog's
  * footer); a grey fill with 6:1 text still reads as a control that is switched
  * off, whatever colour the page is. Per variant, because a `quiet` control has
- * no fill to replace.
+ * no fill to replace. Said again under the pointer: `can-hover:` is a media
+ * query, sorted after `disabled:`, so a variant's hover would otherwise light a
+ * control that is switched off.
  */
 export const DISABLED_FILL =
-    'disabled:bg-disabled disabled:text-disabled disabled:border-disabled';
+    'disabled:bg-disabled disabled:text-disabled disabled:border-disabled ' +
+    'disabled:can-hover:hover:bg-disabled disabled:can-hover:hover:text-disabled disabled:can-hover:hover:border-disabled';
 
 export type ControlSize = 'sm' | 'md' | 'lg';
 
@@ -140,7 +143,8 @@ export const CONTROL_VARIANT: Record<ControlVariant, string> = {
     // its icon or its place (a close X, a row's overflow menu). Under the
     // pointer it takes the filled control's fill, since it has no edge to
     // carry a fainter wash.
-    quiet: 'text-secondary can-hover:hover:bg-fill can-hover:hover:text-strong disabled:text-faint',
+    quiet: 'text-secondary can-hover:hover:bg-fill can-hover:hover:text-strong disabled:text-faint ' +
+        'disabled:can-hover:hover:bg-transparent disabled:can-hover:hover:text-faint',
     // Destructive. Outline at rest — a solid red button invites the accident it
     // is warning about.
     danger: 'border border-danger-line text-danger can-hover:hover:bg-danger-soft ' + DISABLED_FILL,

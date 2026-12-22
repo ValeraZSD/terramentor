@@ -191,6 +191,9 @@ section('the finish date agrees with whether the course is finished');
     check('a topic reopened, the old "done" still on screen: the date row is there', row(s) !== null, String(row(s)));
     s.close();
     const ahead = day(30);
+    s = await show({ stats: { ...stats, completedNodes: 200 } }, { ...course, deadline: ahead }, { ...verdict('on_pace'), deadline: ahead, daysLeft: 30 });
+    check('the last topic done, the old "on track" still on screen: no row asks to finish by the date', row(s) === null, String(row(s)));
+    s.close();
     s = await show({ stats: { ...stats, completedNodes: 100, progressPercent: 50 } }, { ...course, deadline: ahead }, { ...verdict('done'), deadline: ahead, daysLeft: 30 });
     check('...and with the date still ahead, the old "Done" is not said beside it', /Finish by/.test(row(s) ?? '') && !/done|finished/i.test(row(s)), String(row(s)));
     s.close();
@@ -253,6 +256,28 @@ for (const [label, date, answered, expected] of [
     for (let i = 0; i < 2; i++) await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
     await s.act(async () => { answers[1]?.('second'); await settle(); answers[0]?.('first'); await settle(); });
     check('two plan changes answered out of order: the later one stays', answers.length === 2 && useStore.getState().feedHeader.deadline?.name === 'second', JSON.stringify(useStore.getState().feedHeader));
+    s.close();
+}
+
+// A page of the stream asked for before the change carries the old plan's header.
+for (const [label, go] of [['the next page', (st) => st.extendFeed()], ['a background pull', (st) => st.pullFeedUpdates({ force: true })], ['a reload', (st) => st.loadFeed()]]) {
+    const s = await show({});
+    const { useStore } = s.window.__gate;
+    const plan = (name, n) => ({ date: today, stats: { itemsDoneToday: n }, catchUp: { active: false }, deadline: name && { name } });
+    let landPage = null;
+    s.window.fetch = (url) => {
+        const reply = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        if (String(url).includes('/feed/header')) return Promise.resolve(reply(plan(null, 1)));
+        if (/\/feed(\?|$)/.test(String(url))) return new Promise(res => { landPage = () => res(reply({ items: [], header: { ...plan('removed', 7), catchUp: { active: true } }, exhausted: true })); });
+        return Promise.resolve(reply({ success: true }));
+    };
+    useStore.setState({ currentProjectId: null, loadProjects: async () => { }, feedCards: [], feedLoading: false, feedExhausted: false, feedHeader: plan('removed', 1) });
+    let asked;
+    await s.act(async () => { asked = go(useStore.getState()); await settle(); });
+    await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
+    await s.act(async () => { landPage?.(); await asked; await settle(); });
+    const h = useStore.getState().feedHeader;
+    check(`${label} asked for before a date was removed does not bring it back, and its counts are taken`, !!landPage && h.deadline === null && !h.catchUp.active && h.stats.itemsDoneToday === 7, JSON.stringify(h));
     s.close();
 }
 
