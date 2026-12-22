@@ -1851,7 +1851,7 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
         // transaction, whether or not it is evidence. The question is the
         // stored one (the row's, or the bank's), never the client's copy.
         const unmarked = result?.gradedBy === 'fallback' && !correct;
-        const answer = (evidenceId = null) => {
+        const answer = (evidenceId = null, facets = null) => {
             let question = null;
             if (row) { try { question = JSON.parse(row.content || 'null'); } catch { /* measured as no format */ } }
             else question = feedBankQuestion(key, bankUuid);
@@ -1867,7 +1867,7 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
                 measures: response == null ? null : measureAnswer(question, response),
                 ...readTiming(timing),
                 help: result?.helped === true ? HELP.explain : HELP.none,
-                facets: reaskOf ? { reaskOf } : null,
+                facets: reaskOf ? { reaskOf } : facets,
                 evidenceId,
             }]);
         };
@@ -1877,7 +1877,8 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
         const gone = feedItemId != null ? !row : !nodeExistsStmt().get(nodeId);
         if (gone || (row && !consumed)) {
             logSaved(unmarked || result?.helped === true ? null : undefined);
-            answer();
+            // Said on its row: a repeat is no miss of its own (server/reask.js).
+            answer(null, gone ? null : { repeat: true });
             return gone ? { ok: true, unproven: true } : { ok: true, duplicate: true };
         }
         // An open answer the grader never judged (checkAnswerWithAI's fallback

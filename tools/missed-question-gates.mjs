@@ -545,16 +545,20 @@ section('answered over HTTP, written in the background, served');
     check('a second go sent later is recorded, once however often it is sent', out, ['recorded', false, 'recorded', true]);
     check('...as evidence of its own weight, for its miss', [feedEvidence(k.nodeId).length, feedEvidence(k.nodeId).at(-1).metadata.guess, JSON.parse(logOf(k.nodeId).at(-1).facets).reaskOf], [2, 0.5, kept.miss.uuid]);
 
-    // Two devices, one question: right an hour ago, and a miss from three hours ago that arrives last.
-    const two = topic(pid, 'Two devices', { parts: 4 });
-    const q = { key: `fi-${two.questions[0]}`, kind: 'question', feedItemId: two.questions[0], nodeId: two.nodeId };
-    await late({ ...q, attemptId: randomUUID(), result: { correct: true, answer: 'x' } }, 1);
-    await late({ ...q, attemptId: randomUUID(), result: { correct: false, answer: 'y' } }, 3);
-    check('a miss from before the right answer, arriving after it, is not asked again', [logOf(two.nodeId).map(a => a.verdict), openMisses({ nodeId: two.nodeId }).length], [['right', 'wrong'], 0]);
-    db.prepare("UPDATE answer_log SET surface = 'mastery_check' WHERE node_id = ? AND verdict = 'right'").run(two.nodeId);
-    check('...wherever that right answer was given', openMisses({ nodeId: two.nodeId }).length, 0);
-    db.prepare("UPDATE answer_log SET created_at = ? WHERE node_id = ? AND verdict = 'right'").run(new Date(Date.now() - 5 * HOUR).toISOString(), two.nodeId);
-    check('...while one given before the miss settles nothing', openMisses({ nodeId: two.nodeId }).length, 1);
+    // Two devices, one card, each answer sent with the time it was given.
+    const devices = async (title, ...given) => {
+        const d = topic(pid, title, { parts: 4 });
+        const q = { key: `fi-${d.questions[0]}`, kind: 'question', feedItemId: d.questions[0], nodeId: d.nodeId };
+        for (const [correct, hoursAgo] of given) await late({ ...q, attemptId: randomUUID(), result: { correct, answer: 'x' } }, hoursAgo);
+        return d;
+    };
+    const open = (d) => openMisses({ nodeId: d.nodeId }).length;
+    check('a miss from before the right answer, arriving after it, is not asked again', open(await devices('Right first', [true, 1], [false, 3])), 0);
+    check('...nor one the other device had answered right by then', open(await devices('Right after', [false, 3], [true, 1])), 0);
+    const before = await devices('Right before', [false, 3], [true, 5]);
+    check('...while a right answer from before the miss settles nothing, whenever it arrives', open(before), 1);
+    db.prepare("UPDATE answer_log SET created_at = (SELECT created_at FROM answer_log WHERE node_id = ? AND verdict = 'wrong') WHERE node_id = ? AND verdict = 'right'").run(before.nodeId, before.nodeId);
+    check('...and of two given in the same instant the later row counts', open(before), 0);
     server.closeAllConnections?.();
     server.close();
 }
@@ -582,6 +586,21 @@ section('reports, sweeps, the page that holds the cards');
     const first = missed(v);
     fileReport({ ref: `fi:${v.questions[0]}`, reason: 'wrong' });
     check('the missed question reported as wrong: nothing to ask again', [openMisses({ nodeId: v.nodeId }).length, reasksOn(composeFeed({ limit: 30, nodeId: v.nodeId, now: days(1) })).includes(first.row)], [0, false]);
+
+    // The missed card answered once more, from a tab or a device that still showed it.
+    const w = topic(pid, 'Answered twice');
+    const again = missed(w);
+    answer(w.questions[0], w.nodeId, false);
+    check('the missed card answered wrong once more is the same miss: its second go still comes', [openMisses({ nodeId: w.nodeId }).map(m => m.uuid), reasksOn(composeFeed({ limit: 30, nodeId: w.nodeId, now: days(1) }))], [[again.miss.uuid], [again.row]]);
+    answer(again.row, w.nodeId, true, { kind: 'reask' });
+    answer(w.questions[0], w.nodeId, false);
+    check('...and after it, no other', [openMisses({ nodeId: w.nodeId }), pendingReask({ nodeId: w.nodeId }), feedEvidence(w.nodeId).length], [[], null, 2]);
+    answer(v.questions[0], v.nodeId, false);
+    check('nor does an answer that comes after the question was reported', openMisses({ nodeId: v.nodeId }), []);
+    const x = topic(pid, 'Reported, then answered');
+    fileReport({ ref: `fi:${x.questions[0]}`, reason: 'wrong' });
+    answer(x.questions[0], x.nodeId, false);
+    check('...even the first one', [openMisses({ nodeId: x.nodeId }), feedEvidence(x.nodeId).length], [[], 0]);
 
     const { heldKeys } = await bundleTs('src/utils/feedPlacement.ts', scratch, { what: 'the held keys', needs: ['heldKeys'] }) ?? {};
     check('the page sends its cards last, so what follows a card can be counted', heldKeys?.([{ key: 'x' }, { key: 'y' }], ['gone']), ['gone', 'x', 'y']);

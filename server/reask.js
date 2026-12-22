@@ -10,7 +10,9 @@
 //
 // The miss is read from `answer_log`, never kept as a state of its own: the
 // newest judged answer on a feed question decides, so one answered right since,
-// reported or undone settles itself.
+// reported or undone settles itself. An answer to a card that was already
+// answered or reported (`facets.repeat`: a second tab, another device) can
+// settle a miss and never is one.
 //
 // The second answer (feed.js `applyConsume`) is one ordinary feed answer at a
 // guess floor of REASK_GUESS, and names its miss in `facets.reaskOf`. It is
@@ -110,14 +112,15 @@ function bareMisses({ nodeId = null, nodeIds = nodeId != null ? [nodeId] : null,
         ...[nodeIds && JSON.stringify(nodeIds), projectId].filter(v => v != null));
     const asked = new Set();
     for (const r of rows) {
-        const of = parseJsonOrNull(r.facets)?.reaskOf;
-        if (of) { asked.add(of); r.second = true; }
+        const { reaskOf, repeat } = parseJsonOrNull(r.facets) ?? {};
+        if (reaskOf) { asked.add(reaskOf); r.second = true; }
+        r.repeat = repeat === true;
     }
     const judged = new Set();
     const out = [];
     for (const r of rows) {
         const key = `${r.node_id}|${r.item_ref}`;
-        if (r.second || !r.item_ref || r.voided_at || judged.has(key) || !['right', 'partly', 'wrong'].includes(r.verdict)) continue;
+        if (r.second || !r.item_ref || r.repeat || r.voided_at || judged.has(key) || !['right', 'partly', 'wrong'].includes(r.verdict)) continue;
         judged.add(key);
         if (r.verdict === 'right' || r.slipping || r.slot === 'consumed' || asked.has(r.uuid) || rightSince(r)) continue;
         out.push({
