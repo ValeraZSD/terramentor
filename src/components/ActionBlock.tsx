@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, Check, Clock, Loader2, RotateCcw, RotateCw, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Check, CircleDashed, Loader2, RotateCcw, RotateCw, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { cx } from './ui/vocabulary';
@@ -49,7 +49,7 @@ export function ActionState({ tone = 'calm', plain = false, children }: {
     plain?: boolean;
     children: ReactNode;
 }) {
-    const Mark = tone === 'warning' || tone === 'unsure' ? AlertTriangle : tone === 'busy' ? Loader2 : tone === 'waiting' ? Clock : Check;
+    const Mark = tone === 'warning' || tone === 'unsure' ? AlertTriangle : tone === 'busy' ? Loader2 : tone === 'waiting' ? CircleDashed : Check;
     return (
         <span className={cx('flex items-start gap-1.5 text-help leading-5', tone === 'warning' ? 'text-warning' : tone === 'done' ? 'text-secondary' : tone === 'waiting' ? 'font-medium text-strong' : 'text-muted')}>
             {!plain && <Mark className={cx('w-4 h-4 mt-0.5 shrink-0', tone === 'done' && 'text-accent-fg', tone === 'busy' && 'animate-spin')} aria-hidden="true" />}
