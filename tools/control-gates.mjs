@@ -122,6 +122,7 @@ const MARKERS = [
     { attr: 'data-tile', why: 'a choice tile with a mark, a title and lines of text — its height is its content' },
     { attr: 'data-dock', files: ['src/components/TaskDock.tsx'], why: 'the background-task bar: a 40px floating strip whose chips and controls tools/dock-harness measures' },
     { attr: 'data-rating', files: ['src/components/flashcards/RatingButton.tsx'], why: 'one of the four rating tiles — icon, word and interval stacked' },
+    { attr: 'data-lists', files: ['src/components/GlobalFlashcardReview.tsx'], why: 'a count on the finish screen that opens the cards behind it — the number stacked over its word, as wide as its share of the row' },
     { attr: 'data-handle', files: ['src/components/feed/PracticeCard.tsx'], why: 'a corner handle dragged over a photograph' },
     { attr: 'data-media-control', selectable: true, files: ['src/components/CardMedia.tsx'], why: 'play/stop on a sound inside a card — a round media control sized with the card text it sits in' },
     { attr: 'data-toast-body', files: ['src/components/Toast.tsx'], why: 'a toast\'s own text, pressable for its details — the toast owns the shape' },

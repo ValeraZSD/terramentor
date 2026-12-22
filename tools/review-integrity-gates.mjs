@@ -21,6 +21,8 @@
 //     leaves the queue on a flipped card), undo is the key printed Z on any
 //     layout, a failed load says so with a retry instead of "No cards due",
 //     and Review again counts its round from zero;
+//   - the finish screen lists the cards behind its counts: a count, the number
+//     over its list and the rows agree, for a card asked twice, deleted or undone;
 //   - on a phone the header is one way out, Undo and a More menu, the ratings
 //     say when in plain words, and the finish line is one sentence.
 
@@ -43,7 +45,7 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBe
 const { window } = dom;
 for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event',
     'MouseEvent', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
-    'DOMParser', 'File', 'Blob', 'XMLSerializer', 'localStorage']) {
+    'DOMParser', 'File', 'Blob', 'XMLSerializer', 'localStorage', 'MutationObserver']) {
     try { globalThis[k] = window[k]; }
     catch { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); }
 }
@@ -418,6 +420,176 @@ console.log('\n--- GlobalFlashcardReview: Review again starts its counts from ze
     m.unmount();
 }
 
+console.log('\n--- GlobalFlashcardReview: the finish screen lists the cards behind its counts ---');
+// What the screen counts, and what each list holds, read off the screen itself.
+const answersOn = (doc) => Object.fromEntries($$(doc, '[aria-labelledby="session-answers"] > *').map(e => { const [, n, word] = text(e).trim().match(/^(\d+)\s*(.+)$/) ?? []; return [word, Number(n)]; }));
+const listRows = (doc) => $$(doc, '[role="dialog"] li').map(li => ({ li, front: text(li).match(/Question \d/)?.[0], answers: ['Again', 'Hard', 'Good', 'Easy'].filter(w => $$(li, 'span').some(s => text(s) === w)) }));
+const doorsOn = (doc) => $$(doc, '[data-lists]').map(e => e.dataset.lists);
+// Pressed as a browser presses it: a click puts the focus on its button first.
+const openList = (doc, which) => { const b = doc.querySelector(`[data-lists="${which}"]`); b?.focus(); return click(b); };
+const rate = async (n) => { await key(' '); await key(n); };
+// A card on the ladder comes round again: Easy until the session ends.
+const finish = async (doc) => { for (let i = 0; i < 6 && !text(doc.body).includes('Session complete'); i++) await rate('4'); };
+{
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    await rate('4'); await rate('1'); await rate('2');
+    await finish(doc);
+    const counts = answersOn(doc);
+    check('a card asked again counts once under each answer it got', counts.Again === 1 && counts.Hard === 1 && counts.Easy === 3 && !('Good' in counts), JSON.stringify(counts));
+    const doors = doorsOn(doc);
+    check('there is a way to the cards from the finish screen', doors.length > 0, doors.join());
+    // A bare hover: stays on after a tap, so the count opened last looks chosen.
+    const stuck = $$(doc, '[data-lists]').filter(e => e.className.split(' ').some(c => c.includes('hover:') && !c.includes('can-hover:')));
+    check('no count keeps its hover fill after a tap', !stuck.length, stuck.map(e => e.dataset.lists).join());
+    let said = '';
+    for (const d of doors) {
+        await openList(doc, d);
+        const rows = listRows(doc).length;
+        const want = counts[d[0].toUpperCase() + d.slice(1)];
+        const head = Number(text(doc.querySelector('[role="dialog"] h2')?.parentElement ?? doc.createElement('i')).match(/(\d+) cards?/)?.[1]);
+        if (rows !== want || head !== want) said += `${d}: ${want} counted, ${rows} rows, "${head}" said; `;
+        await click(doc.querySelector('[role="dialog"] button[aria-label="Close dialog"]'));
+    }
+    check('every count, the number over its list and the rows in it agree', doors.length > 0 && !said, said);
+    await openList(doc, doors.at(-1));
+    const mixed = listRows(doc).map(r => r.front).join();
+    // The cards that got nothing harder on top, or Good opens on a screen of missed ones.
+    check('a list opens on the cards that only got its answer', mixed === 'Question 1,Question 3,Question 2', mixed);
+    const saysTitle = listRows(doc).find(r => r.front === 'Question 1')?.answers.join();
+    check('a row does not repeat the answer its list is named after', !saysTitle, saysTitle);
+    await key('Escape');
+    await openList(doc, doors[0]);
+    const rows = listRows(doc);
+    const again = rows.find(r => r.front === 'Question 2');
+    check('a card asked again shows both its answers', again?.answers.join() === 'Again,Easy', JSON.stringify(rows.map(r => [r.front, r.answers])));
+    // An English card in an Arabic interface: the arrow is mirrored by the page's
+    // language, so the answers must run right to left with it or it points at the first.
+    await key('Escape');
+    const html = doc.documentElement;
+    html.dir = html.style.direction = 'rtl';
+    await openList(doc, doors[0]);
+    const trail = listRows(doc).find(r => r.front === 'Question 2')?.li.querySelector('p > span:has(.lucide-arrow-right)')?.closest('p');
+    check('the answers and their arrow run in the interface\'s direction, from the side the card starts on', trail?.getAttribute('dir') === 'ltr' && trail.firstElementChild.getAttribute('dir') === 'rtl', trail?.outerHTML.slice(0, 200));
+    html.removeAttribute('dir'); html.removeAttribute('style');
+    await key('Escape');
+    await openList(doc, doors[0]);
+    check('each card is its question and its answer, once each, with nothing to press but its flag',
+        rows.length > 0 && rows.every(r => { const n = r.front?.slice(-1); return text(r.li).split(`Question ${n}`).length === 2 && text(r.li).split(`Answer ${n}`).length === 2 && $$(r.li, 'button').map(b => b.getAttribute('aria-label')).join() === 'This is wrong'; }),
+        rows.map(r => text(r.li)).join(' | ').slice(0, 160));
+    check('the list has the keyboard when it opens, so the arrow keys scroll it', doc.activeElement?.matches('[role="dialog"] [role="region"]') && !!doc.activeElement.querySelector('li'), doc.activeElement?.outerHTML.slice(0, 80));
+    const undone = undoCalls().length;
+    await key('z');
+    check('the undo key does nothing under the list', undoCalls().length === undone && !!doc.querySelector('[role="dialog"] li'));
+    await key('Escape');
+    check('Escape goes back to the finish screen, and the keyboard to what opened the list', !doc.querySelector('[role="dialog"]') && text(doc.body).includes('Session complete') && doc.activeElement?.dataset.lists === doors[0], doc.activeElement?.outerHTML.slice(0, 80));
+    m.unmount();
+}
+{
+    // Pictures and sounds: both sides on screen at once, and several cards of them.
+    reset();
+    respond = saved;
+    const [pic, onLine, loose] = ['a', 'b', 'c'].map(c => c.repeat(64));
+    const credit = { author: 'A. Author', licence: 'CC BY 4.0', licenceUrl: null, sourceUrl: null };
+    const [c1, c2, c3] = mkCards();
+    const m = globalThis.__mount('global', [
+        { ...c1, front: '', back: 'Heron', media: JSON.stringify({ front: [{ hash: pic, kind: 'image', prompt: true }], back: [{ hash: pic, kind: 'image', credit }] }) },
+        { ...c2, extra: 'Said line', media: JSON.stringify({ front: [{ hash: onLine, kind: 'audio', at: 'Said line' }], back: [] }) },
+        { ...c3, media: JSON.stringify({ front: [{ hash: loose, kind: 'audio' }], back: [] }) },
+    ]);
+    await flush();
+    const doc = window.document;
+    await rate('4'); await rate('4'); await rate('4');
+    await openList(doc, 'easy');
+    const lis = $$(doc, '[role="dialog"] li');
+    const pics = lis.flatMap(li => $$(li, `img[src*="${pic}"]`));
+    check('a photo on both sides is shown once, and still opens with its credit', pics.length === 1 && !!pics[0].closest('button'), `${pics.length} shown, ${pics[0]?.parentElement?.outerHTML.slice(0, 160)}`);
+    const sounds = lis.map(li => $$(li, '[data-media-control]').filter(b => !b.querySelector('img')));
+    check('a clip has one button, wherever its line stands', sounds.map(s => s.length).join() === '0,1,1', sounds.map(s => s.map(b => b.getAttribute('aria-label'))).join(' | '));
+    const { play, pause } = window.HTMLMediaElement.prototype;
+    const on = new Set();
+    window.HTMLMediaElement.prototype.play = async function () { on.add(this); };
+    window.HTMLMediaElement.prototype.pause = function () { on.delete(this); };
+    await click(sounds[1]?.[0]);
+    const first = on.size;
+    await click(sounds[2]?.[0]);
+    check('a sound played in one row stops the one playing in another', first === 1 && on.size === 1, `${first}, then ${on.size} playing`);
+    Object.assign(window.HTMLMediaElement.prototype, { play, pause });
+    m.unmount();
+}
+/** Every card in every list: its question and the answers beside it. */
+const listed = async (doc) => {
+    const all = {};
+    for (const d of doorsOn(doc)) { await openList(doc, d); for (const r of listRows(doc)) all[r.front] = r.answers.join() || d[0].toUpperCase() + d.slice(1); await key('Escape'); }
+    return all;
+};
+{
+    // A deleted card empties the undo steps, never what was answered before it.
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    await rate('4'); await rate('1');
+    await click(doc.querySelector('button[aria-label="More"]'));
+    await click(menuRow(doc, 'Edit or delete this card'));
+    const deleteIt = async () => { await click(doc.querySelector('button[aria-label="Delete this card"]')); await flush(); };
+    await deleteIt();
+    // Question 2 comes round again after its Again, and is deleted then: rated, and gone.
+    const met = text(doc.body).includes('Question 2');
+    await click(doc.querySelector('button[aria-label="More"]'));
+    await click(menuRow(doc, 'Edit or delete this card'));
+    await deleteIt();
+    await finish(doc);
+    const counts = answersOn(doc);
+    check('a card deleted on the way takes nothing from the cards before it', met && counts.Easy === 1 && text(doc.body).includes('You reviewed 1 flashcard'), `${met} ${JSON.stringify(counts)} ${text(doc.body).slice(0, 120)}`);
+    const all = await listed(doc);
+    check('and it is not counted or listed, though it was rated', !('Again' in counts) && Object.keys(all).join() === 'Question 1', JSON.stringify({ counts, all }));
+    m.unmount();
+}
+{
+    // Undo takes out its own answer: after a refused one, that is not the newest.
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    await rate('4'); await rate('4'); await rate('4');
+    respond = staleUndo;
+    await key('z');
+    respond = saved;
+    await key('z');
+    check('after a refused undo the one before it still undoes', !!doc.querySelector('[data-review-card]') && text(doc.body).includes('Question 2'), text(doc.body).slice(0, 80));
+    await key('1');
+    await finish(doc);
+    const all = await listed(doc);
+    check('and only its own answer leaves the list: the refused one stays', all['Question 2'] === 'Again,Easy' && all['Question 3'] === 'Easy', JSON.stringify(all));
+    m.unmount();
+}
+{
+    reset();
+    respond = saved;
+    const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(r => setTimeout(r, 15)); }); };
+    const m = globalThis.__mount('global', mkCards().slice(0, 1));
+    await settle();
+    const doc = window.document;
+    await rate('4');
+    const before = globalThis.__closed || 0;
+    await openList(doc, doorsOn(doc)[0]);
+    await settle();
+    window.history.back();
+    await settle();
+    check('Back with the list open closes the list, not the session', !doc.querySelector('[role="dialog"]') && text(doc.body).includes('Session complete') && (globalThis.__closed || 0) === before, `${(globalThis.__closed || 0) - before} closes`);
+    window.history.back();
+    await settle();
+    check('and Back again closes the session', (globalThis.__closed || 0) === before + 1, `${(globalThis.__closed || 0) - before} closes`);
+    m.unmount();
+    await settle();
+}
+
 console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow window ---');
 {
     reset();
@@ -434,6 +606,26 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
     check('a reported card passed over is not counted as reviewed', text(doc.body).includes('You reviewed 2 flashcards'), text(doc.body).slice(0, 160));
     await act(async () => { useItemReports.getState().setReport(ref, null); });
     m.unmount();
+}
+for (const way of ['Skip', 'End session']) {
+    // Rated Again, reported when it comes round: whichever button leaves it, it is out of the counts.
+    reset();
+    respond = saved;
+    desktop = true;
+    const m = globalThis.__mount('global', mkCards().slice(0, 2));
+    await flush();
+    const doc = window.document;
+    const { useItemReports, cardRef } = globalThis.__reports;
+    const ref = cardRef(1);
+    await rate('1'); await rate('4');
+    const round = text(doc.body).includes('Question 1');
+    await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    await click(button(doc.body, way));
+    const counts = answersOn(doc);
+    check(`a card rated, then reported and left with ${way}, is out of the counts`, round && JSON.stringify(counts) === '{"Easy":1}' && text(doc.body).includes('You reviewed 1 flashcard'), `${round} ${JSON.stringify(counts)} ${text(doc.body).slice(0, 120)}`);
+    await act(async () => { useItemReports.getState().setReport(ref, null); });
+    m.unmount();
+    desktop = false;
 }
 {
     reset();
