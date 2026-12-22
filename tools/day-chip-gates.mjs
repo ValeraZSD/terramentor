@@ -154,7 +154,7 @@ try {
         check('the rebuild is in it', !!rebuild);
         if (!rebuild) return;
         await click(rebuild);
-        check('pressed: a new stream is asked for, and the dialog waits for it',
+        check('pressed over a feed with cards: a new stream is asked for, and the dialog waits for it',
             g.__day.calls.includes('getFeed') && !!doc.querySelector('[role=dialog]') && rebuild.getAttribute('aria-busy') === 'true',
             `${JSON.stringify(g.__day.calls)} aria-busy=${rebuild.getAttribute('aria-busy')}`);
         await app.act(async () => { land({ items: [], header: null, transfers: {} }); });

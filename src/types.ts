@@ -1238,7 +1238,8 @@ export interface FeedCheckpointCard extends FeedCardCommon {
      */
     gateScore?: number;
     /**
-     * What a learner is shown elsewhere: `gateScore`, raised by right card and drill answers
+     * The end card shows no score; this and the counts below stay for older clients.
+     * What the evidence view and a refusal print: `gateScore`, raised by right card and drill answers
      * up to `practiceCeiling` (under the line). Absent on an old payload.
      */
     shownScore?: number;

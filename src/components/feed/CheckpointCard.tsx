@@ -105,9 +105,11 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const card: FeedCheckpointCard = live ? { ...composed, ...live } : composed;
     // A report anywhere can void the answer a proof rests on, and it is no answer
     // saved here: a card that says "your answers prove it" asks again, once per burst.
-    const claimsProof = card.eligible || closedHere === 'proven';
+    // It keeps listening once the claim is gone, because the report can be undone.
+    const [claimedProof, setClaimedProof] = useState(false);
+    if (!claimedProof && (card.eligible || closedHere === 'proven')) setClaimedProof(true);
     useEffect(() => {
-        if (!claimsProof) return;
+        if (!claimedProof) return;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const changed = () => {
             clearTimeout(timer);
@@ -115,7 +117,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         };
         window.addEventListener(EVIDENCE_CHANGED, changed);
         return () => { clearTimeout(timer); window.removeEventListener(EVIDENCE_CHANGED, changed); };
-    }, [claimsProof]);
+    }, [claimedProof]);
     const addToast = useStore(s => s.addToast);
     const openMasteryGate = useStore(s => s.openMasteryGate);
     const skipNode = useStore(s => s.skipNode);

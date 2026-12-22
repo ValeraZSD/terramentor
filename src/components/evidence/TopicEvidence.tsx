@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Gauge, History, ListChecks, Repeat } from 'lucide-react';
+import { Gauge, History, ListChecks, Loader2, Repeat } from 'lucide-react';
 import { api, EVIDENCE_CHANGED } from '../../api';
 import type { EstimateLevel, EvidenceRow, EvidenceTrail, ShakyQuestion } from '../../types';
 import { useStore } from '../../store';
@@ -435,6 +435,7 @@ export function EvidenceButton({ nodeId, answers, onOpenChange }: { nodeId: numb
     const [trail, setTrail] = useState<EvidenceTrail | null>(null);
     const [loading, setLoading] = useState(false);
     const open = async () => {
+        if (loading) return;
         setLoading(true);
         try {
             const read = await api.getEvidenceTrail(nodeId);
@@ -457,8 +458,12 @@ export function EvidenceButton({ nodeId, answers, onOpenChange }: { nodeId: numb
                 size="sm"
                 className="-me-2"
                 onClick={open}
-                busy={loading}
-                icon={<History className="h-4 w-4" aria-hidden="true" />}
+                // Not `busy`: that disables it, a disabled button drops the
+                // focus, and the dialog could not give it back on closing.
+                aria-busy={loading || undefined}
+                icon={loading
+                    ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    : <History className="h-4 w-4" aria-hidden="true" />}
             >
                 {t("See the evidence ({{n}})", { n: answers })}
             </Button>

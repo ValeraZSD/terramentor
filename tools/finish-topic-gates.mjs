@@ -301,7 +301,7 @@ try {
             const b = buttonsIn(el).find(x => x.label === 'See the evidence (3)');
             check('with answers, the numbers are one quiet press away', b?.fill === 'quiet', describe(buttonsIn(el)));
             if (b) await click(b.el);
-            check('…which asks for this topic\'s evidence, and says so when it cannot be read',
+            check('…which reads this topic\'s evidence, and shows an error when it cannot',
                 g.__finish.calls.some(c => c[0] === 'getEvidenceTrail' && c[1] === 11)
                 && app.toasts().includes("Couldn't load the evidence"), JSON.stringify([g.__finish.calls, app.toasts()]));
         });
@@ -310,14 +310,21 @@ try {
         // The numbers opened, closed while a re-read is on its way: it stays closed.
         const trail = { nodeId: 11, nodeTitle: 'Oven spring', count: 1, shakyCount: 0, shaky: [], threshold: 0.85, rows: [], steps: [],
             estimate: { level: 'learning', score: 0.4, answersScore: 0.4, practiceTotal: 0, practiceRight: 0 } };
-        const h = harness({ getEvidenceTrail: async () => trail });
+        let disabledAtOpen = null;
+        const h = harness({ getEvidenceTrail: async () => {
+            await new Promise(r => setTimeout(r, 5));
+            disabledAtOpen ??= [...doc.querySelectorAll('button')].find(x => /See the evidence/.test(x.textContent))?.disabled;
+            return trail;
+        } });
         await withCard(card({ evidenceCount: 1, ...WON }), async (el) => {
             const asked = [];
             h.facts = async (id) => { asked.push(id); return { ...card(), eligible: false, evidenceCount: 0 }; };
             const b = buttonsIn(el).find(x => /^See the evidence/.test(x.label));
             if (b) await click(b.el);
+            await settle(60);
             const dialog = () => doc.querySelector('[role=dialog]');
             check('…and opens it where the learner is', !!dialog(), doc.body.textContent.slice(0, 200));
+            check('…from a button never disabled, so focus can come back to it', disabledAtOpen === false, String(disabledAtOpen));
             // A report made in the dialog voids the last answer.
             await app.act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); });
             await settle(500);
@@ -337,6 +344,11 @@ try {
             await settle(500);
             check(claims ? `${what}, then a report voids an answer: asked once, and the proof is no longer claimed` : `${what}: evidence moving elsewhere asks nothing`,
                 claims ? asked === 1 && !/answers prove/.test(said(el)) : asked === 0, `${asked} · ${said(el)}`);
+            if (!claims) return;
+            h.facts = async () => card({ gateMode: 'enforced', ...c });
+            await app.act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); });
+            await settle(500);
+            check(`${what}: the report undone, the proof is claimed again`, /answers prove/.test(said(el)), said(el));
         });
     }
     // Marked done, and the server not heard from yet: how it closed is not known,

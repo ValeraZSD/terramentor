@@ -88,6 +88,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     const [day, setDay] = useState(date);
     const [week, setWeek] = useState<TodayActivity['time']['week'] | null>(null);
     // The dialog stays until the new feed is in, so the press is seen to work.
+    // With no cards on screen the feed's own loading page takes over at once.
     const loadFeed = useStore(s => s.loadFeed);
     const [rebuilding, setRebuilding] = useState(false);
     const rebuild = async () => {
