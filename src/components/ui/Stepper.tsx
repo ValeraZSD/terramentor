@@ -53,21 +53,21 @@ export default function Stepper({ value, min, max, step = 1, onChange, label, su
         if (!Number.isNaN(n) && clamp(n, min, max) !== value) set(n);
     };
     const arrow = cx(
-        'grid w-9 shrink-0 place-items-center text-slate-500 dark:text-slate-400 transition-colors',
-        'can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700 can-hover:hover:text-slate-900 dark:can-hover:hover:text-white',
+        'grid w-9 shrink-0 place-items-center text-muted transition-colors',
+        'can-hover:hover:bg-fill can-hover:hover:text-strong',
         'disabled:opacity-30 disabled:cursor-default [touch-action:manipulation]', FOCUS_RING,
     );
     return (
         <div
             className={cx(
                 'inline-flex shrink-0 items-stretch h-10 touch:h-11 overflow-hidden rounded-lg',
-                'border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900',
-                'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
+                'border border-control bg-field',
+                'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus',
                 className,
             )}
         >
             <button type="button" onClick={() => nudge(value - step)} disabled={value <= min}
-                aria-label={t("Less: {{setting}}", { setting: label })} className={cx(arrow, 'border-e border-slate-200 dark:border-slate-700')}>
+                aria-label={t("Less: {{setting}}", { setting: label })} className={cx(arrow, 'border-e border-line')}>
                 <Minus className="w-4 h-4" aria-hidden="true" />
             </button>
             <div className="relative flex items-center">
@@ -88,19 +88,19 @@ export default function Stepper({ value, min, max, step = 1, onChange, label, su
                     onKeyDown={e => { if (e.key === 'Enter') commit(); }}
                     className={cx(
                         'w-14 h-full bg-transparent border-0 text-center text-sm font-medium tabular-nums',
-                        'text-slate-900 dark:text-white outline-none',
+                        'text-strong outline-none',
                         '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
                         suffix && 'pe-3',
                     )}
                 />
                 {suffix && (
-                    <span className="pointer-events-none absolute end-2 text-xs text-slate-500 dark:text-slate-400" aria-hidden="true">
+                    <span className="pointer-events-none absolute end-2 text-caption text-muted" aria-hidden="true">
                         {suffix}
                     </span>
                 )}
             </div>
             <button type="button" onClick={() => nudge(value + step)} disabled={value >= max}
-                aria-label={t("More: {{setting}}", { setting: label })} className={cx(arrow, 'border-s border-slate-200 dark:border-slate-700')}>
+                aria-label={t("More: {{setting}}", { setting: label })} className={cx(arrow, 'border-s border-line')}>
                 <Plus className="w-4 h-4" aria-hidden="true" />
             </button>
         </div>

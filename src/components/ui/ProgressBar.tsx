@@ -24,8 +24,9 @@ import { cx } from './vocabulary';
  */
 
 /** The empty part. A literal class string, because Tailwind only emits what
- *  it can read, and because the gate parses it back into a colour. */
-export const PROGRESS_TRACK = 'bg-slate-500/25 dark:bg-slate-400/20';
+ *  it can read, and because the gate parses it back into a colour (through
+ *  `src/utils/designTokens.ts`, where `track` is slate-500/25 and slate-400/20). */
+export const PROGRESS_TRACK = 'bg-track';
 
 /** What a fill MEANS, not a colour. `accent` is the theme's text accent, which
  *  is already solved per theme and per project colour to be legible on the
@@ -35,11 +36,11 @@ export type ProgressTone = 'accent' | 'success' | 'warning' | 'danger' | 'info' 
 
 export const PROGRESS_FILL: Record<ProgressTone, string> = {
     accent: 'bg-accent-fg',
-    success: 'bg-emerald-700 dark:bg-emerald-400',
-    warning: 'bg-amber-800 dark:bg-amber-400',
-    danger: 'bg-red-700 dark:bg-red-300',
-    info: 'bg-blue-700 dark:bg-blue-400',
-    neutral: 'bg-slate-500 dark:bg-slate-400',
+    success: 'bg-success',
+    warning: 'bg-warning',
+    danger: 'bg-danger',
+    info: 'bg-info',
+    neutral: 'bg-mark',
 };
 
 /** sm: a bar inside a line of small print or a dense list row; md: the

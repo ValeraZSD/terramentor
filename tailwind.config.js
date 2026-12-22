@@ -1,12 +1,41 @@
 import plugin from 'tailwindcss/plugin';
+import palette from 'tailwindcss/colors.js';
+import { tokenColors, tokenDeclarations } from './src/utils/designTokens.ts';
+
+// The colour tokens (src/utils/designTokens.ts, DESIGN.md). Each group is a
+// class family of its own: `bg-surface`, `text-muted`, `border-line`. A status
+// colour (`danger`, `warning-soft`, `focus`) is a colour of every property.
+const bg = tokenColors('bg');
+const text = tokenColors('text');
+const border = tokenColors('border');
+const status = tokenColors('status');
 
 /** @type {import('tailwindcss').Config} */
 export default {
     content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
+    // A base rule on a class is kept only when that class is a candidate in the
+    // content; the token blocks below are on `.dark` and `.page-canvas`, so name
+    // them here rather than trust that some file still spells them out.
+    safelist: ['dark', 'page-canvas'],
     darkMode: 'class',
     theme: {
         extend: {
+            backgroundColor: bg,
+            gradientColorStops: bg,
+            ringOffsetColor: bg,
+            textColor: text,
+            borderColor: border,
+            ringColor: border,
+            outlineColor: border,
+            spacing: {
+                // Named steps for the four gaps every screen repeats.
+                stack: '0.5rem',    // between a label and its control, a heading and its card
+                row: '0.75rem',     // a row's top and bottom padding
+                gutter: '1rem',     // a card's side padding, the page edge on a phone
+                section: '1.5rem',  // between two sections
+            },
             colors: {
+                ...status,
                 // Theme accent — resolves to the current project's colour inside a
                 // workspace, and to a neutral blue-cyan everywhere else. Driven by the
                 // `--accent-rgb` CSS variable (space-separated RGB triplet) so every
@@ -51,6 +80,16 @@ export default {
             // size, so the default app renders unchanged.
             fontSize: {
                 xs: ['var(--text-xs, 0.75rem)', { lineHeight: 'var(--text-xs-leading, 1rem)' }], // 12px at 100%
+                // Named type roles (DESIGN.md). `title` heads a page, `heading` a
+                // section, `body` is what a phone reads (16px), `help` the line
+                // under a setting (one step under body, never `text-xs`),
+                // `caption` the smallest words the app has (12px, raised by
+                // "Larger text and buttons" like `xs`).
+                title: ['1.5rem', { lineHeight: '2rem', fontWeight: '700' }],
+                heading: ['1.125rem', { lineHeight: '1.75rem', fontWeight: '600' }],
+                body: ['1rem', { lineHeight: '1.5rem' }],
+                help: ['0.875rem', { lineHeight: '1.25rem' }],
+                caption: ['var(--text-xs, 0.75rem)', { lineHeight: 'var(--text-xs-leading, 1rem)' }],
                 '2xs': 'var(--text-2xs, 0.6875rem)', // 11px at 100%
                 '3xs': 'var(--text-3xs, 0.625rem)',  // 10px at 100%
             },
@@ -66,6 +105,14 @@ export default {
         },
     },
     plugins: [
+        // The tokens' variables. Declared again on `.page-canvas` because a
+        // variable that names another resolves where it is declared: the canvas
+        // retints `--c-slate-500` under a page pattern (index.css), and a token
+        // resolved on `:root` alone would never see it.
+        plugin(({ addBase }) => {
+            const { light, dark } = tokenDeclarations(palette);
+            addBase({ ':root, .page-canvas': light, '.dark, .dark .page-canvas': dark });
+        }),
         // Input-capability variants. A width breakpoint is NOT a proxy for
         // "has a mouse": a phone rotated to landscape clears `sm:`, so any
         // affordance hidden until `:hover` became unreachable there. Gate those

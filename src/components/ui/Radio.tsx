@@ -53,14 +53,14 @@ export default function Radio({
             <span
                 aria-hidden="true"
                 className={`grid h-[1.125rem] w-[1.125rem] place-items-center rounded-full border-2 transition-colors
-                    peer-focus-visible:ring-2 peer-focus-visible:ring-accent/60 peer-focus-visible:ring-offset-2
-                    peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-slate-800
+                    peer-focus-visible:ring-2 peer-focus-visible:ring-focus/60 peer-focus-visible:ring-offset-2
+                    peer-focus-visible:ring-offset-surface
                     peer-disabled:opacity-40
                     ${checked
                         ? 'border-accent bg-accent'
-                        : 'border-slate-500 bg-white dark:border-slate-400 dark:bg-slate-700/60'}`}
+                        : 'border-strong bg-surface'}`}
             >
-                {checked && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                {checked && <span className="h-1.5 w-1.5 rounded-full bg-on-accent" />}
             </span>
         </span>
     );

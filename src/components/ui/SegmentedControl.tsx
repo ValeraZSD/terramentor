@@ -200,11 +200,11 @@ export function SegmentedControl<T extends string | number>({
     // With no track under it the segment is a white chip on a white panel and
     // the only thing saying which one is chosen is a soft shadow: legible on
     // the dark theme, where it is `slate-900` on `slate-800`, and nearly
-    // nothing on the light one. A hairline in the same border colour the
-    // panels use draws it in both, and still tints nothing.
+    // nothing on the light one. A hairline in a field's edge colour draws it
+    // in both, and still tints nothing.
     const chosen = cx(
-        'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm',
-        (!track || wrapped) && 'ring-1 ring-slate-200 dark:ring-slate-600',
+        'bg-field text-strong shadow-sm',
+        (!track || wrapped) && 'ring-1 ring-control',
     );
     // Wrapped, the unselected ones are separate buttons in the `subtle` fill —
     // the same chips the endpoint presets draw, chosen one lifted among them
@@ -212,7 +212,7 @@ export function SegmentedControl<T extends string | number>({
     // box around rows of buttons: the track still painted behind the wrap, so
     // the whole control kept the one look this state is supposed to leave.
     const outlined = wrapped &&
-        'bg-slate-100 dark:bg-slate-700 can-hover:hover:bg-slate-200 dark:can-hover:hover:bg-slate-600';
+        'bg-fill can-hover:hover:bg-fill-strong';
     // Stacked, the height is the segment's own: the track no longer has one to
     // share out. `flex-1` and a MINIMUM rather than a fixed height, so a column
     // told to match something taller beside it shares that height between its
@@ -257,7 +257,9 @@ export function SegmentedControl<T extends string | number>({
                 fill ? 'flex w-full' : 'inline-flex max-w-full',
                 'flex-wrap items-stretch rounded-lg',
                 wrapped ? 'gap-1.5' : 'gap-0.5 p-1',
-                track && !wrapped && (onPage ? 'bg-slate-200/80 dark:bg-slate-700/70' : 'bg-slate-100 dark:bg-slate-700/70'),
+                // On the page the track takes one step more, or it would be
+                // the page's own colour.
+                track && !wrapped && (onPage ? 'bg-fill-page' : 'bg-fill'),
                 vertical ? 'flex-col' : size === 'md' ? 'min-h-10 touch:min-h-11' : 'min-h-8 touch:min-h-11',
                 className,
             )}
@@ -289,7 +291,7 @@ export function SegmentedControl<T extends string | number>({
                             vertical ? stacked : inRow,
                             fill && !vertical && 'flex-1',
                             selected ? chosen
-                                : cx('text-slate-600 dark:text-slate-300 can-hover:hover:text-slate-900 dark:can-hover:hover:text-white', outlined),
+                                : cx('text-secondary can-hover:hover:text-strong', outlined),
                         )}
                     >
                         {o.label}
