@@ -409,7 +409,9 @@ export function createLabeller(
         const box = boxOf(lines, cx, mid, style.size, 'middle');
         const dx = box.x0 < EDGE_PX ? EDGE_PX - box.x0 : box.x1 > width - EDGE_PX ? width - EDGE_PX - box.x1 : 0;
         const shifted = { ...box, x0: box.x0 + dx, x1: box.x1 + dx };
-        if (cx < shifted.x0 + SLIDE_KEEP_PX || cx > shifted.x1 - SLIDE_KEEP_PX) return false;
+        // A name narrower than twice the margin keeps only its own middle.
+        const keep = Math.min(SLIDE_KEEP_PX, (shifted.x1 - shifted.x0) / 2);
+        if (cx < shifted.x0 + keep || cx > shifted.x1 - keep) return false;
         if (shifted.y0 < 0 || shifted.y1 > height) return false;
         if (!free(shifted)) return false;
         if (mark) {

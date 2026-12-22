@@ -1983,7 +1983,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
              *  lands (null for a dot already ringed in the accent, or off the
              *  frame), and how strong the dot was drawn. */
             type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
-            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; ring: Ring | null; claim?: LabelClaim }[] = [];
+            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; claim?: LabelClaim }[] = [];
             const namesIn = nameFade > 0;
             for (const { p, v: cv } of visible) {
                 if (cv[2] < -0.02) continue;
@@ -2042,6 +2042,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // cost on every frame of every replay.
                     if (alpha <= 0.004 && lit <= 0.02) continue;
                     let ring: Ring | null = null;
+                    // How far the drawn dot reaches from its centre, rings
+                    // included: its name stands above that, and keeps it clear.
+                    let dotReach: number | null = null;
                     if (shown) {
                         ctx.globalAlpha = alpha;
                         // A dot is a small cap ON THE GROUND, drawn the way a
@@ -2055,6 +2058,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                         ctx.ellipse(s.x, s.y, shape.rx, shape.ry, shape.rotation, 0, Math.PI * 2);
                         ctx.fillStyle = dotPaint(topic).fill;
                         ctx.fill();
+                        // The lit ring is drawn 4px out, 2.5px wide; the accent
+                        // edge and the ink ring sit on the rim.
+                        dotReach = Math.max(shape.rx, shape.ry, 2.5) + (lit > 0.02 ? 5.25 : isMatch || isFocused ? 1 : 0.75);
                         if (lit > 0.02) {
                             // The place the replay is arriving at, lit — and the one
                             // it is leaving, draining. Both at once while the arrow
@@ -2086,7 +2092,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                         }
                     }
                     if (nameable && edge > 0.5) {
-                        wanted.push({ topic, x: s.x, y: s.y, slot: slot++, dot: edge, ring });
+                        wanted.push({ topic, x: s.x, y: s.y, slot: slot++, dot: edge, ring, dotReach });
                     }
                 }
             }
@@ -2109,7 +2115,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const fades = nameAlphaRef.current;
             const onScreen = new Set<number>();
             const named: { ring: Ring; a: number }[] = [];
-            for (const { topic, x, y, dot, ring } of wanted) {
+            for (const { topic, x, y, dot, ring, dotReach } of wanted) {
                 onScreen.add(topic.id);
                 const want = nameFade * dot * (matched && !matched.has(topic.id) ? 0.3 : 1)
                     // While the planet is TURNING it carries no topic names.
@@ -2136,14 +2142,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // The name stands just above its dot, the way a town's name sits
                 // beside its marker on a paper map. Centred on the dot, the
                 // dot's ring showed through the letters as a stray mark.
-                const dotR = (ring ? Math.max(ring.rx, ring.ry, 2.5) : 2.5) + 1;
+                const dotR = (dotReach ?? 2.5) + 1;
                 const lift = dotR + 1;
                 // The dot a name points at stays visible: the name goes only
                 // where its dot is uncovered, and no later name crosses it.
                 const placedName = labeller.wrapLabel(topic.title, x, y - lift, {
                     size: labelPx(TOPIC_NAME_PX), weight: 500, alpha: Math.max(next, 0.05),
                 }, Math.min(w * 0.5, 210), 2, 'bottom',
-                ring ? { x0: x - dotR, y0: y - dotR, x1: x + dotR, y1: y + dotR } : undefined);
+                dotReach != null ? { x0: x - dotR, y0: y - dotR, x1: x + dotR, y1: y + dotR } : undefined);
                 fades.set(topic.id, placedName ? next : 0);
                 if (placedName && Math.abs(next - want) > 0.01) fading = true;
                 if (placedName && ring) named.push({ ring, a: ring.a * Math.min(1, next) });

@@ -772,6 +772,10 @@ if (LB) {
         slid.ok && slid.x != null && slid.x + 56 <= 400 - 2 + 1e-9 && slid.x - 56 >= 0, JSON.stringify(slid));
     check('…and is dropped when sliding it in would leave its point outside it',
         !one(lab => lab.wrapLabel('Reading Practice', 398, 150, style, 300)).ok);
+    // A one-letter name (7px) is narrower than the margin a slid name keeps
+    // round its point; in the open it must still be placed.
+    check('a name narrower than that margin is still placed in the open',
+        one(lab => lab.wrapLabel('C', 200, 150, style, 300)).ok);
     check('a name cut by the top of the map is dropped, not printed in half',
         !one(lab => lab.wrapLabel('Reading Practice', 200, 3, style, 300)).ok);
     const regionAt = (cy) => {
@@ -813,7 +817,13 @@ if (LB) {
     check('a dot whose name is on the map is ringed in the name\'s ink',
         /if \(placedName && ring\) named\.push/.test(globeLabels) && /ctx\.strokeStyle = palette\.ink;\s*ctx\.lineWidth = 1\.5;/.test(globeLabels));
     check('…and the name stands above its dot, so the ring is not printed through its letters',
-        /wrapLabel\(topic\.title, x, y - lift,[^;]*'bottom',\s*ring \?/.test(globeLabels));
+        /wrapLabel\(topic\.title, x, y - lift,[^;]*'bottom',\s*dotReach != null \?/.test(globeLabels));
+    // A picked, hovered, searched or lit dot is drawn with the accent ring and
+    // is the one the reader is looking at: its name is lifted by its real size
+    // and its dot kept clear, the same as an unmarked dot.
+    check('…including a dot drawn with the accent ring, measured to its outer edge',
+        /dotReach = Math\.max\(shape\.rx, shape\.ry, 2\.5\) \+ \(lit > 0\.02 \? 5\.25/.test(globeLabels)
+        && /const dotR = \(dotReach \?\? 2\.5\) \+ 1;/.test(globeLabels));
 }
 
 // ---- what to study next -------------------------------------------------------
