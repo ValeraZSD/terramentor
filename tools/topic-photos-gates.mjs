@@ -69,7 +69,7 @@
 // the gate reads SECURITY.md and src/ beside it);
 // that code is expected to FAIL.
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -349,6 +349,11 @@ setSetting.run('ai_enabled', 'true');
 setSetting.run('creation_find_resources', 'false');
 setSetting.run('embedding_enabled', 'false');
 setSetting.run('ui_language', 'en');
+// A library with a limit on its files, off until section 22 turns it on.
+let noRoom = false;
+globalThis.__photoRoom = () => (noRoom ? { error: 'Gate: full.', messageKey: 'Gate: full.' } : null);
+writeFileSync(join(scratch, 'room.mjs'), 'export default { fileRefusal: () => globalThis.__photoRoom() };\n');
+const roomHook = await import(`${B}extension.js`).then(m => m.loadExtension(join(scratch, 'room.mjs'))).then(() => true, () => false);
 const { createApp } = await import(`${B}app.js`);
 const tasks = await import(`${B}tasks.js`);
 const { AI_PROMPTS } = await import(`${B}ai.js`);
@@ -1045,6 +1050,26 @@ const fetched = archive.requests.slice(from20).filter(r => r.url.hostname === 'u
 ok('an example named twice by the chooser gets no more than two downloads', twice?.started === true && twiceTask?.status === 'done'
     && fetched.length === 2, JSON.stringify({ twice, status: twiceTask?.status, fetched: fetched.map(r => r.url.pathname) }));
 archive.later = {};
+// A photo that does not fit: the topic says why it has none, until it is searched again.
+{
+    ok('the app can be given a limit on its files (server/extension.js fileRefusal)', roomHook);
+    const photosOf = (node) => fetch(`${base}/api/nodes/${node.id}/photos`).then(r => r.json());
+    archive.later[HALL_Q] = [31, 32].map(i => page(i, `Taihedian full ${i}.jpg`, { lic: 'CC0', code: 'cc0' }));
+    choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1, 2] }] });
+    reset20(busyHalls);
+    noRoom = true;
+    await lookAgain(busyHalls);
+    const fullTask = await settle();
+    const full = await photosOf(busyHalls);
+    ok('a photo with no room for it ends the search as failed, and the topic says why it has none', fullTask?.status === 'error'
+        && full.state === 'none' && full.refusal?.messageKey === 'Gate: full.' && full.refusal?.reason === 'no_room', JSON.stringify({ status: fullTask?.status, full }));
+    noRoom = false;
+    await lookAgain(busyHalls);
+    await settle();
+    const again = await photosOf(busyHalls);
+    ok('...and once there is room the next search finds it and says nothing of it', again.state !== 'none' && again.photos.length > 0 && !again.refusal, JSON.stringify(again).slice(0, 300));
+    archive.later = {};
+}
 // The chooser fails for the only topic searched: the task says failed.
 choiceReply = null;
 reset20(busyHalls);

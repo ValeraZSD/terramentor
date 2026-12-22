@@ -1118,6 +1118,8 @@ export interface TopicPhotos {
     photos: TopicPhoto[];
     /** The course's run is still deciding which topics are learned by sight. */
     planning?: boolean;
+    /** With `none`: a photo was found and did not fit (utils/serverText.ts). */
+    refusal?: { error: string; messageKey?: string; params?: Record<string, unknown> };
 }
 
 /** `GET /api/projects/:id/photo-practice`: offered when the photos show two or more kinds. */

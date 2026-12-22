@@ -537,6 +537,8 @@ export const photosRunning = (projectId) => running.has(Number(projectId));
  */
 const lastRuns = new Map();
 export const lastPhotoRun = (projectId) => lastRuns.get(Number(projectId)) ?? null;
+/** Topics whose last search ended for want of room, since the server started: id -> what the learner reads. */
+const noRoomFor = new Map();
 
 /** Courses a whole-course run went through to the end: ONE settings row
  *  holding their ids (as `placement_dismissed`). Their page stops offering
@@ -731,7 +733,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             nodes = ordered.filter(n => again.has(n.id) || planned.has(n.id));
         }
         topics = nodes.length;
-        for (const n of nodes) state?.nodes.add(n.id);
+        for (const n of nodes) { state?.nodes.add(n.id); noRoomFor.delete(n.id); }
         let done = 0;
         let topicsFailed = 0;
         let lastFailure = null;
@@ -742,7 +744,11 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             } catch (err) {
                 if (err instanceof ArchiveBusy) { outcome = 'busy'; reason = err.message; break; }
                 // The next photo would not fit either.
-                if (err instanceof NoRoomError) { outcome = 'failed'; reason = noRoomBody(err); facts = 'no room'; break; }
+                if (err instanceof NoRoomError) {
+                    outcome = 'failed'; reason = noRoomBody(err); facts = 'no room';
+                    for (const left of nodes.slice(nodes.indexOf(n))) noRoomFor.set(left.id, reason);
+                    break;
+                }
                 if (err?.name === 'AbortError' || run.signal.aborted) break;
                 run.stats.failed++;
                 topicsFailed++;
@@ -921,17 +927,21 @@ export function photoView(r) {
     };
 }
 
-/** A topic's photos for a screen: `{ state, photos, planning }`. `planning`:
+/** A topic's photos for a screen: `{ state, photos, planning, refusal? }`. `planning`:
  *  the course's run has not yet decided which topics are learned by sight, so
- *  a topic with no examples may still get some; the screen checks back. */
+ *  a topic with no examples may still get some; the screen checks back.
+ *  `refusal`: none, because a photo found for it did not fit. */
 export function topicPhotos(nodeId) {
     const rows = rowsOf(nodeId);
+    const state = photoState(nodeId, rows);
+    const refusal = state === 'none' ? noRoomFor.get(Number(nodeId)) : undefined;
     const row = rows.length ? null : stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
     const run = row ? running.get(row.project_id) : null;
     return {
-        state: photoState(nodeId, rows),
+        state,
         photos: rows.filter(r => r.status === 'found' && r.hash).map(photoView),
         planning: !!run && !run.planned,
+        ...(refusal ? { refusal } : {}),
     };
 }
 
