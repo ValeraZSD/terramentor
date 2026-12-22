@@ -614,6 +614,17 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const grownOff = offFrom(long, expected(begun, [{ t: timeOf('open-2'), rating: AGAIN }, { t: now - 2 * DAY, rating: GOOD }]));
     check('a card with a history: the same', grownUndo.status === 200 && grownOff === null, `${grownUndo.status} ${grownUndo.text.slice(0, 120)} ${grownOff}`);
 
+    // An earlier rating that left again is as much a change as one that came.
+    const fewer = card();
+    const none = cardOf(fewer);
+    await rateLate(fewer, AGAIN, now - 3 * DAY, 'open-3');
+    const withIt = cardOf(fewer);
+    const after = await rateLive(fewer, GOOD);
+    await takeBack(fewer, 'open-3');
+    const lessUndo = await call('PUT', `/api/ai/flashcards/${fewer}`, srsSnapshot(withIt, after.body?.last_reviewed));
+    const lessOff = offFrom(fewer, expected(none, []));
+    check('an earlier rating taken back meanwhile stays taken back', lessUndo.status === 200 && lessOff === null, `${lessUndo.status} ${lessOff}`);
+
     const course = project('Reviewed by an agent');
     const c = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) }, topic('Words', course));
     const was = cardOf(c);

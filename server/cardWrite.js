@@ -5,7 +5,7 @@
 import db from './database.js';
 import { logScheduleEvent, writesSchedule } from './softDelete.js';
 import { appReview, hasAppReview, logReview, normalizeRating, undoLastReview, undoReview } from './reviewLog.js';
-import { removeReview } from './reviewReplay.js';
+import { changedBefore, removeReview } from './reviewReplay.js';
 import { recordCardEvidence } from './cardEvidence.js';
 import { cardEdited, parkedByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
@@ -66,13 +66,13 @@ export function writeCard(id, body = {}) {
     if (writesReview && parkedByReport(before)) {
         return { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } };
     }
-    // An undo sends the card as it was before its rating. A rating given earlier
-    // that arrived since (server/lateRating.js) is not in that copy: it changed
-    // the memory the review was logged with, or only the count. The review is
-    // then taken out of the log as it now is (server/reviewReplay.js).
+    // An undo sends the card as it was before its rating. An earlier rating that
+    // arrived or was taken back since (server/lateRating.js) is not in that copy,
+    // so the review is taken out of the log as it now is (server/reviewReplay.js),
+    // and the copy is used only if the memory in it is still the one logged.
     const taken = undo_review === true && undo_of != null ? appReview(before.id, undo_of) : null;
-    const rewritten = !!taken && stability !== undefined && (stability ?? null) !== (taken.stability_before ?? null);
-    const outdated = rewritten || (!!taken && review_count !== undefined && review_count !== before.review_count - 1);
+    const outdated = !!taken && changedBefore(taken);
+    const rewritten = outdated && (stability ?? null) !== (taken.stability_before ?? null);
     // The schedule is the client's arithmetic. One no scheduler could have set
     // is refused before anything is written (server/scheduleBounds.js), and the
     // memory fields must be finite numbers. This runs after the retry and

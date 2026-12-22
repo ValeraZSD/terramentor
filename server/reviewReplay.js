@@ -41,6 +41,9 @@ const rewriteStmt = db.prepare(`UPDATE review_log SET state_before = @state_befo
     stability_after = @stability_after, difficulty_after = @difficulty_after,
     stability_fast_before = @stability_fast_before, stability_fast_after = @stability_fast_after WHERE id = @id`);
 const removeStmt = db.prepare('DELETE FROM review_log WHERE id = ?');
+// A row's number says when it came here, `reviewed_at` when it was given.
+const cameSinceStmt = db.prepare('SELECT 1 FROM review_log WHERE card_id = ? AND id > ? AND julianday(reviewed_at) < julianday(?)');
+const leftSinceStmt = db.prepare("SELECT 1 FROM schedule_events WHERE card_id = ? AND kind = 'undo' AND julianday(created_at) > julianday(?)");
 
 /** The card's reviews in the order they were given, `t` the time of each in milliseconds. */
 const reviewsOf = (cardId) => rowsStmt.all(cardId)
@@ -77,6 +80,9 @@ export function isNewest(card, at) {
     const last = Date.parse(card.last_reviewed);
     return !(last > at && last <= believable()) && !setSince(card, at);
 }
+
+/** Did a review from before this one come, or one leave, since this one was logged? */
+export const changedBefore = (row) => !!cameSinceStmt.get(row.card_id, row.id, row.reviewed_at) || !!leftSinceStmt.get(row.card_id, row.reviewed_at);
 
 // ---- reading the log ------------------------------------------------------------
 
