@@ -15,6 +15,8 @@
 //      every name and word list a key in en.json;
 //   2. every row of server/settingsSchema.js is read by an entry, or excluded
 //      with a reason, or internal, or a credential; no entry reads a credential;
+//      and every entry has its guide (server/settingsGuide.js): what it does, what
+//      it changes, and at which level the assistant may change it, or why never;
 //   3. the pages: each entry's `settingTargetId('<id>')` is drawn by a file its
 //      page renders (followed through the imports from the page's component), and
 //      each literal target a page draws is an entry of THAT page, so a row moved
@@ -34,7 +36,7 @@
 //   6. `[[go:settings:<id>]]` in an answer becomes a button to that row, and an
 //      unknown id becomes nothing.
 
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,6 +62,9 @@ const { setSecrets, MOVED_SETTING_KEYS } = await import(B + 'secrets.js');
 const { SETTINGS_INDEX, SETTINGS_PAGES, SETTINGS_SUBPAGES, NOT_INDEXED_KEYS, NOT_INDEXED_ROWS, NOT_INDEXED_GROUPS, settingEntry, settingHref } = await import(B + 'settingsIndex.js');
 const { searchSettings, baseLanguage } = await import(B + 'settingsSearch.js');
 const { findSetting, readSettings, settingsTools, modelName, KIND_NAMES, READABLE_KEYS, UNSET } = await import(B + 'settingsTools.js');
+const { SETTINGS_GUIDE } = await import(B + 'settingsGuide.js');
+const { SETTABLE_KEYS } = await import(B + 'assistantSettings.js');
+const { VISUAL_KIND_IDS } = await import(B + 'ai.js');
 const { CONNECTION_KINDS } = await import(B + 'aiConnections.js');
 
 let pass = 0, fail = 0;
@@ -125,6 +130,62 @@ console.log('\n2. every settings row is found, excluded or private');
     check('no entry reads a credential row', secret.length === 0, secret.map(e => e.id).join(', '));
     const secretWithKeys = SETTINGS_INDEX.filter(e => e.secret && (e.keys?.length || e.reader));
     check('a private entry names nothing to read', secretWithKeys.length === 0, secretWithKeys.map(e => e.id).join(', '));
+}
+
+// ── 2b. What the assistant may do about each ───────────────────────────────
+console.log('\n2b. the guide: what each setting does, and who may change it');
+{
+    const ids = SETTINGS_INDEX.map(e => e.id);
+    const guided = Object.keys(SETTINGS_GUIDE);
+    check('every setting has its guide, and no guide is for a setting that is gone',
+        ids.every(id => guided.includes(id)) && guided.every(id => ids.includes(id)),
+        `no guide: ${ids.filter(id => !guided.includes(id)).join(', ')} | stale: ${guided.filter(id => !ids.includes(id)).join(', ')}`);
+    const each = Object.entries(SETTINGS_GUIDE).map(([id, g]) => ({ id, g, keys: settingEntry(id)?.keys ?? [], entry: settingEntry(id) }));
+    const mute = each.filter(({ g }) => !(g.does?.length > 10) || !(g.changes?.length > 6));
+    check('each says what it does and what changing it changes', mute.length === 0, mute.map(x => x.id).join(', '));
+    const levels = ['marker', 'apply', 'ask', 'links'];
+    const undecided = each.filter(({ g }) => (g.act === undefined) === (g.readOnly === undefined)
+        || (g.act !== undefined && !levels.includes(g.act)) || (g.readOnly !== undefined && g.readOnly.length < 20));
+    check('each is either changeable at a named level, or says why the assistant never changes it', undecided.length === 0, undecided.map(x => x.id).join(', '));
+    const tooled = each.filter(({ g }) => g.act === 'apply' || g.act === 'ask');
+    const loose = tooled.flatMap(({ id, g, keys }) => keys.filter(key => (key in (g.rows ?? {})) === (key in (g.leave ?? {}))).map(key => `${id}/${key}`));
+    check('every row of a changeable setting is taken, or left out with a reason', loose.length === 0, loose.join(', '));
+    const foreign = each.flatMap(({ id, g, keys }) => [...Object.keys(g.rows ?? {}), ...Object.keys(g.leave ?? {})].filter(key => !keys.includes(key)).map(key => `${id}/${key}`));
+    check('no guide names a row its setting does not hold', foreign.length === 0, foreign.join(', '));
+    // The line that matters most: whatever the levels say, these rows are nobody's
+    // to change through a chat.
+    const barred = (key) => isSecretSettingKey(key) || MOVED_SETTING_KEYS.includes(key) || SETTINGS[key]?.writable !== 'client'
+        || ['network', 'desktop', 'internal'].includes(SETTINGS[key]?.sensitivity);
+    const taken = each.flatMap(({ g }) => Object.keys(g.rows ?? {}));
+    check('no credential, address, desktop or app-written row can be changed', taken.length > 20 && !taken.some(barred), taken.filter(barred).join(', '));
+    const open = each.filter(({ g, entry, keys }) => g.act && (entry?.secret || keys.some(barred)));
+    check('a private setting, or one holding such a row, is never at a changeable level', open.length === 0, open.map(x => x.id).join(', '));
+    const billed = taken.filter(key => /model/.test(key) || SETTINGS[key]?.validate?.allows.kind === 'data');
+    check('no row that names a model can be changed', billed.length === 0, billed.join(', '));
+    const now = tooled.filter(({ g }) => g.act === 'apply').flatMap(({ g }) => Object.keys(g.rows)).filter(key => SETTINGS[key].sensitivity !== 'ui');
+    check('only a row about how the app looks is changed at once', now.length === 0, now.join(', '));
+    const markers = each.filter(({ g }) => g.act === 'marker').flatMap(x => x.keys);
+    check('the marker level is exactly the rows the page applies from a marker',
+        JSON.stringify([...markers].sort()) === JSON.stringify([...SETTABLE_KEYS].sort()), `${markers.filter(key => !SETTABLE_KEYS.includes(key))} | ${SETTABLE_KEYS.filter(key => !markers.includes(key))}`);
+    // The names of the values, against what the row's own validator takes.
+    const accepts = (key, v) => { try { SETTINGS[key].validate(v); return true; } catch { return false; } };
+    const wrong = [];
+    for (const { g } of tooled) for (const [key, row] of Object.entries(g.rows ?? {})) {
+        const { kind, values = [] } = SETTINGS[key].validate.allows;
+        const named = Object.keys(row.values ?? {});
+        if (kind === 'choice' && (named.length !== values.length || !values.every(v => named.includes(v)))) wrong.push(`${key}: names ${named} for ${values}`);
+        if (kind === 'switch' && !values.every(v => named.includes(v))) wrong.push(`${key}: no name for one side`);
+        if (kind === 'list' && (!row.lists || !named.every(v => accepts(key, v)) || [...named].sort().join() !== [...VISUAL_KIND_IDS].sort().join())) wrong.push(`${key}: not the kinds there are`);
+        if (kind === 'fraction' && !row.percent) wrong.push(`${key}: a fraction the page shows as a percent`);
+        if ((row.offer ?? []).some(v => !accepts(key, v) || !named.includes(v))) wrong.push(`${key}: offers what the row refuses`);
+        if (!['choice', 'switch', 'list', 'fraction', 'number', 'colour'].includes(kind)) wrong.push(`${key}: no way to say a ${kind}`);
+    }
+    check('each row names the values its validator takes, and offers no other', wrong.length === 0, wrong.join(' | '));
+    const words = tooled.flatMap(({ g }) => Object.values(g.rows ?? {}).flatMap(r => [r.label, ...Object.values(r.values ?? {})]));
+    const missing = [...new Set(words.filter(w => !(w in en)))];
+    check('every name in the guide is a key in en.json', missing.length === 0, missing.join(' | '));
+    const pages = readdirSync(join(ROOT, 'src'), { recursive: true }).filter(f => /\.tsx?$/.test(f) && /settingsGuide/.test(read(join('src', f))));
+    check('no page bundles the guide', pages.length === 0, pages.join(', '));
 }
 
 // ── 3. The pages draw the table ────────────────────────────────────────────
