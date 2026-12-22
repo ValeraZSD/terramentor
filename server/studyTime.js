@@ -21,6 +21,7 @@
 // fit in an hour. A row is capped at the hour it is in.
 
 import db from './database.js';
+import { answerClockShift, answerIs } from './answerTime.js';
 import { dayBounds, learnerTimeZone, localDate, studyDay, studyToday } from './studyDay.js';
 import { studyTimeDevice } from './syncChanges.js';
 
@@ -30,10 +31,10 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 /** At most this much time fits in one row: the hour it is in. */
 export const MAX_ROW_MS = HOUR_MS;
-/** An entry older than this is refused: a page left open offline that long has nothing reliable to say. */
-export const OLDEST_MS = 7 * DAY_MS;
-/** How long a flush id is remembered, so a late retry is still recognised. */
-const FLUSH_MEMORY_MS = 3 * DAY_MS;
+/** An entry older than this is refused: a page kept offline that long has nothing reliable to say. */
+export const OLDEST_MS = 60 * DAY_MS;
+/** How long a flush id is remembered. As long as its entries are taken: a retry must never count twice. */
+const FLUSH_MEMORY_MS = OLDEST_MS;
 export const MAX_ENTRIES = 500;
 /** How many days of one topic's history a topic panel is sent. */
 const TOPIC_DAYS_SHOWN = 60;
@@ -81,6 +82,7 @@ function statements() {
     if (stmts) return stmts;
     stmts = {
         rememberFlush: db.prepare('INSERT OR IGNORE INTO study_time_flushes (id, at) VALUES (?, ?)'),
+        forgetFlush: db.prepare('DELETE FROM study_time_flushes WHERE id = ?'),
         forgetFlushes: db.prepare('DELETE FROM study_time_flushes WHERE at < ?'),
         nodeExists: db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?'),
         deviceHour: db.prepare('SELECT COALESCE(SUM(active_ms), 0) FROM study_time WHERE device = ? AND hour = ?').pluck(),
@@ -153,16 +155,22 @@ function predatesClock(created) {
     return !!since && !!day && day < since;
 }
 
-/** One entry as written, or null when it must be refused. */
-function validEntry(e, now) {
+/**
+ * One entry as written, or null when it must be refused. `shift` is added to
+ * the hour it names: a flush sent late (server/answerTime.js) read its hours
+ * off the page's clock, which may have been hours wrong. A multiple of an hour.
+ */
+function validEntry(e, now, shift) {
     if (!e || typeof e !== 'object') return null;
     const { nodeId, activity, hour, ms } = e;
     if (!Number.isInteger(nodeId) || nodeId <= 0) return null;
     if (!STUDY_ACTIVITIES.includes(activity)) return null;
-    const start = hourStart(hour);
-    if (start == null || start > now + HOUR_MS || start < now - OLDEST_MS) return null;
+    const named = hourStart(hour);
+    if (named == null) return null;
+    const start = named + shift;
+    if (start > now + HOUR_MS || start < now - OLDEST_MS) return null;
     if (!Number.isInteger(ms) || ms <= 0 || ms > HOUR_MS) return null;
-    return { nodeId, activity, hour, ms };
+    return { nodeId, activity, hour: hourKeyOf(start), ms };
 }
 
 /**
@@ -184,27 +192,34 @@ export function recordStudyTime(body, { now = Date.now() } = {}) {
     const s = statements();
     const day = studyDay({ now });
     const date = day.date;
+    const shift = Math.round(answerClockShift() / HOUR_MS) * HOUR_MS;
+    let kept = true;
     const result = db.transaction(() => {
         s.forgetFlushes.run(new Date(now - FLUSH_MEMORY_MS).toISOString());
         if (s.rememberFlush.run(flushId, new Date(now).toISOString()).changes === 0) {
             return { duplicate: true, written: 0, dropped: 0 };
         }
-        let written = 0, dropped = 0;
+        let written = 0, dropped = 0, full = 0;
         // Each device adds to its own row: this one's id while sync is on.
         const device = studyTimeDevice(db);
         for (const raw of entries) {
-            const e = validEntry(raw, now);
+            const e = validEntry(raw, now, shift);
             if (!e || !s.nodeExists.get(e.nodeId)) { dropped++; continue; }
             // One device studies at most an hour in an hour, over every topic
             // and activity (two pages open at once count once); a synced copy
             // holds every device to the same (syncWire.js).
             const ms = Math.min(e.ms, HOUR_MS - s.deviceHour.get(device, e.hour));
-            if (ms <= 0) { dropped++; continue; }
+            if (ms <= 0) { dropped++; full++; continue; }
             s.add.run(e.nodeId, e.hour, e.activity, ms, device);
             written++;
         }
+        // Nothing of it is countable (too old, its topics gone): not kept, and
+        // its id is not either, or the next send would pass for a repeat of it.
+        kept = written > 0 || full > 0 || entries.length === 0;
+        if (!kept) s.forgetFlush.run(flushId);
         return { duplicate: false, written, dropped };
     }).immediate();
+    answerIs(kept ? 'recorded' : 'refused');
     const [from, to] = dayHours(day);
     return { ...result, date, todayMs: s.dayTotal.get(from, to).ms };
 }
