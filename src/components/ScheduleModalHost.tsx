@@ -13,8 +13,8 @@ export const preloadScheduleModal = (): Promise<unknown> => importScheduleModal(
 
 /**
  * A course's plan (`ScheduleModal`), at the root of the app: opened from a
- * course's own pages, from Today's deadline chip and from its getting-started
- * checklist.
+ * course's own pages and card, from Today's deadline chip and from its
+ * getting-started checklist.
  *
  * Its code is not part of the first screen's: mounted at the root directly, it
  * put about 25 kB on the first load of every visit, for a dialog most visits
