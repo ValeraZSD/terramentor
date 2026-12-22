@@ -314,9 +314,10 @@ if (bundle) {
 
     section('the account empty, and nobody known to have replaced it');
     {
-        const s = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { question: 5, here: counts(1, 4, 1), there: counts(0, 0, 0), replaced: false, arriving: true } } });
+        const s = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { question: 5, here: counts(1, 4, 1), there: counts(0, 0, 0), replaced: false, arriving: false } } });
         check('it says the account is empty, not that both have a library or that it was replaced', s.text().includes('The library in your account is empty')
             && !s.text().includes('both have a library') && !s.text().includes('was replaced from another computer'), s.text());
+        check('…nor that another computer may be sending', !s.text().includes('may still be sending') && !s.text().includes('You can wait'), s.text());
         s.close();
     }
 

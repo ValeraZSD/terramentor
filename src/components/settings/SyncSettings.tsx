@@ -419,7 +419,7 @@ function ChooseRows({ choice, host, disabled, onChoose }: {
                 alignTop
                 detail={<>
                     <p><Counts counts={choice.there} /></p>
-                    {(empty || choice.arriving) && (
+                    {choice.arriving && (
                         <p className="mt-0.5 font-medium text-warning">
                             {empty ? t("It holds nothing yet. The other computer may still be sending its library.") : t("The other computer may still be sending its library.")}
                             {' '}{t("You can wait: the counts here update by themselves.")}

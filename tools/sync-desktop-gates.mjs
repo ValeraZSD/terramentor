@@ -850,6 +850,32 @@ const E = desktop('E');
     course(H.db, 'Zoology', 1, 1);
     await browserConnect(H);
     const first = H.status().choice;
+    // The new question could not be written down: the old one stays, and its
+    // answer names the library it was about, never the one nobody saw.
+    let replacing = null;
+    H.net.hook = async (url, o) => {
+        if (url.endsWith('/api/sync/replace')) {
+            replacing = JSON.parse(o.body).master;
+            return new Response(JSON.stringify({ refused: 'master_changed' }), { status: 409, headers: { 'content-type': 'application/json' } });
+        }
+        if (!url.endsWith('/api/sync/summary')) return null;
+        const r = await fetch(url, o);
+        return new Response(JSON.stringify({ ...await r.json(), master: 'unseen-library' }), { status: r.status, headers: { 'content-type': 'application/json' } });
+    };
+    H.faults.write = new Error('the file is held open');
+    clock += NEWS_EVERY_MS + 1000;
+    H.driver._tick();
+    await H.idle();
+    H.faults.write = null;
+    const press = H.driver.choose('computer', H.status().choice?.question);
+    await H.idle();
+    check('a new question that could not be written down: an answer never names a library nobody saw', [press, replacing], [{ ok: true }, masterAfter]);
+    H.net.hook = null;
+    await H.driver.disconnect();
+    await H.idle();
+    H.secrets.clear();
+    await browserConnect(H);
+    const firstAgain = H.status().choice;
     H.net.hook = async (url, o) => {
         if (!url.endsWith('/api/sync/summary')) return null;
         const r = await fetch(url, o);
@@ -860,7 +886,7 @@ const E = desktop('E');
     await H.idle();
     const second = H.status().choice;
     check('another library in the account while it asks: a new question, with what it holds',
-        [first.replaced, second?.replaced, second?.there.courses, second?.question > first.question], [false, true, 7, true]);
+        [firstAgain.replaced, second?.replaced, second?.there.courses, second?.question > firstAgain.question], [false, true, 7, true]);
     const pressesBefore = H.net.requests.length;
     check('…an answer to the old one is refused, and nothing is replaced',
         [H.driver.choose('computer', first.question), H.driver.choose('account', NaN), H.status().phase, H.net.requests.length],
@@ -915,6 +941,33 @@ const E = desktop('E');
     H.net.hook = null;
     await H.driver.disconnect();
     await H.idle();
+    // Removed, then "Connect again" signed in as somebody else at the same
+    // address: another account's library, not the first one replaced.
+    {
+        const R = desktop('R');
+        const as = (label, more = {}) => async (url, o) => {
+            const path = new URL(url).pathname;
+            if (!['/api/sync/connect/claim', '/api/sync/hello', '/api/sync/summary'].includes(path)) return null;
+            const r = await fetch(url, o);
+            const body = await r.json();
+            const told = path.endsWith('/claim') ? { ...body, account: { label } } : { ...body, ...more };
+            return new Response(JSON.stringify(told), { status: r.status, headers: { 'content-type': 'application/json' } });
+        };
+        R.net.hook = as('a@example.org');
+        await browserConnect(R);
+        const joined = R.status().phase;
+        R.net.hook = async () => new Response(JSON.stringify({ error: 'no' }), { status: 401, headers: { 'content-type': 'application/json' } });
+        R.driver.syncNow();
+        await R.idle();
+        const gone = R.status().phase;
+        R.net.hook = as('b@example.org', { master: 'the-library-of-b' });
+        await browserConnect(R);
+        check('removed, then connected again as another account there: asked which to keep, not told it was replaced',
+            [joined, gone, R.status().phase, R.status().choice?.replaced, R.status().choice?.arriving], ['idle', 'removed', 'choose', false, false]);
+        R.net.hook = null;
+        await R.driver.disconnect();
+        await R.idle();
+    }
     const saved = readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-'));
     check('"Keep this computer\'s": the account\'s library is saved on the master first', saved.length, 1);
     check('…the master starts again under a new id', masterBefore !== masterAfter, true);

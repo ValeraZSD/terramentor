@@ -28,6 +28,7 @@
 // The key and the address live in the credentials file (secrets.js), never in
 // the library. No database import: the app and the gates hand everything in.
 
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
@@ -45,10 +46,12 @@ import { HANDOVER_TTL_MS, RETURN_PATH, cleanName, newHandover, sameSecret } from
 export const DEFAULT_MASTER = masterOrigin(process.env.TERRAMENTOR_SYNC_MASTER) ?? 'https://learn.terramentor.com';
 export const CONNECTION_SECRET = 'sync_connection';
 /**
- * What an account's library was when this computer last asked about it, or
- * stopped trading with it: `{ url, label, master, open, replaced, arriving,
- * sent }`. `open`: the question has no answer yet. Beside the connection, not
- * in the sync tables: turning sync off and on again must not forget it.
+ * For each account, what its library was when this computer last asked about
+ * it, or stopped trading with it: a list of `{ url, who, master, open,
+ * replaced, arriving, empty, sent }`. `who`: a digest of the account's name;
+ * `open`: the question has no answer yet. Beside the connection, not in the
+ * sync tables: turning sync off and on again, with another account in
+ * between or not, must not forget it.
  */
 export const ASKED_SECRET = 'sync_asked';
 export const LOCAL_CHANGE_WAIT_MS = 30_000;
@@ -309,22 +312,28 @@ export function createSyncDriver(deps) {
         // Read here once the master answered: a course made while it was
         // asked is a library here too, and gets the question and the backup.
         const here = librarySummary(db);
-        // The master's id, which a replace names back (routes/sync.js).
-        s.choiceMaster = typeof there.master === 'string' ? there.master : null;
+        // The master's id, which a replace names back (routes/sync.js). Taken
+        // up with the question over its counts, never before: an answer to
+        // the counts still on the screen must not name a library nobody saw.
+        const id = typeof there.master === 'string' ? there.master : null;
         // Replaced from elsewhere and empty now: the other computer's library
         // may be on its way there, so this one never goes up unasked. A
         // question opened and not answered is written down (until
         // `startCopy`), or a restart would forget there was one.
         const before = askedOf();
-        const another = !!before?.master && !!s.choiceMaster && before.master !== s.choiceMaster;
+        const another = !!before?.master && !!id && before.master !== id;
         if (holdsLibrary(here) && (holdsLibrary(there) || replaced || another || before?.open)) {
+            const empty = !holdsLibrary(there);
             // `replaced`: from another computer. An account emptied on the
             // site was not, nor one this computer emptied itself when the
             // answer to its replace was lost.
-            replaced = !(before?.sent && another) && (replaced || another || !!before?.replaced);
+            const ours = !!before?.sent && another && empty;
+            replaced = !ours && (replaced || another || !!before?.replaced);
             // `arriving`: what the account holds may be part of a library.
-            const arriving = replaced || !holdsLibrary(there) || !!before?.arriving;
-            remember({ master: s.choiceMaster, open: true, replaced, arriving });
+            // One that was empty when last asked about has begun to fill.
+            const arriving = replaced || (!ours && !!before?.arriving) || (!!before?.empty && !empty);
+            remember({ master: id, open: true, replaced, arriving, empty });
+            s.choiceMaster = id;
             // `question`: a press names the one it answers, so a click on a
             // screen not yet redrawn never replaces a library it did not show.
             s.choice = { question: nextQuestion(), here, there: countsOf(there), replaced, arriving };
@@ -332,6 +341,7 @@ export function createSyncDriver(deps) {
             return;
         }
         s.choice = null;
+        s.choiceMaster = id;
         if (holdsLibrary(here)) {
             // Nothing here is replaced, but the first round rewrites what it
             // pulls back: the screen promised a backup before the first sync.
@@ -341,18 +351,36 @@ export function createSyncDriver(deps) {
         return keepAccount(master, { empty: false });
     }
 
-    /** What was written down about this account; another address, or another account there, is not it. */
-    function askedOf() {
-        let a = null;
-        try { a = JSON.parse(readSecret(ASKED_SECRET) || 'null'); } catch { return null; }
-        const conn = s.connection;
-        if (!a || !conn || a.url !== conn.url) return null;
-        return a.label && conn.label && a.label !== conn.label ? null : a;
+    const whoIs = (conn) => (conn.label ? createHash('sha256').update(conn.label).digest('hex').slice(0, 16) : null);
+
+    /** Every account written down. A file that cannot be read throws: that is not "nothing was asked". */
+    function askedList() {
+        const raw = readSecret(ASKED_SECRET);
+        try { const list = JSON.parse(raw || '[]'); return Array.isArray(list) ? list.filter(a => a && typeof a === 'object') : []; } catch { return []; }
     }
 
-    const remember = (asked) => writeSecret(ASKED_SECRET, JSON.stringify({ url: s.connection.url, label: s.connection.label ?? null, ...asked }));
+    /** Whether `a` is about the connected account: its address, and its name where both are known. */
+    const isThisAccount = (a) => {
+        const who = whoIs(s.connection);
+        return a.url === s.connection.url && (!a.who || !who || a.who === who);
+    };
+    const askedOf = () => (s.connection ? askedList().find(isThisAccount) ?? null : null);
+
+    /** Write down what is known of the connected account (null: nothing), and leave the others as they are. */
+    function remember(asked) {
+        const list = askedList();
+        const others = list.filter(a => !isThisAccount(a));
+        if (!asked && others.length === list.length) return;
+        if (asked) others.push({ url: s.connection.url, who: whoIs(s.connection), ...asked });
+        writeSecret(ASKED_SECRET, others.length ? JSON.stringify(others) : '');
+    }
     /** The same, with `more` changed. */
     const amend = (more) => { const a = askedOf(); if (a) remember({ ...a, ...more }); };
+    /** The library it traded with, for the next connection: another one there by then is asked about, also while it is still empty. */
+    const rememberMet = () => {
+        const master = metaOf(db, 'master');
+        if (s.connection && master && !askedOf()?.open) remember({ master, open: false });
+    };
 
     const nextQuestion = () => (s.question = Math.max(s.question + 1, now()));
 
@@ -414,8 +442,8 @@ export function createSyncDriver(deps) {
             setMeta(db, 'first_total', String(step === 'up' ? waitingLines(db) : 0));
             if (s.choiceMaster) setMeta(db, 'master', s.choiceMaster);
         })();
-        // Answered. Left behind, it only asks once more than it had to.
-        try { if (readSecret(ASKED_SECRET)) writeSecret(ASKED_SECRET, ''); } catch { /* the credentials file could not be written */ }
+        // Answered. Left behind, it can only ask again, never send unasked.
+        try { remember(null); } catch { /* the credentials file could not be written */ }
     }
 
     /** What the first copy still does, for the screen; null once it is done. */
@@ -547,12 +575,15 @@ export function createSyncDriver(deps) {
                 try { await httpMaster({ url: h.url, key: r.key, fetch: fetchImpl, timeoutMs: 8000 }).disconnect(); } catch { /* listed on the master until removed there */ }
                 return { ok: false, reason: 'cancelled' };
             }
-            // Connected before to another master: what this copy knew of that one is forgotten.
-            const sameMaster = s.connection && s.connection.url === h.url;
             const conn = {
                 url: h.url, key: r.key, label: typeof r.account?.label === 'string' ? r.account.label : null,
                 name: cleanName(computerName), connectedAt: new Date(now()).toISOString(),
             };
+            // Connected before to another master, or to another account at this
+            // address: what this copy knew of that one is forgotten.
+            const was = s.connection;
+            const sameMaster = was && was.url === conn.url && !(was.label && conn.label && was.label !== conn.label);
+            if (!sameMaster && wasOn) rememberMet();
             writeSecret(CONNECTION_SECRET, JSON.stringify(conn));
             s.connection = conn;
             if (!sameMaster && wasOn) forgetMaster(db);
@@ -605,10 +636,7 @@ export function createSyncDriver(deps) {
             if (conn && !s.removed) await httpMaster({ url: conn.url, key: conn.key, fetch: fetchImpl, timeoutMs: 8000 }).disconnect();
         } catch { /* offline: the key stays listed on the master until it is removed there */ }
         try {
-            // The library it traded with, for the next connection: another one
-            // there by then is asked about, also while it is still empty.
-            const met = metaOf(db, 'master');
-            if (conn && met && !askedOf()?.open) remember({ master: met, open: false });
+            rememberMet();
             writeSecret(CONNECTION_SECRET, '');
             if (syncIsOn(db) && !isMaster(db)) disableSync(db);
         } catch (err) {
@@ -679,7 +707,9 @@ export function createSyncDriver(deps) {
             const arriving = asked.arriving || held.some(k => counts[k] > (asked.there[k] ?? 0));
             // Other numbers than the ones on the screen: another question, for a click on its way.
             s.choice = { ...asked, question: moved ? nextQuestion() : asked.question, here, there: counts, arriving };
-            if (arriving && !asked.arriving) amend({ arriving });
+            const kept = askedOf();
+            const empty = !holdsLibrary(there);
+            if (kept && (!!kept.arriving !== arriving || !!kept.empty !== empty)) amend({ arriving, empty });
         } catch (err) {
             // Removed in the account: neither press could work. Anything else
             // leaves the counts as they are, and a press says what is wrong.

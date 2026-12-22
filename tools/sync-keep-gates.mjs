@@ -353,6 +353,55 @@ console.log('--- turned off with the question open, then on again ---');
         }
     }
     {
+        // Another account in between does not answer for the first.
+        for (const [why, bHolds] of [['a new and empty one', false], ['one with a library', true]]) {
+            const A = { label: 'a@example.org' }, B = { label: 'b@example.org' };
+            const m = master(), other = master(), c = computer(m, open(), A);
+            course(c.db, 'Mine');
+            if (bHolds) course(other.db, 'Theirs');
+            await c.sync();
+            replaceElsewhere(m);
+            await c.sync();
+            const there = await again(other, c, B);
+            const thereAt = there.status().phase;
+            const back = await again(m, there, A);
+            check(`the question open, another account tried (${why}), then back: still asked, nothing sent`,
+                [thereAt, ...askedState(back), names(m.db)], [bHolds ? 'choose' : 'idle', 'choose', true, true, 0, []]);
+            check('…and no account name is written down with it', back.secrets.get('sync_asked')?.includes('example.org') ?? 'none', false);
+        }
+    }
+    {
+        // A replace that never got there, then another computer's did.
+        const m = master(), c = computer(m);
+        course(m.db, 'Account course');
+        course(c.db, 'Mine');
+        await c.sync();
+        m.hook = (path) => (path === '/api/sync/replace' ? lost() : null);
+        await c.choose('computer');
+        m.hook = null;
+        replaceElsewhere(m);
+        course(m.db, 'Half of another library');
+        c.restart();
+        await c.sync();
+        check('a replace that never arrived, then another computer\'s: said to be replaced, and maybe still arriving', askedState(c), ['choose', true, true, 1]);
+    }
+    {
+        // The credentials file cannot be read for a moment: no reason to send.
+        const m = master(), c = computer(m);
+        course(c.db, 'Mine');
+        await c.sync();
+        replaceElsewhere(m);
+        await c.sync();
+        c.restart();
+        const get = c.secrets.get.bind(c.secrets);
+        c.secrets.get = (k) => { if (k === 'sync_asked') throw new Error('held open'); return get(k); };
+        await c.sync();
+        const during = [c.status().phase, names(m.db)];
+        c.secrets.get = get;
+        await c.sync();
+        check('what was asked cannot be read: nothing sent, and asked again once it can', [during, askedState(c)], [['error', []], ['choose', true, true, 0]]);
+    }
+    {
         // Emptied on the site while the question was open: nobody replaced it.
         const m = master(), c = computer(m);
         course(m.db, 'Account course');
@@ -363,7 +412,11 @@ console.log('--- turned off with the question open, then on again ---');
         c.restart();
         await c.sync();
         check('the account emptied while it asks: asked again, not said to be replaced', [first, askedState(c), names(m.db)],
-            [['choose', false, false, 1], ['choose', false, true, 0], []]);
+            [['choose', false, false, 1], ['choose', false, false, 0], []]);
+        course(m.db, 'Sent by another');
+        c.restart();
+        await c.sync();
+        check('…and filling when the app opens again: said to be arriving', askedState(c), ['choose', false, true, 1]);
     }
     {
         // This computer's own replace, its answer lost on the way back.
@@ -375,7 +428,7 @@ console.log('--- turned off with the question open, then on again ---');
         await c.choose('computer');
         m.hook = null;
         await c.sync();
-        check('this computer\'s own replace, the answer lost: asked again, not blamed on another computer', askedState(c), ['choose', false, true, 0]);
+        check('this computer\'s own replace, the answer lost: asked again, not blamed on another computer', askedState(c), ['choose', false, false, 0]);
         await c.choose('computer');
         check('…and the same answer goes through', [c.status().phase, same(m.db, c.db)], ['idle', []]);
     }
