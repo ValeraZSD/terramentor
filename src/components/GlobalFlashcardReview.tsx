@@ -673,6 +673,24 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         </div>
                     )}
 
+                    {/* A mis-tap on the last card: with keys, Z takes it back
+                        from here; without them this is the only way. It sits with
+                        the answers it changes, apart from the ways out below. */}
+                    {undoFromComplete && !hasKeyboard && (
+                        <div className="-mt-2 flex justify-center">
+                            <Button
+                                size="lg"
+                                wrap
+                                onClick={() => void handleUndo()}
+                                busy={undoing}
+                                disabled={down}
+                                icon={<Undo2 className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                            >
+                                {undoSteps.current[undoSteps.current.length - 1]?.kind === 'rate' ? t("Change the last answer") : t("Undo")}
+                            </Button>
+                        </div>
+                    )}
+
                     <div className="flex flex-col gap-2 w-full max-w-xs mx-auto">
                         {/* Resuming is not "Review again": the queue still holds
                             its position and its history, so going back in must
@@ -704,13 +722,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 }}
                             >
                                 {t("Review again")}
-                            </Button>
-                        )}
-                        {/* A mis-tap on the last card: with keys, Z takes it back
-                            from here; without them this is the only way. */}
-                        {undoFromComplete && !hasKeyboard && (
-                            <Button {...SESSION_ACTION} variant="quiet" onClick={() => void handleUndo()} busy={undoing} disabled={down}>
-                                {undoSteps.current[undoSteps.current.length - 1]?.kind === 'rate' ? t("Undo the last rating") : t("Undo")}
                             </Button>
                         )}
                     </div>

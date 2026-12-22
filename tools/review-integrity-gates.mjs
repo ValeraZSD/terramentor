@@ -476,7 +476,7 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
     const end = text(doc.body);
     check('the finish line is one sentence: no answers in brackets, no skipped count', /You reviewed 3 flashcards(?! ?[,(.])/.test(end) && !/skipped/.test(end), end.slice(0, 200));
-    await click(button(doc.body, 'Undo the last rating'));
+    await click(button(doc.body, 'Change the last answer'));
     check('a mis-tap on the last card is undone from the finish screen', undoCalls().length === 1 && text(doc.body).includes('Question 2'), `${undoCalls().length} undos`);
     m.unmount();
 }
