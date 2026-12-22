@@ -2365,7 +2365,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
                         </span>
                         <div className="min-w-0">
-                            <h2 className="font-semibold text-slate-800 dark:text-slate-100 truncate leading-tight">{tr("Assistant")}</h2>
+                            <h2 className="font-semibold text-strong truncate leading-tight">{tr("Assistant")}</h2>
                             <AiModelBadge status={status} loading={statusLoading && !status} fallbackLabel={tr("Assistant")} />
                         </div>
                     </div>

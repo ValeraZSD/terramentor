@@ -89,16 +89,16 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
         <aside
             aria-label={t("Assistant")}
             aria-busy="true"
-            className={`relative h-full min-h-0 safe-pt-0 safe-pb-0 safe-pe-0 bg-white dark:bg-slate-800 border-s border-slate-200 dark:border-slate-700 flex flex-col ${docked ? 'shrink-0' : 'w-full sm:w-[28rem] max-w-full shadow-2xl'}`}
+            className={`relative h-full min-h-0 safe-pt-0 safe-pb-0 safe-pe-0 bg-surface border-s border-line flex flex-col ${docked ? 'shrink-0' : 'w-full sm:w-[28rem] max-w-full shadow-2xl'}`}
             style={docked ? { width } : undefined}
         >
-            <header className="flex h-14 items-center justify-between gap-2 px-4 border-b border-slate-200 dark:border-slate-700 shrink-0">
+            <header className="flex h-14 items-center justify-between gap-2 px-4 border-b border-line shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                     <span className="p-1 rounded-lg bg-accent/10 shrink-0">
                         <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
                     </span>
                     <div className="min-w-0">
-                        <h2 className="font-semibold text-slate-800 dark:text-slate-100 truncate leading-tight">{t("Assistant")}</h2>
+                        <h2 className="font-semibold text-strong truncate leading-tight">{t("Assistant")}</h2>
                         {/* The line the model is named on. */}
                         <div className="text-xs" aria-hidden="true">&nbsp;</div>
                     </div>
@@ -106,14 +106,14 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
                 <IconButton size="sm" onClick={onClose} label={t("Close assistant")} tooltip={false} icon={<X className="w-5 h-5" />} />
             </header>
             <div className="flex-1 flex items-center justify-center">
-                <Loader2 className="w-5 h-5 animate-spin text-slate-700 dark:text-slate-200" aria-hidden="true" />
+                <Loader2 className="w-5 h-5 animate-spin text-normal" aria-hidden="true" />
             </div>
         </aside>
     );
     if (docked) return panel;
     return (
         <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Assistant")} className="fixed inset-0 z-50 flex justify-end safe-ps-0 outline-none">
-            <div className="absolute inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
+            <div className="absolute inset-0 bg-scrim" onClick={onClose} aria-hidden="true" />
             {panel}
         </div>
     );
@@ -132,8 +132,8 @@ function DialogOnItsWay({ onClose }: { onClose: () => void }) {
     const beside = () => { if (performance.now() - shownAt.current > SECOND_PRESS_MS) onClose(); };
     return (
         <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Loading…")} className="fixed inset-0 z-[55] flex items-center justify-center safe-p-4 outline-none">
-            <div className="absolute inset-0 bg-black/60 dark:bg-black/80" onClick={beside} aria-hidden="true" />
-            <p className="relative flex items-center gap-3 px-5 py-4 rounded-xl shadow-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
+            <div className="absolute inset-0 bg-scrim" onClick={beside} aria-hidden="true" />
+            <p className="relative flex items-center gap-3 px-5 py-4 rounded-xl shadow-2xl bg-surface border border-line text-normal">
                 <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> {t("Loading…")}
             </p>
         </div>

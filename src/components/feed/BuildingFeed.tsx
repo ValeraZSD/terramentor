@@ -13,7 +13,7 @@ export default function BuildingFeed() {
         <div className="h-full flex items-center justify-center page-canvas">
             <div className="text-center">
                 <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" style={{ animationDelay: turn }} />
-                <p className="text-slate-600 dark:text-slate-300 font-medium">{t("Building your feed…")}</p>
+                <p className="text-secondary font-medium">{t("Building your feed…")}</p>
             </div>
         </div>
     );

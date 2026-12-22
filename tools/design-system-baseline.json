@@ -25,8 +25,8 @@
   "dark": 3
  },
  "src/components/AssistantDrawer.tsx": {
-  "raw": 67,
-  "dark": 39,
+  "raw": 65,
+  "dark": 38,
   "tiny": 1
  },
  "src/components/AssistantProposals.tsx": {
@@ -643,8 +643,8 @@
   "dark": 2
  },
  "src/components/feed/FeedView.tsx": {
-  "raw": 37,
-  "dark": 18,
+  "raw": 35,
+  "dark": 17,
   "tiny": 1
  },
  "src/components/feed/FlashcardFeedCard.tsx": {
