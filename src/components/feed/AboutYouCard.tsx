@@ -146,15 +146,15 @@ export default function AboutYouCard() {
             ref={sectionRef}
             aria-labelledby={`${id}-title`}
             tabIndex={-1}
-            className="outline-none rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 sm:px-5 py-3"
+            className="outline-none rounded-2xl border border-line bg-surface px-4 sm:px-5 py-3"
         >
             <div className="flex items-center gap-3">
                 <span className="p-1.5 rounded-lg bg-accent/10 shrink-0">
                     <UserRound className="w-4 h-4 text-accent-fg" aria-hidden="true" />
                 </span>
                 <div className="flex-1 min-w-0">
-                    <h2 id={`${id}-title`} className="text-sm font-semibold text-slate-900 dark:text-white">{t("About you")}</h2>
-                    <p id={`${id}-why`} className="text-sm text-slate-600 dark:text-slate-300">
+                    <h2 id={`${id}-title`} className="text-sm font-semibold text-strong">{t("About you")}</h2>
+                    <p id={`${id}-why`} className="text-sm text-secondary">
                         {t("A few lines let new lessons start at your level.")}
                     </p>
                 </div>
@@ -187,7 +187,7 @@ export default function AboutYouCard() {
                         className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3"
                         style={{ scrollMarginBottom: 'calc(2rem + var(--task-dock-h, 0px))' }}
                     >
-                        <p id={`${id}-note`} className="flex-1 basis-56 text-xs text-slate-600 dark:text-slate-400">
+                        <p id={`${id}-note`} className="flex-1 basis-56 text-xs text-secondary">
                             {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                         </p>
                         <Button variant="primary" className="ms-auto" onClick={() => void save()} busy={saving} disabled={!text.trim()}>{t("Save")}</Button>

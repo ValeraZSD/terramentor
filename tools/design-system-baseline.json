@@ -1027,8 +1027,8 @@
   "dark": 4
  },
  "src/components/welcome/WelcomeFlow.tsx": {
-  "raw": 46,
-  "dark": 24
+  "raw": 24,
+  "dark": 13
  },
  "src/store.ts": {
   "hex": 6
