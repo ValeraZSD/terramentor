@@ -209,3 +209,97 @@ adb shell dumpsys activity activities | grep -E 'Hist +#|taskAffinity='
 The app has one line, `Hist #0` with `MainActivity`, and `taskAffinity=null` under it: no second one and no
 browser page above it after the sign-in. The launcher's icon shows the screen that was left, and the recent
 apps list the app once.
+
+# A newer build of the client
+
+18 to 23. Run them after a change to `Builds`, `BuildDownload`, `BuildList`, `SignedList`, to what
+`MainActivity` does with pages, or to `src/utils/appBuild.ts`. They need a debug build with a debug key
+(`mobile/README.md`), a site with a folder for newer clients, and two client builds: `dist-1`, which is
+inside the app, and `dist-2`, built later. In a shell:
+
+```sh
+state() { adb shell run-as com.terramentor.app.dev cat shared_prefs/builds.xml; adb shell run-as com.terramentor.app.dev ls no_backup/builds; }
+# closes the app, makes it forget when it last looked, and opens it: it looks five seconds later
+again() { adb shell am force-stop com.terramentor.app.dev; adb shell "run-as com.terramentor.app.dev sed -i 's/name=.asked. value=.[0-9]*/name=\"asked\" value=\"0/' shared_prefs/builds.xml"; adb shell am start -W -n com.terramentor.app.dev/com.terramentor.app.MainActivity; }
+publish() { node mobile/tools/publish.mjs --dist "$1" --key <debug private key> --out <the site's folder> $2; }
+```
+
+## 18. A newer build arrives and opens
+
+```sh
+publish dist-2
+again
+in "(await Capacitor.Plugins.Phone.info())"
+state
+```
+
+Open a course before the five seconds are over. The site's log has one `GET /site/app/build.json` and one
+`GET` for each file the app does not have, all without a cookie. The page then loads itself again, still on
+the course, and `buildId` is the one of `dist-2`. `state` shows its number as `good` and `newest`, and no
+`next`. Back leads to the screen before.
+
+## 19. An open page keeps its build
+
+Install the app anew with `dist-1` inside. `again`, and open a review within five seconds. The page stays
+and shows "Update available". Go to a screen that was not open yet, by the assistant or a link: it opens, and
+
+```sh
+in "document.querySelector('meta[name=build-id]').content"
+```
+
+is still that of `dist-1`. Press "Reload" in the banner: now it is that of `dist-2`. The same with half a
+sentence in the assistant: the page does not load again until "Reload" is pressed.
+
+## 20. A build that does not start
+
+```sh
+cp -r dist-2 dist-3; touch dist-3/index.html
+for f in dist-3/assets/index-*.js; do echo 'throw new Error("no")' > "$f"; done
+publish dist-3
+again
+```
+
+The page loads again and does not come up. With the app left in front, the build before it is on the screen
+after about 30 seconds, at the same place. In `state`, `good` is the number of `dist-2`, `newest` that of
+`dist-3`, and there is no `next`. `again`: the list is asked for, no file is, and the page does not load
+again. Then `publish dist-2 --as-new` and `again`: that one is taken.
+
+Once more, with `publish dist-3 --as-new`, but leave the app by the Home button for a minute while the page
+is empty: that time does not count. On an emulator, end the page's process twice within the 30 seconds:
+
+```sh
+adb root; adb shell "ps -A | grep sandboxed_process"; adb shell kill -9 <its number>
+```
+
+After the second time the build before it is there.
+
+## 21. A download that is cut
+
+Install the app anew and publish a build that shares few files with it. `again`, and turn on flight mode as
+soon as the log shows the first file. The app goes on working, and `state` has `coming`. Flight mode off,
+`again`: the log has only the files that were missing, and the build opens.
+
+## 22. A network with a data limit
+
+```sh
+adb shell cmd netpolicy set metered-network <the Wi-Fi's name> true
+```
+
+With more than 10 MB missing, as in 21, only the list is fetched; with less, everything. Set it to
+`undefined` afterwards, then `again`: the rest arrives.
+
+## 23. An update of the app in between
+
+With `dist-2` downloaded and good, install an app with a newer client inside over the old one
+(`adb install -r`): it opens the client it brought. Then the other way round, an app with `dist-1` inside
+over a phone with `dist-2`: it opens `dist-2`, after one look at the site if files of the older app were
+part of it. The learner stays signed in both times.
+
+Last, raise `oldestShell` in `mobile/package.json` above the installed version, publish and `again`. The
+app fetches the list and nothing else, and
+
+```sh
+in "(await Capacitor.Plugins.Phone.info()).appTooOld"
+```
+
+is `true`.
