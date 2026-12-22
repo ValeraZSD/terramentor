@@ -430,6 +430,15 @@ section('6. a log that does not explain the card: the schedule stands, the ratin
     await takeBack(reset, 'before-reset');
     check('…also when one from before it is taken back', cardOf(reset).review_count === 1 && cardOf(reset).lapses === 0 && logOf(reset).length === 2, `${cardOf(reset).review_count} ${cardOf(reset).lapses}`);
 
+    // A due date set on a card nobody has reviewed yet is no new start.
+    const planned = card();
+    await call('PUT', `/api/ai/flashcards/${planned}`, { next_review: iso(Date.now() + 12 * HOUR) });
+    const due = cardOf(planned).next_review;
+    await rateLate(planned, GOOD, Date.now() - 2 * DAY, 'planned-1');
+    const once = [cardOf(planned).review_count, logOf(planned).length, cardOf(planned).next_review === due];
+    await takeBack(planned, 'planned-1');
+    check('a new card given a due date by hand counts the rating from before that', JSON.stringify(once) === '[1,1,true]' && cardOf(planned).review_count === 0 && logOf(planned).length === 0, JSON.stringify([once, cardOf(planned).review_count]));
+
     // An open page's own rating, taken back after an older one only joined the log.
     const open = card(grown);
     await call('PUT', `/api/ai/flashcards/${open}`, { next_review: iso(Date.now() + 5 * DAY) });
@@ -546,6 +555,18 @@ section('9. what a rating of an old version of a card says about its topic');
     const [first] = db.prepare("SELECT metadata FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard'").all(s);
     check('a rating that did not arrive late counts, whatever the page\'s clock says', !!first && JSON.parse(first.metadata).reviews.includes(logOf(slow)[0].uuid), first?.metadata);
 
+    // The same, sent again under a name because its reply was lost.
+    const again = topic('Edited, rated on a slow clock, and sent twice');
+    const twice = card({}, again);
+    await call('POST', '/api/item-reports', { ref: `card:${twice}`, reason: 'wrong' });
+    await call('PUT', `/api/ai/flashcards/${twice}`, { front: 'Put right' });
+    const body = computeSrsUpdate(cardOf(twice), 'good', new Date(Date.now() - 10 * MIN));
+    await call('PUT', `/api/ai/flashcards/${twice}`, body);
+    const resent = await call('PUT', `/api/ai/flashcards/${twice}`, body, late(Date.now() - 10 * MIN, 'edited-1'));
+    for (let i = 0; i < 3; i++) await rateLive(card({}, again), GOOD);
+    const [batched] = db.prepare("SELECT metadata FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard'").all(again);
+    check('…also when the page sends it a second time, under a name', resent.outcome === 'recorded' && !!batched && JSON.parse(batched.metadata).reviews.includes(logOf(twice)[0].uuid) && logOf(twice).length === 1, `${resent.outcome} ${batched?.metadata}`);
+
     // A rating that joins its place among newer ones counts as well.
     const m = topic('Rated out of order');
     const cards = Array.from({ length: 6 }, () => card({}, m));
@@ -624,6 +645,39 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const lessUndo = await call('PUT', `/api/ai/flashcards/${fewer}`, srsSnapshot(withIt, after.body?.last_reviewed));
     const lessOff = offFrom(fewer, expected(none, []));
     check('an earlier rating taken back meanwhile stays taken back', lessUndo.status === 200 && lessOff === null, `${lessUndo.status} ${lessOff}`);
+
+    // The page's clock is half an hour ahead: by the times alone the older one left before the newer was given.
+    const fast = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) });
+    const untouched = cardOf(fast);
+    await rateLate(fast, AGAIN, now - 2 * HOUR, 'open-4');
+    const fastCopy = cardOf(fast);
+    const early = await rateLive(fast, GOOD, now + 30 * MIN);
+    await takeBack(fast, 'open-4');
+    const fastUndo = await call('PUT', `/api/ai/flashcards/${fast}`, srsSnapshot(fastCopy, early.body?.last_reviewed));
+    const fastOff = offFrom(fast, expected(untouched, []));
+    check('…also when the page\'s clock is ahead', fastUndo.status === 200 && fastOff === null, `${fastUndo.status} ${fastOff}`);
+
+    // The reply to an undo is lost, and the page sends it again.
+    const lost = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) });
+    const lostCopy = cardOf(lost);
+    const newest = await rateLive(lost, GOOD, now - HOUR);
+    await rateLate(lost, AGAIN, now - 3 * DAY, 'open-5');
+    const sends = [];
+    for (let i = 0; i < 2; i++) sends.push({ ...await call('PUT', `/api/ai/flashcards/${lost}`, srsSnapshot(lostCopy, newest.body?.last_reviewed)), off: offFrom(lost, expected(lostCopy, [{ t: timeOf('open-5'), rating: AGAIN }])) });
+    check('an undo sent again after an earlier rating arrived is answered as the first was', sends.every(s => s.status === 200 && s.off === null), sends.map(s => `${s.status} ${s.off}`).join(' / '));
+    await rateLive(lost, GOOD, now);
+    const tooLate = await call('PUT', `/api/ai/flashcards/${lost}`, srsSnapshot(lostCopy, newest.body?.last_reviewed));
+    check('…and is refused once the card was reviewed after that rating', tooLate.status === 409 && logOf(lost).length === 2, `${tooLate.status} ${logOf(lost).length}`);
+
+    // An undo that brings no copy of the card, or half of one, has nothing to put back: the log says what the card was.
+    const bare = card();
+    const clean = cardOf(bare);
+    await rateLate(bare, AGAIN, now - 3 * DAY, 'open-6');
+    const only = await rateLive(bare, GOOD);
+    await takeBack(bare, 'open-6');
+    const bareUndo = await call('PUT', `/api/ai/flashcards/${bare}`, { undo_review: true, undo_of: only.body?.last_reviewed });
+    const bareOff = offFrom(bare, expected(clean, []));
+    check('an undo without a copy of the card leaves no hole in it', bareUndo.status === 200 && bareOff === null, `${bareUndo.status} ${bareOff}`);
 
     const course = project('Reviewed by an agent');
     const c = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) }, topic('Words', course));

@@ -34,7 +34,7 @@ const targetStmt = db.prepare('SELECT project_id FROM live_nodes WHERE id = ?');
 const setSinceStmt = db.prepare(`SELECT 1 FROM schedule_events
     WHERE card_id = ? AND kind = 'set' AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
 const startedOverStmt = db.prepare(`SELECT 1 FROM schedule_events
-    WHERE card_id = ? AND kind = 'set' AND json_extract(schedule, '$.review_count') = 0
+    WHERE card_id = ? AND kind = 'set' AND json_extract(schedule, '$.review_count') = 0 AND json_extract(schedule, '$.next_review') IS NULL
       AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
 const rewriteStmt = db.prepare(`UPDATE review_log SET state_before = @state_before, elapsed_days = @elapsed_days,
     scheduled_days = @scheduled_days, stability_before = @stability_before, difficulty_before = @difficulty_before,
@@ -43,7 +43,10 @@ const rewriteStmt = db.prepare(`UPDATE review_log SET state_before = @state_befo
 const removeStmt = db.prepare('DELETE FROM review_log WHERE id = ?');
 // A row's number says when it came here, `reviewed_at` when it was given.
 const cameSinceStmt = db.prepare('SELECT 1 FROM review_log WHERE card_id = ? AND id > ? AND julianday(reviewed_at) < julianday(?)');
-const leftSinceStmt = db.prepare("SELECT 1 FROM schedule_events WHERE card_id = ? AND kind = 'undo' AND julianday(created_at) > julianday(?)");
+// The event of an undo keeps the card as that left it: standing at this review, if the undo came after it. Its
+// own time does not say so, for a review is dated by the page, whose clock may be ahead of this one.
+const leftSinceStmt = db.prepare(`SELECT 1 FROM schedule_events
+    WHERE card_id = ? AND kind = 'undo' AND julianday(json_extract(schedule, '$.last_reviewed')) = julianday(?)`);
 
 /** The card's reviews in the order they were given, `t` the time of each in milliseconds. */
 const reviewsOf = (cardId) => rowsStmt.all(cardId)
@@ -72,7 +75,11 @@ export function freeMoment(card, ms) {
 const believable = () => Date.now() + CLOCK_SKEW_MS;
 /** Was the card's schedule set without a rating after `at`? */
 const setSince = (card, at) => !!setSinceStmt.get(card.id, new Date(at).toISOString(), new Date(believable()).toISOString());
-/** Was the card started over after `at`? Its counters then count from there: a review given before is not in them. */
+/**
+ * Was the card started over after `at`? Its counters then count from there: a
+ * review given before is not in them. A due date set on a card never reviewed
+ * has no reviews either, but leaves a due date.
+ */
 const startedOver = (card, at) => !!startedOverStmt.get(card.id, new Date(at).toISOString(), new Date(believable()).toISOString());
 
 /** Is a rating given at `at` the newest thing that happened to this card's schedule? */

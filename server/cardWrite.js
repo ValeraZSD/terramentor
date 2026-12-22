@@ -12,7 +12,7 @@ import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
 import { marksStillTrue } from './speechMarks.js';
 import { checkScheduleWrite } from './scheduleBounds.js';
-import { srsSnapshot } from '../src/utils/srs.ts';
+import { SRS_STATE_FIELDS, srsSnapshot } from '../src/utils/srs.ts';
 
 /**
  * Apply `body` (the fields PUT /api/ai/flashcards/:id takes) to card `id`.
@@ -45,12 +45,14 @@ export function writeCard(id, body = {}) {
     // An undo names the review it takes back by the stamp that rating wrote. If
     // the card no longer holds that stamp, something rated it since and
     // restoring the snapshot would erase that review, so nothing is written. The
-    // exception is this same undo arriving twice: the answer is the card as it
-    // stands.
+    // exception is this same undo arriving twice: the review is out of the log,
+    // and the card is the one sent, or stands at an earlier rating that arrived
+    // since the page made its copy. The answer is the card as it stands.
     // An undo WITHOUT `undo_of` restores the snapshot below and takes back the
     // newest app review.
     if (undo_review === true && undo_of != null && String(before.last_reviewed ?? '') !== String(undo_of)) {
-        if (String(before.last_reviewed ?? '') === String(last_reviewed ?? '') && !hasAppReview(before.id, undo_of)) {
+        const newer = Date.parse(before.last_reviewed) > Date.parse(undo_of) && String(before.last_reviewed) !== String(last_reviewed ?? '');
+        if (!newer && !hasAppReview(before.id, undo_of)) {
             return { status: 200, json: before };
         }
         return { status: 409, json: {
@@ -69,10 +71,10 @@ export function writeCard(id, body = {}) {
     // An undo sends the card as it was before its rating. An earlier rating that
     // arrived or was taken back since (server/lateRating.js) is not in that copy,
     // so the review is taken out of the log as it now is (server/reviewReplay.js),
-    // and the copy is used only if the memory in it is still the one logged.
+    // and the copy is used only if it is whole and its memory is still the one logged.
     const taken = undo_review === true && undo_of != null ? appReview(before.id, undo_of) : null;
     const outdated = !!taken && changedBefore(taken);
-    const rewritten = outdated && (stability ?? null) !== (taken.stability_before ?? null);
+    const rewritten = outdated && ((stability ?? null) !== (taken.stability_before ?? null) || SRS_STATE_FIELDS.some(f => body[f] === undefined));
     // The schedule is the client's arithmetic. One no scheduler could have set
     // is refused before anything is written (server/scheduleBounds.js), and the
     // memory fields must be finite numbers. This runs after the retry and

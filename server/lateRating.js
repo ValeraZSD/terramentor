@@ -24,7 +24,7 @@ import { srsSnapshot } from '../src/utils/srs.ts';
 
 const SURFACE = 'card_rating';
 
-const uuidStmt = db.prepare('SELECT uuid FROM flashcards WHERE id = ?'); // deleted cards too: a rating taken before is still taken
+const uuidStmt = db.prepare('SELECT uuid FROM flashcards WHERE id = ? /* with deleted */'); // a rating taken before is still taken
 const cardStmt = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?');
 const reviewStmt = db.prepare('SELECT * FROM review_log WHERE uuid = ?');
 const reviewUuidStmt = db.prepare('SELECT uuid FROM review_log WHERE id = ?');
@@ -57,7 +57,7 @@ function rate(id, body) {
         if (!rating) throw new Refusal({ status: 400, json: apiError('A card answered earlier carries a rating, or the undo_answer that takes one back.') });
         // The page sent it before it kept it, and only the reply was lost.
         const logged = appReview(card.id, body.last_reviewed);
-        if (logged) return { review: logged.uuid, at: logged.reviewed_at };
+        if (logged) return { review: logged.uuid, at: logged.reviewed_at, clock: 'page' };
 
         const ms = freeMoment(card, answerMs());
         const at = new Date(ms).toISOString();
