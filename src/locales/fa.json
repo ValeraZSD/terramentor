@@ -4887,6 +4887,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "مطلبی را که به‌روزرسانی افزوده بود مطالعه کرده‌اید؛ واگرد آن این پیشرفت را حذف می‌کند.",
   "You have the main idea": "ایده اصلی را دارید",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "شاید بخشی از این را از قبل بدانید. اول حدس بزنید: تلاش پیش از خواندن باعث ماندگاری مطلب می‌شود.",
+  "You missed this point earlier. Here it is asked another way.": "پیش‌تر در این نکته اشتباه کردید. اینجا به شکل دیگری پرسیده می‌شود.",
   "You missed this recently: worth another try?": "این را اخیراً درست پاسخ نداده‌اید: ارزش یک تلاش دیگر را دارد؟",
   "You need at least {{round}}% to pass this mastery check.": "برای قبولی در این سنجش تسلط حداقل {{round}}% لازم است.",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._one": "تسلط بر «{{title}}» در {{project}} و {{count}} مبحث دیگر که محتوایشان مشابه به نظر می‌رسد تأیید شده بود، بنابراین شروع این یکی از {{priorPct}}% است، نه از صفر.",

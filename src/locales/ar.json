@@ -5947,6 +5947,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "لقد درست شيئا أضافه التحديث؛ والتراجع عنه سيحذف هذا التقدم.",
   "You have the main idea": "الفكرة الرئيسية واضحة لديك",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "قد يكون بعض هذا معروفا لديك. التخمين أولا: المحاولة قبل القراءة تثبت الجزء في الذاكرة.",
+  "You missed this point earlier. Here it is asked another way.": "أخطأت في هذه النقطة سابقا. إليك السؤال عنها بصيغة أخرى.",
   "You missed this recently: worth another try?": "حدث خطأ هنا مؤخرا: محاولة أخرى؟",
   "You need at least {{round}}% to pass this mastery check.": "يلزم {{round}}% على الأقل لاجتياز اختبار الإتقان هذا.",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._few": "أثبت «{{title}}» في {{project}} و{{count}} مواضيع أخرى، ويبدو أنها المادة نفسها، لذا يبدأ هذا عند {{priorPct}}% بدلا من الصفر.",

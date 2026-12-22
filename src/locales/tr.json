@@ -4887,6 +4887,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "Güncellemenin eklediği bir şeyi çalıştınız; geri almak bu ilerlemeyi silerdi.",
   "You have the main idea": "Ana fikri yakaladınız",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "Bunun bir kısmını zaten biliyor olabilirsiniz. Önce tahmin edin: okumadan önce denemek kısmın akılda kalmasını sağlar.",
+  "You missed this point earlier. Here it is asked another way.": "Bu noktayı daha önce kaçırdınız. Burada başka bir şekilde soruluyor.",
   "You missed this recently: worth another try?": "Bunu yakın zamanda kaçırdınız: bir daha denemeye değer mi?",
   "You need at least {{round}}% to pass this mastery check.": "Bu ustalık kontrolünü geçmek için en az %{{round}} gerekir.",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._one": "“{{title}}” konusunu {{project}} içinde ve {{count}} başka konuyu kanıtladınız; aynı materyal gibi görünüyorlar, bu yüzden bu konu sıfır yerine %{{priorPct}} ile başlıyor.",

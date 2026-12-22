@@ -4622,6 +4622,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "업데이트로 추가된 내용을 학습했기 때문에 되돌리면 그 진행 기록이 삭제돼요.",
   "You have the main idea": "핵심은 알고 있어요",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "이미 아는 내용일 수도 있어요. 먼저 추측해 보세요. 읽기 전에 시도하면 기억에 더 오래 남아요.",
+  "You missed this point earlier. Here it is asked another way.": "앞에서 놓친 내용이에요. 이번에는 다르게 물어볼게요.",
   "You missed this recently: worth another try?": "최근에 놓친 문제예요. 다시 도전해 볼까요?",
   "You need at least {{round}}% to pass this mastery check.": "이 숙달 점검을 통과하려면 {{round}}% 이상이 필요해요.",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._other": "{{project}}의 “{{title}}”과(와) 같은 자료로 보이는 다른 주제 {{count}}개를 검증했기 때문에 이 주제는 0%가 아닌 {{priorPct}}%에서 시작해요.",

@@ -4622,6 +4622,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "มีการเรียนสิ่งที่การอัปเดตเพิ่มเข้ามา การเลิกทำจะลบความคืบหน้านั้น",
   "You have the main idea": "จับแนวคิดหลักได้แล้ว",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "บางส่วนอาจรู้อยู่แล้ว ลองเดาก่อน การลองก่อนอ่านช่วยให้จำเรื่องนั้นได้ติด",
+  "You missed this point earlier. Here it is asked another way.": "คุณเคยตอบเรื่องนี้ผิดก่อนหน้านี้ คราวนี้ถามอีกแบบหนึ่ง",
   "You missed this recently: worth another try?": "เพิ่งพลาดข้อนี้ไม่นานมานี้ ลองอีกครั้งไหม",
   "You need at least {{round}}% to pass this mastery check.": "ต้องได้อย่างน้อย {{round}}% จึงจะผ่านแบบวัดความชำนาญนี้",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._other": "ยืนยัน “{{title}}” ใน {{project}} และอีก {{count}} หัวข้อไว้แล้ว ซึ่งดูเหมือนเนื้อหาเดียวกัน หัวข้อนี้จึงเริ่มที่ {{priorPct}}% แทนที่จะเป็นศูนย์",

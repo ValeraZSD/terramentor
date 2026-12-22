@@ -4622,6 +4622,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "Bạn đã học một nội dung do bản cập nhật thêm vào; hoàn tác sẽ xóa tiến độ đó.",
   "You have the main idea": "Bạn nắm được ý chính",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "Có thể bạn đã biết một phần nội dung này. Hãy đoán trước: thử trước khi đọc sẽ giúp phần này nhớ lâu hơn.",
+  "You missed this point earlier. Here it is asked another way.": "Trước đó bạn đã làm sai điểm này. Đây là câu hỏi theo cách khác.",
   "You missed this recently: worth another try?": "Gần đây bạn đã làm sai nội dung này: thử lại nhé?",
   "You need at least {{round}}% to pass this mastery check.": "Bạn cần ít nhất {{round}}% để vượt qua bài kiểm tra thành thạo này.",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._other": "Bạn đã kiểm chứng “{{title}}” trong {{project}} và {{count}} chủ đề khác trông giống cùng một tài liệu, nên chủ đề này bắt đầu ở mức {{priorPct}}% thay vì bằng không.",

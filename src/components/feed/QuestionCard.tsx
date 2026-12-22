@@ -3,7 +3,7 @@ import { useStore } from '../../store';
 import { newAttemptId } from '../../api';
 import FeedCardShell from './FeedCardShell';
 import InlineQuestion, { GradedAnswer } from './InlineQuestion';
-import { FeedQuestionCard, FeedRecallCard } from '../../types';
+import { FeedQuestionCard, FeedReaskCard, FeedRecallCard } from '../../types';
 import { ArrowDown, CheckCircle2, HelpCircle, History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
@@ -16,7 +16,7 @@ import { useAnswerClock } from '../../hooks/useAnswerClock';
 import type { AnswerTiming } from '../../utils/answerClock';
 
 interface Props {
-    card: FeedQuestionCard | FeedRecallCard;
+    card: FeedQuestionCard | FeedRecallCard | FeedReaskCard;
     done: boolean;
     onDone: (key: string) => void;
     /**
@@ -45,9 +45,10 @@ interface Props {
 }
 
 /**
- * An inline check-understanding question (kind 'question') or a spaced-recall
+ * An inline check-understanding question (kind 'question'), a spaced-recall
  * question from a decaying topic (kind 'recall' — the Remember loop, served
- * inline instead of waiting for a practice quiz). Grading records mastery
+ * inline instead of waiting for a practice quiz), or a missed question asked
+ * once more in other words (kind 'reask'). Grading records mastery
  * evidence immediately; the reader advances when they've read the explanation.
  */
 export default function QuestionCard({ card, done, onDone, inChapter = false, labelled = true, labelDone = done }: Props) {
@@ -81,7 +82,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     const save = (result: GradedAnswer) => consumeFeedCard(card.key, {
         kind: card.kind,
-        feedItemId: card.kind === 'question' ? card.feedItemId : null,
+        feedItemId: card.kind === 'recall' ? null : card.feedItemId,
         nodeId: card.nodeId,
         result: sent(result),
         attemptId,
@@ -105,7 +106,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     // A feed row by its id; a bank question served here (saved or recall) by
     // its uuid, so the report reaches every bank and sitting that holds it.
-    const reportRef = (card.kind === 'question' ? feedRowRef(card.feedItemId) : null) ?? questionRef(card.question);
+    const reportRef = (card.kind === 'recall' ? null : feedRowRef(card.feedItemId)) ?? questionRef(card.question);
     // No ref, no flag: and no empty slot where it would sit.
     const report = reportRef && (
         <ReportItem
@@ -175,7 +176,8 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                     {isRecall
                         ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
                             : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))
-                        : t("Check your understanding")}
+                        : card.kind === 'reask' ? t("You missed this point earlier. Here it is asked another way.")
+                            : t("Check your understanding")}
                 </>
             )}
             // Said once per run: a recall in the round that opens the stream sits

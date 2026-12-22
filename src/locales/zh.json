@@ -4622,6 +4622,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "你已学过更新所添加的内容；撤销会删除这部分进度。",
   "You have the main idea": "你抓住了要点",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "你可能已经知道其中一些内容。先猜一猜：读之前先尝试，能让这部分记得更牢。",
+  "You missed this point earlier. Here it is asked another way.": "这个知识点你之前答错过。这里换一种方式再问一次。",
   "You missed this recently: worth another try?": "最近答错过：再试一次？",
   "You need at least {{round}}% to pass this mastery check.": "你需要至少 {{round}}% 才能通过本次掌握检验。",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._other": "你已在 {{project}} 中证明了「{{title}}」及另外 {{count}} 个主题，看起来是相同的内容，因此此主题从 {{priorPct}}% 开始，而非从零开始。",

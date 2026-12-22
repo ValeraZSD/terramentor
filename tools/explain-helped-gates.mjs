@@ -164,6 +164,15 @@ console.log('--- a feed question ---');
         `${line?.previousElementSibling?.textContent} | ${line?.nextElementSibling?.textContent}`);
     check('...which an answer with no Explain does not have', !plain.host.textContent.includes(HELPED_LINE));
     check('...once answered, the question is no longer unanswered', !helped.host.querySelector('[data-explain-unanswered]'));
+    // A missed question asked again (server/reask.js) is this same card.
+    const again = { ...COMMON, key: 'reask-40', kind: 'reask', feedItemId: 40, question: MCQ(3) };
+    const second2 = p.mount(p.h(p.g.M.QuestionCard, { card: again, done: false, onDone() { } }));
+    await p.wait();
+    check('a missed question asked again says so', second2.host.textContent.includes('You missed this point earlier. Here it is asked another way.'));
+    await p.click(p.buttons(second2.host, '4')[0]);
+    await p.wait(300);
+    const third = p.sent(CONSUME)[2]?.body;
+    check('...and its answer names its row, which the server needs', third?.kind === 'reask' && third.feedItemId === 40 && third.result?.correct === true, JSON.stringify(third));
     p.close();
 }
 {

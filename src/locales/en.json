@@ -4887,6 +4887,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "You have studied something the update added; undoing it would delete that progress.",
   "You have the main idea": "You have the main idea",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "You may know some of this already. Guess first: trying before you read makes the part stick.",
+  "You missed this point earlier. Here it is asked another way.": "You missed this point earlier. Here it is asked another way.",
   "You missed this recently: worth another try?": "You missed this recently: worth another try?",
   "You need at least {{round}}% to pass this mastery check.": "You need at least {{round}}% to pass this mastery check.",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._one": "You proved “{{title}}” in {{project}} and {{count}} other topic, which look like the same material, so this one starts at {{priorPct}}% instead of zero.",

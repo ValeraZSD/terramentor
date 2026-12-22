@@ -5417,6 +5417,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "Ви вже вивчали щось, що додало оновлення; скасування видалить цей прогрес.",
   "You have the main idea": "Головну думку ви вловили",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "Можливо, ти вже дещо з цього знаєш. Спершу вгадай: спроба до читання допомагає краще запам'ятати частину.",
+  "You missed this point earlier. Here it is asked another way.": "Раніше тут була помилка. Ось запитання про те саме, але поставлене інакше.",
   "You missed this recently: worth another try?": "Нещодавно тут була помилка: спробуєте ще раз?",
   "You need at least {{round}}% to pass this mastery check.": "Вам потрібно набрати щонайменше {{round}}%, щоб пройти цю перевірку майстерності.",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._few": "Ви підтвердили «{{title}}» у {{project}} та ще {{count}} теми, і це схоже на той самий матеріал, тому ця тема починається з {{priorPct}}%, а не з нуля.",

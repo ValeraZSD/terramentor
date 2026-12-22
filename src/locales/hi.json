@@ -4887,6 +4887,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "आपने अपडेट द्वारा जोड़ा गया कुछ पढ़ा है; इसे पूर्ववत करने पर वह प्रगति हट जाएगी।",
   "You have the main idea": "आपको मुख्य विचार समझ आ गया है",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "हो सकता है इसमें से कुछ आप पहले से जानते हों। पहले अनुमान लगाएँ: पढ़ने से पहले कोशिश करने से यह हिस्सा याद रहता है।",
+  "You missed this point earlier. Here it is asked another way.": "यह बात आपसे पहले छूट गई थी। यहाँ इसे दूसरे ढंग से पूछा गया है।",
   "You missed this recently: worth another try?": "यह हाल ही में छूट गया था: एक और कोशिश करें?",
   "You need at least {{round}}% to pass this mastery check.": "इस दक्षता जाँच को पास करने के लिए कम से कम {{round}}% चाहिए।",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._one": "आपने {{project}} में “{{title}}” और {{count}} अन्य विषय को प्रमाणित किया, जो इसी सामग्री जैसे लगते हैं, इसलिए यह शून्य के बजाय {{priorPct}}% से शुरू होता है।",

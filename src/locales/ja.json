@@ -4622,6 +4622,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "アップデートで追加された内容を学習済みです。元に戻すと、その進捗が削除されます。",
   "You have the main idea": "要点をつかめています",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "すでに知っている内容かもしれません。まず予想してみましょう。読む前に考えると、内容が記憶に残りやすくなります。",
+  "You missed this point earlier. Here it is asked another way.": "前にまちがえたポイントです。別の聞き方で出題します。",
   "You missed this recently: worth another try?": "最近まちがえた問題です。もう一度挑戦しますか？",
   "You need at least {{round}}% to pass this mastery check.": "この習熟チェックに合格するには {{round}}% 以上が必要です。",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._other": "{{project}} で「{{title}}」ほか {{count}} 件のトピックを証明しており、同じ内容に見えるため、このトピックはゼロではなく {{priorPct}}% から始まります。",

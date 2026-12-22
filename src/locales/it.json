@@ -5152,6 +5152,7 @@
   "You have studied something the update added; undoing it would delete that progress.": "Hai studiato qualcosa che l'aggiornamento ha aggiunto; annullarlo cancellerebbe quei progressi.",
   "You have the main idea": "Hai colto l'idea principale",
   "You may know some of this already. Guess first: trying before you read makes the part stick.": "Forse sai già qualcosa di questo. Prova a indovinare: tentare prima di leggere aiuta a ricordare la parte.",
+  "You missed this point earlier. Here it is asked another way.": "Hai sbagliato questo punto prima. Qui è chiesto in un altro modo.",
   "You missed this recently: worth another try?": "Sbagliata di recente: un altro tentativo?",
   "You need at least {{round}}% to pass this mastery check.": "Hai bisogno di almeno il {{round}}% per superare questa verifica di padronanza.",
   "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._many": "Hai dimostrato «{{title}}» in {{project}} e altri {{count}} argomenti, che sembrano lo stesso materiale, quindi questo inizia al {{priorPct}}% invece che da zero.",
