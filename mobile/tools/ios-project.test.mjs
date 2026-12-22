@@ -216,7 +216,8 @@ test('the plugin has every method the page may call', () => {
     assert.ok(methods.length > 10);
     const plugin = read('App/PhonePlugin.swift');
     const listed = found(/pluginMethods: \[CAPPluginMethod\] = \[([\s\S]*?)\]/.exec(plugin)[1], /"(\w+)"/g);
-    for (const name of methods) assert.ok(listed.includes(name), `the plugin has no ${name}`);
+    // Newer builds of the client come to the Android app only (src/utils/appBuild.ts); here the page is refused.
+    for (const name of methods.filter((m) => m !== 'lookForBuild')) assert.ok(listed.includes(name), `the plugin has no ${name}`);
     assert.deepEqual(found(plugin, /@objc func (\w+)\(_ call: CAPPluginCall\)/g).toSorted(), listed.toSorted());
 });
 

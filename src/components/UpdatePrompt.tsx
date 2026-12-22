@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { onUpdateReady } from '../sw-register';
+import { onNewBuildInApp } from '../utils/appBuild';
 import { watchFreshness } from '../utils/freshness';
 import { installNewBuild, shouldInstallNow } from '../utils/installUpdate';
 import { useTranslation } from 'react-i18next';
@@ -15,7 +16,8 @@ import { Button, IconButton } from './ui/Button';
  * freshness watcher asks the server what build is on disk
  * (`utils/freshness.ts`) — which works everywhere, including the desktop
  * window, plain http on the LAN, and a browser with service workers off. Either
- * one arriving means the same thing here.
+ * one arriving means the same thing here. In the phone app neither does, and the
+ * app itself says when it holds a newer build (`utils/appBuild.ts`).
  *
  * When one arrives, the page installs the new build itself whenever that
  * costs nothing, and falls back to the banner when it does not — so a
@@ -37,7 +39,8 @@ export default function UpdatePrompt() {
         };
         const unsubscribe = onUpdateReady(stale);
         const unwatch = watchFreshness(stale);
-        return () => { unsubscribe(); unwatch(); };
+        const unhear = onNewBuildInApp(stale);
+        return () => { unsubscribe(); unwatch(); unhear(); };
     }, []);
 
     if (!ready || dismissed) return null;

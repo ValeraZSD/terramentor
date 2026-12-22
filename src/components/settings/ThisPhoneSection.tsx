@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { phoneApp, type Reminder } from '../../phoneApp';
+import { phoneApp, type PhoneInfo, type Reminder } from '../../phoneApp';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { TextInput } from '../ui/Field';
@@ -13,7 +13,7 @@ export default function ThisPhoneSection({ active }: { active: boolean }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const [reminder, setReminder] = useState<Reminder | null>(null);
-    const [version, setVersion] = useState('');
+    const [app, setApp] = useState<PhoneInfo | null>(null);
     /** An answer to an older question never replaces a newer one. */
     const turn = useRef(0);
 
@@ -27,7 +27,7 @@ export default function ThisPhoneSection({ active }: { active: boolean }) {
     useEffect(() => {
         if (!phoneApp()) return;
         void read();
-        void phoneApp()?.info().then(i => setVersion(i.appVersion), () => { });
+        void phoneApp()?.info().then(setApp, () => { });
         const seen = () => { if (document.visibilityState === 'visible') void read(); };
         document.addEventListener('visibilitychange', seen);
         return () => document.removeEventListener('visibilitychange', seen);
@@ -54,7 +54,7 @@ export default function ThisPhoneSection({ active }: { active: boolean }) {
         await phoneApp()?.openNotificationSettings().catch(() => { });
     };
 
-    if (!reminder && !version) return null;
+    if (!reminder && !app) return null;
     const blocked = reminder?.permission === 'denied';
     return (
         <SettingGroup title={t("This phone")} className={active ? '' : 'hidden'}>
@@ -82,8 +82,13 @@ export default function ThisPhoneSection({ active }: { active: boolean }) {
                     }
                 />
             )}
-            {version && (
-                <ListRow label={t("App version")} value={<span dir="ltr" className="tabular-nums">{version}</span>} />
+            {app && (
+                <ListRow
+                    label={t("App version")}
+                    // The site has a client this app cannot open: only the app itself can be updated.
+                    hint={app.appTooOld ? t("Update available") : undefined}
+                    value={<span dir="ltr" className="tabular-nums">{app.appVersion}</span>}
+                />
             )}
         </SettingGroup>
     );

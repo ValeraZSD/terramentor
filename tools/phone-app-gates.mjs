@@ -335,7 +335,7 @@ section('signed out');
     const p = await gate({});
     p.w.document.documentElement.removeAttribute('data-first-screen');
     await wait(150);
-    check('the first screen is reported once', p.named('ready').length, 1);
+    check('the first screen is reported once, with the build of the page', p.named('ready'), [['ready', { buildId: 'own-build' }]]);
     await p.g.act(async () => { await p.g.useStore.getState().setTheme('dark'); });
     check('the app is told the theme on the screen, at start and when it changes', p.named('look'), [['look', { dark: false }], ['look', { dark: true }]]);
     await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('tm:review')); });
@@ -700,6 +700,9 @@ section('this phone, in Settings');
     await p.settle();
     check('the reminder is one switch, and its time shows once it is on', [off, p.named('setReminder'), p.switch(), p.time()],
         [['false', null, true], [['setReminder', { on: true, time: '18:00' }]], 'true', '18:00']);
+
+    const old = await open({ info: { platform: 'android', appVersion: '1.2.0', appTooOld: true, buildId: 'b', host: 'site.example' } });
+    check('an app too old for the newest client says so beside its version', [/Update available/.test(p.text()), /Update available/.test(old.text())], [false, true]);
 
     p = await open({ reminder: { on: true, time: '08:30', permission: 'granted' }, setReminder: failing('failed') });
     await p.g.act(async () => { p.w.document.querySelector('[role="switch"]')?.click(); });

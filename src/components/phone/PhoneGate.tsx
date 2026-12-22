@@ -4,6 +4,7 @@ import { onAccount, onReview, phoneApp } from '../../phoneApp';
 import { askPhoneSession, phoneSignedOut, takeAccount, usePhoneSession } from '../../phoneSession';
 import { isDarkTheme, useStore } from '../../store';
 import { handOverDueTimes, watchReviews } from '../../utils/dueHandOver';
+import { ownBuildId } from '../../utils/freshness';
 import { watchFileLinks } from '../../utils/openOrSave';
 
 const PhoneStart = lazy(() => import('./PhoneStart'));
@@ -42,7 +43,7 @@ function InPhone({ children }: { children: ReactNode }) {
         const timer = window.setInterval(() => {
             if (!document.getElementById('root')?.childElementCount || document.documentElement.hasAttribute('data-first-screen')) return;
             window.clearInterval(timer);
-            void phoneApp()?.ready().catch(() => { }).then(handOverDueTimes);
+            void phoneApp()?.ready({ buildId: ownBuildId() ?? undefined }).catch(() => { }).then(handOverDueTimes);
         }, LOOK_MS);
         return () => window.clearInterval(timer);
     }, [asking]);

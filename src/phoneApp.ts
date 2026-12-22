@@ -7,7 +7,13 @@
 // library: the page reads one plugin, `Phone`, that the shell puts on the
 // window before any script runs. No call answers with the session.
 
-export interface PhoneInfo { platform: 'android' | 'ios'; appVersion: string; buildId: string; host: string }
+export interface PhoneInfo {
+    platform: 'android' | 'ios'; appVersion: string; buildId: string; host: string;
+    /** Up to and with the first page of this build that calls `ready()`: a stored format changes no sooner than on the next one. Android only. */
+    firstRunOfBuild?: boolean;
+    /** The site has a newer client that only a newer app can open. Android only. */
+    appTooOld?: boolean;
+}
 export type PhoneAccount = { email: string; accountId: string; state: 'in' | 'ended' } | { state: 'out' };
 /** `time` is 'HH:MM'. */
 export interface Reminder { on: boolean; time: string; permission: 'granted' | 'denied' | 'ask' }
@@ -18,6 +24,8 @@ export interface DueTimes { v: 1; at: string; owed: number; due: [number, number
 
 export interface PhoneNative {
     info(): Promise<PhoneInfo>;
+    /** The app looks for a newer build of the client, if it did not just do so; `tm:build` follows when there is one (src/utils/appBuild.ts). Android only. */
+    lookForBuild(): Promise<void>;
     account(): Promise<PhoneAccount>;
     /** Opens the phone's browser; the app reloads the page once signed in. */
     signIn(): Promise<{ started: boolean }>;
@@ -39,8 +47,8 @@ export interface PhoneNative {
     saveFile(o: { name: string; path: string } | { name: string; type: string; base64: string }): Promise<{ saved: boolean }>;
     /** https only. */
     openOutside(o: { url: string }): Promise<void>;
-    /** The first screen is up. */
-    ready(): Promise<void>;
+    /** The first screen is up. `buildId` is the page's own: the one before it may still be on its way out. */
+    ready(page: { buildId?: string }): Promise<void>;
     /** The theme on the screen: the phone's own clock and icons are drawn to be read on it. */
     look(o: { dark: boolean }): Promise<void>;
 }
@@ -70,7 +78,7 @@ declare global {
 }
 
 const METHODS: readonly (keyof PhoneNative)[] = [
-    'info', 'account', 'signIn', 'signOut', 'sessionEnded', 'reminder', 'setReminder', 'openNotificationSettings', 'setDue',
+    'info', 'lookForBuild', 'account', 'signIn', 'signOut', 'sessionEnded', 'reminder', 'setReminder', 'openNotificationSettings', 'setDue',
     'shared', 'sharedDone', 'openFile', 'saveFile', 'openOutside', 'ready', 'look',
 ];
 

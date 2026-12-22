@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A large new build of the client waits for a network the phone does not count. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Alarms are gone after a restart; the reminder is set again. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

@@ -31,7 +31,7 @@ import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
  * failure also asks `checkFreshness`, so a moved build installs through the usual
  * update road, or raises the banner when `canReloadNow` refuses. In the phone app
  * every chunk is in the app itself: one that does not load is a fault, not an
- * update, and gets the crash screen.
+ * update, and gets the crash screen; the app looks whether there is a newer build.
  *
  * **The lazy lives in a module-level map, not a hook.** A `useMemo` loses its value
  * with the discarded subtree, so each remount built another `lazy` and imported again
@@ -176,7 +176,7 @@ export default function RouteChunk<P extends object>({ name, load, props, fallba
             componentName={name}
             // A chunk that did not come may be a computer gone: the probe says
             // which, before the screen blames an update.
-            onError={(error) => { if (isChunkLoadError(error)) { void confirmUnreachable(); void checkFreshness(true); } }}
+            onError={(error) => { if (isChunkLoadError(error)) { void confirmUnreachable(); void (phoneApp()?.lookForBuild().catch(() => { }) ?? checkFreshness(true)); } }}
             onReset={() => { remountChunk(name, load as Loader); rerender(); }}
             fallback={(error, reset) => (
                 isChunkLoadError(error) && !phoneApp()

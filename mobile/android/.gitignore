@@ -18,5 +18,8 @@ local.properties
 keystore.properties
 signing.properties
 
+# The public key of this computer's own test builds (mobile/README.md)
+app/debug-build-key.pem
+
 # The built client, copied in by mobile/tools/prepare.mjs
 app/src/main/assets/

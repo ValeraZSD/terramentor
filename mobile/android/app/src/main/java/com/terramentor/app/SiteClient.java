@@ -49,6 +49,28 @@ final class SiteClient {
         return read(connection);
     }
 
+    /** One of the files the site gives to everybody: no session goes along. */
+    static BuildDownload.Body file(String path, boolean gzip) throws IOException {
+        HttpURLConnection connection = fileRequest(path, gzip);
+        int status = connection.getResponseCode();
+        if (status != 200) {
+            connection.disconnect();
+            throw new IOException(path + ": " + status);
+        }
+        return new BuildDownload.Body(connection.getInputStream(), isGzip(connection.getContentEncoding()));
+    }
+
+    /** Without a word about it the phone asks for gzip by itself, and unpacks it where nobody can stop it. */
+    static HttpURLConnection fileRequest(String path, boolean gzip) throws IOException {
+        HttpURLConnection connection = open("GET", path, null, TIMEOUT_MS);
+        connection.setRequestProperty("Accept-Encoding", gzip ? "gzip" : "identity");
+        return connection;
+    }
+
+    static boolean isGzip(String encoding) {
+        return "gzip".equalsIgnoreCase(encoding);
+    }
+
     /** @param path a path of the site with its query */
     static HttpURLConnection open(String method, String path, String cookie, int readTimeoutMs) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(ORIGIN + path).openConnection();

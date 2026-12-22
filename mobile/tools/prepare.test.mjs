@@ -4,12 +4,12 @@
 // with what the server itself sends (server/app.js, sandboxFrame.js, runnerFrame.js).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import express from 'express';
-import { prepare } from './prepare.mjs';
+import { HEADERS, LIMITS, checkList, prepare } from './prepare.mjs';
 import { PAGE_HEADERS } from '../../server/pageHeaders.js';
 import { sendSandboxFrame } from '../../server/sandboxFrame.js';
 import { sendRunnerFrame } from '../../server/runnerFrame.js';
@@ -64,6 +64,19 @@ test('the files of the build, and only those', async () => {
     assert.ok(shell.screens.includes('/project/:projectId') && shell.screens.includes('/'));
 });
 
+test('which of two builds is newer, and the oldest app it works in', async () => {
+    const { dist, out } = client();
+    utimesSync(join(dist, 'index.html'), 1_800_000_000, 1_800_000_000);
+    await prepare({ dist, out });
+    const shell = JSON.parse(readFileSync(join(out, 'app-shell.json'), 'utf8'));
+    assert.equal(shell.number, 1_800_000_000);
+    assert.equal(shell.built, '2027-01-15T08:00:00.000Z');
+    const { version, oldestShell } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const code = (text) => text.split('.').reduce((sum, part) => sum * 100 + Number(part), 0);
+    assert.equal(shell.oldestShell, code(oldestShell));
+    assert.ok(shell.oldestShell <= code(version), 'no app of this version could run its own client');
+});
+
 test('every document has the headers and the text the server sends', async () => {
     const { dist, out } = client();
     await prepare({ dist, out });
@@ -91,6 +104,37 @@ test('every document has the headers and the text the server sends', async () =>
     assert.deepEqual(shell.headers.page, { ...PAGE_HEADERS });
     assert.match(shell.headers.page['Content-Security-Policy'], /script-src 'self'/);
     assert.doesNotMatch(shell.headers['/sandbox.html']['Content-Security-Policy'], /connect-src 'self'/);
+});
+
+// The app refuses a list that breaks one of these, its own at every start.
+test('a list the app would refuse is not made', async () => {
+    const { dist, out } = client();
+    await prepare({ dist, out });
+    const before = readFileSync(join(out, 'app-shell.json'), 'utf8');
+    const list = JSON.parse(before);
+    checkList(list);
+    const count = Object.keys(list.files).length;
+    const bytes = Object.values(list.files).reduce((sum, f) => sum + f.size, 0);
+    checkList(list, { files: count, bytes });
+    assert.throws(() => checkList(list, { files: count - 1, bytes }), /files/);
+    assert.throws(() => checkList(list, { files: count, bytes: bytes - 1 }), /MB/);
+    for (const [name, value, why] of [['Permissions-Policy', 'camera=()', /Permissions-Policy/], ['Referrer-Policy', 'caf\u00e9', /Referrer-Policy/],
+        ['Referrer-Policy', 'a\r\nb: c', /Referrer-Policy/], ['Referrer-Policy', '', /Referrer-Policy/], ['Content-Security-Policy', undefined, /policy/]]) {
+        for (const place of ['page', 'file', '/sandbox.html']) {
+            const headers = { ...list.headers, [place]: { ...list.headers[place], [name]: value } };
+            if (value === undefined) delete headers[place][name];
+            assert.throws(() => checkList({ ...list, headers }), why, `${place} ${name}`);
+        }
+    }
+    // And the tool itself asks.
+    await assert.rejects(prepare({ dist, out, limits: { files: count - 1, bytes } }), /files/);
+    assert.equal(readFileSync(join(out, 'app-shell.json'), 'utf8'), before);
+
+    const java = readFileSync(new URL('../android/app/src/main/java/com/terramentor/app/BuildList.java', import.meta.url), 'utf8');
+    const number = (name) => Number(new RegExp(`${name} = ([\\d_]+);`).exec(java)[1].replaceAll('_', ''));
+    assert.deepEqual(LIMITS, { files: number('MOST_FILES'), bytes: number('MOST_BYTES') });
+    const names = /HEADERS = Set\.of\(POLICY, ([^)]+)\)/.exec(java)[1].match(/[\w-]+/g);
+    assert.deepEqual([...HEADERS].sort(), ['Content-Security-Policy', ...names].sort());
 });
 
 test('a build that cannot be served as it is stops the work and leaves the last one', async () => {

@@ -25,10 +25,12 @@ import androidx.core.splashscreen.SplashScreen;
 import androidx.webkit.WebStorageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
+import androidx.webkit.WebViewRenderProcess;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.net.CookieHandler;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.json.JSONException;
@@ -45,18 +47,33 @@ public class MainActivity extends BridgeActivity {
     private static final int DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b);
     private static final long SPLASH_MS = 4000;
     private static final long CRASH_AGAIN_MS = 30_000;
+    /**
+     * With the app on the screen, a page of a build that never started before has this long to say that it
+     * did. public/boot-guard.js gives it 15 seconds once its files are there and asks for 4 more; the rest
+     * is for a slow phone that reads the files.
+     */
+    private static final int TRIAL_SECONDS = 30;
+    /** A page that is left before this was not given a chance. */
+    private static final int TRIED_SECONDS = 10;
+    /** After the first page, which has the phone to itself until then. */
+    private static final long LOOK_AFTER_MS = 5000;
     private static long lastCrash;
     /** Counted: an old activity may stop after the new one has started. */
     private static final AtomicInteger STARTED = new AtomicInteger();
     /** The one that is there now. Used on the screen's thread only. */
     private static WeakReference<MainActivity> screen = new WeakReference<>(null);
 
-    private ShellFiles files;
+    private Builds builds;
+    private final Runnable newerBuild = () -> Background.onScreen(this::buildArrived);
+    /** The page needs a newer build to go on. */
+    private boolean pageAsked;
     /** Null while there is no page: the phone's web view is missing or too old. */
     private ShellWebView web;
     /** The page's address, for a start after the phone closed the app. */
     private String at;
     private boolean screenUp;
+    /** Counts the pages, so that a clock of an earlier one stops. */
+    private int pages;
     private Runnable afterPage;
     private boolean startHistoryHere;
     private Runnable afterAsking;
@@ -143,10 +160,13 @@ public class MainActivity extends BridgeActivity {
     protected void load() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
         super.load();
+        // Capacitor gives every request of the app itself the page's cookies; this app chooses which one gets the session.
+        CookieHandler.setDefault(null);
         ShellWebView view = (ShellWebView) bridge.getWebView();
         if (view.bridgeRefused()) return;
 
-        files = new ShellFiles(getAssets(), BuildConfig.TM_HOST);
+        builds = Builds.of(this);
+        builds.onNewer(newerBuild);
         WebSettings settings = view.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -157,7 +177,7 @@ public class MainActivity extends BridgeActivity {
         workers.getServiceWorkerWebSettings().setAllowContentAccess(false);
         workers.getServiceWorkerWebSettings().setAllowFileAccess(false);
 
-        ShellWebViewClient client = new ShellWebViewClient(bridge, this, files);
+        ShellWebViewClient client = new ShellWebViewClient(bridge, this, builds);
         bridge.setWebViewClient(client);
         view.open(client);
         web = view;
@@ -244,6 +264,10 @@ public class MainActivity extends BridgeActivity {
         Reminders.takeDown(this);
         Context app = getApplicationContext();
         Background.STATE.execute(() -> Refresh.ifDue(app));
+        Background.onScreenLater(() -> {
+            if (inFront()) BuildDownload.ifDue(app, false);
+        }, LOOK_AFTER_MS);
+        tellNewer();
         outsideChanged();
     }
 
@@ -256,6 +280,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         SignIn.ENDED.close(signInEnded);
+        if (builds != null) builds.forget(newerBuild);
         super.onDestroy();
     }
 
@@ -312,8 +337,8 @@ public class MainActivity extends BridgeActivity {
 
     // The page
 
-    String buildId() {
-        return files.buildId;
+    Builds builds() {
+        return builds;
     }
 
     private void open(String path) {
@@ -332,6 +357,30 @@ public class MainActivity extends BridgeActivity {
 
     void pageStarted() {
         screenUp = false;
+        pageAsked = false;
+        pages++;
+        // The empty page before a change of accounts says nothing, whatever its build.
+        if (afterPage == null && builds.onTrial()) watch(pages, 0);
+    }
+
+    private void watch(int page, int seconds) {
+        Background.onScreenLater(() -> {
+            if (page != pages || screenUp || isDestroyed()) return;
+            if (seconds == TRIAL_SECONDS) {
+                if (builds.drop()) replacePage();
+                return;
+            }
+            int seen = inFront() ? seconds + 1 : seconds;
+            if (seen != seconds && seen == TRIED_SECONDS) builds.pageTried();
+            watch(page, seen);
+        }, 1000);
+    }
+
+    /** For a page that may hang: every page of the app would share its process. Without it {@link #pageDied} follows. */
+    private void replacePage() {
+        lastCrash = 0;
+        WebViewRenderProcess process = WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_RENDERER) ? WebViewCompat.getWebViewRenderProcess(web) : null;
+        if (process == null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_TERMINATE) || !process.terminate()) recreate();
     }
 
     void pageFinished(String url) {
@@ -352,11 +401,13 @@ public class MainActivity extends BridgeActivity {
     void historyChanged(String url) {
         if (web == null) return;
         back.setEnabled(web.canGoBack());
-        if (url != null && files.rule.mainFrameWay(url) == RequestRule.Way.STAY) at = url.substring(SiteClient.ORIGIN.length());
+        if (url != null && builds.open().list.rule.mainFrameWay(url) == RequestRule.Way.STAY) at = url.substring(SiteClient.ORIGIN.length());
     }
 
     /** The phone took the page's process: a new one, where the learner was. */
     void pageDied() {
+        // The phone also takes a page's process for its memory, but not while the page is on the screen.
+        if (inFront() && builds.pageDied()) lastCrash = 0;
         long now = SystemClock.uptimeMillis();
         boolean soon = lastCrash != 0 && now - lastCrash < CRASH_AGAIN_MS;
         lastCrash = now;
@@ -366,13 +417,33 @@ public class MainActivity extends BridgeActivity {
     }
 
     /** Each page is told once whose it is. A session that ended by itself is not told: nothing of the account has to go. */
-    void firstScreenUp() {
-        if (web == null || screenUp) return;
+    void firstScreenUp(String buildId) {
+        // The page before may still say it while its successor loads.
+        if (web == null || screenUp || !builds.isOpen(buildId)) return;
         screenUp = true;
+        builds.started();
         PhoneState state = PhoneState.of(this);
         DueCount.Account account = state.account();
         if (account != DueCount.Account.ENDED) tell("tm:account", "accountId", account == DueCount.Account.IN ? state.accountId() : null);
         tellSignInFailure();
+        buildArrived();
+    }
+
+    void pageAsksForBuild() {
+        pageAsked = true;
+        tellNewer();
+    }
+
+    private void buildArrived() {
+        if (pageAsked) tellNewer();
+    }
+
+    /**
+     * The page loads itself again when nothing is lost by it, and gets the newer build then ({@link Builds#forPage}).
+     * It is told when the app comes to the front: in the middle of reading, the place on the screen would be lost.
+     */
+    private void tellNewer() {
+        if (screenUp && builds.newer()) tell("tm:build");
     }
 
     private void tellSignInFailure() {
