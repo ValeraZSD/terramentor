@@ -16,11 +16,10 @@ import { DISABLED_FILL, FOCUS_RING, cx } from './vocabulary';
 export type ChipTone = 'neutral' | 'amber' | 'red' | 'accent';
 
 const TONE: Record<ChipTone, string> = {
-    neutral: 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 ' +
-        'can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-500 can-hover:hover:text-slate-900 dark:can-hover:hover:text-white',
-    amber: 'bg-amber-50 dark:bg-amber-900/15 border-amber-200 dark:border-amber-800/50 text-amber-700 dark:text-amber-300 ' +
+    neutral: 'bg-surface border-line text-secondary can-hover:hover:border-control can-hover:hover:text-strong',
+    amber: 'bg-warning-soft border-warning-line text-warning ' +
         'can-hover:hover:brightness-95 dark:can-hover:hover:brightness-125',
-    red: 'bg-red-50 dark:bg-red-900/15 border-red-200 dark:border-red-800/50 text-red-700 dark:text-red-300 ' +
+    red: 'bg-danger-soft border-danger-line text-danger ' +
         'can-hover:hover:brightness-95 dark:can-hover:hover:brightness-125',
     accent: 'bg-accent/10 border-accent/25 text-accent-fg can-hover:hover:bg-accent/15',
 };
