@@ -38,6 +38,7 @@ import { Button } from './ui/Button';
 import { isInertOwnAddress, isSameOrigin, planLink } from '../utils/sameOrigin';
 import { splitSourcesTail } from '../utils/citations';
 import { stripPhotoMarkers } from '../utils/photoMarkers';
+import { listSide, numberRoom } from '../utils/listSide';
 import SourceList from './SourceList';
 
 /** Fence languages held back / labelled while streaming: visuals, the drill
@@ -379,18 +380,20 @@ const htmlComponents: Components = {
     h2: ({ children }) => <h2 className="text-lg font-semibold mb-3 mt-5 text-slate-900 dark:text-slate-100">{children}</h2>,
     h3: ({ children }) => <h3 className="text-base font-semibold mb-2 mt-4 text-slate-900 dark:text-slate-100">{children}</h3>,
 
-    ul: ({ children }) => <ul className="list-disc ps-6 mb-4 space-y-2">{children}</ul>,
-    ol: ({ children }) => <ol className="list-decimal ps-6 mb-4 space-y-2">{children}</ol>,
+    // The marker stands in the list's indent, on the side the LIST starts from
+    // (`listSide`). An Arabic list under a line that opens in Latin letters
+    // would otherwise have its bullets across the page from its words. A style,
+    // not `dir`: the answer's own `dir="auto"` skips a child that has one.
+    // `start`: a list that goes on after a code block keeps its count, and one
+    // that starts at a year gets the room its longer numbers take.
+    ul: ({ children, node }) => <ul style={{ direction: listSide(node) }} className="list-disc ps-6 mb-4 space-y-2">{children}</ul>,
+    ol: ({ children, node, start }) => <ol start={start} style={{ direction: listSide(node), paddingInlineStart: numberRoom(node, start) }} className="list-decimal ps-8 mb-4 space-y-2">{children}</ol>,
     // The `marker:` prefix must be repeated per variant — `dark:text-slate-400`
     // (without it) greyed the whole item's TEXT in dark mode, not just the
     // bullet, costing contrast on every list the tutor writes.
     // `[&>p]:mb-2`: a loose item's paragraphs sit as close as the items do,
     // not a full paragraph gap apart (a title line above a nested list).
-    // `[&>p:first-child]:inline`: inside `.prose` the markers are `list-inside`
-    // (index.css), and there a block first paragraph starts on the line BELOW
-    // its number. Inline, it runs beside the marker the way a tight item's text
-    // does; the paragraphs after it stay blocks, `[&>p+p]:mt-2` apart.
-    li: ({ children }) => <li className="marker:text-slate-500 dark:marker:text-slate-400 leading-relaxed [&>p]:mb-2 [&>p:first-child]:inline [&>p+p]:mt-2">{children}</li>,
+    li: ({ children }) => <li className="marker:text-slate-500 dark:marker:text-slate-400 leading-relaxed [&>p]:mb-2">{children}</li>,
 
     /**
      * A collapsible step (see utils/details.ts). Native `<details>`, so the
