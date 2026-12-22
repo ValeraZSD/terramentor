@@ -8,6 +8,7 @@
 // so a submission cannot grow the library without bound.
 import db from './database.js';
 import { sanitizeQuestionMedia } from './agentic.js';
+import { answerSql } from './answerTime.js';
 
 export const MAX_REVIEW_ITEMS = 60;
 const TEXT_CAP = 8000;
@@ -94,9 +95,9 @@ export function saveSittingReview(evidenceId, raw) {
     if (!items) return false;
     // An upsert, not REPLACE: a second review of one sitting overwrites the
     // first in place and the row keeps its uuid.
-    db.prepare(`INSERT INTO sitting_reviews (evidence_id, items) VALUES (?, ?)
+    db.prepare(`INSERT INTO sitting_reviews (evidence_id, items, created_at) VALUES (?, ?, ?)
                 ON CONFLICT(evidence_id) DO UPDATE SET items = excluded.items, created_at = excluded.created_at`)
-        .run(evidenceId, JSON.stringify(items));
+        .run(evidenceId, JSON.stringify(items), answerSql());
     return true;
 }
 
