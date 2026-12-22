@@ -6,7 +6,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.zip.GZIPInputStream;
 
 /** Requests of the app itself to the site. Never follows a redirect; never called on the screen's thread. */
 final class SiteClient {
@@ -50,17 +49,26 @@ final class SiteClient {
         return read(connection);
     }
 
-    /** One of the files the site gives to everybody: no session goes along, and the body comes uncompressed. */
-    static InputStream file(String path) throws IOException {
-        HttpURLConnection connection = open("GET", path, null, TIMEOUT_MS);
-        connection.setRequestProperty("Accept-Encoding", "gzip");
+    /** One of the files the site gives to everybody: no session goes along. */
+    static BuildDownload.Body file(String path, boolean gzip) throws IOException {
+        HttpURLConnection connection = fileRequest(path, gzip);
         int status = connection.getResponseCode();
         if (status != 200) {
             connection.disconnect();
             throw new IOException(path + ": " + status);
         }
-        InputStream in = connection.getInputStream();
-        return "gzip".equals(connection.getContentEncoding()) ? new GZIPInputStream(in) : in;
+        return new BuildDownload.Body(connection.getInputStream(), isGzip(connection.getContentEncoding()));
+    }
+
+    /** Without a word about it the phone asks for gzip by itself, and unpacks it where nobody can stop it. */
+    static HttpURLConnection fileRequest(String path, boolean gzip) throws IOException {
+        HttpURLConnection connection = open("GET", path, null, TIMEOUT_MS);
+        connection.setRequestProperty("Accept-Encoding", gzip ? "gzip" : "identity");
+        return connection;
+    }
+
+    static boolean isGzip(String encoding) {
+        return "gzip".equalsIgnoreCase(encoding);
     }
 
     /** @param path a path of the site with its query */

@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.DigestOutputStream;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -35,8 +36,8 @@ import java.util.Set;
  */
 final class Builds {
 
-    /** Pages of one build on trial that may be opened without a word of any of them. */
-    static final int OPENINGS = 3;
+    /** Pages of one build on trial that may be left, after a fair wait, without a word of any of them. */
+    static final int TRIES = 3;
     static final int DEATHS = 2;
     private static final String FILES = "files";
     private static Builds only;
@@ -53,6 +54,8 @@ final class Builds {
     private final ShellFiles inApp;
     private final Map<Long, BuildList> read = new HashMap<>();
     private volatile ShellFiles open;
+    /** The last good build, once all of it was seen: nothing takes its files away while the app runs. */
+    private ShellFiles wholeGood;
     private boolean firstRun;
     private boolean dropped;
     private volatile Runnable onNewer = () -> {};
@@ -121,28 +124,34 @@ final class Builds {
             firstRun = open.list.number != good();
             if (!onTrial()) return open;
             long number = open.list.number;
-            boolean again = kept.getLong("trial", 0) == number;
-            int openings = (again ? kept.getInt("openings", 0) : 0) + 1;
-            if (openings <= OPENINGS) {
-                kept.edit().putLong("trial", number).putInt("openings", openings).putInt("deaths", again ? kept.getInt("deaths", 0) : 0).commit();
-                return open;
-            }
+            if (kept.getLong("trial", 0) != number) kept.edit().putLong("trial", number).remove("tries").remove("deaths").apply();
+            if (kept.getInt("tries", 0) < TRIES) return open;
             drop();
         }
     }
 
     private ShellFiles choose() {
         ShellFiles best = inApp;
-        ShellFiles good = whole(good());
+        ShellFiles good = lastGood();
         if (good != null && (good.list.number > best.list.number || kept.getLong("bad", 0) == best.list.number)) best = good;
         ShellFiles next = whole(next());
         return next != null && next.list.number > best.list.number ? next : best;
     }
 
+    private ShellFiles lastGood() {
+        if (wholeGood == null || wholeGood.list.number != good()) wholeGood = whole(good());
+        return wholeGood;
+    }
+
+    /** Whether the page on the screen is the one that speaks. An older client does not say which it is. */
+    boolean isOpen(String buildId) {
+        return buildId == null || buildId.equals(open.list.buildId);
+    }
+
     /** The open page's build never started before, and there is another one to go back to. */
     synchronized boolean onTrial() {
         long number = open.list.number;
-        return !dropped && number != good() && (open != inApp || whole(good()) != null);
+        return !dropped && number != good() && (open != inApp || lastGood() != null);
     }
 
     /** The page on the screen is the first of its build, or the first after others that did not start. */
@@ -163,18 +172,27 @@ final class Builds {
     synchronized boolean drop() {
         if (!onTrial()) return false;
         SharedPreferences.Editor edit = kept.edit();
-        if (open == inApp) edit.putLong("bad", open.list.number);
-        else if (next() == open.list.number) edit.remove("next");
+        if (open == inApp) {
+            edit.putLong("bad", open.list.number);
+        } else {
+            edit.putLong("refused", open.list.number);
+            if (next() == open.list.number) edit.remove("next");
+        }
         edit.commit();
         dropped = true;
         return true;
+    }
+
+    /** The open page was on the screen for a while and has not said that it started. A page that is left sooner says nothing about its build. */
+    synchronized void pageTried() {
+        if (onTrial()) kept.edit().putInt("tries", kept.getInt("tries", 0) + 1).apply();
     }
 
     /** The open page's process is gone. True when that was once too often for its build. */
     synchronized boolean pageDied() {
         if (!onTrial()) return false;
         int deaths = kept.getInt("deaths", 0) + 1;
-        kept.edit().putInt("deaths", deaths).commit();
+        kept.edit().putInt("deaths", deaths).apply();
         return deaths >= DEATHS && drop();
     }
 
@@ -186,6 +204,11 @@ final class Builds {
     /** @param tell runs on any thread when a newer build became ready */
     void onNewer(Runnable tell) {
         onNewer = tell;
+    }
+
+    /** Lets go of one that is no longer to be told, unless another took its place. */
+    void forget(Runnable tell) {
+        if (onNewer == tell) onNewer = () -> {};
     }
 
     // The download's side
@@ -203,9 +226,11 @@ final class Builds {
     synchronized void offer(byte[] whole) throws IOException {
         BuildList list = new BuildList(SignedList.open(whole, keys), site);
         if (list.number < newest()) return;
-        boolean tooOld = list.number > newest() && list.oldestShell > shell;
-        kept.edit().putLong("needsShell", tooOld ? list.oldestShell : 0).commit();
-        if (tooOld || list.number == newest()) return;
+        // The newest one is taken again when its list was lost or can no longer be read, but not when its page did not start.
+        boolean known = list.number == newest() && (list.number == inApp.list.number || list.number == kept.getLong("refused", 0) || list(list.number) != null);
+        boolean tooOld = !known && list.oldestShell > shell;
+        kept.edit().putLong("needsShell", tooOld ? list.oldestShell : 0).apply();
+        if (tooOld || known) return;
         write(new File(folder, String.valueOf(list.number)), (out) -> out.write(whole));
         kept.edit().putLong("coming", list.number).putLong("newest", list.number).commit();
     }
@@ -239,7 +264,7 @@ final class Builds {
     void arrived() {
         synchronized (this) {
             if (!missing().isEmpty()) return;
-            if (coming() != 0) kept.edit().putLong("next", coming()).remove("coming").commit();
+            if (list(coming()) != null) kept.edit().putLong("next", coming()).remove("coming").commit();
             if (!newer()) return;
         }
         onNewer.run();
@@ -329,7 +354,7 @@ final class Builds {
                 // Before the name: a phone that loses its power must not keep an empty file under a good name.
                 out.getFD().sync();
             }
-            if (!part.renameTo(file)) throw new IOException("cannot keep " + file.getName());
+            Files.move(part.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE);
         } finally {
             part.delete();
         }

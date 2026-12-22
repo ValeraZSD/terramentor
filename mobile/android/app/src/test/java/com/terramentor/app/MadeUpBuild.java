@@ -107,6 +107,8 @@ final class MadeUpBuild {
 
         final Map<String, byte[]> answers = new HashMap<>();
         final Map<String, Integer> asked = new TreeMap<>();
+        /** By address: what comes over the network where the answer is compressed. */
+        final Map<String, InputStream> packed = new HashMap<>();
 
         Site with(MadeUpBuild build, KeyPair key) {
             answers.put("/site/app/build.json", build.signed(key));
@@ -119,11 +121,16 @@ final class MadeUpBuild {
         }
 
         @Override
-        public InputStream open(String path) throws IOException {
+        public BuildDownload.Body open(String path, boolean gzip) throws IOException {
             asked.merge(path, 1, Integer::sum);
+            if (gzip && packed.containsKey(path)) return new BuildDownload.Body(packed.get(path), true);
             byte[] answer = answers.get(path);
             if (answer == null) throw new IOException("404 " + path);
-            return new ByteArrayInputStream(answer);
+            return plain(new ByteArrayInputStream(answer));
+        }
+
+        static BuildDownload.Body plain(InputStream in) {
+            return new BuildDownload.Body(in, false);
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.terramentor.app;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -8,6 +9,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -16,8 +18,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.KeyPair;
 import java.security.PublicKey;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
+import java.util.zip.GZIPOutputStream;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -140,7 +144,7 @@ public class BuildsTest {
         int all = 4 * 8 + 2;
         for (int cut = 0; cut < all; cut++) {
             int[] left = { cut };
-            assertThrows("cut after " + cut, IOException.class, () -> BuildDownload.run(builds, (path) -> path.endsWith(".json") ? site.open(path) : new FilterInputStream(site.open(path)) {
+            assertThrows("cut after " + cut, IOException.class, () -> BuildDownload.run(builds, (path, gzip) -> path.endsWith(".json") ? site.open(path, gzip) : MadeUpBuild.Site.plain(new FilterInputStream(site.open(path, gzip).in) {
                 @Override
                 public int read(byte[] to, int from, int length) throws IOException {
                     if (left[0] == 0) throw new IOException("the network is gone");
@@ -148,7 +152,7 @@ public class BuildsTest {
                     if (read > 0) left[0] -= read;
                     return read;
                 }
-            }, false, PLENTY, () -> time));
+            }), false, PLENTY, () -> time));
             coldStart();
             goodPage(10);
             for (String name : stored()) assertTrue(name, List.of(hashes("aaaaaaaa", "bbbbbbbb", "cccccccc", "<p>page 11").toArray()).contains(name));
@@ -201,10 +205,10 @@ public class BuildsTest {
             }
         };
         // Too long, whichever of the two it is.
-        assertThrows(IOException.class, () -> BuildDownload.run(builds, (path) -> endless, false, PLENTY, () -> time));
+        assertThrows(IOException.class, () -> BuildDownload.run(builds, (path, gzip) -> MadeUpBuild.Site.plain(endless), false, PLENTY, () -> time));
         assertTrue("the list is cut by its size", time < BuildDownload.LONGEST_MS);
         time = 0;
-        assertThrows(IOException.class, () -> BuildDownload.run(builds, (path) -> path.endsWith(".json") ? site.open(path) : endless, false, PLENTY, () -> time));
+        assertThrows(IOException.class, () -> BuildDownload.run(builds, (path, gzip) -> path.endsWith(".json") ? site.open(path, gzip) : MadeUpBuild.Site.plain(endless), false, PLENTY, () -> time));
         assertTrue("a file is cut by its size", time < 100);
 
         // A byte now and then keeps every single wait short.
@@ -222,8 +226,104 @@ public class BuildsTest {
                 return 1;
             }
         };
-        assertThrows(IOException.class, () -> BuildDownload.run(builds, (path) -> slow, false, PLENTY, () -> clock[0]));
+        assertThrows(IOException.class, () -> BuildDownload.run(builds, (path, gzip) -> MadeUpBuild.Site.plain(slow), false, PLENTY, () -> clock[0]));
         assertTrue(clock[0] <= BuildDownload.LONGEST_MS + 5000);
+    }
+
+    private static byte[] gzip(String text) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (GZIPOutputStream packing = new GZIPOutputStream(out)) {
+            packing.write(MadeUpBuild.bytes(text));
+        }
+        return out.toByteArray();
+    }
+
+    /** One file of build 11 comes compressed; everything else as it is. */
+    private void packed(String text, InputStream in) {
+        site.answers.clear();
+        site.with(new MadeUpBuild(11, "/assets/a.js", text), key);
+        site.packed.put("/site/app/files/" + MadeUpBuild.sha(text), in);
+    }
+
+    @Test
+    public void aCompressedFileIsTheSameFile() throws Exception {
+        String text = "again and ".repeat(9000);
+        packed(text, new ByteArrayInputStream(gzip(text)));
+        assertTrue(download());
+        assertEquals(11, page());
+        assertEquals(text, text(builds.open(), "/assets/a.js"));
+    }
+
+    @Test
+    public void aCompressedFileThatIsCutOrNotPlainIsRefused() throws Exception {
+        String text = "again and ".repeat(9000);
+        byte[] whole = gzip(text);
+        byte[] named = whole.clone();
+        named[3] = 8;
+        for (byte[] bytes : new byte[][] { {}, Arrays.copyOf(whole, 5), Arrays.copyOf(whole, whole.length / 2), named, MadeUpBuild.bytes(text) }) {
+            packed(text, new ByteArrayInputStream(bytes));
+            assertThrows(IOException.class, this::download);
+            assertEquals(10, page());
+        }
+    }
+
+    /** Packed bytes that never come to anything: the unpacking reads on by itself, and nothing above it is asked. */
+    @Test
+    public void packedBytesThatComeToNothingAreCutOff() throws Exception {
+        byte[] head = gzip("");
+        byte[] nothing = { 0, 0, 0, -1, -1 };
+        long[] sent = { 0 };
+        int[] step = { 0 };
+        InputStream endless = new InputStream() {
+            @Override
+            public int read() {
+                long at = sent[0]++;
+                return (at < 10 ? head[(int) at] : nothing[(int) ((at - 10) % 5)]) & 0xff;
+            }
+
+            @Override
+            public int read(byte[] to, int from, int length) {
+                time += step[0];
+                for (int i = 0; i < length; i++) to[from + i] = (byte) read();
+                return length;
+            }
+        };
+        String text = "x".repeat(200_000);
+        packed(text, endless);
+        assertThrows(IOException.class, this::download);
+        assertTrue("cut by what was to come: " + sent[0], sent[0] > 200_000 && sent[0] < 210_000);
+
+        sent[0] = 0;
+        step[0] = (int) BuildDownload.LONGEST_MS / 4;
+        packed(text, endless);
+        assertThrows(IOException.class, this::download);
+        assertTrue("cut by the clock: " + sent[0], sent[0] < 10_000);
+        assertEquals(10, page());
+    }
+
+    @Test
+    public void emptyPackedFilesBehindEachOtherDoNotEndTheApp() throws Exception {
+        byte[] one = gzip("");
+        ByteArrayOutputStream many = new ByteArrayOutputStream();
+        for (int i = 0; i < 50_000; i++) many.writeBytes(one);
+        packed("x".repeat(many.size()), new ByteArrayInputStream(many.toByteArray()));
+        assertThrows(IOException.class, this::download);
+        assertEquals(10, page());
+    }
+
+    @Test
+    public void theListIsNeverUnpacked() throws Exception {
+        published(11);
+        boolean[] asked = { true };
+        assertTrue(BuildDownload.run(builds, (path, gzip) -> {
+            if (path.endsWith(".json")) asked[0] = gzip;
+            return site.open(path, gzip);
+        }, false, PLENTY, () -> time));
+        assertFalse(asked[0]);
+        published(12);
+        byte[] list = gzip(new String(site.answers.get("/site/app/build.json"), StandardCharsets.UTF_8));
+        assertThrows(IOException.class, () -> BuildDownload.run(builds, (path, gzip) -> new BuildDownload.Body(new ByteArrayInputStream(list), true), false, PLENTY, () -> time));
+        assertEquals(11, page());
     }
 
     @Test
@@ -277,12 +377,26 @@ public class BuildsTest {
         published(12);
         download();
         goodPage(12);
+        List<String> stored = stored();
+        int asked = site.filesAsked();
         for (long older : new long[] { 1, 10, 11, 12 }) {
             published(older);
             assertTrue(download());
+            assertEquals("files of " + older, asked, site.filesAsked());
+            assertEquals(stored, stored());
             coldStart();
             assertEquals(12, page());
         }
+    }
+
+    @Test
+    public void aListOlderThanTheAppsOwnBuildIsNotFetched() throws Exception {
+        for (long older : new long[] { 9, 10 }) {
+            published(older);
+            assertTrue(download());
+        }
+        assertEquals(0, site.filesAsked());
+        assertFalse(new File(folder.getRoot(), "builds/10").exists());
     }
 
     @Test
@@ -295,6 +409,57 @@ public class BuildsTest {
         Files.write(list.toPath(), bytes);
         coldStart();
         assertEquals(10, page());
+        // The next look brings it again.
+        assertTrue(download());
+        assertEquals(11, page());
+        builds.started();
+        coldStart();
+        assertEquals(11, page());
+    }
+
+    @Test
+    public void aLostListIsFetchedAgainWhereverItsBuildWas() throws Exception {
+        for (String was : new String[] { "coming", "next", "good", "good, and the app's own since" }) {
+            Files.deleteIfExists(new File(folder.getRoot(), "builds/11").toPath());
+            kept.edit().clear().commit();
+            coldStart();
+            goodPage(10);
+            published(11);
+            byte[] file = site.answers.remove("/site/app/files/" + MadeUpBuild.sha("number 11"));
+            for (File stored : stored().stream().map((name) -> new File(folder.getRoot(), "builds/files/" + name)).toList()) assertTrue(stored.delete());
+            assertThrows(IOException.class, this::download);
+            if (!was.equals("coming")) {
+                site.answers.put("/site/app/files/" + MadeUpBuild.sha("number 11"), file);
+                assertTrue(download());
+                if (!was.equals("next")) goodPage(11);
+            }
+            assertTrue(was, new File(folder.getRoot(), "builds/11").delete());
+            coldStart();
+            assertEquals(was, 10, page());
+            if (was.endsWith("since")) builds.started();
+            // Without its list there is nothing to open, whatever the site says meanwhile.
+            published(9);
+            assertTrue(download());
+            assertFalse(was, builds.newer());
+            published(11);
+            assertTrue(was, download());
+            assertTrue(was, builds.newer());
+            goodPage(11);
+        }
+    }
+
+    @Test
+    public void aLostListDoesNotPushAsideTheBuildThatIsReady() throws Exception {
+        published(11);
+        download();
+        published(12);
+        site.answers.remove("/site/app/files/" + MadeUpBuild.sha("number 12"));
+        assertThrows(IOException.class, this::download);
+        assertTrue(new File(folder.getRoot(), "builds/12").delete());
+        coldStart();
+        published(11);
+        assertTrue(download());
+        assertEquals(11, page());
     }
 
     @Test
@@ -306,6 +471,18 @@ public class BuildsTest {
         assertEquals(10, page());
         assertTrue(download());
         assertEquals(11, page());
+    }
+
+    @Test
+    public void aStoredFileThatLostItsEndIsFetchedAgain() throws Exception {
+        published(11);
+        download();
+        Files.write(new File(folder.getRoot(), "builds/files/" + MadeUpBuild.sha("number 11")).toPath(), MadeUpBuild.bytes("numb"));
+        coldStart();
+        assertEquals(10, page());
+        assertTrue(download());
+        assertEquals(11, page());
+        assertEquals("number 11", text(builds.open(), "/assets/n11.js"));
     }
 
     @Test
@@ -406,17 +583,62 @@ public class BuildsTest {
     }
 
     @Test
-    public void openedAgainAndAgainWithoutAWordIsBadToo() throws Exception {
+    public void leftAgainAndAgainAfterAWhileWithoutAWordIsBadToo() throws Exception {
         published(11);
         download();
-        for (int i = 0; i < Builds.OPENINGS; i++) {
+        for (int i = 0; i < 3; i++) {
             coldStart();
             assertEquals(11, page());
+            builds.pageTried();
+            // The page that is being looked at keeps its time.
+            assertTrue(builds.onTrial());
         }
         coldStart();
         assertEquals(10, page());
         download();
         assertEquals(10, page());
+    }
+
+    @Test
+    public void aPageThatIsLeftAtOnceSaysNothingAboutItsBuild() throws Exception {
+        published(11);
+        download();
+        for (int i = 0; i < 20; i++) {
+            coldStart();
+            assertEquals(11, page());
+        }
+        goodPage(11);
+        // Nor does a later page of a build that started.
+        for (int i = 0; i < 9; i++) builds.pageTried();
+        coldStart();
+        assertEquals(11, page());
+    }
+
+    @Test
+    public void theNextBuildStartsItsOwnCount() throws Exception {
+        published(11);
+        download();
+        assertEquals(11, page());
+        builds.pageTried();
+        builds.pageTried();
+        assertFalse(builds.pageDied());
+        published(12);
+        download();
+        assertEquals(12, page());
+        builds.pageTried();
+        assertFalse(builds.pageDied());
+        assertEquals(12, page());
+    }
+
+    @Test
+    public void thePageBeforeDoesNotSpeakForTheOpenOne() throws Exception {
+        published(11);
+        download();
+        assertEquals(11, page());
+        assertFalse(builds.isOpen("id-10"));
+        assertTrue(builds.isOpen("id-11"));
+        // A client from before the page said which one it is.
+        assertTrue(builds.isOpen(null));
     }
 
     @Test
@@ -443,6 +665,20 @@ public class BuildsTest {
             assertEquals(10, page());
             assertFalse(builds.pageDied());
         }
+    }
+
+    @Test
+    public void theLastGoodOneIsTheLastAlsoWithoutARestart() throws Exception {
+        for (long number = 11; number < 13; number++) {
+            published(number);
+            download();
+            goodPage(number);
+        }
+        published(13);
+        download();
+        assertEquals(13, page());
+        assertTrue(builds.drop());
+        assertEquals(12, page());
     }
 
     @Test
@@ -487,6 +723,23 @@ public class BuildsTest {
         goodPage(11);
         download();
         assertEquals(1, told[0]);
+    }
+
+    @Test
+    public void aScreenThatIsGoneIsNotToldAndDoesNotSilenceTheNextOne() throws Exception {
+        int[] told = { 0, 0 };
+        Runnable first = () -> told[0]++;
+        Runnable second = () -> told[1]++;
+        builds.onNewer(first);
+        builds.onNewer(second);
+        builds.forget(first);
+        published(11);
+        download();
+        assertArrayEquals(new int[] { 0, 1 }, told);
+        builds.forget(second);
+        published(12);
+        download();
+        assertArrayEquals(new int[] { 0, 1 }, told);
     }
 
     private void download11AndCount(int[] told, int times) throws IOException {
@@ -585,6 +838,18 @@ public class BuildsTest {
         assertEquals(hashes("<p>page 14", "number 14", "<p>page 15", "number 15"), stored());
         String[] lists = new File(folder.getRoot(), "builds").list((place, name) -> !name.equals("files"));
         assertEquals(List.of("14", "15"), Stream.of(lists).sorted().toList());
+    }
+
+    @Test
+    public void anOpenPageKeepsItsFilesThoughItsBuildWasPassedBy() throws Exception {
+        published(11);
+        download();
+        assertEquals(11, page());
+        // Before it said that it started, the next build is here, and another look cleans up.
+        published(12);
+        download();
+        download();
+        assertEquals("number 11", text(builds.open(), "/assets/n11.js"));
     }
 
     @Test
