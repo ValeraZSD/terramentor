@@ -27,8 +27,8 @@ export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licence
 /**
  * The credit in the viewer: "Photo: Ann Lee" ("Drawing:" for a drawing), and
  * under it "CC BY-SA 4.0 · Wikimedia Commons", each a link where it has one.
- * Two lines whatever the width: on one, a phone broke it before a dot, which
- * then stood alone at the start of the second.
+ * The dot stays with the licence, so a line too narrow for both (large text, a
+ * long licence) breaks behind it, never before it.
  */
 export function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     const { t } = useTranslation();
@@ -44,9 +44,9 @@ export function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     return (
         <>
             {photo.author && <p className="line-clamp-2">{drawing ? t("Drawing:") : t("Photo:")} {photo.author}</p>}
-            <p className="whitespace-nowrap">
+            <p>
                 {!photo.author && <>{drawing ? t("Drawing:") : t("Photo:")} </>}
-                {photo.licence && <>{link(licence, photo.licence)}{' · '}</>}
+                {photo.licence && <><span className="whitespace-nowrap">{link(licence, photo.licence)}{' ·'}</span>{' '}</>}
                 {link(source, 'Wikimedia Commons')}
             </p>
         </>

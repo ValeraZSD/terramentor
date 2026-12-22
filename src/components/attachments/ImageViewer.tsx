@@ -217,6 +217,15 @@ function Viewer({ items, start, albumLabel, onClose }: {
     const fingers = useRef(new Map<number, { x: number; y: number }>());
     // The last press moved something or was a pinch: its click is not a tap.
     const dragged = useRef(false);
+    /** A key or the wheel moved the picture under a held press: that press is over, or its next move would bring back the zoom it began at. */
+    const dropHold = () => {
+        if (!press.current && !pinch.current) return;
+        press.current = null;
+        pinch.current = null;
+        dragged.current = true;
+        setDx(null);
+        setDy(null);
+    };
     // Not every browser says on a click what made it.
     const byMouse = useRef(false);
     // Another picture starts at its fitted size.
@@ -234,11 +243,12 @@ function Viewer({ items, start, albumLabel, onClose }: {
     const zoomTo = (s: number, px = window.innerWidth / 2, py = window.innerHeight / 2) => {
         const fit = fitted();
         forgetTap();
+        dropHold();
         setHeld(false);
         setZoom(z => settleZoom(zoomAt(z, Math.min(most(), Math.max(1, s)), px, py, fit), fit, screen()));
     };
     /** Back to its fitted size. */
-    const refit = () => { forgetTap(); setHeld(false); setZoom(FITTED); };
+    const refit = () => { forgetTap(); dropHold(); setHeld(false); setZoom(FITTED); };
     const toggleZoom = (px?: number, py?: number) => (zoomed ? refit() : zoomTo(tapZoom(fitted(), ownWidth(), screen()), px, py));
 
     // The footer's height comes off the picture's, whatever it wraps to. Written
@@ -433,9 +443,8 @@ function Viewer({ items, start, albumLabel, onClose }: {
         if (!many) return;
         const key = inlineArrow(e.key, dialogRef.current);
         const step = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
-        if (step) { e.preventDefault(); go(at + step); }
-        else if (e.key === 'Home') { e.preventDefault(); go(0); }
-        else if (e.key === 'End') { e.preventDefault(); go(count - 1); }
+        const to = step ? at + step : e.key === 'Home' ? 0 : e.key === 'End' ? count - 1 : null;
+        if (to !== null) { e.preventDefault(); dropHold(); setHeld(false); go(to); }
     };
 
     // The wheel zooms about the pointer (a trackpad's pinch arrives as one too).
@@ -445,6 +454,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
         e.preventDefault();
         if (closing.current || press.current?.does) return;
         forgetTap();
+        dropHold();
         const px = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
         const place = fitted();
         const s = Math.min(most(), Math.max(1, zoom.s * Math.exp(-px * (e.ctrlKey ? 0.01 : 0.002))));

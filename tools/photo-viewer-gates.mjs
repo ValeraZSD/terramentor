@@ -155,7 +155,8 @@ section('2. the open view: the name and the credit along the bottom');
     ok('and says it is a photo', /^Photo:/.test(credit?.textContent?.trim() || ''), credit?.textContent);
     ok('the author on a line of its own, the licence and the archive on the next, so no dot is left alone at a line\'s start',
         [...(credit?.querySelectorAll('p') ?? [])].map(p => p.textContent).join('|') === 'Photo: Ann Lee|CC BY-SA 3.0 · Wikimedia Commons'
-        && /whitespace-nowrap/.test(credit?.querySelector('p:last-child')?.className ?? ''), credit?.innerHTML);
+        // A line too narrow for both breaks behind the dot, which stays with the licence.
+        && credit?.querySelector('p:last-child')?.className === '' && credit?.querySelector('p:last-child > span.whitespace-nowrap')?.textContent === 'CC BY-SA 3.0 ·', credit?.innerHTML);
     ok('the name stands over the credit, not along the top', !!d?.querySelector('h2') && d.querySelector('h2').compareDocumentPosition(credit) === 4 && d.querySelector('h2').parentElement === credit?.parentElement, d?.innerHTML.slice(0, 400));
     const [lic, src] = links(credit);
     ok('the licence links to its deed', lic?.textContent === 'CC BY-SA 3.0' && lic.getAttribute('href') === 'https://creativecommons.org/licenses/by-sa/3.0', lic?.outerHTML);
@@ -335,6 +336,16 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     ok('+ zooms in', zoomOf() === 1.5, String(zoomOf()));
     await key(dialog(), '-');
     ok('- zooms out', zoomOf() === 1, String(zoomOf()));
+    // A key pressed while the mouse button is down: the press began at the old zoom.
+    await key(dialog(), '+');
+    const mouse = { pointerType: 'mouse', buttons: 1 };
+    await act(async () => { picture().dispatchEvent(ev('pointerdown', { clientX: 500, clientY: 400, ...mouse })); });
+    await key(dialog(), '0');
+    await act(async () => { stage().dispatchEvent(ev('pointermove', { clientX: 540, clientY: 400, button: -1, ...mouse })); });
+    ok('a press held while a key brings the photo back to size does not zoom it again', zoomOf() === 1 && !!dialog(), picture()?.style.transform);
+    await act(async () => { stage().dispatchEvent(ev('pointerup', { clientX: 540, clientY: 400, pointerType: 'mouse' })); picture().dispatchEvent(ev('click', { clientX: 540, clientY: 400, pointerType: 'mouse' })); });
+    await settle(P.DOUBLE_TAP_MS + 60);
+    ok('and letting it go is no click', !!dialog() && zoomOf() === 1);
     const button = () => [...dialog().querySelectorAll('button')].find(b => /^Zoom/.test(b.getAttribute('aria-label') ?? ''));
     await click(button());
     ok('so does the button, which then says it zooms out', zoomOf() === 2 && button().getAttribute('aria-label') === 'Zoom out', button()?.getAttribute('aria-label'));
@@ -489,6 +500,8 @@ section('7. boxed parts');
     const drawnMixed = [...mixed.matchAll(/border-width:(\d)px;padding:(\d)/g)].map(m => m[1] + '/' + m[2]);
     ok('one picture has one line weight', drawnMixed.length === 2 && drawnMixed[0] === drawnMixed[1], JSON.stringify(drawnMixed));
     ok('the line has a white rim, seen on a dark photo', /box-shadow:0 0 0 1px rgba\(255, ?255, ?255/.test(one), one);
+    const crossed = draw([{ box: [0.1, 0.2, 0.3, 0.6], label: 'first' }, { box: [0.3, 0.2, 0.5, 0.6], label: 'second' }]);
+    ok('every name lies over every line: none runs through another part\'s name', count(crossed) === 2 && crossed.lastIndexOf('data-marked-box') < crossed.indexOf('>first<') && crossed.indexOf('>first<') < crossed.indexOf('>second<'), crossed);
     ok('no parts, no box', count(draw(undefined)) === 0 && count(draw([])) === 0);
 }
 

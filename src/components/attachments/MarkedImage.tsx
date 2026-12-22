@@ -18,12 +18,17 @@ export interface LabelSpot { at: 'above' | 'below' | 'inside'; right: boolean; s
 /** A label's width in px at the usual text size, guessed from its letters: about 6 each, a CJK one the full 12. */
 const guessedWidth = (label: string) => [...label].reduce((sum, c) => sum + (c > '\u2e7f' ? 12 : 6), 0);
 let pen: CanvasRenderingContext2D | null | undefined;
-/** The same, measured in the page's own font: capitals and wide letters take far more than the guess, and a label given too little is cut. */
+/** The same, measured in the page's own font, at the size and spacing the learner set: capitals and wide letters take far more than the guess, and a label given too little is cut. */
 function measuredWidth(label: string): number {
-    pen ??= document.createElement('canvas').getContext('2d');
-    if (!pen) return guessedWidth(label);
-    pen.font = `500 12px ${getComputedStyle(document.body).fontFamily}`;
-    return Math.ceil(pen.measureText(label).width);
+    if (pen === undefined) pen = document.createElement('canvas').getContext('2d');
+    // "Larger text" and the text spacing settings (index.css) reach the label too.
+    const size = 16 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--text-xs')) || 0.75);
+    const page = getComputedStyle(document.getElementById('root') ?? document.body);
+    const spaced = (value: string) => (parseFloat(value) || 0) / (parseFloat(page.fontSize) || 16) * size;
+    const air = [...label].length * spaced(page.letterSpacing) + (label.split(' ').length - 1) * spaced(page.wordSpacing);
+    if (!pen) return guessedWidth(label) * size / 12 + air;
+    pen.font = `500 ${size}px ${page.fontFamily}`;
+    return Math.ceil(pen.measureText(label).width + air);
 }
 
 /** How much of `a` lies on `b`, both in px. */
@@ -107,8 +112,11 @@ const AT_EDGE = 0.01;
  * smaller, so its line, rim and words keep their size on the screen. Dividing
  * the widths instead made the line grow: a browser rounds a border thinner
  * than a pixel up to one, and the zoom then multiplied it.
+ *
+ * Drawn twice, its line and then its `words`: all the words lie over all the
+ * lines, so no part's line runs through the name of another.
  */
-function Mark({ mark: { box, label }, spot, line, alone }: { mark: ImageMark; spot: LabelSpot; line: number; alone: boolean }) {
+function Mark({ mark: { box, label }, spot, line, alone, words }: { mark: ImageMark; spot: LabelSpot; line: number; alone: boolean; words: boolean }) {
     const [inLeft, inTop, inRight, inBottom] = [box[0] < AT_EDGE, box[1] < AT_EDGE, box[2] > 1 - AT_EDGE, box[3] > 1 - AT_EDGE].map(Number);
     const air = line < 3 ? SMALL_PART_AIR_PX : 0;
     const out = line + air;
@@ -116,15 +124,15 @@ function Mark({ mark: { box, label }, spot, line, alone }: { mark: ImageMark; sp
     return (
         <span
             aria-hidden="true"
-            data-marked-box
-            className="absolute box-content rounded-md border-solid border-accent"
+            {...(words ? {} : { 'data-marked-box': true })}
+            className={`absolute box-content rounded-md border-solid ${words ? 'border-transparent pointer-events-none' : 'border-accent'}`}
             style={{
                 borderWidth: line,
                 padding: air,
                 // The white rim shows the line on a dark photo, its own colour on a
                 // light one. One part alone also dims the rest of the picture;
                 // several would each dim the others.
-                boxShadow: `0 0 0 1px rgba(255,255,255,0.9)${alone ? ', 0 0 0 calc(9999px * var(--mark-zoom, 1)) rgba(15,23,42,0.16)' : ''}`,
+                boxShadow: words ? undefined : `0 0 0 1px rgba(255,255,255,0.9)${alone ? ', 0 0 0 calc(9999px * var(--mark-zoom, 1)) rgba(15,23,42,0.16)' : ''}`,
                 left: `${box[0] * 100}%`,
                 top: `${box[1] * 100}%`,
                 width: side(box[2] - box[0], inLeft + inRight),
@@ -133,13 +141,14 @@ function Mark({ mark: { box, label }, spot, line, alone }: { mark: ImageMark; sp
                 transformOrigin: '0 0',
             }}
         >
-            {label && (
+            {words && label && (
                 <span
                     dir="auto"
                     className="absolute truncate rounded-md bg-accent px-1.5 py-0.5 text-xs font-medium text-white"
                     style={{
                         maxWidth: spot.max,
-                        [spot.right ? 'right' : 'left']: `calc(-${line}px - ${spot.slid})`,
+                        // Flush with the line's outside; one slid along counts from the part itself.
+                        [spot.right ? 'right' : 'left']: parseFloat(spot.slid) > 0 ? `calc(${air}px - ${spot.slid})` : -line,
                         ...(spot.at === 'inside' ? { top: 0 } : { [spot.at === 'above' ? 'bottom' : 'top']: `calc(100% + ${line + 1}px)` }),
                     }}
                 >
@@ -222,7 +231,7 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
                 className={w && h ? 'absolute inset-0 block w-full h-full' : 'block max-w-full h-auto'}
                 style={w && h ? undefined : { maxHeight }}
             />
-            {marks?.map((m, i) => <Mark key={i} mark={m} spot={spots[i]} line={line} alone={marks.length === 1} />)}
+            {[false, true].map(words => marks?.map((m, i) => (!words || m.label) && <Mark key={`${words}${i}`} mark={m} spot={spots[i]} line={line} alone={marks.length === 1} words={words} />))}
         </span>
     );
 }
