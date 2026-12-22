@@ -742,7 +742,7 @@
   "hex": 2
  },
  "src/components/live/TeacherView.tsx": {
-  "raw": 91,
+  "raw": 90,
   "dark": 52
  },
  "src/components/mockExam/AddPaperDialog.tsx": {
@@ -849,8 +849,8 @@
   "dark": 18
  },
  "src/components/settings/LabsPanel.tsx": {
-  "raw": 6,
-  "dark": 4
+  "raw": 4,
+  "dark": 2
  },
  "src/components/settings/LearningSettings.tsx": {
   "raw": 30,

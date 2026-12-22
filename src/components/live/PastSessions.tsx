@@ -52,8 +52,8 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
     if (sessions.length === 0) return null;
     return (
         <div>
-            <h3 className="mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">{t("Past sessions")}</h3>
-            <ul className="max-h-72 divide-y divide-slate-200 overflow-y-auto dark:divide-slate-700">
+            <h3 className="mb-1 text-sm font-semibold text-normal">{t("Past sessions")}</h3>
+            <ul className="max-h-72 divide-y divide-line overflow-y-auto">
                 {sessions.map((s) => {
                     const minutes = Math.round(s.liveMs / 60000);
                     const length = s.liveMs < 60000 ? t("under a minute") : t("{{n}} min", { n: fmt(minutes) });
@@ -64,18 +64,18 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                     return (
                         <li key={s.id} className="py-2">
                             <div className="flex items-baseline justify-between gap-3">
-                                <p className="min-w-0 text-sm text-slate-800 dark:text-slate-100">{when(s.startedAt)}</p>
-                                <p className="shrink-0 text-sm tabular-nums text-slate-800 dark:text-slate-100">{usd(s.usd)}</p>
+                                <p className="min-w-0 text-sm text-strong">{when(s.startedAt)}</p>
+                                <p className="shrink-0 text-sm tabular-nums text-strong">{usd(s.usd)}</p>
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                                <p className="text-sm text-slate-600 dark:text-slate-400">{parts.join(' · ')}</p>
+                                <p className="text-sm text-secondary">{parts.join(' · ')}</p>
                                 {s.recorded && <Button size="sm" variant="neutral" onClick={() => setOpen(s)}>{t("Open record")}</Button>}
                             </div>
                         </li>
                     );
                 })}
             </ul>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{t("Costs are worked out from Google's prices. Your Google bill is the exact figure.")}</p>
+            <p className="mt-1 text-sm text-secondary">{t("Costs are worked out from Google's prices. Your Google bill is the exact figure.")}</p>
             {open && (
                 <RecordDialog
                     id={open.id}

@@ -70,21 +70,21 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
 
     const line = (e: LiveRecordEntry): React.ReactNode => {
         switch (e.kind) {
-            case 'you': return <p className="text-slate-600 dark:text-slate-300"><span className="font-semibold">{t("You")}: </span>{e.text}</p>;
-            case 'teacher': return <p className="text-slate-900 dark:text-slate-100"><span className="font-semibold">{t("Teacher")}: </span>{e.text}</p>;
+            case 'you': return <p className="text-secondary"><span className="font-semibold">{t("You")}: </span>{e.text}</p>;
+            case 'teacher': return <p className="text-strong"><span className="font-semibold">{t("Teacher")}: </span>{e.text}</p>;
             case 'picture': return (
                 <img src={api.liveRecordPicture(id, e.n)} alt={t("The window as the teacher saw it")} loading="lazy" decoding="async"
-                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700" />
+                    className="w-full rounded-lg border border-line" />
             );
-            case 'mark': return <p className="text-slate-700 dark:text-slate-300">{t("Marked: {{what}}", { what: e.mark.why || e.mark.text || markName(e.mark.kind) })}</p>;
-            case 'clear': return <p className="text-slate-600 dark:text-slate-400">{t("Cleared its marks")}</p>;
-            case 'note': return <p className="text-slate-700 dark:text-slate-300">{t("Noted: {{text}}", { text: e.text })}</p>;
-            case 'look': return <p className="text-slate-600 dark:text-slate-400">{t("Looked closer at part of the window")}</p>;
+            case 'mark': return <p className="text-normal">{t("Marked: {{what}}", { what: e.mark.why || e.mark.text || markName(e.mark.kind) })}</p>;
+            case 'clear': return <p className="text-secondary">{t("Cleared its marks")}</p>;
+            case 'note': return <p className="text-normal">{t("Noted: {{text}}", { text: e.text })}</p>;
+            case 'look': return <p className="text-secondary">{t("Looked closer at part of the window")}</p>;
             case 'state':
-                if (e.level) return <p className="text-slate-600 dark:text-slate-400">{t("Speaks up: {{level}}", { level: levelName(e.level) })}</p>;
-                if (e.state === 'paused') return <p className="text-slate-600 dark:text-slate-400">{t("Paused")}</p>;
-                if (e.state === 'live') return <p className="text-slate-600 dark:text-slate-400">{t("Resumed")}</p>;
-                if (e.state === 'ended') return <p className="text-slate-600 dark:text-slate-400">{t("Ended")}</p>;
+                if (e.level) return <p className="text-secondary">{t("Speaks up: {{level}}", { level: levelName(e.level) })}</p>;
+                if (e.state === 'paused') return <p className="text-secondary">{t("Paused")}</p>;
+                if (e.state === 'live') return <p className="text-secondary">{t("Resumed")}</p>;
+                if (e.state === 'ended') return <p className="text-secondary">{t("Ended")}</p>;
                 return null;
         }
     };
@@ -102,11 +102,11 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
                 </>
             )}
         >
-            {deleteFailed && <p role="alert" className="mb-3 text-sm text-red-700 dark:text-red-300">{t("The record was not deleted. Try again.")}</p>}
+            {deleteFailed && <p role="alert" className="mb-3 text-sm text-danger">{t("The record was not deleted. Try again.")}</p>}
             {failed ? (
-                <p className="py-10 text-center text-slate-600 dark:text-slate-400">{t("This record could not be opened.")}</p>
+                <p className="py-10 text-center text-secondary">{t("This record could not be opened.")}</p>
             ) : !entries ? (
-                <div className="flex flex-col items-center gap-3 py-10 text-slate-600 dark:text-slate-400" aria-busy="true">
+                <div className="flex flex-col items-center gap-3 py-10 text-secondary" aria-busy="true">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                     <p>{t("Opening the record")}</p>
                 </div>
@@ -116,7 +116,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
                         const content = line(e);
                         return content ? (
                             <li key={i} className="flex gap-3">
-                                <span className="w-10 shrink-0 pt-px text-end tabular-nums text-slate-500 dark:text-slate-400">{at(e.t)}</span>
+                                <span className="w-10 shrink-0 pt-px text-end tabular-nums text-muted">{at(e.t)}</span>
                                 <div className="min-w-0 flex-1">{content}</div>
                             </li>
                         ) : null;

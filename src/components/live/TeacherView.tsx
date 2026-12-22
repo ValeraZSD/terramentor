@@ -523,11 +523,11 @@ function StatusLine({ live }: { live: Live }) {
     return (
         <p className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-100">
             <span role="status" className="flex items-center gap-2">{label}</span>
-            {live.phase !== 'starting' && <span aria-hidden="true" className="text-slate-400">·</span>}
+            {live.phase !== 'starting' && <span aria-hidden="true" className="text-faint">·</span>}
             {live.phase !== 'starting' && <span className="text-slate-600 dark:text-slate-300"><Clock session={live.session} readAt={live.readAt} running={running} /></span>}
-            {live.phase !== 'starting' && <span aria-hidden="true" className="text-slate-400">·</span>}
+            {live.phase !== 'starting' && <span aria-hidden="true" className="text-faint">·</span>}
             {live.phase !== 'starting' && (
-                <span className="whitespace-nowrap tabular-nums text-slate-600 dark:text-slate-300" title={t("Cost so far on your Gemini key, at Google's prices")}>
+                <span className="whitespace-nowrap tabular-nums text-secondary" title={t("Cost so far on your Gemini key, at Google's prices")}>
                     {usd(live.session?.usd ?? 0)}
                 </span>
             )}

@@ -105,7 +105,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     return (
         <section className={active ? 'mb-8' : 'hidden'}>
             <SectionHeader title={t("Labs")} icon={FlaskConical} />
-            <div className="divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
+            <div className="divide-y divide-hairline rounded-xl bg-surface shadow-sm">
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
@@ -117,7 +117,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         </div>
                     ) : null}
                 />
-                {failed && <p role="alert" className="px-4 pb-3 text-sm text-red-700 dark:text-red-300">{t("That was not saved. Try again.")}</p>}
+                {failed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
                 {on && (
                     <SettingRow
                         id={settingTargetId('labs-screen-teacher-record')}
@@ -126,7 +126,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
                     />
                 )}
-                {recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-red-700 dark:text-red-300">{t("That was not saved. Try again.")}</p>}
+                {recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
                 {past.sessions.length > 0 && (
                     <div className="px-4 py-3">
                         <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />
