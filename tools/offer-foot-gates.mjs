@@ -484,6 +484,30 @@ console.log('--- a topic rename the assistant offers ---');
     m.done();
 }
 
+console.log('--- a double-click ---');
+{
+    const calls = [];
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ title: 'Koffie' }),
+        applyAssistantEdit: async () => { calls.push('apply'); return { current: { title: 'Thee' }, id: 12 }; },
+        undoAssistantEdit: async () => { calls.push('undo'); return { current: { title: 'Koffie' }, kept: [] }; },
+    };
+    const m = await mount(h(TopicChangeProposals, { topics: [{ projectId: 3, nodeId: 11, title: 'Thee' }], labels, turnKey: `t${++turn}` }));
+    // `detail` is the click's number in a row: 2 is a double-click's second, 0 a key press.
+    const click = async (label, detail) => {
+        await act(async () => { button(m.host, label)?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail })); });
+        await wait(20);
+    };
+    await click('Rename', 1);
+    await click('Undo', 2);
+    check('a double-click applies once and does not undo it', calls.join(' ') === 'apply' && !!button(m.host, 'Undo'), calls.join(' '));
+    await click('Undo', 1);
+    check('...and the next single click undoes it', calls.join(' ') === 'apply undo', calls.join(' '));
+    await click('Apply again', 0);
+    check('...and so does the keyboard, either way', calls.join(' ') === 'apply undo apply', calls.join(' '));
+    m.done();
+}
+
 console.log('--- a pair in a narrow box: side by side when both sides fit on one line ---');
 {
     // jsdom lays nothing out: 8px a letter, a given box, and a side's natural

@@ -113,7 +113,9 @@ export function ActionToggle({ done, again = false, busy = false, disabled, icon
             disabled={disabled && !busy}
             aria-busy={busy || undefined}
             aria-disabled={busy || undefined}
-            onClick={() => { if (!busy) (done ? onUndo : onDo)(); }}
+            // The second press of a double-click lands on the button's other
+            // job: it would undo what the first one did. A key press counts 0.
+            onClick={e => { if (!busy && e.detail < 2) (done ? onUndo : onDo)(); }}
         >
             {/* The other words as generated content of no height: they hold the
                 width, and nothing reads them out or copies them. Their padding
