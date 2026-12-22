@@ -10,7 +10,7 @@ import { TextArea } from '../ui/Field';
 
 const ASK_KEY = 'about_you_ask';
 const PROFILE_MAX = 3000;     // Settings' own cap on the learner profile
-const STATUS_WAIT_MS = 2000;  // an answer later than this would push down a lesson being read
+const LATE_MS = 3000;         // a card later than this would push down a lesson being read
 
 /**
  * About you, asked on Today once a first lesson has been read.
@@ -23,8 +23,9 @@ const STATUS_WAIT_MS = 2000;  // an answer later than this would push down a les
  * Shown only where all of it holds: this library came through the welcome with
  * the question still open (`about_you_ask`), nothing is written yet, a lesson
  * has been read, and a model answers, since the text is for the model alone.
- * All of it is read once, as Today opens; a status slower than two seconds
- * leaves the card for the next visit, so it never arrives long into a lesson.
+ * All of it is read once, as Today opens; answers that take longer than
+ * three seconds together leave the card for the next visit, so it never arrives
+ * long into a lesson.
  */
 export default function AboutYouCard() {
     const { t } = useTranslation();
@@ -39,17 +40,14 @@ export default function AboutYouCard() {
 
     useEffect(() => {
         let live = true;
-        let timer: ReturnType<typeof setTimeout> | undefined;
+        const opened = performance.now();
         (async () => {
             const s = await api.getSettings();
             if (s[ASK_KEY] !== 'true' || !s.first_lesson_read_at || String(s.user_profile ?? '').trim()) return;
-            const status = await Promise.race([
-                api.getAIStatus(),
-                new Promise<null>(r => { timer = setTimeout(() => r(null), STATUS_WAIT_MS); }),
-            ]);
-            if (live && isAIUsable(status)) setShow(true);
-        })().catch(() => { /* asked again next visit */ }).finally(() => clearTimeout(timer));
-        return () => { live = false; clearTimeout(timer); };
+            const status = await api.getAIStatus();
+            if (live && isAIUsable(status) && performance.now() - opened < LATE_MS) setShow(true);
+        })().catch(() => { /* asked again next visit */ });
+        return () => { live = false; };
     }, []);
 
     // Written meanwhile in Settings or from a chat ("Remember this?"): nothing
@@ -97,7 +95,8 @@ export default function AboutYouCard() {
             // Another tab or a chat may have written it since Today opened.
             const before = String((await api.getSettings()).user_profile ?? '').trim();
             const next = before ? `${before}\n${mine}` : mine;
-            // Never cut: the words stay here, and the learner says what goes.
+            // Never cut and never reported saved: the words stay in the field
+            // while Today is open, to be copied or shortened.
             if (next.length > PROFILE_MAX) {
                 addToast('error', t("About you is full. Remove a line in Settings, Learning, then add this one."));
                 setSaving(false);

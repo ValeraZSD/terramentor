@@ -408,6 +408,16 @@ for (const [why, rows, status] of [
     c.close();
 }
 {
+    // Answers later than 3 s, whichever of them was slow: not over a lesson being read.
+    let answer = () => { };
+    const c = await cardWith(ASKED, () => new Promise(r => { answer = () => r({ status: 200, body: FIXED }); }));
+    const real = c.w.performance.now.bind(c.w.performance);
+    c.w.performance.now = () => real() + 3100;
+    await c.act(async () => { answer(); await settle(); });
+    check('not shown when the answers come later than 3 s', !c.shown());
+    c.close();
+}
+{
     const c = await cardWith(ASKED);
     check('shown after the first lesson, closed: no field yet', c.shown() && !c.field());
     await c.press('Add');
