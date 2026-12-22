@@ -302,6 +302,8 @@ if (bundle) {
         const NOTE = 'It holds nothing yet. The other computer may still be sending its library.';
         const s = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(0, 0, 0), replaced: true } } });
         check('the empty side says why it may be empty', s.text().includes(NOTE), s.text());
+        const said = s.q('p').find(p => p.textContent === NOTE);
+        check('…as a warning, not one more grey line', /text-amber/.test(said?.className ?? ''), said?.className ?? 'not found');
         s.close();
         const full = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(2, 4, 1), replaced: true } } });
         check('…a full one does not', !full.text().includes(NOTE), full.text());
@@ -669,9 +671,15 @@ if (bundle) {
         // did not arrive this round) are not "up to date" either.
         const d = await show('sync', { [STATE]: on({ files: { named: 4, here: 2, waiting: 2, local: 0, localReasons: {} } }) });
         const dt = d.text();
-        check('files still to come down: not "Up to date", and how many', !dt.includes('Up to date')
-            && dt.includes('Some changes are not synced yet') && dt.includes('2 files not on this computer yet'), dt);
+        check('files still to come down: not "Up to date", and how many, once', !dt.includes('Up to date')
+            && dt.split('2 files not on this computer yet').length === 2, dt);
+        check('…and not as changes of this computer that did not go', !dt.includes('Some changes are not synced yet'), dt);
         d.close();
+        for (const [name, more] of [['with changes to go up', { waiting: { lines: 3, inbox: 0 } }], ['with the clock wrong', { clockWarning: true }]]) {
+            const b = await show('sync', { [STATE]: on({ files: { named: 4, here: 2, waiting: 2, local: 0, localReasons: {} }, ...more }) });
+            check(`…${name}: a row of their own`, b.text().split('2 files not on this computer yet').length === 2, b.text());
+            b.close();
+        }
     }
 
     section('storage, files kept here, changes waiting');
@@ -757,9 +765,11 @@ if (bundle) {
         const failing = { [STATE]: on({ kept: 2 }), 'GET /api/sync-client/kept': { status: 500, body: { error: 'locked' } } };
         const f = await show('sync', failing);
         check('a list that did not load says so, and the section stays', /Kept on this computer/.test(f.text()) && f.text().includes('Could not load this list'), f.text());
+        check('…with no word about its Dismiss, which is not there', !f.text().includes('Dismiss takes an item off'), f.text());
         failing['GET /api/sync-client/kept'] = { kept };
         if (f.button('Try again')) await f.press(f.button('Try again'));
         check('…Try again reads it again', /Photosynthesis/.test(f.text()) && !f.text().includes('Could not load this list'), f.text());
+        check('…and explains the items now', f.text().includes('Dismiss takes an item off'), f.text());
         f.close();
         const e = await show('sync', { [STATE]: on({ kept: 0 }), 'GET /api/sync-client/kept': { kept: [] } });
         check('nothing kept: no list', !/Kept on this computer/.test(e.text()));

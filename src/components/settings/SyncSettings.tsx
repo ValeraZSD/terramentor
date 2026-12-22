@@ -421,7 +421,7 @@ function ChooseRows({ choice, host, disabled, onChoose }: {
                 detail={<>
                     <p><Counts counts={choice.there} /></p>
                     {choice.there.courses === 0 && choice.there.cards === 0
-                        && <p className="mt-0.5">{t("It holds nothing yet. The other computer may still be sending its library.")}</p>}
+                        && <p className="mt-0.5 font-medium text-amber-800 dark:text-amber-200">{t("It holds nothing yet. The other computer may still be sending its library.")}</p>}
                     <p className="mt-0.5">{t("Keeping this one replaces this computer's library; a backup of that one is saved on this computer.")}</p>
                 </>}
                 control={<Button disabled={disabled} onClick={() => onChoose('account')}>{t("Keep the account's library")}</Button>}
@@ -573,7 +573,9 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
     const label = syncing ? <Status tone="sync">{t("Syncing…")}</Status>
         : stayed ? <Status tone="warn">{t("Not everything could sync")}</Status>
         // Started again with a first copy not done: the round that goes on with it comes in a moment.
-        : lines > 0 || downloads > 0 || state.firstCopy ? <Status tone="idle">{t("Some changes are not synced yet")}</Status>
+        // Only downloads left: "changes" read as this computer's own, not sent.
+        : onlyDownloads(state) ? <Status tone="idle">{t("{{count}} files not on this computer yet", { count: downloads })}</Status>
+        : lines > 0 || state.firstCopy ? <Status tone="idle">{t("Some changes are not synced yet")}</Status>
         : <Status tone="ok">{t("Up to date")}</Status>;
     // Changes that simply wait for the next round are said here, once
     // (`soonLines`); a row of their own read as a second problem. Only the
@@ -637,6 +639,12 @@ function soonLines(state: SyncState): boolean {
         && !state.notices?.includes('library_full') && !state.clockWarning;
 }
 
+/** Nothing left but files still to come down: the state's own line says how many. */
+function onlyDownloads(state: SyncState): boolean {
+    return state.phase === 'idle' && (state.files?.waiting ?? 0) > 0 && !state.waiting?.lines && !state.firstCopy
+        && !state.files?.local && !state.clockWarning && !state.kept;
+}
+
 /** What has not gone up yet, and why: a wrong clock, files kept here, changes waiting. */
 function WaitingRows({ state }: { state: SyncState }) {
     const { t } = useTranslation();
@@ -664,7 +672,8 @@ function WaitingRows({ state }: { state: SyncState }) {
     }
     // Files the account holds that have not come down yet: the next rounds
     // fetch them (a first copy counts its own).
-    if (files && files.waiting > 0 && ['idle', 'offline', 'paused', 'error'].includes(state.phase ?? '')) {
+    // Nothing else to say: the state's own line has said it.
+    if (files && files.waiting > 0 && !onlyDownloads(state) && ['idle', 'offline', 'paused', 'error'].includes(state.phase ?? '')) {
         rows.push(
             <SettingRow
                 key="downloads"
@@ -758,7 +767,8 @@ function KeptList({ active, press, count, locale }: { active: boolean; press: bo
     return (
         <section className="mb-6">
             <h2 className={GROUP_CAPTION}>{t("Kept on this computer")}</h2>
-            <div className="mb-2 px-1"><SettingNote>{t("Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.")}</SettingNote></div>
+            {/* It explains the items and their Dismiss: not said over a list that is not there. */}
+            {shown.length > 0 && <div className="mb-2 px-1"><SettingNote>{t("Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.")}</SettingNote></div>}
             <div className="divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
                 {items === null && !failed && <StateRow busy label={t("Loading…")} />}
                 {failed && (
