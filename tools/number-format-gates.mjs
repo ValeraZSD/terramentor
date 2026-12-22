@@ -195,8 +195,7 @@ check('the known-offender list names nothing that is already fixed',
 
 section('The vault list writes a file size with the reader\'s separator');
 {
-    // `humanSize` is private to VaultPanel, so its source is lifted out and run
-    // with the real `formatNumber` standing in for `num`.
+    // utils/fileSize.ts, run with the real `formatNumber` standing in for `num`.
     const panel = readFileSync(join(repoRoot, 'src/components/VaultPanel.tsx'), 'utf8');
     check('VaultPanel writes sizes with the shared helper', /import \{ humanSize \} from '\.\.\/utils\/fileSize'/.test(panel));
     {
