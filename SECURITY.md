@@ -1271,14 +1271,15 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
 - **The record, when you ask for one.** With "Keep a record of each session" on (Settings → AI &
   Models → Labs, off by default), and only for a session started from a page that said so, the
   server writes a record when the session ends, under the library's data folder
-  (`live-records/<session>/`): what you and the teacher said, as text, the teacher's marks and
+  (`live-records/<library>/<session>/`): what you and the teacher said, as text, the teacher's marks and
   notes, pauses and level changes, and the picture of the window the teacher had as each of its
   replies began. Never the audio. The switch is read when the session ends: off at that moment, and no record of
   that session is kept.
   You open or delete a record from the session list under Labs; the oldest sessions past 400 go
   with their records. The record of a session on a window (the desktop helper, below) is for this
-  computer only: another device is not told such a session happened, and cannot open, read the
-  pictures of or delete its record.
+  computer only: the session list on another device leaves such a session out, and that device
+  cannot open, read the pictures of or delete its record. The activity log's one line about it
+  (above), when that log is on, shows on every device that is signed in to the app.
 - **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
   app is the live time it was connected.
 
