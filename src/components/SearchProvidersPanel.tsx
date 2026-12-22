@@ -5,6 +5,7 @@ import { SearchProvider, providerName, providerDescription, providerHost } from 
 import { useTranslation } from 'react-i18next';
 import { iconFor, PROVIDER_ICON_NAMES } from './ExternalSearchButton';
 import { Button } from './ui/Button';
+import ActionLine from './ui/ActionLine';
 import { TextInput, TextArea, Field } from './ui/Field';
 import { cx, FOCUS_RING } from './ui/vocabulary';
 import { GROUP_CAPTION } from './ui/SettingRow';
@@ -252,13 +253,15 @@ export default function SearchProvidersPanel() {
 
             <div className="mt-4">
                 {!showAdd ? (
-                    <Button
-                        variant="primary"
-                        onClick={() => setShowAdd(true)}
-                        icon={<Plus className="w-4 h-4" aria-hidden="true" />}
-                    >
-                        {t("Add one")}
-                    </Button>
+                    <ActionLine>
+                        <Button
+                            variant="primary"
+                            onClick={() => setShowAdd(true)}
+                            icon={<Plus className="w-4 h-4" aria-hidden="true" />}
+                        >
+                            {t("Add one")}
+                        </Button>
+                    </ActionLine>
                 ) : (
                     <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm">
                         <p className="font-medium text-slate-900 dark:text-white mb-1">{t("Add a place to search")}</p>

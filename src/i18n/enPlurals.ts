@@ -468,8 +468,6 @@ const enPlurals: Record<string, string> = {
     "reviews due in the next {{length}} days_other": "reviews due in the next {{length}} days",
     "searched the web {{count}} times_one": "searched the web {{count}} time",
     "searched the web {{count}} times_other": "searched the web {{count}} times",
-    "Show {{count}} more AI tasks_one": "Show {{count}} more AI task",
-    "Show {{count}} more AI tasks_other": "Show {{count}} more AI tasks",
     "Show {{fmt}} more sections_one": "Show {{fmt}} more section",
     "Show {{fmt}} more sections_other": "Show {{fmt}} more sections",
     "Show the other {{count}} changes_one": "Show the other {{count}} change",

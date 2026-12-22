@@ -151,7 +151,7 @@ const SAME_BY_DESIGN = {
     uk: ['{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
         '{{count}} links found', '{{label}}: {{count}} links found', 'Show them now anyway',
         'and keep their', '{{count}} questions', 'Added {{added}} readings', 'Describe {{pending}} pictures',
-        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings', 'Show {{count}} more AI tasks',
+        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings',
         'Generate {{count}} questions'],
     // English: the sentence reads its numbers out of two placeholders that
     // are formatted before they get here, so no noun follows the count.

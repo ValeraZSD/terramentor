@@ -707,7 +707,7 @@ console.log('\n--- plain words: what a learner reads while something is made ---
     ];
     // One string each, for a reason of its own.
     const KEPT = new Map([
-        ['{{value}} chars', 'the length of a file the learner added, and how far a running job is, under its step on the chip'],
+        ['{{value}} chars', 'the length of a file the learner added, and how far a running job is, after its step on its row in the task bar'],
     ]);
     // A connection test's answer, shown in Settings under the address it tried.
     const connectionTest = (key) => /^The endpoint (?:timed out|answered HTTP|could not (?:connect|be reached))/.test(key);
