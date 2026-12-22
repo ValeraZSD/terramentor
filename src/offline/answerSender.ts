@@ -189,7 +189,7 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
 
 const failures = new Map<string, number>();
 const notBefore = new Map<string, number>();
-/** Answers refused since this page opened: it asks no more about them. The next start does, for a topic may have come back out of the bin. */
+/** Answers this page has heard refused: it asks no more about them. The next start does, for a topic may have come back out of the bin. */
 const askedAgain = new Set<string>();
 let stops = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -212,8 +212,10 @@ async function pass(): Promise<void> {
         if (!a || (a.refused !== undefined && askedAgain.has(id))) continue;
         const wait = (notBefore.get(a.id) ?? 0) - Date.now();
         if (wait > 0) next = Math.min(next, wait);
+        // One the learner has already been told of holds nobody back.
+        const holds = a.refused === undefined;
         if (wait > 0 || sending.has(a.id) || heldBack.has(a.subject) || version === null || version < (KNOWN_FROM[a.kind] ?? 1)) {
-            heldBack.add(a.subject);
+            if (holds) heldBack.add(a.subject);
             continue;
         }
         sending.add(a.id);
@@ -225,9 +227,9 @@ async function pass(): Promise<void> {
             failures.set(a.id, n);
             notBefore.set(a.id, Date.now() + pause(n));
             next = Math.min(next, pause(n));
-            heldBack.add(a.subject);
+            if (holds) heldBack.add(a.subject);
             // One this device could not store has said so already.
-            if (n >= STUCK_AFTER && !toldStuck && !QUIET.has(a.kind) && !isOnlyHere(a.id)) {
+            if (n >= STUCK_AFTER && holds && !toldStuck && !QUIET.has(a.kind) && !isOnlyHere(a.id)) {
                 toldStuck = true;
                 for (const l of stuck) l();
             }
@@ -282,7 +284,7 @@ export function sendWaiting(): Promise<void> {
 /** Something changed for the better: what waits is tried now, whatever pause it was in. */
 function sendNow(): void {
     notBefore.clear();
-    if (waitingAnswers().length) void sendWaiting();
+    if (allAnswers().some(a => a.refused === undefined || !askedAgain.has(a.id))) void sendWaiting();
 }
 
 if (typeof window !== 'undefined') {

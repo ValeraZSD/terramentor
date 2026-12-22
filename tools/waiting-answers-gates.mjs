@@ -1136,6 +1136,49 @@ scenario('a refused answer, asked about when the server fails', async (c) => {
     c.check('its card is back, and the same page asks again after the failure', await until(() => a.held() === 1, 15_000), g.sendsOf(a.id));
 });
 
+scenario('a refused answer the server fails on again and again', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard(), a = rating(card), later = rating(card);
+    g.rule = GONE;
+    await c.give(tab, a);
+    softDelete('flashcards', card);
+    await c.back(g, tab);
+    c.check('refused, it stays', await until(async () => (await tab.run(() => t.allAnswers()[0]?.refused)) !== undefined));
+    restore('flashcards', card);
+    c.expect(a, later);
+    const failing = (r) => (r.id === a.id ? { status: 500 } : 'pass');
+    g.rule = failing;
+    await tab.go(g.url + '/');
+    await until(() => g.sendsOf(a.id).length >= 3);
+    g.rule = GONE;
+    await c.give(tab, later);
+    await c.back(g, tab, failing);
+    c.check('a later rating of the same card does not wait for it', await until(() => later.held() === 1, 15_000), g.sendsOf(later.id));
+    const before = g.sendsOf(a.id).length;
+    await until(async () => { await tab.run(() => { dispatchEvent(new Event('online')); }); return g.sendsOf(a.id).length >= before + 6; });
+    c.check('the learner has been told that it failed, and is not told that it will be sent', same(await tab.run(() => t.stuck), []), g.sendsOf(a.id).length);
+    await c.back(g, tab);
+});
+
+scenario('a refused answer, and a page started with no connection', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard(), a = rating(card);
+    g.rule = GONE;
+    await c.give(tab, a);
+    softDelete('flashcards', card);
+    await c.back(g, tab);
+    c.check('refused, it stays', await until(async () => (await tab.run(() => t.allAnswers()[0]?.refused)) !== undefined));
+    restore('flashcards', card);
+    c.expect(a);
+    g.rule = GONE;
+    await tab.go(g.url + '/');
+    c.check('the page finds no connection', await until(() => tab.run(() => t.serverDown())));
+    await c.back(g, tab);
+    c.check('its card is back, and so is the connection: it is asked about again', await until(() => a.held() === 1, 15_000), g.sendsOf(a.id));
+});
+
 scenario('an answer that is dropped while others are being sent', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
