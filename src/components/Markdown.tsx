@@ -379,8 +379,12 @@ const htmlComponents: Components = {
     h2: ({ children }) => <h2 className="text-lg font-semibold mb-3 mt-5 text-slate-900 dark:text-slate-100">{children}</h2>,
     h3: ({ children }) => <h3 className="text-base font-semibold mb-2 mt-4 text-slate-900 dark:text-slate-100">{children}</h3>,
 
-    ul: ({ children }) => <ul className="list-disc ps-6 mb-4 space-y-2">{children}</ul>,
-    ol: ({ children }) => <ol className="list-decimal ps-8 mb-4 space-y-2">{children}</ol>,
+    // `dir="auto"`: the marker stands in the list's indent, on the side the
+    // LIST starts from. An Arabic list under a line that opens in Latin letters
+    // would otherwise have its bullets across the page from its words.
+    // `start`: a list that goes on after a code block keeps its count.
+    ul: ({ children }) => <ul dir="auto" className="list-disc ps-6 mb-4 space-y-2">{children}</ul>,
+    ol: ({ children, start }) => <ol dir="auto" start={start} className="list-decimal ps-8 mb-4 space-y-2">{children}</ol>,
     // The `marker:` prefix must be repeated per variant — `dark:text-slate-400`
     // (without it) greyed the whole item's TEXT in dark mode, not just the
     // bullet, costing contrast on every list the tutor writes.

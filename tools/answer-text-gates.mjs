@@ -334,6 +334,11 @@ done.`);
         /\.prose ul\s*\{[^}]*list-outside/.test(css) && /\.prose ol\s*\{[^}]*list-outside/.test(css) && !/@apply[^;]*list-inside/.test(css));
     const indented = (md, tag) => /\bps-\d/.test(blocks(md).querySelector(tag)?.className ?? '');
     check('...in an indent both kinds of list have', indented('- a', 'ul') && indented('1. a', 'ol'));
+    // Under an answer that opens in Latin letters, an Arabic list still has its
+    // bullets beside its words; one that goes on after a break keeps its count.
+    const own = (md, tag) => blocks(md).querySelector(tag);
+    check('...on the side each list reads from', ['- \u0627\u0644\u062f\u0648\u0627\u0644', '1. a'].every((l, i) => own(`JavaScript:\n\n${l}`, i ? 'ol' : 'ul')?.getAttribute('dir') === 'auto'));
+    check('a list that starts at 3 is numbered from 3', own('3. c\n4. d', 'ol')?.getAttribute('start') === '3' && !own('1. a', 'ol').hasAttribute('start'), own('3. c', 'ol')?.outerHTML);
     rmSync(mdScratch, { recursive: true, force: true });
 }
 
