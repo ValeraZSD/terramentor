@@ -8,6 +8,7 @@ import { confirmUnreachable } from '../utils/serverReach';
 import { checkFreshness, reloadOntoNewBuild } from '../utils/freshness';
 import { onDemand, useOnDemand, type OnDemand } from './onDemand';
 import { IconButton } from './ui/Button';
+import { BrandMark } from './BrandMark';
 import { cardCode } from './feed/feedCards';
 
 /**
@@ -75,11 +76,12 @@ const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivity
 
 /**
  * The assistant's panel while its code is on the way: the same surface in the
- * same place, so the panel fills in rather than arriving. With its Close, since
+ * same place, its mark and name too, so the panel fills in rather than arriving. With its Close, since
  * on a phone it covers the page and a slow connection may keep it waiting.
  */
 function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>) {
     const { t } = useTranslation();
+    const iconDetailed = useStore(s => s.appIcon.style === 'full');
     // Over the page it is a dialog already: Escape and Back close it.
     const ref = useRef<HTMLDivElement>(null);
     useDialogFocus(!docked, ref, { onEscape: onClose });
@@ -91,11 +93,20 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
             style={docked ? { width } : undefined}
         >
             <header className="flex h-14 items-center justify-between gap-2 px-4 border-b border-slate-200 dark:border-slate-700 shrink-0">
-                <h2 className="font-semibold text-slate-800 dark:text-slate-100 truncate">{t("Assistant")}</h2>
+                <div className="flex items-center gap-2 min-w-0">
+                    <span className="p-1 rounded-lg bg-accent/10 shrink-0">
+                        <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
+                    </span>
+                    <div className="min-w-0">
+                        <h2 className="font-semibold text-slate-800 dark:text-slate-100 truncate leading-tight">{t("Assistant")}</h2>
+                        {/* The line the model is named on. */}
+                        <div className="text-xs" aria-hidden="true">&nbsp;</div>
+                    </div>
+                </div>
                 <IconButton size="sm" onClick={onClose} label={t("Close assistant")} tooltip={false} icon={<X className="w-5 h-5" />} />
             </header>
             <div className="flex-1 flex items-center justify-center">
-                <Loader2 className="w-6 h-6 animate-spin text-slate-400" aria-hidden="true" />
+                <Loader2 className="w-5 h-5 animate-spin text-slate-700 dark:text-slate-200" aria-hidden="true" />
             </div>
         </aside>
     );
@@ -108,14 +119,20 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
     );
 }
 
+/** A second press on what opened a dialog lands beside it: not a wish to close. */
+const SECOND_PRESS_MS = 1000;
+
 /** A dialog on its way: said, and taken back with Escape, Back or a press beside it. */
 function DialogOnItsWay({ onClose }: { onClose: () => void }) {
     const { t } = useTranslation();
     const ref = useRef<HTMLDivElement>(null);
     useDialogFocus(true, ref, { onEscape: onClose });
+    const shownAt = useRef(Infinity);
+    useEffect(() => { shownAt.current = performance.now(); }, []);
+    const beside = () => { if (performance.now() - shownAt.current > SECOND_PRESS_MS) onClose(); };
     return (
         <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Loading…")} className="fixed inset-0 z-[55] flex items-center justify-center safe-p-4 outline-none">
-            <div className="absolute inset-0 bg-black/60 dark:bg-black/80" onClick={onClose} aria-hidden="true" />
+            <div className="absolute inset-0 bg-black/60 dark:bg-black/80" onClick={beside} aria-hidden="true" />
             <p className="relative flex items-center gap-3 px-5 py-4 rounded-xl shadow-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
                 <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> {t("Loading…")}
             </p>

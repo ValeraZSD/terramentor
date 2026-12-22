@@ -748,11 +748,15 @@ if (!BASE) {
     const dialog = () => p.w.document.querySelector('[role="dialog"]');
     check('its place is a dialog that waits', !!dialog()?.querySelector('[aria-busy="true"]') && !p.w.document.querySelector('textarea'));
     check('…with focus in it', !!dialog()?.contains(p.w.document.activeElement));
+    // The panel's own header, less its buttons: the name does not move when they come.
+    const name = () => { const h = p.w.document.querySelector('aside header h2'); return h && [h.className, h.parentElement.className, h.parentElement.children.length, h.parentElement.previousElementSibling?.outerHTML.replace(/tm-cull-[a-z0-9_]+/g, '')].join('|'); };
+    const waiting = name();
     await p.act(async () => { p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); });
     check('…and Escape closes it', closed === 1, `${closed} times`);
     await arrive();
     check('its code arrives: the panel is there', !!p.w.document.querySelector('textarea') && !p.w.document.querySelector('aside[aria-busy="true"]'));
     check('…with focus still in it', !!dialog()?.contains(p.w.document.activeElement));
+    check('…under the same mark and name, in the same place', !!waiting && waiting === name(), `${waiting}\n${name()}`);
     o.draw({ ...props, open: false });
     await p.act(async () => { await settle(); });
     check('closed, focus is back on the button that opened it', p.w.document.activeElement === opener, p.w.document.activeElement?.outerHTML.slice(0, 80));
@@ -766,8 +770,12 @@ if (!BASE) {
     const o = p.mountOverlay('AnkiImportModal', { open: true, onClose: () => { closed++; }, onImported: () => { } });
     await p.act(async () => { await settle(); });
     const dialog = p.w.document.querySelector('[role="dialog"]');
-    dialog?.querySelector('[aria-hidden="true"]').click();
-    check('a press beside it takes the press back', closed === 1, `${closed} times`);
+    const beside = () => dialog?.querySelector('[aria-hidden="true"]').click();
+    beside();
+    check('a second press on what opened it does not take it back', closed === 0, `${closed} times`);
+    await p.act(async () => { await new Promise(r => setTimeout(r, 1100)); });
+    beside();
+    check('a press beside it later does', closed === 1, `${closed} times`);
     closed = 0;
     check('it says it is loading, with focus in it', /Loading/.test(dialog?.textContent ?? '') && !!dialog?.contains(p.w.document.activeElement));
     await p.act(async () => { p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); });
