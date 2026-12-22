@@ -2751,6 +2751,8 @@ export interface OutlineBriefFields {
     goal?: string;
     depth?: string;
     language?: string;
+    /** YYYY-MM-DD: the brief then says how many topics fit before it. */
+    deadline?: string;
 }
 
 export interface AuthoringPhase {

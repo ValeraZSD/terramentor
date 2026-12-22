@@ -198,11 +198,15 @@ on GitHub. It asks what you were trying to do and what got in the way; the tools
 system and the screen are optional. You do not need to know which rule it breaks. Filing an
 issue needs a GitHub account.
 
-A report is treated as a bug and labelled `accessibility`. The tracker is public, so leave out
-anything private.
+If you have no GitHub account, or want the report to stay private, send an email to
+[privacy@terramentor.com](mailto:privacy@terramentor.com). Say what you were trying to do and
+what got in the way.
+
+A report is treated as a bug, whichever way it arrives. A report filed on GitHub is labelled
+`accessibility`. The tracker is public, so do not put private details in it.
 
 [SECURITY.md](../SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
-not one; use the form above.
+not one; use the form or the email address above.
 
 ## How it is checked
 

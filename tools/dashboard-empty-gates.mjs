@@ -7,12 +7,12 @@
 // WHY. A course with NO topics opened its dashboard on a green tick and "All caught
 // up! Nothing is scheduled or overdue right now." — the wording of a finished course on the page of one that has not
 // begun, with no way on. And a course with topics and NO schedule showed its first
-// unfinished topic under "Scheduled for today.", which nothing had scheduled. The
+// unfinished topic under "planned for today.", which nothing had scheduled. The
 // dashboard already holds the facts (`stats.totalNodes`, `heroTask`, `todaySchedule`),
 // so each state is told apart from those and gets one useful action:
 //   no topics            -> say so, and the button goes to the Outline, where categories are added
 //   topics, no schedule  -> say nothing is scheduled; Start Studying (the course's own stream)
-//   scheduled today      -> "Scheduled for today."   (unchanged)
+//   scheduled today      -> "planned for today."   (unchanged)
 //   overdue              -> "Overdue — it was due …" (unchanged)
 //   everything closed    -> "All caught up!"         (unchanged)
 // A project measured in cards renders DeckDashboard, never this component
@@ -91,7 +91,7 @@ const PIN_CLOCK = `(() => {
     window.Date = Pinned;
 })()`;
 
-async function show(dashboard, extra = {}) {
+async function show(dashboard, extra = {}, verdict = null) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -101,17 +101,19 @@ async function show(dashboard, extra = {}) {
     w.eval(PIN_CLOCK);
     w.eval(bundle);
     const { useStore, mount, act } = w.__gate;
-    const went = [];
+    const went = [], paceAsked = [];
     useStore.setState({
         currentProjectId: 1, projects: [{ ...project, ...extra }], dashboardData: { ...base, ...dashboard }, dashboardLoading: false,
         loadDashboard: async () => ({ success: true }),
+        ...(verdict ? { paceData: { verdict } } : {}),
+        loadPaceData: async (id) => { paceAsked.push(id); },
         _navigate: (to) => { went.push(to); },
     });
     const root = mount(w.document.getElementById('root'));
     await act(async () => { await settle(); });
     const text = () => w.document.body.textContent;
     const button = (label) => [...w.document.querySelectorAll('button')].find(b => b.textContent.trim() === label);
-    return { text, button, doc: w.document, went, act, close: () => { act(() => root.unmount()); w.close(); } };
+    return { text, button, window: w, doc: w.document, went, paceAsked, act, close: () => { act(() => root.unmount()); w.close(); } };
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +136,7 @@ section('topics but nothing scheduled: say so, and Start Studying works');
     const hero = { id: 3, title: 'Limits', status: 'not_started', scheduled_start: null, scheduled_end: null, parent_id: 2 };
     const s = await show({ heroTask: hero, stats: { ...base.stats, totalNodes: 4 } }, { topic_count: 4 });
     check('the topic is named', s.text().includes('Limits'));
-    check('it does not claim the topic is scheduled for today', !s.text().includes('Scheduled for today.'), s.text().slice(0, 300));
+    check('it does not claim the topic is scheduled for today', !s.text().includes('planned for today.'), s.text().slice(0, 300));
     check('it says nothing is scheduled yet', s.text().includes('Nothing is scheduled yet.'));
     const go = s.button('Start Studying');
     check('Start Studying is the action', !!go);
@@ -146,7 +148,7 @@ section('topics but nothing scheduled: say so, and Start Studying works');
     const hero = { id: 3, title: 'Limits', status: 'not_started', scheduled_start: day(5), scheduled_end: day(7), parent_id: 2 };
     const s = await show({ heroTask: hero, stats: { ...base.stats, totalNodes: 4 } }, { topic_count: 4 });
     check('scheduled for LATER: not "for today", and it says nothing is due today',
-        !s.text().includes('Scheduled for today.') && s.text().includes('Nothing is due today.'), s.text().slice(0, 300));
+        !s.text().includes('planned for today.') && s.text().includes('Nothing is due today.'), s.text().slice(0, 300));
     s.close();
 }
 
@@ -154,7 +156,7 @@ section('the states that were already right stay as they were');
 {
     const hero = { id: 3, title: 'Limits', status: 'not_started', scheduled_start: today, scheduled_end: today, parent_id: 2 };
     const s = await show({ heroTask: hero, todaySchedule: [hero], stats: { ...base.stats, totalNodes: 4 } }, { topic_count: 4 });
-    check('scheduled for today still says so', s.text().includes('Scheduled for today.'));
+    check('scheduled for today still says so', s.text().includes('planned for today.'));
     s.close();
 }
 {
@@ -167,6 +169,115 @@ section('the states that were already right stay as they were');
     const s = await show({ stats: { ...base.stats, totalNodes: 4, completedNodes: 4, progressPercent: 100 } }, { topic_count: 4 });
     check('every topic closed: "All caught up!" is still the message', s.text().includes('All caught up!'));
     check('…and the no-topics message is not shown', !s.text().includes('No topics yet.'));
+    s.close();
+}
+
+// ---------------------------------------------------------------------------
+// The share is rounded, so 199 topics of 200 read 100%: whether the course is
+// finished is the verdict's word, and only without one the share's.
+section('the finish date agrees with whether the course is finished');
+{
+    const past = day(-3);
+    const verdict = (band) => ({ band, deadline: past, daysLeft: -3, open: band === 'done' ? 0 : 1 });
+    const stats = { ...base.stats, totalNodes: 200, completedNodes: 199, progressPercent: 100 };
+    const course = { topic_count: 200, deadline: past };
+    const row = (s) => s.doc.querySelector('[data-pace-here]')?.textContent ?? null;
+
+    let s = await show({ stats: { ...stats, completedNodes: 200 } }, course, verdict('done'));
+    check('finished, its date gone by: no row asks to finish by it', row(s) === null, String(row(s)));
+    check('the verdict is read again with the page: a topic finished in Study changed both', s.paceAsked.includes(1), JSON.stringify(s.paceAsked));
+    s.close();
+    s = await show({ stats: { ...stats, completedNodes: 100, progressPercent: 50 } }, course, verdict('done'));
+    check('a topic reopened, the old "done" still on screen: the date row is there', row(s) !== null, String(row(s)));
+    s.close();
+    const ahead = day(30);
+    s = await show({ stats: { ...stats, completedNodes: 200 } }, { ...course, deadline: ahead }, { ...verdict('on_pace'), deadline: ahead, daysLeft: 30 });
+    check('the last topic done, the old "on track" still on screen: no row asks to finish by the date', row(s) === null, String(row(s)));
+    s.close();
+    s = await show({ stats: { ...stats, completedNodes: 100, progressPercent: 50 } }, { ...course, deadline: ahead }, { ...verdict('done'), deadline: ahead, daysLeft: 30 });
+    check('...and with the date still ahead, the old "Done" is not said beside it', /Finish by/.test(row(s) ?? '') && !/done|finished/i.test(row(s)), String(row(s)));
+    s.close();
+    s = await show({ stats }, course, verdict('passed'));
+    check('one topic open at a rounded 100%: its date is said to have passed', /has passed/.test(row(s) ?? ''), String(row(s)));
+    s.close();
+    s = await show({ stats: { ...stats, completedNodes: 100, progressPercent: 50 } }, course, verdict('passed'));
+    check('half finished, its date gone by: said to have passed', /has passed/.test(row(s) ?? ''), String(row(s)));
+    s.close();
+}
+
+{
+    const stats = { ...base.stats, totalNodes: 200, completedNodes: 199, progressPercent: 100 };
+    const row = (s) => s.doc.querySelector('[data-pace-here]')?.textContent ?? null;
+    let s = await show({ stats }, { topic_count: 200 });
+    check('no date and one topic open at a rounded 100%: a date can still be set', /Set a finish date/.test(row(s) ?? ''), String(row(s)));
+    s.close();
+    s = await show({ stats: { ...stats, completedNodes: 200 } }, { topic_count: 200 });
+    check('no date and every topic done: none is asked for', row(s) === null, String(row(s)));
+    s.close();
+}
+
+// ---------------------------------------------------------------------------
+// A changed plan re-reads Today's header; an answer given while that request is
+// out brings newer counts, which the slower header must not put back.
+section('Today\'s header after a plan change');
+for (const [label, date, answered, expected] of [
+    ['an answer given meanwhile keeps its newer counts', '2026-06-15', true, 5],
+    ['with no answer meanwhile the header\'s own counts are taken', '2026-06-15', false, 0],
+    ['a new day takes its own counts', '2026-06-16', true, 0],
+]) {
+    const s = await show({});
+    const { useStore } = s.window.__gate;
+    const counts = (n) => ({ itemsDoneToday: n, lessonsReadToday: 0, questionsAnsweredToday: n, accuracyToday: null, cardsReviewedToday: 0, newCardsIntroducedToday: 0 });
+    let answerHeader = null;
+    const reply = (body) => new s.window.Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    s.window.Response = Response;
+    s.window.fetch = (url) => String(url).includes('/feed/header')
+        ? new Promise(res => { answerHeader = () => res(reply({ date, stats: counts(0), catchUp: { active: false }, deadline: { name: 'Calculus' } })); })
+        : Promise.resolve(reply({ success: true }));
+    useStore.setState({ currentProjectId: null, loadProjects: async () => { }, feedHeader: { date: '2026-06-15', stats: counts(4), catchUp: { active: false }, deadline: null } });
+    await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
+    if (answered) useStore.getState().updateFeedStats(counts(5));
+    await s.act(async () => { answerHeader?.(); await settle(); });
+    const h = useStore.getState().feedHeader;
+    check(`${label}, and the new plan`, h.stats.itemsDoneToday === expected && h.deadline?.name === 'Calculus', JSON.stringify(h));
+    s.close();
+}
+{
+    const s = await show({});
+    const { useStore } = s.window.__gate;
+    const answers = [];
+    s.window.fetch = (url) => {
+        const reply = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return String(url).includes('/feed/header')
+            ? new Promise(res => { answers.push((name) => res(reply({ date: today, stats: {}, catchUp: { active: false }, deadline: { name } }))); })
+            : Promise.resolve(reply({ success: true }));
+    };
+    useStore.setState({ currentProjectId: null, loadProjects: async () => { }, feedHeader: { date: today, stats: {}, catchUp: { active: false }, deadline: null } });
+    for (let i = 0; i < 2; i++) await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
+    await s.act(async () => { answers[1]?.('second'); await settle(); answers[0]?.('first'); await settle(); });
+    check('two plan changes answered out of order: the later one stays', answers.length === 2 && useStore.getState().feedHeader.deadline?.name === 'second', JSON.stringify(useStore.getState().feedHeader));
+    s.close();
+}
+
+// A page of the stream asked for before the change carries the old plan's header.
+for (const [label, go] of [['the next page', (st) => st.extendFeed()], ['a background pull', (st) => st.pullFeedUpdates({ force: true })], ['a reload', (st) => st.loadFeed()]]) {
+    const s = await show({});
+    const { useStore } = s.window.__gate;
+    const plan = (name, n) => ({ date: today, stats: { itemsDoneToday: n }, catchUp: { active: false }, deadline: name && { name } });
+    let landPage = null;
+    s.window.fetch = (url) => {
+        const reply = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        if (String(url).includes('/feed/header')) return Promise.resolve(reply(plan(null, 1)));
+        if (/\/feed(\?|$)/.test(String(url))) return new Promise(res => { landPage = () => res(reply({ items: [], header: { ...plan('removed', 7), catchUp: { active: true } }, exhausted: true })); });
+        return Promise.resolve(reply({ success: true }));
+    };
+    useStore.setState({ currentProjectId: null, loadProjects: async () => { }, feedCards: [], feedLoading: false, feedExhausted: false, feedHeader: plan('removed', 1) });
+    let asked;
+    await s.act(async () => { asked = go(useStore.getState()); await settle(); });
+    await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
+    await s.act(async () => { landPage?.(); await asked; await settle(); });
+    const h = useStore.getState().feedHeader;
+    check(`${label} asked for before a date was removed does not bring it back, and its counts are taken`, !!landPage && h.deadline === null && !h.catchUp.active && h.stats.itemsDoneToday === 7, JSON.stringify(h));
     s.close();
 }
 
