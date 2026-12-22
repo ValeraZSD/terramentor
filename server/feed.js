@@ -232,7 +232,7 @@ export function normalizeFeedQuestion(raw) {
  */
 export function normalizeModelQuestion(raw) {
     if (!raw || typeof raw !== 'object') return null;
-    const { media: _invented, ...rest } = raw;
+    const { media: _invented, point: _aim, ...rest } = raw;
     return normalizeFeedQuestion(rest);
 }
 
