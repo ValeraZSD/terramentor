@@ -157,7 +157,6 @@ function useStacksWhenTight(enabled: boolean, fill = false) {
     useLayoutEffect(() => {
         const rowEl = row.current;
         if (!enabled || !rowEl) return;
-        measure();
         const ro = new ResizeObserver(measure);
         ro.observe(rowEl);
         if (control.current) ro.observe(control.current);
@@ -165,6 +164,11 @@ function useStacksWhenTight(enabled: boolean, fill = false) {
         // `stacked` because the control's wrapper is a different element in
         // each position, and an observer left on the detached one never fires.
     }, [enabled, measure, stacked]);
+
+    // And after every render: under the name the control's box is the row's
+    // width whatever is in it, so a language with a shorter word changes no
+    // size the observer watches, and the row would stay stacked for good.
+    useLayoutEffect(() => { measure(); });
 
     // Not measured while there is no control (a row whose button gives way to
     // what it opened), so the last answer is stale: it would put the stacked

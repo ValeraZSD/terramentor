@@ -239,7 +239,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                 file on the left, what you can do with it
                                 on the right. */}
                             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <div className="min-w-0 flex-1 basis-48 text-sm text-slate-500 dark:text-slate-400">
+                                <div className={`${ACTION_LINE_TEXT} text-sm text-slate-500 dark:text-slate-400`}>
                                     {visualFeedback && visualFeedback.count > 0 ? (
                                         <>
                                             {/* A path is a place, not a fact to read:

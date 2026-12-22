@@ -61,7 +61,7 @@ globalThis.ResizeObserver = window.ResizeObserver = RO;
 // A 340px row (a phone's card) and a 300px control: the control cannot sit
 // beside the name, so the row stacks. Every other box measures 0. `rowW` is
 // what a case widens; `resize()` then fires the observers as a browser would.
-const CONTROL_W = 300;
+let CONTROL_W = 300;
 let rowW = 340;
 const resize = (w) => { rowW = w; for (const o of [...observers]) o.cb([]); };
 const isRow = (el) => /\bjustify-between\b/.test(el.className) && /\bgap-4\b/.test(el.className);
@@ -211,6 +211,16 @@ await mounted('SettingRow fill', () => h(SettingRow, { label: 'Contrast', fill: 
     check('fill: narrowed again, it goes back under', row()?.classList.contains('mb-3'), row()?.className);
 });
 rowW = 340;
+await mounted('SettingRow, another language', () => h(SettingRow, { label: 'Numbers', control: h('button', null, 'Same as the language') }), async (el, rerender) => {
+    const row = () => [...el.querySelectorAll('div')].find(isRow);
+    check('a wide control goes under its name', row()?.classList.contains('mb-3'), row()?.className);
+    // Filling the line, its box is the row's width before and after: no
+    // observer fires for a shorter word, only the render says it.
+    CONTROL_W = 80;
+    await rerender(() => h(SettingRow, { label: 'Getallen', control: h('button', null, 'Auto') }));
+    check('…and is back beside it once its words are short, with no change of size to hear', row() && !row().classList.contains('mb-3'), row()?.className);
+    CONTROL_W = 300;
+});
 
 // ---------------------------------------------------------------------------
 section('a switch can point at the line that explains it');

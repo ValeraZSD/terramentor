@@ -37,16 +37,14 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                     {t("This topic was edited after this lesson was written.")}
                 </p>
             )}
-            {/* Equal widths on a wide page; on a narrow one they share the line, or take one each. */}
             <ActionLine>
                 {morePractice && (
-                    <Button className="!min-w-[13rem]" icon={<Dumbbell className="w-4 h-4" aria-hidden="true" />} onClick={() => practiseTopic(card.nodeId)}>
+                    <Button icon={<Dumbbell className="w-4 h-4" aria-hidden="true" />} onClick={() => practiseTopic(card.nodeId)}>
                         {drawn > 0 ? t("More practice") : t("Practise this topic")}
                     </Button>
                 )}
                 {/* Stays in place, busy, while it writes: the card does not jump. */}
                 <Button
-                    className="!min-w-[13rem]"
                     icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
                     busy={card.writing}
                     disabled={!card.canWrite}
