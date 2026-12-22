@@ -57,6 +57,8 @@ export interface CreationInput {
     documents: StagedDocument[];
     /** The form's Size row; absent = Auto. */
     size?: SizeChoice;
+    /** The form's Deadline row, YYYY-MM-DD; absent or '' = none. */
+    deadline?: string;
 }
 
 export interface CreationRun {
@@ -352,7 +354,7 @@ type Stream = (signal: AbortSignal) => AsyncGenerator<AIProjectProgress>;
 // the moment it exists, so nothing is uploaded from here.
 const freshStream = (input: CreationInput): Stream => signal => api.createProjectWithAI(
     input.name, input.description, input.color, input.icon || 'brain', signal, input.language,
-    input.documents.flatMap(d => (d.ok ? [d.id] : [])), input.size ?? 'auto',
+    input.documents.flatMap(d => (d.ok ? [d.id] : [])), input.size ?? 'auto', input.deadline ?? '',
 );
 
 async function consume(key: string, open: Stream) {

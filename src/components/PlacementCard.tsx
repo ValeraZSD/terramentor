@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Compass, ArrowRight } from 'lucide-react';
+import { Compass } from 'lucide-react';
 import { api } from '../api';
 import { useStore } from '../store';
 import type { PlacementStatus } from '../types';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
-import { DashboardSection, ToolRow } from './dashboard/DashboardSection';
+import { ToolRow } from './dashboard/DashboardSection';
 
 /**
  * What the placement can offer on this project, read once for the whole
- * overview: the card at the top and the tile among the tools answer the same
+ * overview: the offer under Next up and the tile among the tools answer the same
  * question, and two requests could disagree.
  *
  * The status call is cheap and model-free (`probeAvailability` is pure SQLite),
@@ -66,19 +66,19 @@ function offerOf(status: PlacementStatus | null): Offer | null {
 }
 
 /**
- * The offer, at the top of a project's overview — until the learner says
- * "Not now" or the course is under way. Many never want to be placed, and an
- * offer with no way to put it away sits above the course on every visit; after
- * either it lives on as `PlacementTool`, one row among the tools at the foot
- * of the page.
+ * The offer, under the course's first step ("Next up"): start at the
+ * beginning, or answer a few questions first. Until the learner says "Not now"
+ * or the course is under way: many never want to be placed, and an offer with
+ * no way to put it away stands there on every visit. After either it lives on
+ * as `PlacementTool`, one row among the tools at the foot of the page.
  */
-export default function PlacementCard({ projectId, projectName, status, onDismiss, underWay = false }: {
+export function PlacementOffer({ projectId, projectName, status, onDismiss, underWay = false }: {
     projectId: number;
     projectName: string;
     status: PlacementStatus | null;
     onDismiss: () => void;
-    /** The course is already being studied: the offer is a tool, not the
-     *  page's first question (`PlacementTool` carries it instead). */
+    /** The course is already being studied: the offer is a tool
+     *  (`PlacementTool` carries it instead). */
     underWay?: boolean;
 }) {
     const { t } = useTranslation();
@@ -87,41 +87,36 @@ export default function PlacementCard({ projectId, projectName, status, onDismis
     if (!offer || status?.dismissed || underWay) return null;
 
     return (
-        <DashboardSection
-            icon={Compass}
-            title={offer === 'finished' ? t("Placement") : t("Where should we start?")}
-        >
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+        <div data-placement-offer={offer} className="mt-gutter border-t border-hairline pt-gutter">
+            <h3 className="text-body font-medium text-strong">
+                {offer === 'finished' ? t("Placement") : t("Know some of this already?")}
+            </h3>
+            <p className="mt-1 text-help text-secondary">
                 {offer === 'finished'
                     ? t("{{count}} topics start with a head start.", { count: status!.summary!.topicsSeeded })
                     : offer === 'resume'
                         ? t("You have a placement under way — pick it up where you left off.")
-                        : t("{{count}} quick questions across this course, before any of it is taught. Topics you already know start with a head start; the rest get taught from the beginning.", { count: status!.questions })}
+                        : t("Answer a few quick questions first, and the topics you know become short reviews.")}
             </p>
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Button
-                    variant="neutral"
-                    size="sm"
-                    onClick={() => openPlacement(projectId, projectName)}
-                    trailing={<ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />}
-                >
-                    {offer === 'finished' ? t("Review or undo") : offer === 'resume' ? t("Continue") : t("Take it")}
+            <div className="mt-stack flex flex-wrap items-center gap-2">
+                <Button variant="neutral" size="sm" onClick={() => openPlacement(projectId, projectName)}>
+                    {offer === 'finished' ? t("Review or undo") : offer === 'resume' ? t("Continue") : t("Answer the questions")}
                 </Button>
                 <Button variant="quiet" size="sm" onClick={onDismiss}>
                     {offer === 'finished' ? t("Hide") : t("Not now")}
                 </Button>
             </div>
-        </DashboardSection>
+        </div>
     );
 }
 
 /** The same offer after "Not now", or once the course is under way: a tool,
- *  not a card above the course. */
+ *  not a line under its first step. */
 export function PlacementTool({ projectId, projectName, status, underWay = false }: {
     projectId: number;
     projectName: string;
     status: PlacementStatus | null;
-    /** Shown here, not as the card, once the course is being studied. */
+    /** Shown here, not under Next up, once the course is being studied. */
     underWay?: boolean;
 }) {
     const { t } = useTranslation();
