@@ -105,6 +105,11 @@ function isBypassed(url) {
         url.pathname === '/sandbox.html' ||
         // The frame a learner's code runs behind (server/runnerFrame.js), the same way.
         url.pathname === '/runner.html' ||
+        // A hosted site's own pages at this address (accounts, connecting a device).
+        // Each is for one visit: none is the app's page to keep for offline.
+        // (/connect/openrouter is a page of the app.)
+        url.pathname === '/connect' ||
+        url.pathname.startsWith('/site/') ||
         url.pathname.startsWith('/@') ||        // /@vite, /@react-refresh, /@fs/...
         url.pathname.startsWith('/src/') ||     // dev: unbundled source modules
         url.pathname.startsWith('/node_modules') ||

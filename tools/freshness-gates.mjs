@@ -202,7 +202,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     ok('an edit to the theme boot script alone emits a different worker', withBoot('/* a */') !== withBoot('/* b */'));
 
     const { runInNewContext } = await import('node:vm');
-    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' } } = {}) => {
+    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' }, path = '/projects' } = {}) => {
         const puts = [];
         const listeners = {};
         const cache = { put: async (key) => { puts.push(key); }, match: async () => undefined, add: async () => { } };
@@ -214,7 +214,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             AbortController, URL, setTimeout, clearTimeout, Response: { error: () => ({ type: 'error' }) },
         });
         let answered;
-        listeners.fetch({ request: { method: 'GET', mode: 'navigate', url: 'http://app.test/projects' }, respondWith: (p) => { answered = p; } });
+        listeners.fetch({ request: { method: 'GET', mode: 'navigate', url: `http://app.test${path}` }, respondWith: (p) => { answered = p; } });
         const got = await answered;
         await new Promise((r) => setTimeout(r, 0));
         return { puts, got, res };
@@ -232,6 +232,14 @@ console.log('\n--- the service worker is a build artefact ----------------------
         // what an offline launch shows instead of the app.
         check('nor a file that is not a page', (await navigate({ headers: { 'content-type': 'image/svg+xml' } })).puts, []);
         check('nor an answer that does not say what it is', (await navigate({ headers: {} })).puts, []);
+        // A hosted site has pages of its own at the app's address. Fetched by the worker they are no page load to
+        // the server any more, and one kept as the shell would open in place of the app.
+        for (const path of ['/connect', '/connect?challenge=x', '/site/sign-in', '/site/account']) {
+            const own = await navigate({ path });
+            check(`${path} is left to the browser and not kept`, [own.puts, own.got === undefined], [[], true]);
+        }
+        const callback = await navigate({ path: '/connect/openrouter?code=x' });
+        check('/connect/openrouter is a page of the app', [callback.puts, callback.got === callback.res], [['/'], true]);
     }
 
     // Install precaches the shell too: '/' redirected to a maintenance page
