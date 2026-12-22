@@ -309,7 +309,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     const place = view === 'workspace' ? currentProject?.name
         : view === 'settings' ? t("Settings")
             : view === 'teacher' ? t("Screen teacher")
-                : globalTabs.find((g) => g.key === view)?.label;
+                : view === 'review' ? t("Review")
+                    : globalTabs.find((g) => g.key === view)?.label;
     const mainRef = useRef<HTMLElement | null>(null);
     // A new page says where it is: the tab title, one polite announcement (a
     // client-side route change is silent to a screen reader otherwise), and
@@ -586,12 +587,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                             )}
                         </nav>
                     ) : (
-                        // The Settings screen carries its own h1 (like Atlas and Schedule);
-                        // naming it here as well put the word on screen twice, so the
+                        // Settings, the screen teacher and Review carry their own h1;
+                        // naming them here as well put the word on screen twice, so the
                         // header holds only the back arrow there.
-                        view === 'settings' ? null : (
+                        view !== 'workspace' ? null : (
                             <h1 className="text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">
-                                {view === 'workspace' && currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
+                                {currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
                             </h1>
                         )
                     )}

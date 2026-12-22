@@ -22,6 +22,13 @@ import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
 
+/** GET /api/review: every review owed now over all active courses, and when the next one comes due. */
+export interface ReviewStart {
+    owed: number;
+    courses: { id: number; name: string; color: string | null; icon: string | null; owed: number }[];
+    next: string | null;
+}
+
 // When a protected request comes back 401 (session expired or gate switched on),
 // the app registers a handler here so it can flip to the locked/login state
 // instead of surfacing a raw error. Login failures do NOT trigger this — only
@@ -2631,6 +2638,9 @@ export const api = {
         ),
 
     getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due'),
+    /** What /review opens on, and its session's cards: reviews owed now, no new ones (server/dueTimes.js). */
+    getReviewStart: () => request<ReviewStart>('/review'),
+    getDueReviews: () => request<GlobalDueFlashcard[]>('/flashcards/due?only=reviews'),
 
     /** The ledger behind the feed header's chips — see server/today.js. */
     getTodayActivity: (date?: string) =>

@@ -172,6 +172,21 @@ export function deadlineInfo(project, today) {
     };
 }
 
+/**
+ * How many reviews each active course owes now. The one count behind Today,
+ * the all-courses review screen and the number on a phone (server/dueTimes.js).
+ */
+export function dueReviewCounts() {
+    return db.prepare(`
+        SELECT n.project_id, COUNT(*) AS count
+        FROM live_flashcards f
+        JOIN live_nodes n ON n.id = f.node_id
+        ${ACTIVE_PROJECT_JOIN}
+        WHERE ${reviewDue('f')}
+        GROUP BY n.project_id
+    `).all();
+}
+
 export function buildTodayData({ decayDays = 14, today = studyToday(), now = new Date() } = {}) {
     const day = dayBounds(today);
 
@@ -202,14 +217,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
         ORDER BY n.position ASC
     `).all(today, today);
 
-    const dueFlashcardCounts = db.prepare(`
-        SELECT n.project_id, COUNT(*) AS count
-        FROM live_flashcards f
-        JOIN live_nodes n ON n.id = f.node_id
-        ${ACTIVE_PROJECT_JOIN}
-        WHERE ${reviewDue('f')}
-        GROUP BY n.project_id
-    `).all();
+    const dueFlashcardCounts = dueReviewCounts();
 
     // The same topics getDecayingNodes (mastery.js) lists, across every active
     // project: one definition in fading.js.

@@ -168,10 +168,11 @@ export function retentionForecast(projectId, { now = new Date() } = {}) {
  * SQL: is this card's review OWED, i.e. scheduled for a moment that has passed?
  * The one definition of "due". It excludes a never-seen card: that is work
  * available to start, rationed by the daily new limit, not backlog.
- * Takes the alias so callers with different table aliases agree on the column.
+ * Takes the alias so callers with different table aliases agree on the column,
+ * and the moment as SQL (a `?` for a caller that reads one instant throughout).
  */
-export const reviewDue = (alias = 'f') =>
-    `${alias}.next_review IS NOT NULL AND ${alias}.next_review <= ${NOW_ISO}`;
+export const reviewDue = (alias = 'f', at = NOW_ISO) =>
+    `${alias}.next_review IS NOT NULL AND ${alias}.next_review <= ${at}`;
 
 const CARD_COLUMNS = `
     f.id, f.node_id, f.review_count, f.last_reviewed, f.last_interval, f.next_review, f.lapses
@@ -388,10 +389,24 @@ export function buildDeckData(projectId, { forecastDays = 14, now = new Date() }
 }
 
 /**
+ * SQL: a card as a session needs it. Project identity travels with the card
+ * because the cross-project session badges each one with where it came from.
+ */
+export const SESSION_CARDS = `
+        SELECT f.*, n.title AS node_title, n.parent_id, n.position AS node_position,
+               parent.position AS parent_position,
+               n.project_id, p.name AS project_name, p.color AS project_color
+        FROM live_flashcards f
+        JOIN live_nodes n ON n.id = f.node_id
+        JOIN live_projects p ON p.id = n.project_id
+        LEFT JOIN live_nodes parent ON parent.id = n.parent_id`;
+
+/**
  * The cards a study session should serve, in Anki's order: reviews first, then
  * new cards up to the day's remaining allowance, in the project's own order.
- * The ONLY producer of a card session, for every project and door (project
- * screen, cross-project session, home feed card pool).
+ * The ONLY producer of a card session that mixes reviews and new cards, for
+ * every project and door (project screen, cross-project session, home feed card
+ * pool). A session of reviews alone is `dueReviews` (server/dueTimes.js).
  */
 // `photoCards: false` leaves out the cards made from a topic's photos
 // (server/photoCards.js) BEFORE the new-card allowance is taken, for a
@@ -419,16 +434,8 @@ export function studyQueue(projectId, { now = new Date(), newLimit = null, stage
             ? counts.newPerDay
             : counts.newRemaining;
 
-    // Project identity travels with the card because the cross-project session
-    // badges each one with where it came from, and it is the same query.
     const rows = db.prepare(`
-        SELECT f.*, n.title AS node_title, n.parent_id, n.position AS node_position,
-               parent.position AS parent_position,
-               n.project_id, p.name AS project_name, p.color AS project_color
-        FROM live_flashcards f
-        JOIN live_nodes n ON n.id = f.node_id
-        JOIN live_projects p ON p.id = n.project_id
-        LEFT JOIN live_nodes parent ON parent.id = n.parent_id
+        ${SESSION_CARDS}
         WHERE n.project_id = ? AND (? IS NULL OR f.node_id = ?)
     `).all(projectId, stageId, stageId);
 
