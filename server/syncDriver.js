@@ -305,6 +305,7 @@ export function createSyncDriver(deps) {
         // may be on its way there, so this one never goes up unasked.
         if (holdsLibrary(here) && (holdsLibrary(there) || replaced)) {
             s.choice = { here, there: countsOf(there), replaced };
+            s.lastNewsAt = now();
             return;
         }
         if (holdsLibrary(here)) {
@@ -579,8 +580,12 @@ export function createSyncDriver(deps) {
     // ---- the clock ------------------------------------------------------------------
 
     function tick() {
-        if (!s.connection || s.removed || s.stopping || s.running || s.choice || s.handover) return;
+        if (!s.connection || s.removed || s.stopping || s.running || s.handover) return;
         const t = now();
+        if (s.choice) {
+            if (t - s.lastNewsAt >= NEWS_EVERY_MS) { s.lastNewsAt = t; ask(recount); }
+            return;
+        }
         if (s.retryAt) {
             if (t >= s.retryAt) { s.retryAt = null; kick('retry'); }
             return;
@@ -591,9 +596,28 @@ export function createSyncDriver(deps) {
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
-            const asking = checkNews().finally(() => { if (s.asking === asking) s.asking = null; });
-            s.asking = asking;
+            ask(checkNews);
         }
+    }
+
+    function ask(what) {
+        const asking = what().finally(() => { if (s.asking === asking) s.asking = null; });
+        s.asking = asking;
+    }
+
+    /**
+     * The question stays open as long as the person likes, while the other
+     * computer may still be sending its library: what both sides hold is
+     * counted again. A library with another id is not the one asked about;
+     * the press finds that out and asks anew (`master_changed`).
+     */
+    async function recount() {
+        const asked = s.choice;
+        try {
+            const there = await client().summary();
+            if (s.choice !== asked || there?.master !== s.choiceMaster) return;
+            s.choice = { ...asked, here: librarySummary(db), there: countsOf(there) };
+        } catch { /* the counts stay; a press says what is wrong */ }
     }
 
     async function checkNews() {

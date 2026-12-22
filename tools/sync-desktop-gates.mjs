@@ -706,9 +706,32 @@ const C = desktop('C');
     check('…with what each side holds', [st.choice.here.courses, st.choice.here.cards, st.choice.there.courses, st.choice.there.cards],
         [1, 2, masterSummary().courses, masterSummary().cards]);
     check('…and no round runs meanwhile', [C.driver.syncNow().ok, C.status().phase], [true, 'choose']);
+    // The other computer may still be sending: an open question shows what is there now.
+    const there = st.choice.there.courses;
+    Bd.run("INSERT INTO projects (name) VALUES ('Sent while asked')");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    course(C.db, 'Made while asked', 1, 1);
+    const asks = C.net.requests.length;
+    C.driver._tick();
+    await C.idle();
+    check('…a tick within the minute asks nothing', C.net.requests.length, asks);
+    clock += NEWS_EVERY_MS + 1000;
+    C.driver._tick();
+    await C.idle();
+    check('a minute on, an open question counts both sides again, and only that',
+        [C.status().phase, C.status().choice.there.courses, C.status().choice.here.courses, C.net.requests.slice(asks)],
+        ['choose', there + 1, 2, ['GET /api/sync/summary']]);
     check('an answer that is no answer is refused', C.driver.choose('both'), { refused: 'nothing_to_choose' });
+    // Answered while the count is under way: the late counts do not ask again.
+    clock += NEWS_EVERY_MS + 1000;
+    let slow = 0;
+    C.net.hook = async (url) => { if (url.includes('/api/sync/summary')) { slow++; await new Promise(r => setTimeout(r, 100)); } return null; };
+    C.driver._tick();
     C.driver.choose('account');
     await C.idle();
+    C.net.hook = null;
+    check('an answer given while the counts are read again stands', [slow, C.status().choice], [1, null]);
     const backups = readdirSync(C.dir).filter(f => f.startsWith('before-sync-'));
     check('"Keep my account\'s": this computer\'s library is saved first', backups.length, 1);
     const saved = new Database(join(C.dir, backups[0]), { readonly: true });
