@@ -42,9 +42,9 @@ const ARROW_LONGEST = 0.5;
 /** The longest a part's name may be in the lesson's own words (`lengthOf`).
  *  Longer is a sentence, which names no one part. */
 const NAMED_MAX = 64;
-/** ...and the longest line that may be copied whole: "The pale throat." names
- *  one part, a longer line several. */
-const WHOLE_MAX = 24;
+/** What stands between the parts a line lists. A line copied whole with one of
+ *  these in it names several; "The distinctive yellow wing bar." names one. */
+const LISTED = /[,;\u060c\u061b\u3001\uff0c\uff1b](?=.*[\p{L}\p{N}])/su;
 /** Scripts that set no space between words, or join endings to them (Korean).
  *  They say as much in fewer letters, so each of theirs counts for more. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
@@ -324,7 +324,7 @@ function namedIn(shows, words) {
     const keys = wordsOf(words);
     if (!keys.length) return false;
     const line = nameKey(shows);
-    if (lengthOf(words) > (nameKey(words) === line ? WHOLE_MAX : NAMED_MAX)) return false;
+    if (lengthOf(words) > NAMED_MAX || (nameKey(words) === line && LISTED.test(shows))) return false;
     const apart = shows.replace(new RegExp(UNSPACED, 'gu'), ' ');
     const there = new Set([...wordsOf(shows), ...wordsOf(apart)]);
     return keys.every(k => there.has(k) || (UNSPACED.test(k) && line.includes(k)));

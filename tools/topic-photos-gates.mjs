@@ -2027,8 +2027,9 @@ choiceReply = undefined;
         said('\uc9c0\ubd95', '\uc9c0\ubd95\uc758 \uace1\uc120\uc744 \ubcf4\uc138\uc694.')];
     ok('...a word is matched whole where the script sets spaces, and the whole line names no one part',
         same(wholeWords, [0, 1, 0, 0, 1, 0, 1]), JSON.stringify(wholeWords));
-    const short = ['The yellow cheeks and the black cap.', '\u53cd\u308a\u8fd4\u3063\u305f\u5c4b\u6839\u3068\u8ed2\u4e0b\u306e\u7d44\u7269\u3002', 'The pale throat.'].map(l => said(l, l));
-    ok('...nor does a short line of several parts, copied whole; a line that is one part\'s name does', same(short, [0, 0, 1]), JSON.stringify(short));
+    const short = ['Black cap, white cheeks.', '\u5c4b\u6839\u3001\u67f1\u3001\u57fa\u58c7\u3002',
+        'The distinctive yellow wing bar.', '\u6731\u8272\u306b\u5857\u3089\u308c\u305f\u5927\u304d\u306a\u9ce5\u5c45\u3002', 'The pale throat,'].map(l => said(l, l));
+    ok('...nor does a short line that lists several parts, copied whole; a line that is one part\'s name does', same(short, [0, 0, 1, 1, 1]), JSON.stringify(short));
     const scripts = [
         ['USB', '\u6ce8\u610fUSB\u63a5\u53e3\u548c\u91d1\u5c5e\u5916\u58f3\u3002'], ['30', '\u5074\u9762\u306e30\u306e\u6570\u5b57\u306b\u6ce8\u76ee\u3057\u307e\u3057\u3087\u3046\u3002'], ['USB', 'USB\ub97c \ubcf4\uc138\uc694.'],
         ['dougong (\u6597\u62f1) bracket sets', 'The dougong (\u6597\u62f1) bracket sets under the eaves.'],
