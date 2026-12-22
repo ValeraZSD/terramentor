@@ -86,7 +86,7 @@ f = at(410, ATLAS);
 check('…and on Atlas, Atlas stays in the rail', ATLAS >= 0 && f.shown.includes(ATLAS), JSON.stringify(f));
 
 // A 390px phone with the update button showing: four 44px touch icons on
-// the right and the 44px search, so not even "Projects" fits beside More.
+// the right and the 44px search, so not even "Courses" fits beside More.
 // It once fell through to More alone, and the page you were on was named
 // nowhere on screen.
 console.log('\n--- a phone with no room for a tab beside More ---');

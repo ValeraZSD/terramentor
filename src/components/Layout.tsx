@@ -295,11 +295,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     const location = useLocation();
     const settingsSection = view === 'settings' && sectionOf(parseSettingsHash(location.hash).tab) != null;
     const tabRail = isGlobalView && !phoneNav;
-    // No Schedule or Calendar tab: a project's dates are set and read on its
-    // Projects card, and its plan is the verdict in the course's own header.
+    // No Schedule or Calendar tab: a course's dates are set in its plan panel
+    // (its card's menu), and its plan is the verdict in the course's own header.
     const globalTabs = [
         { key: 'today' as const, label: t("Today") },
-        { key: 'projects' as const, label: t("Projects") },
+        { key: 'projects' as const, label: t("Courses") },
         { key: 'atlas' as const, label: t("Atlas") },
     ];
 
@@ -523,7 +523,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                                 // of a long name is often what tells two apart. The
                                 // size stops growing with the scale where a word
                                 // would no longer fit between the bar's icons.
-                                <h1 title={currentProject?.name} dir="auto" className="min-w-0 text-[min(1rem,4.6vw)] font-semibold leading-tight text-strong line-clamp-2 break-words">
+                                <h1 title={currentProject?.name} dir="auto" className="min-w-0 text-[clamp(0.875rem,4.6vw,1rem)] font-semibold leading-tight text-strong line-clamp-2 break-words">
                                     {currentProject?.name}
                                 </h1>
                             ) : isGlobalView && place ? (

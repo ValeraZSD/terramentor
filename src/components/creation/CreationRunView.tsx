@@ -240,7 +240,7 @@ export default function CreationRunView() {
                         )}
                         {summary && !hasOutline && (
                             <section>
-                                <h3 className="mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">{t("Project summary")}</h3>
+                                <h3 className="mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">{t("Course summary")}</h3>
                                 <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">{summary}</p>
                             </section>
                         )}
@@ -290,15 +290,15 @@ export default function CreationRunView() {
                         // Stopped with a course half written: finishing it is
                         // the way on, and what is there can be opened as it is.
                         <>
-                            <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Project")}</Button>
+                            <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>
                             <Button variant="primary" block={stacked} onClick={() => continueCreationRun(run.key)}>{t("Continue creating")}</Button>
                         </>
                     ) : foot === 'finished' ? (
-                        <Button variant="primary" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Go to Project")}</Button>
+                        <Button variant="primary" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
                     ) : foot === 'finished-study' ? (
                         // Start Studying keeps the place it had while the run went on.
                         <>
-                            <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Go to Project")}</Button>
+                            <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
                             <Button variant="primary" block={stacked} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>
                         </>
                     ) : foot === 'setup' ? (

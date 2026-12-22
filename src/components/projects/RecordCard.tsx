@@ -46,7 +46,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     const remove = async () => {
         setMenuOpen(false);
         const confirmed = await showConfirm({
-            title: t("Delete Project"),
+            title: t("Delete Course"),
             message: t("Delete \"{{name}}\" and all its contents? You can bring it back from Recently deleted in Settings.", { name: project.name }),
             confirmLabel: t("Delete"),
             variant: 'danger',

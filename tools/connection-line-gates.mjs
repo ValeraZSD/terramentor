@@ -19,7 +19,7 @@
  * counts as a verdict, a line or a kept answer is read from what is on screen
  * and what reached the network, never from the code's own flags. The real
  * store and Projects page are loaded in a page of their own for the loads:
- * no toast and no "No projects yet" while the computer is gone.
+ * no toast and no "No courses yet" while the computer is gone.
  *
  * --root runs the same cases against another checkout's sources (a worktree
  * of origin/main, say): before the fix the grader, card, check and drill
@@ -1066,7 +1066,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         const p = storePage(broken);
         await p.act(async () => { await p.useStore.getState().loadProjects(); });
         await p.flush();
-        check('a course-list load the server refused still says so', p.toasts().includes('Failed to load projects'), p.toasts().join(' | ') || 'no toast');
+        check('a course-list load the server refused still says so', p.toasts().includes('Failed to load courses'), p.toasts().join(' | ') || 'no toast');
         p.close();
     }
     {
@@ -1075,7 +1075,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         p.mount(p.el);
         await p.act(async () => { await p.useStore.getState().loadProjects(); });
         await p.flush();
-        check('the Projects page with the computer gone does not say there are no courses', !/No projects yet/.test(p.el.textContent),
+        check('the Projects page with the computer gone does not say there are no courses', !/No courses yet/.test(p.el.textContent),
             p.el.textContent.slice(0, 200));
         const failed = p.el.querySelector('[data-load-failed]');
         check('...it says the list is waiting for the computer, and comes back by itself (one shared state, not a blank page)',
@@ -1338,11 +1338,11 @@ console.log('--- loads and the Projects page with the computer gone ---');
         p.mount(p.el);
         await p.act(async () => { await p.useStore.getState().loadProjects(); });
         await p.flush();
-        check('...and with the computer there and no courses, it does', /No projects yet/.test(p.el.textContent), p.el.textContent.slice(0, 200));
+        check('...and with the computer there and no courses, it does', /No courses yet/.test(p.el.textContent), p.el.textContent.slice(0, 200));
         p.close();
     }
     // The computer comes back: the list that failed is asked for again, so the
-    // page shows the courses, not "No projects yet" from the failed load;
+    // page shows the courses, not "No courses yet" from the failed load;
     // whether the Projects page was open while it was gone or is opened after.
     for (const when of ['open while it was gone', 'opened after it came back']) {
         let back = false;
@@ -1358,13 +1358,13 @@ console.log('--- loads and the Projects page with the computer gone ---');
         await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
         await p.flush(); await p.flush();
         if (when !== 'open while it was gone') { p.mount(p.el); await p.flush(); }
-        check(`the computer comes back, Projects page ${when}: the course list is loaded again, no "No projects yet"`,
-            !/No projects yet/.test(p.el.textContent) && /Dutch word order/.test(p.el.textContent), p.el.textContent.slice(0, 200));
+        check(`the computer comes back, Projects page ${when}: the course list is loaded again, no "No courses yet"`,
+            !/No courses yet/.test(p.el.textContent) && /Dutch word order/.test(p.el.textContent), p.el.textContent.slice(0, 200));
         p.close();
     }
     const COURSE = { id: 1, uuid: 'p1', name: 'Dutch word order', kind: 'curriculum', status: 'active', topic_count: 3, completed_topic_count: 0 };
     // ...and while that reload is on its way, or if the server refuses it,
-    // the list is still unknown: no "No projects yet" with the line gone.
+    // the list is still unknown: no "No courses yet" with the line gone.
     for (const how of ['is still on its way', 'is refused']) {
         let back = false;
         const p = storePage((path) => {
@@ -1380,8 +1380,8 @@ console.log('--- loads and the Projects page with the computer gone ---');
         back = true;
         await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
         await p.flush(); await p.flush();
-        check(`the computer comes back and the course-list reload ${how}: no "No projects yet" for a list never loaded`,
-            wentDown && !p.serverDown() && !/No projects yet/.test(p.el.textContent), `went down: ${wentDown}; down now: ${p.serverDown()}; ${p.el.textContent.slice(0, 200)}`);
+        check(`the computer comes back and the course-list reload ${how}: no "No courses yet" for a list never loaded`,
+            wentDown && !p.serverDown() && !/No courses yet/.test(p.el.textContent), `went down: ${wentDown}; down now: ${p.serverDown()}; ${p.el.textContent.slice(0, 200)}`);
         p.close();
     }
     {

@@ -136,7 +136,7 @@ const SHOWN_MARKS = `[...document.querySelectorAll('[data-verdict]')]
  * views), the Dashboard's row that opens the plan, or anywhere else.
  */
 const SHOWN_WORDS = `${SHOWN_MARKS}.filter((e) => e.textContent.trim()).map((e) => {
-    const header = document.querySelector('nav[aria-label="Project views"]')?.parentElement;
+    const header = document.querySelector('nav[aria-label="Course views"]')?.parentElement;
     const where = e.closest('[data-pace-here]') ? 'the plan row' : header?.contains(e) ? 'header' : 'elsewhere';
     return \`\${where}: \${e.textContent.trim()}\`;
 })`;
@@ -156,8 +156,8 @@ const states = {
 
         console.log('\na dated course:');
         await page.go(`${course}/dashboard`, 'Next up');
-        await page.waitFor(`${tabsIn('Project views')}.includes('dashboard')`, 'the course views');
-        const views = await page.evaluate(`${tabsIn('Project views')}.join()`);
+        await page.waitFor(`${tabsIn('Course views')}.includes('dashboard')`, 'the course views');
+        const views = await page.evaluate(`${tabsIn('Course views')}.join()`);
         check('its views are Study, Dashboard, Outline and Vault', ['study', 'dashboard', 'tree', 'vault'].every((k) => views.split(',').includes(k)), views);
         check('...and neither a Timeline nor a Calendar', !/\b(timeline|calendar)\b/.test(views), views);
 
@@ -202,8 +202,8 @@ const states = {
             check(`${from} lands on ${to}`, landed === to, `still at ${landed}`);
         }
         // Where it landed is a screen that drew, not an address alone.
-        await page.waitFor(`${tabsIn('Project views')}.includes('dashboard')`, 'the course views after a redirect');
-        const current = await page.evaluate(`document.querySelector('nav[aria-label="Project views"] [aria-current="page"]')?.dataset.tab ?? ''`);
+        await page.waitFor(`${tabsIn('Course views')}.includes('dashboard')`, 'the course views after a redirect');
+        const current = await page.evaluate(`document.querySelector('nav[aria-label="Course views"] [aria-current="page"]')?.dataset.tab ?? ''`);
         check('...and the Dashboard is the view on screen', current === 'dashboard', current);
     },
 };

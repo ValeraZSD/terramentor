@@ -72,6 +72,7 @@ const { createDropFlash, DROP_FLASH_MS } = await bundle('src/utils/dropFlash.ts'
 const { moveChangesPlace, createNodeWriter } = await bundle('src/utils/dragOrder.ts', 'dragOrder.mjs');
 const { accentVars, accentTextSurface } = await bundle('src/utils/accentVars.ts', 'accentVars.mjs');
 const { themeRamp } = await bundle('src/utils/themeRamp.ts', 'themeRamp.mjs');
+const { BG_TOKENS } = await bundle('src/utils/designTokens.ts', 'designTokens.mjs');
 
 // ── The flash's clock ─────────────────────────────────────────────────────────
 console.log('\nthe flash: one start per drop, kept across a remount');
@@ -326,18 +327,24 @@ const items = [
     ['category card', 'src/components/CategoryCard.tsx', 'useDropFlash(`node:${node.id}`)'],
     ['board row', 'src/components/TreeItemRow.tsx', 'useDropFlash(`node:${node.id}`)'],
     ['Navigation row', 'src/components/Sidebar.tsx', 'useDropFlash(`node:${node.id}`)'],
-    // No overlay exception: the overlay is the card on screen until it lands.
-    ['project card', 'src/components/ProjectCard.tsx', 'useDropFlash(`project:${project.id}`)'],
+    // The Projects page's Reorder mode: the row is on screen from the drop.
+    ['reorder row', 'src/components/projects/ReorderList.tsx', 'useDropFlash(`project:${project.id}`)'],
 ];
 for (const [name, file, call] of items) {
     const text = src(file);
     check(`${name}: reads its flash by what it shows`, text.includes(call));
-    // The template literal that carries the class: the element whose edge
-    // the ring traces.
+    // The template literal (or `cx(...)` call) that carries the class: the
+    // element whose edge the ring traces.
+    let classes = '';
     const at = text.indexOf("${flash?.className ?? ''}");
-    const open = text.lastIndexOf('className={`', at);
-    const close = text.indexOf('`}', at);
-    const classes = at > -1 && open > -1 ? text.slice(open, close) : '';
+    if (at > -1) {
+        const open = text.lastIndexOf('className={`', at);
+        if (open > -1) classes = text.slice(open, text.indexOf('`}', at));
+    } else {
+        const inCx = text.indexOf('flash?.className)}');
+        const open = text.lastIndexOf('className={cx(', inCx);
+        if (inCx > -1 && open > -1) classes = text.slice(open, inCx);
+    }
     check(`${name}: puts the class on an element`, classes !== '');
     check(`${name}: that element animates no opacity (a bare \`transition\`, \`transition-opacity\` or \`transition-all\`)`,
         classes !== '' && !/\btransition(?![-\w])|transition-opacity|transition-all/.test(classes), classes.slice(0, 120));
@@ -418,8 +425,8 @@ check('category card: a card a row will go into is dashed in the ring\'s colour,
 const categoryOverlay = bodyOf('src/components/NodeTree.tsx', '{activeCategory && (', '</DragOverlay>');
 check('board: the category under the pointer carries the drag ring, not an accent border of its own',
     /\bdrag-ring\b/.test(categoryOverlay) && !/border-accent/.test(categoryOverlay), categoryOverlay.slice(0, 160));
-check('project card: the card being dragged, and the one under the pointer, carry the drag ring',
-    /isDragging \|\| isDragOverlay \? 'drag-ring'/.test(src('src/components/ProjectCard.tsx')));
+check('reorder row: the row being dragged carries the drag ring',
+    /isDragging && 'drag-ring/.test(src('src/components/projects/ReorderList.tsx')));
 
 // ── The stylesheet ────────────────────────────────────────────────────────────
 console.log('\nthe stylesheet: the drag ring, held on the drop and faded away, inside the edge, kept under reduced motion');
@@ -559,8 +566,11 @@ const ROW_FILLS = [
 ];
 // A category card a row goes into is outlined OUTSIDE its edge, on the board's
 // page (`Workspace.tsx`).
-const boardPage = src('src/components/Workspace.tsx').match(/overflow-hidden bg-slate-(\d+) dark:bg-slate-(\d+) min-w-0/);
-check('the board\'s page is where the contrast model reads it', !!boardPage);
+// The page is a token: its shades come from the same table the class does.
+const boardPage = /overflow-hidden bg-canvas min-w-0/.test(src('src/components/Workspace.tsx'))
+    ? ['bg-canvas', ...BG_TOKENS.canvas] : null;
+check('the board\'s page is where the contrast model reads it',
+    !!boardPage && ['light', 'dark'].every((mode) => themeRamp(mode, null)[boardPage[mode === 'dark' ? 2 : 1]] !== undefined));
 // A finished or archived project's card sat in a section dimmed as a whole
 // (`ProjectsGrid.tsx`), so card and ring both reached the eye mixed with the
 // page under it. Those courses now have their own Finished and Archived views,

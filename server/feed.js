@@ -1528,7 +1528,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     key: 'notice-clear', kind: 'notice',
                     message: projectScope
                         ? "That's everything this course has ready right now."
-                        : "That's everything for now — come back later or open a project to go deeper.",
+                        : "That's everything for now — come back later or open a course to go deeper.",
                 });
             }
         } else if (!excluded('notice-clear') && !roundHeld && !offers.length) {
@@ -1539,7 +1539,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 key: 'notice-clear', kind: 'notice',
                 message: projectScope
                     ? "You're all caught up in this course — every topic is finished and no review is due."
-                    : "You're all caught up — nothing scheduled, no reviews due. Open a project to get ahead.",
+                    : "You're all caught up — nothing scheduled, no reviews due. Open a course to get ahead.",
             });
         }
     }

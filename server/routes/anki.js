@@ -109,13 +109,13 @@ app.delete('/api/import/anki/:stagingId', (req, res) => {
 // has nowhere to put them); the JSON / .studyvault exporters carry those.
 app.get('/api/export/:projectId/anki', async (req, res) => {
     const projectId = Number(req.params.projectId);
-    if (!Number.isInteger(projectId)) return res.status(400).json(keyed('Invalid project id'));
+    if (!Number.isInteger(projectId)) return res.status(400).json(keyed('Invalid course id'));
     try {
         const { zip, stats } = await buildProjectApkg({ db, mediaStorage }, projectId);
         if (!stats.notes) {
             // An empty .apkg is a valid archive and a useless download; say why
             // rather than handing over a file that imports as nothing.
-            return res.status(404).json(keyed('This project has no flashcards to export.'));
+            return res.status(404).json(keyed('This course has no flashcards to export.'));
         }
         // Both headers go through `httpHeaders.js`: a header value is Latin-1,
         // so a non-Latin project name 500s in either of them without encoding.
@@ -138,8 +138,9 @@ app.get('/api/export/:projectId/anki', async (req, res) => {
         res.on('close', () => { if (!res.writableEnded) stream.destroy(); });
         return stream.pipe(res);
     } catch (err) {
+        // ankiExport.js throws `No such project: <id>` (a program message, not a key).
         const missing = String(err?.message || '').startsWith('No such project');
-        if (missing) return res.status(404).json(keyed('No such project'));
+        if (missing) return res.status(404).json(keyed('No such course'));
         return res.status(500).json(errorBody(err));
     }
 });

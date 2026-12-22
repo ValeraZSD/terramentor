@@ -325,7 +325,7 @@ export default function Workspace() {
                         />
                     )}
                     <nav
-                        aria-label={tr("Project views")}
+                        aria-label={tr("Course views")}
                         className="grid flex-1 min-w-0 gap-1"
                         style={{ gridTemplateColumns: `repeat(${viewTabs.length}, minmax(0, 1fr))` }}
                     >
@@ -397,7 +397,7 @@ export default function Workspace() {
                 {/* The views are routes, so this is a `nav` and the tab you are on
                     is `aria-current="page"`: a tab pattern would owe arrow-key
                     behaviour and panels this rail does not have. */}
-                <nav ref={tabRailRef} aria-label={tr("Project views")} data-fade={railFade} className="rail-scroll flex items-center gap-1 min-w-[9rem] flex-1 overflow-x-auto">
+                <nav ref={tabRailRef} aria-label={tr("Course views")} data-fade={railFade} className="rail-scroll flex items-center gap-1 min-w-[9rem] flex-1 overflow-x-auto">
                     {!studyView && !nothingToNavigate && (
                         <IconButton
                             size="sm"

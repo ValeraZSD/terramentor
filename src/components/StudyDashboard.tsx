@@ -275,7 +275,7 @@ export default function StudyDashboard() {
                     pre-filled, not sent. */}
                 <ToolRow
                     icon={MessageSquare}
-                    title={tr("Ask about this project")}
+                    title={tr("Ask about this course")}
                     hint={tr("What to focus on, what to drop, how the deadline is looking")}
                     onClick={() => openAssistant(
                         `How am I doing in "${project.name}"? What should I focus on next, and what should I drop?`

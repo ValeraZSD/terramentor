@@ -30,7 +30,7 @@ app.post('/api/authoring/outline-brief', (req, res) => {
 app.get('/api/projects/:projectId/authoring/phases', (req, res) => {
     const projectId = Number(req.params.projectId);
     const project = db.prepare('SELECT id, name FROM live_projects projects WHERE id = ?').get(projectId);
-    if (!project) return res.status(404).json(keyed('Project not found'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
 
     const phases = db.prepare(`
         SELECT id, title FROM live_nodes nodes
@@ -69,13 +69,13 @@ app.get('/api/projects/:projectId/authoring/phases', (req, res) => {
 app.get('/api/projects/:projectId/authoring/material-brief', (req, res) => {
     const projectId = Number(req.params.projectId);
     const project = db.prepare('SELECT id, name, description, content_language FROM live_projects projects WHERE id = ?').get(projectId);
-    if (!project) return res.status(404).json(keyed('Project not found'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
 
     const phaseId = Number(req.query.phaseId);
     const phase = phaseId
         ? db.prepare('SELECT id, title FROM live_nodes nodes WHERE id = ? AND project_id = ?').get(phaseId, projectId)
         : null;
-    if (phaseId && !phase) return res.status(404).json(keyed('Phase not found in this project'));
+    if (phaseId && !phase) return res.status(404).json(keyed('Phase not found in this course'));
 
     // "Unwritten" = no attached reading AND an Overview still the length of a
     // signpost (MATERIAL_MIN_CHARS): pass two writes into the Overview.
@@ -121,7 +121,7 @@ app.get('/api/projects/:projectId/authoring/material-brief', (req, res) => {
 app.post('/api/projects/:projectId/authoring/material', (req, res) => {
     const projectId = Number(req.params.projectId);
     const project = db.prepare('SELECT id, name FROM live_projects projects WHERE id = ?').get(projectId);
-    if (!project) return res.status(404).json(keyed('Project not found'));
+    if (!project) return res.status(404).json(keyed('Course not found'));
 
     let payload;
     try {
@@ -144,7 +144,7 @@ app.post('/api/projects/:projectId/authoring/material', (req, res) => {
 
     if (!matches.length) {
         return res.status(400).json({
-            ...keyed('None of the topics in this file matched a topic in this project.'),
+            ...keyed('None of the topics in this file matched a topic in this course.'),
             unmatched,
             warnings: payload.warnings,
         });

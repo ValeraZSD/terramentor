@@ -163,7 +163,7 @@ export interface Destination {
 
 const DESTINATIONS: Record<DestinationKey, Destination> = {
     today: { key: 'today', path: '/', label: k('Today') },
-    projects: { key: 'projects', path: '/projects', label: k('Projects') },
+    projects: { key: 'projects', path: '/projects', label: k('Courses') },
     atlas: { key: 'atlas', path: '/atlas', label: k('Atlas') },
     settings: { key: 'settings', path: '/settings', label: k('Settings') },
 };

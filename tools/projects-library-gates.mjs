@@ -19,9 +19,11 @@
 //     their counts always on the switch so a course that left Active is never
 //     "gone"; the view is in the address (`?show=finished|archived`);
 //   - no find field of its own: the top bar's search finds a course in any view.
-// The card says what the course holds ("2 / 5 topics", "· 3 phases" when it
-// has phases), names its source under its name when it was made from a link or
-// a file, and carries the writing and failed states itself. The page's column
+// The card says what the course holds ("2 / 5 topics"), how far along it is and
+// its one action; its source is one press away in its menu; it carries the
+// writing and failed states itself. The courses behind schedule are named once,
+// in one line above the cards, never by a pill on each; the order changes in a
+// Reorder mode, never by a handle on every card. The page's column
 // is as wide as its cards and centred, so a library of one or two courses is
 // not a card pinned to the left with an empty half beside it.
 //
@@ -149,7 +151,7 @@ const rowOf = (p) => {
 const settle = async (act) => { await act(async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }); };
 
 /** Mount the page on `path` over `lib`; returns what a case reads and presses. */
-async function page(path, lib = LIB) {
+async function page(path, lib = LIB, overview = []) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
     w.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
@@ -166,6 +168,7 @@ async function page(path, lib = LIB) {
         if (/\/api\/projects(\?|$)/.test(u)) return json(current);
         if (/\/api\/short-courses(\?|$)/.test(u)) return json({ courses: current.filter(p => p.made_from && !p.phase_count && p.status !== 'archived').map(rowOf) });
         if (/\/api\/short-courses\/\d+\/retry$/.test(u)) return json({ projectId: Number(u.match(/(\d+)\/retry$/)[1]), taskId: 't1' });
+        if (/\/api\/schedule\/overview$/.test(u)) return json({ projects: overview });
         return new Promise(() => { });
     };
     w.eval(bundle);
@@ -189,7 +192,7 @@ async function page(path, lib = LIB) {
     const card = (name) => [...(grid()?.children ?? [])].find(c => c.querySelector(`button[aria-label="Open ${name}"]`)) ?? null;
     const press = async (node) => { await act(async () => { node.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); }); await settle(act); };
     return {
-        text, radios, radio, find, fill, el, grid, card, press, asked, doc: w.document, where: () => w.__where,
+        text, radios, radio, find, fill, el, grid, card, press, asked, doc: w.document, where: () => w.__where, store: () => useStore.getState(),
         /** The library changes under the page (a course deleted, moved, finished). */
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
         /** Names from `names` on screen, in the order they are drawn. */
@@ -221,8 +224,30 @@ section('Active: every course being studied on one grid of the same card');
     const onGrid = ACTIVE.filter(n => pg.card(n));
     check('every active course is a card on the one grid: none on a strip of its own', same(onGrid, ACTIVE), `on the grid: ${onGrid.join(', ')}`);
     check('…and the grid holds nothing else', pg.grid()?.children.length === ACTIVE.length, String(pg.grid()?.children.length));
+    // A screen reader moves card to card by heading, and the axe scan waits on `[data-card-grid] h3`.
+    const heads = [...(pg.grid()?.querySelectorAll('h3') ?? [])];
+    check('each card names its course in a heading under the page\'s h2',
+        heads.length === ACTIVE.length && ACTIVE.every(n => pg.card(n)?.querySelector('h3 button')?.textContent.trim() === n)
+            && !!pg.el.querySelector('h2'),
+        heads.map(h => h.textContent.trim()).join(' | ') || 'no h3 on the grid');
     check('no "Short courses" heading, no second heading over the grid', !/Short courses/.test(pg.text()) && !/Courses ·/.test(pg.text()), pg.text().slice(0, 200));
     check('every course in the learner\'s own order', same(shown, ACTIVE), shown.join(' · '));
+    // A one-line name beside the mark put the counts a line higher than a
+    // two-line name did, so a row's counts and names sat at two heights. The
+    // first line holds only the mark, the name and the menu, two names high;
+    // the counts sit in the footer over the bar they explain.
+    const heads2 = ACTIVE.map(n => pg.card(n)?.querySelector('[data-card-head]'));
+    check('every card\'s first line is the mark, the name and the menu, two name lines high',
+        heads2.every(h => h && h.children.length === 3 && h.querySelector('h3') && /(^|\s)min-h-11(\s|$)/.test(h.className) && !h.querySelector('[data-row="counts"], [data-row="state"]')),
+        heads2.map(h => h ? `${h.children.length}:${h.className}` : 'none').join(' | '));
+    // Volcanoes and Coral reefs are being written or failed: their footer says that instead.
+    const written = ACTIVE.filter(n => !pg.card(n)?.querySelector('[data-row="state"]'));
+    check('…and its counts sit in the footer with the bar and the percent',
+        written.length === ACTIVE.length - 2 && written.every(n => { const f = pg.card(n)?.querySelector('.mt-auto'); return !!f?.querySelector('[data-row="counts"]') && !!f.querySelector('[data-row="percent"]'); }),
+        written.filter(n => !pg.card(n)?.querySelector('.mt-auto [data-row="counts"]')).join(', ') || `${written.length} written`);
+    check('…and a course being written or failed says so in its footer too',
+        ACTIVE.filter(n => !written.includes(n)).every(n => !!pg.card(n)?.querySelector('.mt-auto [data-row="state"]')), 'a state line outside the footer');
+    check(`a grid of ${ACTIVE.length} courses is not "few": its cards stay short`, pg.grid()?.hasAttribute('data-few') === false, String(pg.grid()?.getAttribute('data-few')));
     check('the page never asks for a list of short courses', !pg.asked.some(a => /\/api\/short-courses(\?|$)/.test(a)), pg.asked.join(' | '));
     check('the switch says how many are in each view',
         pg.count('Active') === ACTIVE.length && pg.count('Finished') === 3 && pg.count('Archived') === 2,
@@ -233,26 +258,29 @@ section('Active: every course being studied on one grid of the same card');
 }
 
 // ---- 1b. what each card says ---------------------------------------------------
-section('the card says what the course holds, and where it came from');
+section('the card says what the course holds, how far along, and its one action');
 {
     const pg = await page('/projects');
     const say = (name) => pg.card(name)?.textContent ?? '';
-    check('a course in phases: "2 / 6 topics · 3 phases"', /2 \/ 6 topics · 3 phases/.test(say('Organic chemistry')), say('Organic chemistry'));
-    check('a course with no phases: its topics, and no phase count', /0 \/ 3 topics/.test(say('Bread baking')) && !/phase/i.test(say('Bread baking')), say('Bread baking'));
-    check('…made by hand too', /2 \/ 5 topics/.test(say('Knife skills')) && !/phase/i.test(say('Knife skills')), say('Knife skills'));
-    // A narrow card wraps the range after its dash, never inside a date ("Jan" over "11, 2027").
-    const strip = [...(pg.card('Organic chemistry')?.querySelectorAll('button') ?? [])].map(b => b.textContent ?? '').find(s => /2027/.test(s)) ?? '';
-    const ends = strip.replace(/^.*?:\s*/, '').split(/[–—]/).map(s => s.trim());
-    check('a course\'s dates wrap only at the dash, never inside a date',
-        ends.length === 2 && ends.every(e => /\d/.test(e) && !/[ \t\n]/.test(e)), JSON.stringify(strip));
+    check('a course in phases: its topics', /2 \/ 6 topics/.test(say('Organic chemistry')), say('Organic chemistry'));
+    check('a course with no phases: its topics', /0 \/ 3 topics/.test(say('Bread baking')), say('Bread baking'));
+    check('…made by hand too', /2 \/ 5 topics/.test(say('Knife skills')), say('Knife skills'));
     check('no card counts "items"', !ACTIVE.some(n => /\bitems?\b/.test(say(n))), ACTIVE.map(say).find(t => /\bitems?\b/.test(t)) ?? '');
-    const sourceOf = (name) => pg.card(name)?.querySelector('[data-row="source"]')?.textContent?.trim() ?? null;
-    check('a course made from a page names its site under its name', sourceOf('Bread baking') === 'example.org', String(sourceOf('Bread baking')));
-    check('…from a file, the file', sourceOf('Tide pools') === 'tides.pdf', String(sourceOf('Tide pools')));
-    check('…from several sources, the first and how many more', /^youtube\.com\s*\+2 more$/.test(sourceOf('Puppy training') ?? ''), String(sourceOf('Puppy training')));
-    check('a course written from its title alone, or made by hand, names no source',
-        sourceOf('Sailing knots') === null && sourceOf('Knife skills') === null && sourceOf('Organic chemistry') === null,
-        [sourceOf('Sailing knots'), sourceOf('Knife skills'), sourceOf('Organic chemistry')].join(' | '));
+    // Its title, its menu and ONE action: the dates, the pace, a drag handle
+    // and a source line made a card half a phone tall.
+    const controls = (name) => [...(pg.card(name)?.querySelectorAll('button, a[href]') ?? [])]
+        .filter(b => b.getAttribute('data-row') !== 'title' && b.getAttribute('aria-haspopup') !== 'menu')
+        .map(b => b.textContent.trim());
+    check('a written course\'s card has one action besides its title and menu: Study',
+        ['Organic chemistry', 'Bread baking', 'Knife skills'].every(n => same(controls(n), ['Study'])),
+        ['Organic chemistry', 'Bread baking', 'Knife skills'].map(n => `${n}: ${controls(n).join(', ')}`).join(' | '));
+    // A fill in each course's colour on every card made a grid of loud hues
+    // that said nothing; the colour is the icon tile and the bar.
+    const study = pg.card('Organic chemistry')?.querySelector('button[title="Study Organic chemistry"]');
+    check('…an outlined Study, not a fill in the course colour', !!study && !study.classList.contains('bg-accent') && study.classList.contains('border'),
+        study?.className ?? 'no Study');
+    check('…and a course that has dates shows neither them nor a pace on its card',
+        !/2026|2027|pace|behind/i.test(say('Organic chemistry')), say('Organic chemistry'));
     const menuOf = async (name) => {
         const btn = pg.card(name)?.querySelector('button[aria-haspopup="menu"]');
         if (!btn) return [];
@@ -269,14 +297,124 @@ section('the card says what the course holds, and where it came from');
     pg.close();
 }
 
+// ---- 1b'. behind schedule, said once; the order, changed in its own mode ---------
+section('the courses behind schedule are named once, above the cards');
+{
+    const V = (band, deadline) => ({
+        unit: 'topics', band, early: false, open: 4, deadline, daysLeft: 30, needed: 2, recent: 1, best: 1, bestStretch: null,
+        fits: 2, weeksOfData: 4, quietWeeks: 0, ranges: { recent: null, best: null }, owner: 'learner', fixed: false, offers: [],
+    });
+    const R = (p, extra) => ({
+        id: p.id, name: p.name, color: p.color, icon: p.icon, position: p.position, status: 'active',
+        start_date: p.start_date, deadline: p.deadline, study_days: '[1,2,3,4,5]',
+        openLeaves: 4, totalLeaves: 6, scheduledLeaves: 6, firstScheduledStart: p.start_date, lastScheduledEnd: p.deadline,
+        cardCount: 0, seenCardCount: 0, teaches: true, verdict: V('on_track', p.deadline), ...extra,
+    });
+    const dated = (name, start_date, deadline) => ({ ...LIB.find(p => p.name === name), start_date, deadline });
+    const lib = LIB.map(p => ({
+        'Linear algebra': dated('Linear algebra', '2026-11-01', '2027-02-01'),
+        'Dutch grammar': dated('Dutch grammar', '2026-11-01', '2027-02-01'),
+        'Knife skills': dated('Knife skills', '2026-11-01', '2027-02-01'),
+        'Bread baking': dated('Bread baking', '2026-11-01', '2027-02-01'),
+        'Puppy training': dated('Puppy training', '2026-11-01', '2027-02-01'),
+    })[p.name] ?? p);
+    const by = (name) => lib.find(p => p.name === name);
+    const overview = [
+        // Under pace for the date it has: named, with its pill.
+        R(by('Organic chemistry'), { verdict: V('under_pace', '2027-01-11') }),
+        // On pace, but topics planned past its date: named, with the fix.
+        R(by('Linear algebra'), { lastScheduledEnd: '2027-03-01' }),
+        // On pace, every topic inside its dates: not named.
+        R(by('Dutch grammar')),
+        // Topics outside its dates, but none left open: history, not named.
+        R(by('Knife skills'), { openLeaves: 0, lastScheduledEnd: '2027-03-01' }),
+        // A verdict for a date it no longer has: stale, not named.
+        R(by('Bread baking'), { verdict: V('out_of_reach', '2026-12-01') }),
+        // On pace, topics planned before its start but none past its date: early, not behind.
+        R(by('Puppy training'), { firstScheduledStart: '2026-10-01' }),
+    ];
+    const pg = await page('/projects', lib, overview);
+    const line = pg.el.querySelector('[data-behind-line]');
+    check('one line says how many are behind', /^2 courses are behind schedule/.test(line?.querySelector('summary')?.textContent?.trim() ?? ''), line?.textContent?.slice(0, 200) ?? 'no line');
+    const rows = [...(line?.querySelectorAll('[data-row="behind"]') ?? [])];
+    const named = rows.map(r => r.textContent);
+    check('it names the course under pace and the one with topics outside its dates, and no other',
+        rows.length === 2 && /Organic chemistry/.test(named[0]) && /Linear algebra/.test(named[1]), named.join(' | '));
+    check('…the one under pace with its pill', /Behind schedule/.test(named[0]), named[0] ?? '');
+    // The label replaces the button's content, so the pill and its sentence must be its description.
+    const described = (rows[0]?.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)
+        .map(id => pg.doc.getElementById(id)?.textContent ?? '').join(' ');
+    check('…and a screen reader hears that pill and its sentence, not only the name',
+        /Behind schedule/.test(described) && described.length > 'Behind schedule'.length + 10, described || 'no description');
+    // The list's job is to name them: cut to one line on a phone, every long name lost its end.
+    check('…each name may wrap to two lines rather than being cut to one', rows.length > 0 && rows.every(r => !r.querySelector('.truncate') && r.querySelector('.line-clamp-2')),
+        rows.map(r => r.querySelector('[title]')?.className ?? 'no name').join(' | '));
+    check('no card carries a pace or a warning of its own', !ACTIVE.some(n => /Under pace|planned outside|behind/i.test(pg.card(n)?.textContent ?? '')));
+    await pg.press(rows[0]);
+    check('a name opens that course\'s plan', pg.store().showScheduleModal === true && pg.store().scheduleModalProjectId === 1,
+        `${pg.store().showScheduleModal} ${pg.store().scheduleModalProjectId}`);
+    const fix = [...line.querySelectorAll('button')].find(b => /Reschedule topics/.test(b.textContent));
+    // The card shows no dates any more, so the sentence names whose they are.
+    check('the course with topics outside its dates offers to lay them out again', !!fix && /outside the course's dates/.test(fix.closest('li')?.textContent ?? ''));
+    if (fix) await pg.press(fix);
+    check('…which writes the course\'s schedule over its own dates', pg.asked.includes('POST /api/projects/2/schedule'), pg.asked.filter(a => /schedule/.test(a)).join(' | '));
+    pg.close();
+
+    const quiet = await page('/projects');
+    check('with nothing behind there is no line', !quiet.el.querySelector('[data-behind-line]'));
+    quiet.close();
+}
+
+section('the order changes in Reorder mode, not on the cards');
+{
+    const pg = await page('/projects');
+    check('no card carries a drag handle', !pg.grid()?.querySelector('[data-row="drag-handle"]'));
+    const toggle = () => pg.el.querySelector('button[data-reorder-toggle]');
+    // It says what it does next; a pressed state on a name that changes reads "Done, pressed".
+    check('Active has a Reorder button, a plain button and not a toggle', toggle()?.textContent.trim() === 'Reorder' && !toggle()?.hasAttribute('aria-pressed'),
+        toggle()?.outerHTML.slice(0, 120) ?? 'none');
+    await pg.press(toggle());
+    const list = pg.el.querySelector('[data-reorder-list]');
+    const names = [...(list?.querySelectorAll('li') ?? [])].map(li => ACTIVE.find(n => li.textContent.includes(n)));
+    check('pressed, the cards become one list in the learner\'s order', !pg.grid() && same(names, ACTIVE), names.join(' · '));
+    check('…each with a handle and both arrows', [...(list?.querySelectorAll('li') ?? [])].every(li =>
+        li.querySelector('[data-row="drag-handle"]') && li.querySelector('button[aria-label="Move earlier"]') && li.querySelector('button[aria-label="Move later"]')));
+    const first = list?.querySelector('li');
+    check('…the first cannot move earlier', first?.querySelector('button[aria-label="Move earlier"]')?.disabled === true);
+    // The list's divider is each row's top border: a rounded row bends it at
+    // every seam, two curves stacked between rows.
+    const roundAtRest = [...(list?.querySelectorAll('li') ?? [])].filter(li => li.classList.contains('rounded-xl'));
+    check('…rows are square at rest, only the end rows follow the list\'s corners', roundAtRest.length === 0
+        && [...(list?.querySelectorAll('li') ?? [])].every(li => li.classList.contains('first:rounded-t-xl') && li.classList.contains('last:rounded-b-xl')),
+        roundAtRest.map(li => li.className).join(' | ') || 'end-row classes missing');
+    check('…and the button says Done', toggle()?.textContent.trim() === 'Done' && !toggle()?.hasAttribute('aria-pressed'));
+    // Ten rows of "Move earlier": each arrow says whose row it moves.
+    const firstName = first?.querySelector('bdi')?.textContent;
+    const arrowSays = (b) => (b?.getAttribute('aria-describedby') ?? '').split(' ').map(id => pg.doc.getElementById(id)?.textContent ?? '').join(' ');
+    check('…each arrow is described by its course\'s name', !!firstName
+        && arrowSays(first.querySelector('button[aria-label="Move later"]')) === firstName
+        && arrowSays(first.querySelector('button[aria-label="Move earlier"]')) === firstName,
+        arrowSays(first?.querySelector('button[aria-label="Move later"]')) || 'no description');
+    await pg.press(first.querySelector('button[aria-label="Move later"]'));
+    check('Move later writes the new order', pg.asked.some(a => a === 'PUT /api/projects/reorder'), pg.asked.filter(a => /reorder/.test(a)).join(' | ') || 'no write');
+    await pg.press(toggle());
+    check('Done brings the cards back', !!pg.grid() && !pg.el.querySelector('[data-reorder-list]'));
+    await pg.press(pg.radio('Finished'));
+    check('Finished has no Reorder: it is in the order courses ended', !toggle());
+    pg.close();
+    const one = await page('/projects', LIB.map(p => (p.status ?? 'active') === 'active' && p.name !== 'Organic chemistry' ? { ...p, status: 'archived' } : p));
+    check('one active course has nothing to reorder: no button', !one.el.querySelector('button[data-reorder-toggle]'));
+    one.close();
+}
+
 // ---- 1c. a course while its topics are written, and after that failed -------------
 section('writing and failed sit on the card itself');
 {
     const pg = await page('/projects');
     const volcano = pg.card('Volcanoes');
     check('a course being written says so on its card', /Writing the topics…/.test(volcano?.textContent ?? ''), volcano?.textContent ?? 'not on the grid');
-    check('…with no Study, no count and no dates to set yet',
-        !!volcano && !volcano.querySelector('button[title="Study Volcanoes"]') && !/topics? ·|\d+ \/ \d+ topics?/.test(volcano.textContent) && !/Set dates/.test(volcano.textContent),
+    check('…with no Study and no count',
+        !!volcano && !volcano.querySelector('button[title="Study Volcanoes"]') && !/topics? ·|\d+ \/ \d+ topics?/.test(volcano.textContent),
         volcano?.textContent ?? '');
     const coral = pg.card('Coral reefs');
     check('a course whose topics could not be written says so on its card', /Its topics could not be written\./.test(coral?.textContent ?? ''), coral?.textContent ?? 'not on the grid');
@@ -299,6 +437,10 @@ section('writing and failed sit on the card itself');
         volcanoMenu.length > 0 && coralMenu.length > 0 && !shut.some(s => volcanoMenu.includes(s) || coralMenu.includes(s)),
         `${volcanoMenu.join(', ')} | ${coralMenu.join(', ')}`);
     check('…a course with its topics still offers both', shut.every(s => breadMenu.includes(s)), breadMenu.join(', '));
+    // Dates live in the plan panel, reached from the menu: the card shows none.
+    const plan = /^(Set dates|Open plan)$/;
+    check('a written course\'s menu reaches its dates', breadMenu.some(s => plan.test(s)), breadMenu.join(', '));
+    check('…a course being written has no dates to set yet', volcanoMenu.length > 0 && !volcanoMenu.some(s => plan.test(s)), volcanoMenu.join(', '));
     const before = pg.asked.length;
     if (again) await pg.press(again);
     const after = pg.asked.slice(before);
@@ -435,6 +577,39 @@ section('the page stays usable when the library changes under it');
         pg.text().includes('Kanji deck') && pg.text().includes('120 / 400 cards met') && !pg.text().includes('0 / 0 topics'),
         pg.text().slice(0, 200));
     pg.close();
+}
+{
+    // A taught import prints both counts. The dot between them is drawn by
+    // CSS in the second count's start padding, clipped when that count starts
+    // a line, so a wrap never leaves "·" hanging at a line's end (Dutch at
+    // laptop width did).
+    const both = [...LIB, P(31, 'Dutch verbs', { topic_count: 41, completed_topic_count: 6, card_count: 297, seen_card_count: 63, teaches: true })];
+    const pg = await page('/projects', both);
+    const row = pg.card('Dutch verbs')?.querySelector('[data-row="counts"]');
+    const units = [...(row?.querySelectorAll('.whitespace-nowrap') ?? [])].map(u => u.textContent);
+    check('a course with topics and cards prints both counts, each one unit',
+        units.length === 2 && units[0] === '6 / 41 topics' && units[1] === '63 / 297 cards met', units.join(' | ') || 'no counts row');
+    check('…and the dot between them is no text a wrap can strand', !!row && !row.textContent.includes('·') && !!row.querySelector('[data-sep]'),
+        row?.textContent ?? 'no counts row');
+    pg.close();
+}
+{
+    // Three short cards on a wide screen read as unfinished: a grid of few
+    // courses says what each is about, by CSS only where it has the room
+    // (a phone's one column keeps Study on the screen).
+    const few = LIB.filter(p => p.status !== 'active' || ['Organic chemistry', 'Linear algebra', 'Dutch grammar'].includes(p.name))
+        .map(p => (p.name === 'Linear algebra' ? { ...p, description: 'Vectors, matrices and the maps between them.' } : p));
+    const pg = await page('/projects', few);
+    check('a grid of three courses is "few"', pg.grid()?.hasAttribute('data-few') === true, String(pg.grid()?.outerHTML.slice(0, 120)));
+    const desc = pg.card('Linear algebra')?.querySelector('[data-card-desc]');
+    check('…and a card says what its course is about, under the name', desc?.textContent === 'Vectors, matrices and the maps between them.'
+        && !!pg.card('Linear algebra')?.querySelector('[data-card-head] + [data-card-desc]'), desc?.outerHTML ?? 'no description');
+    check('…a course with no description draws no empty line', !pg.card('Organic chemistry')?.querySelector('[data-card-desc]'), 'an empty description line');
+    pg.close();
+    const css = (await import('node:fs')).readFileSync(resolve(root, 'src/index.css'), 'utf8');
+    const rule = css.match(/@container \(min-width: 40rem\) \{\s*\[data-card-grid\]\[data-few\] \[data-card-desc\] \{[^}]*display: -webkit-box/);
+    check('the description is hidden unless the grid is few and at least 40rem wide (index.css)',
+        !!rule && /\[data-card-desc\] \{\s*display: none;/.test(css) && /\[data-card-grid\]\[data-few\] \{\s*container-type: inline-size;/.test(css), rule ? 'rule found' : 'no rule');
 }
 {
     // An imported course can carry any string as a date.
