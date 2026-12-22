@@ -12,6 +12,10 @@ const ASK_KEY = 'about_you_ask';
 const PROFILE_MAX = 3000;     // Settings' own cap on the learner profile
 const LATE_MS = 3000;         // a card later than this would push down a lesson being read
 
+// Words typed and not saved. Today goes away when its reader opens Settings or
+// a look-back, and the card that comes back after it picks them up.
+let draft = '';
+
 /**
  * About you, asked on Today once a first lesson has been read.
  *
@@ -31,8 +35,9 @@ export default function AboutYouCard() {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const [show, setShow] = useState(false);
-    const [open, setOpen] = useState(false);
-    const [text, setText] = useState('');
+    const [open, setOpen] = useState(draft.trim() !== '');
+    const [text, setText] = useState(draft);
+    const write = (words: string) => { draft = words; setText(words); };
     const [saving, setSaving] = useState(false);
     const id = useId();
     const sectionRef = useRef<HTMLElement>(null);
@@ -43,7 +48,8 @@ export default function AboutYouCard() {
         const opened = performance.now();
         (async () => {
             const s = await api.getSettings();
-            if (s[ASK_KEY] !== 'true' || !s.first_lesson_read_at || String(s.user_profile ?? '').trim()) return;
+            if (s[ASK_KEY] !== 'true' || !s.first_lesson_read_at) return;
+            if (String(s.user_profile ?? '').trim() && !draft.trim()) return;
             const status = await api.getAIStatus();
             if (live && isAIUsable(status) && performance.now() - opened < LATE_MS) setShow(true);
         })().catch(() => { /* asked again next visit */ });
@@ -95,8 +101,8 @@ export default function AboutYouCard() {
             // Another tab or a chat may have written it since Today opened.
             const before = String((await api.getSettings()).user_profile ?? '').trim();
             const next = before ? `${before}\n${mine}` : mine;
-            // Never cut and never reported saved: the words stay in the field
-            // while Today is open, to be copied or shortened.
+            // Never cut and never reported saved: the words stay in the field,
+            // and are still there after the trip to Settings the message asks for.
             if (next.length > PROFILE_MAX) {
                 addToast('error', t("About you is full. Remove a line in Settings, Learning, then add this one."));
                 setSaving(false);
@@ -104,6 +110,7 @@ export default function AboutYouCard() {
             }
             await api.setSetting('user_profile', next);
             noteAboutYou(next);
+            write('');
         } catch (e) {
             addToast('error', t("Failed to save learner profile"), e instanceof Error ? e.message : undefined);
             setSaving(false);
@@ -147,7 +154,7 @@ export default function AboutYouCard() {
                         rows={4}
                         maxLength={PROFILE_MAX}
                         value={text}
-                        onChange={e => setText(e.target.value)}
+                        onChange={e => write(e.target.value)}
                         aria-label={t("What do you do, and what do you already know?")}
                         aria-describedby={`${id}-note`}
                         placeholder={t("e.g. second-year nursing student; comfortable with algebra, rusty on statistics")}

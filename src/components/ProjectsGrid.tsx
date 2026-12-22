@@ -177,7 +177,7 @@ export default function ProjectsGrid() {
     const dragA11y = useDragA11y(projectName, { positions: true });
     const sayMoved = useMovedSay();
 
-    // "Create your first course" (the welcome's last step) and the Getting
+    // The end of the welcome ("Continue" or "Create your first course") and the Getting
     // started card's "New course" arrive asking for the creation dialog, not
     // the list it sits behind. The request is cleared as it is taken, so Back
     // and a reload show the list.

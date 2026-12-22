@@ -5,7 +5,7 @@ import { api } from '../api';
  * Whether About you (the `user_profile` row) has anything in it, for the
  * assistant's "Uses About you" line. Read when the drawer opens and again after
  * a line is added or taken back from a chat; a screen that writes the row
- * itself (Settings, the welcome screen) says what it wrote (`noteAboutYou`),
+ * itself (Settings, Today's card) says what it wrote (`noteAboutYou`),
  * so a drawer docked beside it never shows a stale line. `saves` counts those
  * saves: a "Remember this?" card that found its line already there asks again.
  */

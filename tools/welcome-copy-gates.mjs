@@ -28,6 +28,7 @@
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -376,8 +377,14 @@ const cardWith = async (rows, status = FIXED) => {
         return null;
     });
     const { useStore, mountCard, act } = w.__gate;
-    const r = mountCard(w.document.getElementById('root'));
+    let r = mountCard(w.document.getElementById('root'));
     await act(async () => { await settle(); });
+    // Today left (Settings, a look-back) and opened again, in the same page.
+    const comeBack = async () => {
+        act(() => r.unmount());
+        r = mountCard(w.document.getElementById('root'));
+        await act(async () => { await settle(); });
+    };
     const field = () => w.document.querySelector('textarea');
     const button = (label) => [...w.document.querySelectorAll('button')].find(x => x.textContent.trim() === label || x.getAttribute('aria-label') === label);
     const press = async (label) => { const b = button(label); if (!b) return false; await act(async () => { b.click(); await settle(); }); return true; };
@@ -387,7 +394,7 @@ const cardWith = async (rows, status = FIXED) => {
         await settle();
     });
     return {
-        w, act, store, field, button, press, type, useStore,
+        w, act, store, field, button, press, type, comeBack, useStore,
         shown: () => !!w.document.querySelector('section'),
         toasts: () => useStore.getState().toasts,
         failWrites: (on) => { failWrites = on; },
@@ -431,11 +438,15 @@ for (const [why, rows, status] of [
     c.store.user_profile = 'x'.repeat(2990);
     await c.press('Save');
     check('Save never cuts: with no room left the words stay and nothing is written', c.field()?.value.includes('nursing') && c.store.user_profile === 'x'.repeat(2990) && c.toasts().some(x => /About you is full/.test(x.title ?? x.message ?? JSON.stringify(x))));
+    await c.comeBack();
+    check('...and are still there after the trip to Settings the message asks for', c.field()?.value.includes('nursing') === true);
     // Written from another tab since Today opened: added to, never replaced.
     c.store.user_profile = 'I study in the evenings.';
     await c.press('Save');
     check('Save adds to what another tab wrote', c.store.user_profile === 'I study in the evenings.\nSecond-year nursing student', JSON.stringify(c.store.user_profile));
     check('...closes the question and the card', c.store.about_you_ask === 'false' && !c.shown());
+    await c.comeBack();
+    check('...for good: nothing of it is left on the next visit', !c.shown());
     c.close();
 }
 {
@@ -449,6 +460,8 @@ for (const [why, rows, status] of [
     check('...and Undo brings it back with the words typed', c.shown() && c.field()?.value === 'Half a line' && c.store.about_you_ask === 'true');
     c.close();
 }
+
+check('Today mounts the card, and a single course\'s own feed does not', /\{!scoped && <AboutYouCard \/>\}/.test(readFileSync(resolve(root, 'src/components/feed/FeedView.tsx'), 'utf8')));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
