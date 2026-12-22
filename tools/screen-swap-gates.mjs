@@ -415,6 +415,11 @@ console.log('\n--- opening the app ---');
     check(`a drawn screen waits ${FIRST_SCREEN_READS_MS} ms for its reads, then shows without them`, waited && state() !== 'pending');
     hung.resolve({});
     fadeEnds(appRoot);
+    appRoot.innerHTML = '<main><p>Your projects</p><div aria-busy="true"><p>Drawing the picture</p></div></main>';
+    revealFirstScreen();
+    await advance(FIRST_SCREEN_READS_MS + 100);
+    check('...and shows without a part that is still at work', state() !== 'pending');
+    fadeEnds(appRoot);
 
     appRoot.innerHTML = '';
     revealFirstScreen();
@@ -434,19 +439,21 @@ console.log('\n--- before the app\'s code ---');
     const page = src('index.html');
     const boot = src('public/theme-boot.js');
     /** Whether theme-boot has this load ease from the empty tab's colour. */
-    const eases = ({ dark = false, still = false, cache = {}, type = 'navigate', referrer = '' } = {}) => {
-        const box = new JSDOM(page.replace(/<script[^>]*><\/script>/g, ''), { url: 'http://app.test/', referrer: referrer || undefined, runScripts: 'outside-only' });
+    const eases = ({ dark = false, still = false, cache = {}, type = 'navigate', opened = false, installed = false } = {}) => {
+        const box = new JSDOM(page.replace(/<script[^>]*><\/script>/g, ''), { url: 'http://app.test/', runScripts: 'outside-only' });
         const win = box.window;
-        win.matchMedia = (q) => ({ matches: /dark/.test(q) ? dark : /reduce/.test(q) ? still : false });
+        win.matchMedia = (q) => ({ matches: /dark/.test(q) ? dark : /reduce/.test(q) ? still : /display-mode: browser/.test(q) ? !installed : false });
         win.performance.getEntriesByType = (t) => (t === 'navigation' ? [{ type }] : []);
         for (const [k, v] of Object.entries(cache)) win.localStorage.setItem(k, JSON.stringify(v));
+        const root = win.document.documentElement;
+        if (opened) { win.eval(boot); root.removeAttribute('data-opening'); }
         win.eval(boot);
-        return win.document.documentElement.hasAttribute('data-opening');
+        return root.hasAttribute('data-opening');
     };
-    check('a fresh open eases from the empty tab\'s colour', eases() && eases({ dark: true })
-        && eases({ referrer: 'https://example.org/' }));
-    check('...a reload, a step back and a page of the app itself do not (they would flash)',
-        !eases({ type: 'reload' }) && !eases({ type: 'back_forward' }) && !eases({ referrer: 'http://app.test/projects' }));
+    check('a fresh open eases from the empty tab\'s colour', eases() && eases({ dark: true }));
+    check('...a reload, a step back and a tab the app was already open in do not (they would flash)',
+        !eases({ type: 'reload' }) && !eases({ type: 'back_forward' }) && !eases({ opened: true }));
+    check('...nor does an installed app, whose splash is the page\'s colour', !eases({ installed: true }));
     check('...nor does one with motion reduced, by the system or in the app',
         !eases({ still: true }) && !eases({ cache: { 'terramentor-a11y': { motion: 'reduce' } } }));
 

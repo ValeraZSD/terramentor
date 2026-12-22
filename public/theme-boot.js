@@ -33,15 +33,19 @@
             if (a.lineSpacing && a.lineSpacing !== 'normal') root.setAttribute('data-line-spacing', a.lineSpacing);
             if (a.largerUi === true) root.setAttribute('data-larger-ui', '');
         } catch (e) { /* no cache: the stylesheet's defaults */ }
-        // A fresh open starts from an empty tab, white or near-black, and the
-        // page eases from that to its own colour (index.html's styles). A
-        // reload, a step back and a page opened from the app itself have the
-        // app on view already: starting those from the tab's colour would be
-        // a flash.
-        var nav = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
-        if (!still && nav && nav.type === 'navigate' && document.referrer.indexOf(location.origin + '/') !== 0) {
-            root.setAttribute('data-opening', '');
-        }
+        // The app's first open in a browser tab starts from an empty page,
+        // white or near-black, and eases from that to the page's own colour
+        // (index.html's styles). A later load in the same tab (a reload, a
+        // return from a sign-in) and an installed app, whose splash is the
+        // page's colour, start on it: easing those would be a flash. The tab
+        // keeps the mark; the referrer cannot say it, the server sends none.
+        // A tab from before the mark existed still says "reload".
+        try {
+            var nav = performance.getEntriesByType('navigation')[0];
+            var fresh = nav.type === 'navigate' && !sessionStorage.getItem('terramentor:opened');
+            sessionStorage.setItem('terramentor:opened', '1');
+            if (fresh && !still && mq('(display-mode: browser)')) root.setAttribute('data-opening', '');
+        } catch (e) { /* the tab cannot remember: no easing */ }
         var t = null;
         try { t = JSON.parse(localStorage.getItem('terramentor-theme')); } catch (e) { /* no storage, or a damaged cache */ }
         t = t || {};

@@ -93,11 +93,12 @@ function whole(since: number, seq: number): Promise<void> {
     });
 }
 
-/** How long a first screen that is drawn waits for its reads: one that hangs
- *  must not keep a usable screen from the learner. */
+/** How long a first screen that is drawn waits for its reads and its busy
+ *  parts: one that hangs must not keep a usable screen from the learner. */
 export const FIRST_SCREEN_READS_MS = 1500;
-/** The longest the app is kept out of sight while nothing is drawn, or a part
- *  of the screen is still downloading. The start screen (index.html) is on
+/** The longest the app is kept out of sight while there is nothing to see:
+ *  nothing drawn, or an empty placeholder where a screen still downloads
+ *  (`RouteFallback`). The start screen (index.html) is on
  *  view meanwhile, and leaving it for an empty page is worse than waiting. */
 export const FIRST_SCREEN_CAP_MS = 8000;
 /** The hand-over from the start screen to the app: when the drawing was on
@@ -149,8 +150,10 @@ export function revealFirstScreen(): void {
         const waited = performance.now() - started;
         if (waited >= FIRST_SCREEN_CAP_MS) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
-        const reading = waited < FIRST_SCREEN_READS_MS && readsOpenSince(0) > 0;
-        quiet = !drawn || reading || screenBusy('#root') ? 0 : quiet + 1;
+        const unfinished = waited < FIRST_SCREEN_READS_MS
+            ? readsOpenSince(0) > 0 || screenBusy('#root')
+            : !!document.querySelector('#root [aria-busy="true"]:empty');
+        quiet = !drawn || unfinished ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
         setTimeout(check, CHECK_MS);
     };
