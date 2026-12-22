@@ -312,7 +312,8 @@ section('evidence counts once');
     const settled = scoreOf(r.nodeId);
     check('the same answer sent twice adds nothing', answer(row, r.nodeId, true, { attemptId, kind: 'reask' }).duplicate, true);
     check('...nor a second tab\'s own answer', answer(row, r.nodeId, false, { kind: 'reask' }).duplicate, true);
-    check('...in evidence, answers or estimate', [feedEvidence(r.nodeId).length, logOf(r.nodeId).length, scoreOf(r.nodeId)], [2, 2, settled]);
+    check('...in evidence or estimate', [feedEvidence(r.nodeId).length, scoreOf(r.nodeId)], [2, settled]);
+    check('...and what the second tab said is kept, as an answer to the same miss', logOf(r.nodeId).slice(2).map(a => [a.verdict, a.evidence_id, JSON.parse(a.facets).reaskOf]), [['wrong', null, miss.uuid]]);
     const facts = checkpointFacts(r.nodeId, getGateConfig());
     check('the chapter\'s own count holds both answers', [facts.feedCorrect, facts.feedTotal], [1, 2]);
     db.prepare("UPDATE answer_log SET item_ref = NULL WHERE node_id = ? AND facets IS NOT NULL").run(r.nodeId);
@@ -321,6 +322,10 @@ section('evidence counts once');
     mark('swept');
     check('...and never a second go alone, once the questions are gone', checkpointFacts(r.nodeId, getGateConfig()).feedTotal, 0);
     mark('consumed');
+    const results = own.map(x => db.prepare('SELECT result FROM feed_items WHERE id = ?').get(x).result);
+    own.forEach(x => db.prepare("UPDATE feed_items SET result = json_set(result, '$.reported', json('true')) WHERE id = ?").run(x));
+    check('...nor beside questions that were all reported', checkpointFacts(r.nodeId, getGateConfig()).feedTotal, 0);
+    own.forEach((x, i) => db.prepare('UPDATE feed_items SET result = ? WHERE id = ?').run(results[i], x));
     check('an answer row that lost its item still ends the miss', openMisses({ nodeId: r.nodeId }).length, 0);
     check('it is not asked a third time', [openMisses({ nodeId: r.nodeId }).length, reasksOn(composeFeed({ limit: 30, nodeId: r.nodeId, now: days(1) }))], [0, []]);
     db.prepare('DELETE FROM feed_items WHERE id = ?').run(row);
@@ -525,6 +530,31 @@ section('answered over HTTP, written in the background, served');
     check('an answer that does not say which row is refused', refused.status, 400);
     const saved = await send({ key: card?.key, kind: 'reask', feedItemId: card?.feedItemId, nodeId: t.nodeId, attemptId: randomUUID(), result: { correct: true, answer: good.correct_answer } });
     check('its answer is saved against it', [saved.status, rowOf()?.status, openMisses({ nodeId: t.nodeId }).length], [200, 'consumed', 0]);
+
+    // An answer kept on the page and sent later (server/answerTime.js).
+    const HOUR = 3_600_000;
+    const late = (body, hoursAgo) => {
+        const sent = Date.now();
+        return fetch(`${base}/consume`, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Answer': J({ id: randomUUID(), at: sent - hoursAgo * HOUR, sent }) }, body: J(body) });
+    };
+    const k = topic(pid, 'Sent later', { parts: 4 });
+    const kept = missed(k);
+    const keptBody = { key: `reask-${kept.row}`, kind: 'reask', feedItemId: kept.row, nodeId: k.nodeId, attemptId: randomUUID(), result: { correct: true, answer: good.correct_answer } };
+    const out = [];
+    for (let i = 0; i < 2; i++) { const res = await late(keptBody, 0.001); out.push(res.headers.get('X-Answer-Outcome'), (await res.json()).duplicate ?? false); }
+    check('a second go sent later is recorded, once however often it is sent', out, ['recorded', false, 'recorded', true]);
+    check('...as evidence of its own weight, for its miss', [feedEvidence(k.nodeId).length, feedEvidence(k.nodeId).at(-1).metadata.guess, JSON.parse(logOf(k.nodeId).at(-1).facets).reaskOf], [2, 0.5, kept.miss.uuid]);
+
+    // Two devices, one question: right an hour ago, and a miss from three hours ago that arrives last.
+    const two = topic(pid, 'Two devices', { parts: 4 });
+    const q = { key: `fi-${two.questions[0]}`, kind: 'question', feedItemId: two.questions[0], nodeId: two.nodeId };
+    await late({ ...q, attemptId: randomUUID(), result: { correct: true, answer: 'x' } }, 1);
+    await late({ ...q, attemptId: randomUUID(), result: { correct: false, answer: 'y' } }, 3);
+    check('a miss from before the right answer, arriving after it, is not asked again', [logOf(two.nodeId).map(a => a.verdict), openMisses({ nodeId: two.nodeId }).length], [['right', 'wrong'], 0]);
+    db.prepare("UPDATE answer_log SET surface = 'mastery_check' WHERE node_id = ? AND verdict = 'right'").run(two.nodeId);
+    check('...wherever that right answer was given', openMisses({ nodeId: two.nodeId }).length, 0);
+    db.prepare("UPDATE answer_log SET created_at = ? WHERE node_id = ? AND verdict = 'right'").run(new Date(Date.now() - 5 * HOUR).toISOString(), two.nodeId);
+    check('...while one given before the miss settles nothing', openMisses({ nodeId: two.nodeId }).length, 1);
     server.closeAllConnections?.();
     server.close();
 }

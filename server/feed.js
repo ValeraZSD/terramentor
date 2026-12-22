@@ -1,4 +1,5 @@
 import db, { NOT_REPORTED, NOW_ISO } from './database.js';
+import { answerIsKept, answerIso } from './answerTime.js';
 import { calculatePace, daysUntil } from './scheduling.js';
 import { libraryCapacity, paceStatusOf, severityOf } from './capacity.js';
 import { parseJsonText } from './jsonRepair.js';
@@ -488,17 +489,13 @@ export function checkpointFacts(nodeId, gate) {
     // never alone: a finished topic's are swept, and "1/1" would be all it says.
     const answered = db.prepare(`
         SELECT kind, result FROM feed_items WHERE node_id = ? AND kind IN ('question', 'reask') AND status = 'consumed'
-    `).all(nodeId);
-    const qRows = answered.some(r => r.kind === 'question') ? answered : [];
-    let feedCorrect = 0, feedTotal = 0;
-    for (const r of qRows) {
-        const res = parseJsonText(r.result);
+    `).all(nodeId)
+        .map(r => ({ kind: r.kind, res: parseJsonText(r.result) }))
         // A question the learner reported counts neither way (server/itemReports.js).
-        if (res && typeof res.correct === 'boolean' && !res.reported) {
-            feedTotal++;
-            if (res.correct) feedCorrect++;
-        }
-    }
+        .filter(({ res }) => res && typeof res.correct === 'boolean' && !res.reported);
+    const counted = answered.some(r => r.kind === 'question') ? answered : [];
+    const feedTotal = counted.length;
+    const feedCorrect = counted.filter(r => r.res.correct).length;
     let masteryScore = 0;
     let eligible = false;
     let borrowedEstimate = false;
@@ -1763,6 +1760,10 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
  * ONE transaction for the whole answer: consumed transition, evidence, counters, a
  * bank question's log row. `attemptId` (see `recordOnce`) makes a replayed bank
  * question, which has no row to guard it, count once.
+ *
+ * An answer with an id is not dropped because its card is no longer there to be
+ * answered (cleared away since, or answered on another device first): it is
+ * logged, and is not evidence.
  */
 export function consumeFeedItem({ key, kind, feedItemId = null, nodeId = null, result = null, attemptId = null, uuid = null, timing = null }) {
     // The card the id answered: a retry names the same one, a reused id another.
@@ -1772,6 +1773,10 @@ export function consumeFeedItem({ key, kind, feedItemId = null, nodeId = null, r
     const { duplicate, outcome } = recordOnce('feed', attemptId, () => applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId, timing }), subject);
     return duplicate ? { ...(outcome || { ok: true }), duplicate: true } : outcome;
 }
+
+let nodeExists = null;
+/** Any row evidence can point at: a topic in the bin keeps its answers for a restore. */
+const nodeExistsStmt = () => (nodeExists ??= db.prepare('SELECT 1 FROM nodes WHERE id = ? /* with deleted */'));
 
 function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId = null, timing = null }) {
     // A saved question served by the feed is logged as asked, by its uuid when
@@ -1785,22 +1790,23 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
         if (saved) logAsked([{ quizId: saved.quizId, ...(bankUuid ? { uuid: bankUuid } : { index: saved.index }), correct: verdict }], kind === 'recall' ? 'recall' : 'feed');
     };
     let row = null;
+    let consumed = false;
     let reaskOf = null;
     if (feedItemId != null) {
         row = db.prepare(`SELECT node_id, kind, meta, content FROM feed_items WHERE id = ?`).get(feedItemId) || null;
-        // `NOW_ISO`, not `datetime('now')`: two readers sort the raw `consumed_at`, and a
+        // An older copy of the library put back hands its row numbers out a
+        // second time: an answer from before then is not this card's.
+        if (row && answerIsKept() && (row.kind !== kind || (nodeId != null && row.node_id !== nodeId))) row = null;
+        // ISO, not `datetime('now')`: two readers sort the raw `consumed_at`, and a
         // column mixing ' ' and 'T' shapes misorders (see NOW_ISO in database.js).
-        const changed = db.prepare(`
-            UPDATE feed_items SET status = 'consumed', consumed_at = ${NOW_ISO}, result = ?
+        consumed = !!row && db.prepare(`
+            UPDATE feed_items SET status = 'consumed', consumed_at = ?, result = ?
             WHERE id = ? AND status = 'ready'
-        `).run(result ? JSON.stringify(result) : null, feedItemId).changes;
-        // An already-consumed row has had its evidence written; a replay must
-        // not credit or debit it twice.
-        if (changed === 0) return { ok: true, duplicate: true };
+        `).run(answerIso(), result ? JSON.stringify(result) : null, feedItemId).changes > 0;
         // A second go at a missed question (server/reask.js): the row says so,
         // never the client. From here on it is a question like any other,
         // under the key a report finds its evidence by.
-        if (row.kind === 'reask') {
+        if (row?.kind === 'reask') {
             reaskOf = parseJsonText(row.meta)?.missed ?? null;
             key = `fi-${feedItemId}`;
         }
@@ -1814,9 +1820,14 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
         : kind === 'lesson' && Number.isInteger(nodeId)
             && !!db.prepare(`SELECT 1 FROM live_nodes nodes WHERE id = ?`).get(nodeId);
     if (readLesson) {
-        db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('first_lesson_read_at', ${NOW_ISO})`).run();
+        db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('first_lesson_read_at', ?)`).run(answerIso());
     }
-    if ((kind === 'question' || kind === 'recall') && (nodeId != null || row)) {
+    const isAnswer = kind === 'question' || kind === 'recall';
+    // A row consumed before has had its evidence written; a replay must not
+    // credit or debit it twice. Without an id of its own an answer cannot be
+    // told from a replay.
+    if (feedItemId != null && !consumed && !(isAnswer && attemptId)) return { ok: true, duplicate: true };
+    if (isAnswer && (nodeId != null || row)) {
         const metadata = { source: 'feed', key: key || null };
         if (kind === 'recall') metadata.ghost = true;
         // A bank question is named by its uuid as well as its key: a position
@@ -1847,8 +1858,9 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
             const response = typeof result?.answer === 'string' ? result.answer : null;
             logAnswers('feed', attemptId, [{
                 nodeId: row?.node_id ?? nodeId,
-                // The ref this card's flag sends (QuestionCard): its row, else its bank question.
-                itemRef: feedItemId != null ? `fi:${feedItemId}` : typeof asked === 'string' ? `q:${asked}` : null,
+                // The ref this card's flag sends (QuestionCard): its row, else its
+                // bank question. Not a row that is gone: the number may be another's.
+                itemRef: row ? `fi:${feedItemId}` : typeof asked === 'string' ? `q:${asked}` : null,
                 format: typeof question?.type === 'string' ? question.type : metadata.questionType ?? null,
                 response,
                 verdict: verdictOfResult(result, { correct, notMarked: unmarked }),
@@ -1859,6 +1871,15 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
                 evidenceId,
             }]);
         };
+        // Nothing is left to count it on: its card is gone, so whether it was
+        // ever proof cannot be read, or its topic is deleted for good; or the
+        // card was answered before, by another answer.
+        const gone = feedItemId != null ? !row : !nodeExistsStmt().get(nodeId);
+        if (gone || (row && !consumed)) {
+            logSaved(unmarked || result?.helped === true ? null : undefined);
+            answer();
+            return gone ? { ok: true, unproven: true } : { ok: true, duplicate: true };
+        }
         // An open answer the grader never judged (checkAnswerWithAI's fallback
         // says "trust yourself") is not evidence of a wrong answer. A correct
         // fallback verdict is an exact string match and is fine to credit.

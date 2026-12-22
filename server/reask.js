@@ -63,11 +63,15 @@ function questionOf(nodeId, itemRef) {
     };
 }
 
-/** Answered right since, wherever it was asked: a quiz or the mastery check settles a miss too. */
+/**
+ * Answered right since, wherever it was asked: a quiz or the mastery check
+ * settles a miss too. By when it was given, as a miss can arrive after the
+ * answer that settled it (server/answerTime.js).
+ */
 const rightSince = (r) => !!db.prepare(`
     SELECT 1 FROM answer_log
-    WHERE item_ref = ? AND node_id = ? AND id > ? AND verdict = 'right' AND voided_at IS NULL
-`).get(r.item_ref, r.node_id, r.id);
+    WHERE item_ref = ? AND node_id = ? AND (created_at, id) > (?, ?) AND verdict = 'right' AND voided_at IS NULL
+`).get(r.item_ref, r.node_id, r.created_at, r.id);
 
 /**
  * The misses still owed a second go, newest first: `{ uuid, logId, nodeId,
