@@ -410,6 +410,7 @@ try {
         const h = harness();
         await withCard(card({ gateMode: 'advisory' }), async (el) => {
             const b = buttonsIn(el).find(x => x.label === 'Mark done without the check');
+            const before = app.endFilled(card().key);
             if (b) await click(b.el);
             const put = h.calls.find(c => c[0] === 'updateNode');
             check('advisory: "Mark done without the check" completes it with the override, no refusal in between',
@@ -417,6 +418,8 @@ try {
             const after = el.textContent || '';
             check('advisory: once marked done that way, the card says it is not proven, not "Topic completed"',
                 said(el) === UNPROVEN, after.slice(0, 200));
+            check('…and the stream hears that it fills no button any more', before === true && app.endFilled(card().key) === false,
+                `${before} -> ${app.endFilled(card().key)}`);
             const later = buttonsIn(el).find(x => CHECK.test(x.label));
             if (later) await click(later.el);
             const opened = app.gate();
@@ -729,6 +732,12 @@ try {
             app.toasts().some(m => /Oven spring.*completed/.test(m)), JSON.stringify(app.toasts()));
     }
     await app.setLoadedProject(null);
+
+    // FeedView is read, not mounted: the row under the card asks what the card told the store.
+    const view = readFileSync(path.join(ROOT, 'src/components/feed/FeedView.tsx'), 'utf8');
+    check('"Keep studying this course" is outlined while an end card fills a button',
+        /const endCardOpen = useStore\(s => s\.feedCards\.some\(c => c\.kind === 'checkpoint' && s\.endCardFilled\[c\.key\]\)\);/.test(view)
+        && /variant=\{endCardOpen \? 'neutral' : 'primary'\}[^\n]*studyProjectFeed\(currentProjectId\)\}>\s*\{tr\("Keep studying this course"\)\}/.test(view));
 } finally {
     for (const k of GLOBALS) {
         if (saved[k]) Object.defineProperty(g, k, saved[k]); else delete g[k];

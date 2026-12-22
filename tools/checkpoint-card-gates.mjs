@@ -207,12 +207,15 @@ if (CheckpointCard) {
     facts(true);
     const won = await visit(later);
     facts(false);
+    let dropped = '';
     const undone = await visit(later, async () => {
+        dropped = said(document.body);
         facts(true);
         await act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); await new Promise(r => setTimeout(r, 500)); });
         await settle();
     });
-    ok('drawn a third time and the report undone there: the proof is claimed again', won === undone && undone === 'Your answers prove you know this topic.', undone);
+    ok('drawn a third time and the report undone there: the proof is claimed again', won === undone && undone === 'Your answers prove you know this topic.'
+        && dropped === 'To finish this topic, pass its mastery check, a short test.', `${dropped} / ${undone}`);
     globalThis.__api = undefined;
 }
 

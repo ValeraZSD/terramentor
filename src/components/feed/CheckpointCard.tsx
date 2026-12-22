@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, EVIDENCE_CHANGED } from '../../api';
 import { useStore } from '../../store';
 import { FeedCheckpointCard } from '../../types';
@@ -155,7 +155,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     // The stream's own way onward is filled only while this card fills nothing.
     const filled = state === 'open' && end.main !== null;
     const setEndCardFilled = useStore(s => s.setEndCardFilled);
-    useEffect(() => { setEndCardFilled(composed.key, filled); }, [composed.key, filled, setEndCardFilled]);
+    useLayoutEffect(() => { setEndCardFilled(composed.key, filled); }, [composed.key, filled, setEndCardFilled]);
 
     const closed = (how: NonNullable<typeof closedHere>) => {
         setClosedHere(how);
