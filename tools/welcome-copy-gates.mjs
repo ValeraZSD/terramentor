@@ -429,7 +429,7 @@ for (const [why, rows, status] of [
     check('shown after the first lesson, closed: no field yet', c.shown() && !c.field());
     await c.press('Add');
     check('Add opens one field, and the cursor is in it', c.w.document.querySelectorAll('textarea, input').length === 1 && c.w.document.activeElement === c.field());
-    check('...with a name of its own, and Save off while it is empty', !!c.field()?.getAttribute('aria-label') && c.button('Save')?.disabled === true);
+    check('...under its question, and Save off while it is empty', /What do you do/.test(c.field()?.labels?.[0]?.textContent ?? '') && c.button('Save')?.disabled === true);
     await c.type('  Second-year nursing student  ');
     c.failWrites(true);
     await c.press('Save');

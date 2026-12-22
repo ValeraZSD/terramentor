@@ -6,7 +6,7 @@ import { useStore } from '../../store';
 import { isAIUsable } from '../../utils/aiStatus';
 import { noteAboutYou, useAboutYou } from '../../utils/aboutYou';
 import { Button, IconButton } from '../ui/Button';
-import { TextArea } from '../ui/Field';
+import { Field, TextArea } from '../ui/Field';
 
 const ASK_KEY = 'about_you_ask';
 const PROFILE_MAX = 3000;     // Settings' own cap on the learner profile
@@ -49,6 +49,7 @@ export default function AboutYouCard() {
     const id = useId();
     const sectionRef = useRef<HTMLElement>(null);
     const fieldRef = useRef<HTMLTextAreaElement>(null);
+    const formRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         let live = true;
@@ -68,7 +69,13 @@ export default function AboutYouCard() {
     const filled = useAboutYou(s => s.filled);
     useEffect(() => { if (filled && !open) setShow(false); }, [filled, open]);
 
-    useEffect(() => { if (open) fieldRef.current?.focus(); }, [open]);
+    // The whole form, not only the field: Save would otherwise open under the
+    // task dock, which floats over the foot of the page.
+    useEffect(() => {
+        if (!open) return;
+        fieldRef.current?.focus({ preventScroll: true });
+        formRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [open]);
 
     // Undo closes its toast, so the button pressed is gone: focus goes to the
     // card it brought back, where the reader saw it go from.
@@ -127,7 +134,7 @@ export default function AboutYouCard() {
         }
         setSaving(false);
         setShow(false);
-        addToast('success', t("Learner profile updated"), t("The AI tutor will use it from your next message."));
+        addToast('success', t("Saved"), t("The AI tutor will use it from your next message."));
         // Filled, the card would not show anyway; the row only closes the question.
         await api.setSetting(ASK_KEY, 'false').catch(() => { /* harmless */ });
     };
@@ -157,18 +164,26 @@ export default function AboutYouCard() {
                 <IconButton size="sm" onClick={() => void dismiss()} disabled={saving} label={t("Not now")} icon={<X className="w-4 h-4" aria-hidden="true" />} />
             </div>
             {open && (
-                <div className="mt-3 space-y-3">
-                    <TextArea
-                        ref={fieldRef}
-                        rows={4}
-                        maxLength={PROFILE_MAX}
-                        value={text}
-                        readOnly={saving}
-                        onChange={e => write(e.target.value)}
-                        aria-label={t("What do you do, and what do you already know?")}
-                        aria-describedby={`${id}-note`}
-                        placeholder={t("e.g. second-year nursing student; comfortable with algebra, rusty on statistics")}
-                    />
+                <div
+                    ref={formRef}
+                    className="mt-3 space-y-3 scroll-mt-20"
+                    style={{ scrollMarginBottom: 'calc(2rem + var(--task-dock-h, 0px))' }}
+                >
+                    <Field label={t("What do you do, and what do you already know?")}>
+                        {field => (
+                            <TextArea
+                                id={field}
+                                ref={fieldRef}
+                                rows={4}
+                                maxLength={PROFILE_MAX}
+                                value={text}
+                                readOnly={saving}
+                                onChange={e => write(e.target.value)}
+                                aria-describedby={`${id}-note`}
+                                placeholder={t("e.g. second-year nursing student; comfortable with algebra, rusty on statistics")}
+                            />
+                        )}
+                    </Field>
                     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
                         <p id={`${id}-note`} className="flex-1 basis-56 text-xs text-slate-600 dark:text-slate-400">
                             {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
