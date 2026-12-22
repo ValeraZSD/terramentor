@@ -371,11 +371,11 @@ const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
  */
 const SPARE_SPACE = [/(?<=\n)[ \t]+(?=\n)/g, /(?<![ \t])[ \t]+(?=\n\n)/g, /(?<=\n\n)\n+/g, /^\s+/g, /(?<!\s)\s+$/g];
 /**
- * A line that held only photo markers behind a list, quote, task or heading
- * marker (`- [[photo:1]]`), the photo markers taken out. What is left goes with
- * them, placed or dropped: a lone `-` would turn the line above into a heading.
+ * What makes a line a list item, quote, task or heading, at its start. A photo
+ * right behind it never leaves it bare: a lone `-` would turn the line above
+ * into a heading. A longer number (`1945.`) is the text's own.
  */
-const BARE_PREFIX = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)]|#{1,6}(?!#)|\[[ xX]\])[ \t]*)+\r?$/;
+const LINE_PREFIX = /^[ \t]*(?:(?:>|[-*+](?=\s|$)|\d{1,2}[.)](?=\s|$)|#{1,6}(?=\s|$)|\[[ xX]\])[ \t]*)+/;
 /** A citation the answer stopped inside. It is only dropped at the very end, so it is never moved. */
 const CUT_OFF_CITATION = /\s*\[\[[^\]]*$/;
 /**
@@ -385,8 +385,10 @@ const CUT_OFF_CITATION = /\s*\[\[[^\]]*$/;
  * front of the photo, behind the words they cite.
  */
 const PHOTOS_THEN_CITED = new RegExp(`((?:\\[\\[photo:[0-9a-f-]{36}\\]\\]\\s*)+)((?:${CITATION_MARKER.source})+)[ \\t]*`, 'gi');
-/** Either marker, the copied one first: group 1 is a numbered one's number. */
-const MARKER = new RegExp(`${COPIED.source}|${NUMBERED.source}`, 'gi');
+/** Either marker, the copied one first, with emphasis put right around it: group 2 is a numbered one's number. */
+const MARKER = new RegExp(`([*_]{0,3})(?:${COPIED.source}|${NUMBERED.source})\\1`, 'gi');
+/** A line that ends a table without a blank one: a heading, a list item, a quote. */
+const AFTER_TABLE = /^ {0,3}(?:#{1,6}(?=\s|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|>)/;
 /**
  * A fence line, also inside blockquotes and list items nested in any order and
  * depth (`> ```js`, `- ```js`, `1. > ```js`, `- > - ```js`, or indented under
@@ -432,8 +434,10 @@ function tableBlocks(s, fences) {
         if (!/^[ \t>]*[|:-][|: \t-]*\r?$/.test(line) || !line.includes('|') || !line.includes('-') || !lines[i - 1][1].includes('|')) continue;
         if (fences.some(([a, b]) => start >= a && start < b)) continue;
         let last = i;
-        // It ends at a blank line, or where a code block opens right under it.
+        // It ends at a blank line, or where another block opens right under it.
+        const quoted = /^[ \t]*>/.test(lines[i - 1][1]);
         while (last + 1 < lines.length && /[^\s>]/.test(lines[last + 1][1])
+            && !AFTER_TABLE.test(quoted ? lines[last + 1][1].replace(/^[ \t]*(?:>[ \t]*)+/, '') : lines[last + 1][1])
             && !fences.some(([a]) => a === lines[last + 1][0])) last++;
         blocks.push([lines[i - 1][0], lines[last][0] + lines[last][1].length]);
         i = last;
@@ -497,16 +501,25 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
     let i = 0;
     for (const m of src.matchAll(MARKER)) {
         const from = m.index, to = from + m[0].length;
-        const id = m[1] === undefined ? null : ids[i++];
+        const id = m[2] === undefined ? null : ids[i++];
         const put = id ? `\n\n[[photo:${id}]]\n\n` : '';
         const block = blocks.find(([a, b]) => from >= a && from < b);
         if (!block) {
-            const line = src.lastIndexOf('\n', from - 1) + 1;
-            const end = src.indexOf('\n', from);
-            const row = src.slice(line, end < 0 ? src.length : end);
-            const first = row.search(MARKER) === from - line;
-            const bare = first && BARE_PREFIX.test(row.replace(MARKER, '').replace(CITATION_MARKER, ''));
-            edits.push([bare ? line : from, to, put]);
+            const start = src.lastIndexOf('\n', from - 1) + 1;
+            const next = src.indexOf('\n', from);
+            const end = next < 0 ? src.length : next;
+            const words = (t) => t.replace(MARKER, '').replace(CITATION_MARKER, '');
+            const head = src.slice(start, from);
+            const prefix = LINE_PREFIX.exec(words(head))?.[0].trimEnd() ?? '';
+            const leads = prefix && words(head).trimEnd() === prefix;
+            if (leads && !words(src.slice(to, end)).trim()) {
+                // Nothing but photos behind it: it goes too, once.
+                if (head.search(MARKER) < 0) edits.push([start, start + LINE_PREFIX.exec(head)[0].length, '']);
+                edits.push([from, to, put]);
+            } else if (leads && put) {
+                // Its caption keeps the line, the photo comes under it.
+                edits.push([from, to + /^[ \t]*/.exec(src.slice(to))[0].length, ''], [end, end, put]);
+            } else edits.push([from, to, put]);
         } else if (!put) edits.push([from, to, '']);
         else {
             // The spaces around it go too when nothing else follows on its line.
