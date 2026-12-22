@@ -351,7 +351,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
         // A real cache compares the headers a stored answer varies on. Install
         // stores under a bare URL and the page asks with its own headers, so
-        // `Vary: Origin` made every precached script a miss: the first start
+        // `Vary: Origin` made every kept /assets file a miss: the first start
         // with no connection after one visit never opened the app.
         const varying = runWorker({ open: async () => ({ match: async (_key, options) => options?.ignoreVary ? answer('kept') : undefined, put: async () => { } }), fetchImpl: offline });
         check('offline, a script kept at install is found whatever headers it varies on',

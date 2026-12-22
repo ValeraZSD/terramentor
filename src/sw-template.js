@@ -120,7 +120,7 @@ function isBypassed(url) {
 // `undefined` means "no copy".
 // `ignoreVary`: the server's files say `Vary: Origin`, and what install stored
 // was asked for without the headers a page's own request carries. Compared, not
-// one precached file was ever found; a name here has one content either way.
+// one kept file under /assets was found; a name here has one content either way.
 const CACHE_WAIT_MS = 2000;
 function fromCache(key) {
     return Promise.race([
