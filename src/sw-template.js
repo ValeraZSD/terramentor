@@ -1,11 +1,11 @@
 /* eslint-disable */
 // Service worker SOURCE. Not shipped as-is: `tools/vite-plugin-sw.mjs` fills the
-// two placeholders below at build time and emits the result as `dist/sw.js`. It
+// three placeholders below at build time and emits the result as `dist/sw.js`. It
 // is not a module the app imports — the placeholders would be nonsense inside
 // the bundle — and it lives in `src/` only because it is app source, not a
 // static file to copy.
 //
-// The placeholder spellings appear exactly once each, in the two lines that use
+// The placeholder spellings appear exactly once each, in the three lines that use
 // them, and nowhere in this prose: the substitution is a plain string replace,
 // so a placeholder spelled in a comment would be stamped while the constants
 // shipped unreplaced. `freshness-gates` asserts that no placeholder survives
@@ -35,6 +35,23 @@ const CACHE = `terramentor-${BUILD}`;
 // below is never a guess.
 const PRECACHE = __PRECACHE__;
 
+// A device that keeps courses has this cache too (src/offline/courses.ts makes
+// it), and in it what a course is opened with. It belongs to no build: an
+// update must leave the courses as openable as they were.
+const OFFLINE = 'terramentor-offline';
+// This build's study engine, wanted in that cache.
+const ENGINE = __ENGINE__;
+async function keepEngine() {
+    if (!(await caches.has(OFFLINE))) return;
+    const cache = await caches.open(OFFLINE);
+    for (const url of ENGINE) {
+        if (await cache.match(url, { ignoreVary: true })) continue;
+        const res = await fetch(url);
+        if (!res.ok || res.redirected || isPage(res)) throw new Error(`${url} is not there`);
+        await cache.put(url, res);
+    }
+}
+
 self.addEventListener('install', (event) => {
     event.waitUntil(
         (async () => {
@@ -52,6 +69,8 @@ self.addEventListener('install', (event) => {
                     if (res.ok && !res.redirected && (url === '/') === isPage(res)) await cache.put(url, res);
                 } catch { /* this one stays out; the rest still install */ }
             }));
+            // Not left out: a build that cannot open the courses here does not take over yet.
+            await keepEngine();
         })()
     );
 });
@@ -75,7 +94,12 @@ self.addEventListener('activate', (event) => {
     event.waitUntil(
         (async () => {
             const keys = await caches.keys();
-            await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+            await Promise.all(keys.filter((k) => k !== CACHE && k !== OFFLINE).map((k) => caches.delete(k)));
+            if (keys.includes(OFFLINE)) {
+                const cache = await caches.open(OFFLINE);
+                const left = (await cache.keys()).filter(({ url }) => /^\/assets\//.test(new URL(url).pathname) && !ENGINE.includes(new URL(url).pathname));
+                await Promise.all(left.map((req) => cache.delete(req)));
+            }
             await self.clients.claim();
         })()
     );
@@ -121,10 +145,13 @@ function isBypassed(url) {
 // `ignoreVary`: the server's files say `Vary: Origin`, and what install stored
 // was asked for without the headers a page's own request carries. Compared, not
 // one kept file under /assets was found; a name here has one content either way.
+// The cache of the courses is asked by name, never opened: opening makes it, and
+// its being there is what says that this device keeps one.
 const CACHE_WAIT_MS = 2000;
-function fromCache(key) {
+function fromCache(key, ofCourses = false) {
     return Promise.race([
-        caches.open(CACHE).then((cache) => cache.match(key, { ignoreVary: true })),
+        ofCourses ? caches.match(key, { cacheName: OFFLINE, ignoreVary: true })
+            : caches.open(CACHE).then((cache) => cache.match(key, { ignoreVary: true })),
         new Promise((resolve) => setTimeout(resolve, CACHE_WAIT_MS)),
     ]).catch(() => undefined);
 }
@@ -189,16 +216,19 @@ self.addEventListener('fetch', (event) => {
     // missing file with the app's page (200, text/html); kept under a script's
     // name, that page was refused as a script on every start after, offline
     // included.
+    //
+    // The study engine has its own cache, which the page fills with a course.
     const hashed = url.pathname.startsWith('/assets/');
+    const engine = ENGINE.includes(url.pathname);
     event.respondWith(
         (async () => {
             if (hashed) {
-                const cached = await fromCache(req);
+                const cached = await fromCache(req, engine);
                 if (cached) return cached;
             }
             try {
                 const res = hashed ? await fetch(req) : await fetchWithTimeout(req, 3500);
-                if (res && res.ok && res.type === 'basic' && !isPage(res)) keep(req, res.clone());
+                if (res && res.ok && res.type === 'basic' && !isPage(res) && !engine) keep(req, res.clone());
                 // A 5xx is a proxy in front (tailscale serve) answering for a
                 // server that is not there: the copy, as when the network is
                 // down. The server's own "not here" (404) stands.

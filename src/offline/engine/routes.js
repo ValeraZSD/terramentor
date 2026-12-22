@@ -17,6 +17,7 @@ import * as schedule from '../../../server/routes/schedule.js';
 import * as studyDashboard from '../../../server/routes/studyDashboard.js';
 import * as studyTime from '../../../server/routes/studyTime.js';
 import * as today from '../../../server/routes/today.js';
+import { READS } from './reads.js';
 
 const files = [projects, nodes, feed, flashcards, decks, mastery, quizzes, studyDashboard, studyTime, itemReports, paper, photos, schedule, today];
 
@@ -27,28 +28,6 @@ const settings = { method: 'GET', path: '/api/settings', handlers: [(_req, res) 
 export const table = [settings, ...files.flatMap(file => Object.values(file)).filter(block => Array.isArray(block?.calls))
     .flatMap(block => block.calls).filter(({ args }) => typeof args[0] === 'string')
     .map(({ method, args: [path, ...handlers] }) => ({ method: method.toUpperCase(), path, handlers }))];
-
-/**
- * The reads the phone answers, as they are registered. Those not here need the
- * computer: they write, ask a model, or read what a download leaves out.
- */
-export const READS = [
-    '/api/projects', '/api/projects/:id', '/api/projects/:projectId/nodes',
-    '/api/nodes/:id/text', '/api/nodes/:nodeId/resources',
-    '/api/feed', '/api/feed/header', '/api/feed/nodes/:id/lesson', '/api/feed/nodes/:nodeId/read-parts', '/api/feed/nodes/:nodeId/checkpoint',
-    '/api/ai/flashcards/:nodeId', '/api/ai/flashcards/:nodeId/from-lesson',
-    '/api/projects/:projectId/flashcards', '/api/projects/:projectId/flashcards/due', '/api/flashcards/due',
-    '/api/projects/:projectId/deck', '/api/projects/:projectId/deck/queue', '/api/projects/:projectId/deck/retention-forecast',
-    '/api/nodes/:nodeId/mastery', '/api/nodes/:nodeId/evidence', '/api/nodes/:nodeId/drill-scores',
-    '/api/projects/:projectId/mastery', '/api/projects/:projectId/daily-plan', '/api/projects/:projectId/ghost-questions',
-    '/api/ai/quizzes/:nodeId', '/api/nodes/:nodeId/mastery-check/draw', '/api/ai/quizzes/:quizId/draw', '/api/projects/:projectId/quizzes',
-    '/api/projects/:projectId/study-dashboard', '/api/projects/:id/pace',
-    '/api/study-time/nodes/:id', '/api/study-time/projects/:id',
-    '/api/item-reports', '/api/item-reports/target', '/api/item-reports/:id',
-    '/api/paper/capability', '/api/paper/:feedItemId/solution',
-    '/api/nodes/:id/photos', '/api/projects/:id/photo-practice', '/api/projects/:id/photo-practice/round',
-    '/api/today/activity', '/api/schedule/overview', '/api/settings',
-];
 
 /** May the phone run this request? A read of the list, or an answer that can be sent later. */
 export const runsHere = (method, route, path) => (method === 'GET' ? READS.includes(route)

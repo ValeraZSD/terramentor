@@ -150,6 +150,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
         (template.match(/__BUILD__/g) || []).length, 1);
     check('__PRECACHE__ appears exactly once in the template',
         (template.match(/__PRECACHE__/g) || []).length, 1);
+    check('__ENGINE__ appears exactly once in the template',
+        (template.match(/__ENGINE__/g) || []).length, 1);
 
     ok('no static public/sw.js shadows the emitted one',
         !existsSync(join(repoRoot, 'public', 'sw.js')),
@@ -174,7 +176,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     const first = emit(bundleOf('assets/index-1.js'));
     check('it is emitted as sw.js', first.fileName, 'sw.js');
     ok('no placeholder survives into the emitted worker',
-        !first.source.includes('__BUILD__') && !first.source.includes('__PRECACHE__'));
+        !/__(BUILD|PRECACHE|ENGINE)__/.test(first.source));
     ok('the cache is named after the build',
         /const CACHE = `terramentor-\$\{BUILD\}`/.test(first.source) && /const BUILD = '[0-9a-f]{8,}'/.test(first.source));
 
@@ -290,7 +292,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             };
             runInNewContext(first.source, {
                 self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
-                caches: { open: async () => cache, keys: async () => [], delete: async () => true },
+                caches: { has: async () => false, open: async () => cache, keys: async () => [], delete: async () => true },
                 fetch: async (url) => answer(url),
                 AbortController, URL, setTimeout, clearTimeout,
             });
@@ -306,6 +308,73 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('...nor a page that answered for a script', !puts.includes('/lang-boot.js'), puts.join(', '));
         ok('...nor a \'/\' that is not a page', !(await install({ ok: true, status: 200, redirected: false, ...typed('application/json') })).includes('/'));
         ok('install keeps a \'/\' that is the page', (await install({ ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') })).includes('/'));
+    }
+
+    // The study engine (tools/vite-plugin-engine.mjs) is only for a device that
+    // keeps a course, and that device must never be without the one its page asks for.
+    {
+        const [code, wasm] = ['/assets/study-engine-1a.js', '/assets/study-sqlite-1a.wasm'];
+        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' } });
+        check('the worker knows the engine\'s two files', JSON.parse(source.match(/const ENGINE = (\[.*?\]);/)[1]), [code, wasm]);
+        ok('...and does not precache them', !/study-/.test(source.match(/const PRECACHE = (\[.*?\]);/s)[1]));
+
+        const pathOf = (key) => new URL(typeof key === 'string' ? key : key.url, 'http://app.test').pathname;
+        const answer = (body, { status = 200, type = 'text/javascript' } = {}) => ({ ok: status < 400, status, redirected: false, type: 'basic', headers: new Headers({ 'content-type': type }), body, clone() { return this; } });
+        /** A device with these caches (`{ name: [paths] }`), and `network(path)` behind it. */
+        const device = (names, network) => {
+            const held = new Map(Object.entries(names).map(([name, paths]) => [name, new Map(paths.map((p) => [p, answer(`kept ${p}`)]))]));
+            const asked = [], listeners = {};
+            const cacheOf = (files) => ({
+                match: async (key) => files.get(pathOf(key)), put: async (key, res) => { files.set(pathOf(key), res); },
+                delete: async (key) => files.delete(pathOf(key)), keys: async () => [...files.keys()].map((p) => ({ url: `http://app.test${p}` })),
+            });
+            runInNewContext(source, {
+                self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' }, clients: { claim: async () => { } } },
+                caches: {
+                    has: async (name) => held.has(name), keys: async () => [...held.keys()], delete: async (name) => held.delete(name),
+                    open: async (name) => { if (!held.has(name)) held.set(name, new Map()); return cacheOf(held.get(name)); },
+                    match: async (key, { cacheName }) => held.get(cacheName)?.get(pathOf(key)),
+                },
+                fetch: async (key) => { asked.push(pathOf(key)); return network(pathOf(key)); },
+                AbortController, URL, setTimeout, clearTimeout, Response: { error: () => ({ type: 'error' }) },
+            });
+            return {
+                asked, has: (name) => held.has(name), files: (name) => [...(held.get(name)?.keys() ?? [])].sort(),
+                run: async (type) => { let work; listeners[type]({ waitUntil: (p) => { work = p; } }); await work; },
+                get: async (path) => {
+                    let got; listeners.fetch({ request: { method: 'GET', mode: 'no-cors', url: `http://app.test${path}` }, respondWith: (p) => { got = p; } });
+                    const res = await got; await new Promise((r) => setTimeout(r, 0)); return res;
+                },
+            };
+        };
+        const fine = (path) => answer(`sent ${path}`, path === '/' ? { type: 'text/html' } : {});
+        const gone = () => { throw new TypeError('Failed to fetch'); };
+        const OFFLINE = 'terramentor-offline';
+
+        const without = device({}, fine);
+        await without.run('install');
+        ok('a device with no course does not load the engine', !without.asked.some((p) => p.includes('study-')), without.asked.join(' '));
+        check('...and one asked for goes to the network', (await without.get(code)).body, `sent ${code}`);
+        ok('...without that making the cache that says "a course is kept here"', !without.has(OFFLINE));
+        check('...or filling the build\'s own', without.files(`terramentor-${source.match(/const BUILD = '(\w+)'/)[1]}`).filter((p) => p.includes('study-')), []);
+
+        const old = ['/assets/study-engine-0z.js', '/assets/study-sqlite-1a.wasm'];
+        const keeps = device({ 'terramentor-old': ['/'], [OFFLINE]: old }, fine);
+        await keeps.run('install');
+        check('a device that keeps a course gets the new build\'s engine at install', keeps.files(OFFLINE), [old[0], code, wasm].sort());
+        check('...only what it had not', keeps.asked.filter((p) => p.includes('study-')), [code]);
+        await keeps.run('activate');
+        ok('the courses\' cache outlives the old build\'s', keeps.has(OFFLINE) && !keeps.has('terramentor-old'));
+        check('...and the old engine leaves it', keeps.files(OFFLINE), [code, wasm]);
+
+        const later = device({ [OFFLINE]: [code, wasm] }, gone);
+        check('with no connection the engine comes from there', (await later.get(code)).body, `kept ${code}`);
+
+        for (const [what, reply] of [['is not there', () => answer('', { status: 404 })], ['is answered by a page', () => answer('', { type: 'text/html' })], ['does not arrive', gone]]) {
+            const cut = device({ 'terramentor-old': ['/'], [OFFLINE]: old }, (path) => (path === code ? reply() : fine(path)));
+            const failed = await cut.run('install').then(() => false, () => true);
+            ok(`a build whose engine ${what} does not take over a device that keeps a course`, failed && cut.files(OFFLINE).join() === old.slice().sort().join(), cut.files(OFFLINE).join(' '));
+        }
     }
 
     // The boot guard (public/boot-guard.js) is part of the shell: precached,
@@ -578,7 +647,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
     /** A tab: one persistent registration and one sessionStorage across reloads. */
     function openTab({ handoverWorks }) {
         const store = new Map();
-        const tab = { reloads: 0, handoversAsked: 0, updateChecks: 0, buildId: 'one-build', caches: new Set(['terramentor-old']) };
+        const tab = { reloads: 0, handoversAsked: 0, updateChecks: 0, buildId: 'one-build', caches: new Set(['terramentor-old', 'terramentor-offline']) };
         const registration = { installing: null, waiting: null, active: null, ...emitter() };
 
         // `reg.update()`: the browser re-fetches /sw.js on demand. A worker that

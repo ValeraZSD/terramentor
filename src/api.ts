@@ -72,6 +72,16 @@ function clientTimeZone(): string | undefined {
 }
 
 /**
+ * Answers a read from a course kept on this device when the computer does not
+ * (src/offline/deviceReplies.ts registers it). Null: not one it could answer.
+ */
+type DeviceReplies = (url: string, init: RequestInit & { headers: Headers }, network: (signal?: AbortSignal) => Promise<Response>) => Promise<Response> | null;
+let onDevice: DeviceReplies | null = null;
+export function setDeviceReplies(fn: DeviceReplies | null) {
+    onDevice = fn;
+}
+
+/**
  * `fetch` for this app's API, carrying the device's zone (server/studyDay.js):
  * a phone in another zone than the desktop is served its own day. Headers the
  * caller passes are kept as passed; a FormData body still gets no
@@ -85,24 +95,25 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
     // which decides when to say the computer cannot be reached. A request the
     // caller (or our own timeout) aborted is not a silence here: `sendRequest`
     // reports its timeouts itself, and a caller's abort says nothing.
-    return fetch(url, { ...init, headers }).then(
+    const network = (signal = init.signal) => fetch(url, { ...init, headers, signal }).then(
         (res) => {
             if (answeredByServer(res)) { noteAnswered(); readServerClock(res, init.method); }
             else noteNoAnswer(undefined, background);
             return res;
         },
         (err) => {
-            if (!init.signal?.aborted) {
+            if (!signal?.aborted) {
                 noteNoAnswer(undefined, background);
                 markUnreached(err, background);
             }
             throw err;
         },
     );
+    return onDevice?.(url, { ...init, headers }, network) ?? network();
 }
 
-/** `seen`: called with the head of the server's reply, whatever its status and before its body. */
-type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void };
+/** `seen`: called with the head of the server's reply, whatever its status and before its body. `read`: what is made of the body, JSON by itself. */
+type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void; read?: (res: Response) => Promise<unknown> };
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
  *  screen is shown once the reads it started have come back). */
@@ -172,7 +183,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
 
         let body: T;
         try {
-            body = await res.json();
+            body = await (options?.read ? options.read(res) as Promise<T> : res.json());
         } catch (err) {
             // The headers came, the body did not: our own timeout ran out
             // while it streamed (the probe decides, as above), or the
@@ -2351,6 +2362,13 @@ export const api = {
             seen: (res) => said(res.headers.get('X-Answer-Outcome')),
             keepalive,
         }),
+    /** A course to keep on this device (src/offline/courses.ts): its text and tag; null when it is still as `tag` says. No screen waits for it. */
+    getCourseCopy: (id: number, tag?: string): Promise<{ text: string; tag: string } | null> =>
+        sendRequest<{ text: string; tag: string }>(`/projects/${id}/offline`, {
+            headers: tag ? { 'If-None-Match': tag } : {},
+            timeout: 120_000,
+            read: async (res) => ({ text: await res.text(), tag: res.headers.get('ETag') ?? '' }),
+        }).catch((err) => { if (err?.status === 304) return null; throw err; }),
     /** The build on the server's disk, and which late answers it can date. */
     getBuild: () => request<{ buildId: string | null; answerTimes?: number }>('/build'),
 

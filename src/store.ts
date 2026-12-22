@@ -31,6 +31,7 @@ import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerR
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, QUIET, sendWaiting } from './offline/answerSender';
+import { closeCourses, forgetCourses } from './offline/courses';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -1870,6 +1871,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            closeCourses(enabled && !authenticated);
             // A client extension may take a signed-out page elsewhere (src/clientExtension.ts).
             if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
             set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
@@ -1904,6 +1906,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            closeCourses(enabled && !authenticated);
             // As in loadAuth: a client extension may take a signed-out page elsewhere.
             if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
             const before = get();
@@ -1926,6 +1929,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     login: async (password) => {
         await api.login(password); // throws on wrong password / lockout — caller shows it
+        closeCourses(false);
         set({ authenticated: true, authEnabled: true });
         // Pull the data that was blocked while locked.
         await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
@@ -1934,6 +1938,7 @@ export const useStore = create<AppState>((set, get) => ({
     setupFromRemote: async (password, setupCode) => {
         await api.setupPassword(password, setupCode); // throws on a wrong code / lockout — caller shows it
         // Setting the password also signs this device in (the route sets the cookie).
+        closeCourses(false);
         set({ authenticated: true, authEnabled: true, authSetupRequired: false, authExposed: false });
         await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
         get().loadVersion();
@@ -1941,12 +1946,15 @@ export const useStore = create<AppState>((set, get) => ({
 
     logout: async () => {
         try { await api.logout(); } catch { /* best effort */ }
+        closeCourses(true);
+        void forgetCourses().catch((e) => { console.error('[courses] they could not be taken off this device:', e); });
         set({ authenticated: false });
     },
 
     // Called when a protected request returns 401 mid-session (session expired or
     // the gate was switched on elsewhere) — flip to the locked screen.
     lockApp: () => {
+        closeCourses(true);
         if (get().authenticated) set({ authenticated: false, authEnabled: true });
     },
 

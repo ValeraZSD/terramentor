@@ -178,6 +178,17 @@ export function noteNoAnswer(err?: unknown, background = false): void {
 }
 
 /**
+ * Neither a request nor the probe has been answered in the time a screen
+ * waits, and a course kept on this device answers from here
+ * (src/offline/deviceReplies.ts): the line goes up, and the asking goes on.
+ */
+export function noteSilence(): void {
+    if (down) return;
+    publish(true);
+    scheduleRetry();
+}
+
+/**
  * Ask the server directly whether it is there. Resolves true when it is NOT
  * (and the line goes up), false when it answered. Calls made while a probe is
  * out share that probe, unless a request was answered after it was sent: its

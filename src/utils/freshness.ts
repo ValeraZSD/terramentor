@@ -173,7 +173,8 @@ export function watchFreshness(stale: () => void): () => void {
 export async function reloadOntoNewBuild(): Promise<void> {
     try {
         if ('caches' in window) {
-            const keys = await caches.keys();
+            // Not the one a downloaded course is opened from (src/sw-template.js).
+            const keys = (await caches.keys()).filter((k) => k !== 'terramentor-offline');
             await Promise.all(keys.map((k) => caches.delete(k)));
         }
     } catch { /* private mode, or storage denied: the reload still helps */ }

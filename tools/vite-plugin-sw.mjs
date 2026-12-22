@@ -7,17 +7,20 @@
 // apart. See the long note at the top of `src/sw-template.js` for what a
 // fixed cache name does to a slow launch.
 //
-// This stamps two things into the template:
+// This stamps three things into the template:
 //   __BUILD__     a hash of the emitted file names. Deterministic, so rebuilding
 //                 unchanged sources produces an identical worker and browsers
 //                 correctly see no update; and it moves whenever any hashed
 //                 asset does, which is exactly when the cache must be replaced.
 //   __PRECACHE__  the shell this build needs before it can paint.
+//   __ENGINE__    what a downloaded course is opened with (tools/vite-plugin-engine.mjs),
+//                 for a device that keeps one.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ENGINE_NAME, WASM_NAME } from './vite-plugin-engine.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = join(root, 'src', 'sw-template.js');
@@ -48,6 +51,9 @@ export const ON_DEMAND = [
 /** The faces nearly every formula is set in (`src/utils/mathFonts.ts`); the
  *  rest are kept the first time a page draws them. */
 const MATH_FONTS = /KaTeX_(Main-Regular|Math-Italic|Size[1-4]-Regular)[^/]*\.woff2$/;
+
+/** The study engine's two files, by the names their plugin gives them. */
+const ENGINE_FILE = new RegExp(`^assets/(${ENGINE_NAME}|${WASM_NAME})-[^/]+$`);
 
 /** The entry chunk and everything it imports up front, plus the stylesheets:
  *  what the browser must already have to paint offline, and the on-demand code
@@ -94,7 +100,8 @@ export function serviceWorkerPlugin({ readPublic = (f) => readFileSync(join(root
             const build = hash.digest('hex').slice(0, 12);
             const source = readFileSync(TEMPLATE, 'utf8')
                 .replace('__BUILD__', build)
-                .replace('__PRECACHE__', JSON.stringify(shellFiles(bundle)));
+                .replace('__PRECACHE__', JSON.stringify(shellFiles(bundle)))
+                .replace('__ENGINE__', JSON.stringify(names.filter(n => ENGINE_FILE.test(n)).map(n => '/' + n)));
             this.emitFile({ type: 'asset', fileName: 'sw.js', source });
         },
     };

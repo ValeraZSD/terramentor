@@ -8,21 +8,10 @@ import { isOtherRow } from '../../../server/rowIdentity.js';
 import { learnerClock } from '../../../server/studyDay.js';
 import { NEVER_HERE, WITHOUT_THE_REST } from './across.js';
 import { neededSince } from './needsComputer.js';
+import { paramsOf } from './reads.js';
 import { isHere, runsHere, table } from './routes.js';
 
 const API = '/api';
-const patterns = new Map();
-/** `:id` parts of a registered path, and what they are in `path`; null when it is another path. */
-function paramsOf(route, path) {
-    let p = patterns.get(route);
-    if (!p) {
-        const names = [];
-        const source = route.split('/').map(part => (part[0] === ':' ? (names.push(part.slice(1)), '([^/]+)') : part.replace(/[^\w-]/g, '\\$&'))).join('/');
-        patterns.set(route, p = { names, at: new RegExp(`^${source}/?$`) });
-    }
-    const found = p.at.exec(path);
-    return found && Object.fromEntries(p.names.map((name, i) => [name, decodeURIComponent(found[i + 1])]));
-}
 
 /** `?a=1&b=2&b=3` as Express reads it: a name given twice is a list. */
 function queryOf(search) {

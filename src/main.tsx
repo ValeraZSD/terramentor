@@ -7,6 +7,8 @@ import { registerSW } from './sw-register';
 import { i18nReady } from './i18n';
 import { revealFirstScreen } from './utils/screenSwap';
 import { watchOpenedCourseLinks } from './utils/openedCourseLink';
+// A course kept on this device answers when the computer does not.
+import './offline/deviceReplies';
 
 // A course link the app was opened with leaves the address before anything
 // routes (see openedCourseLink.ts); the course list offers it once it shows.
