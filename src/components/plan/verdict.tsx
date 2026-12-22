@@ -58,7 +58,7 @@ const ICON: Record<VerdictBand, LucideIcon> = {
 export const LABEL: Record<VerdictBand, string> = {
     on_pace: k("On track"),
     under_pace: k("Behind schedule"),
-    tight: k("Needs your best pace"),
+    tight: k("Needs a fast pace"),
     out_of_reach: k("Date out of reach"),
     passed: k("Date passed"),
     learning: k("Too early to tell"),
@@ -448,7 +448,7 @@ export function verdictHeadline(v: PaceVerdict, t: TFunction, today: string): st
     switch (v.band) {
         case 'on_pace': return t("On track for {{date}}", { date });
         case 'under_pace': return t("Behind schedule for {{date}}", { date });
-        case 'tight': return t("{{date}} needs your best pace", { date });
+        case 'tight': return t("{{date}} needs a fast pace", { date });
         case 'out_of_reach': return t("{{date}} is out of reach", { date });
         case 'passed': return t("{{date}} has passed", { date });
         case 'done': return t("Nothing left before {{date}}", { date });
