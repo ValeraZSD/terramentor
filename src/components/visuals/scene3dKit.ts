@@ -28,7 +28,7 @@ export const SCENE3D_KIT_JS = String.raw`
 (function () {
     var CFG = window.__s3 || {};
     var T = window.THREE;
-    // The page's own colours (renderScene3d.ts buildSceneDoc): the frame is only ever built with them.
+    // The page's colours and the scene hues (renderScene3d.ts buildSceneDoc): the frame is only ever built with them.
     var P = CFG.palette;
     var WORDS = CFG.text || {};
     var problems = [];
@@ -73,7 +73,7 @@ export const SCENE3D_KIT_JS = String.raw`
     function colourOf(name, min) {
         var key = String(name == null ? 'blue' : name).trim().toLowerCase();
         if (NAMED[key] === NIGHT) min = Math.min(min == null ? 3 : min, 1.8);
-        var hex = NAMED[key] || (P.hues && P.hues[key]) || key;
+        var hex = NAMED[key] || P.hues[key] || key;
         var rgb = hexRgb(hex);
         if (!rgb) {
             // three keeps a CSS name in linear light: read it back as sRGB,
@@ -861,6 +861,15 @@ export const SCENE3D_KIT_JS = String.raw`
             return side(a[0], a[1], a[2], a[3], b[0], b[1]) * side(a[0], a[1], a[2], a[3], b[2], b[3]) < 0
                 && side(b[0], b[1], b[2], b[3], a[0], a[1]) * side(b[0], b[1], b[2], b[3], a[2], a[3]) < 0;
         }
+        // Whether a line back runs over a named part that does not hold its
+        // point: "June" slid under the Sun, its line across it, and stood
+        // beside December's Earth.
+        function overPart(s, self) {
+            return items.some(function (o) {
+                var r = o.rect;
+                return !!r && o !== self && !(s[0] >= r.l && s[0] <= r.r && s[1] >= r.t && s[1] <= r.b) && through(s, r.l, r.t, r.r, r.b);
+            });
+        }
         function scoreOf(c, w, h, it) {
             var s = covered(c.bx, c.by, w, h, it);
             if (s === Infinity) return s;
@@ -871,6 +880,7 @@ export const SCENE3D_KIT_JS = String.raw`
                 if (o.seg && through(o.seg, c.bx - 2, c.by - 2, c.bx + w + 2, c.by + h + 2)) s += 1500;
                 if (c.seg && o.seg && cross(c.seg, o.seg)) s += 1500;
             });
+            if (c.seg && overPart(c.seg, it)) s += 1500;
             return s;
         }
         var RING = [[1, 0], [-1, 0], [0, -1], [0, 1], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7], [-0.7, 0.7]];
@@ -971,6 +981,10 @@ export const SCENE3D_KIT_JS = String.raw`
             });
             return a / b.l.w;
         }
+        function leadOver(b, y) {
+            var s = leadOf(b.x, y, b.l.w, b.l.h, b.ax, b.ay);
+            return !!s && overPart(s, items[b.n]);
+        }
         boxes.sort(function (a, b) { return a.y - b.y; });
         boxes.forEach(function (b, i) {
             b.y = Math.max(2, Math.min(H - b.l.h - 2, b.y));
@@ -981,9 +995,11 @@ export const SCENE3D_KIT_JS = String.raw`
                     if (y < 2 || y + b.l.h > H - 2 || clash(b, y, i)) return;
                     // Two pixel rows of words on a part already cost three label
                     // heights: at three a row, 6 px down onto the Earth beat 28 px up.
-                    var cost = s + Math.min(1, onParts(b, y) / 2) * b.l.h * 3 + Math.abs(y + b.l.h / 2 - b.ay) * 0.01;
+                    // A line across a part costs as much as words on one.
+                    var cost = s + (Math.min(1, onParts(b, y) / 2) + (leadOver(b, y) ? 1 : 0)) * b.l.h * 3 + Math.abs(y + b.l.h / 2 - b.ay) * 0.01;
                     if (!best || cost < best.cost) best = { y: y, cost: cost };
-                    reach = Math.min(reach, s + b.l.h * 3 + 1);
+                    // No place further off than the best one costs can beat it.
+                    reach = Math.min(reach, best.cost + 1);
                 });
             }
             if (best) b.y = best.y;

@@ -200,6 +200,14 @@ onFrame((t) => {
   axisTip.position.set(x + d[0] * s, d[1] * s, z + d[2] * s);
   caption('Earth goes around, but its axis stays parallel to itself.');
 });`;
+// A drawer's seasons, held as the moving Earth comes up to one of its marked
+// months (`a` radians past June), the Sun in a colour given. On a phone the
+// Earth took June's place, and the name went under the Sun, beside December's
+// Earth, with its line across the Sun.
+const SEASONS = (a, sun) => TILT(true).replace("color: 'yellow'", `color: '${sun}'`).replace('t / 20 * 2 * Math.PI', `t / 20 * 2 * Math.PI + ${a}`)
+    .replace('views({', `const toward = label([0, 1.3, -R], 'N leans toward Sun');\nconst away = label([0, 1.3, R], 'N leans away');\nviews({`)
+    .replace("  caption(", "  toward.show(Math.cos(a) > 0.8);\n  away.show(Math.cos(a) < -0.8);\n  caption(");
+const SEASONS_AT = [0.1, 3.1, 6.2];
 // A dashed curve is a path, not a guide: it is framed whole, as the same
 // curve drawn solid is.
 const ARC = (dashed) => `title('A path round a pair');
@@ -736,6 +744,18 @@ async function inBrowser(browserPath, threeCode) {
                 return n;
             });
         })()`);
+        // The box round every pixel that differs between two pictures of one size, or null.
+        const differBox = (a, b) => evaluate(`(async () => {
+            const read = async (data) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+                const c = new OffscreenCanvas(im.width, im.height), g = c.getContext('2d'); g.drawImage(im, 0, 0); return { d: g.getImageData(0, 0, im.width, im.height).data, w: im.width }; };
+            const A = await read(${JSON.stringify(a)}), B = await read(${JSON.stringify(b)});
+            let l = Infinity, r = -1, t = Infinity, bt = -1;
+            for (let i = 0; i < A.d.length; i += 4) if (Math.abs(A.d[i] - B.d[i]) + Math.abs(A.d[i + 1] - B.d[i + 1]) + Math.abs(A.d[i + 2] - B.d[i + 2]) > 30) {
+                const x = (i / 4) % A.w, y = Math.floor(i / 4 / A.w);
+                l = Math.min(l, x); r = Math.max(r, x + 1); t = Math.min(t, y); bt = Math.max(bt, y + 1);
+            }
+            return r < 0 ? null : { l, r, t, b: bt };
+        })()`);
         const keep = (name, data) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(data, 'base64')); } };
         const pct = (x) => `${(x * 100).toFixed(1)}%`;
         // What the reader sees inside the frame: its words, its labels, its buttons.
@@ -939,6 +959,45 @@ async function inBrowser(browserPath, threeCode) {
             check(`...and no other name's words sit on the Earth (${onEarth.join(', ') || 'none'}; ${under.reduce((s, n) => s + n, 0)} px under words)`,
                 (await differIn(blue, red, [{ l: 0, t: 0, r: 9999, b: 9999 }]))[0] > 50 && onEarth.length === 0);
         }
+        // The line back to a moved name's own point does not run over another
+        // named part: it reads as naming that part, or as a piece of it. The
+        // Sun drawn yellow and then red: the box round what differs is the Sun.
+        const crossed = [];
+        let sunFound = true, seasonsDrawn = 0, juneShown = 0, withLines = 0;
+        for (const a of SEASONS_AT) {
+            await open();
+            if (await draw(SEASONS(a, 'yellow'), { width: 300, dark: true, still: true }) === 'ok') seasonsDrawn++;
+            const run = await frame();
+            const leads = await run(`(() => { const st = document.getElementById('s3-stage').getBoundingClientRect();
+                return [...document.querySelectorAll('.s3-label')].filter((l) => l.style.display !== 'none' && l.querySelector('b').style.display === 'block').map((l) => {
+                    const d = l.querySelector('i').getBoundingClientRect(), s = l.querySelector('span').getBoundingClientRect();
+                    const x = (d.left + d.right) / 2, y = (d.top + d.bottom) / 2;
+                    return { text: l.textContent, x: x - st.left, y: y - st.top, ex: Math.max(s.left, Math.min(s.right, x)) - st.left, ey: Math.max(s.top, Math.min(s.bottom, y)) - st.top };
+                }); })()`);
+            if ((await read(run)).labels.includes('June')) juneShown++;
+            if (leads.length) withLines++;
+            const b = await boxes(run);
+            keep(`seasons-300-dark-${a}`, await shot(b.frame));
+            const bare = `document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`;
+            await run(bare);
+            const yellow = await shot(b.stage);
+            await open();
+            await draw(SEASONS(a, 'red'), { width: 300, dark: true, still: true });
+            const run2 = await frame();
+            await run2(bare);
+            const sun = await differBox(yellow, await shot((await boxes(run2)).stage));
+            if (!sun || sun.r - sun.l < 20) { sunFound = false; continue; }
+            const cx = (sun.l + sun.r) / 2, cy = (sun.t + sun.b) / 2, rad = (sun.r - sun.l) / 2 - 2;
+            const inSun = (x, y) => Math.hypot(x - cx, y - cy) < rad;
+            for (const l of leads) {
+                // A point that itself lies over the Sun has no way off it but across.
+                if (inSun(l.x, l.y)) continue;
+                for (let k = 1; k < 40; k++) if (inSun(l.x + (l.ex - l.x) * k / 40, l.y + (l.ey - l.y) * k / 40)) { crossed.push(`${l.text} at ${a}`); break; }
+            }
+        }
+        check(`an Earth passing its marked months on a 300px card draws, its Sun found (${seasonsDrawn} of ${SEASONS_AT.length})`, seasonsDrawn === SEASONS_AT.length && sunFound);
+        check(`...and no name's line runs across the Sun (${crossed.join(', ') || 'none'}; lines read in ${withLines}, June shown in ${juneShown})`,
+            crossed.length === 0 && withLines === SEASONS_AT.length && juneShown === SEASONS_AT.length);
         // A long name beside a narrow part on a phone breaks into two lines
         // and stands off the part; on a wide card it keeps one line.
         await open();
