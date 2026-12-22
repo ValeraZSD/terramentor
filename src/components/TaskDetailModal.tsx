@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useTapGuard } from '../hooks/useTapGuard';
@@ -9,51 +9,31 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
 import { progressLine, progressWord, storedError } from '../utils/serverText';
-import { taskPlace, placeRoute, taskEta, durationParts, originSentence, KIND_LABEL, taskTitle } from '../utils/taskPlace';
+import { taskPlace, taskStateKey, taskEta, durationParts, originSentence, KIND_LABEL, taskTitle } from '../utils/taskPlace';
 import { useOriginTitle } from '../hooks/useOriginTitle';
+import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { SHEET_OVERLAY, SHEET_PANEL } from './ui/Dialog';
 import OwnLine from './ui/OwnLine';
 
 /**
- * What one background task is, where it belongs, and what it is doing — the
- * dock chip's whole story on one screen.
+ * What one background task is, where it belongs, and what it is doing: the
+ * whole story behind its row in the task bar.
  *
- * A chip has room for a label and a number, and the two facts a reader wants
- * from a bar of background work do not fit on it: when this started, and how
- * long it has left. For the jobs the app starts by itself — indexing, region
- * naming, PDF recovery, interval tuning — the chip is the only place they are
- * visible at all, so those two facts have nowhere else to be said.
+ * A row has room for a title and a state, and two facts a reader wants from a
+ * bar of background work do not fit in it: when this started, and how long it
+ * has left. For the jobs the app starts by itself (indexing, region naming,
+ * PDF recovery, interval tuning) the row is the only place they are visible at
+ * all, so those two facts have nowhere else to be said.
  *
- * So a press on a chip opens this, never the task's screen: the dock floats
- * over whatever the reader is doing, and a press that navigated took them off
- * that page. The way to the screen is this dialog's first button. A failed
- * chip with a failure report opens that report instead. The controls come
+ * So a press on a row opens this, never the task's screen: the bar is there
+ * whatever the reader is doing, and a press that navigated took them off that
+ * page. The way to the screen is this dialog's first button. A failed task
+ * with a failure report opens that report instead. The controls come
  * with the facts: a runaway background job is stopped from where you noticed
  * it, not from wherever it was configured.
  */
-
-const readLocation = () => window.location.pathname + window.location.hash;
-const subscribeLocation = (onChange: () => void) => {
-    window.addEventListener('popstate', onChange);
-    window.addEventListener('hashchange', onChange);
-    return () => {
-        window.removeEventListener('popstate', onChange);
-        window.removeEventListener('hashchange', onChange);
-    };
-};
-
-/** How the state reads, as a whole word rather than a colour. */
-function statusKey(task: AITaskSummary): string {
-    switch (task.status) {
-        case 'running': return k("Running");
-        case 'queued': return k("Waiting its turn");
-        case 'done': return k("Finished");
-        case 'error': return k("Failed");
-        default: return k("Cancelled");
-    }
-}
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
     if (children === null || children === undefined || children === '') return null;
@@ -65,9 +45,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
     );
 }
 
-export default function TaskDetailModal({ task, onClose, onDismiss }: {
+export default function TaskDetailModal({ task, onClose, onOpen, onDismiss }: {
     task: AITaskSummary;
     onClose: () => void;
+    /** Go to the task's place, for a caller with more than this dialog to close. */
+    onOpen?: () => void;
     /** Clear a settled task THROUGH the dock, so it plays the same exit as the ✕. */
     onDismiss: (id: string) => void;
 }) {
@@ -152,31 +134,12 @@ export default function TaskDetailModal({ task, onClose, onDismiss }: {
     ].filter(Boolean).join(' · ');
 
     // A button that goes to the page the reader is already on does nothing
-    // when pressed, and the chip is often pressed FROM the topic the work is
-    // for. The assistant counts when its drawer is already open; a creation run
-    // never does, because its button opens that run's screen over this page.
-    // Read from `window.location` (the app runs a BrowserRouter with no base),
-    // because the dialog is also mounted where no router is: the dock harness.
-    const assistantOpen = useStore(s => s.assistantOpen);
-    // Where the reader is, kept current while the record stays open: Forward
-    // or a hash change moves them without closing it (Back closes it).
-    const where = useSyncExternalStore(subscribeLocation, readLocation);
-    const here = (() => {
-        if (!place) return false;
-        if (place.go === 'assistant') return assistantOpen;
-        const route = placeRoute(place);
-        if (!route) return false;
-        const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
-        const [path, fragment] = route.split('#');
-        const [pathname, hash = ''] = where.split('#');
-        // A section's own sub-anchor (`#ai/models-jobs` under `#ai`) is
-        // still that section: the button would go nowhere from there.
-        return trim(path) === trim(pathname)
-            && (fragment === undefined || hash === fragment || hash.startsWith(`${fragment}/`));
-    })();
+    // when pressed, and the row is often pressed FROM the topic the work is for.
+    const here = usePlaceIsHere()(place);
 
     const goThere = () => {
-        if (openAiTask(task)) onClose();
+        if (onOpen) onOpen();
+        else if (openAiTask(task)) onClose();
     };
 
     // Portalled to document.body for the same reason the failure record is: the
@@ -229,7 +192,7 @@ export default function TaskDetailModal({ task, onClose, onDismiss }: {
                         <Row label={t("State")}>
                             {task.status === 'queued' && task.queuePosition
                                 ? t("Waiting its turn — {{n}} in line", { n: task.queuePosition + 1 })
-                                : t(statusKey(task))}
+                                : t(taskStateKey(task))}
                         </Row>
                         <Row label={t("Started")}>
                             {task.startedAt
@@ -256,7 +219,7 @@ export default function TaskDetailModal({ task, onClose, onDismiss }: {
                             {active
                                 ? (progressLine(task.progress)
                                     // A job with no step of its own says what
-                                    // its chip says; one with a percentage has the bar.
+                                    // its row in the task bar says; one with a percentage has the bar.
                                     ?? (task.status === 'running' && percent == null ? progressWord(task.progress) : null))
                                 : null}
                         </Row>

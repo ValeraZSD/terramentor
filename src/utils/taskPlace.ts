@@ -80,6 +80,17 @@ export const SERVER_TASK_LABEL_KEYS = [
     k("Finding photos"),
 ];
 
+/** How a task's state reads, as a whole word: in the task bar and in its record. */
+export function taskStateKey(task: Pick<AITaskSummary, 'status'>): string {
+    switch (task.status) {
+        case 'running': return k("Running");
+        case 'queued': return k("Waiting its turn");
+        case 'done': return k("Finished");
+        case 'error': return k("Failed");
+        default: return k("Cancelled");
+    }
+}
+
 /** What KIND of job a task is. Client-side and closed, so `k()` marks it and the
  *  chip reads it through `t()` — the dock said "Feed lessons" in every language. */
 export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
