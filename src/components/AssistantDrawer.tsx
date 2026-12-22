@@ -1772,12 +1772,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // it would take the question off the screen. It is outdated instead,
         // and the conversation is read again once the turn settles.
         const outdated = loadsInFlightRef.current > 0;
-        const sentSeq = shownLoadRef.current = ++loadSeqRef.current;
+        shownLoadRef.current = ++loadSeqRef.current;
         if (!asksAgain) setMessages(prev => [...prev, {
             id: userId, role: 'user', content: message, created_at: new Date().toISOString(),
             ...(sentAttachments.length ? { attachments: sentAttachments.map(a => ({ ...a, sent: true })) } : {}),
         } as ChatMessage]);
 
+        const sentSeq = shownLoadRef.current;
         const controller = new AbortController();
         abortRef.current = controller;
         let full = '';
