@@ -705,6 +705,27 @@ let routeSeq = 0;
 /** Which loadPaceData call is the newest. A save or a removal bumps it too, so
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
+/** How many plan changes asked for Today's header again. Of two, the later one's
+ *  header stays, and a feed page asked for before one keeps the deadline and
+ *  catch-up on screen. */
+let feedHeaderSeq = 0;
+const headerAfter = (asked: number, shown: FeedHeaderData | null, page: FeedHeaderData) =>
+    shown && asked !== feedHeaderSeq ? { ...page, deadline: shown.deadline, catchUp: shown.catchUp } : page;
+/** Today's deadline chip after its plan changed. The stream and the reader's
+ *  place in it are left alone; a feed loaded meanwhile brought its own header.
+ *  An answer given meanwhile has newer counts than this header: they are
+ *  kept while the day is the same. */
+async function refreshFeedHeader() {
+    const before = useStore.getState().feedHeader;
+    if (!before) return;
+    const seq = feedSeq;
+    const mine = ++feedHeaderSeq;
+    const header = await api.getFeedHeader().catch(() => null);
+    if (!header || seq !== feedSeq || mine !== feedHeaderSeq) return;
+    useStore.setState(({ feedHeader: shown }) => ({
+        feedHeader: shown && shown.stats !== before.stats && shown.date === header.date ? { ...header, stats: shown.stats } : header,
+    }));
+}
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
 /** The study hub is asked for on two paths at once (StudyDashboard's effect and
@@ -1526,7 +1547,7 @@ async function refreshCourse() {
     await refreshNodes();
     if (!currentProjectId) return;
     const project = projects.find(p => p.id === currentProjectId);
-    if (project?.start_date && project?.deadline) loadPaceData(currentProjectId);
+    if (project?.deadline) loadPaceData(currentProjectId);
     loadDashboard(currentProjectId);
 }
 
@@ -1723,7 +1744,7 @@ export const useStore = create<AppState>((set, get) => ({
                     get().addToast('success', i18n.t('"{{title}}" completed', { title: gate.nodeTitle }));
                 }
                 const project = get().projects.find(p => p.id === gate.projectId);
-                if (project?.start_date && project?.deadline) get().loadPaceData(gate.projectId!);
+                if (project?.deadline) get().loadPaceData(gate.projectId!);
                 get().loadDashboard(gate.projectId!);
             } else {
                 get().addToast('success', i18n.t('"{{title}}" completed', { title: gate.nodeTitle }));
@@ -2554,6 +2575,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     loadFeed: async (scope = null) => {
         const seq = ++feedSeq;
+        const headerSeq = feedHeaderSeq;
         const retrySeq = lessonRetrySeq;
         // Another topic's lesson state is not this one's: kept until the load
         // lands, the new topic's header sat over it and its Try again asked
@@ -2576,7 +2598,7 @@ export const useStore = create<AppState>((set, get) => ({
             const keptBefore = keptAtStart.filter(a => !letGoIds.has(a.id));
             set({
                 feedCards: res.items,
-                feedHeader: res.header,
+                feedHeader: headerAfter(headerSeq, get().feedHeader, res.header),
                 feedTransfers: res.transfers || {},
                 feedPlacements: res.placements || {},
                 feedLessonWrite: sameScope
@@ -2615,6 +2637,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (get().feedLoading || get().feedExhausted) return;
         set({ feedLoading: true });
         const seq = feedSeq;
+        const headerSeq = feedHeaderSeq;
         const retrySeq = lessonRetrySeq;
         try {
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
@@ -2634,7 +2657,7 @@ export const useStore = create<AppState>((set, get) => ({
                 const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
                 return {
                     ...mergeFeedPage(state, fresh, writes),
-                    feedHeader: res.header,
+                    feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     // Merged, not replaced: a later page carries head starts only
                     // for the topics IT holds, and dropping the earlier ones would
                     // blank the banner on chapters still on screen.
@@ -2671,6 +2694,7 @@ export const useStore = create<AppState>((set, get) => ({
 
         set({ feedLoading: true });
         const seq = feedSeq;
+        const headerSeq = feedHeaderSeq;
         const retrySeq = lessonRetrySeq;
         try {
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
@@ -2696,7 +2720,7 @@ export const useStore = create<AppState>((set, get) => ({
                 const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
                 return {
                     ...mergeFeedPage(state, fresh, writes),
-                    feedHeader: res.header,
+                    feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
@@ -3300,7 +3324,7 @@ export const useStore = create<AppState>((set, get) => ({
             const projectId = get().currentProjectId;
             if (projectId) {
                 const project = get().projects.find(p => p.id === projectId);
-                if (project?.start_date && project?.deadline) {
+                if (project?.deadline) {
                     get().loadPaceData(projectId);
                 }
                 get().loadDashboard(projectId);
@@ -3337,7 +3361,7 @@ export const useStore = create<AppState>((set, get) => ({
             const projectId = get().currentProjectId;
             if (projectId) {
                 const project = get().projects.find(p => p.id === projectId);
-                if (project?.start_date && project?.deadline) get().loadPaceData(projectId);
+                if (project?.deadline) get().loadPaceData(projectId);
                 get().loadDashboard(projectId);
             }
             get().addToast('info', i18n.t('Marked as skipped'), i18n.t('Counted apart from the topics you completed.'));
@@ -3660,6 +3684,7 @@ export const useStore = create<AppState>((set, get) => ({
             // phases will overlap" (fewer study days than phases): the
             // verdict says whether a window that short can be met.
             await get().loadProjects();
+            void refreshFeedHeader();
             if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
             get().addToast('success', i18n.t('Plan saved'));
             return true;
@@ -3674,6 +3699,7 @@ export const useStore = create<AppState>((set, get) => ({
             await api.removeSchedule(projectId);
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
+            void refreshFeedHeader();
             if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
             get().addToast('success', i18n.t('Schedule removed'));
             return true;
