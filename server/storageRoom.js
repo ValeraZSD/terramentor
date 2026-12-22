@@ -93,6 +93,8 @@ export function keepWhole(work) {
             if (err instanceof NoRoomError && written.bytes > 0) {
                 try { askForRoom({ ...err.file, size: err.file.size + written.bytes }); } catch (again) {
                     if (again instanceof NoRoomError) throw again;
+                    // The first refusal stands; the broken hook is for the log.
+                    console.error('[storage] fileRefusal, asked about the whole import:', again);
                 }
             }
             throw err;

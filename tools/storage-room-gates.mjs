@@ -135,8 +135,8 @@ async function courseFile({ name = 'Imported', docs = [], ext = 'png', pics = []
     return zip.generateAsync({ type: 'nodebuffer' });
 }
 
-/** A deck whose notes each show one picture. */
-async function deck(pics) {
+/** A deck whose notes each show one picture on the back. */
+async function deck(pics, front = (i) => `word ${i}`) {
     const path = join(scratch, `deck-${++seed}.sqlite`);
     const c = new Database(path);
     c.exec(`
@@ -148,7 +148,7 @@ async function deck(pics) {
         JSON.stringify({ 1: { id: 1, name: 'Basic', type: 0, flds: [{ name: 'Front', ord: 0 }, { name: 'Back', ord: 1 }], tmpls: [{ name: 'Card 1', ord: 0, qfmt: '{{Front}}', afmt: '{{Back}}' }] } }),
         JSON.stringify({ 1: { id: 1, name: 'Rivers' } }), '{}', '{}', '{}');
     pics.forEach((_, i) => {
-        c.prepare('INSERT INTO notes (id, guid, mid, tags, flds, sfld) VALUES (?, ?, 1, ?, ?, ?)').run(i + 1, `g${i}`, '', `word ${i}\x1fanswer <img src="p${i}.png">`, `word ${i}`);
+        c.prepare('INSERT INTO notes (id, guid, mid, tags, flds, sfld) VALUES (?, ?, 1, ?, ?, ?)').run(i + 1, `g${i}`, '', `${front(i)}\x1fanswer <img src="p${i}.png">`, front(i));
         c.prepare('INSERT INTO cards (id, nid, did, ord, type, queue, due, ivl, factor, reps, lapses) VALUES (?, ?, 1, 0, 0, 0, 0, 0, 0, 0, 0)').run(i + 1, i + 1);
     });
     c.close();
@@ -282,6 +282,77 @@ for (const [name, go] of [
     ok('…and the last one to go takes that one too', kept().join('\n') === files, `${kept().length} files`);
 }
 {
+    // A deck being read shows a picture an older preview wrote. Whatever frees
+    // files meanwhile (that preview's end, another one cancelled, a course
+    // deleted) leaves the new preview its pictures.
+    const real = globalThis.setTimeout;
+    const pause = (ms) => new Promise(r => real(r, ms));
+    const many = (n) => Array.from({ length: n }, png);
+    for (const [name, free] of [
+        ['an older preview ends', (older, timers) => timers[0]?.()],
+        ['an older preview is cancelled', (older) => api('DELETE', `/api/import/anki/${older}`)],
+        ['a course with pictures is deleted', (older, timers, remove) => remove()],
+    ]) {
+        const timers = [];
+        globalThis.setTimeout = (fn, ms, ...rest) => { if (ms > 20 * 60 * 1000) timers.push(fn); return real(fn, ms, ...rest); };
+        const files = kept().join('\n');
+        const shared = png();
+        room();
+        const holder = (await upload('/api/import/bundle', 'bundle', 'h.studyvault', await courseFile({ name: 'To delete', pics: [png()] }))).json?.id;
+        const remove = async () => { await api('DELETE', `/api/projects/${holder}`); await api('DELETE', `/api/deleted/projects/${holder}`); };
+        const older = (await upload('/api/import/anki/inspect', 'deck', 'old.apkg', await deck([shared]))).json?.stagingId;
+        const own = many(60);
+        const bytes = await deck([shared, ...own]);
+        let begun;
+        const writing = new Promise(r => { begun = r; });
+        room(() => { begun(); return null; });
+        const reply = upload('/api/import/anki/inspect', 'deck', 'long.apkg', bytes);
+        await writing;
+        const freed = free(older, timers, remove);
+        const r = await reply;
+        await freed;
+        await pause(200);
+        globalThis.setTimeout = real;
+        const missing = [shared, ...own].filter(p => !mediaStorage.exists(sha(p))).length;
+        ok(`${name} while a deck is read: the deck's preview keeps every picture`, older && r.status === 200 && missing === 0, `${r.status}, ${missing} missing`);
+        await api('DELETE', `/api/import/anki/${r.json?.stagingId}`);
+        await api('DELETE', `/api/import/anki/${older}`);
+        await remove();
+        ok('  …and gives them back once it is cancelled', kept().join('\n') === files, `${kept().length} files`);
+    }
+}
+{
+    // A deck of which no card can be made shows no preview, so nothing waits for its end.
+    room();
+    const files = kept().join('\n');
+    const r = await upload('/api/import/anki/inspect', 'deck', 'blank.apkg', await deck([png()], () => '<img src="gone.png">'));
+    await new Promise(done => setTimeout(done, 200));
+    ok('a deck that makes no card leaves no picture behind', r.status === 400 && asked().length === 1 && kept().join('\n') === files, `${r.status} asked ${asked().length}, ${kept().length} files; ${r.text.slice(0, 200)}`);
+}
+{
+    // The clock of a preview that was decided on stops, and lets the deck it held go.
+    const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+    const clocks = new Set();
+    globalThis.setTimeout = (fn, ms, ...rest) => { const h = real.set(fn, ms, ...rest); if (ms > 20 * 60 * 1000) clocks.add(h); return h; };
+    globalThis.clearTimeout = (h) => { clocks.delete(h); real.clear(h); };
+    room();
+    const a = (await upload('/api/import/anki/inspect', 'deck', 'a.apkg', await deck([png()]))).json?.stagingId;
+    const b = (await upload('/api/import/anki/inspect', 'deck', 'b.apkg', await deck([png()]))).json?.stagingId;
+    const waiting = clocks.size;
+    await api('DELETE', `/api/import/anki/${a}`);
+    const { importsInTurn } = await import('../server/storageRoom.js');
+    // Text only, while another import is under way: the course does not wait for it.
+    let end;
+    const other = importsInTurn(() => new Promise(done => { end = done; }));
+    const late = new Promise(done => real.set(() => done(null), 5000));
+    const taken = await Promise.race([api('POST', '/api/import/anki/commit', { stagingId: b, projectName: 'Words only', includeMedia: false }), late]);
+    end();
+    await other;
+    Object.assign(globalThis, { setTimeout: real.set, clearTimeout: real.clear });
+    ok('a deck cancelled or imported is not held until its preview would have ended', a && b && waiting === 2 && clocks.size === 0, `${waiting} then ${clocks.size}`);
+    ok('a deck imported without its pictures does not wait for another import', taken?.status === 200, taken ? `${taken.status} ${taken.text.slice(0, 200)}` : 'waited 5 s');
+}
+{
     // The first picture is one a card in the library shows already: it stays.
     const shared = png();
     room();
@@ -380,9 +451,11 @@ for (const [name, answer] of [
         await upload('/api/import/anki/inspect', 'deck', 'r.apkg', await deck([png()])),
         await updateWith([png()]),
         await upload('/api/documents/staged', 'files', 'book.txt', words()),
+        await upload('/api/short-courses/read-file', 'file', 'short.txt', words()),
     ];
     const blamed = [one, two, ...others].filter(r => /threw|fileRefusal|keyed refusal|could not be read|not a (deck|course)/i.test(r.text));
-    ok(`  …is not said to be the file's fault, nor in the hook's words`, blamed.length === 0 && others[0].status === 500 && others[1].status === 500 && others[2].json?.documents?.[0]?.ok === false, [one, two, ...others].map(r => `${r.status} ${r.text.slice(0, 120)}`).join(' | '));
+    ok(`  …is not said to be the file's fault, nor in the hook's words`, blamed.length === 0 && others[0].status === 500 && others[1].status === 500 && others[2].json?.documents?.[0]?.ok === false
+        && others[3].json?.ok === false && others[3].json.reason === 'not_kept' && !!others[3].json.messageKey, [one, two, ...others].map(r => `${r.status} ${r.text.slice(0, 120)}`).join(' | '));
     ok(`a hook that ${name}`, one.json?.documents?.[0]?.ok === false && two.status >= 400 && kept().join('\n') === files && rows() === before && !/secret/.test(one.text + two.text), `${one.text.slice(0, 200)} | ${two.status} ${two.text.slice(0, 200)}`);
 }
 {

@@ -33,8 +33,9 @@ const READ_REASON: Record<string, string> = {
 const READ_REASON_OTHER = k("The link could not be read.");
 
 /** Why a source was not taken, as one sentence. A file with no room for it says
- *  its own: the server's words carry how much is used and what makes room. */
+ *  its own: the server's words carry how much is used and what makes room. So
+ *  does one the app could not keep: the file is not damaged. */
 export function readReason(fail: { reason: string }, t: TFunction): string {
-    const own = fail.reason === 'no_room' ? serverText(fail) : undefined;
+    const own = fail.reason === 'no_room' || fail.reason === 'not_kept' ? serverText(fail) : undefined;
     return own ?? t(READ_REASON[fail.reason] ?? READ_REASON_OTHER, { size: Math.round(LINK_MAX_BYTES / 1024 / 1024) });
 }

@@ -2402,7 +2402,7 @@ export type StagedDocument =
          *  behind a link), or a transcript pasted for a video. Null for a file. */
         source?: { kind: 'page' | 'video' | 'pdf' | 'file'; url: string | null; host: string | null; minutes: number | null; pasted: boolean } | null;
     }
-    | { ok: false; title: string; error: string; reason: 'no_text' | 'unreadable' };
+    | { ok: false; title: string; error: string; reason: 'no_text' | 'unreadable' | 'no_room' | 'not_kept' };
 
 export type AIProvider = 'ollama' | 'openai';
 
