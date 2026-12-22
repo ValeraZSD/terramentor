@@ -1177,7 +1177,8 @@ you set it up and under every message box while it is on.
   and old conversations, and any of them can hold a sentence that asks for a change. So before a
   change is made without a press, one separate model call is shown only what you typed (this
   message and up to two before it, without anything pasted, dropped in or tapped) and the change,
-  and says whether you asked for exactly that (`server/askedFor.js`). No typed words, no clear
+  and says whether you asked for exactly that (`server/askedFor.js`). An earlier message whose
+  change was already made does not ask for another. No typed words, no clear
   yes, an error or a timeout: it waits for your press. An appearance setting named in an answer
   that read any such text is held to the same check. The call is a model's verdict and not a
   proof, which is why everything it opens can be undone and why no deletion and nothing that
@@ -1186,9 +1187,12 @@ you set it up and under every message box while it is on.
   names of your courses and topics are always in front of the model. Neither can stand in for
   your typed words.
 - **A search link sends what you look up to its site, so its address is held to more.** It must
-  be https with a public host, it is shown whole in the box under the answer, and it is added at
-  once only when you typed that site yourself, or typed the name of a site well known at
-  that address. Any other address waits for your press.
+  be https, may hold nothing that a browser reads as another site than the one shown (a
+  backslash, a line break, an escaped host), and is shown whole in the box under the answer. It
+  is added at once only when you typed that whole address yourself, or named a site whose
+  search address the app knows and the address is exactly that one (the list is
+  `server/knownSearchSites.js`, about thirty sites). A trusted site is not enough: a form or a
+  redirect can stand on any of them. Every other address waits for your press.
 - **Nothing else the model says writes to your library.** What the assistant proposes is a button
   under its answer, and only your press adds it: a mastery check, a flashcard, a problem report,
   and also changes to what you already have: a course's name, icon,
