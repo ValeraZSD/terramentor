@@ -59,8 +59,19 @@ public class PhonePlugin extends Plugin {
         answer(call, () -> call.resolve(new JSObject()
             .put("platform", "android")
             .put("appVersion", BuildConfig.VERSION_NAME)
-            .put("buildId", app().buildId())
+            .put("buildId", app().builds().open().list.buildId)
+            .put("firstRunOfBuild", app().builds().firstRun())
+            .put("appTooOld", app().builds().appTooOld())
             .put("host", BuildConfig.TM_HOST)));
+    }
+
+    /** The page says when, never what or where from. "tm:build" follows if there is a newer build. */
+    @PluginMethod
+    public void lookForBuild(PluginCall call) {
+        answer(call, () -> {
+            BuildDownload.ifDue(context(), true);
+            call.resolve();
+        });
     }
 
     @PluginMethod

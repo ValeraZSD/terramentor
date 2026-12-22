@@ -15,13 +15,13 @@ import java.util.Locale;
 final class ShellWebViewClient extends BridgeWebViewClient {
 
     private final MainActivity activity;
-    private final ShellFiles files;
+    private final Builds builds;
     private final SharedFiles shared;
 
-    ShellWebViewClient(Bridge bridge, MainActivity activity, ShellFiles files) {
+    ShellWebViewClient(Bridge bridge, MainActivity activity, Builds builds) {
         super(bridge);
         this.activity = activity;
-        this.files = files;
+        this.builds = builds;
         this.shared = SharedFiles.of(activity);
     }
 
@@ -29,10 +29,12 @@ final class ShellWebViewClient extends BridgeWebViewClient {
     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         String url = request.getUrl().toString();
         String method = request.getMethod();
-        return switch (files.rule.answer(method, url, request.isForMainFrame())) {
+        ShellFiles files = builds.open();
+        return switch (files.list.rule.answer(method, url, request.isForMainFrame())) {
             case NETWORK -> null;
             case FILE -> files.file(WebAddress.parse(url).path, method);
-            case SCREEN -> files.page(method);
+            // A new page, also when the open one loads itself again: here a newer build takes over.
+            case SCREEN -> builds.forPage().page(method);
             case NATIVE -> shared.answer(request);
             case MISSING -> ShellFiles.missing();
         };
@@ -41,7 +43,8 @@ final class ShellWebViewClient extends BridgeWebViewClient {
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
         String url = request.getUrl().toString();
-        RequestRule.Way way = request.isForMainFrame() ? files.rule.mainFrameWay(url) : files.rule.subFrameWay(url);
+        RequestRule rule = builds.open().list.rule;
+        RequestRule.Way way = request.isForMainFrame() ? rule.mainFrameWay(url) : rule.subFrameWay(url);
         switch (way) {
             case STAY -> {
                 return false;
