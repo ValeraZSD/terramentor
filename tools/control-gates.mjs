@@ -108,6 +108,7 @@ const PENDING = [];
 const MARKERS = [
     { attr: 'data-row', why: 'a row of a list, or a card\'s title that opens it — its height is the text inside it (a conversation, a deck section, a day\'s activity, a topic, a phase)' },
     { attr: 'data-tab', selectable: true, why: 'a tab in a navigation rail — sized with the rail; its active state is a fill, not a button' },
+    { attr: 'data-logo', files: ['src/components/BrandLogo.tsx'], why: 'the logo at the start of the top bar, which goes to Today — the mark and the name in the brand\'s own proportions, as tall as the bar\'s buttons' },
     { attr: 'data-chip', selectable: true, why: 'a filter or type chip in a strip of them — one line of 10-12px text; the strip owns the height' },
     { attr: 'data-disclosure', why: 'a disclosure heading that spans its panel — a row that opens, not a button beside others' },
     { attr: 'data-answer-option', selectable: true, why: 'an answer tile — sized by the answer it holds, laid out by how much it paints (ChoiceInput)' },
