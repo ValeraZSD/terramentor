@@ -140,8 +140,8 @@ const SAME_BY_DESIGN = {
     // Dutch: a participle with no noun ("3 niet aangenomen door de server").
     nl: ['{{count}} of them.', '{{name}} —', '{{count}} occurrences', 'Show them now anyway',
         '{{count}} not taken by the server'],
-    pl: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
-    pt: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'Show them now anyway'],
+    pl: ['{{count}} of them.', '{{name}} —', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
+    pt: ['{{count}} of them.', '{{name}} —', 'Show them now anyway'],
     ru: ['{{count}} of them.', '{{name}} —', 'Show them now anyway', 'and keep their'],
     // Arabic avoids number agreement with a label ("العناصر المضافة: 3"), a "×" or a
     // count that sits beside another number, so these read the same for every count.

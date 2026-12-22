@@ -55,13 +55,13 @@ export function CompactCard({
             data-compact={data}
             style={{ ...accent, ...style }}
             onClick={onOpen}
-            className={cx('h-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 flex flex-col gap-3 cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 hover:shadow-sm transition-[border-color,box-shadow]', className)}
+            className={cx('h-full rounded-xl border border-line bg-surface p-4 flex flex-col gap-3 cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 hover:shadow-sm transition-[border-color,box-shadow]', className)}
         >
             {/* Two title lines high whatever the name's length (2 x 1.375rem),
                 so the mark, the name and the menu sit at one height on every
                 card of a row, and what is under them starts on one line. */}
             <div data-card-head="" className="flex items-center gap-3 min-w-0 min-h-11">
-                <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-white bg-accent">
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-on-accent bg-accent">
                     <ProjectIcon icon={icon} className="h-5 w-5" />
                 </div>
                 {/* Each course is a heading under the page's h2, so a screen reader can move card to card. */}
@@ -72,7 +72,7 @@ export function CompactCard({
                         aria-label={t("Open {{name}}", { name })}
                         title={name}
                         data-row="title"
-                        className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-slate-900 dark:text-white line-clamp-2', FOCUS_RING)}
+                        className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-strong line-clamp-2', FOCUS_RING)}
                     >
                         {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
                         <bdi>{name}</bdi>
@@ -81,10 +81,10 @@ export function CompactCard({
                 <div className="shrink-0 -me-1" onClick={e => e.stopPropagation()}>{menu}</div>
             </div>
             {description && (
-                <p data-card-desc="" className="text-sm text-slate-500 dark:text-slate-400"><bdi>{description}</bdi></p>
+                <p data-card-desc="" className="text-sm text-muted"><bdi>{description}</bdi></p>
             )}
             {meta && (
-                <div className="text-sm flex items-center gap-1.5 min-w-0 text-slate-500 dark:text-slate-400">
+                <div className="text-sm flex items-center gap-1.5 min-w-0 text-muted">
                     {meta}
                 </div>
             )}

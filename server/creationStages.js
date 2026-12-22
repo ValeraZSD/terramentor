@@ -13,7 +13,8 @@ import { parseCreationJson } from './agentic.js';
 import { learnerError } from './clientError.js';
 import { structureCall } from './creationCalls.js';
 import { BATCH_MAX, BATCH_MIN } from './creationEta.js';
-import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, sizeFromChoice, titleKey } from './courseSize.js';
+import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, titleKey } from './courseSize.js';
+import { rangesWithin, sizeByDate } from './courseTime.js';
 import { findResourcesForSubElement, planSectionQueries } from './resourceSearch.js';
 import { buildSourceMap } from './sourceMap.js';
 import { askFirstLessons, FIRST_LESSON_TOPICS, requestNode } from './feedGen.js';
@@ -88,8 +89,11 @@ function validateCategories(data) {
     return out;
 }
 
-/** The ranges this run's course keeps to (server/courseSize.js). */
-const shapeOf = (ctx) => COURSE_SIZES[ctx.size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
+/** The ranges this run's course keeps to (server/courseSize.js), cut to its date when it has one (courseTime.js). */
+function shapeOf(ctx) {
+    const size = COURSE_SIZES[ctx.size] ? ctx.size : DEFAULT_COURSE_SIZE;
+    return ctx.time ? rangesWithin(size, ctx.time.fit, ctx.phasesMade) : COURSE_SIZES[size];
+}
 
 /**
  * What the run has written so far, for the calls that must not write it again:
@@ -376,7 +380,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     ctx.startCall('phases');
     const answered = {};
     let categories = await generateStructure(
-        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src), sizeChoice: ctx.sizeChoice }),
+        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src), sizeChoice: ctx.sizeChoice, time: ctx.time }),
         validateCategories,
         { signal: ctx.signal, minItems: 1, label: 'Phases', answered, callId: 'create.phases' }
     );
@@ -392,8 +396,9 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     ctx.provenance = aiProvenance({ job: 'courses', answered });
     // The plan's size holds for the whole run; a plan over its range keeps its
     // first phases (coverTopLevel re-homes the dropped ones' parts). A size
-    // picked in the form wins (courseSize.js).
-    ctx.size = sizeFromChoice(ctx.sizeChoice, readCourseSize(categories.size));
+    // picked in the form wins (courseSize.js), and one too big for the course's
+    // date gives way to the largest that fits (courseTime.js).
+    ctx.size = sizeByDate(ctx.sizeChoice, readCourseSize(categories.size), ctx.time);
     const skipped = categories.skip;
     // Titles lose their part numbers first, so "X §3" and "X §4" are one title.
     cleanSourceRefs(categories, src);
@@ -433,7 +438,7 @@ export async function writeSections(ctx, catIdx, category) {
     const answer = await generateStructure(
         AI_PROMPTS.generate_elements(ctx.name, ctx.projectSummary, category.title, category.description, {
             lang: ctx.lang, sources: phaseBlock(src, category.sections),
-            size: ctx.size, plan: ctx.plan, earlier: earlierSections(ctx, catIdx), goal: ctx.description,
+            size: shape, plan: ctx.plan, earlier: earlierSections(ctx, catIdx), goal: ctx.description,
         }),
         validateElements,
         { signal: ctx.signal, minItems: 1, label: 'Sections', answered, callId: 'create.sections' }
@@ -494,7 +499,7 @@ export async function batchTopics(ctx, catIdx, category, elements) {
         const batchPrompt = AI_PROMPTS.generate_sub_elements_batch(
             ctx.name, ctx.projectSummary, ctx.description || '',
             category.title, category.description, elements,
-            { lang: ctx.lang, sources: topicsBlock(src, elements), size: ctx.size, earlier: earlierSections(ctx, catIdx) }
+            { lang: ctx.lang, sources: topicsBlock(src, elements), size: shapeOf(ctx), earlier: earlierSections(ctx, catIdx) }
         );
         ctx.startCall('topics_batch');
         // A timeout is asked again before the per-topic fallback, which costs
@@ -557,7 +562,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
         answered = {};
         subElements = await generateStructure(
             AI_PROMPTS.generate_sub_elements(ctx.name, ctx.projectSummary, ctx.description || '', category.title, category.description, allElementTitles, element.title, element.description, {
-                lang: ctx.lang, sources: topicsBlock(src, [element]), size: ctx.size, earlier: earlierSections(ctx, catIdx),
+                lang: ctx.lang, sources: topicsBlock(src, [element]), size: shapeOf(ctx), earlier: earlierSections(ctx, catIdx),
             }),
             validateSubElements,
             { signal: ctx.signal, minItems: 1, label: 'Sub-elements', answered, callId: 'create.topics_one' }
