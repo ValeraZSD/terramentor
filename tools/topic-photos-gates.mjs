@@ -1990,8 +1990,8 @@ choiceReply = undefined;
     ok('...and one split by a joiner goes too, while a word spelled with a joiner keeps it',
         split.every(l => !/evil/.test(l ?? '')) && markLabel('\u0645\u06cc\u200c\u0634\u0648\u062f') === '\u0645\u06cc\u200c\u0634\u0648\u062f', JSON.stringify(split));
     const petal = '\u06af\u0644\u200c\u0628\u0631\u06af';
-    const nextToLink = [`${petal} www.example.org`, `www.exam\u200cple.org ${petal}`].map(markLabel);
-    ok('...and a word beside a link keeps its joiner when the link goes', same(nextToLink, [petal, petal]), JSON.stringify(nextToLink));
+    const nextToLink = [`${petal} www.example.org`, `www.exam\u200cple.org ${petal}`, `${petal}\u060cwww.example.org`].map(markLabel);
+    ok('...and a word beside a link, or run together with one, keeps its joiner when the link goes', same(nextToLink, [petal, petal, `${petal}\u060c`]), JSON.stringify(nextToLink));
     const sun = labels(cleanMarks({ marks: [{ kind: 'box', left: 100, top: 100, right: 200, bottom: 200, label: 'Great tit \u2600\ufe0f' }] }, { subject: 'Great tit' }));
     ok('the subject\'s own name with an emoji after it is still the subject\'s name', same(sun, []), JSON.stringify(sun));
     // Marks only where the learner needs one.

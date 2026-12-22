@@ -77,28 +77,37 @@ export function markLabel(raw) {
 /** One pass of the cleaning. It only takes characters away or makes them spaces, so repeating it ends. */
 function plainWords(text) {
     const kept = text.replace(/\p{Cf}/gu, (ch) => (JOINERS.has(ch) ? ch : ''));
-    // A link is looked for with the joiners out too: one inside it would hide
-    // it. No link holds a space, so each word is looked at on its own, and the
-    // words beside a link keep their joiners.
-    return kept.replace(/\S+/g, (word) => {
-        const bare = word.replace(/\p{Cf}/gu, '');
-        const unlinked = withoutLinks(bare);
+    return withoutLinks(kept)
         // A joiner standing alone joins nothing, and goes.
-        return bare && unlinked === bare ? word : unlinked;
-    })
+        .replace(/(^|\s)[\u200c\u200d]+(?=\s|$)/g, '$1')
         .replace(/[\u0000-\u001f\u007f-\u009f<>[\]{}`*_#|\\]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 }
 
 /** A link in any form becomes a space: a scheme (http:, javascript:, mailto:),
- *  www., a host with a path after it, an e-mail address. */
+ *  www., a host with a path after it, an e-mail address. It is looked for with
+ *  the joiners out, since one inside it would hide it, and cut from the text
+ *  as it is, so the words beside it keep theirs. */
 function withoutLinks(text) {
-    return text
-        .replace(/\b[a-z][a-z0-9+.-]*:(?=\S)\S*/gi, ' ')
-        .replace(/\bwww\.\S+/gi, ' ')
-        .replace(/\S*[\w-]\.[a-z]{2,}\/\S*/gi, ' ')
-        .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, ' ');
+    const links = [
+        /\b[a-z][a-z0-9+.-]*:(?=\S)\S*/gi,
+        /\bwww\.\S+/gi,
+        /\S*[\w-]\.[a-z]{2,}\/\S*/gi,
+        /[^\s@]+@[^\s@]+\.[^\s@]+/g,
+    ];
+    for (const link of links) {
+        // Where each character of the text without joiners stands in the text.
+        const at = Array.from(text.split(''), (_, i) => i).filter(i => !JOINERS.has(text[i]));
+        const bare = at.map(i => text[i]).join('');
+        let out = '', end = 0;
+        for (const m of bare.matchAll(link)) {
+            out += `${text.slice(end, at[m.index])} `;
+            end = at[m.index + m[0].length - 1] + 1;
+        }
+        text = out + text.slice(end);
+    }
+    return text;
 }
 
 /** A box or oval's bounds, kept only when it marks a part a learner can find. */

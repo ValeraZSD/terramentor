@@ -464,7 +464,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'd3da4691ba982a2daa4eeb41344d6b5ac3704fc802ac251ded820f60d8502e90',
+    1: '6d6e3fad22efe1bff4b46546110e618603078b7d7b6325e30a04c4f162ce3e3b',
 });
 
 /**
