@@ -46,7 +46,7 @@ await esbuild.build({
     outfile: out,
     logLevel: 'silent',
 });
-const { createPaintCoalescer } = await import(pathToFileURL(out).href);
+const { createPaintCoalescer, createDeltaBatcher } = await import(pathToFileURL(out).href);
 rmSync(scratch, { recursive: true, force: true });
 
 // A fake clock: timers run only when the test says time passed.
@@ -112,6 +112,27 @@ console.log('\n[paint coalescer]');
     c.cancel();
     clock.advance(200);
     check('cancel (the drawer unmounting) drops a waiting paint', painted.length === 0, JSON.stringify(painted));
+}
+
+console.log('\n[the reasoning, appended in batches]');
+{
+    const clock = fakeTimers();
+    const got = {};
+    let applied = 0;
+    const b = createDeltaBatcher((id, text) => { applied++; got[id] = (got[id] ?? '') + text; }, 80, clock.timers);
+    let whole = '';
+    for (let i = 0; i < 120; i++) { whole += `r${i} `; b.push(1, `r${i} `); clock.advance(1000 / 60); }
+    check('120 pieces over 2 s are applied about 2000/80 times, not 120', applied >= 20 && applied <= 27, `applied ${applied}`);
+    b.push(1, 'last'); b.flush();
+    check('a flush (the turn ending) hands over the rest at once', got[1] === whole + 'last');
+    check('...and leaves no timer behind', clock.waiting() === 0, `${clock.waiting()} timers`);
+    const before = applied;
+    b.flush(); clock.advance(200);
+    check('nothing waiting, nothing applied', applied === before);
+    b.push(1, 'a'); b.push(2, 'b'); b.push(1, 'c'); clock.advance(80);
+    check('each message gets its own text, in order', got[1].endsWith('lastac') && got[2] === 'b', JSON.stringify(got[2]));
+    b.push(2, 'gone'); b.cancel(); clock.advance(200);
+    check('cancel (the drawer unmounting) drops what waits', got[2] === 'b');
 }
 
 console.log('\n[the drawer uses it]');

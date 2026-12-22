@@ -1173,6 +1173,19 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     check('the task hears each round and each saved instrument', events.some((e) => e.round === 3) && events.some((e) => e.instrument?.passed === true));
     check('every token is counted against the model that spent it', built.usage?.[`openai:${BUILDER}`]?.prompt === 3000 && built.usage[`openai:${BUILDER}`].calls === 3, short(built.usage));
 
+    // Z.ai's wire asks for a round's reasoning back; the loop has to say which
+    // model wrote it, or the wire sends none.
+    reset();
+    conns.CONNECTION_KINDS.custom.format = 'zai';
+    A.plan = [
+        { frames: [{ choices: [{ delta: { reasoning_content: 'List the drafts first.' } }] }, ...round([['z1', 'list', {}]]).frames] },
+        round([['z2', 'finish', { summary: 'Nothing to build.' }]]),
+    ];
+    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps() });
+    const backTo = A.hits[1]?.json?.messages?.find((m) => m.tool_calls);
+    check('a round\'s reasoning goes back beside its tool results on a wire that asks for it', backTo?.reasoning_content === 'List the drafts first.' && !('reasoning_model' in backTo), short(backTo));
+    delete conns.CONNECTION_KINDS.custom.format;
+
     reset();
     const loose = { ...CHART, manifest: { ...CHART.manifest, input: { ...CHART.manifest.input, tolerance: 100 } } };
     const quiet = callersWith();
