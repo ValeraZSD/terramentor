@@ -447,8 +447,10 @@ export const STATES = {
     async 'mastery-result'(page, { ids, cast }) {
         await page.go(`/project/${ids.project}/tree/${ids.prove}`, 'Details');
         // The topic's text is read after the panel opens and lands above the Status row.
-        await page.waitFor(`document.querySelector('button[title="Completed"]')?.closest('.overflow-auto')?.innerText.includes('Overview')`, "the topic's Overview");
-        await page.press(`document.querySelector('button[title="Completed"]')`, 'the Completed status');
+        const status = `document.querySelector('[role="combobox"][aria-labelledby="topic-status-label"]')`;
+        await page.waitFor(`${status}?.closest('.overflow-auto')?.innerText.includes('Overview')`, "the topic's Overview");
+        await page.press(status, 'the Status list');
+        await page.press(byText('[role="option"]', '/^Completed$/'), 'the Completed status');
         await page.waitFor(`${DIALOG} && /Question \\d+ of \\d+/.test(${DIALOG}.innerText)`, 'the mastery check');
         const keys = await page.evaluate(`fetch('/api/ai/quizzes/${ids.prove}').then((r) => r.json())`);
         await answerCheck(page, keys, cast.prove.wrong ?? 0);
