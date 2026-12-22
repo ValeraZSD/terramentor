@@ -4,12 +4,15 @@
 //   node mobile/tools/prepare.mjs --dist <built client> [--out <assets folder>]
 //
 // Writes <out>/client/ (the files) and <out>/app-shell.json: the files with
-// their hashes and types, the client's screens, and the headers each document
-// is served with. The app serves what is on this list and nothing else
+// their hashes and types, the client's screens, the headers each document is
+// served with, and what tells two builds apart: `number`, which is higher for
+// the newer one, and `oldestShell`, the lowest version code of the app it works
+// in (oldestShell in mobile/package.json). publish.mjs sends the same list to
+// apps that are already installed. The app serves what is on this list and nothing else
 // (RequestRule.java). The headers and the two frame documents come from the
 // server's own modules, so the app's pages run under the same policy as the site's.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -21,7 +24,8 @@ import { SANDBOX_FRAME_PATH, sendSandboxFrame } from '../../server/sandboxFrame.
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUT = join(HERE, '..', 'android', 'app', 'src', 'main', 'assets');
 
-const TYPES = {
+/** BuildList.java has the same list, and takes no other type. */
+export const TYPES = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
@@ -75,13 +79,23 @@ function checkScreens(screens) {
     }
 }
 
-export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(readFileSync(join(HERE, '../../src/appRoutes.json'), 'utf8')) }) {
+/** The version code of the app, as app/build.gradle counts it. */
+function versionCode(version) {
+    const parts = /^(\d+)\.(\d{1,2})\.(\d{1,2})$/.exec(version);
+    if (!parts) throw new Error(`mobile/package.json has a version that is not like 1.2.3: ${version}`);
+    return Number(parts[1]) * 10000 + Number(parts[2]) * 100 + Number(parts[3]);
+}
+
+/** @param number which build is newer; by itself the second the client was built */
+export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(readFileSync(join(HERE, '../../src/appRoutes.json'), 'utf8')), number }) {
     checkScreens(screens);
     const page = join(dist, 'index.html');
     if (!existsSync(page)) throw new Error(`No index.html in ${dist}: build the client first`);
     const html = readFileSync(page, 'utf8');
     const buildId = stampedBuildId(html);
     if (!buildId) throw new Error('index.html carries no build id');
+    const built = Math.floor(statSync(page).mtimeMs / 1000);
+    const { oldestShell } = JSON.parse(readFileSync(join(HERE, '../package.json'), 'utf8'));
 
     const made = { [SANDBOX_FRAME_PATH]: answerOf(sendSandboxFrame), [RUNNER_FRAME_PATH]: answerOf(sendRunnerFrame) };
     const headers = { page: { ...PAGE_HEADERS }, file: { ...FILE_HEADERS } };
@@ -115,7 +129,9 @@ export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(re
         const shell = join(out, 'app-shell.json');
         rmSync(join(out, 'client'), { recursive: true, force: true });
         renameSync(work, join(out, 'client'));
-        writeFileSync(shell, JSON.stringify({ v: 1, buildId, screens, headers, files }, null, 1) + '\n');
+        writeFileSync(shell, JSON.stringify({
+            v: 1, number: number ?? built, built: new Date(built * 1000).toISOString(), oldestShell: versionCode(oldestShell), buildId, screens, headers, files,
+        }, null, 1) + '\n');
         return { buildId, count: Object.keys(files).length, bytes: Object.values(files).reduce((sum, f) => sum + f.size, 0) };
     } finally {
         rmSync(work, { recursive: true, force: true });

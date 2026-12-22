@@ -4,7 +4,7 @@
 // with what the server itself sends (server/app.js, sandboxFrame.js, runnerFrame.js).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -62,6 +62,19 @@ test('the files of the build, and only those', async () => {
     assert.deepEqual(shell.files['/assets/index-AbC1.js'], { size: 5, sha256: createHash('sha256').update(bytes).digest('hex'), type: 'text/javascript; charset=utf-8' });
     assert.equal(shell.files['/assets/core-1.wasm'].type, 'application/wasm');
     assert.ok(shell.screens.includes('/project/:projectId') && shell.screens.includes('/'));
+});
+
+test('which of two builds is newer, and the oldest app it works in', async () => {
+    const { dist, out } = client();
+    utimesSync(join(dist, 'index.html'), 1_800_000_000, 1_800_000_000);
+    await prepare({ dist, out });
+    const shell = JSON.parse(readFileSync(join(out, 'app-shell.json'), 'utf8'));
+    assert.equal(shell.number, 1_800_000_000);
+    assert.equal(shell.built, '2027-01-15T08:00:00.000Z');
+    const { version, oldestShell } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const code = (text) => text.split('.').reduce((sum, part) => sum * 100 + Number(part), 0);
+    assert.equal(shell.oldestShell, code(oldestShell));
+    assert.ok(shell.oldestShell <= code(version), 'no app of this version could run its own client');
 });
 
 test('every document has the headers and the text the server sends', async () => {
