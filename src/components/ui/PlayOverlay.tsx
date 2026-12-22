@@ -111,13 +111,13 @@ function Mark({ lifted }: { lifted?: boolean }) {
             className={cx(
                 // On a disc of the stage's own paper, a little wider than the
                 // ring, so no line of the drawing runs through or touches it.
-                'block h-16 w-16 rounded-full bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100',
+                'block h-16 w-16 rounded-full bg-field text-strong',
                 // The button's system colours, in the fading copy too: under
                 // forced colours a plain element would take the page's.
                 // Important, or the dark theme's paper and ink above (one
                 // more class, `.dark`) outrank them.
                 'forced-colors:!bg-[ButtonFace] forced-colors:!text-[ButtonText]',
-                live && 'group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 ring-offset-white dark:ring-offset-slate-900',
+                live && 'group-focus-visible:ring-2 group-focus-visible:ring-focus group-focus-visible:ring-offset-2 ring-offset-field',
                 // Grows under a pointer resting on the stage (VisualBlock's
                 // `group/still`): the button itself takes no pointer.
                 live && 'motion-on:transition-transform motion-on:duration-150 can-hover:motion-on:group-hover/still:scale-105',
