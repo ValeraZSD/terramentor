@@ -1266,7 +1266,8 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   leaves one row of numbers in the library (`live_sessions`: when, how long, the help level, the
   cost at Google's list prices, the counts of replies, marks and the like, and why it ended),
   listed under Labs. When the activity log is on, it records one line per session: how long it
-  ran, its live minutes, marks and turns, the cost, and why it ended (such as `learner` or
+  ran, its live minutes, the help level, how often you spoke, how many replies, marks, close-up
+  looks, notes and reconnects it had, the cost, and why it ended (such as `learner` or
   `labs-off`), never the audio, the pictures, the words or the notes.
 - **The record, when you ask for one.** With "Keep a record of each session" on (Settings → AI &
   Models → Labs, off by default), and only for a session started from a page that said so, the

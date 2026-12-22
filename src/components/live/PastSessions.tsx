@@ -62,14 +62,15 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
     const px = useElementWidth(boxRef);
     const words = px >= WORDS_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
 
-    // A deleted record takes its row's button with it, so the dialog has nothing to give focus
-    // back to: it goes to the list's heading instead of the top of the page.
+    // A deleted record takes its row's button with it, and the focus that was on it or was to go
+    // back to it: that goes to the list's heading instead of the top of the page.
     const focusHeading = useRef(false);
     useEffect(() => {
-        if (open || !focusHeading.current) return;
+        if (!focusHeading.current) return;
         focusHeading.current = false;
-        headingRef.current?.focus({ preventScroll: true });
-    }, [open]);
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (!open && lost) headingRef.current?.focus({ preventScroll: true });
+    }, [open, sessions]);
 
     return (
         <div ref={boxRef}>
@@ -109,12 +110,9 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                     onClose={() => setOpen(null)}
                     // A deletion that ends after its dialog was closed and another record opened leaves that one open.
                     onDeleted={() => {
+                        focusHeading.current = true;
                         onRecordGone(open.id);
-                        setOpen(o => {
-                            if (o?.id !== open.id) return o;
-                            focusHeading.current = true;
-                            return null;
-                        });
+                        setOpen(o => (o?.id === open.id ? null : o));
                     }}
                 />
             )}
