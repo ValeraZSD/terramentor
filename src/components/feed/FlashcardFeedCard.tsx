@@ -120,7 +120,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // next rating would be computed from the state before this one.
             if (rated.backAt !== null) requeueFeedCard(card.key, rated.card, rated.backAt);
             // Optimistic header tick — the server recounts on the next consume.
-            if (feedHeader) {
+            if (feedHeader?.stats) {
                 updateFeedStats({
                     ...feedHeader.stats,
                     itemsDoneToday: feedHeader.stats.itemsDoneToday + 1,
@@ -154,7 +154,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             setEdited({ ...fc, ...restored });
             useStore.getState().dropRequeuedFeedCards(card.key);
             const header = useStore.getState().feedHeader;
-            if (header) {
+            if (header?.stats) {
                 const s = header.stats;
                 updateFeedStats({
                     ...s,

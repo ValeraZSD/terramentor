@@ -1645,13 +1645,13 @@ export interface TodayActivity {
     events: TodayActivityEvent[];
     /** Events beyond the payload cap, so the dialog can say "and N more". */
     truncated: number;
-    /** What the study clock counted on this day, and the seven days up to it. */
+    /** What the study clock counted on this day, and the seven days up to it. Null from a downloaded course, which has not all of it. */
     time: {
         totalMs: number;
         byActivity: StudyTimeByActivity;
         topics: StudyTimeTopic[];
         week: { day: string; ms: number }[];
-    };
+    } | null;
 }
 
 /** One topic's share of a day (server/studyTime.js `dayStudyTime`). */
@@ -1701,7 +1701,8 @@ export interface ProjectStudyTime {
 
 export interface FeedHeaderData {
     date: string;
-    stats: FeedStats;
+    /** Null from a device that holds only some of the courses (src/offline/engine/across.js): its numbers would be smaller ones in the same words. */
+    stats: FeedStats | null;
     catchUp: FeedCatchUp;
     deadline: FeedDeadline | null;
 }

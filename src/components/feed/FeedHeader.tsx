@@ -57,7 +57,7 @@ export default function FeedHeader({ header, loading }: Props) {
         weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC',
     });
     const { stats, deadline } = header;
-    const accuracyPct = stats.accuracyToday != null ? Math.round(stats.accuracyToday * 100) : null;
+    const accuracyPct = stats?.accuracyToday != null ? Math.round(stats.accuracyToday * 100) : null;
 
     return (
         // The dialog is a SIBLING of the strip, never a child of it. A
@@ -80,7 +80,7 @@ export default function FeedHeader({ header, loading }: Props) {
 
                     <div className="order-last basis-full min-w-0 flex flex-wrap items-center gap-1.5">
                         {/* Nothing done yet needs no counter: "0 done" read as "never studied". */}
-                        {stats.itemsDoneToday > 0 && (
+                        {!!stats && stats.itemsDoneToday > 0 && (
                             <Chip
                                 onClick={() => setShowActivity(true)}
                                 title={t("See everything you did today")}
@@ -112,7 +112,7 @@ export default function FeedHeader({ header, loading }: Props) {
                                 {accuracyPct}%<span className="hidden sm:inline">{t("correct")}</span>
                             </Chip>
                         )}
-                        {stats.cardsReviewedToday > 0 && (
+                        {!!stats && stats.cardsReviewedToday > 0 && (
                             <Chip
                                 onClick={() => setShowActivity(true)}
                                 title={t("See the cards you reviewed today")}
