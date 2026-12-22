@@ -19,6 +19,7 @@
 // guessed.
 
 import db from './database.js';
+import { answerId, answerSql } from './answerTime.js';
 import {
     transcribeImageToText,
     visionAvailability,
@@ -32,7 +33,7 @@ import { nodeContext } from './promptContext.js';
 import { firstChoice } from './aiJobs.js';
 import { parseObjectResponse, LATEX_NR_COMMANDS } from './agentic.js';
 import { keyed, publicMessage } from './clientError.js';
-import { updateMasteryFromAttempt } from './mastery.js';
+import { recordOnce, updateMasteryFromAttempt } from './mastery.js';
 import { logAnswers, readTiming, verdictOf } from './answerLog.js';
 import { getNodeLanguage } from './language.js';
 import { verifyQuestion } from './feedQuality.js';
@@ -411,6 +412,17 @@ function logPaperAnswer({ attemptRowId, nodeId, feedItemId, response, score, tot
     }]);
 }
 
+/**
+ * Remember a kept answer's mark (server/answerTime.js), in the transaction that
+ * writes it, so the same answer sent again gets it back. Named by uuid: the
+ * outcome syncs, and a row number means nothing on another device.
+ */
+function rememberMark({ attemptRowId, nodeId, feedItemId }) {
+    if (!answerId()) return;
+    recordOnce('paper', answerId(), () => ({ attempt: db.prepare('SELECT uuid FROM paper_attempts WHERE id = ?').get(attemptRowId)?.uuid ?? null }),
+        `practice|fi-${feedItemId}|${nodeId}`);
+}
+
 export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, imageBuffer, signal, claim = null, timing = null }) {
     const mode = exercise.mode === 'photo' ? 'photo' : 'document';
 
@@ -506,9 +518,10 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
         // says WHICH model did it. The self-grade path below deliberately leaves the
         // latter NULL — a person marked that one.
         const attempt = db.prepare(`
-            INSERT INTO paper_attempts (node_id, feed_item_id, mode, image_hash, transcription, grade, score, total, graded_by, generated_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'vision', ?)
-        `).run(nodeId, feedItemId, mode, hash, transcription, JSON.stringify(grade), grade.score, grade.total, aiProvenance({ job: 'checks' }));
+            INSERT INTO paper_attempts (node_id, feed_item_id, mode, image_hash, transcription, grade, score, total, graded_by, generated_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'vision', ?, ?)
+        `).run(nodeId, feedItemId, mode, hash, transcription, JSON.stringify(grade), grade.score, grade.total, aiProvenance({ job: 'checks' }), answerSql());
+        rememberMark({ attemptRowId: attempt.lastInsertRowid, nodeId, feedItemId });
 
         // Evidence is recorded in rubric-weight units, so a 6-weight exercise carries
         // more than a 4-weight one — and clears MIN_GATE_QUESTIONS the same way a
@@ -561,9 +574,10 @@ export function recordSelfGrade({ nodeId, feedItemId = null, exercise, metCount,
     // The attempt, its evidence and its answer row commit together.
     return db.transaction(() => {
         const attempt = db.prepare(`
-            INSERT INTO paper_attempts (node_id, feed_item_id, mode, score, total, graded_by)
-            VALUES (?, ?, ?, ?, ?, 'self')
-        `).run(nodeId, feedItemId, exercise.mode === 'photo' ? 'photo' : 'document', score, total);
+            INSERT INTO paper_attempts (node_id, feed_item_id, mode, score, total, graded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, 'self', ?)
+        `).run(nodeId, feedItemId, exercise.mode === 'photo' ? 'photo' : 'document', score, total, answerSql());
+        rememberMark({ attemptRowId: attempt.lastInsertRowid, nodeId, feedItemId });
         const answer = (evidenceId) => logPaperAnswer({
             attemptRowId: attempt.lastInsertRowid, nodeId, feedItemId, response: { met: clamped },
             score, total, partsRight: clamped, parts: rubric.length, timing, evidenceId, selfGraded: true,

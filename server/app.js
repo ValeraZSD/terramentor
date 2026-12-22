@@ -31,6 +31,7 @@ import { createShellFallback } from './shellFallback.js';
 import { dataPaths } from './paths.js';
 import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
+import { ANSWER_OUTCOME_HEADER, answerClock } from './answerTime.js';
 import { learnerClock } from './studyDay.js';
 import { currentAppIcon, currentManifestColors } from './appIconSettings.js';
 import { assertEveryBlockMounted, mountRoutes, routeTable } from './routes/routeTable.js';
@@ -194,6 +195,7 @@ app.use('/api', originGuard);
 app.use(cors({
     origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
     credentials: true,
+    exposedHeaders: [ANSWER_OUTCOME_HEADER],
 }));
 // createApp mounts the JSON parser in two parts, so a body is parsed only after
 // the password check: an unauthenticated caller must not spend event-loop time
@@ -227,6 +229,16 @@ const headMiddleware = app.takeRoutes();
 // server/index.js).
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '..', 'dist');
+// The row number a kept answer names, now another row's (server/answerTime.js).
+// One in the bin still is itself; one that is gone is the route's to refuse.
+const ROW_UUID = {
+    nodes: 'SELECT uuid FROM nodes WHERE id = ? /* with deleted */',
+    flashcards: 'SELECT uuid FROM flashcards WHERE id = ? /* with deleted */',
+};
+const isOtherRow = (table, id, uuid) => {
+    const row = db.prepare(ROW_UUID[table]).get(id);
+    return !!row?.uuid && row.uuid !== uuid;
+};
 const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.join(distDir, 'index.html'));
 
 // Which build is on disk. The page polls this and reloads when the answer changes
@@ -234,9 +246,11 @@ const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.jo
 // string) because it is asked on every focus.
 //
 // `null` in a dev checkout: there is no dist and the client ignores null.
+// `answerTimes`: this server dates an answer sent late (server/answerTime.js).
+// One that does not say so would date it now, so a page keeps it for later.
 app.get('/api/build', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ buildId: servingSPA ? buildId(path.join(distDir, 'index.html')) : null });
+    res.json({ buildId: servingSPA ? buildId(path.join(distDir, 'index.html')) : null, answerTimes: true });
 });
 
 if (servingSPA) {
@@ -387,6 +401,9 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     app.use('/api', requireAuth);
     // A body the public parser above already read is not read again.
     app.use(fullJson);
+    // An answer a page kept while it had no connection runs at the time it was
+    // given (server/answerTime.js). Before the learner's clock, which reads it.
+    app.use('/api', answerClock(isOtherRow));
     // "Today" is the learner's day: the request runs in the zone its page sent
     // (server/studyDay.js). After the password check, so only the learner's own
     // pages move the zone kept for work that has no request.

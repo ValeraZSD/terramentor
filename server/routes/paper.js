@@ -1,6 +1,8 @@
 // /api/paper: paper practice, graded from a photo or by the learner.
 import db from '../database.js';
+import { answerId, answerIs } from '../answerTime.js';
 import { consumeFeedItem } from '../feed.js';
+import { recordedOnce } from '../mastery.js';
 import { decidePaperVision, gradePaperAttempt, recordSelfGrade } from '../paper.js';
 import multer from 'multer';
 import vaultStorage from '../vaultStorage.js';
@@ -60,13 +62,14 @@ const paperEvidenceStmt = () => (paperEvidence ??= db.prepare(`
 
 /**
  * A second submit on an already-marked card returns its last attempt flagged
- * duplicate, so a retry or double press adds no second evidence.
+ * duplicate, so a retry or double press adds no second evidence. `uuid` names
+ * the attempt when it is known.
  */
-function storedPaperResult(feedItemId) {
+function storedPaperResult(feedItemId, uuid = null) {
     const a = db.prepare(`
         SELECT id, node_id, image_hash, transcription, grade, score, total, graded_by
-        FROM paper_attempts WHERE feed_item_id = ? ORDER BY id DESC LIMIT 1
-    `).get(feedItemId);
+        FROM paper_attempts WHERE ${uuid ? 'uuid = ?' : 'feed_item_id = ?'} ORDER BY id DESC LIMIT 1
+    `).get(uuid ?? feedItemId);
     if (!a) {
         // No attempt and no row: the exercise went while this mark was in
         // flight. The cause is unknown, so the text names none.
@@ -87,6 +90,12 @@ function storedPaperResult(feedItemId) {
         grade, score: a.score, total: a.total, selfGraded: a.graded_by === 'self', mastery: null,
         ...(counted ? {} : { unproven: true }),
     };
+}
+
+/** The mark a kept answer already has when it is sent again (server/answerTime.js), or null. */
+function markAlreadyGiven(feedItemId) {
+    const prior = recordedOnce('paper', answerId());
+    return prior ? storedPaperResult(feedItemId, prior.outcome?.attempt ?? null) : null;
 }
 
 // Whether a trustworthy vision model is available. The card asks before offering
@@ -118,10 +127,15 @@ app.get('/api/paper/:feedItemId/solution', (req, res) => {
 app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), handlePaperImage, async (req, res) => {
     try {
         const feedItemId = parseInt(req.params.feedItemId, 10);
+        const given = markAlreadyGiven(feedItemId);
+        if (given) return res.json(given);
         const item = loadPracticeItem(feedItemId);
         if (!item) return res.status(404).json(keyed('Practice item not found'));
         // Already marked: no second model call and no second piece of evidence.
-        if (item.row.status !== 'ready') return res.json(storedPaperResult(feedItemId));
+        if (item.row.status !== 'ready') {
+            answerIs('refused');
+            return res.json(storedPaperResult(feedItemId));
+        }
         if (!req.file?.buffer?.length) return res.status(400).json(keyed('No image uploaded'));
 
         // Only a real grade consumes the card: an unreadable photo or model
@@ -140,6 +154,10 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
                 result: { score: grade.score, total: grade.total },
             }).duplicate,
         });
+        // The same answer, sent twice, was marked by its other send meanwhile.
+        const twin = result.status === 'duplicate' ? markAlreadyGiven(feedItemId) : null;
+        if (twin) return res.json(twin);
+        if (result.status === 'graded') answerIs('recorded');
         // Its topic deleted during marking: nothing was written, whatever the model said.
         if (!isLiveTopic(item.row.node_id)) {
             return res.status(404).json(keyed('Practice item not found'));
@@ -148,7 +166,12 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
         // meanwhile; then the learner is told so.
         const retake = result.status === 'unreadable' || result.status === 'error';
         const gone = retake && !db.prepare('SELECT 1 FROM feed_items WHERE id = ?').get(feedItemId);
-        res.json(result.status === 'duplicate' || gone ? storedPaperResult(feedItemId) : result);
+        const taken = result.status === 'duplicate' || gone;
+        // Marked already by another answer, gone, or nothing on the photo to
+        // read: sending the same photo again changes none of these. No model,
+        // or one that failed, may.
+        if (taken || result.status === 'unreadable') answerIs('refused');
+        res.json(taken ? storedPaperResult(feedItemId) : result);
     } catch (err) {
         res.status(500).json(errorBody(err));
     }
@@ -158,6 +181,8 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
 app.post('/api/paper/:feedItemId/self-grade', (req, res) => {
     try {
         const feedItemId = parseInt(req.params.feedItemId, 10);
+        const given = markAlreadyGiven(feedItemId);
+        if (given) return res.json(given);
         const item = loadPracticeItem(feedItemId);
         if (!item) return res.status(404).json(keyed('Practice item not found'));
 
@@ -185,6 +210,8 @@ app.post('/api/paper/:feedItemId/self-grade', (req, res) => {
             });
             return graded;
         })();
+        // Marked already, by another answer: this one is not kept.
+        answerIs(result.status === 'graded' && !result.duplicate ? 'recorded' : 'refused');
         res.json(result);
     } catch (err) {
         res.status(500).json(errorBody(err));

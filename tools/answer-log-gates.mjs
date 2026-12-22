@@ -539,9 +539,12 @@ section('3j. every evidence writer in server/ is driven above');
 
     const surfaces = new Set();
     for (const file of files) for (const m of readFileSync(file, 'utf8').matchAll(/recordOnce\('(\w+)'/g)) surfaces.add(m[1]);
-    // A card rating's record is review_log (cards keep it); the agent's check is a mastery_check.
-    const unknown = [...surfaces].filter(s => s !== 'agent_review' && !log.ANSWER_SURFACES.includes(s));
-    check('every recordOnce surface is an answer_log surface (agent_review is a card rating)', unknown.length === 0, unknown.join(', '));
+    // Written once, and no answer of this log: a card rating's record is review_log (cards keep
+    // it; the agent's check is a mastery_check), an explanation's is explain_backs (it is not
+    // evidence), and a topic marked done answers nothing.
+    const OWN_RECORD = ['agent_review', 'explain', 'status'];
+    const unknown = [...surfaces].filter(s => !OWN_RECORD.includes(s) && !log.ANSWER_SURFACES.includes(s));
+    check('every recordOnce surface is an answer_log surface, or keeps its own record', unknown.length === 0, unknown.join(', '));
     check('the retired score-only route is gone', !readFileSync(join(root, 'server/routes/mastery.js'), 'utf8').includes("'/api/nodes/:nodeId/mastery/quiz'"));
 }
 

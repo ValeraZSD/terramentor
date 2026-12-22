@@ -19,7 +19,8 @@
 // marked again, up to FOLLOW_UPS_MAX questions. Each marking is its own row,
 // never rewritten: `follow_ups` holds the questions and answers before it,
 // `question` the one it asked.
-import db, { NOW_ISO } from './database.js';
+import db from './database.js';
+import { answerId, answerIs, answerIsKept, answerIso } from './answerTime.js';
 import { ANSWER_FORMATS, hasUsableKey } from './answerFormats.js';
 import { drawFromNode } from './questionLog.js';
 import { headStartFor } from './headStart.js';
@@ -27,6 +28,7 @@ import { AI_PROMPTS, aiProvenance, generateResponse } from './ai.js';
 import { getNodeLanguage } from './language.js';
 import { readReplyObject } from './jsonRepair.js';
 import { feedRowIsProof } from './questionTrust.js';
+import { recordOnce, recordedOnce } from './mastery.js';
 import { apiError } from './clientError.js';
 import { specFencesForReading } from './specFences.js';
 
@@ -51,6 +53,7 @@ const gradedLocally = (q) => !!q && TAP_FORMATS.has(q.type) && ANSWER_FORMATS[q.
 const memo = (sql) => { let s = null; return () => (s ??= db.prepare(sql)); };
 const askedStmt = memo('SELECT 1 FROM pre_questions WHERE node_id = ? LIMIT 1');
 const feedRefStmt = memo("SELECT 1 FROM feed_items WHERE id = ? AND node_id = ? AND kind = 'question'");
+const feedRowStmt = memo('SELECT 1 FROM feed_items WHERE id = ?');
 const bankRefStmt = memo(`
     SELECT 1 FROM live_quizzes q JOIN json_each(q.questions) je
     WHERE q.node_id = ? AND json_extract(je.value, '$.uuid') = ? LIMIT 1
@@ -58,7 +61,7 @@ const bankRefStmt = memo(`
 const nodeStmt = memo('SELECT 1 FROM live_nodes nodes WHERE id = ?');
 const insertPreStmt = memo(`
     INSERT INTO pre_questions (node_id, outcome, asked, answered, correct, items, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ${NOW_ISO})
+    VALUES (?, ?, ?, ?, ?, ?, ?)
 `);
 const lessonRowStmt = memo(`
     SELECT fi.id, fi.node_id, fi.content, fi.meta, n.title
@@ -72,9 +75,11 @@ export const hasExplainBack = (nodeId) => !!explainedStmt().get(nodeId);
 
 const insertExplainStmt = memo(`
     INSERT INTO explain_backs (node_id, part_index, explanation, verdict, reason, generated_by, question, follow_ups, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${NOW_ISO})
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const explainRowStmt = memo('SELECT node_id, part_index, explanation, question, follow_ups FROM explain_backs WHERE id = ?');
+const explainUuidStmt = memo('SELECT uuid FROM explain_backs WHERE id = ?');
+const markingStmt = memo('SELECT id, verdict, reason, question, follow_ups FROM explain_backs WHERE uuid = ?');
 // The later markings of a part: a question answered already has its turn in
 // one of them, and a second answer to it would re-roll past the cap.
 const laterExplainStmt = memo('SELECT id, verdict, reason, question, explanation, follow_ups FROM explain_backs WHERE node_id = ? AND part_index = ? AND id > ? AND follow_ups IS NOT NULL ORDER BY id');
@@ -117,7 +122,9 @@ const REF = /^(fi:[1-9]\d{0,11}|q:[0-9a-f-]{8,64})$/i;
 /** Does a ref name one of this topic's questions: its feed row, or a bank entry by uuid? */
 function refBelongs(nodeId, ref) {
     const [kind, id] = [ref.slice(0, ref.indexOf(':')).toLowerCase(), ref.slice(ref.indexOf(':') + 1)];
-    if (kind === 'fi') return !!feedRefStmt().get(Number(id), nodeId);
+    // A kept answer's question may have been cleared away since; no other
+    // topic's has its number.
+    if (kind === 'fi') return !!feedRefStmt().get(Number(id), nodeId) || (answerIsKept() && !feedRowStmt().get(Number(id)));
     return !!bankRefStmt().get(nodeId, id);
 }
 
@@ -146,16 +153,19 @@ export function recordPreQuestions(nodeId, { outcome, items }) {
     if (!nodeStmt().get(nodeId)) return { missing: true };
     // Only this topic's own questions are kept: a ref to anything else is dropped.
     const kept = clean.filter(it => refBelongs(nodeId, it.ref));
-    return db.transaction(() => {
+    const done = db.transaction(() => {
         if (askedStmt().get(nodeId)) return { duplicate: true };
         insertPreStmt().run(
             nodeId, outcome, kept.length,
             kept.filter(i => i.correct !== null).length,
             kept.filter(i => i.correct === true).length,
             JSON.stringify(kept.map(i => ({ ref: storedRef(i.ref), correct: i.correct }))),
+            answerIso(),
         );
         return { ok: true };
     })();
+    answerIs('recorded');
+    return done;
 }
 
 /**
@@ -198,6 +208,24 @@ function followUpsOf(stored) {
 // A reply already on its way to the marker: a second press is not a second turn.
 const replying = new Set();
 
+/** A stored marking as the screen is answered. */
+const markingOf = (row) => ({
+    id: row.id, verdict: row.verdict, reason: row.reason ?? '',
+    question: row.question ? { text: row.question, n: followUpsOf(row.follow_ups).length + 1, of: FOLLOW_UPS_MAX } : null,
+});
+
+/**
+ * The marking this very request already has, or null: a kept explanation sent
+ * a second time is not marked again, whatever has become of the model or the
+ * part since. `{ missing: true }` when it was deleted with its topic.
+ */
+export function markingAlreadyGiven() {
+    const prior = recordedOnce('explain', answerId());
+    if (!prior) return null;
+    const row = prior.outcome?.marking ? markingStmt().get(prior.outcome.marking) : null;
+    return row ? markingOf(row) : { missing: true };
+}
+
 /**
  * Mark an explanation of one lesson part against that part's text, as the
  * server stores it (never text the client sends). Stores the record and
@@ -237,10 +265,8 @@ export async function markExplanation(feedItemId, explanation, reply = null) {
             .filter(r => r.explanation === prev.explanation && asked(followUpsOf(r.follow_ups).slice(0, followUps.length)) === asked(followUps));
         const same = answered.find(r => turns(followUpsOf(r.follow_ups)) === turns(followUps));
         if (same) {
-            return {
-                id: same.id, verdict: same.verdict, reason: same.reason ?? '',
-                question: same.question ? { text: same.question, n: followUps.length + 1, of: FOLLOW_UPS_MAX } : null,
-            };
+            answerIs('recorded');
+            return markingOf(same);
         }
         if (answered.length) return { closed: true };
     }
@@ -259,14 +285,14 @@ export async function markExplanation(feedItemId, explanation, reply = null) {
         const answer = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1, callId: 'feed.explain_back' });
         // No reason with no verdict: the screen says so in the learner's language.
         const parsed = parseExplainVerdict(answer, { ask }) ?? { verdict: 'unsure', reason: '', question: null };
-        const id = Number(insertExplainStmt().run(row.node_id, partIndex, account, parsed.verdict, parsed.reason, aiProvenance({ job: 'checks' }),
-            parsed.question, followUps.length ? JSON.stringify(followUps) : null).lastInsertRowid);
-        return {
-            id,
-            verdict: parsed.verdict,
-            reason: parsed.reason,
-            question: parsed.question ? { text: parsed.question, n: followUps.length + 1, of: FOLLOW_UPS_MAX } : null,
-        };
+        // Named by uuid: the stored outcome syncs, and a row number means
+        // nothing on another device.
+        const { outcome } = recordOnce('explain', answerId(), () => {
+            const id = insertExplainStmt().run(row.node_id, partIndex, account, parsed.verdict, parsed.reason, aiProvenance({ job: 'checks' }),
+                parsed.question, followUps.length ? JSON.stringify(followUps) : null, answerIso()).lastInsertRowid;
+            return { marking: explainUuidStmt().get(id).uuid };
+        }, `explain|${partIndex}|${row.node_id}`);
+        return markingOf(markingStmt().get(outcome.marking));
     } finally {
         if (reply) replying.delete(reply.replyTo);
     }
