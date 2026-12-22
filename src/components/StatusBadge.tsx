@@ -1,10 +1,10 @@
-import { Circle, Clock, CheckCircle, MinusCircle } from 'lucide-react';
+import { Circle, CircleDot, CheckCircle, MinusCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 
 const config = {
     not_started: { icon: Circle, color: 'text-slate-400', bg: 'bg-slate-100 dark:bg-slate-700', label: k("Not Started") },
-    in_progress: { icon: Clock, color: 'text-blue-500', bg: 'bg-blue-50 dark:bg-blue-900/30', label: k("In Progress") },
+    in_progress: { icon: CircleDot, color: 'text-blue-500', bg: 'bg-blue-50 dark:bg-blue-900/30', label: k("In Progress") },
     completed: { icon: CheckCircle, color: 'text-green-500', bg: 'bg-green-50 dark:bg-green-900/30', label: k("Completed") },
     skipped: { icon: MinusCircle, color: 'text-slate-500 dark:text-slate-400', bg: 'bg-slate-100 dark:bg-slate-700/50', label: k("Skipped") }
 };

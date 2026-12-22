@@ -22,9 +22,10 @@ import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageLine } from './promptContext.js';
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
-import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText } from './courseSize.js';
+import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
+import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
-import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
+import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
@@ -915,6 +916,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         signal,
     }, { signal, label: `chat stream ${settings.model}`, fetchImpl: wireFetch(settings) });
     const attempts = priorAttempts + (res.attemptsUsed || 1);
+    // Reasoning sent back that this endpoint will not take (a signature or an
+    // encrypted block another host made): the turn goes on without it.
+    const withoutIt = (used) => {
+        console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
+        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens }, used);
+    };
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
         // A server that does not know the usage request refuses the whole
@@ -922,6 +929,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
             yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
+            return;
+        }
+        if (refusesReasoning(wireOf(settings), messages, res.status, body)) {
+            yield* withoutIt(attempts);
             return;
         }
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
@@ -955,6 +966,9 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // 20-character pieces). Parallel calls are keyed by `index`. Some
     // aggregators omit the index — the array position then stands in.
     const callFragments = new Map();
+    // Reasoning in OpenRouter's own blocks (some signed or encrypted), handed
+    // on with the calls: the next round sends it back (aiWire.js).
+    const reasoningDetails = [];
     const finalizeToolCalls = () => [...callFragments.entries()]
         .sort((a, b) => a[0] - b[0])
         .map(([, call]) => ({ id: call.id, name: call.name, arguments: call.arguments }));
@@ -965,7 +979,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         throw emptyReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
     };
     const flushToolCalls = function* () {
-        if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls() };
+        if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls(), model: settings.model, reasoningDetails };
     };
     // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
     // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
@@ -1033,6 +1047,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (json.error) {
                     const code = Number(json.error?.code);
                     const httpStatus = Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
+                    if (!produced && !thinkingChars && !callFragments.size && refusesReasoning(wireOf(settings), messages, httpStatus, JSON.stringify(json.error))) {
+                        yield* withoutIt(attempts);
+                        return;
+                    }
                     throw tagAIError(
                         new Error(withoutKey(typeof json.error === 'string' ? json.error : json.error?.message || 'API error mid-stream', settings)),
                         { provider: 'openai', model: settings.model, endpoint: base, httpStatus, attempts, streamed: true,
@@ -1043,6 +1061,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
+                addReasoningDetails(reasoningDetails, delta.reasoning_details);
                 if (reasoning) { thinkingChars += reasoning.length; yield { type: 'thinking', content: reasoning }; }
                 if (delta.content) { produced += delta.content.length; yield { type: 'content', content: delta.content }; }
                 if (Array.isArray(delta.tool_calls)) {
@@ -2269,6 +2288,8 @@ async function* streamResponseRaw(
     // The Ollama provider keeps the text protocol — its OpenAI-compatible
     // tool surface differs enough that the native loop does not attempt it.
 
+    // A tool loop that fell over to Ollama mid-turn: another model's reasoning stays here.
+    messages = withoutReasoning(messages);
     const ollama = createOllamaClient(settings, signal);
 
     // Honor the caller's abort signal: ollama.abort() cancels the client's
@@ -2324,9 +2345,9 @@ export async function* streamProjectThinking(
     projectName,
     projectDescription,
     signal,
-    { lang = null, sources = '' } = {}
+    { lang = null, sources = '', time = null } = {}
 ) {
-    const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources });
+    const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources, time });
     yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', callId: 'create.thinking' });
 }
 
@@ -4034,13 +4055,30 @@ function curriculumLanguageRule(lang) {
 // ---- how big a created course is (server/courseSize.js) ----------------------------
 // The phase plan judges the size; every later call is told its own range and
 // the code keeps at most the top of it (creationStages.js).
-const sizeOf = (size) => COURSE_SIZES[size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
+// `size` is a size's name, or its ranges already cut to a date (courseTime.js).
+const sizeOf = (size) => (typeof size === 'object' && size) || COURSE_SIZES[size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
 
-const SIZE_LINES = {
-    small: `- "small": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.small.phases)} phases;`,
-    standard: `- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;`,
-    full: `- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.`,
+const SIZE_MEANS = {
+    small: 'one chapter or one topic of a subject, one unit of an exam, a single method or skill',
+    standard: "several connected topics, about a term's worth of study",
+    full: 'a whole subject, a complete syllabus or a long book',
 };
+/** The sizes offered, a line each, with the phases each may have by the course's date. */
+const sizeLines = (sizes, time) => sizes.map((size, i) =>
+    `- "${size}": ${SIZE_MEANS[size]}: ${rangeText(phasesWithin(size, time))} phases${i === sizes.length - 1 ? '.' : ';'}`).join('\n');
+const phasesWithin = (size, time) => (time ? rangesWithin(size, time.fit) : COURSE_SIZES[size]).phases;
+
+/**
+ * The course has a date: how much room there is, and what to do with too
+ * little or too much of it. '' without one, so a course with no date sends the
+ * prompts it always sent. `fewest`: the fewest topics this course can have,
+ * which stands even when the date leaves room for less; `picked`: because the
+ * learner chose the size; `phases`: false for a short course, which has none.
+ */
+function timeRule(time, { fewest = 0, picked = false, phases = true } = {}) {
+    if (!time) return '';
+    return `TIME: the learner needs this by ${time.deadline}. They start on ${time.from} and study ${time.studyDays.length} days a week: ${time.days} study days, room for about ${time.fit} topics in the WHOLE course${phases ? ', every phase together' : ''}. Fit the course in that room: teach what matters most for the goal first and leave out what there is no room for. The room is a limit, not a target: a small request stays small however far off the date is.${fewest > time.fit ? ` ${picked ? 'The learner asked for this size all the same: keep' : 'Keep'} every count at its fewest.` : ''}\n`;
+}
 const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
 `;
 
@@ -4049,29 +4087,33 @@ const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. B
  * SIZE_CHOICES): with Auto the plan judges among all three sizes; Medium is
  * the learner's and fixes the count; Long ('full') leaves the plan standard or full.
  * The size key it must put in "size" goes with it, for the format line.
+ * `time` (courseTime.js): the course has a date, so only sizes that fit before
+ * it are offered, with their phases cut to it.
  */
-export function courseSizeRule(choice) {
+export function courseSizeRule(choice, time = null) {
     if (choice === 'short') {
         return {
             keys: 'small',
-            rule: `SIZE: the learner asked for the smallest course: write ${rangeText(COURSE_SIZES.small.phases)} phases, and put "small" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+            rule: `SIZE: the learner asked for the smallest course: write ${rangeText(phasesWithin('small', time))} phases, and put "small" in "size". Cover the core of what was asked for in that room.\n${timeRule(time, { fewest: topicRange('small')[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
     if (choice === 'medium') {
         return {
             keys: 'medium',
-            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(COURSE_SIZES.medium.phases)} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(phasesWithin('medium', time))} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${timeRule(time, { fewest: topicRange('medium')[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
     if (choice === 'full') {
+        const sizes = sizesFor(choice, time);
         return {
-            keys: 'standard or full',
-            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+            keys: sizes.join(' or '),
+            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${sizeLines(sizes, time)}\n${timeRule(time, { fewest: topicRange(sizes[0])[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
+    const sizes = sizesFor('auto', time);
     return {
-        keys: 'small, standard or full',
-        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${SIZE_LINES.small}\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+        keys: sizes.join(', ').replace(/, (\w+)$/, ' or $1'),
+        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${sizeLines(sizes, time)}\n${timeRule(time, { fewest: topicRange(sizes[0])[0] })}${PHASE_SCOPE_RULE}`,
     };
 }
 
@@ -4748,7 +4790,7 @@ CHANGING A SETTING: when the learner asks you to change one of the settings belo
 [[set:KEY:VALUE]]
 The keys you may set, and ONLY these:
 - theme — light | dark | system  (the mode; system follows the computer's own light or dark setting)
-- theme_tint — what colour the page itself is, which is SEPARATE from the mode: a colour name (none, warm, cream, sepia, black, oled, sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal) or a #RRGGBB hex. "Warm"/"sepia" is a cream page and "black"/"OLED" a true-black one — each is a TINT, so asked for either, set this and set \`theme\` to the mode that goes with it (light for cream, dark for black).
+- theme_tint — what colour the page itself is, which is SEPARATE from the mode: a colour name (none, warm, black, sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal) or a #RRGGBB hex. "warm" is a cream page and "black" a true-black one ("cream" and "sepia" are warm, "OLED" is black) — each is a TINT, so asked for either, set this and set \`theme\` to the mode that goes with it (light for warm, dark for black), and call the colour by the name you set.
 - accent_color — a colour name (sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal, ink, paper) or a #RRGGBB hex
 - ui_scale — a whole percent from 80 to 160 (how large the whole interface is; "bigger text" means raising this)
 - ui_language — the language of the app's own buttons and labels: a code (en, ar, de, es, fa, fr, hi, id, it, ja, ko, nl, pl, pt, ru, th, tr, uk, vi, zh), the language's own name (Nederlands, العربية) or its English name (Dutch, Arabic), or auto to follow the browser. This changes the INTERFACE only — it does not translate the learner's courses, their notes or their cards.
@@ -5435,9 +5477,10 @@ Rules:
     // or '' for both — so a creation without files sends the prompts with no
     // files block at all.
     // `sizeChoice` is the learner's pick in the New course form (courseSize.js
-    // SIZE_CHOICES); 'auto' or none leaves the size to the plan.
-    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto' } = {}) => {
-        const sizeRule = courseSizeRule(sizeChoice);
+    // SIZE_CHOICES); 'auto' or none leaves the size to the plan. `time` is what
+    // the course's date leaves (courseTime.js), null without one.
+    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto', time = null } = {}) => {
+        const sizeRule = courseSizeRule(sizeChoice, time);
         return {
         system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${sizeRule.rule}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<${sizeRule.keys}>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `PROJECT CONTEXT:\n  Project Name: ${projectName}\n  Description: ${projectDescription}\n  Your previous thoughts: ${thinkingContext}\n  Summary: ${projectSummary}${sources?.user || ''}`
@@ -5493,8 +5536,8 @@ ${e.candidates.length ? e.candidates.map((c, k) => `  ${k + 1}. ${c.label}`).joi
     // nothing in the prompt says where that came from.
     // `goal`: what the learner wrote they want from it (the New course
     // window's Goal), when they wrote anything.
-    short_course: (title, { topics = 4, proposed = [], fromTopic = false, lang = null, sources = null, goal = '' } = {}) => ({
-        system: `You plan a SHORT COURSE: one level of topics, no phases and no dates, learned in a few sittings.
+    short_course: (title, { topics = 4, proposed = [], fromTopic = false, lang = null, sources = null, goal = '', time = null } = {}) => ({
+        system: `You plan a SHORT COURSE: one level of topics, no phases and no dates${time ? ' in it' : ''}, learned in a few sittings.
 CRITICAL: Output ONLY a JSON object:
 { "name": "...", "description": "...", "topics": [ { "title": "...", "description": "..." } ] }
 Rules:
@@ -5504,7 +5547,7 @@ Rules:
 4. "name" names the course after what it teaches, in a few words. "description" is one or two sentences: what the learner can do after it.
 5. ${fromTopic ? 'There is no source material: write the topics from what the subject itself needs. Name no video, channel, website or author.' : 'Teach the subject of the source, not the source: never "In this video" or "the article says".'}
 ${String(goal || '').trim() ? '6. Choose and order the topics for the learner\'s GOAL.\n' : ''}${String(goal || '').trim() ? '7' : '6'}. ${comparisonTopicRule(proposed.length > 0)}
-${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+${timeRule(time, { fewest: SHORT_TOPICS[0], phases: false })}${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `${fromTopic ? 'SUBJECT' : 'SOURCE TITLE'}: ${String(title || '').replace(/\s+/g, ' ').trim().slice(0, 300)}${String(goal || '').trim() ? `\nGOAL: ${String(goal).replace(/\s+/g, ' ').trim().slice(0, 600)}` : ''}${proposed.length ? `\n\nPROPOSED TOPICS:\n${proposed.map((t, i) => `${i + 1}. ${String(t).replace(/\s+/g, ' ').trim().slice(0, 200)}`).join('\n')}\n\n` : ''}${sources?.user || ''}`,
     }),
     generate_sub_elements: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, allElements, elementTitle, elementDescription, { lang = null, sources = null, size = null, earlier = null } = {}) => ({
@@ -5576,7 +5619,7 @@ Rules:
         system: `Summarize this learning project in a few sentences (~40 words). Make it clear what it will be about, what's inside, and what the user will learn. Stay inside what the name and description ask for: name no skill or area they did not ask for.${creationProseRule(lang)}`,
         user: `Project Name: ${name}\nDescription: ${description || 'No description provided. Write your own based on the name.'}${sources || ''}`
     }),
-    project_thinking: (projectName, projectDescription, { lang = null, sources = '' } = {}) => ({
+    project_thinking: (projectName, projectDescription, { lang = null, sources = '', time = null } = {}) => ({
         system: `Write out your thoughts and plan the project creation ahead.${creationProseRule(lang)}`,
         user: `You are about to create a structured learning project called "${projectName}".
 ${projectDescription ? `The user described it as: "${projectDescription}"` : ''}
@@ -5587,7 +5630,7 @@ Cover, briefly:
 2. The knowledge domains that scope needs, and the order they should come in.
 3. The tricky parts — ambiguous scope, prerequisites, common misconceptions.
 4. Your strategy for splitting this into phases.
-
+${time ? `\n${timeRule(time)}` : ''}
 Do not repeat this prompt. Write in first person, dense and analytical — notes, not an essay. This is your scratchpad before you begin building.${sources || ''}`
     })
 };

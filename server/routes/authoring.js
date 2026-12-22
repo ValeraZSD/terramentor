@@ -8,6 +8,7 @@ import {
     normalizeMaterialPayload,
 } from '../curriculumSchema.js';
 import { buildMaterialBrief, buildOutlineBrief } from '../authoringBrief.js';
+import { newCourseTime } from '../pace.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -20,7 +21,7 @@ const app = routeTable('authoring');
 // the reply back.
 
 app.post('/api/authoring/outline-brief', (req, res) => {
-    res.json({ prompt: buildOutlineBrief(req.body || {}) });
+    res.json({ prompt: buildOutlineBrief(req.body || {}, newCourseTime(req.body?.deadline)) });
 });
 
 /**
