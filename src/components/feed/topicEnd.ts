@@ -66,7 +66,7 @@ export function topicEnd({ state, gateMode, proven, refused, checkFailed, practi
                 ? { line: k("You skipped this topic, but you can still take its mastery check."), tone: 'plain', main: 'check', other: null }
                 : { line: k("You skipped this topic, but you can still complete it."), tone: 'plain', main: 'complete', other: null };
         case 'open': {
-            if (proven) return { line: k("Your answers prove you know this topic."), tone: 'plain', main: 'complete', other: gated ? 'check' : null };
+            if (proven) return { line: k("Your answers prove you know this topic."), tone: 'plain', main: 'complete', other: null };
             if (!gated) return { line: k("Complete this topic when you are ready to move on."), tone: 'plain', main: 'complete', other: null };
             // Advisory may close it without the check; enforced may only skip it.
             const other = gateMode === 'advisory' ? 'markDone' : 'skip';

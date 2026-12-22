@@ -434,12 +434,24 @@ export function EvidenceButton({ nodeId, answers, onOpenChange }: { nodeId: numb
     const addToast = useStore(s => s.addToast);
     const [trail, setTrail] = useState<EvidenceTrail | null>(null);
     const [loading, setLoading] = useState(false);
+    // What the caller has to hear if this button goes while its dialog is up.
+    const shown = useRef(false);
+    const mounted = useRef(true);
+    const tell = useRef(onOpenChange);
+    tell.current = onOpenChange;
+    const show = (open: boolean) => { shown.current = open; tell.current?.(open); };
+    useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; if (shown.current) { shown.current = false; tell.current?.(false); } };
+    }, []);
     const open = async () => {
         if (loading) return;
         setLoading(true);
         try {
             const read = await api.getEvidenceTrail(nodeId);
-            onOpenChange?.(true);
+            // Read too late: the button is gone, or the check opened over the page.
+            if (!mounted.current || useStore.getState().masteryGate.isOpen) return;
+            show(true);
             setTrail(read);
         } catch (e: any) {
             addToast('error', t("Couldn't load the evidence"), e?.message);
@@ -449,7 +461,7 @@ export function EvidenceButton({ nodeId, answers, onOpenChange }: { nodeId: numb
     };
     // Read again for the open dialog; one closed meanwhile stays closed.
     const reread = () => {
-        api.getEvidenceTrail(nodeId).then(d => setTrail(shown => shown && d)).catch(() => { /* it keeps what it shows */ });
+        api.getEvidenceTrail(nodeId).then(d => setTrail(now => now && d)).catch(() => { /* it keeps what it shows */ });
     };
     return (
         <>
@@ -470,7 +482,7 @@ export function EvidenceButton({ nodeId, answers, onOpenChange }: { nodeId: numb
             {trail && (
                 <EvidenceDialog
                     trail={trail}
-                    onClose={() => { setTrail(null); onOpenChange?.(false); }}
+                    onClose={() => { setTrail(null); show(false); }}
                     onChanged={reread}
                 />
             )}

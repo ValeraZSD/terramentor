@@ -260,7 +260,7 @@ try {
             [mode, 'practice says known', { practiceLifted: true, masteryScore: 0.9 }, LIFTED, T.check, [out]],
             [mode, 'check failed', { checkFailed: true }, FAILED, T.check, [out]],
             [mode, 'check failed, practice says known', { checkFailed: true, practiceLifted: true }, FAILED, T.check, [out]],
-            [mode, 'proven', WON, PROVEN, T.complete, [T.check]],
+            [mode, 'proven', WON, PROVEN, T.complete, []],
             [mode, 'skipped', { nodeStatus: 'skipped' }, SKIPPED_CHECK, null, [T.check]],
             [mode, 'skipped, proven', { nodeStatus: 'skipped', ...WON }, SKIPPED_PROVEN, null, [T.complete]],
             [mode, 'completed without proof', { nodeStatus: 'completed' }, UNPROVEN, null, [T.check]],
@@ -312,7 +312,7 @@ try {
             estimate: { level: 'learning', score: 0.4, answersScore: 0.4, practiceTotal: 0, practiceRight: 0 } };
         let disabledAtOpen = null;
         const h = harness({ getEvidenceTrail: async () => {
-            await new Promise(r => setTimeout(r, 5));
+            await new Promise(r => setTimeout(r, 40));
             disabledAtOpen ??= [...doc.querySelectorAll('button')].find(x => /See the evidence/.test(x.textContent))?.disabled;
             return trail;
         } });
@@ -320,8 +320,10 @@ try {
             const asked = [];
             h.facts = async (id) => { asked.push(id); return { ...card(), eligible: false, evidenceCount: 0 }; };
             const b = buttonsIn(el).find(x => /^See the evidence/.test(x.label));
-            if (b) await click(b.el);
-            await settle(60);
+            b?.el.focus();
+            for (let i = 0; b && i < 2; i++) await app.act(async () => { b.el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+            await settle(100);
+            check('two presses while it loads read the evidence once', g.__finish.calls.filter(c => c[0] === 'getEvidenceTrail').length === 1, JSON.stringify(g.__finish.calls));
             const dialog = () => doc.querySelector('[role=dialog]');
             check('…and opens it where the learner is', !!dialog(), doc.body.textContent.slice(0, 200));
             check('…from a button never disabled, so focus can come back to it', disabledAtOpen === false, String(disabledAtOpen));
@@ -333,6 +335,16 @@ try {
             await settle(400);
             check('closed: the card asks again, and no longer claims a proof', !dialog() && asked.length === 1
                 && said(el) === 'The mastery check is a short test that shows if you know this topic.' && !/See the evidence/.test(el.textContent), `${asked.length} · ${said(el)}`);
+        });
+        h.facts = async () => card({ evidenceCount: 1 });
+        await withCard(card({ evidenceCount: 1 }), async (el) => {
+            const b = buttonsIn(el).find(x => /^See the evidence/.test(x.label));
+            b?.el.focus();
+            if (b) await click(b.el);
+            await settle(100);
+            await app.act(async () => { doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+            await settle(100);
+            check('closed: the focus is back on the button that opened it', doc.activeElement === b?.el, doc.activeElement?.outerHTML.slice(0, 120));
         });
     }
     for (const [what, c, claims] of [['open and proven', WON, true], ['completed and proven', { ...WON, nodeStatus: 'completed' }, true], ['not proven', {}, false]]) {
@@ -575,10 +587,10 @@ try {
     }
 
     console.log('\n--- the end card: narrow and wide ---');
-    for (const [what, over] of [
-        ['advisory, unproven', { gateMode: 'advisory' }],
-        ['enforced, unproven', { gateMode: 'enforced' }],
-        ['proven', { gateMode: 'advisory', eligible: true, masteryScore: 0.9 }],
+    for (const [what, over, count] of [
+        ['advisory, unproven', { gateMode: 'advisory' }, 2],
+        ['enforced, unproven', { gateMode: 'enforced' }, 2],
+        ['proven', { gateMode: 'advisory', eligible: true, masteryScore: 0.9 }, 1],
     ]) {
         for (const [size, px] of [['a phone (300px)', 300], ['a desktop (800px)', 800]]) {
             g.__width = px;
@@ -588,7 +600,7 @@ try {
                 const narrow = px < 28 * 16;
                 const primaryAt = bs.findIndex(b => b.fill === 'primary');
                 check(`${what}, ${size}: the primary is ${narrow ? 'first, on top' : 'last, at the end'} in the DOM and the tab order`,
-                    bs.length > 1 && primaryAt === (narrow ? 0 : bs.length - 1), describe(bs));
+                    bs.length === count && primaryAt === (narrow ? 0 : bs.length - 1), describe(bs));
                 check(`${what}, ${size}: ${narrow ? 'every button spans the card' : 'no button spans the card'}`,
                     bs.every(b => b.el.classList.contains('w-full') === narrow), describe(bs));
             });

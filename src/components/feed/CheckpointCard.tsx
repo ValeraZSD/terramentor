@@ -24,6 +24,8 @@ const STACK_BELOW_REM = 28;
  * the topic may have been proven, closed or its answer reported since.
  */
 const DRAWN = new WeakSet<FeedCheckpointCard>();
+/** The ones that have said "your answers prove it": they listen for a report's Undo when drawn again too. */
+const CLAIMED = new WeakSet<FeedCheckpointCard>();
 
 interface Props {
     card: FeedCheckpointCard;
@@ -45,7 +47,8 @@ interface Props {
  * button that says it goes without the check. Two outlined buttons of one size
  * read as two equal ways out, and the test looked skippable; a quiet way out,
  * with no edge, read as a caption. Proven, or with the gate off, completing is
- * the finish and leads. A closed topic offers what is still open to it, and
+ * the finish, and the only button: a check offered beside a proof read as one
+ * more test to take. A closed topic offers what is still open to it, and
  * does not shout. Guard: `tools/finish-topic-gates.mjs`.
  *
  * "Take the mastery check" opens the gate modal RIGHT HERE. Navigating into the
@@ -106,10 +109,11 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     // A report anywhere can void the answer a proof rests on, and it is no answer
     // saved here: a card that says "your answers prove it" asks again, once per burst.
     // It keeps listening once the claim is gone, because the report can be undone.
-    const [claimedProof, setClaimedProof] = useState(false);
+    const [claimedProof, setClaimedProof] = useState(() => CLAIMED.has(composed));
     if (!claimedProof && (card.eligible || closedHere === 'proven')) setClaimedProof(true);
     useEffect(() => {
         if (!claimedProof) return;
+        CLAIMED.add(composed);
         let timer: ReturnType<typeof setTimeout> | undefined;
         const changed = () => {
             clearTimeout(timer);
@@ -117,7 +121,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         };
         window.addEventListener(EVIDENCE_CHANGED, changed);
         return () => { clearTimeout(timer); window.removeEventListener(EVIDENCE_CHANGED, changed); };
-    }, [claimedProof]);
+    }, [claimedProof, composed]);
     const addToast = useStore(s => s.addToast);
     const openMasteryGate = useStore(s => s.openMasteryGate);
     const skipNode = useStore(s => s.skipNode);

@@ -183,12 +183,13 @@ if (CheckpointCard) {
     const asked = [];
     globalThis.__api = { getCheckpointFacts: (id) => { asked.push(id); return Promise.resolve({ ...afterCheck, eligible: false, nodeStatus: 'in_progress' }); } };
     const card = { ...composed, key: 'checkpoint-65', nodeId: 65, eligible: true };
-    const visit = async () => {
+    const visit = async (meanwhile) => {
         const host = document.createElement('div');
         document.body.appendChild(host);
         const r = createRoot(host);
         await act(() => r.render(h(CheckpointCard, { card, done: false, onDone() { } })));
         await settle();
+        if (meanwhile) await meanwhile();
         const text = said(host);
         await act(() => r.unmount());
         host.remove();
@@ -199,6 +200,12 @@ if (CheckpointCard) {
     const second = await visit();
     ok('drawn again after another screen: it asks, and drops a proof that is gone',
         asked.length > 0 && second === 'To finish this topic, pass its mastery check, a short test.', `${second}, ${asked.length} request(s)`);
+    const undone = await visit(async () => {
+        globalThis.__api = { getCheckpointFacts: () => Promise.resolve({ ...afterCheck, nodeStatus: 'in_progress' }) };
+        await act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); await new Promise(r => setTimeout(r, 500)); });
+        await settle();
+    });
+    ok('drawn a third time and the report undone there: the proof is claimed again', undone === 'Your answers prove you know this topic.', undone);
     globalThis.__api = undefined;
 }
 
