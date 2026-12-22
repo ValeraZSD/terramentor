@@ -101,18 +101,19 @@ async function show(dashboard, extra = {}, verdict = null) {
     w.eval(PIN_CLOCK);
     w.eval(bundle);
     const { useStore, mount, act } = w.__gate;
-    const went = [];
+    const went = [], paceAsked = [];
     useStore.setState({
         currentProjectId: 1, projects: [{ ...project, ...extra }], dashboardData: { ...base, ...dashboard }, dashboardLoading: false,
         loadDashboard: async () => ({ success: true }),
         ...(verdict ? { paceData: { verdict } } : {}),
+        loadPaceData: async (id) => { paceAsked.push(id); },
         _navigate: (to) => { went.push(to); },
     });
     const root = mount(w.document.getElementById('root'));
     await act(async () => { await settle(); });
     const text = () => w.document.body.textContent;
     const button = (label) => [...w.document.querySelectorAll('button')].find(b => b.textContent.trim() === label);
-    return { text, button, doc: w.document, went, act, close: () => { act(() => root.unmount()); w.close(); } };
+    return { text, button, doc: w.document, went, paceAsked, act, close: () => { act(() => root.unmount()); w.close(); } };
 }
 
 // ---------------------------------------------------------------------------
@@ -184,12 +185,24 @@ section('the finish date agrees with whether the course is finished');
 
     let s = await show({ stats: { ...stats, completedNodes: 200 } }, course, verdict('done'));
     check('finished, its date gone by: no row asks to finish by it', row(s) === null, String(row(s)));
+    check('the verdict is read again with the page: a topic finished in Study changed both', s.paceAsked.includes(1), JSON.stringify(s.paceAsked));
     s.close();
     s = await show({ stats }, course, verdict('passed'));
     check('one topic open at a rounded 100%: its date is said to have passed', /has passed/.test(row(s) ?? ''), String(row(s)));
     s.close();
     s = await show({ stats: { ...stats, completedNodes: 100, progressPercent: 50 } }, course, verdict('passed'));
-    check('half finished: its date is said to have passed', /has passed/.test(row(s) ?? ''), String(row(s)));
+    check('half finished, its date gone by: said to have passed', /has passed/.test(row(s) ?? ''), String(row(s)));
+    s.close();
+}
+
+{
+    const stats = { ...base.stats, totalNodes: 200, completedNodes: 199, progressPercent: 100 };
+    const row = (s) => s.doc.querySelector('[data-pace-here]')?.textContent ?? null;
+    let s = await show({ stats }, { topic_count: 200 });
+    check('no date and one topic open at a rounded 100%: a date can still be set', /Set a finish date/.test(row(s) ?? ''), String(row(s)));
+    s.close();
+    s = await show({ stats: { ...stats, completedNodes: 200 } }, { topic_count: 200 });
+    check('no date and every topic done: none is asked for', row(s) === null, String(row(s)));
     s.close();
 }
 

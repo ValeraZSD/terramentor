@@ -18,9 +18,10 @@ import { DashboardSection } from './DashboardSection';
  * Nothing finished yet is one sentence, not an empty bar here and a stack of
  * empty phase bars below (`PhaseProgress` stays away until a topic is done).
  */
-export function CourseStanding({ projectId, done, percent, verdict, deadline, onRefresh }: {
+export function CourseStanding({ projectId, done, total, percent, verdict, deadline, onRefresh }: {
     projectId: number;
     done: number;
+    total: number;
     /** The course's own share, which also credits cards met: so no "5 of 12"
      *  beside it, a pair that reads as an arithmetic error (`PhaseProgress`). */
     percent: number;
@@ -39,8 +40,8 @@ export function CourseStanding({ projectId, done, percent, verdict, deadline, on
         : verdictLine(judged, t, num));
 
     const today = todayStr();
-    // The share is rounded, so the verdict says whether every topic is done.
-    const finished = judged ? judged.band === 'done' : percent === 100;
+    // The share is rounded: the verdict says whether every topic is done, or the count without one.
+    const finished = judged ? judged.band === 'done' : percent === 100 && done >= total;
     // "Finish by" a day already gone is no plan: the date is said as passed, once.
     const passed = !!deadline && deadline < today && !finished;
 

@@ -70,6 +70,10 @@ export default function StudyDashboard() {
         if (!currentProjectId) return;
         let live = true;
         setAsking(true);
+        // The verdict stands beside the share, so it is read again with it: a
+        // topic finished in Study changes both.
+        const { projects: courses, loadPaceData } = useStore.getState();
+        if (courses.find(p => p.id === currentProjectId)?.deadline) void loadPaceData(currentProjectId);
         void useStore.getState().loadDashboard(currentProjectId).then(result => {
             if (!live) return;
             setAsking(false);
@@ -344,6 +348,7 @@ export default function StudyDashboard() {
                                 <CourseStanding
                                     projectId={currentProjectId}
                                     done={stats.completedNodes}
+                                    total={stats.totalNodes}
                                     percent={stats.progressPercent}
                                     verdict={paceData?.verdict ?? null}
                                     deadline={project.deadline}
