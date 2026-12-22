@@ -4658,7 +4658,7 @@
   "Your answers alone give {{pct}}%; practice lifted it.": "回答だけでは {{pct}}%。練習で上がりました。",
   "Your answers are still here: submit them again to try once more.": "解答はそのまま残っています。もう一度送信して再度お試しください。",
   "Your answers are still here.": "入力した回答はそのまま残っています。",
-  "Your answers do not prove this topic yet: pass the mastery check to prove it.": "回答だけではまだこのトピックを証明できません。習熟チェックに合格すると証明できます。",
+  "Your answers do not prove this topic yet: pass the mastery check to prove it.": "回答だけでは、このトピックを理解しているとはまだ証明できません。習熟チェックに合格すると証明できます。",
   "Your answers here cleared the bar.": "ここでの回答が基準を超えました。",
   "Your answers here reached {{pct}}%; missed practice lowered it.": "ここでの回答は {{pct}}% に達しました。練習でのミスで下がりました。",
   "Your answers prove you know this topic.": "回答から、このトピックを理解していることが証明されています。",

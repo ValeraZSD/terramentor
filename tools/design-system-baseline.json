@@ -101,8 +101,8 @@
   "dark": 4
  },
  "src/components/DetailPanel.tsx": {
-  "raw": 54,
-  "dark": 32
+  "raw": 49,
+  "dark": 30
  },
  "src/components/DocumentTextDialog.tsx": {
   "raw": 12,

@@ -4658,7 +4658,7 @@
   "Your answers alone give {{pct}}%; practice lifted it.": "คำตอบของคุณอย่างเดียวได้ {{pct}}% การฝึกช่วยให้สูงขึ้น",
   "Your answers are still here: submit them again to try once more.": "คำตอบของคุณยังอยู่ที่นี่ ส่งอีกครั้งเพื่อลองใหม่",
   "Your answers are still here.": "คำตอบของคุณยังอยู่ที่นี่",
-  "Your answers do not prove this topic yet: pass the mastery check to prove it.": "คำตอบของคุณยังไม่ยืนยันหัวข้อนี้: ผ่านแบบวัดความชำนาญเพื่อยืนยัน",
+  "Your answers do not prove this topic yet: pass the mastery check to prove it.": "คำตอบของคุณยังไม่ยืนยันว่าคุณรู้หัวข้อนี้: ผ่านแบบวัดความชำนาญเพื่อยืนยัน",
   "Your answers here cleared the bar.": "คำตอบของคุณที่นี่ผ่านเกณฑ์แล้ว",
   "Your answers here reached {{pct}}%; missed practice lowered it.": "คำตอบของคุณที่นี่ได้ {{pct}}% การฝึกที่พลาดทำให้ลดลง",
   "Your answers prove you know this topic.": "คำตอบของคุณยืนยันว่าคุณรู้หัวข้อนี้",
