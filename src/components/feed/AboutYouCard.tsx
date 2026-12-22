@@ -25,11 +25,11 @@ let draft = '';
  * Learning keeps the same text).
  *
  * Shown only where all of it holds: this library came through the welcome with
- * the question still open (`about_you_ask`), nothing is written yet, a lesson
- * has been read, and a model answers, since the text is for the model alone.
- * All of it is read once, as Today opens; answers that take longer than
- * three seconds together leave the card for the next visit, so it never arrives
- * long into a lesson.
+ * the question still open (`about_you_ask`), nothing is written yet (or words
+ * typed here still wait to be saved), a lesson has been read, and a model
+ * answers, since the text is for the model alone. All of it is read once, as
+ * Today opens; answers that take longer than three seconds together leave the
+ * card for the next visit, so it never arrives long into a lesson.
  */
 export default function AboutYouCard() {
     const { t } = useTranslation();
@@ -100,7 +100,9 @@ export default function AboutYouCard() {
         try {
             // Another tab or a chat may have written it since Today opened.
             const before = String((await api.getSettings()).user_profile ?? '').trim();
-            const next = before ? `${before}\n${mine}` : mine;
+            // The same words saved there already (this draft, typed again in
+            // Settings or sent by a slow Save) are not added twice.
+            const next = !before ? mine : `\n${before}\n`.includes(`\n${mine}\n`) ? before : `${before}\n${mine}`;
             // Never cut and never reported saved: the words stay in the field,
             // and are still there after the trip to Settings the message asks for.
             if (next.length > PROFILE_MAX) {

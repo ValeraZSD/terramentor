@@ -445,8 +445,19 @@ for (const [why, rows, status] of [
     await c.press('Save');
     check('Save adds to what another tab wrote', c.store.user_profile === 'I study in the evenings.\nSecond-year nursing student', JSON.stringify(c.store.user_profile));
     check('...closes the question and the card', c.store.about_you_ask === 'false' && !c.shown());
+    // The question open again (another device's welcome) with the text saved: no draft may be left to show.
+    c.store.about_you_ask = 'true';
     await c.comeBack();
-    check('...for good: nothing of it is left on the next visit', !c.shown());
+    check('...and leaves no draft behind to ask with again', !c.shown());
+    c.close();
+}
+{
+    const c = await cardWith(ASKED);
+    await c.press('Add');
+    await c.type('A nurse.');
+    c.store.user_profile = 'I study in the evenings.\nA nurse.';
+    await c.press('Save');
+    check('words already saved elsewhere are not added twice', c.store.user_profile === 'I study in the evenings.\nA nurse.' && !c.shown(), JSON.stringify(c.store.user_profile));
     c.close();
 }
 {
