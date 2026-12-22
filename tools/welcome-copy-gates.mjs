@@ -370,10 +370,10 @@ const cardWith = async (rows, status = FIXED) => {
     const w = page((url, init) => {
         if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
         if (init?.method === 'PUT') {
-            if (failWrites) return { status: 500, body: { error: 'boom' } };
+            const late = (answer) => held ? held.then(() => answer) : answer;
+            if (failWrites) return late({ status: 500, body: { error: 'boom' } });
             store[url.split('/').pop()] = JSON.parse(init.body).value;
-            const done = { status: 200, body: {} };
-            return held ? held.then(() => done) : done;
+            return late({ status: 200, body: {} });
         }
         if (url.includes('/api/settings')) return { status: 200, body: { ...store } };
         return null;
@@ -501,6 +501,21 @@ for (const [why, rows, status] of [
     await c.act(async () => { answer(); await settle(); });
     check('the save says Saved', c.toasts().some(x => x.type === 'success' && (x.title ?? x.message) === 'Saved'), JSON.stringify(c.toasts()));
     check('...and closes the card that came back', !c.shown() && c.store.user_profile === 'A nurse.' && c.store.about_you_ask === 'false', JSON.stringify([c.shown(), c.store]));
+    c.close();
+}
+{
+    // A slow save that fails after its card has gone frees the one that came back.
+    const c = await cardWith(ASKED);
+    await c.press('Add');
+    await c.type('A nurse.');
+    c.failWrites(true);
+    const answer = c.holdWrites();
+    await c.press('Save');
+    await c.comeBack();
+    const waited = c.field()?.readOnly === true;
+    await c.act(async () => { answer(); await settle(); });
+    check('a slow save that fails gives the words back to the card that came back', waited && c.field()?.readOnly === false
+        && c.field().value === 'A nurse.' && c.button('Save')?.disabled === false && !c.store.user_profile, JSON.stringify([waited, c.field()?.readOnly, c.field()?.value]));
     c.close();
 }
 {
