@@ -16,6 +16,7 @@ import {
 } from './aiTools.js';
 import { getUiLanguage } from './language.js';
 import { passageTitle } from './libraryReads.js';
+import { questionWords } from './passageSearch.js';
 import { findInChatsTool } from './chatSearch.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, readSettable, settingsBefore } from './assistantSettings.js';
@@ -74,18 +75,21 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
         // The open topic's documents and its course's first: a question asked
         // inside a topic is usually about it.
         chunks = await searchDocuments(message, nodeId, projectId, limit);
-        // Retry on the topic's title when the learner's phrasing finds nothing —
-        // short or anaphoric turns ("explain this again", "why?") carry no
-        // retrievable terms. Only meaningful when there IS a topic.
-        if (chunks.length === 0 && nodeId != null) {
-            const node = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
-            if (node?.title) chunks = await searchDocuments(node.title, nodeId, projectId, limit);
-        }
+        // A short turn ("explain this again", "why?") names nothing to look for:
+        // it is about the open topic, so the topic's title is asked instead.
+        const byTitle = async () => {
+            const node = nodeId == null ? null : db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
+            return node?.title ? searchDocuments(node.title, nodeId, projectId, limit) : [];
+        };
+        const namesNothing = questionWords(message).length === 0;
+        if (chunks.length === 0 && namesNothing) chunks = await byTitle();
         // Then the whole library: standing in one course does not mean the
         // question is about it, and the answer may be in another one's files.
         if (chunks.length === 0 && (nodeId != null || projectId != null)) {
             chunks = await searchDocuments(message, null, null, limit);
         }
+        // Last, for a question no file answers, what the topic's own files say.
+        if (chunks.length === 0 && !namesNothing) chunks = await byTitle();
     } catch (e) {
         console.error('[sources] vault search failed:', e.message);
     }

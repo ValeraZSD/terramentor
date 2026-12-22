@@ -179,3 +179,31 @@ export const HELD_OUT_QUESTIONS = [
     ['Which laptop should I buy for video editing?', null, 'en'],
     ['Who won the football match yesterday?', null, 'en'],
 ];
+
+// The third set: how a request is worded around its subject, and words the
+// index cuts or cannot shorten.
+export const WORDING_DOCUMENTS = {
+    'Wording.md': [
+        ['hi-mother', 'माँ का दूध शिशु को रोगों से बचाता है।'],
+        ['hi-mumbai', 'मुंबई भारत का सबसे बड़ा नगर है और समुद्र के किनारे बसा है।'],
+        ['ko-acid', '산은 푸른 리트머스 종이를 붉게 바꾸고, 염은 중화 반응에서 생긴다.'],
+        ['ko-oxygen', '산소는 공기의 약 21%를 차지하는 기체이다.'],
+        ['en-ohm-law', 'One physical law ties the voltage across a resistor to the current through it.'],
+        ['ru-iodine', 'Йод окрашивает крахмал в синий цвет.'.normalize('NFD')],
+    ],
+};
+export const WORDING_QUESTIONS = [
+    ['Define osmosis in simple terms', 'en-osmosis', 'en'],
+    ['Summarise osmosis briefly', 'en-osmosis', 'en'],
+    ['Give me a short example of osmosis', 'en-osmosis', 'en'],
+    ['What is the difference between osmosis and diffusion?', 'en-osmosis', 'en'],
+    ['The lesson mentioned helicase yesterday and I totally forgot its purpose...', 'en-dna', 'en'],
+    ['Leg osmosis kort uit met een voorbeeld', 'en-osmosis', 'nl'],
+    ["I missed two lectures because of a dentist appointment, and my friend's notes are impossible to read. The exam is on Monday, so I am trying to catch up tonight with coffee and biscuits. Why does osmosis happen through a membrane?", 'en-osmosis', 'en'],
+    ['Which laws tie voltage to current?', 'en-ohm-law', 'en'],
+    ['माँ का दूध क्यों ज़रूरी है?', 'hi-mother', 'hi'],
+    ['산 과 염 의 차이', 'ko-acid', 'ko'],
+    ['산이 뭐예요?', 'ko-acid', 'ko'],
+    ['Чем йод окрашивает крахмал?', 'ru-iodine', 'ru'],
+    ['Чем йод окрашивает крахмал?'.normalize('NFD'), 'ru-iodine', 'ru'],
+];

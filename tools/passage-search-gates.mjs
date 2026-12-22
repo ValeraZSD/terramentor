@@ -15,7 +15,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DOCUMENTS, HELD_OUT_DOCUMENTS, HELD_OUT_QUESTIONS, QUESTIONS } from './fixtures/passage-search.mjs';
+import { DOCUMENTS, HELD_OUT_DOCUMENTS, HELD_OUT_QUESTIONS, QUESTIONS, WORDING_DOCUMENTS, WORDING_QUESTIONS } from './fixtures/passage-search.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'passage-search-gates-'));
 process.env.DB_PATH = join(scratch, 'gate.db');
@@ -71,8 +71,29 @@ for (const q of ['"', "'", '?', 'AND', 'NEAR(', 'osmosis AND', 'NEAR(osmosis mem
     const wants = q.includes('osmosis') ? 'en-osmosis' : null;
     ok(`${JSON.stringify(q)} ${wants ? 'finds the passage' : 'finds nothing'}`, Array.isArray(got) && (wants ? got[0] === wants : got.length === 0), got);
 }
+ok('a name in capitals is no filler word', questionWords('What does the IT department do?').some(w => w.text === 'it') && !questionWords('What does it do?').length);
+ok('an accent typed apart is the same word', questionWords('Wie heißt der Zöllner?'.normalize('NFD')).some(w => w.text === 'zöllner'));
+ok('a word said before the question and in it belongs to the question', questionWords('I read about osmosis. What does osmosis do?').find(w => w.text === 'osmosis')?.asks === true);
+ok('a full-width question mark asks', questionWords('\u6E17\u900F\uFF1F')[0]?.asks === true);
 for (const q of [undefined, null, '', '   ', 42]) ok(`${JSON.stringify(q)} is no error`, Array.isArray(await searchDocuments(q)));
 ok('a German article is a word of an English question', questionWords('What started the war?').some(w => w.text === 'war'));
+
+console.log('\nof two passages holding the question\'s words, which comes first');
+{
+    const p = db.prepare("INSERT INTO projects (name, position) VALUES ('Order of passages', 0)").run().lastInsertRowid;
+    addDocument('Order.md', [
+        ['apart', 'A zeppelin needs a hangar.'],
+        ['together', 'Visitors see the zeppelin hangar in the morning, long before the brakes, the ropes and the engines are inspected.'],
+        ['ending', 'Marmosettish marmosettish marmosettish.'],
+        ['itself', 'A marmoset sleeps while other small creatures wander.'],
+        ['once', 'A quokka is a small animal that lives on an island with trees, grass, sand, rocks, birds and a lighthouse.'],
+        ['often', 'Quokka food, quokka sleep, quokka young: the quokka.'],
+    ], { projectId: p });
+    const first = async (q) => (await found(q, null, p))[0];
+    ok('the one that says them side by side', await first('What is a zeppelin hangar?') === 'together', await found('What is a zeppelin hangar?', null, p));
+    ok('the one with the word itself, before one with its beginning', await first('What is a marmoset?') === 'itself', await found('What is a marmoset?', null, p));
+    ok('the one that says the word more', await first('What is a quokka?') === 'often', await found('What is a quokka?', null, p));
+}
 
 console.log('\nthe open course first, and its weak match gives way');
 {
@@ -83,10 +104,30 @@ console.log('\nthe open course first, and its weak match gives way');
     ok('a question the course answers stays in it', String(await found('Why do tides rise twice a day?', null, a)) === 'a-tide');
     ok('a question only another file answers finds nothing in the course', (await found('When do neap tides happen compared with spring tides?', null, a)).length === 0);
     ok('...and finds that file in the library', (await found('When do neap tides happen compared with spring tides?'))[0] === 'b-tide');
+    addDocument('Weak.pdf', [['a-weak', 'A harpsichord maker cuts each plectrum by hand.']], { projectId: a });
+    addDocument('Strong.pdf', [['b-strong', 'Harpsichord strings are plucked by a plectrum set in a jack.']], { projectId: b });
+    const strong = 'harpsichord plucked plectrum jack';
+    ok('a passage holding under half of the best one is left out', String(await found(strong)) === 'b-strong');
+    ok('no topic and no course sent as "" or 0 is the whole library', (await found(strong, '', 0))[0] === 'b-strong');
+    {
+        const { buildSourceContext } = await import('../server/chatTurn.js');
+        const topic = db.prepare("INSERT INTO nodes (project_id, title, position) VALUES (?, 'Tides', 0)").run(a).lastInsertRowid;
+        const sources = async (q) => (await buildSourceContext(topic, a, q, { native: true })).items.map(i => keyOf.get(i.content));
+        ok('with a topic open, the file elsewhere that answers is still read', (await sources('When do neap tides happen compared with spring tides?'))[0] === 'b-tide');
+        ok('...a turn that names nothing reads the topic', (await sources('Explain this again?'))[0] === 'a-tide');
+        ok('...and so does a question no file answers', (await sources('Who composed the Goldberg variations?'))[0] === 'a-tide');
+    }
     db.prepare("UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(b);
     const after = await found('When do neap tides happen compared with spring tides?');
     ok("a deleted course's file is never handed over", !after.includes('b-tide'), after);
+    addDocument('Live.md', [['theremin', 'A theremin is played without being touched.']]);
+    addDocument('Deleted.pdf', Array.from({ length: 30 }, (_, i) => [`dead-${i}`, `Theremin lesson number ${i}.`]), { projectId: b });
+    ok("...and its words do not make the learner's own word common", String(await found('Does a theremin have an antenna?')) === 'theremin');
 }
+
+console.log('\na request in other words, and words the index cuts');
+for (const [title, passages] of Object.entries(WORDING_DOCUMENTS)) addDocument(title, passages);
+for (const [q, right] of WORDING_QUESTIONS) { const got = await found(q); ok(q, got[0] === right, got.join(', ') || 'nothing'); }
 
 console.log('\nthe topic earlier in the course that is not proven yet');
 {
@@ -110,6 +151,12 @@ console.log('\nthe topic earlier in the course that is not proven yet');
     const { updateMasteryFromAttempt } = await import('../server/mastery.js');
     for (let i = 0; i < 4; i++) updateMasteryFromAttempt(open, 5, 5, 'mastery_check');
     ok('a topic its answers prove is passed over, completed or not', line(last).includes('"Limits"'), line(last));
+    // A course written phase by phase: a phase with nothing under it yet is no topic.
+    const q = db.prepare("INSERT INTO projects (name, position, creation_finished) VALUES ('Being written', 0, 0)").run().lastInsertRowid;
+    const row = (title, position, parent) => db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, ?, ?, ?)').run(q, parent, title, position).lastInsertRowid;
+    row('An empty phase', 0, null);
+    const topic = row('A topic', 0, row('A section', 0, row('A written phase', 1, null)));
+    ok('a phase still waiting for its topics is not named', line(topic) === '', line(topic));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
