@@ -1,0 +1,162 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { UserRound, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { api } from '../../api';
+import { useStore } from '../../store';
+import { isAIUsable } from '../../utils/aiStatus';
+import { noteAboutYou, useAboutYou } from '../../utils/aboutYou';
+import { Button, IconButton } from '../ui/Button';
+import { TextArea } from '../ui/Field';
+
+const ASK_KEY = 'about_you_ask';
+const PROFILE_MAX = 3000;     // Settings' own cap on the learner profile
+const STATUS_WAIT_MS = 2000;  // an answer later than this would push down a lesson being read
+
+/**
+ * About you, asked on Today once a first lesson has been read.
+ *
+ * It was three fields in the welcome, before the learner had seen a lesson, so
+ * nobody could say what they were for. Here it is one line that opens in place
+ * to one field, and "Not now" puts it away for good on this library (Settings →
+ * Learning keeps the same text).
+ *
+ * Shown only where all of it holds: this library came through the welcome with
+ * the question still open (`about_you_ask`), nothing is written yet, a lesson
+ * has been read, and a model answers, since the text is for the model alone.
+ * All of it is read once, as Today opens, and a slow status leaves the card for
+ * the next visit: nothing on the page moves while it is being read.
+ */
+export default function AboutYouCard() {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const [show, setShow] = useState(false);
+    const [open, setOpen] = useState(false);
+    const [text, setText] = useState('');
+    const [saving, setSaving] = useState(false);
+    const id = useId();
+    const sectionRef = useRef<HTMLElement>(null);
+    const fieldRef = useRef<HTMLTextAreaElement>(null);
+
+    useEffect(() => {
+        let live = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        (async () => {
+            const s = await api.getSettings();
+            if (s[ASK_KEY] !== 'true' || !s.first_lesson_read_at || String(s.user_profile ?? '').trim()) return;
+            const status = await Promise.race([
+                api.getAIStatus(),
+                new Promise<null>(r => { timer = setTimeout(() => r(null), STATUS_WAIT_MS); }),
+            ]);
+            if (live && isAIUsable(status)) setShow(true);
+        })().catch(() => { /* asked again next visit */ }).finally(() => clearTimeout(timer));
+        return () => { live = false; clearTimeout(timer); };
+    }, []);
+
+    // Written meanwhile in Settings or from a chat ("Remember this?"): nothing
+    // left to ask. A draft already open here stays; Save adds to what is there.
+    const filled = useAboutYou(s => s.filled);
+    useEffect(() => { if (filled && !open) setShow(false); }, [filled, open]);
+
+    useEffect(() => { if (open) fieldRef.current?.focus(); }, [open]);
+
+    // Undo closes its toast, so the button pressed is gone: focus goes to the
+    // card it brought back, where the reader saw it go from.
+    const focusOnReturn = useRef(false);
+    useEffect(() => {
+        if (!show || !focusOnReturn.current) return;
+        focusOnReturn.current = false;
+        (fieldRef.current ?? sectionRef.current)?.focus({ preventScroll: true });
+    }, [show]);
+
+    if (!show) return null;
+
+    const dismiss = async () => {
+        setShow(false);
+        try { await api.setSetting(ASK_KEY, 'false'); } catch {
+            focusOnReturn.current = true;
+            setShow(true);
+            addToast('error', t("Could not save"));
+            return;
+        }
+        addToast('info', t("You can write it any time in Settings → Learning."), undefined, {
+            label: t("Undo"),
+            run: async () => {
+                try { await api.setSetting(ASK_KEY, 'true'); } catch {
+                    addToast('error', t("Couldn't undo that"));
+                    return;
+                }
+                focusOnReturn.current = true;
+                setShow(true);
+            },
+        });
+    };
+
+    const save = async () => {
+        const mine = text.trim();
+        if (!mine) return;
+        setSaving(true);
+        try {
+            // Another tab or a chat may have written it since Today opened.
+            const before = String((await api.getSettings()).user_profile ?? '').trim();
+            const next = (before ? `${before}\n${mine}` : mine).slice(0, PROFILE_MAX);
+            await api.setSetting('user_profile', next);
+            noteAboutYou(next);
+        } catch (e) {
+            addToast('error', t("Failed to save learner profile"), e instanceof Error ? e.message : undefined);
+            setSaving(false);
+            return;
+        }
+        setSaving(false);
+        setShow(false);
+        addToast('success', t("Learner profile updated"), t("The AI tutor will use it from your next message."));
+        // Filled, the card would not show anyway; the row only closes the question.
+        await api.setSetting(ASK_KEY, 'false').catch(() => { /* harmless */ });
+    };
+
+    return (
+        <section
+            ref={sectionRef}
+            aria-labelledby={`${id}-title`}
+            tabIndex={-1}
+            className="outline-none rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 sm:px-5 py-3"
+        >
+            <div className="flex items-center gap-3">
+                <span className="p-1.5 rounded-lg bg-accent/10 shrink-0">
+                    <UserRound className="w-4 h-4 text-accent-fg" aria-hidden="true" />
+                </span>
+                <div className="flex-1 min-w-0">
+                    <h2 id={`${id}-title`} className="text-sm font-semibold text-slate-900 dark:text-white">{t("About you")}</h2>
+                    <p id={`${id}-why`} className="text-sm text-slate-600 dark:text-slate-300">
+                        {t("A few lines let new lessons start at your level.")}
+                    </p>
+                </div>
+                {!open && (
+                    <Button size="sm" variant="neutral" onClick={() => setOpen(true)} aria-describedby={`${id}-title`}>
+                        {t("Add")}
+                    </Button>
+                )}
+                <IconButton size="sm" onClick={() => void dismiss()} disabled={saving} label={t("Not now")} icon={<X className="w-4 h-4" aria-hidden="true" />} />
+            </div>
+            {open && (
+                <div className="mt-3 space-y-3">
+                    <TextArea
+                        ref={fieldRef}
+                        rows={4}
+                        maxLength={PROFILE_MAX}
+                        value={text}
+                        onChange={e => setText(e.target.value)}
+                        aria-label={t("What do you do, and what do you already know?")}
+                        aria-describedby={`${id}-note`}
+                        placeholder={t("e.g. second-year nursing student; comfortable with algebra, rusty on statistics")}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                        <p id={`${id}-note`} className="flex-1 basis-56 text-xs text-slate-600 dark:text-slate-400">
+                            {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
+                        </p>
+                        <Button variant="primary" className="ms-auto" onClick={() => void save()} busy={saving} disabled={!text.trim()}>{t("Save")}</Button>
+                    </div>
+                </div>
+            )}
+        </section>
+    );
+}

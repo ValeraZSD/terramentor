@@ -21,6 +21,7 @@ import OnboardingCard from './OnboardingCard';
 import { stepTargets } from './onboardingSteps';
 import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
+import AboutYouCard from './AboutYouCard';
 import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
@@ -741,6 +742,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     notices: say where its first lesson will appear, in place of
                     the checklist. The lesson's own card replaces it. */}
                 {!scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} />}
+                {!scoped && <AboutYouCard />}
                 {scoped ? groups.map(renderGroup) : blocks.map(block => {
                     const lead = groupLead(block.groups[0]);
                     if (block.course == null || lead.kind === 'notice') {

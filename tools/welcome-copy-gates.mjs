@@ -16,10 +16,14 @@
 //   2. A failed update check beside a good version answer keeps the version.
 //   3-6. An update read older than a toggle or a Download press, pressed before the
 //      load or during it, does not undo what the press wrote.
-//   7. A server that sets the model itself (the status says `modelFixed`) gets three
-//      steps: no model step, whose every button that server refuses, and a summary
-//      that sends no one to connect a model in Settings.
-// Red on the pre-fix code: 1 (step 1) and 2; 5 and 6 on 88ee6ffa; 7 on c53d4ade.
+//   7. The welcome asks nothing typed and leads to the New course form: one step
+//      where the server sets the model (the status says `modelFixed`: every button
+//      of a model step would be refused), two where the learner connects one. It was
+//      four, with three text fields and a summary, before a course could be named.
+//   8. About you is one card on Today with one field, only after a first lesson,
+//      only in a library that came through this welcome, and only until it is
+//      answered or put away.
+// Red on the pre-fix code: 1 (step 1) and 2; 5 and 6 on 88ee6ffa; 7 on d9e6bd68.
 // No model, no network.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -61,14 +65,16 @@ const bundle = (await esbuild.build({
         contents: `
             import { useStore } from './src/store';
             import WelcomeFlow from './src/components/welcome/WelcomeFlow';
-            import { MemoryRouter } from 'react-router-dom';
+            import AboutYouCard from './src/components/feed/AboutYouCard';
+            import { MemoryRouter, useLocation } from 'react-router-dom';
             import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
-            const mount = (el) => {
+            const At = () => { window.__at = useLocation(); return null; };
+            const mounted = (What) => (el) => {
                 const root = createRoot(el);
-                act(() => root.render(h(MemoryRouter, null, h(WelcomeFlow))));
+                act(() => root.render(h(MemoryRouter, null, h(What), h(At))));
                 return root;
             };
-            window.__gate = { useStore, mount, act };`,
+            window.__gate = { useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -123,10 +129,10 @@ async function render(step) {
     return text;
 }
 
-const NAMES = ['Welcome', 'About you', 'Connect an AI model', 'set up'];
+const NAMES = ['Welcome', 'Connect an AI model'];
 section('1. no welcome sentence frames memory as loss (every step)');
 const screens = [];
-for (const step of [0, 1, 2, 3]) {
+for (const step of [0, 1]) {
     const text = await render(step);
     screens.push(text);
     const m = text.match(LOSS);
@@ -242,116 +248,193 @@ section('6. a download already on the wire when the load starts keeps its answer
     v.close();
 }
 
-section('7. a server that sets the model itself is not asked for one');
-{
-    // The server refuses every write to the provider (an extension's
-    // settingRefusal) and says so in the status: the model step would be a
-    // form whose every button the server turns down.
-    const FIXED = { provider: 'openai', model: 'fixed-model-1', enabled: true, available: true, hasApiKey: true, baseUrl: 'https://models.example/v1', modelFixed: true };
-    // `status`: the body, or a function giving `{ status, body }`, a promise of
-    // one (answered later), or null (pending).
-    const fixedPage = (step, status = FIXED) => {
-        const w = page((url) => {
-            if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
-            const b = reply(url);
-            return b === null ? null : { status: 200, body: b };
-        });
-        w.sessionStorage.setItem('terramentor-welcome-step', String(step));
-        const { useStore, mount, act } = w.__gate;
-        useStore.setState({ appVersion: VERSION });
-        const r = mount(w.document.getElementById('root'));
-        const text = () => w.document.body.textContent.replace(/\s+/g, ' ');
-        const press = async (label) => {
-            const b = [...w.document.querySelectorAll('button')].find(x => x.textContent.trim() === label);
-            if (!b) return false;
-            await act(async () => { b.click(); await settle(); });
-            return true;
-        };
-        const close = () => { act(() => r.unmount()); w.close(); };
-        return { w, act, text, press, close };
+section('7. from the language straight to the New course form');
+// What each status says about the model: set by the server (an extension's
+// settingRefusal refuses every write to the provider, so a model step would be
+// a form whose every button is turned down), the learner's own and working, or none.
+const FIXED = { provider: 'openai', model: 'fixed-model-1', enabled: true, available: true, hasApiKey: true, baseUrl: 'https://models.example/v1', modelFixed: true };
+const OWN = { ...FIXED, modelFixed: false };
+const NONE = reply('/api/ai/status');
+const FORM = { path: '/projects', state: { create: true, form: true } };
+/** The welcome at `step`; `status`: the body, or a function giving
+ *  `{ status, body }`, a promise of one (answered later), or null (pending).
+ *  `wrote` keeps every setting the page saves. */
+const welcomeAt = async (step, status) => {
+    const wrote = {};
+    const w = page((url, init) => {
+        if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
+        if (init?.method === 'PUT') { wrote[url.split('/').pop()] = JSON.parse(init.body).value; return { status: 200, body: {} }; }
+        const b = reply(url);
+        return b === null ? null : { status: 200, body: b };
+    });
+    if (step) w.sessionStorage.setItem('terramentor-welcome-step', String(step));
+    const { useStore, mount, act } = w.__gate;
+    useStore.setState({ appVersion: VERSION });
+    const r = mount(w.document.getElementById('root'));
+    await act(async () => { await settle(); });
+    const text = () => w.document.body.textContent.replace(/\s+/g, ' ');
+    const button = (label) => [...w.document.querySelectorAll('button')].find(x => x.textContent.trim() === label);
+    const press = async (label) => {
+        const b = button(label);
+        if (!b) return false;
+        await act(async () => { b.click(); await settle(); });
+        return true;
     };
-
-    const first = fixedPage(0);
-    await first.act(async () => { await settle(); });
-    check('the first step counts three steps', first.text().includes('1 / 3') && !first.text().includes('1 / 4'), first.text().slice(0, 200));
-    check('...and says three, not four', first.text().includes('Three short steps') && !first.text().includes('Four short steps'));
-    first.close();
-
-    const about = fixedPage(1);
-    await about.act(async () => { await settle(); });
-    const pressed = await about.press('Continue');
-    const after = about.text();
-    check('Continue on About you goes past the model step', pressed && !after.includes('Connect an AI model') && after.includes('3 / 3'), after.slice(0, 240));
-    check('...to a summary that names the model the server set, as connected', after.includes("You're set up") && after.includes('fixed-model-1') && !after.includes('Not connected'));
-    check('...and tells no one to connect a model in Settings', !after.includes('connect it in Settings'));
-    await about.press('Back');
-    check('Back from the summary returns to About you', about.text().includes('About you') && about.text().includes('2 / 3'), about.text().slice(0, 200));
-    about.close();
-
-    const resumed = fixedPage(2);
-    await resumed.act(async () => { await settle(); });
-    check('a page reloaded on the model step lands on the summary instead', !resumed.text().includes('Connect an AI model') && resumed.text().includes('3 / 3'), resumed.text().slice(0, 200));
-    resumed.close();
-
-    const down = fixedPage(3, { ...FIXED, available: false });
-    await down.act(async () => { await settle(); });
-    check('a set model that does not answer is not shown as connected, and still no Settings errand', down.text().includes('Nearly there') && !down.text().includes('connect it in Settings'), down.text().slice(0, 300));
-    down.close();
-
-    // Before the status answers, nothing that depends on it is drawn.
-    for (const [step, words] of [[0, ['1 / 4', '1 / 3']], [2, ['Connect an AI model']], [3, ['Nearly there', 'Not connected', "You're set up"]]]) {
-        const waiting = fixedPage(step, () => null);
-        await waiting.act(async () => { await settle(); });
-        const seen = words.filter(x => waiting.text().includes(x));
-        check(`before the status answers, step ${step + 1} shows none of: ${words.join(', ')}`, seen.length === 0, seen.join(', '));
-        waiting.close();
-    }
-    // The status probes the model, so it can take seconds. Continue on About
-    // you in that time waits for it: the next step is not known before, and
-    // moving on would show an empty card.
-    let answerStatus = () => { };
-    const late = fixedPage(1, () => new Promise(r => { answerStatus = () => r({ status: 200, body: FIXED }); }));
-    await late.act(async () => { await settle(); });
-    const pressedEarly = await late.press('Continue');
-    check('Continue on About you before the status answers stays on About you', pressedEarly && late.text().includes('About you'), late.text().slice(0, 240));
-    await late.act(async () => { answerStatus(); await settle(); });
-    check('...and goes on to the summary once the status says the server sets the model', late.text().includes("You're set up") && late.text().includes('3 / 3') && !late.text().includes('Connect an AI model'), late.text().slice(0, 240));
-    late.close();
-    // A status that takes longer than the welcome waits (3 s) is the usual
-    // four steps, as a failed one is; if it then says the server sets the
-    // model, the model step gives way to the summary.
-    // The model step asks for the status too: answer every ask still open.
-    const slowAsks = [];
-    const answerSlow = () => slowAsks.splice(0).forEach(r => r({ status: 200, body: FIXED }));
-    const slow = fixedPage(1, () => new Promise(r => { slowAsks.push(r); }));
-    await slow.act(async () => { await settle(); });
-    await slow.act(async () => {
-        const b = [...slow.w.document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Continue');
-        b.click();
+    const at = () => ({ path: w.__at?.pathname, state: w.__at?.state ?? null });
+    const close = () => { act(() => r.unmount()); w.close(); };
+    return { w, act, text, button, press, at, wrote, close };
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+{
+    const p = await welcomeAt(0, FIXED);
+    check('a server that sets the model: one step, so no step count', !/\d \/ \d/.test(p.text()), p.text().slice(0, 120));
+    check('...asking for nothing typed', p.w.document.querySelectorAll('input[type="text"], input:not([type]), textarea').length === 0);
+    await p.press('Continue');
+    check('...and Continue opens the New course form itself', same(p.at(), FORM), JSON.stringify(p.at()));
+    check('...with the welcome ended and About you left for Today to ask', p.wrote.welcome_done === 'true' && p.wrote.about_you_ask === 'true', JSON.stringify(p.wrote));
+    p.close();
+}
+{
+    const p = await welcomeAt(0, NONE);
+    check('a library that chooses its own model has two steps', p.text().includes('1 / 2'), p.text().slice(0, 120));
+    await p.press('Continue');
+    check('...Continue goes to the model step', p.text().includes('Connect an AI model') && p.text().includes('2 / 2') && p.at().path === '/', p.text().slice(0, 200));
+    check('...which with no model offers Skip for now, never the course form', !!p.button('Skip for now') && !p.button('Create your first course'));
+    await p.press('Back');
+    check('...Back returns to the language', p.text().includes('Welcome to Terramentor') && p.text().includes('1 / 2'));
+    await p.press('Continue');
+    await p.press('Skip for now');
+    check('...and Skip for now lands on Today', same(p.at(), { path: '/', state: null }) && p.wrote.welcome_done === 'true', JSON.stringify([p.at(), p.wrote]));
+    p.close();
+}
+{
+    const p = await welcomeAt(1, OWN);
+    await p.press('Create your first course');
+    check('with a model that answers, the model step opens the New course form', same(p.at(), FORM), JSON.stringify(p.at()));
+    p.close();
+}
+{
+    const p = await welcomeAt(1, FIXED);
+    check('reloaded on the model step where the server sets the model: on to the form', same(p.at(), FORM) && !p.text().includes('Connect an AI model'), JSON.stringify(p.at()));
+    p.close();
+}
+{
+    // The status probes the model, so it can take seconds; the next step is
+    // not known before it answers.
+    let answer = () => { };
+    const p = await welcomeAt(0, () => new Promise(r => { answer = () => r({ status: 200, body: FIXED }); }));
+    check('before the status answers, no step count is drawn', !/\d \/ \d/.test(p.text()));
+    await p.press('Continue');
+    check('Continue pressed before the status answers waits on the first step', p.at().path === '/' && p.text().includes('Welcome to Terramentor'));
+    await p.act(async () => { answer(); await settle(); });
+    check('...then opens the form once the server is known to set the model', same(p.at(), FORM), JSON.stringify(p.at()));
+    p.close();
+}
+{
+    let answer = () => { };
+    const p = await welcomeAt(0, () => new Promise(r => { answer = () => r({ status: 200, body: FIXED }); }));
+    await p.press('Continue');
+    await p.press('Set up later');
+    await p.act(async () => { answer(); await settle(); });
+    check('Set up later pressed while Continue waits stays on Today', same(p.at(), { path: '/', state: null }) && p.wrote.welcome_done === 'true', JSON.stringify(p.at()));
+    p.close();
+}
+{
+    // Slower than the welcome waits (3 s): the usual two steps. The model step
+    // asks for the status too, so every ask still open is answered.
+    const asks = [];
+    const p = await welcomeAt(0, () => new Promise(r => { asks.push(r); }));
+    await p.act(async () => {
+        p.button('Continue').click();
         await new Promise(r => setTimeout(r, 3300));
         await settle();
     });
-    check('a status slower than 3 s: Continue on About you goes on to the model step', slow.text().includes('Connect an AI model') && slow.text().includes('3 / 4'), slow.text().slice(0, 240));
-    await slow.act(async () => { answerSlow(); await settle(); });
-    check('...and when it then says the server sets the model, the summary takes its place', slow.text().includes("You're set up") && !slow.text().includes('Connect an AI model'), slow.text().slice(0, 240));
-    slow.close();
-    const hidden = fixedPage(0, () => null);
-    await hidden.act(async () => { await settle(); });
-    const sentence = [...hidden.w.document.querySelectorAll('p')].find(p => /short steps/.test(p.textContent));
-    check('before the status answers, the step-count sentence is held invisible', !!sentence && sentence.classList.contains('invisible'), sentence?.className);
-    hidden.close();
-    const failed = fixedPage(0, () => ({ status: 500, body: { error: 'boom' } }));
-    await failed.act(async () => { await settle(); });
-    check('a failed status ask is the usual four steps', failed.text().includes('1 / 4') && failed.text().includes('Four short steps'), failed.text().slice(0, 200));
-    failed.close();
-    const own = fixedPage(0, { ...FIXED, modelFixed: false });
-    await own.act(async () => { await settle(); });
-    check('a library that chooses its own model still has four steps', own.text().includes('1 / 4') && own.text().includes('Four short steps'));
-    own.close();
-    const ownModel = fixedPage(2, { ...FIXED, modelFixed: false });
-    await ownModel.act(async () => { await settle(); });
-    check('...and its model step', ownModel.text().includes('Connect an AI model'));
-    ownModel.close();
+    check('a status slower than 3 s: Continue goes on to the model step', p.text().includes('Connect an AI model') && p.text().includes('2 / 2'), p.text().slice(0, 200));
+    await p.act(async () => { asks.splice(0).forEach(r => r({ status: 200, body: FIXED })); await settle(); });
+    check('...and when it then says the server sets the model, the form opens', same(p.at(), FORM), JSON.stringify(p.at()));
+    p.close();
+}
+{
+    const p = await welcomeAt(0, () => ({ status: 500, body: { error: 'boom' } }));
+    check('a failed status ask is the usual two steps', p.text().includes('1 / 2'));
+    p.close();
+}
+
+section('8. About you is one card on Today, after a first lesson');
+/** The card in a library whose settings are `rows`, with every write kept. */
+const cardWith = async (rows, status = FIXED) => {
+    const store = { ...rows };
+    let failWrites = false;
+    const w = page((url, init) => {
+        if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
+        if (init?.method === 'PUT') {
+            if (failWrites) return { status: 500, body: { error: 'boom' } };
+            store[url.split('/').pop()] = JSON.parse(init.body).value;
+            return { status: 200, body: {} };
+        }
+        if (url.includes('/api/settings')) return { status: 200, body: { ...store } };
+        return null;
+    });
+    const { useStore, mountCard, act } = w.__gate;
+    const r = mountCard(w.document.getElementById('root'));
+    await act(async () => { await settle(); });
+    const field = () => w.document.querySelector('textarea');
+    const button = (label) => [...w.document.querySelectorAll('button')].find(x => x.textContent.trim() === label || x.getAttribute('aria-label') === label);
+    const press = async (label) => { const b = button(label); if (!b) return false; await act(async () => { b.click(); await settle(); }); return true; };
+    const type = async (value) => act(async () => {
+        Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, 'value').set.call(field(), value);
+        field().dispatchEvent(new w.Event('input', { bubbles: true }));
+        await settle();
+    });
+    return {
+        w, act, store, field, button, press, type, useStore,
+        shown: () => !!w.document.querySelector('section'),
+        toasts: () => useStore.getState().toasts,
+        failWrites: (on) => { failWrites = on; },
+        close: () => { act(() => r.unmount()); w.close(); },
+    };
+};
+const ASKED = { about_you_ask: 'true', first_lesson_read_at: '2026-01-01T00:00:00.000Z' };
+for (const [why, rows, status] of [
+    ['before a lesson has been read', { about_you_ask: 'true' }],
+    ['in a library from before Today asked', { first_lesson_read_at: ASKED.first_lesson_read_at }],
+    ['once answered or put away', { ...ASKED, about_you_ask: 'false' }],
+    ['when something is written already', { ...ASKED, user_profile: 'A nurse.' }],
+    ['with no model to read it', ASKED, NONE],
+    ['while the status has not answered', ASKED, () => null],
+]) {
+    const c = await cardWith(rows, status);
+    check(`not shown ${why}`, !c.shown());
+    c.close();
+}
+{
+    const c = await cardWith(ASKED);
+    check('shown after the first lesson, closed: no field yet', c.shown() && !c.field());
+    await c.press('Add');
+    check('Add opens one field, and the cursor is in it', c.w.document.querySelectorAll('textarea, input').length === 1 && c.w.document.activeElement === c.field());
+    check('...with a name of its own, and Save off while it is empty', !!c.field()?.getAttribute('aria-label') && c.button('Save')?.disabled === true);
+    await c.type('  Second-year nursing student  ');
+    c.failWrites(true);
+    await c.press('Save');
+    check('a save that failed keeps the words and says so', c.field()?.value.includes('nursing') && c.toasts().some(x => x.type === 'error') && !c.store.user_profile);
+    c.failWrites(false);
+    // Written from another tab since Today opened: added to, never replaced.
+    c.store.user_profile = 'I study in the evenings.';
+    await c.press('Save');
+    check('Save adds to what another tab wrote', c.store.user_profile === 'I study in the evenings.\nSecond-year nursing student', JSON.stringify(c.store.user_profile));
+    check('...closes the question and the card', c.store.about_you_ask === 'false' && !c.shown());
+    c.close();
+}
+{
+    const c = await cardWith(ASKED);
+    await c.press('Add');
+    await c.type('Half a line');
+    await c.press('Not now');
+    check('Not now puts it away for good', !c.shown() && c.store.about_you_ask === 'false' && !c.store.user_profile);
+    const undo = c.toasts().find(x => x.action)?.action;
+    await c.act(async () => { await undo?.run(); await settle(); });
+    check('...and Undo brings it back with the words typed', c.shown() && c.field()?.value === 'Half a line' && c.store.about_you_ask === 'true');
+    c.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

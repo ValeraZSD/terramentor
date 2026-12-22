@@ -2316,7 +2316,11 @@ export const useStore = create<AppState>((set, get) => ({
     finishWelcome: async () => {
         set({ welcome: 'done' });
         writeWelcomeCache(true);
-        try { await api.setSetting('welcome_done', 'true'); } catch { /* shown again next start; harmless */ }
+        await Promise.all([
+            api.setSetting('welcome_done', 'true').catch(() => { /* shown again next start; harmless */ }),
+            // Today asks for About you once a first lesson is read (feed/AboutYouCard).
+            api.setSetting('about_you_ask', 'true').catch(() => { /* never asked; Settings has it */ }),
+        ]);
     },
 
     loadVersion: async () => {

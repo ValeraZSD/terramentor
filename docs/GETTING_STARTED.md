@@ -26,27 +26,29 @@ lessons, more slowly. For most people a hosted model is the quicker start.
 
 ## The welcome screen
 
-A new library opens on four short steps before anything else:
+A new library opens on one or two short steps, with nothing to type, and then on the New course
+form:
 
 1. **Language and theme.** Later, Settings → General → Appearance → *Background* puts a pattern
    behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
-   own (*Your photo*).
-2. **About you**: what the app should call you, what you do, what you already know and where
-   you are weaker, and how you like things explained. Every question is optional. The answers
-   are stored on your computer and sent with each request to the model provider you connect, so
-   lessons start at your level. Edit them later in Settings → Learning → *Learner profile*.
-3. **A model.** The model writes every lesson, diagram and question, so this is the step that
+   own (*Your photo*). In the desktop app this step also offers **Start when I sign in**, off
+   unless you tick it. On Windows the app then runs in the background from sign-in, so your phone
+   can reach it; on macOS and Linux it opens its window, and stays reachable after you close it
+   only with **Keep running in the background** on as well. It is the same switch as Settings →
+   Library & about → *This computer*.
+2. **A model.** The model writes every lesson, diagram and question, so this is the step that
    matters. **Connect OpenRouter** signs you in at openrouter.ai and brings back a key you own
    (you can cap or revoke it there); or paste a key for OpenAI or another OpenAI-compatible
    service; or point it at a server on your own computer (Ollama, LM Studio, llama.cpp), which
    teaches well with 24 GB of video memory or more. Then pick a model from the list: a recent one from
    a major lab, and a fast, low-cost one is enough for most subjects. On a server whose owner
    has already chosen the model, this step is left out.
-4. **You're set up**, and on to your first project. In the desktop app this step also offers **Start when I
-   sign in**, off unless you tick it. On Windows the app then runs in the background from sign-in,
-   so your phone can reach it; on macOS and Linux it opens its window, and stays reachable after
-   you close it only with **Keep running in the background** on as well. It is the same switch as
-   Settings → Library & about → *This computer*.
+
+On the New course form, name what you want to learn and press **Create with AI**; a goal is
+optional. Once you have read your first lesson, Today asks for a few lines **about you**: what you
+do and what you already know. They are sent with each request to the model, so new lessons start
+at your level. It is one optional card: press ✕ to put it away, and write or change the text at
+any time in Settings → Learning → *Learner profile*.
 
 Every step can be skipped, and Settings changes any of it later. Skipping the model step means
 the app opens your courses, lessons and flashcards but writes nothing new until a model is

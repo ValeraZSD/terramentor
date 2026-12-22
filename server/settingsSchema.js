@@ -274,6 +274,9 @@ export const SETTINGS = {
     phone_nav_icons_only: client('ui', bool),
     atlas_viewer: client('ui', json(4096, isPlainObject)),
     welcome_done: client('ui', bool),
+    // Today still has About you to ask for: written 'true' as the welcome ends, 'false' once
+    // answered or put away. A library from before the question moved to Today has no row.
+    about_you_ask: client('ui', bool),
     ai_setup_dismissed: client('ui', bool),
     // The library folder the notice was dismissed for, or '' to show it again.
     library_notice_dismissed: client('ui', text(4096)),
@@ -425,7 +428,7 @@ export const PROJECT_SETTING_PREFIXES = SETTING_FAMILIES.filter(f => f.perProjec
  */
 export const SETTING_SCOPES = Object.freeze({
     library: [
-        'ui_language', 'number_format', 'key_shortcuts', 'welcome_done',
+        'ui_language', 'number_format', 'key_shortcuts', 'welcome_done', 'about_you_ask',
         // What a person needs to use the app at all travels with them.
         'motion', 'contrast', 'letter_spacing', 'word_spacing', 'line_spacing', 'reading_line',
         'read_aloud', 'speech_rate', 'card_audio_autoplay', 'confirm_answers', 'larger_ui',
