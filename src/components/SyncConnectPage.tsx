@@ -78,25 +78,25 @@ export default function SyncConnectPage() {
         const [back, rest] = t("Go back to Terramentor on your computer and open this page again from Settings, under {{place}}.", { place: '\u0000' }).split('\u0000');
         body = (
             <>
-                <h1 className="text-lg font-semibold text-slate-900 dark:text-white">{t("This link is not complete")}</h1>
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                <h1 className="text-heading text-strong">{t("This link is not complete")}</h1>
+                <p className="mt-2 text-help text-secondary">
                     {back}<span className="whitespace-nowrap">{t("Account & sync")}</span>{rest}
                 </p>
             </>
         );
     } else if (info === null) {
         body = (
-            <p role="status" className="flex items-center justify-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+            <p role="status" className="flex items-center justify-center gap-2 text-help text-secondary">
                 <Loader2 className="h-4 w-4 animate-spin motion-off:animate-none" aria-hidden="true" /> {t("Loading…")}
             </p>
         );
     } else if (info === 'failed' || !info.available) {
         body = (
             <>
-                <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+                <h1 className="text-heading text-strong">
                     {info === 'failed' ? t("Could not load this page") : t("Computers cannot connect here")}
                 </h1>
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                <p className="mt-2 text-help text-secondary">
                     {info === 'failed'
                         ? t("Reload it to try again. Cancel stops connecting, and Terramentor on your computer stays as it was.")
                         : t("This library is itself synced with another Terramentor server, so computers cannot connect to it. Connect your computer to that server instead.")}
@@ -112,21 +112,21 @@ export default function SyncConnectPage() {
     } else {
         body = (
             <>
-                <h1 className="text-lg font-semibold text-slate-900 dark:text-white">{t("Connect this computer")}</h1>
+                <h1 className="text-heading text-strong">{t("Connect this computer")}</h1>
                 {/* Named by the address in the browser's bar: "this library" left a
                     reader asking which, and two full libraries bring a choice. */}
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 break-words">
+                <p className="mt-2 text-help text-secondary break-words">
                     {t("{{computer}} will sync with the library at {{host}}: a change made on one shows on the other. If both already hold courses, {{computer}} asks which one to keep.", { computer, host: window.location.host })}
                 </p>
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                <p className="mt-2 text-help text-secondary">
                     {before}<span className="whitespace-nowrap">{t("Devices & security")}</span>{after}
                 </p>
                 {blocked && (
-                    <p role="status" className="mt-3 text-sm font-medium text-amber-800 dark:text-amber-200">
+                    <p role="status" className="mt-3 text-help font-medium text-warning">
                         {t("Connecting a computer needs this library's password, and this browser is not signed in with it.")}
                     </p>
                 )}
-                {problem && <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">{problem}</p>}
+                {problem && <p role="alert" className="mt-3 text-help text-danger">{problem}</p>}
                 <div className="mt-5 flex flex-wrap justify-center gap-2">
                     <Button variant="quiet" disabled={pending !== null} onClick={cancel}>{t("Cancel")}</Button>
                     <Button variant="primary" busy={pending === 'connect'} disabled={pending === 'cancel' || blocked} onClick={() => void connect()}>{t("Connect this computer")}</Button>
@@ -136,8 +136,8 @@ export default function SyncConnectPage() {
     }
 
     return (
-        <main className="min-h-screen flex items-center justify-center bg-slate-100 dark:bg-slate-900 safe-px-4 safe-py-0">
-            <div className="w-full max-w-sm bg-white dark:bg-slate-800 rounded-2xl shadow-xl p-8 text-center">
+        <main className="min-h-screen flex items-center justify-center bg-canvas safe-px-4 safe-py-0">
+            <div className="w-full max-w-sm bg-surface rounded-2xl shadow-xl p-8 text-center">
                 <Laptop className="mx-auto mb-3 h-7 w-7 text-accent-fg" aria-hidden="true" />
                 {body}
             </div>

@@ -303,7 +303,7 @@ if (bundle) {
         const s = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(0, 0, 0), replaced: true } } });
         check('the empty side says why it may be empty', s.text().includes(NOTE), s.text());
         const said = s.q('p').find(p => p.textContent === NOTE);
-        check('…as a warning, not one more grey line', /text-amber/.test(said?.className ?? ''), said?.className ?? 'not found');
+        check('…as a warning, not one more grey line', /text-warning/.test(said?.className ?? ''), said?.className ?? 'not found');
         s.close();
         const full = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(2, 4, 1), replaced: true } } });
         check('…a full one does not', !full.text().includes(NOTE), full.text());
@@ -629,7 +629,7 @@ if (bundle) {
         check('…and no row of its own for them', !s.text().includes('changes waiting to go up'), s.text());
         // An edit a moment ago is not a problem: grey, not green, not amber.
         check('…and the state is not "Up to date" but "not synced yet", in grey',
-            s.text().includes('Some changes are not synced yet') && !s.text().includes('Up to date') && s.q('.bg-slate-400').length === 1, s.text());
+            s.text().includes('Some changes are not synced yet') && !s.text().includes('Up to date') && s.q('.bg-mark').length === 1, s.text());
         s.close();
         const one = await show('sync', { [STATE]: on({ waiting: { lines: 1, inbox: 0 } }) });
         check('…one change, in the singular', one.text().includes('1 change goes up with the next sync.'), one.text());

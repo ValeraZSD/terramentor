@@ -17,7 +17,7 @@ import { Button, ButtonLink } from '../ui/Button';
 import ProgressBar from '../ui/ProgressBar';
 import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
-import { GROUP_CAPTION, SettingNote, SettingRow } from '../ui/SettingRow';
+import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
 import type { SyncBeginRefusal, SyncKeptItem, SyncLibraryCounts, SyncState } from '../../types';
 
 /**
@@ -101,25 +101,23 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
 
     if (state.isMaster) {
         return (
-            <section className={active ? 'mb-8' : 'hidden'}>
-                <h2 className={GROUP_CAPTION}>{t("Sync")}</h2>
-                <div className="rounded-xl bg-white shadow-sm dark:bg-slate-800">
+            <div className={active ? 'mb-8' : 'hidden'}>
+                <SettingGroup title={t("Sync")} className="mb-0">
                     <SettingRow
                         label={t("Other computers sync with this library")}
                         hint={t("They are listed under Devices & security, where each can be removed.")}
                         control={<Button onClick={() => navigate('/settings#devices')}>{t("Open")}</Button>}
                     />
-                </div>
-            </section>
+                </SettingGroup>
+            </div>
         );
     }
 
     const connected = !!state.connection && !['off', 'waiting', 'checking'].includes(phase);
 
     return (
-        <section className={active ? 'mb-8' : 'hidden'}>
-            <h2 className={GROUP_CAPTION}>{t("Sync")}</h2>
-            <div className="mb-6 divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
+        <div className={active ? 'mb-8' : 'hidden'}>
+            <SettingGroup title={t("Sync")}>
                 <SettingRow
                     id={settingTargetId('sync-account')}
                     label={<span className="inline-flex flex-wrap items-center gap-2">{t("Sync with my account")}<EarlyAccess /></span>}
@@ -235,7 +233,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                 {connected && phase !== 'choose' && phase !== 'copying' && <WaitingRows state={state} />}
 
                 {state.backup && <BackupRow backup={state.backup} locale={locale} onComputer={state.onComputer} />}
-            </div>
+            </SettingGroup>
 
             {connected && (state.kept ?? 0) > 0 && <KeptList active={active} press={press} count={state.kept ?? 0} locale={locale} />}
 
@@ -251,7 +249,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                     </>
                 )}
             >
-                <div className="space-y-3 text-slate-700 dark:text-slate-300">
+                <div className="space-y-3 text-normal">
                     {/* A first copy cut short leaves part of the library on the side it was going
                         to, unless it takes the place of this computer's: that one stays
                         until the whole copy is here (server/syncDevice.js replaceRound). */}
@@ -271,7 +269,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                     <p>{t("If you turn sync on again later, you choose which of the two libraries to keep.")}</p>
                 </div>
             </Modal>
-        </section>
+        </div>
     );
 }
 
@@ -284,7 +282,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
  */
 function Status({ tone, children }: { tone: 'ok' | 'bad' | 'sync' | 'busy' | 'warn' | 'idle'; children: React.ReactNode }) {
     const dot = tone === 'ok' ? 'bg-emerald-500' : tone === 'bad' ? 'bg-red-500' : tone === 'sync' ? 'bg-sky-500'
-        : tone === 'busy' || tone === 'warn' ? 'bg-amber-500' : 'bg-slate-400 dark:bg-slate-500';
+        : tone === 'busy' || tone === 'warn' ? 'bg-amber-500' : 'bg-mark';
     return (
         // The dot on the FIRST line: centred, it sat by the middle line of a
         // name that wraps to three beside a button at a phone's width.
@@ -310,7 +308,7 @@ function PhoneCode({ url, signIn }: { url: string; signIn: boolean }) {
         <Explain bare summary={t("Open it on your phone")}>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-1">
                 <QrCode text={url} label={t("Code to scan with the phone")} className="block h-32 w-32 shrink-0 rounded-md" />
-                <p className="min-w-0 flex-1 basis-48 text-sm text-slate-600 dark:text-slate-300">
+                <p className="min-w-0 flex-1 basis-48 text-help text-secondary">
                     {signIn ? t("Point your phone's camera at this code, then sign in with the same account.") : t("Point your phone's camera at this code.")}
                 </p>
             </div>
@@ -328,7 +326,7 @@ function phoneCanReach(url: string): boolean {
 /** The early-access label beside the switch's name. */
 function EarlyAccess() {
     const { t } = useTranslation();
-    return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">{t("Early access")}</span>;
+    return <span className="rounded-full bg-fill px-2 py-0.5 text-caption font-medium text-secondary">{t("Early access")}</span>;
 }
 
 /** A row that says what is happening now, with the spinner when it is under way. */
@@ -337,8 +335,8 @@ function StateRow({ label, detail, busy = false }: { label: string; detail?: Rea
         <div className="flex items-start gap-3 px-4 py-3" role="status">
             {busy && <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-accent-fg motion-off:animate-none" aria-hidden="true" />}
             <div className="min-w-0">
-                <p className="font-medium text-slate-900 dark:text-white">{label}</p>
-                {detail && <div className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{detail}</div>}
+                <p className="font-medium text-strong">{label}</p>
+                {detail && <div className="mt-0.5 text-help text-muted">{detail}</div>}
             </div>
         </div>
     );
@@ -383,7 +381,7 @@ function ConnectProblem({ refusal, error, host, again = false }: { refusal: { wh
     const { t } = useTranslation();
     const text = refusal ? BEGIN_TEXT[refusal.why] : error ? (again && RETURN_AGAIN_TEXT[error]) || RETURN_TEXT[error] : null;
     if (!text) return null;
-    return <p role="status" className="mb-2 font-medium text-amber-800 dark:text-amber-200">{t(text, { host })}</p>;
+    return <p role="status" className="mb-2 font-medium text-warning">{t(text, { host })}</p>;
 }
 
 function ChooseRows({ choice, host, disabled, onChoose }: {
@@ -421,7 +419,7 @@ function ChooseRows({ choice, host, disabled, onChoose }: {
                 detail={<>
                     <p><Counts counts={choice.there} /></p>
                     {choice.there.courses === 0 && choice.there.cards === 0
-                        && <p className="mt-0.5 font-medium text-amber-800 dark:text-amber-200">{t("It holds nothing yet. The other computer may still be sending its library.")}</p>}
+                        && <p className="mt-0.5 font-medium text-warning">{t("It holds nothing yet. The other computer may still be sending its library.")}</p>}
                     <p className="mt-0.5">{t("Keeping this one replaces this computer's library; a backup of that one is saved on this computer.")}</p>
                 </>}
                 control={<Button disabled={disabled} onClick={() => onChoose('account')}>{t("Keep the account's library")}</Button>}
@@ -456,11 +454,11 @@ function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; 
     return (
         <div className="px-4 py-3">
             <div role="status">
-            <p className="font-medium text-slate-900 dark:text-white">{label}</p>
+            <p className="font-medium text-strong">{label}</p>
             {/* The bar counts rows. How far the files are is not known: a full
                 bar over them read as done, or as stuck. */}
             {!copy.files && <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0} minVisible={3} label={label} />}
-            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-1.5 text-help text-muted">
                 {copy.files && <Loader2 className="me-1.5 inline h-4 w-4 animate-spin align-text-bottom motion-off:animate-none" aria-hidden="true" />}
                 {copy.files ? t("Copying the files…") : percent ? t("{{percent}} done", { percent }) : t("Starting…")}
                 {!copy.replacing && <>{' · '}{t("You can keep using Terramentor meanwhile.")}</>}
@@ -604,8 +602,8 @@ function StorageRow({ storage, locale }: { storage: { used: number; limit: numbe
     return (
         <div className="px-4 py-3">
             <div className="flex items-baseline justify-between gap-4">
-                <p className="font-medium text-slate-900 dark:text-white">{label}</p>
-                <p className="text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{used}} of {{limit}}", { used: bytes(storage.used, locale), limit: bytes(storage.limit, locale) })}</p>
+                <p className="font-medium text-strong">{label}</p>
+                <p className="text-help tabular-nums text-secondary">{t("{{used}} of {{limit}}", { used: bytes(storage.used, locale), limit: bytes(storage.limit, locale) })}</p>
             </div>
             <ProgressBar className="mt-2" value={Math.min(storage.used, storage.limit)} max={storage.limit} tone={tone} label={label} />
             {share >= 0.8 && (
@@ -765,11 +763,11 @@ function KeptList({ active, press, count, locale }: { active: boolean; press: bo
         void refreshSyncState();
     };
     return (
-        <section className="mb-6">
-            <h2 className={GROUP_CAPTION}>{t("Kept on this computer")}</h2>
-            {/* It explains the items and their Dismiss: not said over a list that is not there. */}
-            {shown.length > 0 && <div className="mb-2 px-1"><SettingNote>{t("Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.")}</SettingNote></div>}
-            <div className="divide-y divide-slate-100 rounded-xl bg-white shadow-sm dark:divide-slate-700/60 dark:bg-slate-800">
+        <SettingGroup
+            title={t("Kept on this computer")}
+            // It explains the items and their Dismiss: not said over a list that is not there.
+            intro={shown.length > 0 && t("Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.")}
+        >
                 {items === null && !failed && <StateRow busy label={t("Loading…")} />}
                 {failed && (
                     <SettingRow
@@ -794,8 +792,8 @@ function KeptList({ active, press, count, locale }: { active: boolean; press: bo
                                         <dl className="space-y-2">
                                             {item.fields.map(f => (
                                                 <div key={f.column}>
-                                                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">{t(FIELD_WORD[f.column] ?? k("Text"))}</dt>
-                                                    <dd className="whitespace-pre-wrap break-words text-sm text-slate-800 dark:text-slate-200">{f.text}</dd>
+                                                    <dt className="text-caption font-medium text-muted">{t(FIELD_WORD[f.column] ?? k("Text"))}</dt>
+                                                    <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.text}</dd>
                                                 </div>
                                             ))}
                                         </dl>
@@ -806,8 +804,7 @@ function KeptList({ active, press, count, locale }: { active: boolean; press: bo
                         />
                     );
                 })}
-            </div>
-        </section>
+        </SettingGroup>
     );
 }
 

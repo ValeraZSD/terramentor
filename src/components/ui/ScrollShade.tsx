@@ -29,7 +29,7 @@ import { cx } from './vocabulary';
 const EDGE = 4; // px of slack: a subpixel scrollTop must not leave a shade on
 
 export default function ScrollShade({
-    children, className = '', frameClassName = '', surface = 'from-white dark:from-slate-800', ...rest
+    children, className = '', frameClassName = '', surface = 'from-surface', ...rest
 }: {
     children: React.ReactNode;
     className?: string;
