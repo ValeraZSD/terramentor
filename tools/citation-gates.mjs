@@ -272,7 +272,7 @@ check('the retrieval helper builds the numbered block', /formatSourceContext\(it
 // The vault is the learner's own and local, so every turn reads it — the open
 // topic's and its course's documents first, then the whole library. The
 // tutor's "Use docs" switch that could turn it off went with the tutor.
-check('the vault is searched on every turn, the open topic\'s documents first', /chunks = await searchDocuments\(message, nodeId, projectId, limit\)/.test(indexSrc));
+check('the vault is searched on every turn, the open topic\'s documents first', /const inCourse = await searchDocuments\(message, nodeId, projectId, limit\)/.test(indexSrc));
 check('...and the whole library when the page\'s scope finds nothing', /searchDocuments\(message, null, null, limit\)/.test(indexSrc));
 check('the web is only searched when the setting allows it',
     /chatTools\(\{ web: webSearchEnabled\(\)/.test(indexSrc));
