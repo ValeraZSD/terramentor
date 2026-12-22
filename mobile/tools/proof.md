@@ -107,6 +107,10 @@ adb shell input keyevent KEYCODE_BACK
 
 The shared file gives 200, `application/pdf`, `true`, then 404.
 
+Share it once more, choose "New course", and end the app while that window is open
+(`adb shell am force-stop com.terramentor.app.dev`). The next start asks what the PDF is for again. Close
+the window instead, and it does not.
+
 ## 8. A form never takes the client's place
 
 ```sh
