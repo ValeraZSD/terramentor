@@ -105,7 +105,10 @@ export const FIRST_SCREEN_CAP_MS = 8000;
  *  view, and when the app was here before it began to show. */
 const LEAVE_MS = 350;
 const LEAVE_QUICK_MS = 160;
-/** Added to it when no animation ever reports its end (a hidden tab). */
+/** Frames the browser gets to draw the app before the fade's clock starts. */
+const PAINT_FRAMES = 3;
+/** Added to it when no animation ever reports its end, and the longest wait
+ *  for those frames: a hidden tab has neither. */
 const LEAVE_SLACK_MS = 1000;
 
 /**
@@ -133,6 +136,17 @@ export function revealFirstScreen(): void {
     const ended = (e: Event) => { if (e.target === e.currentTarget) done(); };
     const reveal = () => {
         if (root.getAttribute('data-motion') === 'reduce') return done();
+        // An app at opacity 0 has never been painted, and on a slow device its
+        // first paint can take half the fade's length: a fade started now would
+        // be seen from its middle. So it is painted first, too faint to see.
+        root.setAttribute('data-first-screen', 'painting');
+        let frames = 0;
+        const next = () => window.requestAnimationFrame(() => { if (++frames < PAINT_FRAMES) next(); else leave(); });
+        next();
+        setTimeout(leave, LEAVE_SLACK_MS);
+    };
+    const leave = () => {
+        if (root.getAttribute('data-first-screen') !== 'painting') return;
         const start = document.getElementById('start');
         // It may be part-way through its own fade in: it leaves from there.
         const from = start ? getComputedStyle(start).opacity || '0' : '0';

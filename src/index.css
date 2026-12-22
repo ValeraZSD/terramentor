@@ -694,16 +694,21 @@ html[data-motion="reduce"]::view-transition-new(root) {
 html[data-first-screen="pending"] #root {
   opacity: 0;
 }
+/* Then it is painted, still too faint to see (at 0 it would not be), and only
+   after that does the fade's clock start: `revealFirstScreen` says why. */
+html[data-first-screen="painting"] #root {
+  opacity: 0.01;
+}
 /* Then index.html's start screen fades out, from the strength it had reached
    (`--start-from`), while the app fades in: both lengths are screenSwap.ts's. */
 html[data-first-screen="leaving"] #root {
-  animation: first-screen-in var(--first-screen-ms) ease-out;
+  animation: first-screen-in var(--first-screen-ms) ease-in-out;
 }
 html[data-first-screen="leaving"] #start {
   animation: start-out calc(var(--first-screen-ms) * 0.6) ease-out forwards;
 }
 @keyframes first-screen-in {
-  from { opacity: 0; }
+  from { opacity: 0.01; }
 }
 @keyframes start-out {
   from { opacity: var(--start-from); }

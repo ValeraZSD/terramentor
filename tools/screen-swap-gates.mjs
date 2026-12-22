@@ -353,6 +353,9 @@ console.log('\n--- opening the app ---');
         el.style.opacity = String(opacity);
         appRoot.after(el);
     };
+    // The page's frames, on the gate's clock: a hidden tab draws none.
+    let frames = 0, hidden = false;
+    dom.window.requestAnimationFrame = (fn) => { if (!hidden) globalThis.setTimeout(() => { frames++; fn(clock.now); }, 16); return 0; };
     appRoot.innerHTML = '';
     startScreen(0.6);
     revealFirstScreen();
@@ -365,8 +368,15 @@ console.log('\n--- opening the app ---');
     await advance(150);
     check('...and while the first screen\'s read is out', state() === 'pending');
     read.resolve({});
-    await advance(60);
-    check('once the first screen is drawn and read, the start screen hands over to it instead of being cut',
+    for (let i = 0; i < 100 && state() === 'pending'; i++) await advance(1);
+    // An app that is not on view is not drawn, and a fade whose clock starts
+    // before the first drawing is over spends its first steps on it: the page
+    // jumps in half-shown.
+    check('once the first screen is drawn and read, the browser gets to draw it before the fade begins',
+        state() === 'painting' && !!doc.getElementById('start') && frames === 0, `${state()} after ${frames} frames`);
+    for (let i = 0; i < 100 && state() === 'painting'; i++) await advance(1);
+    check('...for a few frames, not longer', frames >= 2 && frames <= 4, `${frames} frames`);
+    check('...then the start screen is drawn and read, the start screen hands over to it instead of being cut',
         state() === 'leaving' && !!doc.getElementById('start'), String(state()));
     check('...leaving from the strength it had reached, not from full',
         html.style.getPropertyValue('--start-from') === '0.6', html.style.getPropertyValue('--start-from'));
@@ -381,7 +391,7 @@ console.log('\n--- opening the app ---');
     const handover = async (opacity) => {
         startScreen(opacity);
         revealFirstScreen();
-        for (let i = 0; i < 100 && state() === 'pending'; i++) await advance(5);
+        for (let i = 0; i < 100 && (state() === 'pending' || state() === 'painting'); i++) await advance(5);
         const ms = parseFloat(html.style.getPropertyValue('--first-screen-ms')) || 0;
         if (state()) fadeEnds(appRoot);
         return ms;
@@ -400,10 +410,16 @@ console.log('\n--- opening the app ---');
     await advance(FIRST_SCREEN_READS_MS + 1000);
     check('...and while the welcome\'s code is still loading, outside any main, on a slow connection too', state() === 'pending');
     appRoot.innerHTML = '<div><main><h1>Welcome</h1></main></div>';
-    await advance(60);
+    await advance(100);
     check('...then shown once the welcome is drawn', state() === 'leaving');
+    hidden = true;
     await advance(2000);
     check('a fade that never reports its end (a hidden tab) is ended all the same', !state());
+
+    revealFirstScreen();
+    await advance(3000);
+    check('...and one that gets no frame to draw in is shown all the same', !state(), String(state()));
+    hidden = false;
 
     // A read that hangs does not keep a drawn screen from the learner.
     const hung = deferred();
@@ -411,7 +427,7 @@ console.log('\n--- opening the app ---');
     revealFirstScreen();
     await advance(FIRST_SCREEN_READS_MS - 40);
     const waited = state() === 'pending';
-    await advance(100);
+    await advance(150);
     check(`a drawn screen waits ${FIRST_SCREEN_READS_MS} ms for its reads, then shows without them`, waited && state() !== 'pending');
     hung.resolve({});
     fadeEnds(appRoot);
