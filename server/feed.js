@@ -1584,7 +1584,14 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
     }
 
-    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null };
+    return { items, exhausted, topics: topicUuids(items), transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null };
+}
+
+/** The uuid of every topic on the page, by number: an answer kept by a page with no connection names its topic by both (server/answerTime.js). */
+function topicUuids(items) {
+    const uuidOf = db.prepare('SELECT uuid FROM live_nodes nodes WHERE id = ?').pluck();
+    const ids = new Set(items.map(i => i.nodeId ?? i.card?.node_id).filter(Boolean));
+    return Object.fromEntries([...ids].map(id => [id, uuidOf.get(id)]));
 }
 
 /** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */

@@ -409,6 +409,19 @@ const t3 = mkNode(P, 'Waves');
     eq('an EMPTY flush is how the page asks for today\'s total', [empty.written, empty.todayMs > 0], [0, true]);
 }
 {
+    // A page keeps minutes it could not send, and says which topic each number
+    // meant: a restored backup may have handed the number to another topic.
+    const uuidOf = (id) => db.prepare('SELECT uuid FROM nodes WHERE id = ?').get(id).uuid;
+    const kept = mkNode(P, 'Kept minutes');
+    const r = flush([
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 2 * M, uuid: uuidOf(kept) },
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 4 * M, uuid: uuidOf(t1) },
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 8 * M },
+    ]);
+    eq('minutes of a topic whose number is another topic\'s by now are dropped', [r.written, r.dropped, rowMs(kept)], [2, 1, 10 * M]);
+    db.prepare('DELETE FROM nodes WHERE id = ?').run(kept); // the totals below are of the topics above
+}
+{
     const q = mkNode(P, 'Temporary');
     flush([{ nodeId: q, activity: 'reading', hour: '2026-10-04T10', ms: M }]);
     db.prepare('DELETE FROM nodes WHERE id = ?').run(q);
