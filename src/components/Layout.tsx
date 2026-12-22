@@ -222,6 +222,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     // "unreachable tab" problem in a different costume. The rail mounts and
     // unmounts as the window crosses the phone edge, hence `phoneNav` below.
     const phoneNav = usePhoneNav();
+    // The full-screen map covers the header, so no Tab press goes under it.
+    const mapFullscreen = useStore(s => s.mapFullscreen);
     const tabRailRef = useRef<HTMLElement | null>(null);
     useEffect(() => {
         // The rail alone: native scrollIntoView would also scroll the page.
@@ -482,7 +484,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             {/* 3.5rem plus the top inset, padded by it: on a phone that draws the app
                 under its status bar the bar's colour runs up behind the clock and
                 its row starts below it, the same 56px as the assistant's header. */}
-            <header ref={headerRef} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
+            <header ref={headerRef} inert={mapFullscreen} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
                 {phoneNav ? (
                     // The phone's top bar: the mark, where you are, then the
                     // search, a field in the room the name leaves. A page one
@@ -676,6 +678,11 @@ export default function Layout({ children }: { children: ReactNode }) {
                 <ContentLang projectId={view === 'workspace' ? currentProjectId : null}>{children}</ContentLang>
             </main>
 
+            {/* Global background-AI task bar. On a phone it is a row of the
+                page, between the page and the places; elsewhere a card that
+                floats at the foot of the page, wherever it is written. Kept
+                out of an exam; the tasks run on and show again after. */}
+            {!examFocus && <TaskDock />}
             {phoneNav && !examFocus && <PhoneNavBar />}
 
             <ToastContainer />
@@ -740,11 +747,6 @@ export default function Layout({ children }: { children: ReactNode }) {
                 gate is: a course can be finished from the feed, from a review
                 session or from the tree, and none of those is a place to own it. */}
             <CompletionSummary />
-
-            {/* Global background-AI task bar (replaces the old single-purpose
-                floating creation card — creation is one chip among the rest).
-                Kept out of an exam; the tasks run on and show again after. */}
-            {!examFocus && <TaskDock />}
 
             {/* Every AI project creation's screen, and the reattach after a
                 reload — at the root, because a run is reached from the dock on

@@ -93,12 +93,12 @@ export default function TaskFailureModal({ failure, onClose, onOpenOrigin }: {
 
     // PORTALLED TO document.body, and it has to be.
     //
-    // The chip that opens this lives inside the TaskDock, which is
-    // `fixed bottom-3 left-1/2` with a `transform` on it (DOCK_CENTRE, which
-    // centres the dock on the app column rather than the viewport). A transform
+    // The row that opens this lives inside the TaskDock, which on a wide window
+    // is a `fixed` card with a `transform` on it (it centres the card on the
+    // app column rather than the viewport). A transform
     // makes that element the containing block for every `position: fixed`
     // descendant, so rendered in place this dialog's `inset-0` resolved to the
-    // dock's own pill instead of the screen: the backdrop dimmed nothing, `z-60`
+    // card itself instead of the screen: the backdrop dimmed nothing, `z-60`
     // was capped inside the dock's z-40 stacking context, and all the reader got
     // was the footer buttons at the bottom edge with the failure itself off
     // screen — the one thing the dialog exists to show.
