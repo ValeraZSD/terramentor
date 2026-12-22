@@ -42,7 +42,7 @@ export function buildOutlineBrief(fields = {}, time = null) {
         ['Goal', clean(fields.goal), 'not specified — write a general-purpose course'],
         ['Depth', clean(fields.depth), 'a semester course'],
         ['Language', clean(fields.language), 'English'],
-        ...(time ? [['Time', `needed by ${time.deadline}: ${time.days} study days from ${time.from}, room for about ${time.fit} leaf topics in the whole course. That is a limit, not a target, and it wins over a depth that needs more: teach what matters most for the goal first and leave out what there is no room for.`, '']] : []),
+        ...(time ? [['Time', `needed by ${time.deadline}: ${time.days} study days from ${time.from}, room for about ${time.fit} leaf topics in the whole course. That is a limit, not a target, and it wins over the depth and over every count of phases, topics and leaves given above: teach what matters most for the goal first and leave out what there is no room for.`, '']] : []),
     ];
     const block = rows
         .map(([label, value, fallback]) => `- **${label}:** ${value || `*(${fallback})*`}`)

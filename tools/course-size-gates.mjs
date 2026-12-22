@@ -69,6 +69,7 @@ const stage = (system) =>
     : system.includes('for EVERY topic') ? 'sub_batch'
     : system.includes('detailed sub-elements (leaf nodes)') ? 'sub_one'
     : system.includes('You plan a SHORT COURSE') ? 'short'
+    : system.includes('what shape a new course takes') ? 'shape'
     : 'other';
 
 const PHASES = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'];
@@ -76,6 +77,7 @@ const phaseOf = (user) => (user.match(/Learning Phase: (\w+)/) || [])[1] || '';
 
 function answer(st, user) {
     if (st === 'identity') return JSON.stringify({ keep_name: true, name: '', keep_description: true, description: '', reason: 'both are good' });
+    if (st === 'shape') return '{"shape": "phased"}';
     if (st === 'thinking') return 'Plan: one chapter.';
     if (st === 'summary') return 'A course on one chapter.';
     // Twelve topics, whatever it is asked for.
@@ -348,6 +350,20 @@ const nearRoom = weekdays(inDays(0), inDays(11));
 ok('two weeks are too short for phases: Auto writes a short course that uses the room',
     near.frames.some(f => f.phase === 'sized' && f.shape === 'short' && f.by === 'date') && new RegExp(`Write ${nearRoom} topics`).test(near.bodies.find(b => b.stage === 'short')?.system), near.bodies.find(b => b.stage === 'short')?.system.slice(0, 500));
 ok('…and keeps no more than that of a reply with twelve', db.prepare('SELECT COUNT(*) AS n FROM nodes WHERE project_id = ?').get(near.id).n === nearRoom, nearRoom);
+const nearPrompt = near.bodies.find(b => b.stage === 'short')?.system || '';
+ok('…and its prompt speaks of no phases to share the room', /WHOLE course\. Fit/.test(nearPrompt) && !/every phase/.test(nearPrompt), nearPrompt.match(/TIME:[^\n]*/)?.[0]);
+// Six topics, one part each, cut to three: every part is still taught, and the
+// comparison is not the topic that takes the parts left over.
+const { topicsFrom } = await import(`${B}shortCourses.js`);
+const six = { docs: [{}], sections: [1, 2, 3, 4, 5, 6].map(id => ({ id })), byId: new Map([1, 2, 3, 4, 5, 6].map(id => [id, { id }])) };
+const citing = (compares) => ({ topics: six.sections.map(({ id }) => ({ title: `Part ${id}`, description: 'd', sections: [id], ...(id === 6 && compares ? { compares } : {}) })) });
+const threeOf = topicsFrom?.(citing(), { src: six, proposed: [], most: 3 }) || [];
+ok('a short course cut to its date still teaches every part its topics cited', threeOf.length === 3 && JSON.stringify(threeOf.flatMap(t => t.sections).sort()) === '[1,2,3,4,5,6]', JSON.stringify(threeOf));
+const compared = topicsFrom?.(citing([1, 2]), { src: six, proposed: [], most: 3 }) || [];
+ok('…the parts left over going to a topic, never to the comparison', JSON.stringify(compared.map(t => t.sections)) === '[[1],[2,3,4,5],[6]]', JSON.stringify(compared));
+const { shapeByDate } = await import(`${B}courseShape.js`);
+const judgedBy = (by) => shapeByDate('auto', { shape: 'phased', by }, { fit: 9 });
+ok('the whole room is asked for only when the model judged the subject bigger than it', judgedBy('model').fill === true && judgedBy('fallback').shape === 'short' && !judgedBy('fallback').fill, JSON.stringify([judgedBy('model'), judgedBy('fallback')]));
 ok('…with the same date on it', rowOf(near.id).deadline === inDays(11) && rowOf(near.id).start_date === inDays(0));
 const long = await dated('Long, soon', 11, { size: 'full' });
 ok('a Long course for the same day is still made, at its smallest', long.frames.some(f => f.phase === 'complete') && sectionsAsked(long) === '3 to 3' && topicCount(long.id) <= 27 && /keep every count at its fewest/.test(catsOf(long)), topicCount(long.id));

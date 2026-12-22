@@ -782,7 +782,7 @@ app.post('/api/ai/create-project', (req, res) => {
                     language: { code: projectLanguage, learning: learningLanguage, lang: creationLang },
                     rows: stagedRows,
                     time,
-                    fill: shape.by === 'date',
+                    fill: shape.fill === true,
                     signal,
                 });
             } catch (err) {

@@ -50,12 +50,13 @@ export function shapeByChoice(choice, words = []) {
 /**
  * The judged shape by the course's date (courseTime.js): on Auto, a date with
  * room for less than the smallest course in phases makes it a short one that
- * uses that room (`by: 'date'`). A size the learner picked stands, and so does
+ * uses that room (`by: 'date'`; `fill` only when the model judged the subject
+ * bigger than it, not when nothing was judged). A size the learner picked stands, and so does
  * material too long for one level.
  */
 export function shapeByDate(choice, judged, time) {
     if (choice !== 'auto' || judged.shape !== 'phased' || judged.by === 'bounds' || !onlyShortFits(time)) return judged;
-    return { ...judged, shape: 'short', by: 'date' };
+    return { ...judged, shape: 'short', by: 'date', fill: judged.by === 'model' };
 }
 
 /** The shape a reply names, or null: `{"shape": "short"}`, in a fence or not. */

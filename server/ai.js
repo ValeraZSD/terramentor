@@ -4083,11 +4083,11 @@ const phasesWithin = (size, time) => (time ? rangesWithin(size, time.fit) : COUR
  * little or too much of it. '' without one, so a course with no date sends the
  * prompts it always sent. `fewest`: the fewest topics this course can have,
  * which stands even when the date leaves room for less; `picked`: because the
- * learner chose the size.
+ * learner chose the size; `phases`: false for a short course, which has none.
  */
-function timeRule(time, { fewest = 0, picked = false } = {}) {
+function timeRule(time, { fewest = 0, picked = false, phases = true } = {}) {
     if (!time) return '';
-    return `TIME: the learner needs this by ${time.deadline}. They start on ${time.from} and study ${time.studyDays.length} days a week: ${time.days} study days, room for about ${time.fit} topics in the WHOLE course, every phase together. Fit the course in that room: teach what matters most for the goal first and leave out what there is no room for. The room is a limit, not a target: a small request stays small however far off the date is.${fewest > time.fit ? ` ${picked ? 'The learner asked for this size all the same: keep' : 'Keep'} every count at its fewest.` : ''}\n`;
+    return `TIME: the learner needs this by ${time.deadline}. They start on ${time.from} and study ${time.studyDays.length} days a week: ${time.days} study days, room for about ${time.fit} topics in the WHOLE course${phases ? ', every phase together' : ''}. Fit the course in that room: teach what matters most for the goal first and leave out what there is no room for. The room is a limit, not a target: a small request stays small however far off the date is.${fewest > time.fit ? ` ${picked ? 'The learner asked for this size all the same: keep' : 'Keep'} every count at its fewest.` : ''}\n`;
 }
 const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
 `;
@@ -5547,7 +5547,7 @@ ${e.candidates.length ? e.candidates.map((c, k) => `  ${k + 1}. ${c.label}`).joi
     // `goal`: what the learner wrote they want from it (the New course
     // window's Goal), when they wrote anything.
     short_course: (title, { topics = 4, proposed = [], fromTopic = false, lang = null, sources = null, goal = '', time = null } = {}) => ({
-        system: `You plan a SHORT COURSE: one level of topics, no phases and no dates, learned in a few sittings.
+        system: `You plan a SHORT COURSE: one level of topics, no phases and no dates${time ? ' in it' : ''}, learned in a few sittings.
 CRITICAL: Output ONLY a JSON object:
 { "name": "...", "description": "...", "topics": [ { "title": "...", "description": "..." } ] }
 Rules:
@@ -5557,7 +5557,7 @@ Rules:
 4. "name" names the course after what it teaches, in a few words. "description" is one or two sentences: what the learner can do after it.
 5. ${fromTopic ? 'There is no source material: write the topics from what the subject itself needs. Name no video, channel, website or author.' : 'Teach the subject of the source, not the source: never "In this video" or "the article says".'}
 ${String(goal || '').trim() ? '6. Choose and order the topics for the learner\'s GOAL.\n' : ''}${String(goal || '').trim() ? '7' : '6'}. ${comparisonTopicRule(proposed.length > 0)}
-${timeRule(time, { fewest: SHORT_TOPICS[0] })}${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+${timeRule(time, { fewest: SHORT_TOPICS[0], phases: false })}${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `${fromTopic ? 'SUBJECT' : 'SOURCE TITLE'}: ${String(title || '').replace(/\s+/g, ' ').trim().slice(0, 300)}${String(goal || '').trim() ? `\nGOAL: ${String(goal).replace(/\s+/g, ' ').trim().slice(0, 600)}` : ''}${proposed.length ? `\n\nPROPOSED TOPICS:\n${proposed.map((t, i) => `${i + 1}. ${String(t).replace(/\s+/g, ' ').trim().slice(0, 200)}`).join('\n')}\n\n` : ''}${sources?.user || ''}`,
     }),
     generate_sub_elements: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, allElements, elementTitle, elementDescription, { lang = null, sources = null, size = null, earlier = null } = {}) => ({

@@ -676,11 +676,12 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
 }
 
 /** The topics from the model's answer: titles clean of § marks, cut to `most`,
- *  each citing parts of the source (in order, when the model cited none).
+ *  each citing parts of the source (in order, when the model cited none). A part
+ *  only a cut topic cited goes to the last kept one, so it is still taught.
  *  A topic that compares others comes last and carries `compares`
  *  (comparisonTopics.js `placeComparison`).
  *  `shown`: the § ids the model was shown, when the source was cut short. */
-function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopics }) {
+export function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopics }) {
     const raw = Array.isArray(parsed?.topics) ? parsed.topics : Array.isArray(parsed) ? parsed : [];
     let items = raw.map((t, i) => ({
         n: i + 1,
@@ -713,6 +714,7 @@ function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopics }) {
             return { n: i + 1, title: p, description: match?.description || '', sections: match?.sections || [], compares };
         });
     }
+    const cited = new Set(items.flatMap(t => t.sections));
     items = placeComparison(items, most);
     if (hasSources(src)) {
         // A topic that cites nothing is given the parts at its place in the
@@ -726,6 +728,10 @@ function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopics }) {
             const b = Math.max(a + 1, Math.floor(((i + 1) * ids.length) / items.length));
             t.sections = ids.slice(a, b);
         });
+        for (const t of items) for (const id of t.sections) cited.delete(id);
+        // A comparison teaches from the topics it compares, not from parts of its own.
+        const last = items.findLast(t => !t.compares);
+        if (last && cited.size) last.sections = [...last.sections, ...cited];
     }
     return items;
 }
