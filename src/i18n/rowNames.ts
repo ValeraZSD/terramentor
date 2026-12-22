@@ -28,7 +28,8 @@ export interface RowName {
     word: string;
     /** The full name, for a screen reader, where the row draws a shorter one. */
     full: string | null;
-    /** The full name says the word already, so the word is not read twice. */
+    /** The full name says the word already, whole (not as part of a longer one),
+     *  so the word is not read twice. */
     contained: boolean;
 }
 
@@ -36,5 +37,6 @@ export interface RowName {
 export function rowName(language: string, key: string, full: string): RowName {
     const word = ROW_NAMES[language]?.[key];
     if (!word || word === full) return { word: full, full: null, contained: false };
-    return { word, full, contained: full.toLocaleLowerCase(language).includes(word.toLocaleLowerCase(language)) };
+    const spoken = (text: string) => ` ${text.toLocaleLowerCase(language)} `;
+    return { word, full, contained: spoken(full).includes(spoken(word)) };
 }
