@@ -31,7 +31,7 @@ import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerR
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, QUIET, sendWaiting } from './offline/answerSender';
-import { closeCourses, forgetCourses } from './offline/courses';
+import { closeCourses, coursesOpen, forgetCourses } from './offline/courses';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -1868,6 +1868,13 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     loadAuth: async () => {
+        // The computer is silent, and the courses here are open: they do not wait
+        // for its answer. One that says "signed out" shuts them when it comes.
+        if (!get().authChecked && serverDown() && coursesOpen()) {
+            set({ authChecked: true });
+            void get().loadAuth();
+            return;
+        }
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;

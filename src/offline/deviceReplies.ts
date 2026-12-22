@@ -4,7 +4,8 @@
 // The computer comes first: as long as it answers, its answer is the one shown.
 // Only its silence is cut short. A request that fails at once is checked by the
 // probe; one that is silent gets what a screen waits (2.5 s), and the probe the
-// same. Then the line under the header goes up and this device answers.
+// same. Then the line under the header goes up and this device answers. A page
+// that is itself the kept copy was opened after such a silence, and starts there.
 import { setDeviceReplies } from '../api';
 import { answeredByServer, confirmUnreachable, noteSilence, serverDown } from '../utils/serverReach';
 import { coursesOpen } from './courses';
@@ -45,3 +46,9 @@ setDeviceReplies((url, init, network) => {
     if (!/^GET$/i.test(init.method ?? 'GET') || !coursesOpen() || !isRead(new URL(url, window.location.origin).pathname)) return null;
     return reply(url, init, network);
 });
+
+// Put there by the service worker (src/sw-template.js).
+if (coursesOpen() && document.querySelector('meta[name="from-copy"]')) {
+    noteSilence();
+    void confirmUnreachable();
+}

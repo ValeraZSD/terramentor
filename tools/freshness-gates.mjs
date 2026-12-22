@@ -152,6 +152,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
         (template.match(/__PRECACHE__/g) || []).length, 1);
     check('__ENGINE__ appears exactly once in the template',
         (template.match(/__ENGINE__/g) || []).length, 1);
+    check('__LANGUAGES__ appears exactly once in the template',
+        (template.match(/__LANGUAGES__/g) || []).length, 1);
 
     ok('no static public/sw.js shadows the emitted one',
         !existsSync(join(repoRoot, 'public', 'sw.js')),
@@ -176,7 +178,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     const first = emit(bundleOf('assets/index-1.js'));
     check('it is emitted as sw.js', first.fileName, 'sw.js');
     ok('no placeholder survives into the emitted worker',
-        !/__(BUILD|PRECACHE|ENGINE)__/.test(first.source));
+        !/__(BUILD|PRECACHE|ENGINE|LANGUAGES)__/.test(first.source));
     ok('the cache is named after the build',
         /const CACHE = `terramentor-\$\{BUILD\}`/.test(first.source) && /const BUILD = '[0-9a-f]{8,}'/.test(first.source));
 
@@ -192,7 +194,14 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // worker's install is what brings them to a device that goes offline.
     {
         const src = (f) => readFileSync(join(repoRoot, 'src', 'components', f), 'utf8');
+        // The other screens, which the app fetches in its first idle moment.
+        const app = src('../App.tsx');
+        const screens = [...app.match(/const preload = \(\) => \{[\s\S]*?\n        \};/)[0].matchAll(/preloadRouteChunk\(k\("[^"]+"\), (\w+)\)/g)]
+            .map(m => app.match(new RegExp(`const ${m[1]} = \\(\\) => import\\('\\./components/([\\w/]+)'\\)`))[1]);
+        ok('(the idle preload names the screens a course is opened on)', screens.includes('Workspace') && screens.includes('ProjectsGrid'), screens.join(' '));
         const imported = [
+            ...screens,
+            ...[...src('ScheduleModalHost.tsx').matchAll(/=> import\('\.\/([\w/]+)'\)/g)].map(m => m[1]),
             ...[...src('feed/feedCards.tsx').matchAll(/await import\('\.\/([\w/]+)'\)/g)].map(m => `feed/${m[1]}`),
             ...[...src('overlays.tsx').matchAll(/=> withFonts\(import\('\.\/([\w/]+)'\)\)/g)].map(m => m[1]),
         ].sort();
@@ -203,6 +212,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             'assets/index-9.js': { type: 'chunk', isEntry: true, imports: [], moduleIds: ['Z:/app/src/main.tsx'], viteMetadata: css() },
             'assets/vendor-katex-9.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ['Z:/app/node_modules/katex/k.js'], viteMetadata: css('assets/vendor-katex-9.css') },
             'assets/lazy-route-9.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ['Z:/app/src/views/X.tsx'], viteMetadata: css() },
+            'assets/nl-9-x.js': { type: 'chunk', isEntry: false, imports: [], facadeModuleId: 'Z:\\app\\src\\locales\\nl.json', moduleIds: ['Z:/app/src/locales/nl.json'], viteMetadata: css() },
             'assets/KaTeX_Main-Regular-9.ttf': { type: 'asset' },
         };
         for (const font of readdirSync(join(repoRoot, 'node_modules/katex/dist/fonts')).filter(n => n.endsWith('.woff2'))) real[`assets/${font.replace('.woff2', '-9.woff2')}`] = { type: 'asset' };
@@ -213,6 +223,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
             real[`assets/od-${i}.js`] = { type: 'chunk', isEntry: false, imports: ['assets/vendor-katex-9.js'], facadeModuleId: `Z:\\app\\${f.replaceAll('/', '\\')}`, moduleIds: [], viteMetadata: css(`assets/od-${i}.css`) };
         });
         const listed = JSON.parse(emit(real).source.match(/const PRECACHE = (\[.*?\]);/s)[1]);
+        check('the worker knows the file of each interface language', JSON.parse(emit(real).source.match(/const LANGUAGES = (\[.*?\]);/)[1]), ['/assets/nl-9-x.js']);
+        ok('...and does not precache it', !listed.includes('/assets/nl-9-x.js'));
         ok('the on-demand code is precached with its stylesheet', ON_DEMAND.every((_, i) => listed.includes(`/assets/od-${i}.js`) && listed.includes(`/assets/od-${i}.css`)));
         ok('...and what it imports, KaTeX with its stylesheet', listed.includes('/assets/vendor-katex-9.js') && listed.includes('/assets/vendor-katex-9.css'));
         check('...and the faces a page waits for, as woff2 only', listed.filter(f => f.includes('KaTeX_')).sort(), waited.sort());
@@ -239,11 +251,13 @@ console.log('\n--- the service worker is a build artefact ----------------------
     ok('an edit to the theme boot script alone emits a different worker', withBoot('/* a */') !== withBoot('/* b */'));
 
     const { runInNewContext } = await import('node:vm');
-    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' } } = {}) => {
+    /** The document of a build whose entry script is this one. */
+    const pageOf = (entry) => `<!DOCTYPE html>\n<html lang="en">\n\n<head>\n<script src="/boot-guard.js"></script><script type="module" crossorigin src="/assets/${entry}"></script><link rel="stylesheet" crossorigin href="/assets/index-1.css"></head><body></body></html>`;
+    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' }, html = pageOf('index-1.js') } = {}) => {
         const puts = [];
         const listeners = {};
         const cache = { put: async (key) => { puts.push(key); }, match: async () => undefined, add: async () => { } };
-        const res = { ok: status >= 200 && status < 300, status, redirected, type: 'basic', headers: new Headers(headers), clone() { return this; } };
+        const res = { ok: status >= 200 && status < 300, status, redirected, type: 'basic', headers: new Headers(headers), clone() { return this; }, text: async () => html };
         runInNewContext(first.source, {
             self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
             caches: { open: async () => cache, keys: async () => [], delete: async () => true },
@@ -253,7 +267,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
         let answered;
         listeners.fetch({ request: { method: 'GET', mode: 'navigate', url: 'http://app.test/projects' }, respondWith: (p) => { answered = p; } });
         const got = await answered;
-        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => setTimeout(r, 5));
         return { puts, got, res };
     };
     {
@@ -263,6 +277,9 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const bad = await navigate({ status: 502 });
         check('a proxy\'s 502 is NOT kept as the offline shell', bad.puts, []);
         ok('...but the page still sees the answer the network gave', bad.got === bad.res);
+        // A worker about to be replaced is asked for the new build's page too.
+        check('nor another build\'s page, whose files are not beside it', (await navigate({ html: pageOf('index-2.js') })).puts, []);
+        check('nor a page that is not the app at all', (await navigate({ html: '<html><head></head>closed for the night</html>' })).puts, []);
         check('nor is a page reached by a redirect', (await navigate({ redirected: true })).puts, []);
         check('nor a page that says it is not the app\'s own', (await navigate({ headers: { 'content-type': 'text/html', 'X-Not-App-Shell': '1' } })).puts, []);
         // A file opened as a page is not the shell: kept under '/', it would be
@@ -288,7 +305,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             const cache = {
                 put: async (key) => { puts.push(key); },
                 add: async (url) => { if (!answer(url).ok) throw new TypeError('bad status'); puts.push(url); },
-                match: async () => undefined,
+                match: async () => undefined, keys: async () => [],
             };
             runInNewContext(first.source, {
                 self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
@@ -314,7 +331,9 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // keeps a course, and that device must never be without the one its page asks for.
     {
         const [code, wasm] = ['/assets/study-engine-1a.js', '/assets/study-sqlite-1a.wasm'];
-        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' } });
+        const locale = (name) => ({ type: 'chunk', isEntry: false, imports: [], facadeModuleId: `Z:/app/src/locales/${name}.json`, viteMetadata: { importedCss: new Set() } });
+        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' }, 'assets/nl-1a.js': locale('nl'), 'assets/ja-1a.js': locale('ja') });
+        const CACHE = `terramentor-${source.match(/const BUILD = '(\w+)'/)[1]}`;
         check('the worker knows the engine\'s two files', JSON.parse(source.match(/const ENGINE = (\[.*?\]);/)[1]), [code, wasm]);
         ok('...and does not precache them', !/study-/.test(source.match(/const PRECACHE = (\[.*?\]);/s)[1]));
 
@@ -341,6 +360,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             return {
                 asked, has: (name) => held.has(name), files: (name) => [...(held.get(name)?.keys() ?? [])].sort(),
                 run: async (type) => { let work; listeners[type]({ waitUntil: (p) => { work = p; } }); await work; },
+                keep: async (urls) => { let said, work; listeners.message({ data: { type: 'KEEP', urls }, ports: [{ postMessage: (a) => { said = a; } }], waitUntil: (p) => { work = p; } }); await work; return said; },
                 get: async (path) => {
                     let got; listeners.fetch({ request: { method: 'GET', mode: 'no-cors', url: `http://app.test${path}` }, respondWith: (p) => { got = p; } });
                     const res = await got; await new Promise((r) => setTimeout(r, 0)); return res;
@@ -356,7 +376,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('a device with no course does not load the engine', !without.asked.some((p) => p.includes('study-')), without.asked.join(' '));
         check('...and one asked for goes to the network', (await without.get(code)).body, `sent ${code}`);
         ok('...without that making the cache that says "a course is kept here"', !without.has(OFFLINE));
-        check('...or filling the build\'s own', without.files(`terramentor-${source.match(/const BUILD = '(\w+)'/)[1]}`).filter((p) => p.includes('study-')), []);
+        check('...or filling the build\'s own', without.files(CACHE).filter((p) => p.includes('study-')), []);
 
         const old = ['/assets/study-engine-0z.js', '/assets/study-sqlite-1a.wasm'];
         const keeps = device({ 'terramentor-old': ['/'], [OFFLINE]: old }, fine);
@@ -370,6 +390,25 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const later = device({ [OFFLINE]: [code, wasm] }, gone);
         check('with no connection the engine comes from there', (await later.get(code)).body, `kept ${code}`);
 
+        // The app does not paint before it has the language it is shown in.
+        const dutch = device({ 'terramentor-old': ['/', '/assets/nl-0z.js'] }, fine);
+        await dutch.run('install');
+        check('an update brings the language this device uses, and no other', dutch.files(CACHE).filter((p) => /\/(nl|ja)-/.test(p)), ['/assets/nl-1a.js']);
+
+        // What a first visit loaded before there was a worker, and what an install left out.
+        const first = '/assets/index-1.js';
+        const visited = device({ [CACHE]: ['/'] }, fine);
+        check('a page can have the app kept, with what it has loaded of it', await visited.keep(['/assets/nl-1a.js', code, '/api/settings', 'https://elsewhere.test/x.js']), true);
+        ok('...all of the shell, and that file', [first, '/theme-boot.js', '/assets/nl-1a.js'].every((p) => visited.files(CACHE).includes(p)), visited.files(CACHE).join(' '));
+        ok('...not what is not the app\'s, or has a place of its own', !visited.files(CACHE).some((p) => /study-|api|x\.js/.test(p)) && !visited.asked.some((p) => /study-|api|x\.js/.test(p)), visited.asked.join(' '));
+        ok('...and the page it was opened with stays the one it has', !visited.asked.includes('/'), visited.asked.join(' '));
+        check('...and it is told when some of it could not be', await device({ [CACHE]: ['/'] }, (path) => (path === first ? gone() : fine(path))).keep([]), false);
+
+        for (const [what, reply] of [['has a script that does not arrive', gone]]) {
+            const cut = device({ 'terramentor-old': ['/'], [OFFLINE]: [code, wasm] }, (path) => (path === first ? reply() : fine(path)));
+            ok(`a build that ${what} does not take over a device that keeps a course`, await cut.run('install').then(() => false, () => true));
+            ok('...and does take over any other, as before', await device({ 'terramentor-old': ['/'] }, (path) => (path === first ? reply() : fine(path))).run('install').then(() => true, () => false));
+        }
         for (const [what, reply] of [['is not there', () => answer('', { status: 404 })], ['is answered by a page', () => answer('', { type: 'text/html' })], ['does not arrive', gone]]) {
             const cut = device({ 'terramentor-old': ['/'], [OFFLINE]: old }, (path) => (path === code ? reply() : fine(path)));
             const failed = await cut.run('install').then(() => false, () => true);
@@ -403,6 +442,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // change (boot scripts, icons) are network-first; hashed assets stay
     // cache-first.
     {
+        /** What a worker makes itself: the kept page, and "no answer". */
+        const Answered = class { constructor(body, { headers }) { this.body = body; this.headers = headers; } static error() { return { type: 'error' }; } };
         const runWorker = ({ open, fetchImpl }) => {
             const listeners = {};
             runInNewContext(first.source, {
@@ -412,7 +453,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                 AbortController, URL,
                 // A clock ten times fast: a bounded wait of seconds is a few hundred ms here.
                 setTimeout: (fn, ms, ...a) => setTimeout(fn, ms / 10, ...a), clearTimeout,
-                Response: { error: () => ({ type: 'error' }) },
+                Headers, Response: Answered,
             });
             return (path, mode = 'no-cors') => {
                 let answered = Promise.resolve('NOT HANDLED');
@@ -420,7 +461,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                 return answered;
             };
         };
-        const answer = (body) => ({ ok: true, status: 200, redirected: false, type: 'basic', headers: new Headers(), body, clone() { return this; } });
+        const answer = (body) => ({ ok: true, status: 200, redirected: false, type: 'basic', headers: new Headers(), body, clone() { return this; }, text: async () => `<head>${body}` });
         const network = (body) => async (req) => ({ ...answer(body), headers: new Headers({ 'content-type': req?.mode === 'navigate' ? 'text/html; charset=utf-8' : 'text/javascript' }) });
         const offline = async () => { throw new TypeError('Failed to fetch'); };
         const within = (p, ms) => Promise.race([Promise.resolve(p).catch((e) => `REJECTED ${e?.message}`), new Promise((r) => setTimeout(() => r('HUNG'), ms))]);
@@ -428,13 +469,16 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const kept = { match: async () => answer('kept'), put: async () => { } };
 
         const opened = { hanging: 0, failing: 0 };
-        const hanging = runWorker({ open: () => { opened.hanging++; return never(); }, fetchImpl: network('fresh') });
+        const page = async (req) => ({ ...(await network('fresh')(req)), text: async () => pageOf('index-1.js') });
+        const hanging = runWorker({ open: () => { opened.hanging++; return never(); }, fetchImpl: page });
         check('a navigation answers from the network while cache storage hangs',
             (await within(hanging('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        await new Promise((r) => setTimeout(r, 5));
         ok('...having gone to keep it as the shell', opened.hanging > 0, String(opened.hanging));
-        const failing = runWorker({ open: async () => { opened.failing++; throw new Error('cache storage is broken'); }, fetchImpl: network('fresh') });
+        const failing = runWorker({ open: async () => { opened.failing++; throw new Error('cache storage is broken'); }, fetchImpl: page });
         check('...and while cache storage fails',
             (await within(failing('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        await new Promise((r) => setTimeout(r, 5));
         ok('...having gone to keep it there too', opened.failing > 0, String(opened.failing));
         check('an asset answers from the network, within the bound, while cache storage hangs',
             (await within(hanging('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'fresh');
@@ -451,8 +495,9 @@ console.log('\n--- the service worker is a build artefact ----------------------
             (await within(online('/boot-guard.js'), 1500))?.body ?? 'no answer', 'fresh');
         check('a hashed asset is still served from the cache first',
             (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
-        check('offline, a navigation still gets the kept shell',
-            (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+        // The app then does not wait for the computer to not answer once more.
+        check('offline, a navigation still gets the kept shell, which says that it is the copy',
+            (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
         // A real cache compares the headers a stored answer varies on. Install
         // stores under a bare URL and the page asks with its own headers, so
         // `Vary: Origin` made every kept /assets file a miss: the first start
@@ -466,10 +511,30 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const status = (code, body) => async () => ({ ...answer(body), ok: false, status: code, headers: new Headers({ 'content-type': 'text/html' }) });
         check('a boot script a proxy answers 502 for comes from the cache',
             (await within(runWorker({ open: async () => kept, fetchImpl: status(502, 'proxy') })('/boot-guard.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('...and so does the app\'s page',
+            (await within(runWorker({ open: async () => kept, fetchImpl: status(502, 'proxy') })('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
         check('...the 502 itself when there is no copy',
             (await within(runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: status(502, 'proxy') })('/boot-guard.js'), 1500))?.body ?? 'no answer', 'proxy');
         check('...and a 404 from the server is not covered up by an old copy',
             (await within(runWorker({ open: async () => kept, fetchImpl: status(404, 'gone') })('/theme-boot.js'), 1500))?.body ?? 'no answer', 'gone');
+
+        // A computer that takes the connection and is silent. Asked again for
+        // every file whose name never changes, each start of the app would wait
+        // out the time limit once more, and the scripts of a page come in turn.
+        {
+            const asked = [];
+            const silent = runWorker({ open: async () => kept, fetchImpl: (req, { signal }) => { asked.push(new URL(req.url).pathname); return new Promise((_, bad) => signal.addEventListener('abort', () => bad(new Error('aborted')))); } });
+            check('a computer that is silent: the page comes from the copy', (await within(silent('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
+            check('...and so do its boot scripts, without asking for each',
+                [(await within(silent('/boot-guard.js'), 1500))?.body, (await within(silent('/theme-boot.js'), 1500))?.body, asked], ['kept', 'kept', ['/']]);
+            let there = false;
+            const woken = [];
+            const back = runWorker({ open: async () => kept, fetchImpl: async (req) => { woken.push(new URL(req.url).pathname); if (!there) throw new TypeError('Failed to fetch'); return network('fresh')(req); } });
+            await within(back('/', 'navigate'), 1500);
+            there = true;
+            await within(back('/', 'navigate'), 1500);
+            check('...and once it answers, they come from it again', (await within(back('/theme-boot.js'), 1500))?.body ?? 'no answer', 'fresh');
+        }
 
         // A missing file answered with the app's page (a 200): kept under the
         // file's name, every later start would run it as a script.
@@ -673,6 +738,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const worker = (state, entry = '/assets/index-new.js', answers = true) => {
             const w = { state, entry, ...emitter() };
             w.postMessage = (msg, transfer) => {
+                if (msg?.type === 'KEEP') { (tab.toKeep ??= []).push(msg.urls); return; }
                 if (msg?.type === 'HOLDS') {
                     tab.holdsAsked = (tab.holdsAsked ?? 0) + 1;
                     const yes = Array.isArray(msg.urls) && msg.urls.length > 0 && msg.urls.every((u) => u === entry);
@@ -709,7 +775,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             const win = emitter();
             globalThis.window = Object.assign(win, {
                 isSecureContext: true,
-                location: { reload: () => { tab.reloads++; } },
+                location: { origin: 'http://localhost', reload: () => { tab.reloads++; } },
                 setInterval: () => 0,
                 setTimeout: (fn, ms) => setTimeout(fn, ms),
                 clearTimeout: (id) => clearTimeout(id),
@@ -762,6 +828,26 @@ console.log('\n--- installing a new build (the handover) -----------------------
 
         tab.settle = () => new Promise((r) => setTimeout(r, tab.grace + 200));
         return tab;
+    }
+
+    // A first visit: the page was loaded before there was a worker, so no worker
+    // saw its requests, the interface language among them.
+    {
+        const tab = openTab({ handoverWorks: true });
+        const own = tab.container.controller;
+        tab.container.controller = null;
+        performance.getEntriesByType = () => ['http://localhost/assets/nl-1a.js', 'http://localhost/api/settings', 'https://elsewhere.test/assets/x.js'].map((name) => ({ name }));
+        await tab.load();
+        check('no worker yet: nobody is asked to keep anything', tab.toKeep ?? [], []);
+        tab.container.controller = own;
+        tab.container.fire('controllerchange');
+        await new Promise((r) => setTimeout(r, 20));
+        check('the first worker is given what the page had loaded of the app', tab.toKeep, [['/assets/nl-1a.js']]);
+        check('...and the page stays as it is', tab.reloads, 0);
+        tab.container.fire('controllerchange');
+        await new Promise((r) => setTimeout(r, 20));
+        check('...once: a later one has seen the requests itself', tab.toKeep.length, 1);
+        delete performance.getEntriesByType;
     }
 
     {
