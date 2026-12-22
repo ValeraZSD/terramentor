@@ -409,6 +409,7 @@ async function writeRun(rounds, { target = 4, together = true, hold = false, sig
                     ask.onText(text.slice(i, i + 37));
                     await new Promise(r => setImmediate(r));
                 }
+                if (reply.thenThrow) throw new Error('stub: broken off');
                 return text;
             },
             onStep: (s) => { steps.push(s); drawnEarly += drawFromNode(nodeId, 10).questions.length; during?.({ nodeId, step: s }); },
@@ -447,6 +448,8 @@ for (const together of [true, false, undefined]) {
     const cut = await writeRun([['CONFIRM a', 'DISPUTE b', 'DISPUTE c', 'CONFIRM d'], () => JSON.stringify([mc('CONFIRM e: what is 2 + 2?'), mc('CONFIRM f: what is 2 + 2?')]).slice(0, -90) + '\\', ['CONFIRM g']]);
     check('a replacement that arrived whole before its reply was cut off is kept, and ready never passes written',
         cut.good === 4 && cut.bank.length === 4 && cut.bank.some(q => q.question.startsWith('CONFIRM e')) && cut.steps.every(s => s.ready <= s.written), said(cut) + JSON.stringify(cut.steps));
+    const threw = await writeRun([GOOD3, Object.assign(['CONFIRM e'], { thenThrow: true })]);
+    check('...and so is one whose call broke after it', threw.counts === '4,1' && threw.good === 4 && !threw.error, said(threw));
     const none = await writeRun([['DISPUTE a', 'DISPUTE b'], ['DISPUTE c', 'DISPUTE d'], ['DISPUTE e', 'DISPUTE f']], { target: 2 });
     check('every question failing in every round says so and leaves no bank', none.asks.length === 3 && /failed the answer check/.test(none.error?.message) && none.bank === null, said(none));
     const silent = await writeRun([['SILENT a', 'SILENT b', 'SILENT c', 'SILENT d'], ['CONFIRM e']]);
@@ -487,6 +490,8 @@ for (const together of [true, false, undefined]) {
     const keys = (q) => new Set(Array.from({ length: 12 }, (_, i) => questionKey(i % 2 ? readQuizQuestion(JSON.stringify(q), feedProject) : shapeQuizReply(feedProject, JSON.stringify([q]))[0])));
     const sizes = shuffled.map(q => keys(q).size);
     check('one question has one key however its choices were shuffled', sizes.join() === '1,1,1', sizes.join());
+    const equation = (template) => ({ ...shuffled[2], question: 'Balance the equation.', template, correct_answer: ['2', '1'], distractors: ['3'] });
+    check('two sentences to build under one instruction are two questions', shapeQuizReply(feedProject, JSON.stringify([equation('___ Mg + ___ O2 = 2 MgO'), equation('___ H2 + ___ O2 = 2 H2O')])).length === 2);
     check('...and another once a distractor is changed', [...keys(shuffled[2])][0] !== [...keys({ ...shuffled[2], distractors: ['gehst', 'Haus'] })][0]);
 }
 

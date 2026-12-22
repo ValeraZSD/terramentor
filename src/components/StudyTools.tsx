@@ -234,7 +234,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         && (task.status === 'running' || task.status === 'queued'))?.id);
     useEffect(() => {
         if (writingTask && !genAbortRef.current) void generateQuestions(true);
-    }, [writingTask]);
+        // Cards being written hold the one stream; joined when they are done.
+    }, [writingTask, generating === 'cards']);
 
     const handleGenerateFlashcards = async () => {
         genAbortRef.current?.abort();

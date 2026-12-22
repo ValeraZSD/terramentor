@@ -255,7 +255,7 @@ function shapeQuestion(raw, nodeId, allow) {
 const stemOf = (q) => String(q?.question ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** What a question asks and the answer it takes: two that share this ask the same thing. */
-export const askedKey = (q) => JSON.stringify([stemOf(q), q?.correct_answer ?? null]);
+export const askedKey = (q) => JSON.stringify([stemOf(q), q?.template ?? null, q?.correct_answer ?? null]);
 
 /**
  * Which question this is, to the last choice, whatever order the choices were

@@ -177,6 +177,7 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
                 } catch (err) {
                     // A replacement that arrived whole before the call broke is kept.
                     if (round === 0 || signal?.aborted || !alreadyRead.size) throw err;
+                    console.warn(`[Quiz] A replacement reply for node ${nodeId} broke off (${err.message}); kept ${alreadyRead.size} question(s) of it`);
                 }
                 if (round === 0) {
                     const quiz = finalizeQuiz(nodeId, reply, includeGhosts, { decayDays, questionType, fromLessons });

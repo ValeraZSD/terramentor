@@ -204,8 +204,11 @@ console.log('--- a set being written: how far it is, also after leaving and comi
     check('the options give way to the progress as soon as it starts', /Starting…/.test(text(m)) && !button(m.el, 'Generate 5 questions') && !button(m.el, 'Cancel'), text(m).slice(0, 200));
     await at(generated.at(-1));
     check('...which says how many are written, ready and being replaced', /Replacing 2 faulty questions…/.test(text(m)) && /Written: 3 of 5/.test(text(m)) && /Ready: 2 of 5/.test(text(m)), text(m).slice(0, 200));
-    m.unmount();
     globalThis.__store.aiTasks = [{ id: 't1', kind: 'quiz', nodeId: 5, status: 'running' }];
+    await at(generated.at(-1));
+    await flush();
+    check('...and its own run is not joined a second time', generated.length === 1, String(generated.length));
+    m.unmount();
     m = globalThis.__mount({ nodeId: 5, topicTitle: 'Optics' });
     await flush();
     check('coming back joins the running set and starts no second one', generated.length === 2 && generated[1][8]?.joinOnly === true && !generated[0][8]?.joinOnly, JSON.stringify(generated.map(a => a[8])));
