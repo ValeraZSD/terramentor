@@ -31,8 +31,10 @@
 //      in every place a credential lives (the settings rows `isSecretSettingKey`
 //      knows, server/secrets.js, a saved connection's key, account and address,
 //      a search address with a password in it): every entry, every page and
-//      "all" are read and searched, and no seeded text may come out. The tools
-//      are exactly the two readers: no tool that writes;
+//      "all" are read, searched and opened, and no seeded text may come out. A
+//      turn starts with readers only: find_setting, read_settings and
+//      open_setting, which brings the tools that change one once it has said
+//      what that means (server/settingActions.js; tools/setting-changes-gates.mjs);
 //   6. `[[go:settings:<id>]]` in an answer becomes a button to that row, and an
 //      unknown id becomes nothing.
 
@@ -61,6 +63,7 @@ const { isSecretSettingKey } = await import(B + 'auth.js');
 const { setSecrets, MOVED_SETTING_KEYS } = await import(B + 'secrets.js');
 const { SETTINGS_INDEX, SETTINGS_PAGES, SETTINGS_SUBPAGES, NOT_INDEXED_KEYS, NOT_INDEXED_ROWS, NOT_INDEXED_GROUPS, settingEntry, settingHref } = await import(B + 'settingsIndex.js');
 const { searchSettings, baseLanguage } = await import(B + 'settingsSearch.js');
+const { settingActionTools } = await import(B + 'settingActions.js');
 const { findSetting, readSettings, settingsTools, modelName, KIND_NAMES, READABLE_KEYS, UNSET } = await import(B + 'settingsTools.js');
 const { SETTINGS_GUIDE } = await import(B + 'settingsGuide.js');
 const { SETTABLE_KEYS } = await import(B + 'assistantSettings.js');
@@ -485,7 +488,9 @@ console.log('\n5. the assistant\'s readers');
         { run(findSetting, arg); run(readSettings, arg); }
     // The handlers are async: their answers, not the promises.
     const handlerOut = [];
-    for (const tool of settingsTools()) for (const arg of ['all', 'password', 'ai', 'devices', 'theme']) handlerOut.push(JSON.stringify(await tool.run(arg)));
+    for (const tool of [...settingsTools(), ...settingActionTools({ typed: () => [] })]) {
+        for (const arg of ['all', 'password', 'ai', 'devices', 'theme', ...SETTINGS_INDEX.map(e => e.id)]) handlerOut.push(JSON.stringify(await tool.run(arg)));
+    }
     check('the registered handlers answer with text', handlerOut.every(o => o.length > 40 && o !== '{}'), handlerOut.find(o => o.length <= 40));
     outputs.push(...handlerOut);
     const leaked = outputs.filter(o => o.includes(SEED) || /example\.com/.test(o) || o.includes('user:'));
@@ -575,8 +580,8 @@ console.log('\n5. the assistant\'s readers');
     check('read_settings names an id it does not know', /Not a setting or page here: nosuchsetting/.test(unknownIds), unknownIds);
     const found = say(findSetting, 'dark mode');
     check('find_setting says where it lives, what it holds, and how to open it', /Settings/.test(found) && /dark/i.test(found) && found.includes('[[go:settings:theme]]'), found);
-    const names = settingsTools().map(t => t.name).sort();
-    check('the assistant has exactly the two readers, no writer', JSON.stringify(names) === JSON.stringify(['find_setting', 'read_settings']), names.join(', '));
+    const names = [...settingsTools(), ...settingActionTools({ typed: () => [] })].map(t => t.name).sort();
+    check('a turn starts with exactly three settings tools, and all of them read', JSON.stringify(names) === JSON.stringify(['find_setting', 'open_setting', 'read_settings']), names.join(', '));
     const src = read('server/settingsTools.js');
     check('the readers never run a write statement', !/\b(INSERT|UPDATE|DELETE|REPLACE)\b/.test(src) && !/setSetting|\.run\(/.test(src));
     check('the readers never import the credentials store or the connection helpers, nor name a key or account column', !/secrets\.js|listConnections|getSecret|api_key|account/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')));
@@ -587,7 +592,8 @@ console.log('\n5b. what the screens draw');
 {
     const { bundleTs } = await import('./lib/bundleTs.mjs');
     const actions = read('src/components/AiActions.tsx');
-    const bare = settingsTools().map(t => t.name).filter(name => !actions.includes(`${name}: SlidersHorizontal`)
+    const opener = settingActionTools({ typed: () => [] })[0];
+    const bare = [...settingsTools().map(t => t.name), opener.name, ...opener.brings].filter(name => !actions.includes(`${name}: SlidersHorizontal`)
         || !actions.includes(`a.tool === '${name}' ? tr(`) || !actions.includes(`case '${name}':`));
     check('each lookup has its icon, its words on the row and its words in the header', bare.length === 0, bare.join(', '));
     const cap = await bundleTs('src/utils/searchCap.ts', scratch, { what: 'the result cut', platform: 'node', needs: ['capResults'] });

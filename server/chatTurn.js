@@ -11,7 +11,7 @@ import { formatSourceContext, resolveCitations } from './citations.js';
 import { webSearchEnabled } from './webContext.js';
 import {
     chatTools, createTailGuard, extractToolTail, hasDocumentTools, hasWebTool, isToolRefusalError,
-    lateResultsBlock, LIBRARY_TEXT_BOUNDARY, MAX_CALLS_PER_TURN, paragraphBreak, picturesLeftOutNote,
+    lateResultsBlock, LIBRARY_TEXT_BOUNDARY, MAX_CALLS_PER_TURN, OWN_TEXT_HEADING, paragraphBreak, picturesLeftOutNote,
     runNativeAgentTurn, runToolCalls, runToolRounds, storedActions, toolTailRule, wireTools,
 } from './aiTools.js';
 import { getUiLanguage } from './language.js';
@@ -19,8 +19,10 @@ import { passageTitle } from './libraryReads.js';
 import { keywordPassages, questionWords } from './passageSearch.js';
 import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
+import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
+import { typedMessages } from './askedFor.js';
 import * as tasks from './tasks.js';
-import { assistantSettingsBlock, readSettable, settingsBefore } from './assistantSettings.js';
+import { assistantSettingsBlock, readSettable, settingKeysIn, settingsBefore } from './assistantSettings.js';
 import {
     chatNowBlock, createStampFilter, resolveTimeZone, stampHistory, stripSendStamp,
 } from './chatContext.js';
@@ -128,7 +130,7 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
         const { text, sources } = formatSourceContext(items);
         return {
             text: (text ? `\n\n${text}${excerptNote}` : ''),
-            sources, calls: [], tools, items, context: [], native: true,
+            sources, calls: [], tools, items, context: [], own: [], native: true,
         };
     }
 
@@ -136,7 +138,7 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // vault empty: a web question has nothing to do with whether the learner
     // keeps documents. `history` rides along because a short follow-up only
     // makes sense against its exchange.
-    const { items: found, context: looked, calls, images = [] } = await runToolRounds({
+    const { items: found, context: looked, own, calls, images = [] } = await runToolRounds({
         question: message,
         tools,
         pageContext,
@@ -151,6 +153,9 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // line cites nothing anyone can check. It may be imported text, so it carries
     // the same boundary as a numbered source.
     const looking = looked.length ? `\n\n${looked.join('\n\n')}\n\n${LIBRARY_TEXT_BOUNDARY}` : '';
+    // The app's own words about its settings, which that boundary must not cover:
+    // "it is saved" is not a passage to be quoted.
+    const itself = own.length ? `\n\n${OWN_TEXT_HEADING}\n${own.join('\n\n')}` : '';
 
     const { text, sources } = formatSourceContext(items);
     // A lookup that came back with NOTHING must reach the answer, or the answer
@@ -176,8 +181,8 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // extractToolTail), and the continuation needs the same tool set, the same
     // running record, and arrays its results join so every number stays true.
     return {
-        text: (text ? `\n\n${text}${excerptNote}` : '') + looking + gap + toolTailRule(tools),
-        sources, calls, tools, items, context: looked, images,
+        text: (text ? `\n\n${text}${excerptNote}` : '') + looking + itself + gap + toolTailRule(tools),
+        sources, calls, tools, items, context: looked, own, images,
     };
 }
 
@@ -187,7 +192,8 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
  * same per-turn cap, same dedupe, late sources numbered to CONTINUE the same list.
  *
  * `tail` is the caller's extractToolTail result, its request lines already off the
- * stored text. `answer(user, history)` writes the continuation and returns its text;
+ * stored text. A setting read this way brings the tools that change it, so the
+ * decision pass goes on from there before the answer does. `answer(user, history)` writes the continuation and returns its text;
  * the streaming path guards its tail, so a continuation asking for yet another
  * lookup is dropped (one continuation per turn).
  *
@@ -196,7 +202,7 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
  *
  * @returns {Promise<string>} what the continuation added ('' when it wrote nothing)
  */
-async function runLateLookups({ tail, tools, calls, items, context, message, system, history, emit, signal, answer, at = null, images = [], pictureCap = Infinity, spent = 0 }) {
+async function runLateLookups({ tail, tools, calls, items, context, own = [], question = '', pageContext = '', message, system, history, emit, signal, answer, at = null, images = [], pictureCap = Infinity, spent = 0 }) {
     // `spent`: lookups an earlier, refused attempt at this turn already ran
     // (see runNativeAgentTurn's parameter of the same name).
     const remaining = MAX_CALLS_PER_TURN - spent - calls.length;
@@ -211,7 +217,10 @@ async function runLateLookups({ tail, tools, calls, items, context, message, sys
         const offset = items.length;
         // `at`: the answer had begun — these rows stand between its paragraphs.
         // A picture it reopens joins `images`, which the continuation carries.
-        const { added } = await runToolCalls({ wanted, tools, calls, items, context, emit, at, images });
+        const ownBefore = own.length;
+        const { stepped } = await runToolCalls({ wanted, tools, calls, items, context, own, emit, at, images });
+        if (stepped) await runToolRounds({ question, tools, pageContext, history, emit, signal, begun: { items, context, own, calls, images, spent, at } });
+        const added = items.slice(offset);
         // Only what a lookup reopened can be over: the turn's own pictures were
         // cut to the room before it began. What is cut is named to the model.
         const dropped = images.length > pictureCap ? images.splice(pictureCap) : [];
@@ -219,7 +228,7 @@ async function runLateLookups({ tail, tools, calls, items, context, message, sys
         // tool that threw.
         const failed = wanted.some(c =>
             calls.find(d => d.tool === c.tool && d.arg === c.arg)?.failed === true);
-        resultsBlock = lateResultsBlock({ addedItems: added, lateContext: context, offset, failed })
+        resultsBlock = lateResultsBlock({ addedItems: added, lateContext: context, ownContext: own.slice(ownBefore), offset, failed })
             + (dropped.length ? `\n\n${picturesLeftOutNote(dropped)}` : '');
     } else {
         // Allowance spent: say so, never pretend nothing was asked.
@@ -302,6 +311,25 @@ function collectRunningWork(skip = null) {
     }
 }
 
+/** Lookups whose results are the app's own words: all others read what somebody wrote. */
+const OWN_WORDS = new Set(['find_setting', 'read_settings', 'open_setting', 'change_setting', 'add_search_link', 'switch_search_link', 'remove_search_link', 'calculate_exact']);
+
+const parsedList = (raw) => { try { const v = JSON.parse(raw ?? 'null'); return Array.isArray(v) ? v : null; } catch { return null; } };
+
+/**
+ * Whether the exchange so far holds words that are neither typed by the learner nor
+ * the app's own: pasted text, or an answer written from a page, a document or an old
+ * chat. An answer they tapped is one the assistant offered, and is theirs.
+ */
+function readsOthersWords(rows) {
+    return rows.some((r, i) => {
+        if (r.role !== 'user') return (parsedList(r.actions) ?? []).some(a => !OWN_WORDS.has(a.tool));
+        const untyped = parsedList(r.untyped);
+        const tapped = rows[i - 1]?.role === 'assistant' && String(r.content).trim() !== '' && rows[i - 1].content.includes(String(r.content).trim());
+        return !tapped && (untyped === null || untyped.length > 0);
+    });
+}
+
 // The assistant's sampling temperature. Low because it emits fenced visual specs
 // (p5/vega-lite/mermaid) inline, and a model's spec accuracy degrades sharply
 // with temperature.
@@ -314,7 +342,7 @@ const CHAT_TEMPERATURE = 0.35;
 //
 // `page` is where the learner is standing (server/pageContext.js): its text
 // goes into the prompt and its ids scope the first vault search.
-async function runChatTurn({ conversationId, message, page = {}, attachments = [], untyped = null, emit: emitFrame, signal, timeZone = undefined, acceptLanguage = '' }) {
+async function runChatTurn({ conversationId, message, page = {}, attachments = [], untyped = null, picked = false, emit: emitFrame, signal, timeZone = undefined, acceptLanguage = '' }) {
     // Said first, before anything can be slow: a turn that started a new
     // conversation has to tell the device that asked which one it is in.
     emitFrame({ conversationId });
@@ -343,7 +371,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // The lookup machinery the continuation needs if the answer ends by asking
     // for one: the tools this turn was given, the array its numbered sources
     // live in, and the non-citable context lines.
-    let ragTools = [], ragItems = [], ragLooked = [];
+    let ragTools = [], ragItems = [], ragLooked = [], ragOwn = [];
     // This conversation's tail, read before buildSourceContext so the decision
     // pass sees the exchange a short follow-up belongs to — and before
     // inserting the new user row, which the prompt already carries. Ten
@@ -376,10 +404,12 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         && lastRow?.role === 'user' && lastRow.content === message) ? lastRow.id : null;
     const keptFiles = askedAgain ? rowsByMessage([askedAgain]).get(askedAgain) || [] : [];
     const historyRows = db.prepare(`
-        SELECT id, role, content, created_at FROM chat_messages
+        SELECT id, role, content, created_at, untyped, actions FROM chat_messages
         WHERE conversation_id = ? AND id IS NOT ?
         ORDER BY created_at DESC, id DESC LIMIT 10
-    `).all(conversationId, askedAgain).reverse();
+    `).all(conversationId, askedAgain).reverse()
+        // A turn that only changed something wrote no words: it says what it did.
+        .map(r => (r.role === 'assistant' && !r.content.trim() ? { ...r, content: changesInHistory((parsedList(r.actions) ?? []).flatMap(a => a.change ?? [])) } : r));
     const filesOf = rowsByMessage(historyRows.map(r => r.id));
     const ownPictures = [...pending, ...keptFiles].filter(r => pictureFor(r) !== null).length;
     const hot = sees ? hotPictureMessages(historyRows.map(r => r.id), filesOf, PICTURES_PER_REQUEST - ownPictures) : new Set();
@@ -401,7 +431,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const searchText = message.trim() || pending.map(r => r.name).join(' ');
     let ragContext = '';
     let ragImages = [];
-    ({ text: ragContext, sources: ragSources, calls: toolCalls = [], tools: ragTools, items: ragItems, context: ragLooked, images: ragImages = [] } = await buildSourceContext(
+    // This turn's own row, once it is written: what they typed before it is read without it.
+    let questionRow = askedAgain;
+    const typed = () => typedMessages({ conversationId, message, untyped, userMessageId: questionRow });
+    ({ text: ragContext, sources: ragSources, calls: toolCalls = [], tools: ragTools, items: ragItems, context: ragLooked, own: ragOwn, images: ragImages = [] } = await buildSourceContext(
         page.nodeId ?? null, page.projectId ?? null, searchText, {
             pageContext: page.text || '', history, emit, signal, native: tryNativeTools,
             // The learner's other conversations, read only when the model asks.
@@ -409,6 +442,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 findInChatsTool({ conversationId, zone }),
                 // Where a setting is and what it holds: read-only, never a credential.
                 ...settingsTools({ acceptLanguage }),
+                // One setting in full, which brings the way to change it.
+                ...settingActionTools({ acceptLanguage, signal, typed }),
                 ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
             ],
         }));
@@ -428,6 +463,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         // The outline block needs a course's ids, which only project_state reads.
         outline: ragTools.some(t => t.name === 'project_state'),
         calculator: ragTools.some(t => t.name === 'calculate_exact'),
+        settingTools: ragTools.some(t => t.name === 'open_setting'),
     });
     // How to look at, point into and save a file — only for a conversation that has one.
     if (convHasFiles) system = `${system}\n\n${ATTACHMENTS_GUIDE}`;
@@ -458,6 +494,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     if (askedAgain && askedJson) db.prepare('UPDATE chat_messages SET asked_with = ? WHERE id = ?').run(askedJson, askedAgain);
     const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped, asked_with) VALUES (?, ?, ?, ?, ?)')
         .run(conversationId, 'user', message, Array.isArray(untyped) ? JSON.stringify(untyped) : null, askedJson).lastInsertRowid);
+    questionRow = userMessageId;
     touch();
     emit({ userMessageId });
 
@@ -504,8 +541,24 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // shows both without reading the conversation back.
     let answeredBy = null;
     let before = null;
+    // Its set markers wait for a press: the turn read somebody else's words, and what
+    // the learner typed does not ask for the change (server/askedFor.js).
+    let settingsHeld = false;
+    const answerText = () => stripSendStamp(resolveCitations(fullResponse, ragSources).text);
+    const holdSettings = async () => {
+        if (!settingKeysIn(answerText()).length) return;
+        const others = ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null
+            || (!picked && untyped?.length !== 0) || readsOthersWords(historyRows);
+        if (!others) return;
+        settingsHeld = true;
+        if (signal.aborted) return;
+        try { settingsHeld = !(await markersAskedFor({ content: answerText(), typed: typed(), signal })); } catch { /* stopped meanwhile: held */ }
+    };
+    const terminal = () => ({ content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before });
+    const changesMade = () => toolCalls.flatMap(c => c.change ?? []);
     const saveAssistant = () => {
-        if (!fullResponse.trim() && !thinkingText.trim()) {
+        // A turn that changed something happened, words or not.
+        if (!fullResponse.trim() && !thinkingText.trim() && !changesMade().length) {
             // A question asked again is left as it was found, its files with
             // it: this retry did not write it, and the next one reuses it.
             if (askedAgain) return null;
@@ -514,14 +567,16 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             db.prepare('DELETE FROM chat_messages WHERE id = ?').run(userMessageId);
             return null;
         }
-        finalContent = stripSendStamp(resolveCitations(fullResponse, ragSources).text);
+        finalContent = answerText();
         const keptReasoning = thinkingText ? thinkingText.slice(0, REASONING_SAVE_CAP) : null;
         finalActions = toolCalls.length
             ? storedActions(toolCalls, { raw: fullResponse, stored: finalContent, reasoning: keptReasoning || '' })
             : null;
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
-        before = settingsBefore(finalContent, getSetting);
+        // None for markers that are held: that is how the page, and a reload,
+        // tell a change to make from one that waits for a press.
+        before = settingsHeld ? null : settingsBefore(finalContent, getSetting);
         answeredBy = chatModelIdentity(() => firstChoice('conversation'));
         const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(conversationId, 'assistant', finalContent,
@@ -582,13 +637,18 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // What the lookups had gathered before the answer began: a retry starts
     // from here again, or the first attempt's calls read as "already ran" and
     // their results never reach the retry.
-    const lookupsBefore = { calls: toolCalls.length, items: ragItems.length, context: ragLooked.length };
+    const lookupsBefore = { calls: toolCalls.length, items: ragItems.length, context: ragLooked.length, own: ragOwn.length };
     // ...but what that attempt SPENT stays spent. Rolling the record back
     // forgets the calls, and the cap is counted from the record, so without
     // this a refused attempt would hand the retry a fresh allowance and one
     // question could run the turn's lookups twice over.
     let spentBeforeRetry = 0;
     let nativeRefusedNow = false;
+    // A second try at the answer is told what the first already changed.
+    const noteChangesMade = () => {
+        const note = changesDoneNote(changesMade());
+        if (note && !system.includes(note)) system = `${system}\n\n${note}`;
+    };
     for (;;) try {
         // Native mode first: the model decides by itself, round by round, over
         // the wire's own `tool_calls`. There is no pre-answer decision pass and
@@ -610,7 +670,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 const res = await runNativeAgentTurn({
                     // `user`: the question with its files' block; `images`: its pictures.
                     system, history, message: user, images, pictureCap: PICTURES_PER_REQUEST,
-                    tools: ragTools, items: ragItems, context: ragLooked, calls: toolCalls, spent: spentBeforeRetry,
+                    tools: ragTools, items: ragItems, context: ragLooked, own: ragOwn, calls: toolCalls, spent: spentBeforeRetry,
                     startRound: (msgs, withTools) => streamResponse(msgs, '', [], {
                         callId: 'assistant.native',
                         temperature: CHAT_TEMPERATURE,
@@ -642,6 +702,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     // lines; without them a turn told to run project_state cannot.
                     nativeRefusedNow = true;
                     system = `${system}${toolTailRule(ragTools)}`;
+                    noteChangesMade();
                     console.log('[tools] endpoint refused native tools; falling back to the text protocol');
                 } else {
                     // A turn that streamed and then died keeps its partial,
@@ -678,7 +739,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 // before anything runs.
                 fullResponse = tail.head;
                 const continued = await runLateLookups({
-                    tail, tools: ragTools, calls: toolCalls, items: ragItems, context: ragLooked,
+                    tail, tools: ragTools, calls: toolCalls, items: ragItems, context: ragLooked, own: ragOwn,
+                    question: searchText, pageContext: page.text || '',
                     message: user, system, history, emit, signal, images, pictureCap: pictureRoom(), spent: spentBeforeRetry,
                     // The answer had begun: the rows stand after what it wrote.
                     at: { reasoning: thinkingText.length, content: fullResponse.length },
@@ -726,34 +788,43 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             history = buildHistory(false);
             user = `${question}${turnAttachmentsBlock(attached, { sees: false })}`;
             retriedWithoutPictures = true;
-            spentBeforeRetry += Math.max(0, toolCalls.length - lookupsBefore.calls);
-            toolCalls.length = lookupsBefore.calls;
+            // What was changed stays changed, and stays on the turn's record.
+            const undone = toolCalls.splice(lookupsBefore.calls);
+            const changed = undone.filter(c => c.change);
+            toolCalls.push(...changed);
+            spentBeforeRetry += undone.length - changed.length;
             ragItems.length = lookupsBefore.items;
             ragLooked.length = lookupsBefore.context;
+            ragOwn.length = lookupsBefore.own;
+            noteChangesMade();
             emit({ actions: toolCalls.map(c => ({ ...c })) });
             continue;
         }
         if (signal.aborted) {
             // Explicit Stop/cancel: keep the partial answer + reasoning in the
             // conversation so it can be continued (server-side context intact).
+            await holdSettings();
             const assistantMessageId = saveAssistant();
-            return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before };
+            return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), ...terminal() };
         }
         // Same on an outright failure: whatever arrived before it broke is kept,
         // and a turn that arrived at nothing takes its question with it.
+        await holdSettings();
         saveAssistant();
         throw error;
     }
     if (signal.aborted) {
+        await holdSettings();
         const assistantMessageId = saveAssistant();
-        return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before };
+        return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), ...terminal() };
     }
+    await holdSettings();
     const assistantMessageId = saveAssistant();
     // After the reply, never before it: whether the model sees, for the next turn's photo hint.
     warmChatVision();
     // `actions` beside `content`: both are the STORED turn, measured in the
     // same text (see finalActions).
-    return { assistantMessageId, content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before };
+    return { assistantMessageId, ...terminal() };
 }
 
 export { buildSourceContext, collectRunningWork, runChatTurn, runLateLookups, withActions };

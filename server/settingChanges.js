@@ -130,6 +130,12 @@ export function offeredValues(key) {
     }));
 }
 
+/** What a row holds now, in the words `takes` lists. */
+export function inWords(key) {
+    const now = inEffect(key);
+    return offeredValues(key).find(o => o.value === now)?.word ?? saidInEnglish(sayValue(key, now));
+}
+
 /** What a row takes, in one phrase for the model. */
 export function takes(key) {
     const row = changeableRow(key)?.row;
@@ -349,8 +355,10 @@ export function applyChange(change) {
         if (raw(key) !== (change.before ?? null)) throw stale(change);
         db.transaction(() => {
             const before = raw(key);
+            // In words too: what a row never written meant is gone once it is written.
+            const was = inWords(key);
             const stored = writeSettingChecked(key, after);
-            edit = record('setting', change.ref, { [key]: before }, { [key]: stored });
+            edit = record('setting', change.ref, { [key]: before, was }, { [key]: stored });
         })();
     } else if (change.what === 'link_add') {
         const again = proposeLinkAdd(change.link?.name ?? '', change.link?.url ?? '');
@@ -361,7 +369,7 @@ export function applyChange(change) {
         db.transaction(() => {
             const saved = saveProvider(manifestOf(name, url, id));
             if (!saved.ok) throw new EditError(400, saved.messageKey, {}, saved.params);
-            edit = record('search_link', change.ref, { id, manifest: null }, { id, manifest: manifestOf(name, url, id), enabled: true });
+            edit = record('search_link', change.ref, { id, manifest: null }, { id, name, manifest: manifestOf(name, url, id), enabled: true });
         })();
         change = { ...change, link: { id, name, url } };
     } else if (change.what === 'link_switch' || change.what === 'link_remove') {
@@ -374,13 +382,13 @@ export function applyChange(change) {
             if (enabled === next) throw stale(change);
             db.transaction(() => {
                 setProviderEnabled(id, next);
-                edit = record('search_link', change.ref, { id, enabled }, { id, enabled: next });
+                edit = record('search_link', change.ref, { id, enabled }, { id, name: nameOf(p), enabled: next });
             })();
         } else {
             if (builtin) throw new EditError(400, k('built-in providers can be disabled but not removed'));
             db.transaction(() => {
                 deleteProvider(id);
-                edit = record('search_link', change.ref, { id, manifest, enabled }, { id, manifest: null });
+                edit = record('search_link', change.ref, { id, manifest, enabled }, { id, name: nameOf(p), manifest: null });
             })();
         }
     } else throw new EditError(400, k('Unknown kind of change.'));

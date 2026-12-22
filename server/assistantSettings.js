@@ -161,12 +161,17 @@ export function readSettable(getSetting) {
  * `splitSettingChanges`, at most three.
  */
 export function settingKeysIn(content) {
-    const keys = [];
+    return settingMarkersIn(content).map(m => m.key);
+}
+
+/** The same markers with the value each sets, as the answer wrote it. */
+export function settingMarkersIn(content) {
+    const markers = [];
     for (const m of String(content || '').matchAll(SET_MARKER_RE)) {
         const key = acceptedKey(m[1], m[2]);
-        if (key && keys.length < 3 && !keys.includes(key)) keys.push(key);
+        if (key && markers.length < 3 && !markers.some(x => x.key === key)) markers.push({ key, value: m[2].trim() });
     }
-    return keys;
+    return markers;
 }
 
 /**
