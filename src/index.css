@@ -1185,6 +1185,14 @@ body.assistant-overlay-open {
   user-select: none;
 }
 
+/* A name in its own direction (dir="auto") that wraps: its lines stand on the
+   interface's start side, beside the icon they belong to, not on the side
+   their own script starts from. For a name on one line: ui/OwnLine. */
+.own-text {
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
 /* A strip that scrolls but shows no scrollbar — for the header's tab rail,
    where a visible bar would eat height a 56px header does not have and would
    sit under the tab labels. The strip still scrolls by drag, wheel and
