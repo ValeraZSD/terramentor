@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// checkpoint-card-gates.mjs — the chapter card says what the check proved.
+// checkpoint-card-gates.mjs — the chapter card asks again once something changed.
 //
 // The "End of topic" card is composed when the topic's last part is written,
-// and its numbers are the topic's as it was then. It asked the server again
+// and its facts are the topic's as it was then. It asked the server again
 // after each answer saved in the topic, but never after the mastery check: the
 // check is a modal, and passing it marks the card done, which also switched the
 // refresh off. So a topic ended on
@@ -13,13 +13,13 @@
 // jsdom from the real component, with the api answered by a stub:
 //
 //   1. a card nobody has answered on yet does not ask (no request per card);
-//   2. a card marked done asks the server for its numbers again, shows them,
-//      and still says "Topic completed".
+//   2. a card marked done asks the server for its facts again, and says what
+//      they prove;
+//   3. a drill round played above it is asked about once its write resolved.
 //
-// The card's deadline line (the lead-in and the day count read as one
-// sentence; a passed deadline has no day count), and the paper exercise card
-// beside it in the feed (Retake opens the file picker; the worked solution
-// stays on screen after a self-mark) are mounted the same way.
+// The paper exercise card beside it in the feed (Retake opens the file picker;
+// the worked solution stays on screen after a self-mark) is mounted the same
+// way. What the card says in each state: `finish-topic-gates.mjs`.
 //
 //   node tools/checkpoint-card-gates.mjs
 
@@ -94,6 +94,8 @@ const stubs = {
     'reportitem': `export default function ReportItem() { return null; }
         export function ReportLink() { return null; }
         export function ReportScope({ children }) { return children; }`,
+    // Its dialog brings in the markdown renderer; what opens it is finish-topic-gates'.
+    'evidence': `export function EvidenceButton() { return null; }`,
     'unchecked': `export default function UncheckedKeyNote() { return null; }`,
 };
 const stubPlugin = {
@@ -109,6 +111,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^\.\.\/Markdown$/ }, () => ({ path: 'markdown', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.\/ui\/ReportItem$/ }, () => ({ path: 'reportitem', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.\/UncheckedKeyNote$/ }, () => ({ path: 'unchecked', namespace: 'stub' }));
+        b.onResolve({ filter: /^\.\.\/evidence\/TopicEvidence$/ }, () => ({ path: 'evidence', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: root }));
     },
 };
@@ -144,8 +147,8 @@ const composed = {
     gateMode: 'enforced', scheduledEnd: null, isOverdue: false, deadline: null,
 };
 /** What GET /api/feed/nodes/63/checkpoint answers after the 4/4 check (the take's database: 0.99). */
-const afterCheck = { feedCorrect: 1, feedTotal: 1, masteryScore: 0.99, eligible: true, borrowedEstimate: false, borrowedFrom: null };
-const masteryShown = (host) => host.textContent.match(/Estimated mastery\s*(\d+)%/)?.[1];
+const afterCheck = { feedCorrect: 1, feedTotal: 1, masteryScore: 0.99, eligible: true, borrowedEstimate: false, borrowedFrom: null, nodeStatus: 'completed', gateMode: 'enforced' };
+const said = (host) => host.querySelector('[data-topic-end]')?.textContent.trim();
 
 if (CheckpointCard) {
     const asked = [];
@@ -158,24 +161,22 @@ if (CheckpointCard) {
     await settle();
     // A baseline, true before the fix as well: the card does not ask while
     // nothing has changed, so the request after `done` below is the fix's.
-    ok('before the check: one sentence, no empty bar, and no request yet', masteryShown(host) === undefined && host.textContent.includes('No mastery estimate yet') && asked.length === 0,
+    ok('before the check: its sentence, and no request yet', said(host) === 'To finish this topic, pass its mastery check, a short test.' && asked.length === 0,
         `${host.textContent.slice(0, 160)}, ${asked.length} request(s)`);
 
     // The check passed: MasteryGateModal's callback marks the card done.
     await act(() => r.render(h(CheckpointCard, { card: composed, done: true, onDone() { } })));
     await settle();
-    ok('done: the card asked the server for its numbers again', asked.includes(63), `${asked.length} request(s)`);
-    ok('…and shows the estimate the check left (99%), not the composed 0%', masteryShown(host) === '99', `shown ${masteryShown(host)}%: ${host.textContent.slice(0, 160)}`);
-    // Context, true before the fix too: the screen the bug showed.
-    ok('…beside "Topic completed"', host.textContent.includes('Topic completed'));
+    ok('done: the card asked the server for its facts again', asked.includes(63), `${asked.length} request(s)`);
+    ok('…and says what the check proved, not the composed facts', said(host) === 'Topic completed: your answers prove you know it.', host.textContent.slice(0, 160));
 
     await act(() => r.unmount());
     host.remove();
     globalThis.__api = undefined;
 } else ok('the card bundles and mounts', false);
 
-// 3. A drill round played in a lesson above the card moves the estimate the
-//    card shows: once its write resolved (not before), the card asks again.
+// 3. A drill round played in a lesson above the card changes what the card
+//    says: once its write resolved (not before), the card asks again.
 if (CheckpointCard && DrillModal) {
     const asked = [];
     let saveDrill = null;
@@ -197,47 +198,14 @@ if (CheckpointCard && DrillModal) {
     ok('a drill round is written, and the card does not ask before the write resolved', typeof saveDrill === 'function' && asked.length === 0, `${asked.length} request(s)`);
     await act(async () => { saveDrill?.({ mastery_score: 0.99 }); });
     await settle();
-    ok('…once written, the card asks for its numbers again', asked.includes(64), `${asked.length} request(s)`);
-    ok('…and shows the drill: 60% and "4 of 4 right"', masteryShown(host) === '60' && host.textContent.includes('4 of 4 right'), host.textContent.slice(0, 200));
+    ok('…once written, the card asks for its facts again', asked.includes(64), `${asked.length} request(s)`);
+    ok('…and says what the practice says', said(host) === 'Your cards and drills say you know this topic: pass the mastery check to prove it.', host.textContent.slice(0, 200));
     await act(() => r.unmount());
     host.remove();
     globalThis.__api = undefined;
 } else ok('the drill dialog bundles and mounts', false);
 
-// 4. The deadline line reads as one sentence, and a passed deadline has no
-//    day count ("-12 days to the course deadline").
-if (CheckpointCard) {
-    globalThis.__api = { getCheckpointFacts: () => new Promise(() => { }) };
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const r = createRoot(host);
-    const lineOf = async (card) => {
-        await act(() => r.render(h(CheckpointCard, { card, done: false, onDone() { } })));
-        await settle();
-        return [...host.querySelectorAll('p')].map(p => p.textContent.trim()).find(s => /schedule|deadline|Ready to prove/.test(s)) ?? null;
-    };
-    const late = { ...composed, key: 'checkpoint-65', nodeId: 65, isOverdue: true, deadline: { daysLeft: 5, paceStatus: null } };
-    const open = await lineOf(late);
-    ok('behind schedule: a space between the lead-in and the day count', open === 'This topic is behind schedule · 5 days to the course deadline', String(open));
-    const passed = await lineOf({ ...late, deadline: { daysLeft: -12, paceStatus: null } });
-    ok('deadline passed: the lead-in stands without a dangling "·" and no negative count', passed === 'This topic is behind schedule', String(passed));
-    const onTime = await lineOf({ ...composed, key: 'checkpoint-66', nodeId: 66, deadline: { daysLeft: 9, paceStatus: null } });
-    ok('on time: the day count alone', onTime === '9 days to the course deadline', String(onTime));
-    const noLine = await lineOf({ ...composed, key: 'checkpoint-67', nodeId: 67, deadline: { daysLeft: -3, paceStatus: null } });
-    ok('on time and the deadline passed: no line at all', noLine === null, String(noLine));
-    const today = await lineOf({ ...composed, key: 'checkpoint-68', nodeId: 68, deadline: { daysLeft: 0, paceStatus: null } });
-    ok('the deadline is today: the count stays, at zero', today === '0 days to the course deadline', String(today));
-    const readyCard = { ...composed, key: 'checkpoint-69', nodeId: 69, isOverdue: true, eligible: true, scheduledEnd: '2020-01-01' };
-    const readyOpen = await lineOf({ ...readyCard, deadline: { daysLeft: 5, paceStatus: null } });
-    ok('ready to prove: a space between the lead-in and the day count', readyOpen === 'Ready to prove · 5 days to the course deadline', String(readyOpen));
-    const readyPassed = await lineOf({ ...readyCard, deadline: { daysLeft: -2, paceStatus: null } });
-    ok('ready to prove and the deadline passed: the lead-in stands without a dangling "·"', readyPassed === 'Ready to prove', String(readyPassed));
-    await act(() => r.unmount());
-    host.remove();
-    globalThis.__api = undefined;
-} else ok('the card bundles and mounts (deadline line)', false);
-
-// 5. The paper exercise card.
+// 4. The paper exercise card.
 if (PracticeCard) {
     globalThis.__api = {
         getPaperCapability: () => Promise.resolve({ vision: true }),

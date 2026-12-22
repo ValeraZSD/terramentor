@@ -324,6 +324,11 @@ export function checkMasteryEligibility(nodeId, threshold = 0.85, checkPass = 0.
         threshold,
         has_evidence: hasEvidence,
         passed_assessment: passedAssessment,
+        // A mastery check was taken here and none has passed: the end card
+        // says so instead of introducing the check as if it were new.
+        check_failed: !passedAssessment && !!stmt(
+            "SELECT 1 FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check' LIMIT 1"
+        ).get(nodeId),
         // Surfaced so a caller can explain a gate that would otherwise look
         // broken: part of the estimate was borrowed from another project.
         borrowed_estimate: borrowed,

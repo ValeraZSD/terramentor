@@ -1247,6 +1247,10 @@ export interface FeedCheckpointCard extends FeedCardCommon {
     /** Card ratings and drill answers on this topic: right, of total. */
     practiceRight?: number;
     practiceTotal?: number;
+    /** Rows the evidence view lists for this topic; none = nothing to open. */
+    evidenceCount?: number;
+    /** A mastery check was taken on this topic and none has passed. */
+    checkFailed?: boolean;
     /** The topic's stored status: its own page serves it after it closed, too. */
     nodeStatus?: Node['status'];
     gateMode: 'off' | 'advisory' | 'enforced';

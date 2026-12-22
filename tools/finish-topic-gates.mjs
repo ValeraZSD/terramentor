@@ -20,7 +20,11 @@
 //   * those ways stay reachable in one press: advisory may mark it done
 //     (override), enforced may skip it (Skip is always allowed), never mark it;
 //   * proven, or with the gate off, completing IS the finish and leads;
-//   * a closed topic offers nothing that closes it again;
+//   * a closed topic offers nothing that closes it again, and nothing filled;
+//   * in every gate mode and state the card says ONE sentence, with no figure
+//     beside it, and draws at most one filled and two buttons in all. The table
+//     below writes each sentence out: a sentence that says the answers prove
+//     the topic stands only where they do;
 //   * inside the check (questions, a failed result, a check that could not be
 //     drawn), no way out of it is ever the primary; where the check could not
 //     be drawn, the one way past is outlined beside Try again.
@@ -57,6 +61,7 @@ const record = (name) => async (...a) => { h().calls.push([name, ...a]); return 
 export const newAttemptId = () => 'attempt-' + Math.random().toString(36).slice(2);
 export const setAuthRequiredHandler = () => {};
 export const goToSiteSignIn = () => {};
+export const EVIDENCE_CHANGED = 'evidence-changed';
 export const api = new Proxy({
     getCheckpointFacts: async (id) => { if (!h().facts) throw new Error('not asked'); return h().facts(id); },
     updateNode: record('updateNode'),
@@ -220,109 +225,95 @@ try {
     };
     const click = async (btn) => { await app.act(async () => { btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); }); await settle(); };
 
+    /** What the card says: its one sentence. */
+    const said = (el) => (el.querySelector('[data-topic-end]')?.textContent || '').trim();
+
     // -- 1. the chapter's end card, every gate mode x topic state -------------------
-    console.log('\n--- the end card: the check leads while the topic is unproven ---');
-    const STATES = {
-        'not started': { nodeStatus: 'not_started', feedTotal: 0, feedCorrect: 0, masteryScore: 0 },
-        'in progress': { nodeStatus: 'in_progress' },
-        'head start': { nodeStatus: 'not_started', masteryScore: 0.5, borrowedEstimate: true, borrowedFrom: 'placement' },
-        'skipped': { nodeStatus: 'skipped' },
+    console.log('\n--- the end card: one sentence and one main button in every state ---');
+    // Written out here, not read from topicEnd.ts: a table that agreed with
+    // itself would pass whatever it said.
+    const T = {
+        check: 'Take the mastery check', complete: 'Complete topic', done: 'Mark done without the check', skip: 'Skip topic',
     };
-    for (const mode of ['advisory', 'enforced']) {
-        for (const [state, over] of Object.entries(STATES)) {
-            harness();
-            await withCard(card({ gateMode: mode, ...over }), async (el) => {
-                const bs = buttonsIn(el);
-                const primaries = bs.filter(b => b.fill === 'primary');
-                const outs = bs.filter(b => FINISH_WITHOUT_PROOF.test(b.label));
-                check(`${mode}, ${state}: the mastery check is the one primary`,
-                    primaries.length === 1 && CHECK.test(primaries[0].label), describe(bs));
-                check(`${mode}, ${state}: every way to close it without the check is outlined beside it`,
-                    outs.every(b => b.fill === 'neutral'), describe(bs));
-                check(`${mode}, ${state}: "Complete topic" is not offered as the ordinary finish`,
-                    !bs.some(b => b.label === 'Complete topic'), describe(bs));
-                if (mode === 'advisory' && state === 'skipped') {
-                    check('advisory, skipped: a topic already skipped is not marked done from here',
-                        !bs.some(b => /^Mark done/.test(b.label)), describe(bs));
-                } else if (mode === 'advisory') {
-                    check(`advisory, ${state}: "Mark done without the check" is one press away`,
-                        bs.some(b => b.label === 'Mark done without the check'), describe(bs));
-                } else {
-                    check(`enforced, ${state}: nothing marks it done without the check`,
-                        !bs.some(b => /^Mark done/.test(b.label)), describe(bs));
-                    if (state !== 'skipped') {
-                        check(`enforced, ${state}: Skip stays one press away`,
-                            bs.some(b => b.label === 'Skip topic'), describe(bs));
-                    }
-                }
-            });
-        }
-    }
-
-    console.log('\n--- the end card: proven, or the gate off, completing leads ---');
-    for (const [what, over] of [
-        ['advisory, proven', { gateMode: 'advisory', eligible: true, masteryScore: 0.9 }],
-        ['enforced, proven', { gateMode: 'enforced', eligible: true, masteryScore: 0.9 }],
-        ['off, not proven', { gateMode: 'off' }],
-        ['off, head start', { gateMode: 'off', masteryScore: 0.5, borrowedEstimate: true, borrowedFrom: 'placement' }],
-        ['off, skipped', { gateMode: 'off', nodeStatus: 'skipped' }],
+    const REFUSED = 'Your answers do not prove this topic yet: pass the mastery check to prove it.';
+    const FAILED = 'You have not passed the mastery check yet: try again when you are ready.';
+    const LIFTED = 'Your cards and drills say you know this topic: pass the mastery check to prove it.';
+    const HEAD_START = 'You had a head start on this topic: the mastery check shows if you know it.';
+    const SKIPPED_CHECK = 'You skipped this topic, but you can still take its mastery check.';
+    const SKIPPED_PROVEN = 'You skipped this topic, but your answers prove you know it.';
+    const UNPROVEN = 'Completed, but not proven yet: pass the mastery check to prove it.';
+    const PROVEN = 'Your answers prove you know this topic.';
+    const COMPLETED_PROVEN = 'Topic completed: your answers prove you know it.';
+    const FRESH = { nodeStatus: 'not_started', feedTotal: 0, feedCorrect: 0, masteryScore: 0 };
+    const WON = { eligible: true, masteryScore: 0.9 };
+    const seeded = { masteryScore: 0.5, borrowedEstimate: true, borrowedFrom: 'placement' };
+    // [mode, state, facts, the sentence, the filled button, the outlined ones]
+    const TABLE = [];
+    for (const [mode, intro, out] of [
+        ['advisory', 'The mastery check is a short test that shows if you know this topic.', T.done],
+        ['enforced', 'To finish this topic, pass its mastery check, a short test.', T.skip],
     ]) {
+        TABLE.push(
+            [mode, 'not started', FRESH, intro, T.check, [out]],
+            [mode, 'in progress', {}, intro, T.check, [out]],
+            [mode, 'head start', { nodeStatus: 'not_started', ...seeded }, HEAD_START, T.check, [out]],
+            [mode, 'practice says known', { practiceLifted: true, masteryScore: 0.9 }, LIFTED, T.check, [out]],
+            [mode, 'check failed', { checkFailed: true }, FAILED, T.check, [out]],
+            [mode, 'check failed, practice says known', { checkFailed: true, practiceLifted: true }, FAILED, T.check, [out]],
+            [mode, 'proven', WON, PROVEN, T.complete, [T.check]],
+            [mode, 'skipped', { nodeStatus: 'skipped' }, SKIPPED_CHECK, null, [T.check]],
+            [mode, 'skipped, proven', { nodeStatus: 'skipped', ...WON }, SKIPPED_PROVEN, null, [T.complete]],
+            [mode, 'completed without proof', { nodeStatus: 'completed' }, UNPROVEN, null, [T.check]],
+            [mode, 'completed, proven', { nodeStatus: 'completed', ...WON }, COMPLETED_PROVEN, null, []],
+        );
+    }
+    TABLE.push(
+        ['off', 'in progress', {}, 'Complete this topic when you are ready to move on.', T.complete, []],
+        ['off', 'head start', seeded, 'Complete this topic when you are ready to move on.', T.complete, []],
+        ['off', 'proven', WON, PROVEN, T.complete, []],
+        ['off', 'skipped', { nodeStatus: 'skipped' }, 'You skipped this topic, but you can still complete it.', null, [T.complete]],
+        ['off', 'skipped, proven', { nodeStatus: 'skipped', ...WON }, SKIPPED_PROVEN, null, [T.complete]],
+        ['off', 'completed', { nodeStatus: 'completed' }, 'Topic completed', null, []],
+        ['off', 'completed, proven', { nodeStatus: 'completed', ...WON }, COMPLETED_PROVEN, null, []],
+    );
+    const labels = (bs) => bs.map(b => b.label).join(' | ');
+    for (const [mode, state, over, sentence, main, others] of TABLE) {
         harness();
-        await withCard(card(over), async (el) => {
+        // Numbers and a passed deadline on every one, so a figure that came back would show.
+        await withCard(card({ gateMode: mode, isOverdue: true, deadline: { daysLeft: 5, paceStatus: null }, ...over }), async (el) => {
             const bs = buttonsIn(el);
-            if (over.nodeStatus === 'skipped') {
-                check(`${what}: the card says it was skipped`,
-                    /Skipped/.test(el.textContent), el.textContent.slice(0, 200));
-            }
-            const primaries = bs.filter(b => b.fill === 'primary');
-            check(`${what}: "Complete topic" is the one primary`,
-                primaries.length === 1 && primaries[0].label === 'Complete topic', describe(bs));
-            if (over.gateMode === 'off') {
-                check(`${what}: with the test switched off, no check is offered`, !bs.some(b => CHECK.test(b.label)), describe(bs));
-            } else {
-                check(`${what}: the check is still offered beside it`, bs.some(b => CHECK.test(b.label)), describe(bs));
-            }
-            const group = bs.filter(b => b.label === 'Complete topic' || CHECK.test(b.label));
-            check(`${what}: the pair carries an icon on both or on neither`,
-                group.every(b => b.icon) || group.every(b => !b.icon), describe(bs));
-        });
-    }
-
-    console.log('\n--- the end card: a closed topic is not closed again ---');
-    for (const mode of ['off', 'advisory', 'enforced']) {
-        for (const [what, c, done] of [
-            ['completed', card({ gateMode: mode, nodeStatus: 'completed', eligible: true, masteryScore: 0.9 }), false],
-            ['just completed here', card({ gateMode: mode }), true],
-        ]) {
-            harness();
-            await withCard(c, async (el) => {
-                const bs = buttonsIn(el);
-                check(`${mode}, ${what}: nothing on the card finishes it again`,
-                    !bs.some(b => FINISH_WITHOUT_PROOF.test(b.label)), describe(bs));
-                check(`${mode}, ${what}: the card says it is completed`,
-                    /Topic completed/.test(el.textContent || ''), (el.textContent || '').slice(0, 160));
-            }, done);
-        }
-    }
-    // Closed without proof must not read as passed: no green "Topic completed".
-    for (const mode of ['advisory', 'enforced']) {
-        harness();
-        await withCard(card({ gateMode: mode, nodeStatus: 'completed' }), async (el) => {
-            const text = el.textContent || '';
-            check(`${mode}, completed without proof: the card says it is not proven, not "Topic completed"`,
-                /Completed, not proven yet/.test(text) && !/Topic completed/.test(text), text.slice(0, 160));
-            check(`${mode}, completed without proof: nothing on the card finishes it again`,
-                !buttonsIn(el).some(b => FINISH_WITHOUT_PROOF.test(b.label)), describe(buttonsIn(el)));
-            check(`${mode}, completed without proof: the check is still on offer, and does not shout`,
-                buttonsIn(el).some(b => CHECK.test(b.label) && b.fill === 'neutral'), describe(buttonsIn(el)));
+            check(`${mode}, ${state}: the one sentence`,
+                el.querySelectorAll('[data-topic-end]').length === 1 && said(el) === sentence, said(el));
+            check(`${mode}, ${state}: ${main ? `"${main}" is filled` : 'nothing is filled'}, ${others.length ? `"${others}" is outlined` : 'nothing else'}`,
+                labels(bs.filter(b => b.fill === 'primary')) === (main ?? '')
+                && labels(bs.filter(b => b.fill === 'neutral')) === others.join(' | ')
+                && bs.length === (main ? 1 : 0) + others.length, describe(bs));
+            check(`${mode}, ${state}: no figure and no bar on the card`,
+                !/\d/.test(el.textContent) && !el.querySelector('[role=progressbar], [role=meter]'), el.textContent.slice(0, 200));
+            check(`${mode}, ${state}: no answers, so no way into an empty evidence view`,
+                !/See the evidence/.test(el.textContent), el.textContent.slice(0, 200));
         });
     }
     {
-        harness();
-        await withCard(card({ gateMode: 'off', nodeStatus: 'completed' }), async (el) => {
-            check('off, completed: with no gate, completed is just completed',
-                /Topic completed/.test(el.textContent || ''), (el.textContent || '').slice(0, 160));
+        harness({ getEvidenceTrail: async () => { throw new Error('offline'); } });
+        app.clearToasts();
+        await withCard(card({ evidenceCount: 3 }), async (el) => {
+            const b = buttonsIn(el).find(x => x.label === 'See the evidence (3)');
+            check('with answers, the numbers are one quiet press away', b?.fill === 'quiet', describe(buttonsIn(el)));
+            if (b) await click(b.el);
+            check('…which asks for this topic\'s evidence, and says so when it cannot be read',
+                g.__finish.calls.some(c => c[0] === 'getEvidenceTrail' && c[1] === 11)
+                && app.toasts().includes("Couldn't load the evidence"), JSON.stringify([g.__finish.calls, app.toasts()]));
         });
+    }
+    // Marked done, and the server not heard from yet: how it closed is not known,
+    // so the card claims neither a completion nor a proof.
+    for (const mode of ['off', 'advisory', 'enforced']) {
+        harness();
+        await withCard(card({ gateMode: mode }), async (el) => {
+            check(`${mode}, closed and no word from the server: it says closed, and offers nothing`,
+                said(el) === 'This topic is closed.' && buttonsIn(el).length === 0, `${said(el)} · ${describe(buttonsIn(el))}`);
+        }, true);
     }
     // Back on the feed after leaving it: `feedDone` is the store's and outlives
     // the card, which mounts again with done=true, no memory of how it closed,
@@ -335,32 +326,23 @@ try {
             await settle(10);
             const text = el.textContent || '';
             check(`${mode}, skipped, card mounted again: it says skipped, not "Topic completed"`,
-                /Skipped/.test(text) && !/Topic completed/.test(text), text.slice(0, 160));
+                said(el) === SKIPPED_CHECK, text.slice(0, 160));
         }, true);
         harness({ facts: async () => ({ ...fresh, nodeStatus: 'completed' }) });
         await withCard(card(stale), async (el) => {
             await settle(10);
             const text = el.textContent || '';
             check(`${mode}, marked done without the check, card mounted again: still not proven, check on offer`,
-                /Completed, not proven yet/.test(text) && !/Topic completed/.test(text)
+                said(el) === UNPROVEN
                 && buttonsIn(el).some(b => CHECK.test(b.label)), `${text.slice(0, 160)} · ${describe(buttonsIn(el))}`);
         }, true);
         harness({ facts: async () => ({ ...fresh, masteryScore: 0.95, eligible: true, nodeStatus: 'completed' }) });
         await withCard(card(stale), async (el) => {
             await settle(10);
             check(`${mode}, passed, card mounted again: "Topic completed"`,
-                /Topic completed/.test(el.textContent || ''), (el.textContent || '').slice(0, 160));
+                said(el) === COMPLETED_PROVEN, (el.textContent || '').slice(0, 160));
         }, true);
     }
-    console.log('\n--- the end card: what each line under the gate says ---');
-    for (const [mode, want] of [['advisory', /Pass it to show you know it\./], ['enforced', /Pass it to finish the topic\./]]) {
-        harness();
-        await withCard(card({ gateMode: mode }), async (el) => {
-            check(`${mode}: the line about the check matches what the buttons allow`,
-                want.test(el.textContent || ''), (el.textContent || '').slice(0, 200));
-        });
-    }
-
     console.log('\n--- the end card: each way out does what it says, in one press ---');
     {
         const h = harness();
@@ -372,7 +354,7 @@ try {
                 !!put && put[2]?.status === 'completed' && put[2]?.override === true, JSON.stringify(h.calls));
             const after = el.textContent || '';
             check('advisory: once marked done that way, the card says it is not proven, not "Topic completed"',
-                /Completed, not proven yet/.test(after) && !/Topic completed/.test(after), after.slice(0, 200));
+                said(el) === UNPROVEN, after.slice(0, 200));
             const later = buttonsIn(el).find(x => CHECK.test(x.label));
             if (later) await click(later.el);
             const opened = app.gate();
@@ -385,7 +367,7 @@ try {
             await settle(20);
             const proved = el.textContent || '';
             check('advisory: marked done, then the check passed: the card reads "Topic completed"',
-                /Topic completed/.test(proved) && !/not proven/.test(proved), proved.slice(0, 200));
+                said(el) === COMPLETED_PROVEN, proved.slice(0, 200));
         });
     }
     {
@@ -426,7 +408,7 @@ try {
             if (done) await click(done.el);
             const bs = buttonsIn(el);
             const primaries = bs.filter(b => b.fill === 'primary');
-            check(`${mode}, refused: the refusal is said`, /Not proven yet/.test(el.textContent || ''), (el.textContent || '').slice(0, 200));
+            check(`${mode}, refused: the refusal is said`, said(el) === REFUSED && !!el.querySelector('[role=alert]'), (el.textContent || '').slice(0, 200));
             check(`${mode}, refused: the mastery check is the one primary`,
                 primaries.length === 1 && CHECK.test(primaries[0].label), describe(bs));
             check(`${mode}, refused: the ways out are outlined`,
@@ -447,7 +429,7 @@ try {
             const bs = buttonsIn(el);
             const primaries = bs.filter(b => b.fill === 'primary');
             check('composed with the gate off, then refused: the refusal is said',
-                /Not proven yet/.test(el.textContent || ''), (el.textContent || '').slice(0, 200));
+                said(el) === REFUSED, (el.textContent || '').slice(0, 200));
             check('composed with the gate off, then refused: the check leads and the way out is the mode the server named',
                 primaries.length === 1 && CHECK.test(primaries[0].label)
                 && bs.some(b => b.label === 'Mark done without the check' && b.fill === 'neutral'), describe(bs));
@@ -466,7 +448,7 @@ try {
             const bs = buttonsIn(el);
             const primaries = bs.filter(b => b.fill === 'primary');
             check('refused, then proven by later answers: the refusal is gone and completing leads again',
-                !/Not proven yet/.test(el.textContent || '')
+                said(el) === PROVEN
                 && primaries.length === 1 && primaries[0].label === 'Complete topic', describe(bs));
         });
     }
@@ -486,7 +468,7 @@ try {
             await settle(20);
             const bs = buttonsIn(el);
             check('refused while older facts were on the way: the refusal stands when they land',
-                /Not proven yet/.test(el.textContent || '') && !bs.some(b => b.label === 'Complete topic'), describe(bs));
+                said(el) === REFUSED && !bs.some(b => b.label === 'Complete topic'), describe(bs));
         });
     }
     {
@@ -526,13 +508,13 @@ try {
             if (b) await click(b.el);
             const text = el.textContent || '';
             check('"Skip topic" pressed: the card says skipped, not completed',
-                /Skipped/.test(text) && !/Topic completed/.test(text), text.slice(0, 200));
+                said(el) === SKIPPED_CHECK, text.slice(0, 200));
         });
     }
-    for (const [what, how, want, not] of [
-        ['skipped inside the check', { outcome: 'skipped', proven: false }, /Skipped/, /Topic completed|Marked done/],
-        ['marked done inside the check', { outcome: 'completed', proven: false }, /Completed, not proven yet/, /Topic completed/],
-        ['passed the check', { outcome: 'completed', proven: true }, /Topic completed/, /not proven|Skipped/],
+    for (const [what, how, want] of [
+        ['skipped inside the check', { outcome: 'skipped', proven: false }, SKIPPED_CHECK],
+        ['marked done inside the check', { outcome: 'completed', proven: false }, UNPROVEN],
+        ['passed the check', { outcome: 'completed', proven: true }, COMPLETED_PROVEN],
     ]) {
         harness();
         await withCard(card({ gateMode: 'advisory' }), async (el) => {
@@ -543,7 +525,7 @@ try {
             if (resolved) await app.act(async () => { resolved(how); });
             await settle();
             const text = el.textContent || '';
-            check(`${what}: the card says so`, want.test(text) && !not.test(text), text.slice(0, 200));
+            check(`${what}: the card says so`, said(el) === want, text.slice(0, 200));
         });
     }
 

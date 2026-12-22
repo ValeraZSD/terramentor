@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Gauge, History, ListChecks, Repeat } from 'lucide-react';
 import { api, EVIDENCE_CHANGED } from '../../api';
 import type { EstimateLevel, EvidenceRow, EvidenceTrail, ShakyQuestion } from '../../types';
+import { useStore } from '../../store';
 import { uiLocale } from '../../utils/locale';
 import { k } from '../../i18n';
 import Modal from '../Modal';
@@ -107,8 +108,12 @@ function levelLine(t: (s: string, o?: Record<string, unknown>) => string, trail:
     }
 }
 
-/** The word, the number and the line: the same block on the panel and atop the dialog. */
-function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
+/**
+ * The word, the number and the line: the same block on the panel and atop the
+ * dialog. The panel shows one number (`full` off); how practice moved it is a
+ * second one, and stands in the dialog beside the answers it is about.
+ */
+function EstimateSummary({ trail, full = false }: { trail: EvidenceTrail; full?: boolean }) {
     const { t } = useTranslation();
     const day = useDay();
     const { estimate } = trail;
@@ -182,13 +187,13 @@ function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
                         {/* The line goes with the bar: a fading topic has none and is already proven. */}
                         {bar && !deck && <> · {t("{{bar}}% counts as proven", { bar: pct(trail.threshold) })}</>}
                     </p>
-                    {lifted && estimate.answersScore != null && (
+                    {full && lifted && estimate.answersScore != null && (
                         <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
                             {/* "Practice": cards, drills, or a right answer to the assistant (an agent claim) */}
                             {t("Your answers alone give {{pct}}%; practice lifted it.", { pct: pct(estimate.answersScore) })}
                         </p>
                     )}
-                    {lowered && lastStep != null && (
+                    {full && lowered && lastStep != null && (
                         <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
                             {t("Your answers here reached {{pct}}%; missed practice lowered it.", { pct: pct(lastStep) })}
                         </p>
@@ -376,7 +381,7 @@ function EvidenceDialog({ trail, onClose, onChanged }: { trail: EvidenceTrail; o
                 />
             ) : (
                 <div>
-                    <EstimateSummary trail={trail} />
+                    <EstimateSummary trail={trail} full />
                     {chart && (
                         <div className="mt-5">
                             <EstimateChart
@@ -415,6 +420,49 @@ function EvidenceDialog({ trail, onClose, onChanged }: { trail: EvidenceTrail; o
                 </div>
             )}
         </Modal>
+    );
+}
+
+/**
+ * Opens a topic's evidence from a screen that shows none of it (the end-of-topic
+ * card): the trail is read on the press. `answers` is how many answers it lists;
+ * with none there is nothing to open, and the caller draws no button.
+ */
+export function EvidenceButton({ nodeId, answers, onClosed }: { nodeId: number; answers: number; onClosed?: () => void }) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const [trail, setTrail] = useState<EvidenceTrail | null>(null);
+    const [loading, setLoading] = useState(false);
+    const read = async () => {
+        setLoading(true);
+        try {
+            setTrail(await api.getEvidenceTrail(nodeId));
+        } catch (e: any) {
+            addToast('error', t("Couldn't load the evidence"), e?.message);
+        } finally {
+            setLoading(false);
+        }
+    };
+    return (
+        <>
+            <Button
+                variant="quiet"
+                size="sm"
+                className="-me-2"
+                onClick={read}
+                busy={loading}
+                icon={<History className="h-4 w-4" aria-hidden="true" />}
+            >
+                {t("See the evidence ({{n}})", { n: answers })}
+            </Button>
+            {trail && (
+                <EvidenceDialog
+                    trail={trail}
+                    onClose={() => { setTrail(null); onClosed?.(); }}
+                    onChanged={read}
+                />
+            )}
+        </>
     );
 }
 

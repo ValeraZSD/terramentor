@@ -155,14 +155,14 @@ to move it, and neither the card nor Remove schedule can change it until the tic
 
 ## Proving it: the mastery gate
 
-A topic's last part ends on a card that offers its **mastery check**: a short quiz on that topic
-alone. Passing it completes the topic.
+A topic's last part ends on a card that says in one sentence how the topic stands, and offers its
+**mastery check**: a short quiz on that topic alone. Passing it completes the topic.
 
 Three modes, in Settings → Learning → *Proving a topic*:
 
 - **Just track**: the card offers **Complete topic**, and no check.
 - **Ask me**: until the topic is proven, the check leads and **Mark done without the check** sits
-  beside it. A topic closed that way says *Completed, not proven yet* and keeps the check on offer.
+  beside it. A topic closed that way says *Completed, but not proven yet* and keeps the check on offer.
   Once it is proven, **Complete topic** leads and the check stays beside it.
 - **Require proof** (the default, marked *Recommended*): completion needs proof.
 
