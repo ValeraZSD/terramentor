@@ -6,7 +6,7 @@ import db from './database.js';
 import { logScheduleEvent, writesSchedule } from './softDelete.js';
 import { hasAppReview, logReview, normalizeRating, undoLastReview, undoReview } from './reviewLog.js';
 import { recordCardEvidence } from './cardEvidence.js';
-import { cardEdited, parkedByReport } from './itemReports.js';
+import { cardEdited, parkedByReport, takenByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
 import { marksStillTrue } from './speechMarks.js';
@@ -22,7 +22,12 @@ export function writeCard(id, body = {}) {
     // The row as it was: the review log needs the pre-update state.
     const before = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(id);
     // `conflict` names what can never be written, so an undo of it is let go.
-    if (!before) return { status: 404, json: { ...keyed('Flashcard not found'), conflict: 'deleted' } };
+    // One a report took can come back with the report's Undo: that is `reported`.
+    if (!before) {
+        return takenByReport(id)
+            ? { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } }
+            : { status: 404, json: { ...keyed('Flashcard not found'), conflict: 'deleted' } };
+    }
     // The two traces are one memory state: a fast trace written beside a slow
     // one from another review would describe neither. The scheduler and the
     // undo snapshot always send both.

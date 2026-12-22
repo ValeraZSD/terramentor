@@ -563,6 +563,10 @@ ok('a model-written card is deleted, its rating out of the observation (2/3)', r
     && db.prepare('SELECT deleted_by FROM flashcards WHERE id = ?').pluck().get(C[4]) === 'app'
     && cardRow()?.score === 2 && cardRow()?.total === 3 && rc5.json.report.canRewrite === true && rc5.json.report.editable === false,
     JSON.stringify({ s: rc5.status, row: db.prepare('SELECT deleted_at, deleted_by FROM flashcards WHERE id = ?').get(C[4]), obs: cardRow(), r: rc5.json?.report && { c: rc5.json.report.canRewrite, e: rc5.json.report.editable } }));
+// It is gone while the report stands, and back with its Undo: a rating's undo
+// is told "reported" and kept, never "deleted" and let go.
+const undoTaken = await call('PUT', `/api/ai/flashcards/${C[4]}`, { undo_review: true });
+ok('an undo of its rating is refused as reported, not as deleted', undoTaken.status === 409 && undoTaken.json?.conflict === 'reported', JSON.stringify([undoTaken.status, undoTaken.json]));
 await undo(rc5.json.report.id);
 ok('Undo restores the card, its review log and the observation', !!db.prepare('SELECT 1 FROM live_flashcards WHERE id = ?').get(C[4])
     && db.prepare('SELECT COUNT(*) AS n FROM review_log WHERE card_id = ?').get(C[4]).n === 1 && same(cardRow(), cardRowBefore));
