@@ -1,10 +1,11 @@
 // Mastery: per-topic state, quiz and drill evidence, the mastery check, the daily plan.
 import db from '../database.js';
 import {
-    ATTEMPT_ID_ERROR, AttemptReusedError, getNodeMasteryDetail, getProjectMasteryStats, readAttemptId, recordOnce, updateMasteryFromAttempt,
+    ATTEMPT_ID_ERROR, AttemptReusedError, getNodeMasteryDetail, getProjectMasteryStats, readAttemptId, recordOnce, recordedOnce, updateMasteryFromAttempt,
 } from '../mastery.js';
+import { answerIs } from '../answerTime.js';
 import { recordMasteryCheck } from '../masteryCheck.js';
-import { AnswerLogError, logAnswers, readTiming, verdictOf } from '../answerLog.js';
+import { AnswerLogError, isLogged, logAnswers, readTiming, verdictOf } from '../answerLog.js';
 import { getEvidenceTrail } from '../evidenceTrail.js';
 import { masteryCheckTarget } from '../today.js';
 import { generateDailyPlan, getGhostQuestions } from '../dailyPlan.js';
@@ -135,12 +136,16 @@ app.post('/api/answer-log/widget', (req, res) => {
     if (!Number.isInteger(nodeId) || nodeId < 1) return res.status(400).json(apiError('nodeId is required'));
     const attemptId = readAttemptId(req.body?.attemptId);
     if (!attemptId) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
+    if (isLogged('widget', attemptId)) {
+        answerIs('recorded');
+        return res.json({ ok: true, duplicate: true });
+    }
     if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
     const measures = req.body?.measures;
     if (measures != null && (typeof measures !== 'object' || Array.isArray(measures))) return res.status(400).json(apiError('measures must be an object'));
     const build = typeof req.body?.build === 'string' && WIDGET_BUILD.test(req.body.build) ? req.body.build : null;
     try {
-        const written = logAnswers('widget', attemptId, [{
+        logAnswers('widget', attemptId, [{
             nodeId,
             format: 'widget',
             response: req.body?.response ?? null,
@@ -149,7 +154,8 @@ app.post('/api/answer-log/widget', (req, res) => {
             ...(build ? { knobs: { build } } : {}),
             ...readTiming(req.body?.timing),
         }]);
-        res.json({ ok: true, ...(written ? {} : { duplicate: true }) });
+        answerIs('recorded');
+        res.json({ ok: true });
     } catch (err) {
         if (err instanceof AnswerLogError) return res.status(400).json(apiError(err.message));
         res.status(500).json(errorBody(err));
@@ -158,7 +164,8 @@ app.post('/api/answer-log/widget', (req, res) => {
 
 /**
  * The last full round of each drill on a topic, read off the evidence rows so
- * there is no second record to disagree.
+ * there is no second record to disagree. Last by when it was done: a round can
+ * arrive after a later one (server/answerTime.js).
  */
 app.get('/api/nodes/:nodeId/drill-scores', (req, res) => {
     const nodeId = Number(req.params.nodeId);
@@ -168,7 +175,7 @@ app.get('/api/nodes/:nodeId/drill-scores', (req, res) => {
         FROM mastery_evidence
         WHERE node_id = ? AND evidence_type = 'drill'
           AND json_valid(metadata) AND json_extract(metadata, '$.drillKey') IS NOT NULL
-        ORDER BY id
+        ORDER BY julianday(created_at), id
     `).all(nodeId);
     const out = {};
     for (const r of rows) out[r.drill_key] = { correct: r.score, total: r.total, at: r.created_at };
@@ -188,10 +195,13 @@ app.post('/api/projects/:projectId/mastery/mastery-check', (req, res) => {
     const { score, total } = attempt;
     const attemptId = readAttemptId(req.body.attemptId);
     if (attemptId === undefined) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
-    // Recorded only where it could have been drawn: on a topic.
-    const target = masteryCheckTarget(nodeId);
-    if (target.refused) return res.status(target.httpStatus).json({ ...keyed(target.refused), code: target.code });
     try {
+        // Recorded only where it could have been drawn: on a topic. A check
+        // already recorded returns its outcome, whatever became of the topic.
+        const target = masteryCheckTarget(nodeId);
+        if (target.refused && !recordedOnce('mastery_check', attemptId, `node:${Number(nodeId)}`)) {
+            return res.status(target.httpStatus).json({ ...keyed(target.refused), code: target.code });
+        }
         // Write logic is in server/masteryCheck.js, shared with the agent
         // host's check.
         const { duplicate, outcome } = recordMasteryCheck({
