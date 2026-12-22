@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
-    Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
+    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2,
+    Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
-import { ItemQuote, ReportedNote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
+import { ItemQuote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
+import { ActionBlock, ActionFoot, ActionState, ActionToggle } from './ActionBlock';
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
 import type { ItemReport, ItemReportTarget } from '../utils/itemReports';
 import { FileGlyph } from './attachments/AttachmentChips';
@@ -108,40 +109,23 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
     const { t } = useTranslation();
     if (check === null) return null;
     if (check === undefined) {
-        return (
-            <p className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                {what === 'card' ? t("Checking the answer…") : t("Opening the page…")}
-            </p>
-        );
+        return <ActionState tone="busy">{what === 'card' ? t("Checking the answer…") : t("Opening the page…")}</ActionState>;
     }
     // A passed check says nothing: the button being there is the result.
     if (check.verdict === 'ok') return null;
     // A preview never opens the model's address (server/assistantChecks.js
     // `peekLink`); the Save press does, and this line says so.
-    if (check.unopened) {
-        return (
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-                {t("Saving checks that the page opens.")}
-            </p>
-        );
-    }
+    if (check.unopened) return <ActionState plain>{t("Saving checks that the page opens.")}</ActionState>;
     if (check.verdict === 'disputed') {
         return (
-            <p className="inline-flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-300">
-                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <ActionState tone="warning">
                 {what === 'card' && check.detail?.answer
                     ? t("Not offered: this answer looks wrong. A second AI, not shown it, answered “{{answer}}”, and when shown both answers it chose that one.", { answer: check.detail.answer })
                     : t("Not offered: {{reason}}.", { reason: check.reason })}
-            </p>
+            </ActionState>
         );
     }
-    return (
-        <p className="inline-flex items-start gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-            {t("Not checked: {{reason}}.", { reason: check.reason })}
-        </p>
-    );
+    return <ActionState tone="unsure">{t("Not checked: {{reason}}.", { reason: check.reason })}</ActionState>;
 }
 
 /**
@@ -239,47 +223,37 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
     return { outcome, busy, similar, inactive, add, undo };
 }
 
-/** Add card with what the check said beside it, then Added / Undo: the foot of every offered card. */
-function CardAddFoot({ state, check, className = '' }: { state: ReturnType<typeof useCardAdd>; check: AssistantCheck | undefined; className?: string }) {
+/** What the check said and Add card, then Added and Undo: the foot of every offered card. */
+function CardAddFoot({ state, check, inset }: { state: ReturnType<typeof useCardAdd>; check: AssistantCheck | undefined; inset?: boolean }) {
     const { t } = useTranslation();
     const { outcome, busy, similar, inactive, add, undo } = state;
+    const added = outcome?.state === 'added';
+    const undone = outcome?.state === 'undone';
+    const offered = !outcome || undone;
+    const refused = offered && check?.verdict === 'disputed';
     return (
         <>
             {!outcome && (similar || inactive) && (
-                <div className={`${className} space-y-1 text-sm text-slate-500 dark:text-slate-400`}>
+                <div className={cx('space-y-1 text-help text-muted', inset !== false && 'px-3 pb-2')}>
                     {similar && <p>{t("You already have a similar card: “{{front}}”", { front: similar })}</p>}
                     {inactive && <p>{t("This course is not active, so the card will not come up in your reviews.")}</p>}
                 </div>
             )}
-            {/* The check's result stands beside the button it unlocks; the
-                button itself says the card is not added yet. Where the row
-                is too narrow the line wraps ABOVE the button (wrap-reverse):
-                under it, it reads as what pressing did. */}
-            <div className={`${className} flex ${outcome ? 'flex-wrap' : 'flex-wrap-reverse'} items-center gap-2 empty:hidden`}>
-                {(!outcome || outcome.state === 'undone') && check?.verdict === 'disputed' ? (!outcome && <CheckLine check={check} what="card" />) : !outcome || outcome.state === 'undone' ? (
-                    <>
-                        <Button size="sm" variant="neutral" icon={<Layers className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={check === undefined} onClick={add}>{t("Add card")}</Button>
-                        {!outcome && <CheckLine check={check} what="card" />}
-                        {outcome?.state === 'undone' && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Removed")}</span>}
-                    </>
-                ) : outcome.state === 'existed' ? (
-                    <span className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                        <Check className="w-4 h-4" aria-hidden="true" />{t("Already one of your cards")}
-                    </span>
-                ) : outcome.state === 'kept' ? (
-                    <span className="inline-flex items-start gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                        <Check className="w-4 h-4 mt-0.5 shrink-0 text-accent-fg" aria-hidden="true" />
-                        {t("Kept: you have reviewed this card since, so its history stays. To delete it, open it where you review it.")}
-                    </span>
-                ) : (
-                    <>
-                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                            <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Added")}
-                        </span>
-                        <Button size="sm" variant="quiet" icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={undo}>{t("Undo")}</Button>
-                    </>
+            <ActionFoot
+                inset={inset}
+                state={added ? <ActionState tone="done">{t("Added")}</ActionState>
+                    : outcome?.state === 'existed' ? <ActionState>{t("Already one of your cards")}</ActionState>
+                        : outcome?.state === 'kept' ? <ActionState tone="done">{t("Kept: you have reviewed this card since, so its history stays. To delete it, open it where you review it.")}</ActionState>
+                            : undone && !refused ? <ActionState plain>{t("Removed")}</ActionState>
+                                : <CheckLine check={check} what="card" />}
+            >
+                {(added || (offered && !refused)) && (
+                    <ActionToggle
+                        done={added} again={undone} busy={busy} disabled={!added && check === undefined}
+                        icon={Layers} label={t("Add card")} againLabel={t("Add again")} onDo={add} onUndo={undo}
+                    />
                 )}
-            </div>
+            </ActionFoot>
         </>
     );
 }
@@ -290,31 +264,22 @@ function CardPreview({ card, label, turnKey, index, check }: { card: CardProposa
     const { outcome } = state;
 
     return (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 truncate">
-                    {t("New card for {{topic}}", { topic: label.title })}
-                    <span> · {label.projectName}</span>
-                </span>
-            </div>
+        <ActionBlock icon={Layers} heading={<>{t("New card for {{topic}}", { topic: label.title })}<span> · {label.projectName}</span></>}>
             <div className="px-3 py-2 space-y-2">
-                <Markdown content={card.front} className="text-sm leading-6 font-medium text-slate-800 dark:text-slate-100" />
-                <div className="border-t border-slate-200 dark:border-slate-700" />
+                <Markdown content={card.front} className="text-help leading-6 font-medium text-strong" />
+                <div className="border-t border-line" />
                 {/* A back the check rejected is still shown — the learner may
                     want to see what was claimed — but never as an answer. */}
                 <Markdown
                     content={card.back}
                     className={check?.verdict === 'disputed' && !outcome
-                        ? 'text-sm leading-6 text-slate-500 dark:text-slate-400 line-through'
-                        : 'text-sm leading-6 text-slate-700 dark:text-slate-200'}
+                        ? 'text-help leading-6 text-muted line-through'
+                        : 'text-help leading-6 text-normal'}
                 />
-                {card.extra && <Markdown content={card.extra} className="text-sm leading-6 text-slate-500 dark:text-slate-400" />}
+                {card.extra && <Markdown content={card.extra} className="text-help leading-6 text-muted" />}
             </div>
-            <div className="px-3 pb-3 space-y-2">
-                <CardAddFoot state={state} check={check} />
-            </div>
-        </div>
+            <CardAddFoot state={state} check={check} />
+        </ActionBlock>
     );
 }
 
@@ -345,14 +310,14 @@ export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardPro
     if (!label) return null;
     return (
         <div className="not-prose space-y-2">
-            <p className="inline-flex max-w-full items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+            <p className="inline-flex max-w-full items-center gap-2 text-help text-muted">
                 <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 truncate" title={`${label.title} · ${label.projectName}`}>
                     {t("As a card for {{topic}}", { topic: label.title })}
                     <span> · {label.projectName}</span>
                 </span>
             </p>
-            <CardAddFoot state={state} check={check} />
+            <CardAddFoot state={state} check={check} inset={false} />
         </div>
     );
 }
@@ -467,7 +432,9 @@ function useAppliedChange({ kind, targetId, projectId, changes, outcomeKey, sour
         setBusy(true);
         try {
             const r = await api.undoAssistantEdit(outcome.editId);
-            if (r.current) setCurrent(r.current);
+            // Undone elsewhere first, or the target is deleted: the answer
+            // carries no values, so they are read, never assumed.
+            setCurrent(r.current ?? await api.getAssistantTarget(kind, targetId).catch(() => 'missing' as const));
             setOutcome({ ...outcome, state: 'undone', kept: r.kept });
             if (kind === 'project' || kind === 'topic') void loadProjects({ silent: true });
         } catch (e) {
@@ -480,51 +447,42 @@ function useAppliedChange({ kind, targetId, projectId, changes, outcomeKey, sour
 /** Something moved since the preview was drawn: Apply would now replace a newer
  *  value, so this is said as loudly as a refusal. */
 function StaleNote({ text }: { text: string }) {
-    return (
-        <p className="inline-flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-            {text}
-        </p>
-    );
+    return <p><ActionState tone="warning">{text}</ActionState></p>;
 }
 
-/** Apply, Applied + Undo, Undone + Apply: the foot of every change preview. */
-function ApplyFoot({ outcome, busy, inPlace, canApply, onApply, onUndo, applyLabel, appliedLabel }: {
-    outcome: EditOutcome | undefined; busy: boolean; inPlace: boolean; canApply: boolean;
+/**
+ * Where the change stands and its one button: Apply, Undo, Apply again.
+ *
+ * After an Undo the button is back where it was, so the foot says why. An Undo
+ * that kept fields changed since says so above it, and "back as it was" would
+ * contradict that. One read back after a reload has no `kept` on record, so
+ * it says only that it was undone.
+ */
+function ApplyFoot({ outcome, stale, busy, inPlace, canApply, onApply, onUndo, applyLabel, appliedLabel }: {
+    outcome: Pick<EditOutcome, 'state' | 'kept'> | undefined;
+    /** The last press was refused because the target had moved: its note says what happened. */
+    stale: boolean;
+    busy: boolean; inPlace: boolean; canApply: boolean;
     onApply: () => void; onUndo: () => void; applyLabel: string; appliedLabel: string;
 }) {
     const { t } = useTranslation();
-    if (outcome?.state === 'applied') {
-        return (
-            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                    <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{appliedLabel}
-                </span>
-                <Button size="sm" variant="quiet" icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={onUndo}>{t("Undo")}</Button>
-            </div>
-        );
-    }
-    // Nothing left to apply (every field refused) is not "already like this".
-    if (!canApply) return null;
-    if (inPlace && !outcome) {
-        return (
-            <p className="inline-flex items-center gap-1.5 px-3 pb-3 text-sm text-slate-500 dark:text-slate-400">
-                <Check className="w-4 h-4" aria-hidden="true" />{t("Already like this")}
-            </p>
-        );
-    }
+    const applied = outcome?.state === 'applied';
+    const undone = outcome?.state === 'undone' && !stale;
+    // Every field refused leaves nothing to apply, which is not "already like this".
+    const settled = !applied && canApply && inPlace;
+    // Nothing to say and nothing to press: the caller's padding still ends the box.
+    if (!applied && !undone && !canApply) return <div />;
     return (
-        <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-            <Button size="sm" variant="neutral" icon={<Check className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={inPlace} onClick={onApply}>{applyLabel}</Button>
-            {/* The heading and the button say nothing is done yet; after an
-                Undo the same button is back, so say why. An Undo that kept
-                fields changed since says so above, and "back as it was"
-                would contradict it. An Undo read back after a reload has
-                no `kept` on record, so it claims nothing. */}
-            {outcome?.state === 'undone' && outcome.kept?.length === 0 && (
-                <span className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</span>
+        <ActionFoot
+            state={applied ? <ActionState tone="done">{appliedLabel}</ActionState>
+                : settled ? <ActionState>{t("Already like this")}</ActionState>
+                    : !undone || outcome.kept?.length ? null
+                        : <ActionState plain>{outcome.kept ? t("Undone: it is back as it was.") : t("Undone")}</ActionState>}
+        >
+            {(applied || (canApply && !settled)) && (
+                <ActionToggle done={applied} again={undone} busy={busy} icon={Check} label={applyLabel} onDo={onApply} onUndo={onUndo} />
             )}
-        </div>
+        </ActionFoot>
     );
 }
 
@@ -573,9 +531,10 @@ interface PairRow { key: string; label?: string; before: ReactNode; after: React
  * fix (CompareCard.tsx): "Now" beside "After you apply" with the arrow line
  * between them, only what changes in it, and only the words that change
  * marked (struck red on the left, green on the right), so both sides read
- * alike and the difference is the marks. Side by side where the box has room,
- * one above the other where it does not (a phone's drawer); measured on the
- * box, never the window.
+ * alike and the difference is the marks. Side by side where the box has room
+ * for two columns of text, or where both sides fit on one line each however
+ * narrow it is (a short title on a phone); one above the other where they do
+ * not. Measured on the box, never the window.
  */
 function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     const { t } = useTranslation();
@@ -583,27 +542,54 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     const id = useId();
     const width = useElementWidth(ref);
     const rootPx = useRootFontSize();
-    // About 10rem of text in each column once the padding, the line and the
-    // room beside the arrow are taken: a tile and a short name side by side.
-    const wide = width > 0 && width >= 26 * rootPx;
+    // What the wider side takes with nothing wrapped, whichever way it is drawn now.
+    const [need, setNeed] = useState(0);
+    useLayoutEffect(() => {
+        const box = ref.current;
+        if (!box) return;
+        const sides = [...box.querySelectorAll<HTMLElement>('[data-change-text]')];
+        // Unwrapped text is shorter, and a chat scrolled to its end would jump
+        // up by the difference: the box keeps its height while it is measured.
+        box.style.height = `${box.getBoundingClientRect().height}px`;
+        const widths = sides.map(el => {
+            el.style.width = 'max-content';
+            const w = el.getBoundingClientRect().width;
+            el.style.width = '';
+            return w;
+        });
+        box.style.height = '';
+        setNeed(Math.ceil(Math.max(0, ...widths)));
+    });
+    // A column's text is half the box less its padding (px-3 and pe-5 / ps-5) and the line.
+    const fits = need > 0 && need <= (width - 1) / 2 - 2 * rootPx;
+    // Or about 10rem of text in each column, enough to wrap well: a tile and a short name.
+    const wide = width > 0 && (width >= 26 * rootPx || fits);
     // Once applied, the box is a record: "Before" and "After", never "Now".
+    // The other state's words keep their room, so a press never turns the pair.
     const names = applied ? [t("Before"), t("After")] : [t("Now"), t("After you apply")];
+    const otherNames = applied ? [t("Now"), t("After you apply")] : [t("Before"), t("After")];
     const side = (i: 0 | 1, className: string) => (
         <div role="group" aria-labelledby={`${id}-side-${i}`} data-change-side={i} className={`min-w-0 ${className}`}>
-            <p id={`${id}-side-${i}`} className="flex min-h-8 items-center text-xs font-medium text-slate-500 dark:text-slate-400">{names[i]}</p>
-            <div className="space-y-2">
-                {rows.map(r => (
-                    // A course's own words may run the other way from the interface.
-                    <div key={r.key} dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
-                        {r.label && <p className="text-xs text-slate-500 dark:text-slate-400">{r.label}</p>}
-                        {i === 0 ? r.before : r.after}
-                    </div>
-                ))}
+            <div data-change-text>
+                <p
+                    id={`${id}-side-${i}`} data-other={otherNames[i]}
+                    className="grid min-h-8 items-center text-xs font-medium text-muted after:invisible after:content-[attr(data-other)] after:[grid-area:1/1]"
+                >
+                    <span className="[grid-area:1/1]">{names[i]}</span>
+                </p>
+                <div className="space-y-2">
+                    {rows.map(r => (
+                        <div key={r.key} className="min-w-0 break-words text-help text-strong">
+                            {r.label && <p className="text-xs text-muted">{r.label}</p>}
+                            {i === 0 ? r.before : r.after}
+                        </div>
+                    ))}
+                </div>
             </div>
         </div>
     );
     return (
-        <div ref={ref} data-change-pair className={cx('border-y border-slate-200 dark:border-slate-700', wide && 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
+        <div ref={ref} data-change-pair className={cx('border-b border-line', wide && 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
             {side(0, wide ? 'px-3 pt-1 pb-3 pe-5' : 'px-3 pt-1 pb-4')}
             <PairSeam wide={wide} flow={0} tallNames={false} />
             {side(1, wide ? 'px-3 pt-1 pb-3 ps-5' : 'px-3 pt-4 pb-3')}
@@ -611,12 +597,24 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     );
 }
 
-/** A text's two versions, each with the words the other lacks marked. */
+/** Text in its own direction, on the side the interface reads from: once it
+ *  wraps, a left-to-right text in an Arabic box would jump to the other edge. */
+const OWN_WAY = 'inline-block max-w-full [text-align:-webkit-match-parent] [text-align:match-parent]';
+
+/** The heading of a change, and what it says once pressed. */
+const headings = (applied: boolean, done: string, offered: string) =>
+    applied ? { heading: done, otherHeading: offered } : { heading: offered, otherHeading: done };
+
+/**
+ * A text's two versions, each with the words the other lacks marked. A
+ * course's own words may run the other way from the interface: each reads in
+ * its own direction and stays on the interface's start edge, as `OwnLine` does.
+ */
 function markedTexts(before: string, after: string, className = ''): [ReactNode, ReactNode] {
     const [a, b] = markedPair(before, after);
     return [
-        <div className={className}><MarkedText runs={a} mark="del" /></div>,
-        <div className={className}><MarkedText runs={b} mark="ins" /></div>,
+        <div className={className}><span dir="auto" className={OWN_WAY}><MarkedText runs={a} mark="del" /></span></div>,
+        <div className={className}><span dir="auto" className={OWN_WAY}><MarkedText runs={b} mark="ins" /></span></div>,
     ];
 }
 
@@ -645,7 +643,7 @@ function courseRows(t: TFunction, was: CourseValues, will: CourseValues, changed
     const text = markedTexts;
     if (changed.has('name') || look) {
         const [nameA, nameB] = text(String(was.name ?? ''), String(will.name ?? ''), 'font-semibold');
-        const [lookA, lookB] = look ? text(words(was), words(will), 'text-slate-600 dark:text-slate-300') : [null, null];
+        const [lookA, lookB] = look ? text(words(was), words(will), 'text-secondary') : [null, null];
         const course = (v: CourseValues, name: ReactNode, lookWords: ReactNode) => (
             <div className="flex min-w-0 items-center gap-2.5">
                 <CourseTile icon={String(v.icon ?? '')} color={String(v.color ?? '')} />
@@ -657,7 +655,7 @@ function courseRows(t: TFunction, was: CourseValues, will: CourseValues, changed
     if (changed.has('description')) {
         const a = String(was.description ?? '').trim();
         const b = String(will.description ?? '').trim();
-        const none = <p className="italic text-slate-500 dark:text-slate-400">{t("No description")}</p>;
+        const none = <p className="italic text-muted">{t("No description")}</p>;
         const [da, db] = text(a, b);
         rows.push({ key: 'description', label: t(FIELD_LABEL.get('description')!), before: a ? da : none, after: b ? db : none });
     }
@@ -709,35 +707,29 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
     );
 
     return (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                <Pencil className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 truncate">{change.outcome?.state === 'applied'
-                    ? t("Changed “{{course}}”", { course: courseName })
-                    : t("Suggested change for “{{course}}”", { course: courseName })}</span>
-            </div>
+        <ActionBlock
+            icon={Pencil}
+            {...headings(change.outcome?.state === 'applied', t("Changed “{{course}}”", { course: courseName }), t("Suggested change for “{{course}}”", { course: courseName }))}
+        >
             {/* What was asked for and refused, before the pair: read after
                 it, the pair had already promised the missing icon. */}
-            <div className="px-3 pt-2 space-y-2 empty:hidden">
+            <div className="px-3 pt-2.5 space-y-2 empty:hidden">
                 {proposal.refused.map(r => (
-                    <p key={r.field} className="inline-flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-300">
-                        <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                    <p key={r.field}><ActionState tone="warning">
                         {r.field === 'icon' ? t("“{{value}}” is not one of the app's icons, so the icon stays as it is.", { value: r.value })
                             : r.field === 'color' ? t("“{{value}}” is not a colour the app can paint, so the colour stays as it is.", { value: r.value })
                                 : t("“{{value}}” is not a value the app accepts for this, so it stays as it is.", { value: r.value })}
-                    </p>
+                    </ActionState></p>
                 ))}
             </div>
             {/* Every field refused: the notes above say so, and an empty pair
                 would promise a change. */}
             {rows.length > 0 && (
-                <div className="mt-2">
-                    <ChangePair applied={change.outcome?.state === 'applied'} rows={rows} />
-                </div>
+                <ChangePair applied={change.outcome?.state === 'applied'} rows={rows} />
             )}
             <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {'status' in proposal.changes && nextStatus !== String(was('status')) && nextStatus !== 'active' && (
-                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                    <p className="text-help text-secondary">
                         {nextStatus === 'archived'
                             ? t("An archived course leaves your lists and your reviews. Nothing in it is deleted, and it can be restored.")
                             : t("A finished course moves to Finished. Nothing in it is deleted.")}
@@ -745,7 +737,7 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
                 )}
                 {change.note && <StaleNote text={change.note} />}
                 {change.outcome?.state === 'undone' && !!change.outcome.kept?.length && (
-                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                    <p className="text-help text-secondary">
                         {t("Kept what you changed since: {{fields}}. The rest is back as it was.", {
                             fields: change.outcome.kept.map(f => t(FIELD_LABEL.get(f) ?? f)).join(', '),
                         })}
@@ -754,13 +746,13 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
             </div>
             <div className="pt-3 empty:hidden">
                 <ApplyFoot
-                    outcome={change.outcome} busy={change.busy} inPlace={change.inPlace}
+                    outcome={change.outcome} stale={!!change.note} busy={change.busy} inPlace={change.inPlace}
                     canApply={Object.keys(proposal.changes).length > 0}
                     onApply={change.apply} onUndo={change.undo}
                     applyLabel={applyLabel} appliedLabel={t("Applied")}
                 />
             </div>
-        </div>
+        </ActionBlock>
     );
 }
 
@@ -783,28 +775,22 @@ function TopicChangePreview({ proposal, label, turnKey, index }: { proposal: Top
     if (change.missing || !change.current) return null;
     const was = change.outcome?.state === 'applied' ? change.outcome.before.title : change.current.title;
     return (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                <Pencil className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 truncate">{t("Rename a topic in {{course}}", { course: label.projectName })}</span>
-            </div>
-            <div className="mt-2">
-                <ChangePair applied={change.outcome?.state === 'applied'} rows={[titleRow(String(was ?? ''), proposal.title)]} />
-            </div>
+        <ActionBlock icon={Pencil} heading={t("Rename a topic in {{course}}", { course: label.projectName })}>
+            <ChangePair applied={change.outcome?.state === 'applied'} rows={[titleRow(String(was ?? ''), proposal.title)]} />
             <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {change.note && <StaleNote text={change.note} />}
                 {change.outcome?.state === 'undone' && !!change.outcome.kept?.length && (
-                    <p className="text-sm text-slate-600 dark:text-slate-300">{t("Kept: you renamed it again since.")}</p>
+                    <p className="text-help text-secondary">{t("Kept: you renamed it again since.")}</p>
                 )}
             </div>
             <div className="pt-3 empty:hidden">
                 <ApplyFoot
-                    outcome={change.outcome} busy={change.busy} inPlace={change.inPlace} canApply
+                    outcome={change.outcome} stale={!!change.note} busy={change.busy} inPlace={change.inPlace} canApply
                     onApply={change.apply} onUndo={change.undo}
                     applyLabel={t("Rename")} appliedLabel={t("Renamed")}
                 />
             </div>
-        </div>
+        </ActionBlock>
     );
 }
 
@@ -843,10 +829,10 @@ function heldWords(t: TFunction, num: (n: number) => string, f: OutlineFacts | u
     return out.join(' · ');
 }
 
-const ADDED = 'text-emerald-700 dark:text-emerald-300';
-const DELETED = 'text-red-700 dark:text-red-300';
-const QUIET = 'text-slate-500 dark:text-slate-400';
-const MUTED = 'text-sm text-slate-600 dark:text-slate-300';
+const ADDED = 'text-success';
+const DELETED = 'text-danger';
+const QUIET = 'text-muted';
+const MUTED = 'text-help text-secondary';
 
 const ROW_ICON = { section: FolderPlus, add: Plus, move: MoveRight, describe: Pencil, remove: Trash2, skip: SkipForward } as const;
 /** What each row is, for a screen reader: sighted learners read it from the icon and the colour. */
@@ -918,7 +904,7 @@ function treeOrder(g: OutlineGroup): OutlineStep[] {
 
 function OutlineTreeItems({ items, applied, explained, nested }: { items: OutlineItem[]; applied: boolean; explained: Set<OutlineStep>; nested?: boolean }) {
     return (
-        <ul className={cx('space-y-1', nested && 'ms-2 border-s border-slate-200 ps-4 dark:border-slate-700')}>
+        <ul className={cx('space-y-1', nested && 'ms-2 border-s border-line ps-4')}>
             {items.map((it, i) => ('group' in it
                 ? <OutlineTreeGroup key={it.group.key} group={it.group} applied={applied} explained={explained} />
                 : <OutlineTreeRow key={i} step={it.step} applied={applied} explained={explained} />))}
@@ -942,7 +928,7 @@ function OutlineTreeGroup({ group, applied, explained }: { group: OutlineGroup; 
         <li {...(made ? { 'data-outline-step': 'section', 'data-ok': 'yes' } : {})} data-outline-group={group.place?.title ?? ''}>
             <div className="flex items-start gap-2 py-1">
                 <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', made ? ADDED : QUIET)} aria-hidden="true" />
-                <p dir="auto" className={cx('min-w-0 break-words text-sm font-medium', made ? ADDED : 'text-slate-700 dark:text-slate-200')}>
+                <p dir="auto" className={cx('min-w-0 break-words text-help font-medium', made ? ADDED : 'text-normal')}>
                     {made && <span className="sr-only">{t(ROW_WORD.section)}: </span>}
                     {group.place?.title}
                     {group.becomes && <span className={cx('font-normal', QUIET)}> · {t("becomes a section")}</span>}
@@ -958,7 +944,7 @@ function OutlineTreeRow({ step: s, applied, explained, group, children }: { step
     const { t } = useTranslation();
     const num = useNumberFormat();
     const Icon = ROW_ICON[s.op] ?? Pencil;
-    const tone = s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : 'text-slate-800 dark:text-slate-100';
+    const tone = s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : 'text-strong';
     const held = heldWords(t, num, s.facts);
     const where: string[] = [];
     if (s.op === 'move') {
@@ -977,7 +963,7 @@ function OutlineTreeRow({ step: s, applied, explained, group, children }: { step
         <li data-outline-step={s.op} data-ok="yes" {...(group !== undefined ? { 'data-outline-group': group } : {})} className="flex gap-2 py-1">
             <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : QUIET)} aria-hidden="true" />
             <div className="min-w-0 flex-1 space-y-1">
-                <p dir="auto" className="break-words text-sm">
+                <p dir="auto" className="break-words text-help">
                     <span className="sr-only">{t(ROW_WORD[s.op])}: </span>
                     {s.op === 'remove'
                         ? <del className={cx('font-medium', tone)}>{s.title}</del>
@@ -989,12 +975,12 @@ function OutlineTreeRow({ step: s, applied, explained, group, children }: { step
                     const [was, will] = markedTexts(String(s.was ?? '').trim(), String(s.description ?? ''));
                     return (
                         <div className="grid gap-1.5">
-                            <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
-                                <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("Before") : t("Now")}</p>
-                                {String(s.was ?? '').trim() ? was : <p className="italic text-slate-500 dark:text-slate-400">{t("No description")}</p>}
+                            <div className="min-w-0 break-words text-help text-strong">
+                                <p className="text-xs text-muted">{applied ? t("Before") : t("Now")}</p>
+                                {String(s.was ?? '').trim() ? was : <p className="italic text-muted">{t("No description")}</p>}
                             </div>
-                            <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
-                                <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("After") : t("After you apply")}</p>
+                            <div className="min-w-0 break-words text-help text-strong">
+                                <p className="text-xs text-muted">{applied ? t("After") : t("After you apply")}</p>
                                 {will}
                             </div>
                         </div>
@@ -1015,9 +1001,9 @@ function OutlineTreeRow({ step: s, applied, explained, group, children }: { step
                             {topics.map(x => {
                                 const words = heldWords(t, num, x.facts);
                                 return (
-                                    <li key={x.id} dir="auto" className="text-sm text-slate-700 dark:text-slate-200">
+                                    <li key={x.id} dir="auto" className="text-help text-normal">
                                         <span className="font-medium">{x.title}</span>
-                                        {words && <span className="text-slate-500 dark:text-slate-400"> · {words}</span>}
+                                        {words && <span className="text-muted"> · {words}</span>}
                                     </li>
                                 );
                             })}
@@ -1050,7 +1036,7 @@ function OutlineRefused({ steps }: { steps: OutlineStep[] }) {
     if (!steps.length) return null;
     return (
         <div data-outline-refused className="px-3 pt-3">
-            <p className="flex items-center gap-1.5 text-sm font-medium text-amber-700 dark:text-amber-300">
+            <p className="flex items-center gap-1.5 text-help font-medium text-warning">
                 <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {t("Not done")}
             </p>
@@ -1059,7 +1045,7 @@ function OutlineRefused({ steps }: { steps: OutlineStep[] }) {
                     // The kind of step for a screen reader; no icon, since a grey + here would read as "added".
                     return (
                         <li key={i} data-outline-step={s.op} data-ok="no">
-                            <p dir="auto" className="min-w-0 break-words text-sm text-slate-700 dark:text-slate-200">
+                            <p dir="auto" className="min-w-0 break-words text-help text-normal">
                                 {ROW_WORD[s.op] && <span className="sr-only">{t(ROW_WORD[s.op])}: </span>}
                                 {s.title && <span className="font-medium">{s.title}: </span>}
                                 {t(s.reason ?? '', s.params ?? {})}
@@ -1139,7 +1125,9 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
                 // The course moved since the preview was drawn: show what Apply
                 // would do now, and let the learner decide again.
                 setPlan(err.data.preview);
-                setNote(t("Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again."));
+                setNote(err.data.preview.steps.some(s => s.ok)
+                    ? t("Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again.")
+                    : t("Nothing was applied: the course changed after the assistant wrote this, and none of these changes can be made any more."));
             } else {
                 addToast('error', t("Could not apply the change"), e instanceof Error ? e.message : String(e));
             }
@@ -1161,16 +1149,13 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
     };
 
     return (
-        <div data-outline-preview className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-start gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                <ListTree className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                {/* The course's name in full: on a phone it is most of the line. */}
-                <span dir="auto" className="min-w-0 break-words">{applied
-                    ? t("Changed the outline of “{{course}}”", { course })
-                    : t("Suggested changes to the outline of “{{course}}”", { course })}</span>
-            </div>
+        // The course's name in full: on a phone it is most of the line.
+        <ActionBlock
+            data-outline-preview="" icon={ListTree}
+            {...headings(applied, t("Changed the outline of “{{course}}”", { course }), t("Suggested changes to the outline of “{{course}}”", { course }))}
+        >
             {steps.some(s => s.ok) && (
-                <div className="mt-2 border-y border-slate-200 px-3 py-2 dark:border-slate-700">
+                <div className="border-b border-line px-3 py-2">
                     {(() => {
                         const tree = outlineTree(steps);
                         return <OutlineTreeItems items={tree.items} applied={applied} explained={firstSkips(treeOrder(tree))} />;
@@ -1183,26 +1168,20 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
             <OutlineRefused steps={steps.filter(s => !s.ok)} />
             <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {note && <StaleNote text={note} />}
-                {/* With no plan to apply again the foot is empty: say it here. */}
-                {outcome?.state === 'undone' && !current && outcome.kept?.length === 0 && (
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</p>
-                )}
                 {outcome?.state === 'undone' && !!outcome.kept?.length && (
-                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                    <p className="text-help text-secondary">
                         {t("Kept as they are now: {{titles}}. The rest is back as it was.", { titles: listFormat(outcome.kept) })}
                     </p>
                 )}
             </div>
             <div className="pt-3 empty:hidden">
                 <ApplyFoot
-                    // A refused Apply after an Undo: its note says what happened, not "Undone".
-                    outcome={outcome && !(note && outcome.state === 'undone') ? { state: outcome.state, editId: outcome.editId, before: {}, kept: outcome.kept } : undefined}
-                    busy={busy} inPlace={false} canApply={applied || !!current?.steps.some(s => s.ok)}
+                    outcome={outcome} stale={!!note} busy={busy} inPlace={false} canApply={applied || busy || !!current?.steps.some(s => s.ok)}
                     onApply={apply} onUndo={undo}
                     applyLabel={t("Apply")} appliedLabel={t("Applied")}
                 />
             </div>
-        </div>
+        </ActionBlock>
     );
 }
 
@@ -1269,20 +1248,18 @@ function LinkPreview({ link, label, turnKey, index, check: previewed }: { link: 
         } finally { setBusy(false); }
     };
     const refused = check?.verdict === 'disputed';
+    const saved = outcome?.state === 'saved';
+    const undone = outcome?.state === 'undone';
 
     return (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                <Link2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 truncate">{t("A page for {{topic}}", { topic: label.title })}<span> · {label.projectName}</span></span>
-            </div>
+        <ActionBlock icon={Link2} heading={<>{t("A page for {{topic}}", { topic: label.title })}<span> · {label.projectName}</span></>}>
             <div className="px-3 py-2 space-y-1">
-                <p className="text-sm leading-6 font-medium text-slate-800 dark:text-slate-100 break-words">{title}</p>
+                <p className="text-help leading-6 font-medium text-strong break-words">{title}</p>
                 {/* A page that is not there is not a place to send anyone:
                     its address stays as text. */}
-                <p className="text-sm">
+                <p className="text-help">
                     {refused ? (
-                        <span className="block truncate text-slate-500 dark:text-slate-400">{link.url.replace(/^https?:\/\//, '')}</span>
+                        <span className="block truncate text-muted">{link.url.replace(/^https?:\/\//, '')}</span>
                     ) : (
                         <a
                             href={link.url} target="_blank" rel="noopener noreferrer"
@@ -1297,31 +1274,24 @@ function LinkPreview({ link, label, turnKey, index, check: previewed }: { link: 
                     <div className="pt-1"><CheckLine check={opened} what="link" /></div>
                 )}
             </div>
-            <div className={`flex ${outcome ? 'flex-wrap' : 'flex-wrap-reverse'} items-center gap-2 px-3 pb-3 empty:hidden`}>
-                {outcome?.state === 'saved' ? (
-                    <>
-                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                            <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Saved on the topic")}
-                        </span>
-                        <Button size="sm" variant="quiet" icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={undo}>{t("Undo")}</Button>
-                    </>
-                ) : outcome?.state === 'existed' ? (
-                    <span className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                        <Check className="w-4 h-4" aria-hidden="true" />{t("Already saved on this topic")}
-                    </span>
-                ) : refused ? (!outcome && <CheckLine check={check} what="link" />) : (
-                    <>
-                        <Button size="sm" variant="neutral" icon={<Link2 className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={check === undefined} onClick={save}>{t("Save link")}</Button>
-                        {/* Beside the button it unlocks, like a card's check. The
-                            page is opened by the Save press, so that is when the
-                            line says "Opening the page…"; the preview's own
-                            look-up opens nothing and shows nothing while it runs. */}
-                        {!outcome && <CheckLine check={busy ? undefined : (check ?? null)} what="link" />}
-                        {outcome?.state === 'undone' && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Removed")}</span>}
-                    </>
+            {/* The page is opened by the Save press, so that is when the line
+                says "Opening the page…"; the preview's own look-up opens
+                nothing and shows nothing while it runs. */}
+            <ActionFoot
+                state={saved ? <ActionState tone="done">{t("Saved on the topic")}</ActionState>
+                    : outcome?.state === 'existed' ? <ActionState>{t("Already saved on this topic")}</ActionState>
+                        : busy ? <CheckLine check={undefined} what="link" />
+                            : undone && !refused ? <ActionState plain>{t("Removed")}</ActionState>
+                                : <CheckLine check={check ?? null} what="link" />}
+            >
+                {(saved || ((!outcome || undone) && !refused)) && (
+                    <ActionToggle
+                        done={saved} again={undone} busy={busy} disabled={!saved && check === undefined}
+                        icon={Link2} label={t("Save link")} againLabel={t("Save again")} onDo={save} onUndo={undo}
+                    />
                 )}
-            </div>
-        </div>
+            </ActionFoot>
+        </ActionBlock>
     );
 }
 
@@ -1378,6 +1348,7 @@ function SavePreview({ save, attachment, heading, turnKey, index, conversationId
     // A picture is saved with words, or a later search has nothing to find it by.
     const needsWords = attachment.kind === 'image' && !save.description.trim();
     const title = save.title || attachment.name;
+    const saved = outcome?.state === 'saved';
     const doSave = async () => {
         setBusy(true);
         try {
@@ -1408,65 +1379,45 @@ function SavePreview({ save, attachment, heading, turnKey, index, conversationId
     };
 
     return (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                <BookmarkPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 truncate">{heading}</span>
-            </div>
+        <ActionBlock icon={BookmarkPlus} heading={heading}>
             <div className="flex gap-3 px-3 py-2">
                 {attachment.kind === 'image' ? (
-                    <img src={api.attachmentFileUrl(attachment.id)} alt="" className="w-16 h-16 shrink-0 rounded-lg object-cover border border-slate-200 dark:border-slate-600" />
+                    <img src={api.attachmentFileUrl(attachment.id)} alt="" className="w-16 h-16 shrink-0 rounded-lg object-cover border border-line" />
                 ) : (
-                    <span className="flex items-center justify-center w-16 h-16 shrink-0 rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                    <span className="flex items-center justify-center w-16 h-16 shrink-0 rounded-lg bg-fill text-secondary">
                         <FileGlyph fileType={attachment.fileType} name={attachment.name} className="w-6 h-6" />
                     </span>
                 )}
                 <div className="min-w-0 space-y-1">
-                    <p className="text-sm leading-6 font-medium text-slate-800 dark:text-slate-100 break-words">{title}</p>
+                    <p className="text-help leading-6 font-medium text-strong break-words">{title}</p>
                     {save.description && (
                         <>
-                            <p ref={descRef} className={cx('text-sm leading-6 text-slate-700 dark:text-slate-200 whitespace-pre-line break-words', !whole && 'line-clamp-3')}>{save.description}</p>
+                            <p ref={descRef} className={cx('text-help leading-6 text-normal whitespace-pre-line break-words', !whole && 'line-clamp-3')}>{save.description}</p>
                             {(cut || whole) && (
                                 <Button size="sm" variant="quiet" onClick={() => setWhole(w => !w)}>{whole ? t("Show less") : t("Show all")}</Button>
                             )}
                         </>
                     )}
-                    {needsWords && <p className="text-sm text-amber-700 dark:text-amber-300">{t("A picture is saved with words saying what it shows, and none came with this one. Ask the assistant to describe it.")}</p>}
+                    {needsWords && <p className="text-help text-warning">{t("A picture is saved with words saying what it shows, and none came with this one. Ask the assistant to describe it.")}</p>}
                 </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                {outcome?.state === 'saved' ? (
-                    <>
-                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                            <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Saved to the library")}
-                        </span>
-                        {outcome.projectId != null && <Button size="sm" variant="quiet" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpen(outcome.projectId!, outcome.nodeId ?? null)}>{t("Open")}</Button>}
-                        <Button size="sm" variant="quiet" icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={undo}>{t("Undo")}</Button>
-                    </>
-                ) : outcome?.state === 'existed' ? (
-                    <>
-                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                            <Check className="w-4 h-4" aria-hidden="true" />{t("Already saved there")}
-                        </span>
-                        {outcome.projectId != null && <Button size="sm" variant="quiet" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpen(outcome.projectId!, outcome.nodeId ?? null)}>{t("Open")}</Button>}
-                    </>
-                ) : outcome?.state === 'kept' ? (
-                    <>
-                        <span className="inline-flex items-start gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                            <Check className="w-4 h-4 mt-0.5 shrink-0 text-accent-fg" aria-hidden="true" />
-                            {t("Kept: you renamed or moved it since it was saved, so it stays in the library. To delete it, open it there.")}
-                        </span>
-                        {outcome.projectId != null && <Button size="sm" variant="quiet" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpen(outcome.projectId!, outcome.nodeId ?? null)}>{t("Open")}</Button>}
-                    </>
-                ) : (
-                    <>
-                        <Button size="sm" variant="neutral" icon={<BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={needsWords} onClick={doSave}>{t("Save")}</Button>
-                        {!outcome && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Nothing is saved until you press Save.")}</span>}
-                        {outcome?.state === 'undone' && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Removed")}</span>}
-                    </>
+            <ActionFoot
+                state={saved ? <ActionState tone="done">{t("Saved to the library")}</ActionState>
+                    : outcome?.state === 'existed' ? <ActionState>{t("Already saved there")}</ActionState>
+                        : outcome?.state === 'kept' ? <ActionState tone="done">{t("Kept: you renamed or moved it since it was saved, so it stays in the library. To delete it, open it there.")}</ActionState>
+                            : <ActionState plain>{outcome ? t("Removed") : t("Nothing is saved until you press Save.")}</ActionState>}
+            >
+                {outcome && outcome.state !== 'undone' && outcome.projectId != null && (
+                    <Button size="sm" variant="neutral" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpen(outcome.projectId!, outcome.nodeId ?? null)}>{t("Open")}</Button>
                 )}
-            </div>
-        </div>
+                {(!outcome || saved || outcome.state === 'undone') && (
+                    <ActionToggle
+                        done={saved} again={!!outcome} busy={busy} disabled={!saved && needsWords}
+                        icon={BookmarkPlus} label={t("Save")} againLabel={t("Save again")} onDo={doSave} onUndo={undo}
+                    />
+                )}
+            </ActionFoot>
+        </ActionBlock>
     );
 }
 
@@ -1592,41 +1543,28 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
             addToast('error', t("Could not take it out of About you"), e instanceof Error ? e.message : String(e));
         } finally { setBusy(false); }
     };
-    const editButton = (
-        <Button size="sm" variant="quiet" icon={<Pencil className="w-3.5 h-3.5" aria-hidden="true" />} onClick={onEdit}>{t("Edit")}</Button>
-    );
+    const added = outcome === 'added';
+    const existed = !!check.existed && !added;
 
     return (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                <UserRound className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0">{t("Remember this about you?")}</span>
-            </div>
-            <p className="px-3 py-2 text-sm leading-6 font-medium text-slate-800 dark:text-slate-100 break-words">{sentence}</p>
-            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                {check.existed && outcome !== 'added' ? (
-                    <>
-                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                            <Check className="w-4 h-4" aria-hidden="true" />{t("Already in About you")}
-                        </span>
-                        {editButton}
-                    </>
-                ) : outcome === 'added' ? (
-                    <>
-                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                            <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Added to About you")}
-                        </span>
-                        <Button size="sm" variant="quiet" icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={undo}>{t("Undo")}</Button>
-                        {editButton}
-                    </>
-                ) : (
-                    <>
-                        <Button size="sm" variant="neutral" icon={<Plus className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={add}>{t("Add to About you")}</Button>
-                        {outcome === 'undone' && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Removed")}</span>}
-                    </>
+        <ActionBlock icon={UserRound} heading={t("Remember this about you?")}>
+            <p className="px-3 py-2 text-help leading-6 font-medium text-strong break-words">{sentence}</p>
+            <ActionFoot
+                state={existed ? <ActionState>{t("Already in About you")}</ActionState>
+                    : added ? <ActionState tone="done">{t("Added to About you")}</ActionState>
+                        : outcome === 'undone' ? <ActionState plain>{t("Removed")}</ActionState> : null}
+            >
+                {(existed || added) && (
+                    <Button size="sm" variant="neutral" icon={<Pencil className="w-3.5 h-3.5" aria-hidden="true" />} onClick={onEdit}>{t("Edit")}</Button>
                 )}
-            </div>
-        </div>
+                {!existed && (
+                    <ActionToggle
+                        done={added} again={!!outcome} busy={busy}
+                        icon={Plus} label={t("Add to About you")} againLabel={t("Add again")} onDo={add} onUndo={undo}
+                    />
+                )}
+            </ActionFoot>
+        </ActionBlock>
     );
 }
 
@@ -1682,25 +1620,21 @@ export function CourseDraftProposals({ courses, onOpen }: { courses: CourseDraft
                     onOpen();
                 };
                 return (
-                    <div key={i} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-                        <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                            <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            {t("A new course")}
-                        </div>
+                    <ActionBlock key={i} icon={Plus} heading={t("A new course")}>
                         <div className="px-3 py-2 space-y-2">
                             <div className="flex items-center gap-2.5">
                                 <CourseTile icon={c.icon} color={c.color} />
-                                <p className="min-w-0 text-sm font-medium text-slate-800 dark:text-slate-100 break-words">{c.name || t("Untitled course")}</p>
+                                <p className="min-w-0 text-help font-medium text-strong break-words">{c.name || t("Untitled course")}</p>
                             </div>
-                            {c.goal && <p className="text-sm leading-6 text-slate-700 dark:text-slate-200 whitespace-pre-line break-words">{c.goal}</p>}
-                            {lang && <p className="text-sm text-slate-500 dark:text-slate-400">{t("Lessons written in {{language}}", { language: displayLanguage(lang.code, lang.name) })}</p>}
+                            {c.goal && <p className="text-help leading-6 text-normal whitespace-pre-line break-words">{c.goal}</p>}
+                            {lang && <p className="text-help text-muted">{t("Lessons written in {{language}}", { language: displayLanguage(lang.code, lang.name) })}</p>}
                             {/* The dialog's own button, named as it is labelled there. */}
-                            <p className="text-sm text-slate-500 dark:text-slate-400">{t("Nothing is created until you press “{{create}}” in the dialog, which then writes the course.", { create: t("Create with AI") })}</p>
+                            <p className="text-help text-muted">{t("Nothing is created until you press “{{create}}” in the dialog, which then writes the course.", { create: t("Create with AI") })}</p>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+                        <ActionFoot>
                             <Button size="sm" variant="neutral" icon={<Plus className="w-3.5 h-3.5" aria-hidden="true" />} onClick={open}>{t("Open in New course")}</Button>
-                        </div>
-                    </div>
+                        </ActionFoot>
+                    </ActionBlock>
                 );
             })}
         </div>
@@ -1782,51 +1716,37 @@ export function ShortCourseProposals({ shorts, attachments, turnKey, onOpen }: {
                 // The colour Create will give it (the next one free), then the one it got.
                 const colour = earlier?.color ?? (made ? projects.find(p => p.id === made.projectId)?.color : freeColour(projects));
                 return (
-                    <div key={key} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-                        <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                            <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            {t("A short course")}
-                        </div>
+                    <ActionBlock key={key} icon={Plus} heading={t("A short course")}>
                         <div className="px-3 py-2 space-y-2">
                             <div className="flex items-center gap-2.5">
                                 <CourseTile icon={s.icon} color={colour} />
                                 <div className="min-w-0">
-                                    <p className="text-sm font-medium text-slate-800 dark:text-slate-100 break-words">{s.name}</p>
-                                    <p className={cx('flex gap-1.5 text-sm text-slate-500 dark:text-slate-400 min-w-0', att ? 'items-center' : 'items-start')}>
+                                    <p className="text-help font-medium text-strong break-words">{s.name}</p>
+                                    <p className={cx('flex gap-1.5 text-help text-muted min-w-0', att ? 'items-center' : 'items-start')}>
                                         {att ? <FileGlyph fileType={att.fileType} name={att.name} className="w-3.5 h-3.5 shrink-0" /> : <Link2 className="w-3.5 h-3.5 shrink-0 mt-[0.1875rem]" aria-hidden="true" />}
                                         <span className={att ? 'truncate' : 'break-all'} data-short="address">{fromLine}</span>
                                     </p>
                                 </div>
                             </div>
-                            <ol className="list-decimal ps-5 text-sm leading-6 text-slate-700 dark:text-slate-200">
+                            <ol className="list-decimal ps-5 text-help leading-6 text-normal">
                                 {s.topics.map((topic, n) => <li key={n}>{topic}</li>)}
                             </ol>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+                        <ActionFoot
+                            state={state === 'saved' ? <ActionState tone="done">{t("Created. Its topics are being written.")}</ActionState>
+                                : state ? <ActionState>{t("Already one of your short courses")}</ActionState>
+                                    : source ? null
+                                        : <ActionState plain>{Number.isFinite(fileId) ? t("That file is no longer in this conversation.") : t("The app cannot read this source.")}</ActionState>}
+                        >
                             {state ? (
-                                <>
-                                    {state === 'saved' ? (
-                                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                                            <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Created. Its topics are being written.")}
-                                        </span>
-                                    ) : (
-                                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                                            <Check className="w-4 h-4" aria-hidden="true" />{t("Already one of your short courses")}
-                                        </span>
-                                    )}
-                                    <Button size="sm" variant="quiet" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={onOpen}>{t("Open")}</Button>
-                                </>
-                            ) : source ? (
+                                <Button size="sm" variant="neutral" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={onOpen}>{t("Open")}</Button>
+                            ) : source && (
                                 <Button size="sm" variant="neutral" icon={<PenLine className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy === key} disabled={busy !== null && busy !== key} onClick={() => void create(s, source, key)}>
                                     {t("Create short course")}
                                 </Button>
-                            ) : (
-                                <span className="text-sm text-slate-500 dark:text-slate-400">
-                                    {Number.isFinite(fileId) ? t("That file is no longer in this conversation.") : t("The app cannot read this source.")}
-                                </span>
                             )}
-                        </div>
-                    </div>
+                        </ActionFoot>
+                    </ActionBlock>
                 );
             })}
         </div>
@@ -1858,31 +1778,22 @@ export function ReportProposals({ reports, turnKey }: { reports: ReportProposal[
                 const first = form.fields.find(f => report.fields[f.id]);
                 const opened = outcomes.get(key)?.state === 'opened';
                 return (
-                    <div key={key} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-                        <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                            <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span className="min-w-0 truncate">{t("Draft report: {{kind}}", { kind: t(form.name) })}</span>
-                        </div>
+                    <ActionBlock key={key} icon={Icon} heading={t("Draft report: {{kind}}", { kind: t(form.name) })}>
                         <div className="px-3 py-2 space-y-1">
                             {report.title && (
-                                <p className="text-sm leading-6 font-medium text-slate-800 dark:text-slate-100 break-words">{report.title}</p>
+                                <p className="text-help leading-6 font-medium text-strong break-words">{report.title}</p>
                             )}
                             {first && (
-                                <p className="text-sm leading-6 text-slate-600 dark:text-slate-300 whitespace-pre-line break-words line-clamp-3">
+                                <p className="text-help leading-6 text-secondary whitespace-pre-line break-words line-clamp-3">
                                     {report.fields[first.id]}
                                 </p>
                             )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+                        <ActionFoot state={opened && <ActionState tone="done">{t("Opened on GitHub")}</ActionState>}>
                             <Button size="sm" variant="neutral" icon={<Icon className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => setOpenIndex(i)}>
                                 {t("Review report")}
                             </Button>
-                            {opened && (
-                                <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
-                                    <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Opened on GitHub")}
-                                </span>
-                            )}
-                        </div>
+                        </ActionFoot>
                         <ReportProblemDialog
                             open={openIndex === i}
                             onClose={() => setOpenIndex(null)}
@@ -1890,7 +1801,7 @@ export function ReportProposals({ reports, turnKey }: { reports: ReportProposal[
                             draftKey={`assistant:${key}`}
                             onOpened={() => { outcomes.set(key, { state: 'opened' }); redraw(n => n + 1); }}
                         />
-                    </div>
+                    </ActionBlock>
                 );
             })}
         </div>
@@ -1917,18 +1828,6 @@ export function WrongProposals({ wrongs, turnKey }: { wrongs: WrongProposal[]; t
             {wrongs.map((w, i) => ('undo' in w
                 ? <UndoReportPreview key={`${turnKey}:wrong:${i}`} reportId={w.undo} />
                 : <WrongPreview key={`${turnKey}:wrong:${i}`} proposal={w} />))}
-        </div>
-    );
-}
-
-function ProposalShell({ icon, heading, children }: { icon: ReactNode; heading: string; children: ReactNode }) {
-    return (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                {icon}
-                <span className="min-w-0 truncate">{heading}</span>
-            </div>
-            {children}
         </div>
     );
 }
@@ -1995,50 +1894,59 @@ function WrongPreview({ proposal }: { proposal: Extract<WrongProposal, { ref: st
             setBusy(false);
         }
     };
+    const takeBack = async () => {
+        if (!report) return;
+        setBusy(true);
+        try {
+            const { report: back } = await undoItemReport(report.id);
+            useItemReports.getState().setReport(back.ref, null);
+        } catch {
+            addToast('error', t("Couldn't undo the report. Try again."));
+        } finally {
+            setBusy(false);
+        }
+    };
 
     return (
-        <ProposalShell icon={<Flag className="w-4 h-4 shrink-0" aria-hidden="true" />} heading={t('This is wrong')}>
+        <ActionBlock icon={Flag} heading={t('This is wrong')}>
             <div className="px-3 py-2 space-y-2">
                 {target?.item && <ItemQuote item={target.item} kind={target.kind} hideKey={!keySeen} />}
-                <p className="text-sm leading-6 font-medium text-slate-800 dark:text-slate-100">{reasonLabel(t, proposal.reason)}</p>
+                <p className="text-help leading-6 font-medium text-strong">{reasonLabel(t, proposal.reason)}</p>
                 {proposal.note && (
-                    <p className="text-sm leading-6 text-slate-600 dark:text-slate-300 whitespace-pre-line break-words">{proposal.note}</p>
+                    <p className="text-help leading-6 text-secondary whitespace-pre-line break-words">{proposal.note}</p>
                 )}
                 {!report && !gone && target?.canRewrite && (
-                    <label className="flex cursor-pointer items-center gap-3 text-sm text-slate-800 dark:text-slate-100">
+                    <label className="flex cursor-pointer items-center gap-3 text-help text-strong">
                         <Checkbox checked={rewrite} onChange={setRewrite} />
                         {t('Write a new one to replace it')}
                     </label>
                 )}
                 {!report && !gone && target && (
-                    <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, target)}</p>
+                    <p className="text-help text-secondary">{reportedLine(t, target)}</p>
                 )}
                 {failed && (
-                    <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+                    <p role="alert" className="text-help text-danger">
                         {failed === 'none'
                             ? t("Couldn't send the report. Nothing was changed.")
                             : t("Couldn't tell whether the report was sent. Sending it again will not file it twice.")}
                     </p>
                 )}
             </div>
-            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                {gone ? (
-                    <p className="text-sm text-slate-600 dark:text-slate-300">{t('That item is not here any more.')}</p>
-                ) : report ? (
-                    <ReportedNote report={report} />
-                ) : previewFailed && !target ? (
-                    <>
-                        <p role="alert" className="text-sm text-slate-600 dark:text-slate-300">{t("Couldn't load this item.")}</p>
-                        <Button size="sm" variant="neutral" onClick={() => setAttempt(n => n + 1)}>{t('Try again')}</Button>
-                    </>
+            <ActionFoot
+                state={gone ? <ActionState plain>{t('That item is not here any more.')}</ActionState>
+                    : report ? <ActionState tone="done">{t('Reported')}</ActionState>
+                        : previewFailed && !target ? <ActionState tone="warning">{t("Couldn't load this item.")}</ActionState> : null}
+            >
+                {gone ? null : previewFailed && !target && !report ? (
+                    <Button size="sm" variant="neutral" onClick={() => setAttempt(n => n + 1)}>{t('Try again')}</Button>
                 ) : (
-                    <Button size="sm" variant="neutral" icon={<Flag className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy || loading}
-                        disabled={!target} onClick={press}>
-                        {t('Report')}
-                    </Button>
+                    <ActionToggle
+                        done={!!report} busy={busy || (loading && !report)} disabled={!target && !report}
+                        icon={Flag} label={t('Report')} onDo={press} onUndo={takeBack}
+                    />
                 )}
-            </div>
-        </ProposalShell>
+            </ActionFoot>
+        </ActionBlock>
     );
 }
 
@@ -2088,38 +1996,33 @@ function UndoReportPreview({ reportId }: { reportId: number }) {
 
     // Headed like the report card it takes back, so the button below is the
     // one place the words "Undo report" appear.
-    const icon = <Flag className="w-4 h-4 shrink-0" aria-hidden="true" />;
     if (gone) {
         return (
-            <ProposalShell icon={icon} heading={t('This is wrong')}>
-                <p className="px-3 py-2.5 text-sm text-slate-600 dark:text-slate-300">{t('That report is not here any more.')}</p>
-            </ProposalShell>
+            <ActionBlock icon={Flag} heading={t('This is wrong')}>
+                <div className="pt-2"><ActionFoot state={<ActionState plain>{t('That report is not here any more.')}</ActionState>} /></div>
+            </ActionBlock>
         );
     }
     return (
-        <ProposalShell icon={icon} heading={t('This is wrong')}>
+        <ActionBlock icon={Flag} heading={t('This is wrong')}>
             <div className="px-3 py-2 space-y-2">
                 {report?.item && <ItemQuote item={report.item} kind={report.kind} hideKey={!keySeen} />}
-                {report && <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">{reasonLabel(t, report.reason)}</p>}
+                {report && <p className="text-help leading-6 text-secondary">{reasonLabel(t, report.reason)}</p>}
                 {failed && (
-                    <p role="alert" className="text-sm text-red-700 dark:text-red-300">{t("Couldn't undo the report. Try again.")}</p>
+                    <p role="alert" className="text-help text-danger">{t("Couldn't undo the report. Try again.")}</p>
                 )}
             </div>
-            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                {report && !standing && settledByEdit(report) ? (
-                    <p className="text-sm text-slate-600 dark:text-slate-300" role="status">
-                        {t("You edited this card after reporting it, so there is nothing to undo.")}
-                    </p>
-                ) : report && !standing ? (
-                    <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300" role="status">
-                        <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t('Report undone')}
-                    </span>
-                ) : (
+            <ActionFoot
+                state={!report || standing ? null : settledByEdit(report)
+                    ? <ActionState plain>{t("You edited this card after reporting it, so there is nothing to undo.")}</ActionState>
+                    : <ActionState tone="done">{t('Report undone')}</ActionState>}
+            >
+                {(!report || standing) && (
                     <Button size="sm" variant="neutral" icon={<Undo2 className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy || !report} onClick={press}>
                         {t('Undo report')}
                     </Button>
                 )}
-            </div>
-        </ProposalShell>
+            </ActionFoot>
+        </ActionBlock>
     );
 }

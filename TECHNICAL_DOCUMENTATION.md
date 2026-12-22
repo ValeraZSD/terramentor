@@ -81,7 +81,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `resources` | Links attached to a node. |
 | `settings` | Global key/value. Every tunable lives here. |
 | `chat_conversations` | The assistant's conversations: a title (the first question's first line), the topic it began on (`ON DELETE SET NULL`, a label only), `updated_at` for the list's order. |
-| `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`), what its setting changes replaced (`settings_before`) and, on a learner's message, the text in it they did not type (`untyped`: a JSON list of pasted, dropped or app-written spans; `[]` all typed, NULL unknown and counted as not typed). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
+| `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`), what its setting changes replaced (`settings_before`) and, on a learner's message, the model it was sent to (`asked_with`) and the text in it they did not type (`untyped`: a JSON list of pasted, dropped or app-written spans; `[]` all typed, NULL unknown and counted as not typed). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
 | `chat_messages_fts`, `chat_search_stale` | Searching the conversations (`server/chatSearch.js`): an FTS5 index of each message's words as the learner reads them (no app markers, no chart specs, a card's two sides), and the queue of messages written or edited since it was last brought up to date. Triggers queue a write and take an edited or deleted message's old words out at once; a search indexes what is queued, at most 2,000 messages, and a background pass after start-up indexes an older library in batches. |
 | `documents`, `document_chunks`, `documents_fts` | The Vault. FTS5 external-content index with sync triggers. |
 | `vec_chunks` | sqlite-vec KNN over chunks. Lazily created; rowid = chunk id; **not a real FK**. |
@@ -938,8 +938,13 @@ propose a mastery check on a topic, one flashcard (shown as a preview, added by
 `POST /api/assistant/cards`, deduplicated on its front), a short course from a link, or a
 problem report that opens the app's own *Report a problem* dialog prefilled; each
 appears as a button under the answer. Separately, it may change seven appearance and
-locale settings at once, each with an Undo (`server/assistantSettings.js`,
-`SETTABLE_KEYS`), and nothing that changes what the engine measures. Undo on an
+locale settings at once (`server/assistantSettings.js`, `SETTABLE_KEYS`), and nothing
+that changes what the engine measures. Both kinds are drawn in one block
+(`src/components/ActionBlock.tsx`): what it changes, its state, and its button. A setting
+or a change to a course or outline goes between Undo and Apply again; an offer keeps its
+own verb (Add card, Save link). An old chat re-applies nothing. Where a chat
+changed model, a line names the one that answered so far and the one it switched to
+(`src/utils/modelNames.ts`). Undo on an
 added card removes it only while it has no review history.
 
 It may draw **two related texts as one card** (a ```compare block,

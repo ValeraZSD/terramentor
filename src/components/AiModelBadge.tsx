@@ -1,58 +1,40 @@
 import type { AIStatus } from '../types';
-import { AI_HEALTH_DOT, aiHealth, providerLabel } from '../utils/aiStatus';
+import { AI_HEALTH_DOT, aiHealth, chatAnswerer } from '../utils/aiStatus';
 import { useTranslation } from 'react-i18next';
 
 /**
- * "Which model am I talking to, and is it alive?" — one badge, every chat
- * surface (node tutor, global assistant).
+ * "Which model am I talking to, and is it alive?": the four-state dot, then
+ * the provider and the model, in full.
  *
- * One badge because per-surface copies drift: a two-state dot makes an
- * unreachable server look the same as no model selected, and a provider hidden
- * in a tooltip hides half the answer. The union — provider · model · four-state
- * dot — is the whole answer to "what is answering me", identical wherever the
- * learner asks it.
+ * It names the model a message sent now goes to, which is the assistant's own
+ * where it has one. The dot is the MAIN model's health, the only one checked,
+ * so it is left out when the two differ rather than vouch for the wrong one.
  *
- * The dot's colour vocabulary lives in aiStatus.ts (grey off, amber warning,
- * red unreachable, green online) and is deliberately NOT redefined here.
+ * The dot's colours live in aiStatus.ts (grey off, amber warning, red
+ * unreachable, green online) and are deliberately NOT redefined here. With no
+ * status at all there is nothing to name: the panel's own notice says why.
  */
-export default function AiModelBadge({
-    status,
-    loading = false,
-    fallbackLabel = 'AI',
-    className = '',
-}: {
+export default function AiModelBadge({ status, loading = false, measure = false, className = '' }: {
     status: AIStatus | null;
-    /** A status check is in flight — the dot breathes instead of asserting. */
+    /** A status check is in flight: the dot breathes instead of asserting. */
     loading?: boolean;
-    /** Shown when there is no status at all (server unreachable). */
-    fallbackLabel?: string;
+    /** A copy drawn only to be measured: no name for a screen reader, no tooltip. */
+    measure?: boolean;
     className?: string;
 }) {
     const { t } = useTranslation();
+    if (!status) return null;
     const health = aiHealth(status);
+    const { provider, model, ownModel } = chatAnswerer(status);
     return (
-        <div className={`flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 min-w-0 ${className}`}>
-            {status ? (
+        <div className={`flex min-w-0 items-baseline gap-1.5 text-caption text-secondary ${className}`} title={measure || ownModel ? undefined : health.detail}>
+            {!ownModel && (
                 <span
-                    className="flex items-center gap-1.5 min-w-0"
-                    title={`${providerLabel(status)} · ${health.detail}`}
-                >
-                    <span className="flex-shrink-0">{providerLabel(status)}</span>
-                    {status.model && (
-                        <>
-                            <span className="text-slate-300 dark:text-slate-600 flex-shrink-0" aria-hidden="true">/</span>
-                            <span className="text-slate-600 dark:text-slate-300 truncate">{status.model}</span>
-                        </>
-                    )}
-                    <span
-                        className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${AI_HEALTH_DOT[health.level]} ${loading ? 'animate-pulse' : ''}`}
-                        role="img"
-                        aria-label={t("AI status: {{label}}", { label: health.label })}
-                    />
-                </span>
-            ) : (
-                <span title={health.detail}>{fallbackLabel}</span>
+                    className={`h-1.5 w-1.5 shrink-0 -translate-y-0.5 rounded-full ${AI_HEALTH_DOT[health.level]} ${loading ? 'animate-pulse' : ''}`}
+                    {...(measure ? {} : { role: 'img', 'aria-label': t("AI status: {{label}}", { label: health.label }) })}
+                />
             )}
+            <bdi className="min-w-0">{[provider, model].filter(Boolean).join(' · ')}</bdi>
         </div>
     );
 }
