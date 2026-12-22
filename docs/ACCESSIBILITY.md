@@ -356,7 +356,7 @@ has nothing the criterion is about.
 | 3.1.1 Language of Page | Supports | The page language, and its direction (right to left for Arabic), is set to the interface language before the first screen is drawn. |
 | 3.2.1 On Focus | Supports | No control acts on focus alone. |
 | 3.2.2 On Input | Supports | Changing a setting does not move to another screen. |
-| 3.2.6 Consistent Help | Supports | The assistant is in the header of every screen; Report a problem is always in Settings. |
+| 3.2.6 Consistent Help | Supports | The assistant is always in the same place: the header on a wide window, the end of the bottom bar on a phone (hidden, like the rest of that bar, while the on-screen keyboard is up). Report a problem is always in Settings. |
 | 3.3.1 Error Identification | Not evaluated | Errors are shown in text; whether each names its field has not been checked form by form. Few are tied to their field in code (a technique, not this criterion). |
 | 3.3.2 Labels or Instructions | Partially supports | The search box and the notes box rely on placeholder text. |
 | 3.3.7 Redundant Entry | Supports | No step was found that asks again for something already entered. |
