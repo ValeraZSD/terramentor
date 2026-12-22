@@ -56,9 +56,11 @@ export const LATE_ANSWERS = [
     ['POST', /^\/paper\/\d+\/(self-)?grade$/],
     ['POST', /^\/study-time$/],
     ['PUT', /^\/nodes\/\d+$/],
+    ['PUT', /^\/ai\/flashcards\/\d+$/],
+    ['POST', /^\/item-reports$/],
 ];
 /** What `/api/build` calls the list above: a page from another build asks before it relies on it. Up by one when it grows. */
-export const LATE_ANSWERS_VERSION = 1;
+export const LATE_ANSWERS_VERSION = 2;
 /** A route's own refusal. Anything else (a lock, a limit, a failure) says nothing about the answer. */
 const REFUSALS = new Set([400, 404, 409, 413, 422]);
 
@@ -100,8 +102,8 @@ export const answerIsKept = () => live() != null;
 export const answerMs = () => live()?.ms ?? Date.now();
 /** The same as `YYYY-MM-DDTHH:MM:SS.sssZ` (NOW_ISO's shape). */
 export const answerIso = () => new Date(answerMs()).toISOString();
-/** The same as `YYYY-MM-DD HH:MM:SS` (CURRENT_TIMESTAMP's shape). A column keeps the shape it has. */
-export const answerSql = () => answerIso().slice(0, 19).replace('T', ' ');
+/** `ms`, by default the same time, as `YYYY-MM-DD HH:MM:SS` (CURRENT_TIMESTAMP's shape). A column keeps the shape it has. */
+export const answerSql = (ms = answerMs()) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 /** The kept entry's id, for a write whose body names no attempt of its own; else null. */
 export const answerId = () => live()?.id ?? null;
 /** How far the page's clock was behind the server's when the answer was given: added to a time the body carries. */
