@@ -4,7 +4,7 @@ import { SearchProvider } from './utils/searchProviders';
 import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
-import { clientExtension } from './clientExtension';
+import { takeSignedOut } from './phoneSession';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
@@ -1849,8 +1849,8 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
-            // A client extension may take a signed-out page elsewhere (src/clientExtension.ts).
-            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
+            // A client extension or the phone app may take a signed-out page elsewhere (src/phoneSession.ts).
+            if (enabled && !authenticated && takeSignedOut(status)) return;
             set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             // A QR code's `#pair=` on a page that opens anyway (its Tailscale
             // account let it in) is never spent by the lock screen; it leaves the
@@ -1883,8 +1883,8 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
-            // As in loadAuth: a client extension may take a signed-out page elsewhere.
-            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
+            // As in loadAuth: a signed-out page may be taken elsewhere.
+            if (enabled && !authenticated && takeSignedOut(status)) return;
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
             if (before.authEnabled === enabled && before.authenticated === authenticated

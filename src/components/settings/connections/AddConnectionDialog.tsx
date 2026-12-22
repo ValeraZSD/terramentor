@@ -6,6 +6,7 @@ import { Button } from '../../ui/Button';
 import { Field, PasswordInput, Select, TextInput } from '../../ui/Field';
 import ModelPicker from '../../ModelPicker';
 import { api, type ConnectionKind, type ConnectionKindRules, type ConnectionTest, type ConnectionsResponse, type OllamaModel, type SavedConnection } from '../../../api';
+import { phoneApp } from '../../../phoneApp';
 import { connectOpenRouter } from '../../../utils/openRouterConnect';
 import { FAILURE_TEXT, REGION_KEY_HINT, limitLinkOf, providerOf } from './providers';
 import ProviderPicker from './ProviderPicker';
@@ -320,9 +321,9 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                                 onClick={() => { connectOpenRouter('/settings#ai').catch((e: any) => setError(e?.message || t("Could not connect OpenRouter"))); }}
                                 icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
                             >
-                                {t("Sign in with OpenRouter")}
+                                {phoneApp() ? t("Open the website") : t("Sign in with OpenRouter")}
                             </Button>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">{t("Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:")}</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">{phoneApp() ? t("OpenRouter is connected on the website, not in the app. Or paste a key you already have:") : t("Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:")}</p>
                         </div>
                     )}
 

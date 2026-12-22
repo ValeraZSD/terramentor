@@ -14,6 +14,11 @@
 //    (`isOwnBuild`) takes over with no reload and no banner, through the same
 //    handover (`handOver`).
 
+//  - The phone app: none at all. It answers its own files, and a worker would keep
+//    older ones over them; one that is there is removed with what it stored.
+
+import { phoneApp } from './phoneApp';
+
 let waitingWorker: ServiceWorker | null = null;
 let updateCb: (() => void) | null = null;
 let reloading = false;
@@ -170,6 +175,15 @@ export function documentShell(doc: Document): string[] {
 
 export function registerSW(): void {
     if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+
+    if (phoneApp()) {
+        navigator.serviceWorker.getRegistrations()
+            .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+            .then(() => caches.keys())
+            .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+            .catch(() => { /* best-effort */ });
+        return;
+    }
 
     if (import.meta.env.DEV) {
         navigator.serviceWorker.getRegistrations()

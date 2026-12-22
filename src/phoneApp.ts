@@ -1,0 +1,101 @@
+// The phone app from the page's side: the client runs inside the app, and the
+// app's native part does what a web page cannot (sign in through the browser,
+// reminders, opening and saving files). src/desktopApi.ts is the same idea for
+// the desktop app.
+//
+// `phoneApp()` is null in a browser. Nothing here depends on the shell's own
+// library: the page reads one plugin, `Phone`, that the shell puts on the
+// window before any script runs. No call answers with the session.
+
+export interface PhoneInfo { platform: 'android' | 'ios'; appVersion: string; buildId: string; host: string }
+export type PhoneAccount = { email: string; accountId: string; state: 'in' | 'ended' } | { state: 'out' };
+/** `time` is 'HH:MM'. */
+export interface Reminder { on: boolean; time: string; permission: 'granted' | 'denied' | 'ask' }
+/** `url` is good for one read. */
+export interface SharedFile { id: string; name: string; size: number; url: string }
+/** GET /api/due-times: what is owed at `at`, then [epoch seconds, how many] up to `until`. */
+export interface DueTimes { v: 1; at: string; owed: number; due: [number, number][]; until: number }
+
+export interface PhoneNative {
+    info(): Promise<PhoneInfo>;
+    account(): Promise<PhoneAccount>;
+    /** Opens the phone's browser; the app reloads the page once signed in. */
+    signIn(): Promise<{ started: boolean }>;
+    /** Ends the session on the site, clears the app's data and reloads. */
+    signOut(): Promise<void>;
+    /** The site answered "signed out" (src/phoneSession.ts). */
+    sessionEnded(): Promise<void>;
+    reminder(): Promise<Reminder>;
+    setReminder(o: { on: boolean; time: string }): Promise<Reminder>;
+    openNotificationSettings(): Promise<void>;
+    setDue(o: { due: DueTimes }): Promise<void>;
+    shared(): Promise<{ file: SharedFile | null }>;
+    sharedDone(o: { id: string }): Promise<void>;
+    /** A GET path of the site: fetched with the session, shown by another app. */
+    openFile(o: { path: string; name?: string }): Promise<void>;
+    /** The phone's save dialog; `saved` is false when it was cancelled. */
+    saveFile(o: { name: string; type: string; base64: string }): Promise<{ saved: boolean }>;
+    /** https only. */
+    openOutside(o: { url: string }): Promise<void>;
+    /** The first screen is up. */
+    ready(): Promise<void>;
+}
+
+const CODES = ['offline', 'denied', 'too_big', 'not_pdf', 'no_app', 'busy', 'failed'] as const;
+export type PhoneErrorCode = (typeof CODES)[number];
+
+export class PhoneError extends Error {
+    readonly code: PhoneErrorCode;
+    constructor(code: PhoneErrorCode, message: string) {
+        super(message);
+        this.name = 'PhoneError';
+        this.code = code;
+    }
+}
+
+/** What a native call was refused with; anything unknown is `failed`. */
+export function phoneErrorCode(error: unknown): PhoneErrorCode {
+    const code = (error as { code?: unknown } | null)?.code;
+    return CODES.find((c) => c === code) ?? 'failed';
+}
+
+type Plugin = Record<keyof PhoneNative, (args?: unknown) => Promise<unknown>>;
+
+declare global {
+    interface Window { Capacitor?: { Plugins?: { Phone?: unknown } } }
+}
+
+const METHODS: readonly (keyof PhoneNative)[] = [
+    'info', 'account', 'signIn', 'signOut', 'sessionEnded', 'reminder', 'setReminder', 'openNotificationSettings', 'setDue',
+    'shared', 'sharedDone', 'openFile', 'saveFile', 'openOutside', 'ready',
+];
+
+let made: { plugin: unknown; phone: PhoneNative } | null = null;
+
+/** The app's native part, or null in a browser. */
+export function phoneApp(): PhoneNative | null {
+    const plugin = typeof window === 'undefined' ? undefined : window.Capacitor?.Plugins?.Phone;
+    if (!plugin) return null;
+    if (made?.plugin !== plugin) {
+        // A method the installed app does not have yet is refused like any other failure.
+        const call = (name: keyof PhoneNative) => async (args?: unknown) => {
+            try {
+                return await (plugin as Plugin)[name](args);
+            } catch (e) {
+                throw new PhoneError(phoneErrorCode(e), (e as Error)?.message || name);
+            }
+        };
+        made = { plugin, phone: Object.fromEntries(METHODS.map((name) => [name, call(name)])) as unknown as PhoneNative };
+    }
+    return made.phone;
+}
+
+function on(event: string, cb: () => void): () => void {
+    window.addEventListener(event, cb);
+    return () => window.removeEventListener(event, cb);
+}
+
+/** A file was shared with the app while the page was open. Returns the unsubscribe. */
+export const onShared = (cb: () => void) => on('tm:shared', cb);
+/** A reminder or the widget was tapped: the page goes to /review. Returns the unsubscribe. */
+export const onReview = (cb: () => void) => on('tm:review', cb);

@@ -9,7 +9,9 @@ import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
-import { clientExtension } from './clientExtension';
+import { phoneApp } from './phoneApp';
+import { phoneSignedOut, takeSignedOut } from './phoneSession';
+import { filenameFrom, saveBlob } from './utils/openOrSave';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
@@ -51,9 +53,16 @@ export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
 }
 
 function authRequired(body: Record<string, unknown> | null | undefined) {
-    // A client extension may take a signed-out answer elsewhere (src/clientExtension.ts).
-    if (clientExtension.onSignedOut?.(body ?? {}) === true) return;
+    // A client extension or the phone app may take a signed-out answer elsewhere (src/phoneSession.ts).
+    if (takeSignedOut(body ?? {})) return;
     onAuthRequired?.();
+}
+
+/** The phone app is signed out: a request could only be refused, so none is
+ *  sent. Null in a browser, and while signed in. */
+function signedOutRefusal(): Error | null {
+    if (!phoneApp() || !phoneSignedOut()) return null;
+    return Object.assign(new Error('API error: 401'), { status: 401, data: { authRequired: true } });
 }
 
 // SSE streams go through the same relative `/api` as everything else. In dev
@@ -82,6 +91,8 @@ function clientTimeZone(): string | undefined {
  * Content-Type, so the browser writes its boundary.
  */
 function apiFetch(url: string, init: RequestInit = {}, background = false): Promise<Response> {
+    const refusal = signedOutRefusal();
+    if (refusal) return Promise.reject(refusal);
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
@@ -93,6 +104,11 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
         (res) => {
             if (answeredByServer(res)) noteAnswered();
             else noteNoAnswer(undefined, background);
+            // In the phone app every kind of request may bring the news, a
+            // stream or an export as well as a call.
+            if (res.status === 401 && phoneApp()) {
+                void res.clone().json().then((body) => { if (body?.authRequired) takeSignedOut(body); }, () => { /* not ours */ });
+            }
             return res;
         },
         (err) => {
@@ -103,6 +119,42 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
             throw err;
         },
     );
+}
+
+type UploadAnswer = Pick<Response, 'ok' | 'status' | 'json'>;
+
+/**
+ * Every upload: one form, one POST. A phone build that cannot send a file from
+ * the page replaces this function alone.
+ *
+ * With `onProgress` (a fraction) it goes by XMLHttpRequest, because fetch
+ * cannot report how far an upload is. A stop through `signal` rejects with an
+ * AbortError; no answer at all rejects, in the words of `unreached` for one
+ * with progress.
+ */
+function sendUpload(
+    path: string,
+    form: FormData,
+    { signal, onProgress, unreached = 'The upload could not reach the app.' }: { signal?: AbortSignal; onProgress?: (fraction: number) => void; unreached?: string } = {},
+): Promise<UploadAnswer> {
+    if (!onProgress) return apiFetch(`${BASE}${path}`, { method: 'POST', body: form, signal });
+    const refusal = signedOutRefusal();
+    if (refusal) return Promise.reject(refusal);
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${BASE}${path}`);
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+        xhr.onload = () => {
+            let body: any = null;
+            try { body = JSON.parse(xhr.responseText); } catch { /* the caller says it by the status */ }
+            if (xhr.status === 401 && body?.authRequired && phoneApp()) takeSignedOut(body);
+            resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, json: async () => body });
+        };
+        xhr.onerror = () => reject(new Error(unreached));
+        xhr.onabort = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+        signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+        xhr.send(form);
+    });
 }
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
@@ -681,16 +733,6 @@ export const SSE_STALE_MS = 50_000;
  *  hear its session must stop sending within its 35-second limit (useLiveTeacher). */
 export const LIVE_STALE_MS = 20_000;
 
-/**
- * The filename a download should be saved under, read off `Content-Disposition`.
- *
- * The server sends the RFC 5987 pair, and only the second half carries the real
- * name: `filename=` is Latin-1, so a Russian course arrives there as `_` and a
- * Japanese one as `___`. The browser prefers `filename*` on a plain navigation,
- * but these downloads go through a Blob and an `a.download`, so the preference
- * has to be made here too — otherwise every non-Latin course saves under the
- * same indistinguishable name.
- */
 export interface BundleExportOptions {
     /** The learner's private notes. Off unless asked for, on every export path. */
     includeNotes?: boolean;
@@ -714,23 +756,13 @@ async function courseUpdateUpload<T>(step: 'inspect' | 'commit', file: File, fie
     const form = new FormData();
     for (const [k, v] of Object.entries(fields)) form.append(k, v);
     form.append('file', file);
-    const res = await apiFetch(`${BASE}/course-updates/${step}`, { method: 'POST', body: form });
+    const res = await sendUpload(`/course-updates/${step}`, form);
     if (!res.ok) {
         let msg = `Update failed: ${res.status}`;
         try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
         throw Object.assign(new Error(msg), { status: res.status });
     }
     return res.json();
-}
-
-function filenameFrom(res: Response, fallback: string): string {
-    const cd = res.headers.get('Content-Disposition') || '';
-    const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-    if (star) {
-        try { return decodeURIComponent(star[1].trim()); } catch { /* fall through to the ASCII half */ }
-    }
-    const plain = /filename="?([^";]+)"?/.exec(cd);
-    return plain ? plain[1].trim() : fallback;
 }
 
 /**
@@ -1084,7 +1116,7 @@ export const api = {
     uploadPagePhoto: async (photo: Blob, name: string): Promise<{ id: string; width: number; height: number }> => {
         const form = new FormData();
         form.append('photo', photo, name);
-        const res = await apiFetch(`${BASE}/page-photo`, { method: 'POST', body: form });
+        const res = await sendUpload('/page-photo', form);
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -1221,7 +1253,7 @@ export const api = {
     importBundle: async (file: File): Promise<ImportResult> => {
         const form = new FormData();
         form.append('bundle', file);
-        const res = await apiFetch(`${BASE}/import/bundle`, { method: 'POST', body: form });
+        const res = await sendUpload('/import/bundle', form);
         if (!res.ok) {
             let msg = `Import failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -1495,38 +1527,27 @@ export const api = {
     },
 
     /**
-     * Upload ONE file attached in the assistant composer. XHR, not fetch,
-     * because the chip shows how far the upload is and fetch cannot report
-     * upload progress. Resolves with the server's verdict on the file — its
+     * Upload ONE file attached in the assistant composer, whose chip shows how
+     * far the upload is. Resolves with the server's verdict on the file — its
      * summary, or a refusal with the reason — and rejects only when the
      * request itself failed (offline, aborted, a refused body).
      */
-    uploadAttachment: (file: Blob, name: string, { onProgress, signal }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {}) =>
-        new Promise<ChatAttachment | AttachmentRefusal>((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            const form = new FormData();
-            form.append('files', file, name);
-            xhr.open('POST', `${BASE}/ai/attachments`);
-            xhr.responseType = 'json';
-            xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
-            xhr.onload = () => {
-                const body: any = xhr.response;
-                if (xhr.status >= 200 && xhr.status < 300 && body?.attachments?.[0]) {
-                    const first = body.attachments[0];
-                    return resolve(first.ok ? { ...first, modelSees: body.modelSees ?? null } : { ...first, error: serverText(first) ?? first.error });
-                }
-                if (xhr.status === 401 && body?.authRequired) authRequired(body);
-                // A refused body (too big, too many) is an answer about the file.
-                if (xhr.status === 413 || (xhr.status === 400 && body?.reason)) {
-                    return resolve({ ok: false, name, reason: body?.reason || 'too_large', error: serverText(body) || 'Upload refused' });
-                }
-                reject(Object.assign(new Error(serverText(body) || `Upload failed (HTTP ${xhr.status})`), { status: xhr.status }));
-            };
-            xhr.onerror = () => reject(new Error('The upload could not reach the app.'));
-            xhr.onabort = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
-            signal?.addEventListener('abort', () => xhr.abort(), { once: true });
-            xhr.send(form);
-        }),
+    uploadAttachment: async (file: Blob, name: string, { onProgress = () => { }, signal }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {}): Promise<ChatAttachment | AttachmentRefusal> => {
+        const form = new FormData();
+        form.append('files', file, name);
+        const res = await sendUpload('/ai/attachments', form, { onProgress, signal });
+        const body: any = await res.json();
+        if (res.ok && body?.attachments?.[0]) {
+            const first = body.attachments[0];
+            return first.ok ? { ...first, modelSees: body.modelSees ?? null } : { ...first, error: serverText(first) ?? first.error };
+        }
+        if (res.status === 401 && body?.authRequired) authRequired(body);
+        // A refused body (too big, too many) is an answer about the file.
+        if (res.status === 413 || (res.status === 400 && body?.reason)) {
+            return { ok: false, name, reason: body?.reason || 'too_large', error: serverText(body) || 'Upload refused' };
+        }
+        throw Object.assign(new Error(serverText(body) || `Upload failed (HTTP ${res.status})`), { status: res.status });
+    },
     getAttachment: (id: number) => request<ChatAttachment>(`/ai/attachments/${id}`),
     discardAttachment: (id: number) => request<{ removed: boolean }>(`/ai/attachments/${id}`, { method: 'DELETE' }),
     /** The original file: a picture inline, anything else as a download. */
@@ -2206,7 +2227,7 @@ export const api = {
         files.forEach(f => form.append('files', f));
         if (opts.projectId) form.append('projectId', String(opts.projectId));
         if (opts.nodeId) form.append('nodeId', String(opts.nodeId));
-        const res = await apiFetch(`${BASE}/documents/upload`, { method: 'POST', body: form, signal: opts.signal });
+        const res = await sendUpload('/documents/upload', form, { signal: opts.signal });
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -2220,7 +2241,7 @@ export const api = {
     stageDocumentFiles: async (files: File[]): Promise<{ documents: StagedDocument[] }> => {
         const form = new FormData();
         files.forEach(f => form.append('files', f));
-        const res = await apiFetch(`${BASE}/documents/staged`, { method: 'POST', body: form });
+        const res = await sendUpload('/documents/staged', form);
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -2401,17 +2422,8 @@ export const api = {
             }
         ),
 
-    downloadDebugLog: (logData: any, filename: string = 'ai-creation-debug') => {
-        const blob = new Blob([JSON.stringify(logData, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${filename}-${todayStr()}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-    },
+    downloadDebugLog: (logData: any, filename: string = 'ai-creation-debug') =>
+        saveBlob(new Blob([JSON.stringify(logData, null, 2)], { type: 'application/json' }), `${filename}-${todayStr()}.json`),
 
     // Unified Search
     search: (query: string, options?: { projectId?: number; limit?: number }) => {
@@ -2617,7 +2629,7 @@ export const api = {
         // Before the image, so the server has it as the file arrives.
         if (timing) form.append('timing', JSON.stringify(timing));
         form.append('image', image, 'scan.jpg');
-        const res = await apiFetch(`${BASE}/paper/${feedItemId}/grade`, { method: 'POST', body: form });
+        const res = await sendUpload(`/paper/${feedItemId}/grade`, form);
         if (!res.ok) {
             let msg = `Grading failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -2657,29 +2669,21 @@ export const api = {
     /**
      * Upload a deck and get back a preview. Writes nothing.
      *
-     * Uses XHR rather than fetch for one reason: a real Anki collection with
-     * media can be hundreds of megabytes, and fetch cannot report upload
-     * progress. A silent two-minute wait on a big file reads as a hang, which is
-     * the point at which people close the tab.
+     * With progress, because a real Anki collection with media can be hundreds
+     * of megabytes: a silent two-minute wait on a big file reads as a hang,
+     * which is the point at which people close the tab.
      */
-    inspectAnkiDeck: (file: File, onProgress?: (pct: number) => void) =>
-        new Promise<AnkiPreview>((resolve, reject) => {
-            const form = new FormData();
-            form.append('deck', file);
-            const xhr = new XMLHttpRequest();
-            xhr.open('POST', `${BASE}/import/anki/inspect`);
-            xhr.upload.onprogress = (e) => {
-                if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100));
-            };
-            xhr.onload = () => {
-                let body: any = null;
-                try { body = JSON.parse(xhr.responseText); } catch { /* handled below */ }
-                if (xhr.status >= 200 && xhr.status < 300 && body) resolve(body as AnkiPreview);
-                else reject(new Error(serverText(body) || `Import failed (${xhr.status})`));
-            };
-            xhr.onerror = () => reject(new Error('The upload failed before it reached the server.'));
-            xhr.send(form);
-        }),
+    inspectAnkiDeck: async (file: File, onProgress?: (pct: number) => void): Promise<AnkiPreview> => {
+        const form = new FormData();
+        form.append('deck', file);
+        const res = await sendUpload('/import/anki/inspect', form, {
+            onProgress: (fraction) => onProgress?.(Math.round(fraction * 100)),
+            unreached: 'The upload failed before it reached the server.',
+        });
+        const body: any = await res.json();
+        if (res.ok && body) return body as AnkiPreview;
+        throw new Error(serverText(body) || `Import failed (${res.status})`);
+    },
 
     commitAnkiImport: (body: {
         stagingId: string; projectName: string; swapFrontBack: boolean; keepSchedule: boolean;

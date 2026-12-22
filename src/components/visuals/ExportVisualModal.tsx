@@ -9,9 +9,10 @@ import Radio from '../ui/Radio';
 import { api } from '../../api';
 import type { VisualPalette } from './registry';
 import {
-    captionFromBrief, DEFAULT_GIF_FPS, downloadBlob, exportAnimationGif, gifDelayCs, gifFrameCount, exportStillPng, fileSlug, findExportable,
+    captionFromBrief, DEFAULT_GIF_FPS, exportAnimationGif, gifDelayCs, gifFrameCount, exportStillPng, fileSlug, findExportable,
     previewFrame, type CardText,
 } from '../../utils/exportVisual';
+import { saveBlob } from '../../utils/openOrSave';
 import { animationLoopSeconds } from './svgLabelFit';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
@@ -173,15 +174,13 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
                     onProgress: (d, t) => setProgress([d, t]),
                     signal: controller.signal,
                 });
-                downloadBlob(blob, `${base}.gif`);
-                setNote(`Saved ${base}.gif (${Math.round(blob.size / 1024)} KB, ${frames} frames).`);
+                if (await saveBlob(blob, `${base}.gif`)) setNote(`Saved ${base}.gif (${Math.round(blob.size / 1024)} KB, ${frames} frames).`);
             } else {
                 const blob = await exportStillPng(target, { width, card, palette: exportPalette });
                 // The still cannot be interrupted part-way, but Escape or Stop
                 // while it was made still means no file.
                 if (controller.signal.aborted) return;
-                downloadBlob(blob, `${base}.png`);
-                setNote(`Saved ${base}.png.`);
+                if (await saveBlob(blob, `${base}.png`)) setNote(`Saved ${base}.png.`);
             }
         } catch (e) {
             // The encoder's own messages are English fragments for the

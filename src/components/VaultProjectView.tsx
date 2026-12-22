@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useStore } from '../store';
 import { api } from '../api';
+import { saveBlob } from '../utils/openOrSave';
 import VaultPanel from './VaultPanel';
 import Checkbox from './Checkbox';
 import { Upload, Loader2, Check, Layers } from 'lucide-react';
@@ -50,17 +51,7 @@ export default function VaultProjectView() {
         setExporting(true);
         try {
             const { blob, filename } = await api.exportBundle(project.id, { includeNotes, includeProgress });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            // Same reason as the Anki export below: a bundle carrying the
-            // vault's originals is large, and revoking synchronously after
-            // click() cancels the download silently.
-            setTimeout(() => URL.revokeObjectURL(url), 60_000);
+            await saveBlob(blob, filename);
         } catch (e: any) {
             addToast('error', t("Export failed"), e.message);
         } finally {
@@ -79,20 +70,7 @@ export default function VaultProjectView() {
         setExportingAnki(true);
         try {
             const { blob, filename, stats } = await api.exportAnki(project.id);
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            // Revoke on the next tick, never synchronously after click(). The
-            // browser reads the blob asynchronously once the download starts,
-            // and on a 100 MB deck that start is slow enough that an immediate
-            // revoke cancels the download — with no error anywhere, so the app
-            // cheerfully reports success and no file ever appears.
-            setTimeout(() => URL.revokeObjectURL(url), 60_000);
-            if (stats) {
+            if (await saveBlob(blob, filename) && stats) {
                 // Say what left, and — the part that matters — say what could not
                 // be found, rather than shipping cards with dead media refs and
                 // letting Anki look like the thing that broke.

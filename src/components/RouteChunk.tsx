@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { ErrorBoundary, DefaultErrorFallback } from './ErrorBoundary';
 import { checkFreshness, reloadOntoNewBuild } from '../utils/freshness';
+import { phoneApp } from '../phoneApp';
 import { confirmUnreachable } from '../utils/serverReach';
 import { useServerDown } from '../hooks/useServerDown';
 import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
@@ -28,7 +29,9 @@ import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
  * `reloadOntoNewBuild` purges the caches and the URL brings the reader back. A crash
  * inside a route that DID load still gets the ordinary Try Again (remount). A chunk
  * failure also asks `checkFreshness`, so a moved build installs through the usual
- * update road, or raises the banner when `canReloadNow` refuses.
+ * update road, or raises the banner when `canReloadNow` refuses. In the phone app
+ * every chunk is in the app itself: one that does not load is a fault, not an
+ * update, and gets the crash screen.
  *
  * **The lazy lives in a module-level map, not a hook.** A `useMemo` loses its value
  * with the discarded subtree, so each remount built another `lazy` and imported again
@@ -176,7 +179,7 @@ export default function RouteChunk<P extends object>({ name, load, props, fallba
             onError={(error) => { if (isChunkLoadError(error)) { void confirmUnreachable(); void checkFreshness(true); } }}
             onReset={() => { remountChunk(name, load as Loader); rerender(); }}
             fallback={(error, reset) => (
-                isChunkLoadError(error)
+                isChunkLoadError(error) && !phoneApp()
                     ? <ChunkFailureScreen onReload={() => { void reloadOntoNewBuild(); }} />
                     : fallback
                         ? fallback(error, reset)

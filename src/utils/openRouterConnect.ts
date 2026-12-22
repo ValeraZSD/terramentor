@@ -1,4 +1,6 @@
 import { api } from '../api';
+import i18n from '../i18n';
+import { phoneApp } from '../phoneApp';
 
 /**
  * "Connect OpenRouter": the one-press way to a hosted model.
@@ -14,12 +16,23 @@ import { api } from '../api';
  * screen and Settings both start it, and the learner must land back on the one
  * they left. Where that was is kept in sessionStorage, which survives the round
  * trip in the same tab and nothing else.
+ *
+ * In the phone app the way back would open the website in the browser, not the
+ * app, so the whole of it is done there: the app opens the site's own AI
+ * settings and starts nothing itself.
  */
 export const OPENROUTER_CALLBACK_PATH = '/connect/openrouter';
 const RETURN_KEY = 'terramentor-openrouter-return';
 
-/** Leave for openrouter.ai. `returnTo` is the path to land on once the key is saved. */
+/** Leave for openrouter.ai. `returnTo` is the path to land on once the key is
+ *  saved. In the phone app: the website's AI settings, in the browser. */
 export async function connectOpenRouter(returnTo: string): Promise<void> {
+    const phone = phoneApp();
+    if (phone) {
+        try { await phone.openOutside({ url: `${window.location.origin}/settings#ai` }); }
+        catch { throw new Error(i18n.t("Could not open the website.")); }
+        return;
+    }
     const { url } = await api.startOpenRouterConnect(window.location.origin + OPENROUTER_CALLBACK_PATH);
     try { sessionStorage.setItem(RETURN_KEY, returnTo); } catch { /* lands on the home page instead */ }
     window.location.assign(url);

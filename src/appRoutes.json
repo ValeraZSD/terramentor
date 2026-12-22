@@ -1,0 +1,17 @@
+[
+    "/",
+    "/projects",
+    "/schedule",
+    "/calendar",
+    "/atlas",
+    "/settings",
+    "/teacher",
+    "/review",
+    "/project/:projectId",
+    "/project/:projectId/timeline",
+    "/project/:projectId/timeline/:nodeId",
+    "/project/:projectId/calendar",
+    "/project/:projectId/calendar/:nodeId",
+    "/project/:projectId/:view",
+    "/project/:projectId/:view/:nodeId"
+]

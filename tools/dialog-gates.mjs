@@ -138,13 +138,15 @@ const stubs = {
     // Every call with options is kept in `__tCalls`, for a case that needs to see
     // what a sentence was handed (a number the reader's style must have written).
     'react-i18next': `export const useTranslation = () => ({ t: (k, o) => { if (o) (globalThis.__tCalls ??= []).push([k, o]); return o && o.count != null ? k.replace('{{count}}', o.count) : k; }, i18n: { language: 'en' } });`,
-    // The real helpers, with the four that make a file or reach the server
-    // replaceable by a case (\`globalThis.__exp\`): jsdom cannot rasterise an SVG.
+    // The real helpers, with those that make or save a file replaceable by a
+    // case (\`globalThis.__exp\`): jsdom cannot rasterise an SVG.
     'exportVisual': `import * as real from '${join(root, 'src/utils/exportVisual.ts').replace(/\\/g, '/')}';
         const pick = (name) => (...a) => (globalThis.__exp?.[name] ?? real[name])(...a);
         export const { captionFromBrief, gifDelayCs, gifFrameCount, fileSlug, findExportable, DEFAULT_GIF_FPS } = real;
-        export const downloadBlob = pick('downloadBlob'), exportAnimationGif = pick('exportAnimationGif'),
+        export const exportAnimationGif = pick('exportAnimationGif'),
             exportStillPng = pick('exportStillPng'), previewFrame = pick('previewFrame');`,
+    'openOrSave': `import * as real from '${join(root, 'src/utils/openOrSave.ts').replace(/\\/g, '/')}';
+        export const saveBlob = (...a) => (globalThis.__exp?.saveBlob ?? real.saveBlob)(...a);`,
     'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
     // The fields the components read, and a `hideConfirm` the gate supplies.
     'store': `import { useSyncExternalStore } from 'react';
@@ -174,6 +176,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+utils\/exportVisual$/ }, () => ({ path: 'exportVisual', namespace: 'stub' }));
+        b.onResolve({ filter: /^(\.\.\/)+utils\/openOrSave$/ }, () => ({ path: 'openOrSave', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*(Markdown|MathText)$/ }, () => ({ path: 'Markdown', namespace: 'stub' }));
         // The mastery check's answer key highlights code; the Prism registry it
         // loads does not survive a CJS bundle, and no case here shows code.
@@ -893,7 +896,7 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         let finishPng = () => { };
         globalThis.__exp = {
             exportStillPng: () => new Promise((res) => { finishPng = () => res(new window.Blob(['x'])); }),
-            downloadBlob: (_b, name) => { downloads.push(name); },
+            saveBlob: async (_b, name) => { downloads.push(name); return true; },
         };
         const savePng = async (stop) => {
             draw(true);

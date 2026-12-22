@@ -4,6 +4,7 @@ import { useStore } from '../store';
 import { ErrorBoundary } from './ErrorBoundary';
 import { isChunkLoadError } from './RouteChunk';
 import { reloadOntoNewBuild } from '../utils/freshness';
+import { phoneApp } from '../phoneApp';
 
 const importScheduleModal = () => import('./ScheduleModal');
 const ScheduleModal = lazy(importScheduleModal);
@@ -25,7 +26,8 @@ export const preloadScheduleModal = (): Promise<unknown> => importScheduleModal(
  * A dialog that cannot load closes and says so, never a press that does
  * nothing. A module that did not arrive (the app rebuilt under an open page)
  * offers a reload: the browser remembers a failed module for the life of the
- * page, so pressing again cannot fetch it (`RouteChunk`).
+ * page, so pressing again cannot fetch it (`RouteChunk`). Not in the phone app,
+ * where the code is part of the app.
  */
 export default function ScheduleModalHost() {
     const { t } = useTranslation();
@@ -44,7 +46,7 @@ export default function ScheduleModalHost() {
         setFailed(true);
         setMounted(false);
         setShowScheduleModal(false);
-        addToast('error', t("Could not load this view"), undefined, isChunkLoadError(error)
+        addToast('error', t("Could not load this view"), undefined, isChunkLoadError(error) && !phoneApp()
             ? { label: t("Reload"), run: () => void reloadOntoNewBuild() }
             : undefined);
     };

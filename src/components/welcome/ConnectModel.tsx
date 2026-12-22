@@ -5,6 +5,7 @@ import { api, type OllamaModel } from '../../api';
 import type { AIStatus } from '../../types';
 import { connectOpenRouter } from '../../utils/openRouterConnect';
 import { serverText } from '../../utils/serverText';
+import { phoneApp } from '../../phoneApp';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { Field, PasswordInput, TextInput } from '../ui/Field';
@@ -226,10 +227,10 @@ export default function ConnectModel({ onStatus }: {
                             busy={busy}
                             icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
                         >
-                            {t("Connect OpenRouter")}
+                            {phoneApp() ? t("Open the website") : t("Connect OpenRouter")}
                         </Button>
                         <p className="text-sm text-slate-500 dark:text-slate-400">
-                            {t("Opens openrouter.ai, where you sign in or create an account and approve a key for this app. You come straight back here. The key is yours: you can cap or revoke it on their site.")}
+                            {phoneApp() ? t("OpenRouter is connected on the website, not in the app.") : t("Opens openrouter.ai, where you sign in or create an account and approve a key for this app. You come straight back here. The key is yours: you can cap or revoke it on their site.")}
                         </p>
                     </div>
                 )

@@ -13,7 +13,10 @@
 //   onSignedOut     a request came back signed out (a 401 with `authRequired`),
 //                   or the auth status says so: the server's body. Returns true
 //                   when it took over (sent the page elsewhere); the lock
-//                   screen is shown otherwise.
+//                   screen is shown otherwise. Never asked in the phone app,
+//                   whose own start screen takes it. A module that makes its
+//                   own requests hands a signed-out answer to `takeSignedOut`
+//                   (src/phoneSession.ts), and signs out by `signOutOfApp`.
 //
 // Texts a module's screens use, or texts it replaces, go beside it as
 // src/extensions/texts/<language>.json (src/i18n/index.ts). The fields a
