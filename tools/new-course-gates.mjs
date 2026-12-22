@@ -467,6 +467,7 @@ const reads = [];      // { body, answer(r) }
 const discarded = [];  // staged ids let go
 const sent = [];       // creation bodies
 const briefs = [];     // outline-brief bodies
+const dates = [];      // { url, body } of each course update
 let aiStatus = null;   // set by a case: /api/ai/status answers it, else never
 const openRouterStarts = []; // OpenRouter sign-ins begun (the page would leave for it)
 w.fetch = (url, init = {}) => {
@@ -474,6 +475,8 @@ w.fetch = (url, init = {}) => {
     const method = (init.method || 'GET').toUpperCase();
     if (/\/api\/ai\/openrouter\/start(\?|$)/.test(u)) { openRouterStarts.push(u); return new Promise(() => { }); }
     if (/\/api\/ai\/status(\?|$)/.test(u) && aiStatus) return Promise.resolve(json(aiStatus));
+    if (/\/api\/import(\?|$)/.test(u)) return Promise.resolve(json({ id: 77, name: 'From a reply' }));
+    if (/\/api\/projects\/\d+$/.test(u) && method === 'PUT') { dates.push({ url: u, body: JSON.parse(String(init.body || '{}')) }); return Promise.resolve(json({ id: 77 })); }
     if (/\/api\/projects(\?|$)/.test(u)) return Promise.resolve(json(library));
     if (/\/api\/short-courses(\?|$)/.test(u) && method === 'GET') return Promise.resolve(json({ courses: shortRows }));
     if (/\/api\/settings(\?|$)/.test(u)) return Promise.resolve(json({}));
@@ -825,6 +828,10 @@ try {
     await choose('No deadline');
     await choose('On a date…');
     ok('"On a date…" with no date yet holds Create and says what is missing', /Choose a date, or pick/.test(all().textContent) && buttonNamed('Create with AI')?.disabled === true && dateField()?.value === '', buttonNamed('Create with AI')?.disabled);
+    const knots = [...all().querySelectorAll('input')].find(i => i.value === 'Knots');
+    await fill(knots, '');
+    ok('…also before a name is typed: an empty Name shows by itself', /Choose a date, or pick/.test(all().textContent) && !/Type a name, or add/.test(all().textContent));
+    await fill(knots, 'Knots');
     await choose('No deadline');
     ok('"No deadline" takes the date away again', !dateField() && buttonNamed('Create with AI')?.disabled === false);
     await choose('In 2 weeks');
@@ -844,6 +851,12 @@ try {
     await fill(dateField(), localDay(-1));
     await typed();
     ok('…a day that has passed is said there too, and left out of the prompt', /This date has passed/.test(all().textContent) && briefs.at(-1)?.deadline === '', briefs.at(-1));
+    await choose('In 2 weeks');
+    await fill(all().querySelector('textarea[aria-label="The model\'s reply"]'), '{"project":{"name":"From a reply"},"nodes":[]}');
+    await click(buttons().find(b => /to add it$/.test(b.textContent.trim())));
+    await settle();
+    ok('the course made from the reply gets the date, from today, on the learner\'s study week',
+        dates.length === 1 && /\/projects\/77$/.test(dates[0].url) && JSON.stringify(dates[0].body) === JSON.stringify({ start_date: localDay(0), deadline: localDay(14), study_days: '[1,2,3,4,5,6,7]' }), dates);
 } catch (e) {
     ok('the window\'s cases ran to their end', false, e.stack || e.message);
 }
