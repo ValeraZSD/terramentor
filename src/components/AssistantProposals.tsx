@@ -1547,7 +1547,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
     const existed = !!check.existed && !added;
 
     return (
-        <ActionBlock icon={UserRound} heading={t("Remember this?")}>
+        <ActionBlock icon={UserRound} heading={t("Remember this about you?")}>
             <p className="px-3 py-2 text-help leading-6 font-medium text-strong break-words">{sentence}</p>
             <ActionFoot
                 state={existed ? <ActionState>{t("Already in About you")}</ActionState>
