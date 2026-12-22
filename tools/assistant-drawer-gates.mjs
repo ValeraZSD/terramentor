@@ -865,6 +865,97 @@ section('a question the learner asked in search goes out by itself, once, when i
             s.p.close();
         }
         {
+            // Picked, left, picked again: the first pick's read fails while the last one is on its way.
+            const s = await start();
+            await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, list); await s.p.answer(/conversations\/7\/messages$/, json([]));
+            for (const title of [/Waves/, /Colours/, /Waves/]) { await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list); await s.p.fire(s.p.button(title), 'click'); }
+            await s.p.answer(/conversations\/8\/messages$/, broken);
+            await s.p.answer(/conversations\/8\/messages$/, good);
+            check('the last pick opens when an older pick of the same one fails', s.p.text().includes('the tide'));
+            s.p.close();
+        }
+        {
+            // A refused key: the question stays in the log of a conversation still not read.
+            const s = await unread();
+            await s.p.type('typed by hand');
+            const turn = s.p.stream();
+            await s.p.answer(/\/ai\/assistant\/stream$/, turn.response);
+            await turn.frame({ conversationId: 7 });
+            await turn.frame({ error: 'The key was refused.' });
+            while (await s.status()) { /* the check after a turn */ }
+            await s.hand();
+            check('a message that failed leaves the conversation unread', s.sends() === 1 && s.box().value === Q, `${s.sends()} "${s.box().value}"`);
+            s.p.close();
+        }
+        {
+            // Written to while its read was on its way: the late failure takes nothing away.
+            const s = await start();
+            await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, list); await s.p.answer(/conversations\/7\/messages$/, json([]));
+            await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list); await s.p.fire(s.p.button(/Waves/), 'click');
+            await s.p.type('typed by hand');
+            const turn = s.p.stream();
+            await s.p.answer(/\/ai\/assistant\/stream$/, turn.response);
+            await turn.frame({ conversationId: 8 });
+            await turn.frame({ error: 'The key was refused.' });
+            await s.p.answer(/conversations\/8\/messages$/, broken);
+            check('a refused question stays when the read it overtook fails', s.p.text().includes('typed by hand'));
+            s.p.close();
+        }
+        {
+            // The list never answers, but a conversation was picked and read.
+            const s = await start();
+            await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, broken);
+            await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list); await s.p.fire(s.p.button(/Waves/), 'click');
+            await s.p.answer(/conversations\/8\/messages$/, good);
+            await s.p.show(false); await s.p.show(true);
+            await s.p.answer(/\/ai\/conversations$/, broken);
+            while (await s.status()) { /* every check answers */ }
+            await s.hand();
+            check('a conversation on screen takes the question though the list fails again', s.sends() === 1, `${s.sends()} "${s.box().value}"`);
+            s.p.close();
+        }
+        {
+            // The conversation it was asked of is deleted while it waits.
+            const s = await start();
+            await s.p.mount(); await s.p.answer(/\/ai\/conversations$/, list); await s.p.answer(/conversations\/7\/messages$/, good);
+            await s.hand();
+            await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list);
+            await s.p.fire(s.p.button(/^Delete conversation .Colours/), 'click');
+            await s.p.fire(s.p.button(/^Delete conversation .Colours/), 'click');
+            await s.status();
+            const early = s.sends();
+            const gone = await s.p.answer(/conversations\/7$/, json({ ok: true }), { method: 'DELETE' });
+            check('a deleted conversation takes the waiting question with it, unsent', gone && early === 0 && s.sends() === 0, `deleted ${gone}, ${early} then ${s.sends()} sent`);
+            s.p.close();
+        }
+        {
+            // Neither the list nor the pick could be read: the panel shows a new chat, and is one.
+            const s = await start();
+            await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, broken);
+            await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list); await s.p.fire(s.p.button(/Waves/), 'click');
+            await s.p.answer(/conversations\/8\/messages$/, broken);
+            await s.p.show(false); await s.p.show(true);
+            await s.p.answer(/\/ai\/conversations$/, list);
+            while (await s.status()) { /* every check answers */ }
+            await s.hand();
+            check('the new chat left by a pick that failed takes the question', s.sends() === 1, `${s.sends()} "${s.box().value}"`);
+            s.p.close();
+        }
+        {
+            // The socket drops and the read after it fails too: nothing of the conversation was ever read.
+            const s = await unread();
+            await s.p.type('typed by hand');
+            const turn = s.p.stream();
+            await s.p.answer(/\/ai\/assistant\/stream$/, turn.response);
+            await turn.frame({ taskId: 't1', conversationId: 7 });
+            await turn.close();
+            while (await s.p.answer(/conversations\/7\/messages$/, broken)) { /* every read fails */ }
+            while (await s.status()) { /* the check after a turn */ }
+            await s.hand();
+            check('a dropped answer that cannot be read back leaves it unread', s.sends() === 1 && s.box().value === Q, `${s.sends()} "${s.box().value}"`);
+            s.p.close();
+        }
+        {
             // The first read fails late, after another conversation was picked and read.
             const s = await start();
             await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, list);

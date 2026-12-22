@@ -679,8 +679,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const conversationIdRef = useRef<number | null>(null);
     /** Set once anything has chosen a conversation, so the first-open load does not override it. */
     const chosenRef = useRef(false);
-    /** What a send would join has not been read: set while the panel's first conversation, or a picked one, is on its way, and left set when that first read fails. A read, a send or any switch of conversation clears it (a pick sets it again). */
+    /** What a send would join has not been read: set while the panel's first conversation, or a picked one, is on its way, and left set when that first read fails. A read, a send that is answered or any switch of conversation clears it (a pick sets it again). */
     const unreadRef = useRef(false);
+    /** The newest pick from the list; a send ends it too. A read that fails after that puts nothing back. */
+    const pickRef = useRef(0);
     const switchTo = useCallback((id: number | null) => {
         conversationIdRef.current = id;
         chosenRef.current = true;
@@ -1020,13 +1022,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (!open || historyLoadedRef.current) return;
         historyLoadedRef.current = true;
-        unreadRef.current = true;
+        if (!chosenRef.current) unreadRef.current = true;
         setLoadingHistory(true);
         api.getConversations()
             .then(rows => {
                 setConversations(rows);
-                if (!chosenRef.current) switchTo(rows[0]?.id ?? null);
-                unreadRef.current = conversationIdRef.current != null;
+                if (!chosenRef.current) {
+                    switchTo(rows[0]?.id ?? null);
+                    unreadRef.current = conversationIdRef.current != null;
+                }
                 return loadHistory();
             })
             // An empty assistant is a fine degraded state — but let a NEXT open
@@ -1707,7 +1711,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const files = composerRef.current;
         const fromComposer = !keepComposer && resend === undefined;
         if (streaming || (fromComposer && (files.busy || files.failed.length > 0)) || (!message && (keepComposer || (resend ? !resend.length : !files.ready.length)))) return;
+        const wasUnread = unreadRef.current;
         unreadRef.current = false;
+        pickRef.current++;
 
         // A spliced bubble saying exactly what is being sent now IS that send's
         // text — retire it so the real send replaces it instead of stacking a
@@ -1766,7 +1772,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // it would take the question off the screen. It is outdated instead,
         // and the conversation is read again once the turn settles.
         const outdated = loadsInFlightRef.current > 0;
-        shownLoadRef.current = ++loadSeqRef.current;
+        const sentSeq = shownLoadRef.current = ++loadSeqRef.current;
         if (!asksAgain) setMessages(prev => [...prev, {
             id: userId, role: 'user', content: message, created_at: new Date().toISOString(),
             ...(sentAttachments.length ? { attachments: sentAttachments.map(a => ({ ...a, sent: true })) } : {}),
@@ -1993,6 +1999,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // rather than leaving its bubble standing, and a pressed answer's
             // buttons come back under the question it was asked under.
             const unanswered = !dropped && !failed && !full.trim();
+            // Not answered here, and nothing was read meanwhile: still unread.
+            if (wasUnread && !startedNew && (dropped || !full.trim()) && shownLoadRef.current === sentSeq) unreadRef.current = true;
             // What the outdated load came to read; a dropped turn reads it above.
             if (outdated && !dropped) loadHistory().catch(() => { });
             else if (unanswered) loadHistory().catch(() => { });
@@ -2146,6 +2154,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const prevError = shownBefore ? turnError : null;
         const prevStopped = shownBefore && stoppedPartial;
         const prevUnread = shownBefore && unreadRef.current;
+        const pick = ++pickRef.current;
         switchTo(c.id);
         unreadRef.current = true;
         resetView();
@@ -2155,12 +2164,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         loadHistory(c.id)
             .catch(e => {
                 addToast('error', tr("Could not open the conversation"), e.message);
-                // Read meanwhile by a second pick of it: it stays.
-                if (conversationIdRef.current !== c.id || !unreadRef.current) return;
+                // Picked again, read or written to meanwhile: it stays.
+                if (pickRef.current !== pick || conversationIdRef.current !== c.id || !unreadRef.current) return;
                 // One asked meanwhile was for the conversation that did not open.
                 setAsking(null);
                 switchTo(prevId);
-                unreadRef.current = prevUnread;
+                unreadRef.current = prevId != null && prevUnread;
                 messagesRef.current = prevMessages;
                 setMessages(prevMessages);
                 setFoundWords(null);
@@ -2174,6 +2183,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */
     const removeConversation = async (c: ChatConversation): Promise<boolean> => {
         if (streaming) return false;
+        // A question waiting to go into it stays in the box.
+        if (c.id === conversationIdRef.current) setAsking(null);
         try {
             await api.deleteConversation(c.id);
             setConversations(prev => prev.filter(x => x.id !== c.id));
