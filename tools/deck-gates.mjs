@@ -804,7 +804,7 @@ rmSync(scratch, { recursive: true, force: true });
     // Study on a project measured in cards is the review session.
     const ws = read('src/components/Workspace.tsx');
     check('the workspace\'s Study view renders the review session for it, not the stream',
-        /workspaceView === 'study' && \(cardsOnly[\s\S]{0,120}<DeckStudy[\s\S]{0,200}<FeedView/.test(ws));
+        /workspaceView === 'study' && \(cardsOnly[\s\S]{0,120}<DeckStudy[\s\S]{0,200}<FeedScreen/.test(ws));
     check('…decided by the grid\'s rule', /const cardsOnly = [^;]*countsInCards\(/.test(ws));
     const panel = read('src/components/deck/CardsPanel.tsx');
     check('arriving opens the session the Deck tab\'s "Study N cards" opens',
