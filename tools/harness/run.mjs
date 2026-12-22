@@ -170,6 +170,11 @@ window.devicePixelRatio = 1;
 // The frame is 900 × 600 unless a check resizes it (`resizeTo`).
 const frameBox = { w: 900, h: 600 };
 window.Element.prototype.getBoundingClientRect = function () {
+    // The panels floating over the map keep jsdom's 0×0: given the whole
+    // frame, each would reserve all of it and no name could be placed.
+    if (this.closest('[data-map-chrome]')) {
+        return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON() { } };
+    }
     const { w, h } = frameBox;
     return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: h, width: w, height: h, toJSON() { } };
 };
