@@ -1132,7 +1132,7 @@ export default function MasteryGateModal({
                             </Button>
                         )}
                         {!uncheckedOnly && !notTopic && (
-                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
+                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] only:max-w-full self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
                                 {t("Try again")}
                             </Button>
                         )}

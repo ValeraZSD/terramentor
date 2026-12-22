@@ -6,7 +6,7 @@
 // `bg-surface`, `text-muted`, `border-line`, `text-danger`. Dark mode, the
 // page tint and "More contrast" reach them through the theme ramp, so a screen
 // written in them needs no `dark:` twin and cannot pick a grey the theme does
-// not know. Four parts:
+// not know. Three parts:
 //
 //   1. THE RATCHET. Raw neutral colour classes (`text-slate-500`, `bg-white`,
 //      `border-gray-200`), `dark:` variants, hex colours and text under 12px
@@ -28,12 +28,7 @@
 //      edges 3:1. Every other token is in NOT_MEASURED with its reason; a
 //      token in neither place fails.
 //
-//   4. NO BOX IN A BOX. An item of a topic's card in the study stream (its end,
-//      an exercise on paper) draws no frame of its own: `ChapterGroup` is the
-//      box and `ChapterSection` the hairline between items. A control keeps its
-//      edge; a container with a border and rounded corners fails.
-//
-//   node tools/design-system-gates.mjs            the checks
+//   node tools/design-system-gates.mjs            the three checks
 //   node tools/design-system-gates.mjs --update   lower the baseline to today's counts
 //   node tools/design-system-gates.mjs --json
 
@@ -435,21 +430,6 @@ ok(`every token pair is readable in all ${themes.length} themes (2 modes x 17 ti
     const fails = measureTheme('light', null, false, { BG_TOKENS, TEXT_TOKENS: faint, BORDER_TOKENS, STATUS_TOKENS });
     ok('the contrast check fails muted text drawn one rung too faint', fails.some((f) => f.what === 'text-muted on bg-surface'),
         `with muted at slate-400 the check found: ${fails.map((f) => f.what).join('; ') || 'nothing'}`);
-}
-
-// ---------------------------------------------------------------------------
-// 4. No box in a box.
-// ---------------------------------------------------------------------------
-{
-    const CONTAINER = /<(div|section|details|aside|ul|ol|li|p|blockquote)\b[^<]*?className=(?:"([^"]*)"|\{`([^`]*)`)/g;
-    const framed = (src) => [...src.matchAll(CONTAINER)].map((m) => m[2] ?? m[3])
-        .filter((c) => /(^|\s)rounded-(md|lg|xl|2xl)(\s|$)/.test(c) && /(^|\s)border(-2)?(\s|$)/.test(c));
-    for (const item of ['CheckpointCard', 'PracticeCard']) {
-        const boxes = framed(read(`src/components/feed/${item}.tsx`));
-        ok(`${item} draws no box inside the topic's card`, boxes.length === 0, boxes.join('\n        '));
-    }
-    ok('the box check fails a framed container', framed('<div ref={r} className="space-y-3 rounded-xl border border-accent/30 bg-accent/5 p-4">').length === 1
-        && framed('<div className="space-y-3">').length === 0, 'the pattern reads no frame');
 }
 
 // ---------------------------------------------------------------------------

@@ -574,7 +574,7 @@
  },
  "src/components/drills/DrillLauncher.tsx": {
   "raw": 8,
-  "dark": 8
+  "dark": 5
  },
  "src/components/drills/DrillModal.tsx": {
   "raw": 6,
@@ -662,8 +662,8 @@
   "dark": 6
  },
  "src/components/feed/PracticeCard.tsx": {
-  "raw": 45,
-  "dark": 25,
+  "raw": 41,
+  "dark": 23,
   "tiny": 3
  },
  "src/components/feed/QuestionCard.tsx": {
