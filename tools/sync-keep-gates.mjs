@@ -28,8 +28,9 @@ const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
 const { createSyncDriver, CONNECTION_SECRET } = await import(B + 'syncDriver.js');
 const { deviceId, enableSync, syncIsOn } = await import(B + 'syncChanges.js');
 const { enableMaster, isMaster, masterHello, masterPull, masterPush, restartMaster } = await import(B + 'syncMaster.js');
+const { sameAccount } = await import(B + 'callerAccount.js');
 const { masterFiles } = await import(B + 'syncFiles.js');
-const { backupLibrary, backupName, emptyLibrary, librarySummary } = await import(B + 'syncLibrary.js');
+const { backupName, emptyLibrary, libraryBytes, librarySummary, takeBackup } = await import(B + 'syncLibrary.js');
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -309,6 +310,7 @@ console.log('--- the backups before a library is replaced ---');
     const list = () => readdirSync(dir).map(f => f.slice('before-sync-2026-12-'.length, 'before-sync-2026-12-'.length + 2)).sort();
     const full = open(), empty = open();
     course(full, 'Everything');
+    const backupLibrary = (db, f) => takeBackup(db, f).keep();
     for (const day of ['01', '02', '03', '04']) backupLibrary(full, file(day));
     check('the newest three are kept', list(), ['02', '03', '04']);
     for (const day of ['05', '06', '07']) backupLibrary(empty, file(day));
@@ -316,6 +318,104 @@ console.log('--- the backups before a library is replaced ---');
     writeFileSync(join(dir, `${backupName(Date.parse('2026-12-08T12:00:00Z'))}.partial`), 'half');
     backupLibrary(full, file('09'));
     check('a half-written one goes', readdirSync(dir).some(f => f.endsWith('.partial')), false);
+}
+{
+    // The account's server keeps failing at the replace: each press takes a
+    // backup, and none of them may push out the older copies.
+    const m = master(), c = computer(m);
+    course(m.db, 'Account course');
+    course(c.db, 'Mine');
+    const older = ['01', '02', '03'].map(day => backupName(Date.parse(`2026-11-${day}T12:00:00Z`)));
+    for (const f of older) writeFileSync(join(c.dir, f), f);
+    await c.sync();
+    m.hook = (path) => (path === '/api/sync/replace' ? new Response('{}', { status: 500 }) : null);
+    for (let i = 0; i < 4; i++) { clock += 60_000; await c.choose('computer'); await c.sync(); }
+    check('a replace that failed four times: the older backups are all still here, and no copy of a library that is', [c.backups(), names(m.db), c.status().backup ?? null], [older, ['Account course'], null]);
+    m.hook = null;
+    clock += 60_000;
+    await c.choose('computer');
+    check('…and once it goes through, its backup is there with the newest two of them', [c.backups().length, c.backups().slice(0, 2), names(m.db)], [3, older.slice(1), ['Mine']]);
+}
+{
+    // The library here cannot be swapped (a full disk, say): the round fails and is tried again.
+    const m = master(), c = computer(m);
+    course(m.db, 'Account course');
+    course(c.db, 'Mine');
+    const older = ['01', '02', '03'].map(day => backupName(Date.parse(`2026-11-${day}T12:00:00Z`)));
+    for (const f of older) writeFileSync(join(c.dir, f), f);
+    await c.sync();
+    c.db.exec("CREATE TRIGGER no_swap BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'no room'); END");
+    await c.choose('account');
+    for (let i = 0; i < 3; i++) { clock += 60_000; await c.sync(); }
+    check('a swap that failed four times: this library whole, the older backups too', [c.status().phase, names(c.db), c.backups()], ['error', ['Mine'], older]);
+    c.db.exec('DROP TRIGGER no_swap');
+    clock += 60_000;
+    await c.sync();
+    check('…and once it goes through, one backup', [names(c.db), c.backups().length, c.backups().slice(0, 2)], [['Account course'], 3, older.slice(1)]);
+
+    // That backup put back as the library, its key still there.
+    const back = computer(m, new Database(join(c.dir, c.backups()[2])));
+    check('the backup says nothing of a copy under way, nor of a server', back.db.prepare("SELECT name FROM sync_meta WHERE name IN ('first_copy', 'master', 'known', 'pulled')").pluck().all(), []);
+    await back.sync();
+    check('…so put back as the library it is asked about, not replaced again', [back.status().phase, names(back.db)], ['choose', ['Mine']]);
+}
+{
+    // The server's own copy keeps its log: computers find an older library there by it.
+    const m = master(), c = computer(m);
+    course(m.db, 'Account course');
+    await c.sync();
+    const file = join(scratch, backupName(clock));
+    takeBackup(m.db, file).keep();
+    const put = new Database(file);
+    check('a server\'s backup is still a server, with its numbers', [isMaster(put), put.prepare('SELECT COUNT(*) FROM sync_log').pluck().get() > 0], [true, true]);
+    put.close();
+}
+{
+    const db = open(), empty = libraryBytes(db);
+    db.transaction(() => { for (let i = 0; i < 30; i++) course(db, `Course ${i}`, { topics: 10, cards: 10 }); })();
+    const pages = db.pragma('page_count', { simple: true });
+    emptyLibrary(db);
+    check('an emptied library has room again, though its file is as large', [libraryBytes(db) < empty * 1.1, pages * db.pragma('page_size', { simple: true }) > empty * 1.5, db.pragma('page_count', { simple: true }) >= pages], [true, true, true]);
+}
+
+// ============================================================================
+console.log('--- a server put back from an older copy during a first copy down ---');
+{
+    const m = master(), c = computer(m);
+    course(m.db, 'Account course');
+    m.db.prepare("INSERT INTO settings (key, value) VALUES ('mastery_threshold', '0.7') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    c.db.prepare("INSERT INTO settings (key, value) VALUES ('mastery_threshold', '0.85') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    // The first round stops at the rows; by the next the server's log is another one.
+    m.hook = (path) => (path === '/api/sync/pull' ? lost() : null);
+    await c.sync();
+    check('(the first copy down was cut short)', c.status().firstCopy?.way, 'down');
+    c.db.prepare("INSERT INTO sync_meta (name, value) VALUES ('known', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")
+        .run(JSON.stringify({ seq: 9_999, change: '00000000-0000-4000-8000-000000000009' }));
+    m.hook = null;
+    clock += 60_000;
+    await c.sync();
+    const threshold = (db) => db.prepare("SELECT value FROM settings WHERE key = 'mastery_threshold'").pluck().get();
+    check('the account\'s settings are taken, not written over by this computer\'s', [threshold(m.db), threshold(c.db), names(c.db)], ['0.7', '0.7', ['Account course']]);
+}
+
+// ============================================================================
+console.log('--- whose program came back from the browser ---');
+{
+    const HEAD = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode';
+    // The browser at 127.0.0.1:50000 (C350) to this server at 3001 (0BB9), and the server's own end.
+    const row = (local, remote, uid) => `   0: ${local} ${remote} 01 00000000:00000000 00:00000000 00000000  ${uid}        0 1 1 0`;
+    const linux = (tcp, tcp6 = HEAD) => sameAccount({ remoteAddress: '::ffff:127.0.0.1', remotePort: 50000, localPort: 3001 },
+        { platform: 'linux', uid: 1000, readProc: async (f) => (f.endsWith('6') ? tcp6 : tcp) });
+    const server = row('0100007F:0BB9', '0100007F:C350', 1000);
+    check('Linux: this account\'s browser', await linux([HEAD, server, row('0100007F:C350', '0100007F:0BB9', 1000)].join('\n')), true);
+    check('…another account\'s program', await linux([HEAD, server, row('0100007F:C350', '0100007F:0BB9', 1001)].join('\n')), false);
+    check('…one that opened an IPv6 socket', await linux(HEAD, [HEAD, row('0000000000000000FFFF00000100007F:C350', '0000000000000000FFFF00000100007F:0BB9', 1001)].join('\n')), false);
+    check('…no /proc to ask', await linux(null, null), true);
+    const mac = (list) => sameAccount({ remoteAddress: '127.0.0.1', remotePort: 50000, localPort: 3001 }, { platform: 'darwin', lsof: async () => list });
+    const mine = 'p10\nf20\nn127.0.0.1:3001->127.0.0.1:50000\n';
+    check('macOS: this account\'s browser', await mac(`${mine}p11\nf30\nn127.0.0.1:50000->127.0.0.1:3001\n`), true);
+    check('…another account\'s: only this server\'s end is listed', await mac(mine), false);
+    check('Windows does not show a command line to other accounts', await sameAccount({}, { platform: 'win32' }), true);
 }
 
 check('no master here was a computer', isMaster(open()), false);

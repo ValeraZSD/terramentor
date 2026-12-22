@@ -6,7 +6,7 @@ import cors from 'cors';
 import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
 import { manifestFacts } from './promptContext.js';
-import { identifyRemoteAccess, mayPressUpdates, ownerPresent, ownerWindowCookie, requireAuth } from './auth.js';
+import { identifyRemoteAccess, mayPressUpdates, ownerPresent, ownerWindowCookie, passingStranger, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
 import { taskStore } from './taskStore.js';
 import { failureFacts, logActivity } from './activityLog.js';
@@ -430,6 +430,8 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
         if (req.method === 'GET' || ownerPresent(req)) return next();
         res.status(403).json(keyed('Only on the computer itself, or with the password'));
     };
+    const notAStranger = (req, res, next) => (req.method === 'GET' || !passingStranger(req) ? next()
+        : res.status(403).json(keyed('Only on the computer itself, or with the password')));
     app.use('/api/desktop', onTheComputer);
     // …and the course file the launcher was asked to open is read off the
     // computer's own disk, so not even reading it is a device's to do.
@@ -499,12 +501,14 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // library, or choosing which of two libraries to keep, sends it to a server
     // or replaces it.
     app.use('/api/sync/connect/offer', freshPasswordWhen(writes));
-    app.use('/api/sync-client/connect', onTheComputer, freshPasswordWhen(writes));
-    app.use('/api/sync-client/choose', onTheComputer, freshPasswordWhen(writes));
+    app.use('/api/sync-client/connect', onTheComputer, notAStranger, freshPasswordWhen(writes));
+    app.use('/api/sync-client/choose', onTheComputer, notAStranger, freshPasswordWhen(writes));
     if (desktop) app.use(desktop.protectedRouter);
     // Connecting this library to an account, choosing which library to keep,
     // and disconnecting are the computer's to decide; a phone reads the state.
-    app.use('/api/sync-client', onTheComputer);
+    // A stranger to a library left open to the network presses none of it: a
+    // connection it made would go on after the opening (auth.js passingStranger).
+    app.use('/api/sync-client', onTheComputer, notAStranger);
 
     mount(projectsApi.listRoutes);
     mount(tasksApi.routes);

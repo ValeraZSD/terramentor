@@ -25,6 +25,7 @@ import { settingScope } from './settingsSchema.js';
 import { quietly, syncIsOn } from './syncChanges.js';
 import { forgetFileMarks, namedFiles } from './syncFiles.js';
 import { WIRE_TABLES } from './syncWire.js';
+import { isMaster } from './syncMaster.js';
 import { scrubLibraryCopy } from './secrets.js';
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
@@ -63,30 +64,66 @@ const BACKUP_FILE = /^before-sync-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db
 /**
  * Copy the whole library to `file` (VACUUM INTO: a consistent copy while the
  * app runs), with any credential the library file still holds scrubbed from
- * the copy. Older backups in the same folder go once this one is whole, all
- * but the newest three; a library with nothing in it pushes none out, since
- * the copy it would remove may be the only full one. Only files named as
- * `backupName` names them, and never the library itself, whatever it is called.
+ * the copy, and return what to do with it once the replace it was taken for
+ * has ended:
+ *   `keep()`: older backups in the same folder go, all but the newest three;
+ *     a library with nothing in it pushes none out, since the copy it would
+ *     remove may be the only full one.
+ *   `drop()`: the replace did not happen, the library is still here, and this
+ *     copy goes. Kept, a replace tried again and again would push the older
+ *     copies out with copies of one library.
+ * Only files named as `backupName` names them are ever removed, and never the
+ * library itself, whatever it is called.
+ *
+ * A computer's copy knows no server: put back as the library, it is asked
+ * about like any library that connects, where a copy that still said "the
+ * account's takes my place" would be replaced again at the next round. A
+ * server's copy keeps its log, which is how computers find an older one there.
  */
-export function backupLibrary(db, file) {
+export function takeBackup(db, file) {
     if (existsSync(file)) throw new Error(`a backup is already at ${file}`);
     const partial = `${file}.partial`;
     if (existsSync(partial)) unlinkSync(partial);
-    db.prepare('VACUUM INTO ?').run(partial);
-    const copy = new Database(partial);
-    try { scrubLibraryCopy(copy); } finally { copy.close(); }
-    // Renamed whole, never left half-written under the real name.
-    renameSync(partial, file);
-    const dir = dirname(file);
-    const library = db.name ? resolve(db.name) : null;
-    const ours = readdirSync(dir).filter(f => BACKUP_FILE.test(f) && resolve(join(dir, f)) !== library).sort().reverse();
-    // The names sort by their time.
-    const whole = ours.filter(f => !f.endsWith('.partial') && f !== basename(file));
-    const old = holdsSomething(db) ? whole.slice(KEEP_BACKUPS - 1) : [];
-    for (const f of [...ours.filter(f => f.endsWith('.partial')), ...old]) {
-        try { unlinkSync(join(dir, f)); } catch { /* an older copy left behind costs space, nothing else */ }
+    const full = holdsSomething(db);
+    try {
+        db.prepare('VACUUM INTO ?').run(partial);
+        const copy = new Database(partial);
+        try {
+            if (!isMaster(copy)) forgetMaster(copy);
+            scrubLibraryCopy(copy);
+        } finally { copy.close(); }
+        // Renamed whole, never left half-written under the real name.
+        renameSync(partial, file);
+    } catch (err) {
+        remove(partial);
+        throw err;
     }
-    return file;
+    const library = db.name ? resolve(db.name) : null;
+    return {
+        file,
+        keep() {
+            const dir = dirname(file);
+            let names = [];
+            try { names = readdirSync(dir); } catch { return; }
+            const ours = names.filter(f => BACKUP_FILE.test(f) && resolve(join(dir, f)) !== library).sort().reverse();
+            // The names sort by their time.
+            const whole = ours.filter(f => !f.endsWith('.partial') && f !== basename(file));
+            const old = full ? whole.slice(KEEP_BACKUPS - 1) : [];
+            for (const f of [...ours.filter(f => f.endsWith('.partial')), ...old]) remove(join(dir, f));
+        },
+        drop() { remove(file); },
+    };
+}
+
+/** A copy left behind costs space, nothing else. */
+function remove(file) {
+    try { unlinkSync(file); } catch { /* gone already, or held open */ }
+}
+
+/** What the library's rows take, in bytes: room its file holds from rows since removed is free again. */
+export function libraryBytes(db) {
+    const of = (name) => Number(db.pragma(name, { simple: true }));
+    return (of('page_count') - of('freelist_count')) * of('page_size');
 }
 
 /**

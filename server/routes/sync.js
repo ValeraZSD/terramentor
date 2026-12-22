@@ -27,7 +27,6 @@
 // (its state must match).
 
 import { spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import express from 'express';
@@ -41,13 +40,14 @@ import { getSetting } from '../settingsStore.js';
 import { baseLanguage, inLanguage, k } from '../clientError.js';
 import { extensionAuth, fromThisComputer, hasPasswordCredential, isAuthEnabled, isLocalRequest, ownerPresent, passingStranger } from '../auth.js';
 import { isDesktop } from '../desktop.js';
+import { sameAccount } from '../callerAccount.js';
 import { addComputer, computerForKey, removeDevice } from '../devices.js';
 import { deviceId, syncIsOn } from '../syncChanges.js';
 import { localEndpointFetch } from '../netSafety.js';
 import { checkTrade, enableMaster, isMaster, masterHello, masterPull, masterPush, numberPending, restartMaster } from '../syncMaster.js';
 import { masterFileGet, masterFilePut, masterFiles } from '../syncFiles.js';
 import { NEWS_FILE_NAME, markFor, newsOf, writeNews } from '../syncNews.js';
-import { backupLibrary, backupName, emptyLibrary, librarySummary } from '../syncLibrary.js';
+import { backupName, emptyLibrary, libraryBytes, librarySummary, takeBackup } from '../syncLibrary.js';
 import { cleanName, createOffers, returnAddressOk } from '../syncConnect.js';
 import { CONNECTION_SECRET, createSyncDriver } from '../syncDriver.js';
 import { isUuid } from '../syncWire.js';
@@ -121,11 +121,9 @@ function asMaster(res) {
     return true;
 }
 
-function libraryFull() {
-    let size = 0;
-    for (const f of [DB_PATH, `${DB_PATH}-wal`]) { try { size += statSync(f).size; } catch { /* none */ } }
-    return size > MAX_LIBRARY_BYTES;
-}
+// By what the rows take, not the file: it does not shrink when a library is
+// emptied, and the one sent up to take its place would be refused for it.
+const libraryFull = () => libraryBytes(db) > MAX_LIBRARY_BYTES;
 
 /** The site's own count of room for a file (extension.js `syncFileRoom`), else room. */
 const roomFor = (req) => (file) => {
@@ -246,15 +244,21 @@ app.post('/api/sync/replace', syncAccess, json, (req, res) => {
     // library could not go up into the emptied one.
     const bad = checkTrade(db, req.body);
     if (bad) return res.json(bad);
-    const file = backupLibrary(db, join(dirname(DB_PATH), backupName()));
-    db.transaction(() => {
-        emptyLibrary(db);
-        restartMaster(db);
-    })();
+    const backup = takeBackup(db, join(dirname(DB_PATH), backupName()));
+    try {
+        db.transaction(() => {
+            emptyLibrary(db);
+            restartMaster(db);
+        })();
+    } catch (err) {
+        backup.drop();
+        throw err;
+    }
+    backup.keep();
     newsText = null;
     writeNewsNow();
     // The id it goes on under: the computer's first round finds another one there, or this.
-    res.json({ backup: basename(file), master: deviceId(db) });
+    res.json({ backup: basename(backup.file), master: deviceId(db) });
 });
 
 app.get('/api/sync/news', syncAccess, (req, res) => {
@@ -284,13 +288,14 @@ app.post('/api/sync/connect/claim', claimJson, (req, res) => {
 });
 
 // The browser's way back to a computer that is connecting (desktop end). Only
-// from a browser on this computer: it is the one that was opened. A phone that
-// reads the library over the network could otherwise end a hand-over it saw
-// begin, with a code from an account of its own.
+// from a browser on this computer, run by the account this app runs under: it
+// is the one that was opened. A phone that reads the library over the network,
+// or another person signed in to this computer (callerAccount.js), could
+// otherwise end a hand-over with a code from an account of its own.
 app.get('/api/sync-client/return', wrap(async (req, res) => {
     const q = req.query;
     const one = (v) => (typeof v === 'string' ? v : null);
-    const result = driver && fromThisComputer(req)
+    const result = driver && fromThisComputer(req) && await sameAccount(req.socket)
         ? await driver.finishConnect({ code: one(q.code), state: one(q.state), error: one(q.error) })
         : { ok: false, reason: 'unknown' };
     res.set({

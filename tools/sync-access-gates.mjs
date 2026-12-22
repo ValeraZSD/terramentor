@@ -133,6 +133,10 @@ try {
         check('the connect page tells it Connect is the owner\'s', [info.status, info.body?.owner], [200, false]);
         const r = await call('POST', '/api/sync/connect/offer', { ...stranger, body: offer });
         check('…and an offer is refused', [r.status, r.body?.refused], [403, 'owner_only']);
+        for (const [name, path, body] of [['connect this library', 'connect', { address: STUB }], ['choose', 'choose', { keep: 'account' }], ['disconnect', 'disconnect', {}]]) {
+            check(`…nor may it ${name}`, (await call('POST', `/api/sync-client/${path}`, { ...stranger, body })).status, 403);
+        }
+        check('…it reads the state, and nothing began', (await call('GET', STATE, stranger)).body?.phase, 'off');
         delete process.env.AUTH_ALLOW_OPEN_REMOTE;
         const mine = await call('POST', '/api/sync/connect/offer', { body: offer });
         check('the computer itself still gives one', [mine.status, typeof mine.body?.redirect], [200, 'string']);

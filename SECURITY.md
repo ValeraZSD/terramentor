@@ -149,7 +149,8 @@ different cases, covered with the other limits under "What is NOT protected".
     (`/api/sync-client/return`, which needs no sign-in and no same-origin header because the
     browser arrives from the server's page) is accepted only from this computer and only with
     the secret of the connection it started, so another device cannot finish it with an account
-    of its own. While connected, the server receives the library's
+    of its own. On Linux and macOS it must also come from a program of the account the app runs
+    under, since other accounts on the computer can read a browser's command line. While connected, the server receives the library's
     changes (courses, cards, notes, progress and the library's own settings) and the stored files
     they use, and sends back the changes and files made on your other devices, plus the
     account label and storage used shown on the Sync screen. The key and the address live in

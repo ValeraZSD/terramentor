@@ -58,7 +58,7 @@ const { createSyncDriver, CONNECTION_SECRET, HELD_RETRY_MS, LOCAL_CHANGE_WAIT_MS
 const { httpMaster, masterOrigin } = await import(B + 'syncHttp.js');
 const { syncIsOn, deviceId } = await import(B + 'syncChanges.js');
 const { isMaster, enableMaster } = await import(B + 'syncMaster.js');
-const { backupLibrary, backupMediaHashes, backupName, librarySummary } = await import(B + 'syncLibrary.js');
+const { backupMediaHashes, backupName, librarySummary, takeBackup } = await import(B + 'syncLibrary.js');
 const { sweepOrphanMedia } = await import(B + 'ankiImport.js');
 const { DECLARATION_DIGESTS, WIRE_PROTOCOL } = await import(B + 'syncWire.js');
 const { addDevice, deviceForToken, listDevices, removeDevice } = await import(B + 'devices.js');
@@ -853,7 +853,7 @@ console.log('--- old backups go, nothing else in the folder ---');
     const old = backupName(Date.parse('2026-01-01T00:00:00Z'));
     writeFileSync(join(dir, old), 'old');
     writeFileSync(join(dir, `${old}.partial`), 'half');
-    backupLibrary(lib, join(dir, backupName(Date.parse('2026-12-21T12:00:00Z'))));
+    takeBackup(lib, join(dir, backupName(Date.parse('2026-12-21T12:00:00Z')))).keep();
     lib.close();
     // This library holds no course, so the older copy, which may, stays too.
     check('only a half-written copy goes: the library, other files and the older backup stay',

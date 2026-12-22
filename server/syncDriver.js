@@ -36,7 +36,7 @@ import { fileRound, fileState } from './syncFiles.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
 import { isMaster } from './syncMaster.js';
-import { backupLibrary, backupName, forgetMaster, holdsLibrary, librarySummary, waitingLines } from './syncLibrary.js';
+import { backupName, forgetMaster, holdsLibrary, librarySummary, takeBackup, waitingLines } from './syncLibrary.js';
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
 import { HANDOVER_TTL_MS, RETURN_PATH, cleanName, newHandover, sameSecret } from './syncConnect.js';
 
@@ -310,7 +310,7 @@ export function createSyncDriver(deps) {
         if (holdsLibrary(here)) {
             // Nothing here is replaced, but the first round rewrites what it
             // pulls back: the screen promised a backup before the first sync.
-            backupHere();
+            backupHere().keep();
             return keepComputer(master, { replace: false });
         }
         return keepAccount(master, { empty: false });
@@ -321,9 +321,10 @@ export function createSyncDriver(deps) {
         // the other answer) takes the next free name, never fails on the first.
         let at = now();
         while (existsSync(join(backupDir, backupName(at)))) at++;
-        const file = backupLibrary(db, join(backupDir, backupName(at)));
-        s.backup = { file, at: now() };
-        return file;
+        const taken = takeBackup(db, join(backupDir, backupName(at)));
+        const before = s.backup;
+        s.backup = { file: taken.file, at: now() };
+        return { keep: taken.keep, drop() { taken.drop(); s.backup = before; } };
     }
 
     async function keepComputer(master, { replace }) {
@@ -331,12 +332,14 @@ export function createSyncDriver(deps) {
             // A summary that named no library cannot show which one the
             // person chose to replace: nothing is sent, they are asked again.
             if (typeof s.choiceMaster !== 'string') return survey(master, { replaced: false });
-            backupHere();
+            const backup = backupHere();
             try {
                 const done = await master.replace(deviceId(db), s.choiceMaster);
-                if (done?.refused) { s.paused = done; return; }
+                if (done?.refused) { backup.drop(); s.paused = done; return; }
+                backup.keep();
                 s.choiceMaster = typeof done?.master === 'string' ? done.master : null;
             } catch (err) {
+                backup.drop();
                 // Another computer replaced the account's library since the
                 // person saw its counts: they are asked again over the new ones.
                 if (err instanceof SyncHttpError && err.refused === 'master_changed') return survey(master, { replaced: true });

@@ -149,7 +149,10 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
 /**
  * After a restored master: forget its old numbers, send everything, pull from
  * the start. One transaction: stopped halfway, the next round would find
- * nothing to start over from and never send the whole library.
+ * nothing to start over from and never send the whole library. A first copy
+ * down sends nothing yet: this computer held no library, and its settings,
+ * sent now, would be written over the account's (what was made here since goes
+ * up when the copy is done, syncDriver.js).
  */
 function startOver(db, now) {
     ensureRoundTables(db);
@@ -159,7 +162,8 @@ function startOver(db, now) {
         setMeta(db, 'pulled', '0');
         cached(db,"DELETE FROM sync_meta WHERE name = 'known'").run();
         forgetFileMarks(db);
-        queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
+        if (firstCopyOf(db) === 'down') cached(db, `UPDATE sync_changes SET base = NULL WHERE tbl IN (${WIRE_LIST})`).run();
+        else queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
     })();
 }
 
@@ -571,11 +575,12 @@ function removeAllButInbox(db) {
  * it holds is written. Cut short before that, nothing here has changed, and
  * the next round goes on from the last page. Nothing of this library is sent.
  * `beforeSwap` runs just before the transaction, with no request in between:
- * the backup taken there holds every edit made while the copy came.
+ * the backup taken there holds every edit made while the copy came. It is kept
+ * once the two have changed places, and dropped when they did not.
  * Rows both libraries hold are written over, not removed, so what hangs off
  * them and stays on this computer (chats) stays.
  */
-export async function replaceRound(db, master, { now = Date.now(), fault = null, pageRows = null, beforeSwap = () => {} } = {}) {
+export async function replaceRound(db, master, { now = Date.now(), fault = null, pageRows = null, beforeSwap = () => null } = {}) {
     if (!syncIsOn(db)) throw new Error('sync is off for this library');
     ensureRoundTables(db);
     const { hello, base, paused } = await meet(db, master, now, { askOnNewMaster: true });
@@ -591,17 +596,23 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
     const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, pulled: 0 };
     const stopped = await pullAll(db, master, base, tally, { fault, pageRows });
     if (stopped) return { paused: stopped, ...tally };
-    beforeSwap();
+    const backup = beforeSwap();
     let out = null;
-    db.transaction(() => {
-        quietly(db, () => {
-            cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
-            removeAllButInbox(db);
-            out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
-            setFirstCopy(db, 'down-files');
-            setMeta(db, 'last_round_at', isoOf(now));
-        });
-    })();
+    try {
+        db.transaction(() => {
+            quietly(db, () => {
+                cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
+                removeAllButInbox(db);
+                out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
+                setFirstCopy(db, 'down-files');
+                setMeta(db, 'last_round_at', isoOf(now));
+            });
+        })();
+    } catch (err) {
+        backup?.drop();
+        throw err;
+    }
+    backup?.keep();
     return { ...tally, ...out, restored: false, clockWarning: clockIsOff(hello) };
 }
 
