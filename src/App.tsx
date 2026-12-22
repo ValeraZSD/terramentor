@@ -18,6 +18,7 @@ import { useDesktop } from './hooks/useDesktop';
 import { useUpdateStatusRefresh } from './hooks/useUpdateStatusRefresh';
 import { k } from './i18n';
 import { isOpenRouterReturn } from './utils/openRouterConnect';
+import { isSaveShortcut, saveFocusedField } from './utils/escapeKey';
 
 // Every route except the feed is loaded when it is first opened.
 //
@@ -148,6 +149,21 @@ export default function App() {
     // tab later changes neither, so it counts too.
     const { pathname, key: entry } = useLocation();
     const navigate = useAppNavigate();
+
+    // Ctrl/⌘+S saves what is being typed, never the page: the window is a
+    // browser window, whose answer is "Save page as" HTML. Here, so the welcome
+    // and the lock screen have it too; in the capture phase, ahead of any
+    // surface that stops a key from bubbling.
+    useEffect(() => {
+        const onSave = (e: KeyboardEvent) => {
+            if (!isSaveShortcut(e)) return;
+            e.preventDefault();
+            if (e.isComposing) return;
+            if (!e.repeat) saveFocusedField();
+        };
+        window.addEventListener('keydown', onSave, true);
+        return () => window.removeEventListener('keydown', onSave, true);
+    }, []);
     const [linksOpened, setLinksOpened] = useState(0);
     useEffect(() => onOpenedCourseLink(() => setLinksOpened(n => n + 1)), []);
     useEffect(() => {
