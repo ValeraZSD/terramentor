@@ -1311,12 +1311,27 @@ body.assistant-overlay-open {
   @apply bg-transparent p-0;
 }
 
+/* The marker hangs in the list's own indent (`Markdown` gives it one), so a
+   line that wraps starts under the item's first word, not under its bullet. */
 .prose ul {
-  @apply list-disc list-inside;
+  @apply list-disc list-outside;
 }
 
 .prose ol {
-  @apply list-decimal list-inside;
+  @apply list-decimal list-outside;
+}
+
+/* An item that reads the other way than its list still begins beside its
+   marker, not across the page from it. Each list starts anew: a nested one may
+   read from another side than the item it is in. */
+.prose ul,
+.prose ol {
+  text-align: start;
+}
+
+.prose li {
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 /* `accent-fg`, never `accent`: the solid is the colour darkened for WHITE label
@@ -1368,9 +1383,8 @@ body.assistant-overlay-open {
 /*
  * Timelines (src/components/Timeline.tsx). The `.prose ol` rule above is a
  * two-part selector, so it out-specifies Tailwind's single-class `list-none`
- * and would put decimal numbers next to the event dots. Same for the nested
- * lists a markdown event body may contain: `list-inside` pulls their bullets
- * under the rail, so restore the normal outside position within an event.
+ * and would put decimal numbers next to the event dots. The nested lists a
+ * markdown event body may contain take a smaller indent than the page's.
  */
 .prose ol.timeline {
   list-style: none;
@@ -1378,7 +1392,6 @@ body.assistant-overlay-open {
 
 .prose .timeline li ul,
 .prose .timeline li ol {
-  list-style-position: outside;
   padding-inline-start: 1.25rem;
 }
 
@@ -1490,6 +1503,13 @@ body.assistant-overlay-open {
 .details-block > :not(summary) {
   padding-left: 1rem;
   padding-right: 1rem;
+}
+/* A list keeps the indent its markers hang in: the box cuts what sticks out. */
+.details-block > ul {
+  padding-inline-start: 2.5rem;
+}
+.details-block > ol {
+  padding-inline-start: 3rem;
 }
 .details-block > :last-child {
   margin-bottom: 0.75rem;

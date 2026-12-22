@@ -218,10 +218,12 @@ function CardChip({ tone, children }: { tone: ChipTone; children: React.ReactNod
 /**
  * "in 4 minutes" — the only place in this app that counts DOWN.
  *
- * Rounded up to the minute on purpose: the exact second is not information the learner can
- * act on, and a countdown ticking through 0:03, 0:02 invites them to sit and
- * watch it, which is precisely the behaviour the learn-ahead limit exists to
- * avoid.
+ * Rounded up to whole minutes on purpose: the exact second is not information
+ * the learner can act on, and a countdown ticking through 0:03, 0:02 invites
+ * them to sit and watch it, which is precisely the behaviour the learn-ahead
+ * limit exists to avoid. Intl writes the whole phrase in the interface
+ * language ("in 4 Minuten", "4분 후", "через 4 минуты"), so every translation
+ * of the sentence places it as a time adverb, never next to its own "in".
  */
 function readyIn(at: number, now: number): string {
     return comesBackIn(Math.max(1, Math.ceil((at - now) / 60_000)) / 1440);

@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { countWords } from '../utils/wordCount';
 import { isSaveShortcut } from '../utils/escapeKey';
 import { explainRegion } from '../utils/lessonSelection';
+import { kindInSentence } from '../utils/inSentence';
 
 /** `false`, or a throw, means the text was NOT written; anything else is a save. */
 type SaveResult = boolean | void;
@@ -44,8 +45,10 @@ interface MarkdownNotesProps {
 type ViewMode = 'preview' | 'edit';
 
 export default function MarkdownNotes({ value, onChange, onSave, placeholder, label, icon: Icon = FileText, badge, nodeId, surface, explainTitle }: MarkdownNotesProps) {
-    const { t: tr } = useTranslation();
-    const lowerLabel = label.toLowerCase();
+    const { t: tr, i18n } = useTranslation();
+    // Lower case inside a sentence is English's rule only: German writes the
+    // noun capitalised ("Notizen bearbeiten"), as kindInSentence does for visuals.
+    const lowerLabel = kindInSentence(label, i18n?.resolvedLanguage ?? i18n?.language);
     const BadgeChip = badge && (
         <span
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-normal normal-case tracking-normal text-3xs ${badge === 'private'
