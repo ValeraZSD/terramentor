@@ -158,7 +158,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                     <p className="text-amber-700 dark:text-amber-300">{t("Something on this page is not finished: text you typed and have not saved, an answer still arriving, or a review session. Finish it first, or it is lost.")}</p>
                 )}
                 {installing && <p role="status">{t("Your progress is safe. Terramentor restarts by itself and opens right here.")}</p>}
-                {restartError && <p role="alert" className="text-red-700 dark:text-red-300">{restartError}</p>}
+                {restartError && <p role="alert" className="text-danger">{restartError}</p>}
             </>
         );
         left = whatsNew;
@@ -218,6 +218,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         body = (
             <>
                 <p>{t("You have {{current}}. Download it now and restart when it suits you.", { current: status.current })}</p>
+                {restartError && <p role="alert" className="text-danger">{restartError}</p>}
                 {status.latest?.packageSize ? (
                     <p className="text-slate-600 dark:text-slate-300">{t("Download: at most {{size}} MB, usually a few MB, because only what changed is fetched.", { size: megabytes(status.latest.packageSize) })}</p>
                 ) : null}

@@ -58,7 +58,7 @@
         ' vec2 e=q-c-.5-(h.xy-.5)*.5+.1*sin(t*(.2+h.x*.2)+h.yz*40.);float s=.018+.05*h.x*h.x;',
         ' return ss(s+soft,s*.3,length(e))*(.35+.65*h.y)*(.7+.3*sin(t*(.4+h.y*.5)+h.x*50.));}',
         // the place: clear water seen from just under the surface. p.y 0..1 up the screen
-        'vec3 sea(vec2 p,float mk){float y=clamp(p.y,-.05,1.12),x=p.x;',
+        'vec3 mv=vec3(0.);vec3 sea(vec2 p,float mk){float y=clamp(p.y,-.05,1.12),x=p.x;',
         ' float quiet=1.-.8*ss(.17,.06,abs(y-.39));',
         ' vec3 v=mix(cDeep,cMid,ss(-.1,.95,y));',
         ' float vy=(y-.5)*1.3+.022*sin(t*.47);vec3 r=vec3(x*1.3*wd+.02*sin(t*.36),vy*.81+.58,.81-vy*.58);vec3 col=v;',
@@ -78,7 +78,7 @@
         ' col+=(cGlow+cSun*.12)*ray*(lt>.5?.3:.34)*(1.-.4*ss(.7,1.1,y));',
         ' float mo=motes(p,11.,oE,.03)+motes(p+.37,6.,oE*.6,.05)*.45;col+=(cGlow+cSun*.4)*mo*quiet*(.25+.75*y)*.6;',
         // the mark, resting in it
-        ' vec2 u=(p-vec2(0.,.655))/sz;float an=.03*sin(t*.31);u.y-=.035*sin(t*.42);u+=vec2(-u.y,u.x)*an;',
+        ' vec2 u=(p+mv.xy-vec2(0.,.655))/sz;float an=.03*sin(t*.31)+mv.z;u.y-=.035*sin(t*.42);u+=vec2(-u.y,u.x)*an;',
         ' if(mk>0.&&max(abs(u.x),abs(u.y))<1.3){vec2 g=texture2D(W,p*.55+oC.xy).rg-.5;u+=g*.075;vec2 q=u*.5+.5;',
         '  vec4 m=texture2D(M,q);float up=texture2D(M,q+vec2(-.012,.016)).r;',
         '  float c=min(texture2D(W,p*.8+oC.zw).a,texture2D(W,p*.95+oD.xy).a);',
@@ -120,7 +120,8 @@
         ' vec4 o=vec4(0.);',
         // ahead of the wave: the water waited in, drawn towards it and darker at its foot
         ' if(z<=.06){float nr=exp(min(z,0.)*2.2);vec2 g=texture2D(W,p*.6-D*d*.5).rg-.5;',
-        '  vec3 c=sea(p+D*H.z*(.05+.3*nr)+g*.12*H.z*nr,1.);c+=cGlow*max(0.,g.y+g.x)*nr*H.z*.5;',
+        '  vec2 dr=D*H.z*(.05+.3*nr)+g*.12*H.z*nr;float nm=exp(min(G.x-.155*D.y,0.)*2.2);mv=vec3(D*H.z*(.03+.22*nm)-dr,-.5*H.z*nm);',
+            '  vec3 c=sea(p+dr,1.);c+=cGlow*max(0.,g.y+g.x)*nr*H.z*.5;',
         '  o=ink(mix(c,cDark*mix(.45,.8,lt),.6*exp(min(z,0.)*9.)*ss(0.,.15,d)),1.);}',
         ' float fw=.02+gt*(.05+.19*cu)*(1.+.35*sin(q*1.9+.5));',
         ' float jag=texture2D(F,vec2(q*1.1,d*.22)).g-.5,jg2=(texture2D(W,vec2(q*1.9+.3,z*.5+d*.2)).b-.5)*.9+(texture2D(F,vec2(q*6.,z*3.+d*.3)).g-.5)*.26;',
