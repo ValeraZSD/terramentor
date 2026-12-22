@@ -312,6 +312,10 @@ check('server/sandboxFrame.js names the shell, its policy and its document',
     try { list = await import(pathToFileURL(join(root, 'server/pageHeaders.js')).href); } catch { /* the checks below say it */ }
     const { RUNNER_FRAME_CSP } = await import(pathToFileURL(join(root, 'server/runnerFrame.js')).href);
     const framed = (csp) => { const h = { ...list.PAGE_HEADERS, 'Content-Security-Policy': csp }; delete h['Content-Security-Policy-Report-Only']; return h; };
+    const page = await sent('/');
+    check('the page is sent the enforced policy, the report-only one, nosniff and no-referrer',
+        /script-src 'self'/.test(page['content-security-policy']) && /style-src/.test(page['content-security-policy-report-only'])
+        && page['x-content-type-options'] === 'nosniff' && page['referrer-policy'] === 'no-referrer', text(page));
     for (const [path, listed] of [
         ['/', list.PAGE_HEADERS],
         ['/assets/app-0a1b2c3d.js', list.FILE_HEADERS],
