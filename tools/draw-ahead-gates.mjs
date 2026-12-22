@@ -1151,7 +1151,7 @@ const fewer = await authorVisual({ kind: 'scene3d', brief: 'Shows: a water molec
 check('a redraw that names its parts by dropping a shape is not kept', drawCalls.length === 2 && fewer.spec === SCENE_UNNAMED, `${drawCalls.length} calls`);
 drawCalls.length = 0;
 const readerFixed = await authorVisual({ kind: 'scene3d', brief: 'Shows: a water molecule, names left off.\nViews: front, above.', readerNote: 'Leave the names off, they cover the atoms.' });
-check('a scene a reader asked for is not sent back by the check (their "Fix this" stands)', drawCalls.length === 1 && readerFixed.spec === SCENE_UNNAMED, `${drawCalls.length} calls`);
+check('a scene drawn to a reader\'s own fix note is not sent back by the check',drawCalls.length === 1 && readerFixed.spec === SCENE_UNNAMED, `${drawCalls.length} calls`);
 
 db.close();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a locked WAL on Windows; the OS temp sweep takes it */ }
