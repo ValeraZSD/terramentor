@@ -99,6 +99,11 @@ export function isUndrawnError(e: unknown): e is VisualUndrawnError {
     return e instanceof Error && (e as { undrawn?: boolean }).undrawn === true;
 }
 
+/** Refused only for want of the learner's yes to the model (src/modelPermission.ts). */
+export function waitsForPermission(e: unknown): boolean {
+    return e instanceof Error && (e as { modelPermission?: boolean }).modelPermission === true;
+}
+
 /**
  * A request cut off by the CONNECTION, not by anything the builder did: the
  * OS drops every socket when a phone's app goes to the background, so a build
@@ -149,7 +154,11 @@ export async function resolveVisualSpec(kind: string, code: string, ctx: VisualC
     // model gate, or a drawing this model already failed. A press never is.
     const { spec, declined, lastError } = await api.authorVisual(
         kind, text, { auto: !ctx.requested, origin: ctx.origin }, progressReporter(ctx.onProgress, ctx.onBuildKey), ctx.signal,
-    );
+    ).catch((e: unknown) => {
+        // Only the learner's yes to the model is missing: the offer stays, and its press asks.
+        if (waitsForPermission(e)) throw new VisualUndrawnError(kind);
+        throw e;
+    });
     if (!spec && declined) throw new VisualUndrawnError(kind, declinedReason(declined), lastError || '');
     return spec;
 }

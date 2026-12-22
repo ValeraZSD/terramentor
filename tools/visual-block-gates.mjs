@@ -90,7 +90,8 @@ const stubs = {
     store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490' });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
-    api: `export const api = {
+    api: `export const newAttemptId = () => 'attempt-1';
+            export const api = {
             authorVisual: async (kind, brief, opts = {}) => {
                 globalThis.__author.calls.push({ kind, brief, opts: { ...opts } });
                 const a = globalThis.__author.answer;
@@ -355,7 +356,7 @@ console.log('\n--- the toolbar folds Save, Code and Copy under "More" when its r
     // Pressed only if there: on a row that never folds this reports, not crashes.
     const press = async (el) => { if (el) await click(el); };
     await press(more());
-    check('"More" lists Save, Code and Copy, in the row\'s order', JSON.stringify(names()) === '["Save","Code","Copy"]', JSON.stringify(names()));
+    check('"More" lists Save, Code and Copy, in the row\'s order', JSON.stringify(names()) === '["Save","Code","Copy","Report this drawing"]', JSON.stringify(names()));
     check('the code is not on screen yet', !host.textContent.includes(SPEC), text());
     const code = items().find(b => b.textContent.trim() === 'Code');
     await press(code);
@@ -363,7 +364,7 @@ console.log('\n--- the toolbar folds Save, Code and Copy under "More" when its r
     const focused = () => window.document.activeElement?.getAttribute('aria-label') || window.document.activeElement?.tagName;
     check('…and focus goes back to "More", not to the page', !!more() && window.document.activeElement === more(), focused());
     await press(more());
-    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save","Hide code","Copy"]', JSON.stringify(names()));
+    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save","Hide code","Copy","Report this drawing"]', JSON.stringify(names()));
 
     // The phone turned sideways with the menu open: now the row fits.
     const resize = async (block) => {

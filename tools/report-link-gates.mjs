@@ -17,6 +17,8 @@
 //      a button Tab reaches, and closing the dialog gives focus back to it;
 //   2. no flag in its scope, no link: nothing else can open a dialog;
 //   3. once the item stands reported the link is the reported line;
+//      Where somebody takes reports (src/clientExtension.ts `reportTo`), the
+//      dialog sends one only when that was chosen, exactly as shown;
 //   4. on every surface that marks an answer wrong — the feed question, the
 //      quiz and mastery-check results, the drill, the placement probe, the
 //      paper exercise — under a wrong verdict only: never on a right one, never
@@ -111,6 +113,8 @@ const stubPlugin = {
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*Markdown$/ }, () => ({ path: 'Markdown', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*MathText$/ }, () => ({ path: 'MathText', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*codeLanguages$/ }, () => ({ path: 'codeLanguages', namespace: 'stub' }));
+        // Frozen in the app: here a case gives it a member and takes it away (3d).
+        b.onLoad({ filter: /[\\/]src[\\/]clientExtension\.ts$/ }, () => ({ contents: 'export const clientExtension = {};', loader: 'js' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: root }));
     },
 };
@@ -126,6 +130,7 @@ try {
                 export { default as DrillPlayer } from './src/components/drills/DrillPlayer';
                 export { default as PlacementModal } from './src/components/PlacementModal';
                 export { PreQuestions } from './src/components/feed/LessonPrompts';
+                export { clientExtension } from './src/clientExtension';
                 export { useItemReports } from './src/utils/itemReportStore';`,
             resolveDir: root,
             loader: 'tsx',
@@ -343,6 +348,60 @@ if (ReportItem && ReportScope && useItemReports) {
     globalThis.__api = undefined;
     await m.unmount();
 } else ok('the flag exists', false);
+
+section('3d. sending a report to whoever runs the app: chosen, exact, and first');
+if (ReportItem && useItemReports && mod.clientExtension) {
+    const ITEM = { question: 'What is 2 + 9?', options: ['10', '11'], correct_answer: '11', explanation: 'Because 11.' };
+    let calls = [], refuse = null;
+    globalThis.__api = {
+        itemReportTarget: (ref) => Promise.resolve({ ref, item: ITEM, kind: 'question', canRewrite: false, report: null }),
+        reportItem: (b) => { calls.push(['file', b]); return Promise.resolve({ report: reportOf(b.ref) }); },
+    };
+    const button = (name) => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === name);
+    const box = () => doc.querySelector('[role="dialog"] [data-share]');
+    const open = async (props = {}) => {
+        const ref = 'q:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        await setReport(ref, null);
+        calls = [];
+        const m = await mount(h(ReportItem, { itemRef: ref, surface: 'quiz', ...props }));
+        await act(() => m.host.querySelector('button[aria-label="This is wrong"]')?.click());
+        await settle();
+        return m;
+    };
+    const press = async (el) => { await act(() => el?.click()); await settle(); };
+    const close = async (m) => { await press(button('Cancel')); await m.unmount(); };
+
+    let m = await open();
+    ok('no choice to send where nobody takes reports', dialogs() === 1 && !box());
+    await close(m);
+
+    mod.clientExtension.reportTo = {
+        Choice: ({ report, checked, onChange }) => h('button', { type: 'button', 'data-share': String(checked), onClick: () => onChange(!checked) }, report.text),
+        send: async (r) => { calls.push(['send', r]); if (refuse) throw refuse; },
+    };
+    m = await open();
+    ok('the choice is there, and off', box()?.dataset.share === 'false');
+    ok('…and what it would send has no answer the screen has not shown', box()?.textContent.includes('2 + 9') && !box().textContent.includes('Because 11.'), box()?.textContent);
+    await press(button('Report'));
+    ok('left off, the report is filed and nothing is sent', calls.length === 1 && calls[0][0] === 'file', JSON.stringify(calls));
+    await m.unmount();
+
+    m = await open({ shown: { correct: false } });
+    await press([...doc.querySelectorAll('[role="dialog"] input[type="radio"]')].find(r => r.value === 'offensive'));
+    await press(box());
+    const shown = box()?.textContent;
+    refuse = Object.assign(new Error('Enough reports for today.'), { final: true });
+    await press(button('Report'));
+    ok('refused: its own reason is on screen and nothing was filed', calls.map(c => c[0]).join() === 'send' && doc.body.textContent.includes('Enough reports for today.'), JSON.stringify(calls));
+    refuse = null;
+    await press(button('Report'));
+    ok('pressed again, the same report is sent, then filed', calls.map(c => c[0]).join() === 'send,send,file' && calls[0][1].id === calls[1][1].id && calls[2][1].reason === 'offensive', JSON.stringify(calls));
+    ok('…and it is the text the choice showed, answer included once the verdict is on screen',
+        calls[1][1].text === shown && shown.includes('Because 11.') && calls[1][1].reason === 'offensive', JSON.stringify(calls[1]));
+    await m.unmount();
+    delete mod.clientExtension.reportTo;
+    globalThis.__api = undefined;
+} else ok('the dialog and the extension mount', false);
 
 // ---------------------------------------------------------------------------
 section('4a. the feed question: under "Not quite" only');
