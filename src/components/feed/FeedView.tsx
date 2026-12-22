@@ -398,6 +398,18 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const groups = useMemo(() => groupCards(shownCards), [shownCards]);
     // Today: one course at a time, each under its own header (courseBlocks.ts).
     const blocks = useMemo(() => courseBlocks(groups), [groups]);
+
+    // The tallest course heading on the page: a long name wraps, and what
+    // scrolls into view must stop below whichever heading is pinned.
+    const [courseHeading, setCourseHeading] = useState(0);
+    useEffect(() => {
+        const headings = [...(scrollerRef.current?.querySelectorAll<HTMLElement>('[data-course-heading]') ?? [])];
+        const measure = () => setCourseHeading(Math.max(0, ...headings.map(h => h.offsetHeight)));
+        const observer = new ResizeObserver(measure);
+        headings.forEach(h => observer.observe(h));
+        measure();
+        return () => observer.disconnect();
+    }, [blocks, scoped, lookBack]);
     // Where each checklist step can be done: over the cards as Today draws
     // them (course by course), less a lesson drawn as "being written".
     const onboardingTargets = useMemo(() => {
@@ -711,9 +723,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             ref={scrollerRef}
             className="h-full overflow-y-auto page-canvas"
             // On Today a course header is pinned at the top: a control that
-            // takes focus scrolls into view below it, not under it: room for
-            // a long name on four lines.
-            style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : '8rem' } as CSSProperties}
+            // takes focus scrolls into view below it, not under it.
+            style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : `calc(${courseHeading}px + 0.5rem)` } as CSSProperties}
         >
             <div ref={headerWrapRef}>
                 {/* The scoped header REPLACES the activity strip. Keeping the
