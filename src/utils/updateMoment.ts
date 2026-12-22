@@ -26,8 +26,8 @@ import type { UpdateResult } from '../types';
 interface UpdateFilm {
     active: boolean;
     record: { version: string; from: string | null; before: string | null; started: number; phase: 'installing' | 'reloading' } | null;
-    ready(on?: boolean): void;
-    start(o: { version: string; from: string | null; before: string | null; origin: { x: number; y: number }; title: string; line: string }): void;
+    ready(on?: boolean, simple?: boolean): void;
+    start(o: { version: string; from: string | null; before: string | null; title: string; line: string; simple: boolean }): void;
     say(line: string, label?: string, press?: () => void): void;
     carry(): void;
     leave(quiet?: boolean): Promise<void>;
@@ -58,13 +58,14 @@ const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
 let loading: Promise<UpdateFilm | null> | null = null;
 
 /** Have the film ready before it is needed: the server it comes from is about
- *  to go away. `null` when it cannot be had; the update runs without it. */
-export function loadUpdateMoment(): Promise<UpdateFilm | null> {
-    if (window.terramentorMoment) { window.terramentorMoment.ready(); return Promise.resolve(window.terramentorMoment); }
+ *  to go away. `simple`: the logo in it is the Simple cut, as the app icon is
+ *  set. `null` when it cannot be had; the update runs without it. */
+export function loadUpdateMoment(simple: boolean): Promise<UpdateFilm | null> {
+    if (window.terramentorMoment) { window.terramentorMoment.ready(true, simple); return Promise.resolve(window.terramentorMoment); }
     loading ??= new Promise((resolve) => {
         const script = document.createElement('script');
         script.src = SCRIPT;
-        script.onload = () => { window.terramentorMoment?.ready(); resolve(window.terramentorMoment ?? null); };
+        script.onload = () => { window.terramentorMoment?.ready(true, simple); resolve(window.terramentorMoment ?? null); };
         script.onerror = () => { loading = null; script.remove(); resolve(null); };
         document.head.appendChild(script);
     });
@@ -183,22 +184,21 @@ async function goToNewVersion(): Promise<never> {
 }
 
 /**
- * The restart has been agreed by the server. Shows the film from `origin` (the
- * button pressed) and ends this page when the new version is there. Resolves
+ * The restart has been agreed by the server. Shows the film and ends this page when the new version is there. Resolves
  * only when the update did NOT happen: with what the updater said, or null
  * when it said nothing or the person stopped waiting. `stayed` runs first, with
  * the film still over the page: what is under it is brought up to date there,
  * so the film never leaves to show a window that then changes.
  */
-export async function runUpdate({ version, shownVersion, from, before, origin, stayed }: {
-    version: string; shownVersion: string; from: string | null; before: string | null; origin: { x: number; y: number };
+export async function runUpdate({ version, shownVersion, from, before, simple, stayed }: {
+    version: string; shownVersion: string; from: string | null; before: string | null; simple: boolean;
     stayed?: (result: UpdateResult | null) => Promise<void>;
 }): Promise<UpdateResult | null> {
     running = true;
     gaveUp = false;
-    const film = await within(1_500, loadUpdateMoment());
+    const film = await within(1_500, loadUpdateMoment(simple));
     film?.start({
-        version, from, before, origin,
+        version, from, before, simple,
         title: i18n.t("Installing Terramentor {{version}}", { version: shownVersion }),
         line: i18n.t("Your progress is safe. Terramentor restarts by itself and opens right here."),
     });

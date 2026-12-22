@@ -50,11 +50,12 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
 
     // The film comes from the server the restart ends: have it here before.
     const ready = isOpen && view.kind === 'ready';
+    const simple = useStore(s => s.appIcon.style !== 'full');
     useEffect(() => {
         if (!ready) return;
-        void loadUpdateMoment();
+        void loadUpdateMoment(simple);
         return putUpdateMomentAway;
-    }, [ready]);
+    }, [ready, simple]);
 
     if (!status || view.kind === 'none') return null;
 
@@ -94,7 +95,6 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
 
     const restart = async (e: MouseEvent<HTMLButtonElement>) => {
         const button = e.currentTarget;
-        const at = button.getBoundingClientRect();
         if (view.kind !== 'ready') return;
         setRestartError(null);
         setAsking(true);
@@ -110,7 +110,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                 shownVersion: unbroken(view.version),
                 from: useStore.getState().appVersion?.version ?? status.current,
                 before,
-                origin: { x: at.left + at.width / 2, y: at.top + at.height / 2 },
+                simple,
                 // Still the old version: back to Ready, saying why, so Restart
                 // can be pressed again once the cause is fixed.
                 stayed: async (result) => {

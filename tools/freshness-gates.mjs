@@ -1098,7 +1098,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
             if (resumed) {
                 Object.assign(film, { active: true, record: { version: '1.11.0', from, before: null, started: Date.now(), phase: 'installing' } });
                 finishUpdateMoment(Promise.resolve());
-            } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, origin: { x: 0, y: 0 }, stayed: async () => { seen.film.push('window brought up to date'); } });
+            } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, simple: false, stayed: async () => { seen.film.push('window brought up to date'); } });
             // What UpdatePrompt does when it sees the new build by itself.
             afterUpdateMoment(() => seen.queued.push('ran'));
             seen.end = await Promise.race([stayed, load, new Promise((r) => realTimeout(() => r('HUNG'), 5000))]);

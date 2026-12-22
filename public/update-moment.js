@@ -2,7 +2,7 @@
 //
 // "Restart now" ends the server the page came from, and the page has to be
 // loaded again to run the new version. This draws one film over all of that:
-// it covers the page from the button pressed, plays for as long as the restart
+// it covers the page, plays for as long as the restart
 // takes, is carried over the reload, and leaves as a wave with the updated app
 // behind it. src/utils/updateMoment.ts asks the questions (is the server back,
 // is the new build here); this only draws.
@@ -46,8 +46,9 @@
 
       var FRAG = [
         'precision highp float;',
-        'uniform vec2 R;uniform vec4 oA,oB,oC,oD;uniform vec2 oE;uniform float t,d,lt,pxl,sz,wd;uniform vec2 O,D;',
-        'uniform vec4 E;',                      // enter: water level, slosh, slosh phase, film strength
+        'uniform vec2 R;uniform vec4 oA,oB,oC,oD;uniform vec2 oE;uniform float t,d,lt,pxl,sz,wd;uniform vec2 D,P;',
+        'uniform vec3 E;',                      // enter: water level, slosh, slosh phase
+        'uniform vec4 K;',                      // the mark on its spring: offset, tilt, stretch, how much it wobbles
         'uniform vec4 G,H;',                    // leave: front, back, squeeze, edge | gather, curl, pull, exit
         'uniform vec3 cDeep,cMid,cDark,cSky,cSun,cGlow,cMark;',
         'uniform sampler2D W,F,M;',
@@ -59,7 +60,7 @@
         ' return ss(s+soft,s*.3,length(e))*(.35+.65*h.y)*(.7+.3*sin(t*(.4+h.y*.5)+h.x*50.));}',
         // the place: clear water seen from just under the surface. p.y 0..1 up the screen
         'vec3 mv=vec3(0.);vec3 sea(vec2 p,float mk){float y=clamp(p.y,-.05,1.12),x=p.x;',
-        ' float quiet=1.-.8*ss(.17,.06,abs(y-.39));',
+        ' float quiet=1.-.8*ss(.17,.06,abs(y-P.y));',
         ' vec3 v=mix(cDeep,cMid,ss(-.1,.95,y));',
         ' float vy=(y-.5)*1.3+.022*sin(t*.47);vec3 r=vec3(x*1.3*wd+.02*sin(t*.36),vy*.81+.58,.81-vy*.58);vec3 col=v;',
         ' if(r.y>.1){float inv=1./r.y;vec2 w=r.xz*inv*(.6+.4*wd);',
@@ -78,8 +79,8 @@
         ' col+=(cGlow+cSun*.12)*ray*(lt>.5?.3:.34)*(1.-.4*ss(.7,1.1,y));',
         ' float mo=motes(p,11.,oE,.03)+motes(p+.37,6.,oE*.6,.05)*.45;col+=(cGlow+cSun*.4)*mo*quiet*(.25+.75*y)*.6;',
         // the mark, resting in it
-        ' vec2 u=(p+mv.xy-vec2(0.,.655))/sz;float an=.03*sin(t*.31)+mv.z;u.y-=.035*sin(t*.42);u+=vec2(-u.y,u.x)*an;',
-        ' if(mk>0.&&max(abs(u.x),abs(u.y))<1.3){vec2 g=texture2D(W,p*.55+oC.xy).rg-.5;u+=g*.075;vec2 q=u*.5+.5;',
+        ' vec2 u=(p+mv.xy-vec2(0.,P.x+K.x))/sz;float an=.03*sin(t*.31)+mv.z+K.y;u.y-=.035*sin(t*.42);u*=vec2(1.+K.z,1.-K.z);u+=vec2(-u.y,u.x)*an;',
+        ' if(mk>0.&&max(abs(u.x),abs(u.y))<1.3){vec2 g=texture2D(W,p*.55+oC.xy).rg-.5;u+=g*(.075+.2*K.w);vec2 q=u*.5+.5;',
         '  vec4 m=texture2D(M,q);float up=texture2D(M,q+vec2(-.012,.016)).r;',
         '  float c=min(texture2D(W,p*.8+oC.zw).a,texture2D(W,p*.95+oD.xy).a);',
         '  float f=ss(-.9,.7,u.y);col=mix(col,mix(cMid*(.6+.4*lt),col,.2),ss(1.28,.45,length(u))*mk*(lt>.5?.35:.8));',
@@ -91,19 +92,16 @@
         'vec3 tone(vec3 c){c=mix(c,1.-.25*exp((.75-c)*4.),step(.75,c));return pow(max(c,0.),vec3(.4545));}',
         'vec4 ink(vec3 c,float a){a=clamp(a,0.,1.);return vec4(tone(c)*a,a);}',
 
-        // ACT 1. A ripple runs out from the button, the water comes up
+        // ACT 1. The water comes up
         '#if ACT==1',
-        'vec4 enter(vec2 p){vec4 o=vec4(0.);vec2 v=p-O;float l=length(v),r=1.5*t*(1.-.25*t),e=r-l;',
-        ' if(e>0.){float w=cos(e*190./(1.+3.*t))*exp(-e*8.)*exp(-t*1.6)*ss(.44,.16,t);float fa=E.w*ss(0.,.02,e);w*=.55+.75*dot(v,vec2(-.6,.8))/max(l,.02);',
-        '  o=ink(cGlow,fa*.34+max(w,0.)*.5);o=over(ink(cDark,max(-w,0.)*.45),o);}',
-        ' o=over(ink(cSun,ss(3.*pxl+.004,0.,abs(e))*exp(-t*2.5)*ss(.44,.16,t)*.9),o);',
-        ' float n=texture2D(W,vec2(p.x*.5+t*.12,.2+t*.1)).b-.5,x=p.x-O.x;',
-        ' float n2=texture2D(W,vec2(p.x*1.3-t*.2,.7+t*.16)).b-.5,wv=E.y*(sin(p.x*4.2+E.z)+.45*sin(p.x*9.-E.z*1.4)+2.*n+1.1*n2)+.7*E.y*exp(-x*x*14.);',
+        'vec4 enter(vec2 p){vec4 o=vec4(0.);',
+        ' float n=texture2D(W,vec2(p.x*.5+t*.12,.2+t*.1)).b-.5;',
+        ' float n2=texture2D(W,vec2(p.x*1.3-t*.2,.7+t*.16)).b-.5,wv=E.y*(sin(p.x*4.2+E.z)+.45*sin(p.x*9.-E.z*1.4)+2.*n+1.1*n2);',
         ' float Y=E.x+wv,s=Y-p.y,Y2=Y+.05*ss(0.,.05,E.y)*(1.+sin(p.x*6.-E.z*1.7+1.))+.006,s2=Y2-p.y;',
         ' if(s2>0.){float sh=texture2D(W,vec2(p.x*.6,s2*2.5)+oA.xy).b;',
         '  o=over(ink(mix(cMid,cSky,sh),.62*ss(0.,2.*pxl,s2)),o);o=over(ink(cSun,.38*ss(.3,.8,sh)*ss(.014,0.,abs(s2-.007))),o);}',
-        ' if(s>0.){vec2 q=p+vec2(0.,max(0.,1.14-E.x-wv*.4));float near=exp(-s*s*160.);',
-        '  vec2 g=texture2D(W,p*.7-vec2(0.,t*.35)).rg-.5;vec3 c=sea(q+g*.12*E.y/.05*near,ss(.55,.95,t));',
+        ' if(s>0.){vec2 q=p+vec2(0.,max(0.,1.14-E.x-wv*.4));mv=vec3(p-q,0.);float near=exp(-s*s*160.);',
+        '  vec2 g=texture2D(W,p*.7-vec2(0.,t*.35)).rg-.5;vec3 c=sea(q+g*.12*E.y/.05*near,1.);',
         '  float bu=motes(p+g*.03,16.,vec2(0.,-t*9.),.03)*ss(.4,.05,s)*ss(1.,.6,t);',
         '  c+=cSun*bu*.7+cGlow*near*.18;c=mix(c,cDark,.35*exp(-s*70.)*ss(1.,.8,t));',
         '  float lc=max(texture2D(F,vec2(p.x*1.4+t*.1,s*1.6+t*.35)).r,texture2D(F,vec2(p.x*3.7-t*.1,s*3.+t*.5)).r*.92);c=mix(c,mix(cGlow,cSun,.45+.6*lc),ss(.78,1.2,lc*.62+.62*exp(-s*17.))*ss(1.02,.75,t)*.95);',
@@ -120,7 +118,7 @@
         ' vec4 o=vec4(0.);',
         // ahead of the wave: the water waited in, drawn towards it and darker at its foot
         ' if(z<=.06){float nr=exp(min(z,0.)*2.2);vec2 g=texture2D(W,p*.6-D*d*.5).rg-.5;',
-        '  vec2 dr=D*H.z*(.05+.3*nr)+g*.12*H.z*nr;float nm=exp(min(G.x-.155*D.y,0.)*2.2);mv=vec3(D*H.z*(.03+.22*nm)-dr,-.5*H.z*nm);',
+        '  vec2 dr=D*H.z*(.05+.3*nr)+g*.12*H.z*nr;float nm=exp(min(G.x-(P.x-.5)*D.y,0.)*2.2);mv=vec3(D*H.z*(.03+.22*nm)-dr,-.5*H.z*nm);',
             '  vec3 c=sea(p+dr,1.);c+=cGlow*max(0.,g.y+g.x)*nr*H.z*.5;',
         '  o=ink(mix(c,cDark*mix(.45,.8,lt),.6*exp(min(z,0.)*9.)*ss(0.,.15,d)),1.);}',
         ' float fw=.02+gt*(.05+.19*cu)*(1.+.35*sin(q*1.9+.5));',
@@ -192,15 +190,12 @@
         var a = 1.978 * l - 2.4286 * m + .4506 * s, b = .0259 * l + .7828 * m - .8087 * s;
         return { C: Math.hypot(a, b), h: Math.atan2(b, a) };
       }
-      // the accent is the colour of the water when a sea can have it, green through blue to violet; a red or amber one is blood or mud
-      function tone(rgb) {
-        var c = lab(rgb), H = (c.h * 180 / Math.PI + 360) % 360;
-        return c.C > .03 && H > 150 && H < 305 ? rgb : [.012, .412, .631];
-      }
       function palette(rgb, dark) {
-        var c = lab(tone(rgb)), C = Math.min(.17, c.C), h = c.h, deg = Math.PI / 180, H = (h / deg + 360) % 360;
-        // light leans to cyan, depth away from it
-        var sh = clamp((198 - H) * .6, -28, 28), hi = h + sh * deg, lo = h - sh * .4 * deg;
+        var c = lab(rgb), C = Math.min(.17, c.C), h = c.h, deg = Math.PI / 180, H = (h / deg + 360) % 360;
+        // light through water leans to cyan in a cool sea and to gold in a warm one, never so far that it is another accent; depth leans the other way
+        var lean = [[0, 3], [25, 15], [60, 12], [85, 0], [125, 10], [150, 26], [198, 0], [245, -26], [270, -24], [300, -10], [330, -5], [361, 3]], i = 1;
+        while (lean[i][0] < H) i++;
+        var from = lean[i - 1], to = lean[i], sh = from[1] + (to[1] - from[1]) * (H - from[0]) / (to[0] - from[0]), hi = h + sh * deg, lo = h - (sh * .4 + (H > 25 && H < 125 ? ((H - 25) * .5 - sh * .4) * ss(125, 95, H) : 0)) * deg;
         return dark
           ? { cDeep: lch(.16, C * .45, lo), cMid: lch(.39, C * .8, h), cDark: lch(.2, C * .6, lo), cSky: lch(.72, C * 1.05, hi), cSun: lch(.89, C * .34, hi), cGlow: lch(.72, C * 1.1, hi), cMark: lch(.95, C * .2, hi) }
           : { cDeep: lch(.925, C * .3, h), cMid: lch(.84, C * .75, hi), cDark: lch(.62, C * .8, h), cSky: lch(.965, C * .25, hi), cSun: [1.2, 1.2, 1.2], cGlow: lch(.8, C * .8, hi), cMark: lch(.46, C, h) };
@@ -255,26 +250,50 @@
         }
         return o;
       }
-      // the app's mark: R line, G its glow, B the page panes
-      function mark(n) {
+      // the app's mark: R line, G its glow, B the page panes; with `line`, only its line, in that colour
+      function mark(n, simple, line) {
         var c = surface(); c.width = c.height = n; var x = c.getContext('2d'), k = n / 2 / 1.05 / 200;
         function path(dx) {
           x.setTransform(k, 0, 0, k, n / 2 - 186.5 * k + dx, n / 2 - 189.6 * k);
           [[368, 5], [5, 368]].forEach(function (p, i) { x.beginPath(); var X = i ? 5 : 368; x.moveTo(X, 8); x.lineTo(186.5, 99); x.lineTo(186.5, 280); x.lineTo(X, 190); x.closePath(); x.stroke(); });
           x.beginPath(); x.moveTo(186.5, 8); x.lineTo(186.5, 371); x.stroke();
           x.save(); x.beginPath(); x.rect(-60, -60, 500, 500); x.moveTo(368, 8); x.lineTo(186.5, 99); x.lineTo(5, 8); x.lineTo(5, 190); x.lineTo(186.5, 280); x.lineTo(368, 190); x.closePath(); x.clip('evenodd');
-          x.beginPath(); x.arc(186.5, 189.6, 181.5, 0, 7); x.stroke(); x.restore();
+          x.beginPath(); x.arc(186.5, 189.6, 181.5, 0, 7);
+          if (!simple) {
+            x.moveTo(277.3, 189.6); x.ellipse(186.5, 189.6, 90.8, 181.5, 0, 0, 7);
+            [[38.4, 86.6, 334.6, 86.6], [5, 189.6, 368, 189.6], [38.7, 294.3, 335.4, 292.6]].forEach(function (l) { x.moveTo(l[0], l[1]); x.lineTo(l[2], l[3]); });
+          }
+          x.stroke(); x.restore();
         }
-        x.fillStyle = '#000'; x.fillRect(0, 0, n, n); x.globalCompositeOperation = 'lighter'; x.lineJoin = x.lineCap = 'round'; x.lineWidth = 19;
+        x.lineJoin = x.lineCap = 'round'; x.lineWidth = simple ? 19 : 15;
+        if (line) { x.strokeStyle = line; path(0); return c; }
+        x.fillStyle = '#000'; x.fillRect(0, 0, n, n); x.globalCompositeOperation = 'lighter';
         x.strokeStyle = '#f00'; path(0);
         x.setTransform(k, 0, 0, k, n / 2 - 186.5 * k, n / 2 - 189.6 * k); x.fillStyle = '#00f'; x.beginPath(); x.moveTo(368, 8); x.lineTo(186.5, 99); x.lineTo(5, 8); x.lineTo(5, 190); x.lineTo(186.5, 280); x.lineTo(368, 190); x.fill();
-        x.strokeStyle = '#000'; x.shadowColor = '#0f0'; x.shadowBlur = n * .07; x.shadowOffsetX = 2 * n; x.lineWidth = 26; path(-2 * n);
+        x.strokeStyle = '#000'; x.shadowColor = '#0f0'; x.shadowBlur = n * .07; x.shadowOffsetX = 2 * n; x.lineWidth = simple ? 26 : 20; path(-2 * n);
         return c;
       }
 
+      // a damped spring let go at 0: from 0, past 1 and back to it, as a thing does under water. [where, how fast]
+      function spring(t, w, z) {
+        if (t <= 0) return [0, 0];
+        var r = w * Math.sqrt(1 - z * z), e = Math.exp(-z * w * t);
+        return [1 - e * (Math.cos(r * t) + z * w / r * Math.sin(r * t)), e * w * w / r * Math.sin(r * t)];
+      }
+      function half(asp) { return Math.min(.135, asp * .23); }
+      // the mark and the words under it as one group in the middle of the screen, in parts of its height from the top
+      function place(w, h) {
+        var m = half(w / h) * 1.9, words = 90 / h, gap = Math.max(.055, 26 / h), top = .5 - (m + gap + words) / 2;
+        return { size: m / .95, mark: top + m / 2, text: top + m + gap, words: words };
+      }
+
       Scene = {
-        enter: ENTER, leave: LEAVE, tone: tone,
-        text: { top: 56, color: { dark: '#ffffff', light: '#0b1220' }, 'in': [.9, 1.15], out: [0, .22] },
+        enter: ENTER, leave: LEAVE, place: place, mark: mark,
+        text: {
+          color: { dark: '#ffffff', light: '#0b1220' }, out: [0, .22], rest: 2.9,
+          // line `i` at `t`: how far under its place, in parts of the screen's height, and how much of it is there
+          at: function (t, i) { t -= .5 + i * .05; return { y: (.15 - i * .01) * (1 - spring(t, 6.2, .5)[0]), a: ss(.06, .38, t) }; }
+        },
         create: function (canvas, env) {
           var gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: !!env.capture });
           var w = canvas.width, h = canvas.height, asp = w / h, prog = {}, cur, fixed = {};
@@ -303,10 +322,10 @@
             if (size) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, src); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
             [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, wrap], [gl.TEXTURE_WRAP_T, wrap]].forEach(function (p) { gl.texParameteri(gl.TEXTURE_2D, p[0], p[1]); });
           }
-          var sz = Math.min(.135, asp * .23);
-          tex(0, water(), 256, gl.REPEAT); tex(1, foam(), 256, gl.REPEAT); tex(2, mark(clamp(Math.round(sz * 2 * h * 1.1), 160, 900)), 0, gl.CLAMP_TO_EDGE);
+          var sz = half(asp), at = place(env.w, env.h);
+          tex(0, water(), 256, gl.REPEAT); tex(1, foam(), 256, gl.REPEAT); tex(2, mark(clamp(Math.round(sz * 2 * h * 1.1), 160, 900), env.simple), 0, gl.CLAMP_TO_EDGE);
           var pal = palette(env.accent, env.dark); for (var c in pal) fixed[c] = pal[c];
-          fixed.R = [w, h]; fixed.lt = [env.dark ? 0 : 1]; fixed.pxl = [1 / h * Math.max(1, w / env.w)]; fixed.sz = [sz]; fixed.wd = [clamp(1.9 - .9 * asp, 1, 1.7)]; gl.viewport(0, 0, w, h);
+          fixed.R = [w, h]; fixed.lt = [env.dark ? 0 : 1]; fixed.pxl = [1 / h * Math.max(1, w / env.w)]; fixed.sz = [sz]; fixed.P = [1 - at.mark, 1 - at.text - at.words / 2]; fixed.wd = [clamp(1.9 - .9 * asp, 1, 1.7)]; gl.viewport(0, 0, w, h);
           var dl = Math.hypot(asp + .1, 1), dx = (asp + .1) / dl, dy = 1 / dl, L = .5 * (asp * dx + dy); fixed.D = [dx, dy];
           function linked() { return !par || !!gl.getProgramParameter(prog[3], par.COMPLETION_STATUS_KHR); }
           var scene = {
@@ -323,10 +342,12 @@
               drift('oC', [.0, .008], [.5, .012], [.2, .02], [.7, .014]);
               drift('oD', [.4, -.011], [.1, .012], [.3, .02], [.9, -.015]);
               u('oE', (t * .02) % 4096, (-t * .035) % 4096); u('t', t); u('d', d);
-              u('O', (f.origin.x - env.w / 2) / env.h, 1 - f.origin.y / env.h);
+              // the mark comes up faster than the water, goes past its place and swings back to it
+              var k = spring(t - .24, 6.2, .5), sway = t > .24 ? Math.exp(-(t - .24) * 2) * Math.sin((t - .24) * 5.2) : 0;
+              u('K', -.62 * (1 - k[0]), .2 * sway, clamp(k[1] * .035, -.12, .12), Math.min(1, Math.abs(k[1]) * .16));
               if (d < 0 && t < ENTER) {
                 var r = ss(.02, 1, t), a = .055 * ss(.05, .3, t) * (1 - .75 * ss(.55, 1, t));
-                u('E', -.14 + 1.42 * (r * .75 + .25 * t / ENTER), a, t * 7.5, ss(0, .12, t));
+                u('E', -.07 + 1.35 * (r * .75 + .25 * t / ENTER), a, t * 7.5);
               }
               if (d >= 0) {
                 // the front leaves the lower corner slowly, gathering, and crosses at one speed; the last sheet follows
@@ -338,7 +359,7 @@
             }
           };
           // call create() when the dialog opens: the first two acts are compiled here, so the press itself waits for nothing
-          build(2); if (!(env.at > ENTER)) scene.draw({ t: 0, done: -1, origin: { x: 0, y: 0 } });
+          build(2); if (!(env.at > ENTER)) scene.draw({ t: 0, done: -1 });
           return scene;
         }
       };
@@ -368,7 +389,7 @@
         }
         function paint() {
             var at = Date.now();
-            scene.draw({ t: (at - zero) / 1000, done: done ? (at - done) / 1000 : -1, origin: env.origin });
+            scene.draw({ t: (at - zero) / 1000, done: done ? (at - done) / 1000 : -1 });
         }
         function draw(now) {
             if (stopped) return;
@@ -400,7 +421,7 @@
         build();
         if (how !== 'wait') draw(0);
         return {
-            go: function (origin) { env.origin = origin; draw(0); },
+            go: function () { draw(0); },
             done: function () { asked = Date.now(); },
             size: function (w, h) { if (!stopped && (w !== env.w || h !== env.h)) { env.w = w; env.h = h; build(); } },
             stop: function () { stopped = true; },
@@ -417,7 +438,7 @@
             var m = e.data;
             try {
                 if (m.canvas) playing = play(m.canvas, m.env, m.from, function (news) { self.postMessage(news); }, m.how);
-                else if (m.go && playing) playing.go(m.go);
+                else if (m.go && playing) playing.go();
                 else if (m.done && playing) playing.done();
                 else if (m.w && playing) playing.size(m.w, m.h);
             } catch (err) { self.postMessage({ lost: true, why: String(err) }); }
@@ -428,8 +449,8 @@
     // --- the page half --------------------------------------------------------
 
     var root = document.documentElement;
-    var KEEP = ['v', 'version', 'from', 'before', 'started', 'at', 'phase', 'loads', 'title', 'line', 'dir', 'colors', 'dark', 'calm', 'origin'];
-    var box = null, words = null, title = null, line = null, action = null, canvas = null;
+    var KEEP = ['v', 'version', 'from', 'before', 'started', 'at', 'phase', 'loads', 'title', 'line', 'dir', 'colors', 'dark', 'calm', 'simple'];
+    var box = null, words = null, title = null, line = null, action = null, canvas = null, still = null;
     /** The film on screen, and one built and waiting for a press. */
     var reel = null, spare = null, record = null, watch = null, leaving = null, ended = null, shut = null, sized = null;
     /** Resolves once the film covers what is under it (or cannot play). */
@@ -473,7 +494,6 @@
      *  switched off, and what a lost film leaves behind. */
     function backdrop() {
         var c = record.colors.accent, end = record.dark ? [2, 8, 18] : [255, 255, 255];
-        if (Scene.tone) c = Scene.tone(c.map(function (x) { return x / 255; })).map(function (x) { return x * 255; });
         return 'linear-gradient(to bottom,' + css(mix(c, end, record.dark ? 0.62 : 0.86)) + ',' + css(mix(c, end, record.dark ? 0.88 : 0.62)) + ')';
     }
     function ink() { return record.dark ? Scene.text.color.dark : Scene.text.color.light; }
@@ -509,7 +529,7 @@
         words = document.createElement('div');
         words.setAttribute('role', 'status');
         s = words.style;
-        s.position = 'absolute'; s.left = s.right = '0'; s.top = Scene.text.top + '%';
+        s.position = 'absolute'; s.left = s.right = '0';
         s.boxSizing = 'border-box'; s.padding = '0 max(2rem, env(safe-area-inset-left))'; s.textAlign = 'center'; s.opacity = '0';
         title = document.createElement('p');
         s = title.style; s.margin = '0 auto'; s.maxWidth = '34rem'; s.fontSize = 'clamp(1.5rem, 1.2rem + 1vw, 2.25rem)'; s.lineHeight = '1.3'; s.fontWeight = '600'; s.textWrap = 'balance';
@@ -521,6 +541,7 @@
         s.color = 'inherit'; s.background = record.dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.6)'; s.border = '1px solid currentColor'; s.borderRadius = '0.5rem'; s.cursor = 'pointer';
         words.appendChild(title); words.appendChild(line); words.appendChild(action);
         box.appendChild(words);
+        settle();
         // Beside the body, not in it: on the new page this runs before there
         // is one, and the app never sees a stranger among its own.
         root.appendChild(box);
@@ -541,19 +562,19 @@
         // Once a drag has ended: each new size is the whole scene built again.
         // Not under the wave, which would stop for it; the canvas stretches.
         clearTimeout(sized);
-        sized = setTimeout(function () { if (reel && !leaving) reel.send({ w: self.innerWidth, h: self.innerHeight }); }, 200);
+        sized = setTimeout(function () { if (leaving || !box) return; settle(); if (reel) reel.send({ w: self.innerWidth, h: self.innerHeight }); }, 200);
     }
     /** How the page looks now: what the film is coloured from. */
-    function look() {
-        return { dark: root.classList.contains('dark'), calm: root.getAttribute('data-motion') === 'reduce', colors: { accent: rgb('--accent-rgb', [3, 105, 161]), canvas: rgb('--c-slate-900', [23, 23, 23]) } };
+    function look(simple) {
+        return { simple: !!simple, dark: root.classList.contains('dark'), calm: root.getAttribute('data-motion') === 'reduce', colors: { accent: rgb('--accent-rgb', [3, 105, 161]), canvas: rgb('--c-slate-900', [23, 23, 23]) } };
     }
     function env(of) {
         var c = of.colors, unit = function (v) { return v.map(function (x) { return x / 255; }); };
-        return { w: self.innerWidth, h: self.innerHeight, dpr: 1, ratio: self.devicePixelRatio || 1, dark: of.dark, capture: false, accent: unit(c.accent), canvasColor: unit(c.canvas), origin: of.origin || { x: 0, y: 0 } };
+        return { w: self.innerWidth, h: self.innerHeight, dpr: 1, ratio: self.devicePixelRatio || 1, dark: of.dark, capture: false, accent: unit(c.accent), canvasColor: unit(c.canvas), simple: !!of.simple };
     }
 
     /** What a film is built for. */
-    function key(e) { return [e.w, e.h, e.ratio, e.dark, e.accent, e.canvasColor].join(); }
+    function key(e) { return [e.w, e.h, e.ratio, e.dark, e.accent, e.canvasColor, e.simple].join(); }
 
     /** A canvas to cover the whole box. */
     function sheet() {
@@ -565,7 +586,7 @@
     /** The film in its worker (or here, where there is none), on its own canvas. */
     function put(e, from, how) {
         var c = sheet(), m = { canvas: c, heard: null, same: key(e) };
-        var tell = function (news) { if (news.lost) m.lost = true; if (m.heard) m.heard(news); };
+        var tell = function (news) { if (news.lost) m.lost = true; if (m.heard) m.heard(news); else m.early = news; };
         if (threaded()) {
             var w = m.worker = new Worker(SELF), off = c.transferControlToOffscreen();
             w.onmessage = function (ev) { tell(ev.data); };
@@ -574,7 +595,7 @@
             m.send = function (what) { w.postMessage(what); };
         } else {
             m.play = play(c, e, from, tell, how);
-            m.send = function (what) { if (what.go) m.play.go(what.go); else if (what.done) m.play.done(); else m.play.size(what.w, what.h); };
+            m.send = function (what) { if (what.go) m.play.go(); else if (what.done) m.play.done(); else m.play.size(what.w, what.h); };
         }
         m.end = function () { if (m.worker) m.worker.terminate(); else m.play.stop(); };
         return m;
@@ -603,7 +624,9 @@
             reel.heard = heard;
             canvas = reel.canvas;
             box.insertBefore(canvas, words);
-            if (kept) kept.send({ go: e.origin });
+            // Drawn in this page, it has already said so.
+            if (reel.early) heard(reel.early);
+            if (kept) kept.send({ go: true });
         } catch (err) { lost(); }
     }
     /** Whether this browser draws WebGL off the page's thread. */
@@ -613,21 +636,32 @@
     /** The app's mark, drawn once and still: where the film cannot play, or
      *  must not. */
     function emblem() {
-        var n = Math.min(self.innerHeight * 0.24, self.innerWidth * 0.42), c = document.createElement('canvas'), x = c.getContext('2d'), s = c.style;
-        if (!x) return;
-        c.width = c.height = Math.round(n * 2);
-        c.setAttribute('aria-hidden', 'true');
-        s.position = 'absolute'; s.left = '50%'; s.top = '34.5%'; s.width = s.height = n + 'px'; s.margin = -n / 2 + 'px 0 0 ' + -n / 2 + 'px';
-        x.setTransform(c.width / 400, 0, 0, c.width / 400, c.width * (0.5 - 186.5 / 400), c.width * (0.5 - 189.6 / 400));
-        x.strokeStyle = record.dark ? '#ffffff' : css(record.colors.accent); x.lineWidth = 19; x.lineJoin = x.lineCap = 'round';
-        x.beginPath();
-        [368, 5].forEach(function (side) { x.moveTo(side, 8); x.lineTo(186.5, 99); x.lineTo(186.5, 280); x.lineTo(side, 190); x.closePath(); });
-        x.moveTo(186.5, 8); x.lineTo(186.5, 371); x.stroke();
-        // The globe behind it: only where the pages leave it open.
-        x.beginPath(); x.rect(-60, -60, 500, 500);
-        x.moveTo(368, 8); x.lineTo(186.5, 99); x.lineTo(5, 8); x.lineTo(5, 190); x.lineTo(186.5, 280); x.lineTo(368, 190); x.closePath(); x.clip('evenodd');
-        x.beginPath(); x.arc(186.5, 189.6, 181.5, 0, 7); x.stroke();
-        box.insertBefore(c, words);
+        still = Scene.mark(720, record.simple, record.dark ? '#ffffff' : css(record.colors.accent));
+        still.setAttribute('aria-hidden', 'true');
+        settle();
+        box.insertBefore(still, words);
+    }
+    /** The words, and the still mark if it is up, where this window has them. */
+    function settle() {
+        var w = self.innerWidth, h = self.innerHeight, at = Scene.place(w, h);
+        words.style.top = at.text * 100 + '%';
+        if (!still) return;
+        var n = at.size * h, s = still.style;
+        s.position = 'absolute'; s.left = '50%'; s.top = at.mark * 100 + '%'; s.width = s.height = n + 'px'; s.margin = -n / 2 + 'px 0 0 ' + -n / 2 + 'px';
+    }
+    /** The two lines come up on the same spring as the mark, from `from`
+     *  seconds into the film: a page that takes over half way goes on there. */
+    function roll(from) {
+        var rest = Scene.text.rest;
+        if (from >= rest || !title.animate) return;
+        [title, line].forEach(function (el, i) {
+            var frames = [], n = Math.round(rest * 60);
+            for (var f = 0; f <= n; f++) {
+                var at = Scene.text.at(rest * f / n, i);
+                frames.push({ transform: f === n ? 'none' : 'translateY(' + (at.y * 100).toFixed(3) + 'vh)', opacity: f === n ? 1 : +at.a.toFixed(3) });
+            }
+            el.animate(frames, { duration: rest * 1000, delay: -from * 1000, fill: 'backwards' });
+        });
     }
     function fade(el, to, ms, wait) {
         el.style.transition = 'opacity ' + ms + 'ms ease ' + (wait || 0) + 'ms';
@@ -643,8 +677,14 @@
             box.style.opacity = '0'; fade(box, '1', 200);
             fade(words, '1', 200);
         } else {
-            film(0, function () { });
-            fade(words, '1', (Scene.text.in[1] - Scene.text.in[0]) * 1000, Scene.text.in[0] * 1000);
+            // The words ride on the film's own clock, from its first picture.
+            var up = function () {
+                if (!box || leaving || words.style.opacity === '1') return;
+                words.style.opacity = '1';
+                roll(zero ? (Date.now() - zero) / 1000 : 0);
+            };
+            film(0, up);
+            setTimeout(up, 1500);
         }
         try { box.focus({ preventScroll: true }); } catch (e) { /* focus is a nicety */ }
     }
@@ -655,25 +695,26 @@
         /** What the film was started with (`started`, `phase`, `from`...). */
         record: null,
 
-        /** A press may follow: have the film built. `false`: it will not. */
-        ready: function (on) {
+        /** A press may follow: have the film built. `false`: it will not.
+         *  `simple`: with the mark's Simple cut, as the app's own logo. */
+        ready: function (on, simple) {
             if (on === false) { if (spare) spare.end(); spare = null; return; }
             if (api.active || spare || root.getAttribute('data-motion') === 'reduce') return;
-            try { spare = put(env(look()), 0, 'wait'); } catch (e) { spare = null; }
+            try { spare = put(env(look(simple)), 0, 'wait'); } catch (e) { spare = null; }
         },
 
         /**
-         * The restart has been agreed: cover the page, starting at the button
-         * pressed. `o`: version, from, before, origin {x, y}, title, line.
+         * The restart has been agreed: cover the page. `o`: version, from,
+         * before, title, line, simple (the mark's Simple cut).
          */
         start: function (o) {
             if (api.active) return;
-            var now = look();
+            var now = look(o.simple);
             record = {
                 v: 1, version: o.version, from: o.from, before: o.before, started: Date.now(), at: 0, phase: 'installing', loads: 0,
                 title: o.title, line: o.line, dir: getComputedStyle(root).direction === 'rtl' ? 'rtl' : '',
                 dark: now.dark, calm: now.calm, colors: now.colors,
-                origin: { x: Math.round(o.origin.x), y: Math.round(o.origin.y) },
+                simple: now.simple,
             };
             api.active = true; api.record = record;
             held = document.activeElement;
@@ -754,8 +795,8 @@
         if (box && box.parentNode) box.parentNode.removeChild(box);
         // An update that did not take goes back to the button it was asked from.
         try { if (held && held.isConnected && held !== document.body) held.focus({ preventScroll: true }); } catch (e) { /* focus is a nicety */ }
-        box = words = title = line = action = canvas = reel = watch = gone = held = null;
-        api.active = false; api.record = record = null; leaving = null;
+        box = words = title = line = action = canvas = still = reel = watch = gone = held = null;
+        api.active = false; api.record = record = null; leaving = null; zero = 0;
         if (ended) ended();
         ended = null;
     }
@@ -771,21 +812,22 @@
     function resume() {
         lay();
         words.style.opacity = '1';
+        if (!record.calm) roll(record.at || (Date.now() - record.started) / 1000);
         box.style.background = backdrop();
         if (record.calm) emblem(); else opened = new Promise(function (resolve) {
             // The worker takes a moment to start, and the browser keeps the
             // page before on view only until this one paints. So the moment
             // that page ended on is drawn here first, under the film.
-            var still = null;
+            var first = null;
             if (record.at && threaded()) {
                 try {
-                    still = sheet(); box.insertBefore(still, words);
-                    play(still, env(record), record.at, function () { }, 'once');
+                    first = sheet(); box.insertBefore(first, words);
+                    play(first, env(record), record.at, function () { }, 'once');
                 } catch (e) { /* the plain colours, for a moment */ }
             }
             film(record.at || 0, function () {
                 // The film's first picture is this one: nothing changes here.
-                setTimeout(function () { if (still && still.parentNode) still.parentNode.removeChild(still); resolve(); }, 200);
+                setTimeout(function () { if (first && first.parentNode) first.parentNode.removeChild(first); resolve(); }, 200);
             });
             setTimeout(resolve, 3000);
         });
