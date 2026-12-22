@@ -109,7 +109,7 @@ export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, de
                EXISTS (SELECT 1 FROM sitting_reviews sr WHERE sr.evidence_id = mastery_evidence.id) AS reviewable
         FROM mastery_evidence
         WHERE node_id = ?
-        ORDER BY id DESC
+        ORDER BY julianday(created_at) DESC, id DESC
         LIMIT ?
     `).all(node.id, TRAIL_LIMIT);
 

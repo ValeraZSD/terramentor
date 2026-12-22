@@ -12,7 +12,8 @@ import { getGateConfig } from '../settingsStore.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, keyed } from '../clientError.js';
 import { getAISettings } from '../ai.js';
-import { EXPLANATION_MAX, markExplanation, recordPreQuestions } from '../lessonPrompts.js';
+import { EXPLANATION_MAX, markExplanation, markingAlreadyGiven, recordPreQuestions } from '../lessonPrompts.js';
+import { answerIs } from '../answerTime.js';
 import { lessonSummary } from '../savedLessons.js';
 
 const app = routeTable('feed');
@@ -183,6 +184,7 @@ app.post('/api/feed/nodes/:nodeId/pre-questions', (req, res) => {
         if (out.missing) return res.status(404).json(keyed('Node not found'));
         res.json({ ok: true, ...(out.duplicate ? { duplicate: true } : {}) });
     } catch (err) {
+        if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
 });
@@ -201,15 +203,24 @@ app.post('/api/feed/lessons/:id/explain', async (req, res) => {
         if (!dontKnow && (!text || text.length > EXPLANATION_MAX)) {
             return res.status(400).json(apiError(`text must be 1 to ${EXPLANATION_MAX} characters`));
         }
+        const given = markingAlreadyGiven(id);
+        if (given) return given.missing ? res.status(404).json(keyed('Lesson not found')) : res.json(given);
         const ai = getAISettings();
-        if (!ai.enabled || !ai.model) return res.status(409).json(keyed('No model is set up to mark this.'));
+        if (!ai.enabled || !ai.model) {
+            answerIs('open');
+            return res.status(409).json(keyed('No model is set up to mark this.'));
+        }
         const out = await markExplanation(id, text, replyTo === undefined ? null : { replyTo, text, dontKnow });
         if (out.missing) return res.status(404).json(keyed('Lesson not found'));
         if (out.noMarking) return res.status(404).json(apiError('no such marking for this part'));
         if (out.closed) return res.status(400).json(apiError('that marking has no open question'));
-        if (out.busy) return res.status(400).json(apiError('an answer to that question is already being marked'));
+        if (out.busy) {
+            answerIs('open');
+            return res.status(400).json(apiError('an answer to that question is already being marked'));
+        }
         res.json(out);
     } catch (err) {
+        if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
 });
