@@ -35,7 +35,7 @@
 //   7. a model that cannot see is sent no photo, only their descriptions;
 //   8. a deleted conversation takes its photos and their bytes with it;
 //   9. the client: Copy and Read aloud drop the markers, a number still
-//      arriving never shows, and a photo is drawn with its credit linked;
+//      arriving never shows, and a photo is drawn with the parts the answer boxed;
 //  8b. an archive that breaks keeps the library's photos and lists nothing
 //      the model was not shown; two lookups never list one photo twice; no
 //      search operator reaches the archive; a marker cut off by Stop goes;
@@ -287,7 +287,7 @@ ok('web search on: the turn has find_photos, and it names the archive', /Commons
 section('3. the archive, with web search on');
 archive.requests.length = 0;
 script.query = 'Dutch give way sign';
-script.answer = 'This is the Dutch give way sign.\n\n[[photo:2]]\n\nOn the road it is painted as a row of triangles:\n\n[[photo:1]]\n\nNot offered: [[photo:7]].';
+script.answer = 'This is the Dutch give way sign.\n\n[[photo:2]]\n\nOn the road it is painted as a row of triangles:\n\n[[photo:1|100,400,900,600|shark teeth]]\n\nNot offered: [[photo:7]].';
 r = await ask('What does a give way sign look like in the Netherlands?');
 const hosts = new Set(archive.requests.map(q => q.url.hostname));
 ok('the archive is asked, on its own hosts only', archive.requests.length >= 2 && [...hosts].every(h => ['commons.wikimedia.org', 'upload.wikimedia.org', 'thumb.wikimedia.org'].includes(h)), [...hosts].join(' '));
@@ -301,6 +301,7 @@ const toolMsg = (second?.messages || []).find(m => m.role === 'tool');
 const toolText = textOf(toolMsg?.content);
 ok('the model is told the photos by number', /Photo 1\b/.test(toolText) && /Photo 2\b/.test(toolText) && !/Photo 3\b/.test(toolText), toolText);
 ok('…with their credit and no address', /CC BY-SA 4\.0/.test(toolText) && !/https?:\/\//.test(toolText) && !/wikimedia\.org/.test(toolText), toolText);
+ok('…and, seeing them, how to box a part of one', toolText.includes('[[photo:N|x0,y0,x1,y1|short label]]'), toolText);
 ok('…and how to place one', /\[\[photo:N\]\]|\[\[photo:1\]\]/.test(toolText), toolText);
 const shown = (second?.messages || []).filter(m => m.role === 'user').flatMap(m => picturesIn(m.content));
 ok('a model that sees is shown the two photos after the lookup', shown.length === 2, String(shown.length));
@@ -320,6 +321,7 @@ const road = rows.find(x => x.uuid === ids[1]);
 ok('the sign is the drawing, kept with the archive\'s credit', sign?.source_url === 'https://commons.wikimedia.org/wiki/File:Nederlands_verkeersbord_B6.svg' && sign?.licence === 'Public domain' && sign?.mime === 'image/png', JSON.stringify(sign));
 ok('the road photo carries its author, licence and deed', road?.author === 'Ann Lee' && road?.licence === 'CC BY-SA 4.0' && road?.licence_url === 'https://creativecommons.org/licenses/by-sa/4.0'
     && road?.source_url === 'https://commons.wikimedia.org/wiki/File:Haaientanden_Utrecht.jpg', JSON.stringify(road));
+ok('the part the answer boxed is kept with its photo, in fractions, and nothing on the other', road?.marks === '[{"box":[0.1,0.4,0.9,0.6],"label":"shark teeth"}]' && sign?.marks === null, `${road?.marks} ${sign?.marks}`);
 ok('only the placed photos are kept', rows.length === 2, String(rows.length));
 ok('their bytes are in the library', rows.length > 0 && rows.every(x => { try { return vault.readBuffer(x.file_hash).length > 0; } catch { return false; } }));
 const file = await fetch(`${base}/api/ai/photos/${road?.uuid}`);
@@ -333,7 +335,8 @@ ok('an unknown photo is not found', (await fetch(`${base}/api/ai/photos/00000000
 const listed = (await messagesOf(conv)).find(m => m.id === stored?.id);
 ok('the conversation hands each photo to the screen with its credit and address', listed?.photos?.length === 2
     && listed.photos.every(p => UUID.test(p.uuid) && p.src === `/api/ai/photos/${p.uuid}` && p.sourceUrl && p.licence && p.width > 0 && p.height > 0)
-    && listed.photos.find(p => p.uuid === road?.uuid)?.author === 'Ann Lee', JSON.stringify(listed?.photos));
+    && listed.photos.find(p => p.uuid === road?.uuid)?.author === 'Ann Lee'
+    && listed.photos.find(p => p.uuid === road?.uuid)?.marks?.[0]?.label === 'shark teeth', JSON.stringify(listed?.photos));
 ok('the finished turn hands them over too, before any reload', Array.isArray(r.done.photos) && r.done.photos.length === 2 && r.done.photos.every(p => ids.includes(p.uuid)), JSON.stringify(r.done));
 const row = (r.frames.findLast?.(f => Array.isArray(f.actions)) || {}).actions?.find(a => a.tool === 'find_photos');
 ok('the lookup is a row in the conversation, its words and count', row?.arg === 'Dutch give way sign' && row?.count === 2, JSON.stringify(row));
@@ -343,6 +346,7 @@ script.answer = 'A stub answer.';
 await ask('Thanks!', { conversationId: conv });
 const hist = (chatCalls()[0]?.messages || []).filter(m => m.role === 'assistant').map(m => textOf(m.content)).join('\n');
 ok('a later turn\'s history names the photos it showed, quoted, never their ids', /A photo was shown here; its file is named “[^”]+”/.test(hist) && !STORED.test(hist) && !/\[\[photo/.test(hist), hist);
+ok('and what it boxed on them', hist.includes('Boxed on it: “shark teeth”.'), hist);
 
 // ---- 5. web search off ----------------------------------------------------------
 section('5. web search off: the library only');
@@ -462,6 +466,21 @@ ok('a kept photo matches its whole words, with a short ending', chatPhotos.keptP
 }
 ok('one word of two, or a word inside another, does not match', chatPhotos.keptPhotosMatching('major title').length === 0 && chatPhotos.keptPhotosMatching('cap ellow').length === 0, '');
 // An answer stopped inside a marker keeps none of it.
+{
+    const { photoMarks, placeChatPhotos } = chatPhotos;
+    const id = '00000000-0000-4000-8000-000000000007';
+    const place = (text, seen = true) => placeChatPhotos(text, [{ title: 'x', seen }], { uuid: () => id });
+    ok('several parts, each with its label or without', JSON.stringify(photoMarks('0,0,500,500|a|100,100,200,200|500,500,1000,1000|b')) === JSON.stringify([
+        { box: [0, 0, 0.5, 0.5], label: 'a' }, { box: [0.1, 0.1, 0.2, 0.2], label: null }, { box: [0.5, 0.5, 1, 1], label: 'b' }]), JSON.stringify(photoMarks('0,0,500,500|a|100,100,200,200|500,500,1000,1000|b')));
+    ok('a box that is not one (words, three numbers, inverted, empty) boxes nothing', ['', 'here|a', '1,2,3|a', '500,500,100,100|a', '5,5,5,5|a', ',,,|a'].every(t => photoMarks(t).length === 0));
+    ok('no more parts than the most a photo may have', photoMarks('0,0,9,9|a|0,0,9,9|b|0,0,9,9|c|0,0,9,9|d').length === chatPhotos.MARKS_PER_PHOTO);
+    const out = place('See the bird: [[photo:1|10,20,300,400|red patch]] It drums.');
+    ok('a marker with a box is placed like any other, its numbers and label out of the text', out.text === `See the bird:\n\n[[photo:${id}]]\n\nIt drums.` && out.placed[0].marks[0].label === 'red patch', JSON.stringify(out));
+    ok('a photo the model was not shown is placed with no box: where the part is would be a guess', place('[[photo:1|10,20,300,400|red patch]]', false).placed[0].marks.length === 0);
+    ok('one the answer stopped inside goes whole', ['Here.\n\n[[photo:1|10,20', 'Here.\n\n[[photo:1|10,20,300,400|red pa', 'Here.\n\n[[photo:1|10,20,300,400|red]'].every(t => place(t).text.trimEnd() === 'Here.'));
+    ok('one in a list item or a table row leaves both whole', place('- Red [[photo:1|1,2,30,40|x]]\n- Blue').text.startsWith('- Red\n') && place('| a | b |\n|---|---|\n| c [[photo:1|1,2,30,40|x]] | d |').text.replace(/ +/g, ' ').startsWith('| a | b |\n|---|---|\n| c | d |'),
+        JSON.stringify([place('- Red [[photo:1|1,2,30,40|x]]\n- Blue').text, place('| a | b |\n|---|---|\n| c [[photo:1|1,2,30,40|x]] | d |').text]));
+}
 ok('a marker the answer stopped inside is dropped', ['Here it is.\n\n[[photo:1', 'Here it is. [[pho', 'Here it is.\n[[photo:00000000-0000-4'].every(t => chatPhotos.placeChatPhotos(t, []).text.trimEnd() === 'Here it is.'));
 ok('a whole marker is not taken for a cut-off one', chatPhotos.placeChatPhotos('See:\n\n[[photo:1]]', [{ title: 'x' }], { uuid: () => '00000000-0000-4000-8000-000000000009' }).text.includes('[[photo:00000000-0000-4000-8000-000000000009]]'));
 // The route serves only an image type, whatever the row says.
@@ -848,8 +867,12 @@ if (client) {
         author: 'Ann Lee', licence: 'CC BY-SA 4.0', licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0', sourceUrl: 'https://commons.wikimedia.org/wiki/File:Haaientanden_Utrecht.jpg' };
     const html = renderToStaticMarkup(React.createElement(client.ChatPhotoFigure, { photo }));
     ok('the photo is drawn from the app\'s own address, never the archive\'s', html.includes(`src="/api/ai/photos/${KEPT_UUID}"`) && !/src="https?:/.test(html), html.slice(0, 300));
-    ok('its credit stands under it: author, licence linked to its deed, the archive\'s page', html.includes('Ann Lee') && html.includes('href="https://creativecommons.org/licenses/by-sa/4.0"')
-        && html.includes('href="https://commons.wikimedia.org/wiki/File:Haaientanden_Utrecht.jpg"') && html.includes('Wikimedia Commons'), html);
+    ok('no credit is written under it: a press opens it with the credit (photo-viewer-gates)', !/Ann Lee|CC BY|Wikimedia|<figcaption|<a /.test(html) && /aria-haspopup="dialog"/.test(html), html);
+    const boxed = renderToStaticMarkup(React.createElement(client.ChatPhotoFigure, { photo: { ...photo, marks: [{ box: [0.1, 0.2, 0.4, 0.5], label: 'shark teeth' }] } }));
+    ok('a part the answer pointed at is boxed on it, and named for a screen reader', /data-marked-box/.test(boxed) && />shark teeth</.test(boxed) && /alt="[^"]*shark teeth"/.test(boxed), boxed);
+    ok('a number still arriving with its boxes never shows', client.withoutPhotoDrafts('The sign.\n\n[[photo:1|100,200,3', true) === 'The sign.\n\n'
+        && client.withoutPhotoDrafts('The sign.\n\n[[photo:1|100,200,300,400|red [top] patch]', true) === 'The sign.\n\n'
+        && client.withoutPhotoDrafts('The sign.\n\n[[photo:1|100,200,300,400|red patch]]\n\nMore.') === 'The sign.\n\nMore.');
     const unsafe = renderToStaticMarkup(React.createElement(client.ChatPhotoFigure, { photo: { ...photo, src: 'https://evil.example/x.jpg', sourceUrl: 'javascript:alert(1)' } }));
     ok('an address that is not the app\'s draws nothing, and an unsafe link is not linked', !unsafe.includes('evil.example') && !unsafe.includes('javascript:'), unsafe);
 }

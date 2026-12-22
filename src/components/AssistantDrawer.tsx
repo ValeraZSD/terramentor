@@ -2528,7 +2528,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                         return <AttachmentFigure key={j} marker={seg} attachment={conversationFiles.get(seg.attachmentId)} />;
                                                     }
                                                     if (seg.kind === 'photo') {
-                                                        return <ChatPhotoFigure key={seg.uuid} photo={m.photos?.find(p => p.uuid === seg.uuid)} />;
+                                                        return <ChatPhotoFigure key={seg.uuid} photo={m.photos?.find(p => p.uuid === seg.uuid)} album={m.photos} />;
                                                     }
                                                     const shown = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
                                                     if (!choicesDrawn && splitChoices(seg.text, arriving && j === pieces.length - 1).choices.length > 0) choicesDrawn = true;

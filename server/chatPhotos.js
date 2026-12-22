@@ -16,7 +16,8 @@
 // A model that sees is shown what a lookup found, attached after the tool
 // result the way `open_attachment` reopens a picture. The answer places a
 // photo by NUMBER (`[[photo:N]]`, the lessons' convention); no address a model
-// wrote is fetched or shown. When the answer is stored, each placed photo is
+// wrote is fetched or shown. On a photo it was shown it can box the parts it
+// writes about (`[[photo:N|x0,y0,x1,y1|label]]`, the attachments' convention). When the answer is stored, each placed photo is
 // copied into the library's blob store with its credit (`chat_photos`) and its
 // marker becomes the photo's id on a line of its own; the screen draws it
 // there, served by `GET /api/ai/photos/:uuid`. Photos the answer did not place
@@ -36,6 +37,10 @@ import { CITATION_MARKER } from './citations.js';
 export const PHOTOS_PER_LOOKUP = 4;
 /** Photos one answer may place. */
 export const PHOTOS_PER_ANSWER = 4;
+/** Parts one photo may have boxed. */
+export const MARKS_PER_PHOTO = 3;
+/** The longest words beside a box. */
+const MARK_LABEL_MAX = 40;
 /** Photo lookups one turn may run: each is up to five requests to the archive. */
 export const PHOTO_LOOKUPS_PER_TURN = 2;
 /** The longest search the archive is sent: no longer than the answer's lookup row shows (aiTools.js), so the row is the whole query. */
@@ -148,6 +153,9 @@ function entryLine(e) {
 }
 
 export const PLACE_RULE = 'Place a photo with its number on a line of its own: [[photo:N]]. The app shows it there with its credit (author, licence, source); never write an image address or a markdown image.';
+
+/** Said only with photos the model is shown: a part can be boxed only by one who saw where it is. */
+export const MARK_RULE = `When the learner should look at a certain part, box it on the photo: [[photo:N|x0,y0,x1,y1|short label]], the four numbers in thousandths of the photo's width and height (0,0 is the top-left corner, 1000,1000 the bottom-right), drawn close around the part. Up to ${MARKS_PER_PHOTO} parts, one after another: [[photo:N|x0,y0,x1,y1|label|x0,y0,x1,y1|label]]. Label in one to three words, in the language of the answer. Only a part you clearly see on a photo attached here, and only when the box tells more than the photo alone.`;
 
 /**
  * What a turn's prompt says about photos: what they are for and how one is
@@ -335,8 +343,10 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 ? `They are attached just below, in this order, for you to look at. Look at each before you place one, and place one only if it really shows what the learner asked about.`
                 : 'You cannot see these photos: choose only by their names and descriptions, place one only when its name plainly is the thing asked about, and never describe what it shows beyond those words.';
             if (pictures.length) showedPictures = true;
+            const shown = new Set(pictures.map(p => p.label));
+            for (const e of found) e.seen = shown.has(`Photo ${e.n}`);
             return {
-                context: `${head}Photos for “${query}”, numbered for this answer:\n${found.map(entryLine).join('\n')}\n${how} ${PLACE_RULE}${named ? `\n${named}` : ''}`,
+                context: `${head}Photos for “${query}”, numbered for this answer:\n${found.map(entryLine).join('\n')}\n${how} ${PLACE_RULE}${pictures.length ? ` ${MARK_RULE}` : ''}${named ? `\n${named}` : ''}`,
                 images: pictures,
                 count: found.length + already.length,
                 summary: `${found.length} photo${found.length === 1 ? '' : 's'}`,
@@ -354,15 +364,16 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
          * spent; run again, the same search is answered from what it found.
          */
         mark: () => ({ listed: list.length }),
-        rewind(at) { list.length = at.listed; showedPictures = false; },
+        rewind(at) { list.length = at.listed; showedPictures = false; for (const e of list) e.seen = false; },
     };
 }
 
-const NUMBERED = /\[\[\s*photo\s*:\s*(\d+)\s*\]\]/gi;
+/** A numbered marker: group 1 the number, group 2 the parts it boxes, if any. */
+const NUMBERED = /\[\[\s*photo\s*:\s*(\d+)\s*(?:\|((?:(?!\]\])[^\n])*))?\]\]/gi;
 /** An id-shaped marker the model wrote itself (copied from an earlier answer): only the server places those. */
-const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\]\]/gi;
+const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*(?:\|(?:(?!\]\])[^\n])*)?\]\]/gi;
 /** The start of a marker the answer stopped inside, at its very end. */
-const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36})?\s*\]?\s*$/i;
+const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36}(?:\s*\|(?:(?!\]\])[^\n])*)?)?\s*\]?\s*$/i;
 const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
 /**
  * Whitespace a placed photo's own lines leave behind, dropped in this order,
@@ -387,7 +398,31 @@ const LONGEST_PREFIX = 400;
  * front of the photo, behind the words they cite.
  */
 const PHOTOS_THEN_CITED = new RegExp(`((?:\\[\\[photo:[0-9a-f-]{36}\\]\\]\\s*)+)((?:${CITATION_MARKER.source})+)[ \\t]*`, 'gi');
-/** Either marker, the copied one first, with emphasis put right around it: group 2 is a numbered one's number. */
+/**
+ * The parts a marker boxes: `x0,y0,x1,y1|label`, over and over, each box as
+ * fractions of the photo. One that is not four numbers, is empty or inverted
+ * is left out with its label; so is all but a real label's own words.
+ */
+export function photoMarks(raw) {
+    const parts = String(raw ?? '').split('|');
+    const boxOf = (s) => {
+        const n = s.trim().split(/[\s,]+/).map(Number);
+        if (!s.trim() || n.length !== 4 || !n.every(Number.isFinite)) return null;
+        const scale = Math.max(...n) <= 1 ? 1 : 1000;
+        return n.map(v => Math.min(1, Math.max(0, v / scale)));
+    };
+    const marks = [];
+    for (let i = 0; i < parts.length && marks.length < MARKS_PER_PHOTO; i++) {
+        const box = boxOf(parts[i]);
+        if (!box) continue;
+        const next = parts[i + 1];
+        const label = next !== undefined && !boxOf(next) ? plainText(next, MARK_LABEL_MAX) : '';
+        if (box[2] > box[0] && box[3] > box[1]) marks.push({ box, label: label || null });
+    }
+    return marks;
+}
+
+/** Either marker, the copied one first, with emphasis put right around it: group 2 is a numbered one's number, group 3 what it boxes. */
 const MARKER = new RegExp(`([*_]{0,3})(?:${COPIED.source}|${NUMBERED.source})\\1`, 'gi');
 /** From a line's end to the next words: whitespace and photo markers. */
 const UP_TO_WORDS = new RegExp(`^(?:\\s|${COPIED.source}|${NUMBERED.source})*`, 'i');
@@ -538,7 +573,9 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
         if (!e || used.has(e) || placed.length >= PHOTOS_PER_ANSWER) { ids.push(null); continue; }
         used.add(e);
         const id = uuid();
-        placed.push({ ...e, uuid: id });
+        // Boxes only from a model that saw the photo: another's are guesses.
+        const marks = e.seen ? photoMarks(m[2]) : [];
+        placed.push({ ...e, uuid: id, marks });
         ids.push(id);
     }
     const fences = fencedBlocks(src);
@@ -651,8 +688,8 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
 export function keepChatPhotos(placed, { conversationId, messageId }) {
     if (!placed?.length) return [];
     const insert = db.prepare(`INSERT INTO chat_photos (uuid, conversation_id, message_id, file_hash, mime, width, height,
-            title, alt, author, licence, licence_url, source_url, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+            title, alt, author, licence, licence_url, source_url, marks, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const now = new Date().toISOString();
     const kept = [];
     try {
@@ -667,7 +704,8 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
         db.transaction(() => {
             for (const p of kept) {
                 insert.run(p.uuid, conversationId, messageId, p.hash, p.mime, p.width || null, p.height || null,
-                    p.title || '', p.alt || p.title || '', p.author || null, p.licence || null, p.licenceUrl || null, p.sourceUrl || null, now);
+                    p.title || '', p.alt || p.title || '', p.author || null, p.licence || null, p.licenceUrl || null, p.sourceUrl || null,
+                    p.marks?.length ? JSON.stringify(p.marks) : null, now);
             }
         })();
     } catch (err) {
@@ -677,7 +715,7 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
     }
     return kept.map(p => photoView({
         uuid: p.uuid, width: p.width, height: p.height, title: p.title, alt: p.alt, author: p.author,
-        licence: p.licence, licence_url: p.licenceUrl, source_url: p.sourceUrl,
+        licence: p.licence, licence_url: p.licenceUrl, source_url: p.sourceUrl, marks: p.marks,
     }));
 }
 
@@ -696,6 +734,15 @@ export function placeKeptOnly(text, list, placed, keptIds) {
     return placeChatPhotos(text, list.map(e => (e && numbers.has(e.n) ? e : null)), { uuid: () => ids.shift() });
 }
 
+/** A photo's boxes as stored (JSON), or as placed; none where they do not read. */
+function marksOf(stored) {
+    let list = stored;
+    if (typeof stored === 'string') { try { list = JSON.parse(stored); } catch { list = null; } }
+    if (!Array.isArray(list)) return [];
+    return list.filter(m => Array.isArray(m?.box) && m.box.length === 4 && m.box.every(Number.isFinite))
+        .map(m => ({ box: m.box, label: typeof m.label === 'string' ? m.label : null }));
+}
+
 /** A kept chat photo as the screen draws it: the app's own address and the credit. */
 export function photoView(r) {
     return {
@@ -709,6 +756,7 @@ export function photoView(r) {
         licence: r.licence || null,
         licenceUrl: r.licence_url || null,
         sourceUrl: r.source_url || null,
+        marks: marksOf(r.marks),
     };
 }
 
@@ -731,17 +779,20 @@ export function chatPhotoRow(uuid) {
 
 /**
  * A stored answer as a later turn's history reads it: each photo's line
- * becomes words naming it, so the model knows what it showed and never sees
- * (or copies) an id.
+ * becomes words naming it and what was boxed on it, so the model knows what it
+ * showed and never sees (or copies) an id. `shown`: its rows, by id.
  */
-export function photosAsWords(content, titles) {
+export function photosAsWords(content, shown) {
     const text = String(content ?? '');
     if (!text.includes('[[photo:')) return text;
     return tidy(text.replace(/^[ \t]*\[\[photo:([0-9a-f-]{36})\]\][ \t]*$/gm, (_, id) => {
-        const t = titles?.get(id);
+        const row = shown?.get(id);
+        const quoted = (words, max) => `“${String(words).replace(/[“”"]/g, '\'').slice(0, max)}”`;
         // The name is an archive file's or a course's, written by someone
         // else: quoted and labelled, never read as the assistant's own words.
-        return t ? `(A photo was shown here; its file is named “${String(t).replace(/[“”"]/g, '\'').slice(0, 160)}”.)` : '';
+        if (!row?.title) return '';
+        const boxed = marksOf(row.marks).map(m => m.label).filter(Boolean).map(l => quoted(l, MARK_LABEL_MAX));
+        return `(A photo was shown here; its file is named ${quoted(row.title, 160)}.${boxed.length ? ` Boxed on it: ${boxed.join(', ')}.` : ''})`;
     }));
 }
 

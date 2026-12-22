@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api } from '../../api';
 import type { ChatAttachment } from '../../types';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -13,8 +13,12 @@ import { motionReduced } from '../../utils/accessibility';
 import { inlineArrow, isRtl } from '../../utils/direction';
 import { IconButton, IconLink } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
-import MarkedImage, { type ImageBox } from './MarkedImage';
+import MarkedImage, { type ImageMark } from './MarkedImage';
 import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } from './albumSwipe';
+import {
+    blackAt, closesOn, DOUBLE_TAP_MS, DOUBLE_TAP_PX, FITTED, GLIDE_MS, maxZoom, overThumb, settleZoom, tapZoom, ZOOMED_FROM, zoomAt,
+    type Place, type Zoom,
+} from './viewerMotion';
 
 /**
  * The pictures of one message, as large as the screen allows (never past their
@@ -34,13 +38,24 @@ import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } fr
  * A finger swipes to the next or the previous picture, the picture following
  * it; at the first and the last the album stops (it gives a little and springs
  * back) rather than going round. A mouse has an arrow at each side and the
- * keyboard its arrow keys, in the reading direction. ✕, Escape, Back or a tap
- * beside the picture closes it. One picture alone has no count, strip or
- * arrows.
+ * keyboard its arrow keys, in the reading direction. One picture alone has no
+ * count, strip or arrows.
  *
- * The same view opens a lesson's photos (`TopicPhoto.tsx`): a photo has no
- * file to download (its original is on the archive's page), and its credit
- * is the footer under it, the one place the app writes it.
+ * Closing is as easy as opening: a tap or a click, on the picture or beside
+ * it, a drag up or down (finger or mouse; the black fades and the page shows
+ * through), ✕, Escape or Back. The picture flies out of its thumbnail and back
+ * into it, and its place on the page is empty meanwhile, so it is never seen
+ * twice.
+ *
+ * Zooming: two fingers, a double tap or double click, the mouse wheel, `+`,
+ * `-` and `0`, and a button where there is a mouse. A zoomed picture has the
+ * whole screen, its words and the strip out of the way, and is moved with a
+ * finger, the mouse or the arrow keys.
+ *
+ * The same view opens a lesson's photos (`TopicPhoto.tsx`) and an answer's
+ * (`ChatPhoto.tsx`): a photo has no file to download (its original is on the
+ * archive's page). Its name and its credit are written under it, the one place
+ * the app writes the credit.
  */
 export interface ViewerPicture {
     key: string | number;
@@ -51,8 +66,10 @@ export interface ViewerPicture {
     height?: number | null;
     /** Offered for download under this file name; none, no download. */
     download?: string;
-    /** Drawn under the picture while it is the one shown (a photo's credit). */
+    /** A photo's credit, drawn under the picture with its name while it is the one shown. */
     footer?: ReactNode;
+    /** The parts an answer marked on it. */
+    marks?: ImageMark[] | null;
 }
 
 /** A message's pictures, as the viewer shows them. */
@@ -60,33 +77,70 @@ export const attachmentPictures = (items: ChatAttachment[]): ViewerPicture[] => 
     key: a.id, src: api.attachmentFileUrl(a.id), name: a.name, width: a.width, height: a.height, download: a.name,
 }));
 
-export default function ImageViewer({ items, index, box, label, albumLabel, onClose }: {
+export default function ImageViewer({ items, index, albumLabel, onClose }: {
     /** The album: every picture of the message, in the order they were sent. */
     items: ViewerPicture[];
     /** Which picture is open; null while the viewer is closed. */
     index: number | null;
-    /** The part an answer marked, on the picture opened (`index`). */
-    box?: ImageBox | null;
-    label?: string | null;
     /** What the strip of an album is called to a screen reader. */
     albumLabel?: string;
     onClose: () => void;
 }) {
     if (index == null || !items[index]) return null;
-    return <Viewer items={items} start={index} box={box} label={label} albumLabel={albumLabel} onClose={onClose} />;
+    return <Viewer items={items} start={index} albumLabel={albumLabel} onClose={onClose} />;
 }
 
-/** A finger on the stage: where it went down, when, and whether the album follows it yet. */
-interface Press { id: number; x: number; y: number; t: number; moved: number; following: boolean }
+/** A finger (or the mouse) on the stage: where it went down, when, what it moves by now, and how fast. */
+interface Press {
+    id: number; x: number; y: number; t: number;
+    /** `album`: sideways, to the next picture; `close`: up or down; `pan`: a zoomed picture. */
+    does: 'album' | 'close' | 'pan' | null;
+    moved: number;
+    /** The zoom as the press began. */
+    from: Zoom;
+    /** The last moves, for the speed at the lift. */
+    trail: { x: number; y: number; t: number }[];
+}
+/** Two fingers: how far apart they were and the zoom as the pinch began. */
+interface Pinch { gap: number; x: number; y: number; from: Zoom }
 
-/** How far a finger may move before it counts as a swipe, not a tap (CSS px). */
+/** How fast the pointer moved as it was let go (px per ms), over its last tenth of a second. */
+function speedOf(trail: Press['trail'], now: number): { x: number; y: number } {
+    const last = trail[trail.length - 1];
+    const first = trail.find(p => now - p.t <= 100);
+    if (!last || !first || last === first) return { x: 0, y: 0 };
+    const ms = Math.max(1, now - first.t);
+    return { x: (last.x - first.x) / ms, y: (last.y - first.y) / ms };
+}
+
+/** How long a picture takes to fly out of its thumbnail, and back. */
+const OPEN_MS = 240;
+const SHUT_MS = 190;
+/** The keys move a zoomed picture this far. */
+const KEY_PAN_PX = 80;
+
+/**
+ * The page's own copy of a picture: the one in the control that opened the
+ * viewer, else the first of the same file in sight. Null when none is (the
+ * album's pictures past the last tile, one scrolled away).
+ */
+function thumbOf(src: string, dialog: Element | null, opener: Element | null): HTMLElement | null {
+    const inSight = [...document.querySelectorAll('img')].filter(img => {
+        if (img.getAttribute('src') !== src || dialog?.contains(img)) return false;
+        const r = img.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+    });
+    const img = inSight.find(i => opener?.contains(i)) ?? inSight[0];
+    // A marked picture goes with its boxes.
+    return img ? img.closest<HTMLElement>('[data-marked-frame]') ?? img : null;
+}
+
+/** How far a finger may move before it counts as a drag, not a tap (CSS px). */
 const SWIPE_START_PX = 8;
 
-function Viewer({ items, start, box, label, albumLabel, onClose }: {
+function Viewer({ items, start, albumLabel, onClose }: {
     items: ViewerPicture[];
     start: number;
-    box?: ImageBox | null;
-    label?: string | null;
     albumLabel?: string;
     onClose: () => void;
 }) {
@@ -96,8 +150,17 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
     const dialogRef = useRef<HTMLDivElement>(null);
     const stageRef = useRef<HTMLDivElement>(null);
     const stripRef = useRef<HTMLDivElement>(null);
-    useDialogFocus(true, dialogRef, { onEscape: onClose });
-    const backdrop = useTapGuard(onClose, true);
+    /** The fitted picture's place (never moved itself), and the picture in it, which is. */
+    const placeRef = useRef<HTMLDivElement>(null);
+    const pictureRef = useRef<HTMLDivElement>(null);
+    // Read while rendering, before the dialog takes the focus.
+    const openerRef = useRef<Element | null | undefined>(undefined);
+    if (openerRef.current === undefined) openerRef.current = document.activeElement;
+    const closing = useRef(false);
+    const requestCloseRef = useRef<() => void>(onClose);
+    const requestClose = useCallback(() => requestCloseRef.current(), []);
+    useDialogFocus(true, dialogRef, { onEscape: requestClose });
+    const backdrop = useTapGuard(requestClose, true);
     const { anchor, accent } = usePortalAccent(true);
     useStudyClock(null, { enabled: true, layer: 'dialog' });
 
@@ -123,7 +186,96 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
     const along = (mx: number) => (rtl ? -mx : mx);
     /** How far the album follows a finger now; null while no finger moves it. */
     const [dx, setDx] = useState<number | null>(null);
+    /** How far the picture is dragged up or down; null while it is not. */
+    const [dy, setDy] = useState<number | null>(null);
+    const [zoom, setZoom] = useState<Zoom>(FITTED);
+    // A hand moves the picture directly; everything else glides there.
+    const [held, setHeld] = useState(false);
+    const zoomed = zoom.s >= ZOOMED_FROM;
     const press = useRef<Press | null>(null);
+    const pinch = useRef<Pinch | null>(null);
+    const fingers = useRef(new Map<number, { x: number; y: number }>());
+    // The last press moved something or was a pinch: its click is not a tap.
+    const dragged = useRef(false);
+    const tap = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+    const forgetTap = () => { if (tap.current) clearTimeout(tap.current.timer); tap.current = null; };
+    useEffect(() => forgetTap, []);
+    // Another picture starts at its fitted size.
+    const [zoomFor, setZoomFor] = useState(at);
+    if (zoomFor !== at) { setZoomFor(at); setZoom(FITTED); setDy(null); }
+
+    const screen = () => ({ width: window.innerWidth, height: window.innerHeight });
+    const fitted = (): Place => {
+        const b = placeRef.current?.getBoundingClientRect();
+        return b ? { left: b.left, top: b.top, width: b.width, height: b.height } : { left: 0, top: 0, width: 0, height: 0 };
+    };
+    const ownWidth = () => pictureRef.current?.querySelector('img')?.naturalWidth || current.width || 0;
+    const most = () => maxZoom(fitted().width, ownWidth());
+    /** Zoom to `s` about a point of the screen (its middle, by default), and settle there. */
+    const zoomTo = (s: number, px = window.innerWidth / 2, py = window.innerHeight / 2) => {
+        const fit = fitted();
+        setHeld(false);
+        setZoom(z => settleZoom(zoomAt(z, Math.min(most(), Math.max(1, s)), px, py, fit), fit, screen()));
+    };
+    const toggleZoom = (px?: number, py?: number) => (zoomed ? setZoom(FITTED) : zoomTo(tapZoom(fitted().width, ownWidth()), px, py));
+
+    // The picture leaves its thumbnail and goes back to it. While the viewer is
+    // open the thumbnail's place is empty: a page that still showed it under a
+    // picture being dragged away would show it twice.
+    const emptied = useRef<HTMLElement | null>(null);
+    const fillPlace = () => { emptied.current?.style.removeProperty('visibility'); emptied.current = null; };
+    const emptyPlace = (el: HTMLElement | null) => {
+        fillPlace();
+        if (el) { el.style.visibility = 'hidden'; emptied.current = el; }
+    };
+    /** Over its thumbnail, as the picture stands there now; null when there is nothing to fly from or to. */
+    const onThumb = (el: HTMLElement | null) => {
+        const fit = fitted();
+        if (!el || motionReduced() || fit.width <= 0 || typeof pictureRef.current?.animate !== 'function') return null;
+        const css = getComputedStyle(el);
+        return overThumb(fit, el.getBoundingClientRect(), { cut: css.objectFit === 'cover', round: parseFloat(css.borderTopLeftRadius) || 0 });
+    };
+    /** Everything but the picture: the black, the bars, the credit, the strip. */
+    const around = () => [...(dialogRef.current?.querySelectorAll<HTMLElement>('[data-viewer-around]') ?? [])];
+    useLayoutEffect(() => {
+        const thumb = thumbOf(current.src, dialogRef.current, openerRef.current ?? null);
+        const from = onThumb(thumb);
+        emptyPlace(thumb);
+        if (from) {
+            pictureRef.current?.animate([from, { transform: 'none', clipPath: 'inset(0px 0px round 0.5rem)' }], { duration: OPEN_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+            for (const el of around()) el.animate([{ opacity: 0 }, {}], { duration: OPEN_MS, easing: 'ease-out' });
+        }
+        return fillPlace;
+        // Once, as the viewer opens; the effect below follows the album.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const placedFor = useRef(at);
+    useLayoutEffect(() => {
+        if (placedFor.current === at) return;
+        placedFor.current = at;
+        emptyPlace(thumbOf(items[at].src, dialogRef.current, null));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [at]);
+    requestCloseRef.current = () => {
+        forgetTap();
+        // Asked again while it flies back: gone at once.
+        if (closing.current) { onClose(); return; }
+        closing.current = true;
+        const picture = pictureRef.current;
+        const to = onThumb(emptied.current);
+        if (motionReduced() || typeof picture?.animate !== 'function') { onClose(); return; }
+        const timing = { duration: SHUT_MS, easing: 'cubic-bezier(0.3, 0, 0.2, 1)', fill: 'forwards' as const };
+        for (const el of around()) el.animate([{ opacity: 0 }], { ...timing, duration: SHUT_MS * 0.8 });
+        const flight = to
+            ? picture.animate([{ clipPath: 'inset(0px 0px round 0.5rem)' }, to], timing)
+            // Nowhere on the page to go back to: it fades where it is.
+            : picture.animate([{ opacity: 0 }], timing);
+        // A background tab holds animations: the timer closes it all the same.
+        let gone = false;
+        const end = () => { if (!gone) { gone = true; onClose(); } };
+        flight.onfinish = end;
+        setTimeout(end, SHUT_MS + 150);
+    };
 
     // Who moves the strip: a hand (finger, wheel, trackpad) or the viewer
     // gliding the lit thumbnail to the middle. Only a hand's scroll picks the
@@ -209,7 +361,20 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
     }, [at]);
 
     const onKeyDown = (e: React.KeyboardEvent) => {
-        if (!many || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const by = e.key === '+' || e.key === '=' ? 1.5 : e.key === '-' || e.key === '_' ? 1 / 1.5 : 0;
+        if (by) { e.preventDefault(); zoomTo(zoom.s * by); return; }
+        if (e.shiftKey) return;
+        if (e.key === '0') { e.preventDefault(); setHeld(false); setZoom(FITTED); return; }
+        // The arrow keys look around a zoomed picture, by where they point.
+        const [px, py] = e.key === 'ArrowLeft' ? [1, 0] : e.key === 'ArrowRight' ? [-1, 0] : e.key === 'ArrowUp' ? [0, 1] : e.key === 'ArrowDown' ? [0, -1] : [0, 0];
+        if (zoomed && (px || py)) {
+            e.preventDefault();
+            setHeld(false);
+            setZoom(z => settleZoom({ ...z, x: z.x + px * KEY_PAN_PX, y: z.y + py * KEY_PAN_PX }, fitted(), screen()));
+            return;
+        }
+        if (!many) return;
         const key = inlineArrow(e.key, dialogRef.current);
         const step = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
         if (step) { e.preventDefault(); go(at + step); }
@@ -217,47 +382,142 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
         else if (e.key === 'End') { e.preventDefault(); go(count - 1); }
     };
 
-    // A finger (or a stylus) swipes; a mouse has the arrows. The album follows
-    // the finger once it has moved further sideways than up or down.
+    // The wheel zooms about the pointer (a trackpad's pinch arrives as one too).
+    // Not React's own `onWheel`: it cannot keep the browser from zooming the page.
+    const onStageWheel = useRef<(e: WheelEvent) => void>(() => {});
+    onStageWheel.current = e => {
+        e.preventDefault();
+        if (closing.current || press.current?.does) return;
+        const px = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+        const fit = fitted();
+        const s = Math.min(most(), Math.max(1, zoom.s * Math.exp(-px * (e.ctrlKey ? 0.01 : 0.002))));
+        setHeld(true);
+        setZoom(z => { const next = zoomAt(z, s, e.clientX, e.clientY, fit); return s <= 1 ? FITTED : s < ZOOMED_FROM ? next : settleZoom(next, fit, screen()); });
+    };
+    useEffect(() => {
+        const stage = stageRef.current;
+        if (!stage) return;
+        const onWheel = (e: WheelEvent) => onStageWheel.current(e);
+        stage.addEventListener('wheel', onWheel, { passive: false });
+        return () => stage.removeEventListener('wheel', onWheel);
+    }, []);
+
+    /** Nothing holds the picture any more: it springs to where it rests. */
+    const letGo = () => {
+        press.current = null;
+        pinch.current = null;
+        setDx(null);
+        setDy(null);
+        setHeld(false);
+        setZoom(z => settleZoom(z, fitted(), screen()));
+    };
+    // One finger (or a stylus, or the mouse) moves a zoomed picture, or drags
+    // the fitted one up or down to close it. Sideways a finger turns the album,
+    // which follows it; a mouse has the arrows. Two fingers zoom.
     const onPointerDown = (e: React.PointerEvent) => {
-        if (!many || e.pointerType === 'mouse' || !e.isPrimary) return;
-        // A first finger again means the last one is gone, though its lift
-        // never reached the stage: it no longer holds the album.
-        if (press.current?.following) setDx(null);
-        press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, moved: 0, following: false };
+        if (closing.current || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        if (e.isPrimary) {
+            // A first finger again means the last one is gone, though its lift
+            // never reached the stage: it no longer holds anything.
+            if (press.current?.does || pinch.current) letGo();
+            fingers.current.clear();
+            dragged.current = false;
+        }
+        fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (fingers.current.size === 2) {
+            const [a, b] = [...fingers.current.values()];
+            pinch.current = { gap: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, from: zoom };
+            press.current = null;
+            dragged.current = true;
+            forgetTap();
+            setDx(null);
+            setDy(null);
+            setHeld(true);
+            return;
+        }
+        if (!e.isPrimary) return;
+        press.current = {
+            id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, does: null, moved: 0, from: zoom,
+            trail: [{ x: e.clientX, y: e.clientY, t: e.timeStamp }],
+        };
     };
     const onPointerMove = (e: React.PointerEvent) => {
+        if (!fingers.current.has(e.pointerId)) return;
+        fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const two = pinch.current;
+        if (two) {
+            const [a, b] = [...fingers.current.values()];
+            if (!a || !b) return;
+            const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+            // Smaller than fitted it gives a little, and springs back when let go.
+            const s = Math.min(most(), Math.max(0.7, two.from.s * Math.hypot(a.x - b.x, a.y - b.y) / two.gap));
+            const z = zoomAt(two.from, s, two.x, two.y, fitted());
+            setZoom({ s, x: z.x + mx - two.x, y: z.y + my - two.y });
+            return;
+        }
         const p = press.current;
         if (!p || p.id !== e.pointerId) return;
         const mx = e.clientX - p.x, my = e.clientY - p.y;
-        if (!p.following) {
-            if (Math.abs(my) > SWIPE_START_PX && Math.abs(my) > Math.abs(mx)) { press.current = null; return; }
-            if (Math.abs(mx) <= SWIPE_START_PX) return;
-            p.following = true;
+        p.trail.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
+        if (p.trail.length > 24) p.trail.shift();
+        if (!p.does) {
+            if (Math.hypot(mx, my) <= SWIPE_START_PX) return;
+            if (p.from.s >= ZOOMED_FROM) p.does = 'pan';
+            else if (Math.abs(my) > Math.abs(mx)) p.does = 'close';
+            else if (many && e.pointerType !== 'mouse') p.does = 'album';
+            else { press.current = null; dragged.current = true; return; }
+            dragged.current = true;
+            forgetTap();
+            setHeld(true);
             // A cut to here is over: the next move slides.
-            setView(v => (v.cut ? { ...v, cut: false } : v));
+            if (p.does === 'album') setView(v => (v.cut ? { ...v, cut: false } : v));
             try { stageRef.current?.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer has nothing to capture */ }
         }
-        p.moved = mx;
-        setDx(albumOffset(mx, along(mx), at, count));
+        if (p.does === 'pan') setZoom({ s: p.from.s, x: p.from.x + mx, y: p.from.y + my });
+        else if (p.does === 'close') setDy(my);
+        else {
+            p.moved = mx;
+            setDx(albumOffset(mx, along(mx), at, count));
+        }
     };
-    // The finger lifted: the album turns if the swipe went far or fast enough.
+    // Let go: the album turns if the swipe went far or fast enough, the view
+    // closes if the drag did, a zoomed picture glides on and settles.
     const onPointerUp = (e: React.PointerEvent) => {
+        if (!fingers.current.delete(e.pointerId)) return;
+        if (pinch.current) {
+            letGo();
+            // The finger left on the glass goes on as a hand on the zoomed picture.
+            const left = [...fingers.current][0];
+            if (left) {
+                const z = settleZoom(zoom, fitted(), screen());
+                if (z.s >= ZOOMED_FROM) press.current = { id: left[0], ...left[1], t: e.timeStamp, does: null, moved: 0, from: z, trail: [{ ...left[1], t: e.timeStamp }] };
+            }
+            return;
+        }
         const p = press.current;
         if (!p || p.id !== e.pointerId) return;
         press.current = null;
-        if (!p.following) return;
-        const width = stageRef.current?.clientWidth || window.innerWidth;
-        const step = swipeStep(along(p.moved), e.timeStamp - p.t, width);
-        setDx(null);
-        if (step) go(at + step);
+        if (!p.does) return;
+        const speed = speedOf(p.trail, e.timeStamp);
+        setHeld(false);
+        if (p.does === 'pan') {
+            setZoom(z => settleZoom({ ...z, x: z.x + speed.x * GLIDE_MS, y: z.y + speed.y * GLIDE_MS }, fitted(), screen()));
+        } else if (p.does === 'close') {
+            // It flies back from where the finger left it.
+            if (closesOn(e.clientY - p.y, speed.y, window.innerHeight)) requestClose();
+            else setDy(null);
+        } else {
+            const width = stageRef.current?.clientWidth || window.innerWidth;
+            const step = swipeStep(along(p.moved), e.timeStamp - p.t, width);
+            setDx(null);
+            if (step) go(at + step);
+        }
     };
-    // The browser took the finger (a second one began a pinch, the system
-    // claimed the gesture): the album springs back and turns nothing.
+    // The browser took the finger (the system claimed the gesture): all of it
+    // springs back, nothing turns or closes.
     const onPointerCancel = (e: React.PointerEvent) => {
-        if (press.current?.id !== e.pointerId) return;
-        press.current = null;
-        setDx(null);
+        if (!fingers.current.delete(e.pointerId)) return;
+        if (press.current?.id === e.pointerId || pinch.current) letGo();
     };
     // A touch screen holds a finger on the picture it landed on; taking it
     // over for the stage makes the picture lose it, and that event bubbles
@@ -265,6 +525,21 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
     // comes after a lift, so here it is a finger taken away.
     const onLostCapture = (e: React.PointerEvent) => {
         if (e.target === e.currentTarget) onPointerCancel(e);
+    };
+    // A tap or a click on the picture closes the view, as one opened it. It
+    // waits to see whether a second one follows, which zooms instead. A click
+    // on a picture zoomed with the mouse first brings it back to size.
+    const onPictureClick = (e: React.MouseEvent) => {
+        if (dragged.current) { dragged.current = false; return; }
+        const { clientX: x, clientY: y } = e;
+        const first = tap.current;
+        if (first) {
+            forgetTap();
+            if (Math.hypot(x - first.x, y - first.y) < DOUBLE_TAP_PX) { setHeld(false); toggleZoom(x, y); return; }
+        }
+        const mouse = (e.nativeEvent as PointerEvent).pointerType === 'mouse';
+        const once = () => { tap.current = null; if (zoomed && mouse) { setHeld(false); setZoom(FITTED); } else requestClose(); };
+        tap.current = { timer: setTimeout(once, DOUBLE_TAP_MS), x, y };
     };
 
     // The footer's height comes off the picture's, whatever it wraps to.
@@ -283,6 +558,13 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
     const offset = (rtl ? 1 : -1) * at * 100;
     // The pictures either side of the one shown are ready for a swipe; the rest wait.
     const near = (i: number) => Math.abs(i - at) <= 1;
+    // A photo's name stands under it, over its credit; a file's along the top.
+    const under = !!current.footer;
+    const black = dy === null ? 1 : blackAt(dy, window.innerHeight);
+    // The words and controls go sooner than the black does.
+    const bars = { opacity: black * black };
+    const aside = zoomed ? { opacity: 0, pointerEvents: 'none' as const } : bars;
+    const fades = dy === null && 'transition-opacity duration-200 motion-off:transition-none';
     const maxHeight = `calc(100dvh - ${many ? '8.75rem' : '4.75rem'} - ${footerHeight}px - var(--safe-top) - var(--safe-bottom))`;
     // A portal's events still bubble through the React tree, into the chat
     // panel's file drop; a file dragged over the viewer is not one for it.
@@ -305,16 +587,16 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby={titleId}
-                    // Always on solid black, whatever the theme: `dark` gives
+                    // On solid black, whatever the theme: `dark` gives
                     // the controls their dark-surface colours inside it. A see-
                     // through black showed the chat's white pictures behind as
                     // grey smudges above the one in view, and turned grey over
-                    // the light theme.
+                    // the light theme. Only a drag to close thins it.
                     // The safe-area padding keeps ✕ out from under a notch.
                     // `--side` is the room the arrows take at each side: on a
                     // screen with a mouse, and only for an album.
                     className={cx(
-                        'dark fixed inset-0 z-[58] flex flex-col bg-black outline-none safe-p-0 [--side:0rem]',
+                        'dark fixed inset-0 z-[58] flex flex-col overflow-hidden outline-none safe-p-0 [--side:0rem]',
                         many && 'can-hover:[--side:3.5rem]',
                     )}
                     style={accent}
@@ -326,17 +608,23 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                     onClick={keepPress}
                     onPointerDown={keepPress}
                 >
-                    <div className="flex shrink-0 items-center gap-2 ps-4 pe-2 py-2 text-white" {...backdrop}>
+                    <div data-viewer-around data-viewer-black className={cx('absolute inset-0 bg-black', fades)} style={{ opacity: black }} aria-hidden="true" />
+                    <div
+                        data-viewer-around
+                        className={cx('relative z-10 flex shrink-0 items-center gap-2 ps-4 pe-2 py-2 text-white', fades, zoomed && 'pointer-events-none [&_a]:pointer-events-auto [&_button]:pointer-events-auto')}
+                        style={bars}
+                        {...backdrop}
+                    >
                         {/* For an album, read out whole as it changes: "2 of 3", then the picture's name. */}
-                        <div className="min-w-0 me-auto" aria-live={many ? 'polite' : undefined} aria-atomic={many ? true : undefined}>
+                        <div className={cx('min-w-0 me-auto', zoomed && 'invisible')} aria-live={many ? 'polite' : undefined} aria-atomic={many ? true : undefined}>
                             {many && (
                                 <p className="text-sm font-semibold tabular-nums">
                                     {t("{{n}} of {{total}}", { n: num(at + 1), total: num(items.length) })}
                                 </p>
                             )}
-                            <h2 id={titleId} className={cx('truncate', many ? 'text-xs text-white/75' : 'text-sm font-medium')} title={current.name}>
-                                {current.name}
-                            </h2>
+                            {under
+                                ? many && <span className="sr-only">{current.name}</span>
+                                : <h2 id={titleId} className={cx('truncate', many ? 'text-xs text-white/75' : 'text-sm font-medium')} title={current.name}>{current.name}</h2>}
                         </div>
                         {current.download && (
                             <IconLink
@@ -346,19 +634,25 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                                 icon={<Download className="w-5 h-5" aria-hidden="true" />}
                             />
                         )}
+                        {/* A finger pinches or taps twice; a mouse has a button that says it can. */}
+                        <IconButton
+                            label={zoomed ? t("Zoom out") : t("Zoom in")}
+                            icon={zoomed ? <ZoomOut className="w-5 h-5" aria-hidden="true" /> : <ZoomIn className="w-5 h-5" aria-hidden="true" />}
+                            onClick={() => { setHeld(false); toggleZoom(); }}
+                            className="hidden can-hover:inline-flex"
+                        />
                         <IconButton
                             label={t("Close")}
                             icon={<X className="w-5 h-5" aria-hidden="true" />}
-                            onClick={onClose}
+                            onClick={requestClose}
                         />
                     </div>
 
                     <div
                         ref={stageRef}
-                        // An album keeps a sideways finger for its swipe; one
-                        // picture leaves every gesture to the browser (pan a
-                        // zoomed screenshot).
-                        className={cx('relative min-h-0 flex-1 overflow-hidden', many && '[touch-action:pan-y_pinch-zoom]')}
+                        // Every finger here is the viewer's. Not clipped: a
+                        // zoomed picture has the whole screen, under the bars.
+                        className="relative min-h-0 flex-1 touch-none"
                         onPointerDown={onPointerDown}
                         onPointerMove={onPointerMove}
                         onPointerUp={onPointerUp}
@@ -381,22 +675,37 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                                     {...backdrop}
                                 >
                                     {near(i) && (
-                                        <MarkedImage
-                                            src={a.src}
-                                            alt={a.name}
-                                            width={a.width}
-                                            height={a.height}
-                                            box={i === start ? box : null}
-                                            label={i === start ? label ?? undefined : undefined}
-                                            maxWidth="calc(100vw - 2rem - 2 * var(--side) - var(--safe-left) - var(--safe-right))"
-                                            maxHeight={maxHeight}
-                                            className="rounded-lg select-none"
-                                        />
+                                        <div ref={i === at ? placeRef : undefined}>
+                                            <div
+                                                ref={i === at ? pictureRef : undefined}
+                                                data-viewer-picture={i === at ? '' : undefined}
+                                                onClick={onPictureClick}
+                                                className={cx(
+                                                    i === at && !held && 'transition-transform duration-200 ease-out motion-off:transition-none',
+                                                    zoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-out',
+                                                )}
+                                                style={i === at && (zoom !== FITTED || dy !== null)
+                                                    ? { transform: `translate(${zoom.x}px, ${zoom.y + (dy ?? 0)}px) scale(${zoom.s})` }
+                                                    : undefined}
+                                            >
+                                                <MarkedImage
+                                                    src={a.src}
+                                                    alt={a.name}
+                                                    width={a.width}
+                                                    height={a.height}
+                                                    marks={a.marks}
+                                                    maxWidth="calc(100vw - 2rem - 2 * var(--side) - var(--safe-left) - var(--safe-right))"
+                                                    maxHeight={maxHeight}
+                                                    className="rounded-lg select-none"
+                                                    atOnce={i === at}
+                                                />
+                                            </div>
+                                        </div>
                                     )}
                                 </div>
                             ))}
                         </div>
-                        {many && at > 0 && (
+                        {many && !zoomed && at > 0 && (
                             <IconButton
                                 variant="subtle"
                                 label={t("Previous photo")}
@@ -405,7 +714,7 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                                 className="absolute start-2 top-1/2 hidden -translate-y-1/2 can-hover:inline-flex"
                             />
                         )}
-                        {many && at < count - 1 && (
+                        {many && !zoomed && at < count - 1 && (
                             <IconButton
                                 variant="subtle"
                                 label={t("Next photo")}
@@ -416,10 +725,11 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                         )}
                     </div>
 
-                    {current.footer && (
-                        // Its padding is backdrop, as anywhere beside the picture; its line of words is not.
-                        <div ref={footerRef} data-viewer-footer className="shrink-0 px-4 pb-3 text-center text-sm leading-6 text-white/80" {...backdrop}>
-                            {current.footer}
+                    {under && (
+                        // Its padding is backdrop, as anywhere beside the picture; its words are not.
+                        <div ref={footerRef} data-viewer-around className={cx('relative shrink-0 px-4 pb-3 text-center text-white', fades)} style={aside} {...backdrop}>
+                            <h2 id={titleId} className="mx-auto line-clamp-2 w-fit max-w-prose text-base font-medium leading-6">{current.name}</h2>
+                            <div data-viewer-footer className="mx-auto mt-0.5 w-fit max-w-full text-sm leading-6 opacity-75">{current.footer}</div>
                         </div>
                     )}
 
@@ -431,7 +741,9 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                         <div
                             ref={stripRef}
                             data-album-strip
-                            className="shrink-0 snap-x snap-mandatory overflow-x-auto px-4 pb-3 pt-1 [scrollbar-width:none]"
+                            data-viewer-around
+                            style={aside}
+                            className="relative shrink-0 snap-x snap-mandatory overflow-x-auto px-4 pb-3 pt-1 [scrollbar-width:none]"
                             onScroll={onStripScroll}
                             {...stripHand}
                         >

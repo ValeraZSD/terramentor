@@ -3,6 +3,8 @@ import { ImageOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ChatPhoto } from '../types';
 import { isChatPhotoSrc } from '../utils/chatPhotos';
+import MarkedImage from './attachments/MarkedImage';
+import type { ViewerPicture } from './attachments/ImageViewer';
 import { PhotoCredit, PhotoOpener } from './TopicPhoto';
 
 /**
@@ -11,12 +13,18 @@ import { PhotoCredit, PhotoOpener } from './TopicPhoto';
  *
  * The file is the library's own copy, served by the app (`/api/ai/photos/<id>`),
  * so it shows offline and no archive learns the conversation was reread. Any
- * other address draws nothing. Under it stands its credit (author, the licence
- * linked to its deed, the archive's page): in a chat the credit also says the
- * picture is a real photo from an archive, not one a model made. A press
- * opens it full screen with the same credit.
+ * other address draws nothing. Nothing is written under it, as in a lesson: a
+ * press opens it full screen, with its name and its credit (author, the licence
+ * linked to its deed, the archive's page), and the answer's other photos a
+ * swipe away. The parts the answer pointed at are boxed on it (`marks`), there
+ * and here.
  */
-export function ChatPhotoFigure({ photo }: { photo: ChatPhoto | undefined }) {
+const asPicture = (photo: ChatPhoto): ViewerPicture => ({
+    key: photo.uuid, src: photo.src, name: photo.title, width: photo.width, height: photo.height,
+    marks: photo.marks, footer: <PhotoCredit photo={photo} />,
+});
+
+export function ChatPhotoFigure({ photo, album }: { photo: ChatPhoto | undefined; album?: ChatPhoto[] }) {
     const { t } = useTranslation();
     const [broken, setBroken] = useState(false);
     if (!photo || !isChatPhotoSrc(photo.src)) return null;
@@ -24,32 +32,44 @@ export function ChatPhotoFigure({ photo }: { photo: ChatPhoto | undefined }) {
     const h = photo.height && photo.height > 0 ? photo.height : undefined;
     const alt = photo.alt || photo.title;
     return (
-        <figure className="my-3 min-w-0" data-chat-photo={photo.uuid}>
+        // The figure is what the picture's width is measured against (`cqw`): the button is as wide as the picture.
+        <figure className="my-3 min-w-0" data-chat-photo={photo.uuid} style={{ containerType: 'inline-size' }}>
             {broken ? (
-                <div className="flex items-center justify-center gap-2 h-32 px-4 text-center rounded-lg bg-slate-100 dark:bg-slate-800 text-sm text-slate-500 dark:text-slate-400">
+                <div className="flex items-center justify-center gap-2 h-32 px-4 text-center rounded-lg bg-fill text-sm text-secondary">
                     <ImageOff className="w-4 h-4 shrink-0" aria-hidden="true" />
                     {t("This photo could not be loaded.")}
                 </div>
             ) : (
                 <PhotoOpener
-                    picture={{ key: photo.uuid, src: photo.src, name: photo.title, width: w, height: h, footer: <PhotoCredit photo={photo} /> }}
+                    picture={asPicture(photo)}
+                    album={album?.filter(p => isChatPhotoSrc(p.src)).map(asPicture)}
                     className="w-fit rounded-lg"
                 >
-                    <img
-                        src={photo.src}
-                        alt={alt}
-                        width={w}
-                        height={h}
-                        loading="lazy"
-                        decoding="async"
-                        onError={() => setBroken(true)}
-                        className="block w-auto h-auto max-w-full max-h-72 rounded-lg bg-slate-100 dark:bg-slate-800"
-                    />
+                    {photo.marks?.length ? (
+                        <MarkedImage
+                            src={photo.src}
+                            alt={[alt, ...photo.marks.map(m => m.label)].filter(Boolean).join('. ')}
+                            width={w}
+                            height={h}
+                            marks={photo.marks}
+                            maxWidth="100cqw"
+                            maxHeight="18rem"
+                            className="rounded-lg"
+                        />
+                    ) : (
+                        <img
+                            src={photo.src}
+                            alt={alt}
+                            width={w}
+                            height={h}
+                            loading="lazy"
+                            decoding="async"
+                            onError={() => setBroken(true)}
+                            className="block w-auto h-auto max-w-full max-h-72 rounded-lg bg-fill"
+                        />
+                    )}
                 </PhotoOpener>
             )}
-            <figcaption className="mt-1.5">
-                <PhotoCredit photo={photo} tone="page" />
-            </figcaption>
         </figure>
     );
 }

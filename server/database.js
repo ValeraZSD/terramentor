@@ -2257,6 +2257,7 @@ db.exec(`
     licence TEXT,
     licence_url TEXT,
     source_url TEXT,
+    marks TEXT,
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_chat_photos_message ON chat_photos(message_id);

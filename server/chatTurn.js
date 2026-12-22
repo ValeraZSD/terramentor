@@ -375,14 +375,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const keptFiles = askedAgain ? rowsByMessage([askedAgain]).get(askedAgain) || [] : [];
     // A photo an earlier answer showed (server/chatPhotos.js) reads as words
     // naming it: the model knows what it showed and never sees an id to copy.
-    const photoTitles = new Map(db.prepare('SELECT uuid, title FROM chat_photos WHERE conversation_id = ?')
-        .all(conversationId).map(r => [r.uuid, r.title]));
+    const photosShown = new Map(db.prepare('SELECT uuid, title, marks FROM chat_photos WHERE conversation_id = ?')
+        .all(conversationId).map(r => [r.uuid, r]));
     const historyRows = db.prepare(`
         SELECT id, role, content, created_at FROM chat_messages
         WHERE conversation_id = ? AND id IS NOT ?
         ORDER BY created_at DESC, id DESC LIMIT 10
     `).all(conversationId, askedAgain).reverse()
-        .map(r => (r.role === 'assistant' ? { ...r, content: photosAsWords(r.content, photoTitles) } : r));
+        .map(r => (r.role === 'assistant' ? { ...r, content: photosAsWords(r.content, photosShown) } : r));
     const filesOf = rowsByMessage(historyRows.map(r => r.id));
     const ownPictures = [...pending, ...keptFiles].filter(r => pictureFor(r) !== null).length;
     const hot = sees ? hotPictureMessages(historyRows.map(r => r.id), filesOf, PICTURES_PER_REQUEST - ownPictures) : new Set();

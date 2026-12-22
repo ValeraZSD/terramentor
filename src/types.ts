@@ -688,6 +688,8 @@ export interface ChatPhoto {
     licence: string | null;
     licenceUrl: string | null;
     sourceUrl: string | null;
+    /** The parts the answer pointed at: each a box in fractions of the photo, and the words beside it. */
+    marks?: { box: [number, number, number, number]; label: string | null }[];
 }
 
 /**

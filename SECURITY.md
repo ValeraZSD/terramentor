@@ -1219,7 +1219,7 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
 ## Photos in the assistant's answers
 
 The assistant can show a real photo in an answer when the look of something is the point
-(`server/chatPhotos.js`), with its credit under it.
+(`server/chatPhotos.js`); a press opens it with its credit, as in a lesson.
 
 - **Under the web search switch.** Its lookup, `find_photos`, first searches the photos your
   courses already keep, which opens no connection. Only while "Let answers use the web" is on

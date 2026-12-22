@@ -68,7 +68,7 @@ const cacheDir = mkdtempSync(join(cacheRoot, 'photo-viewer-gates-'));
 process.once('exit', () => rmSync(cacheDir, { recursive: true, force: true }));
 const bundle = join(cacheDir, 'photo.cjs');
 await esbuild.build({
-    stdin: { contents: "export * from './src/components/TopicPhoto.tsx';", resolveDir: repoRoot, loader: 'ts' },
+    stdin: { contents: "export * from './src/components/TopicPhoto.tsx'; export * from './src/components/attachments/viewerMotion.ts'; export { default as MarkedImage } from './src/components/attachments/MarkedImage.tsx';", resolveDir: repoRoot, loader: 'ts' },
     bundle: true, format: 'cjs', platform: 'node', outfile: bundle, jsx: 'automatic', packages: 'external', logLevel: 'silent',
     plugins: [{
         name: 'stubs',
@@ -137,7 +137,7 @@ await mount(React.createElement(P.TopicPhotoFigure, { photo: photo() }));
     ok('nothing is open before the press', !dialog());
 }
 
-section('2. the open view: the name on top, the credit along the bottom');
+section('2. the open view: the name and the credit along the bottom');
 {
     cardPresses = 0;
     await click(opener());
@@ -149,6 +149,10 @@ section('2. the open view: the name on top, the credit along the bottom');
     ok('the credit sits in the view\'s footer', !!credit, d?.innerHTML.slice(0, 400));
     ok('it names the author', /Ann Lee/.test(credit?.textContent || ''), credit?.textContent);
     ok('and says it is a photo', /^Photo:/.test(credit?.textContent?.trim() || ''), credit?.textContent);
+    ok('the author on a line of its own, the licence and the archive on the next, so no dot is left alone at a line\'s start',
+        [...(credit?.querySelectorAll('p') ?? [])].map(p => p.textContent).join('|') === 'Photo: Ann Lee|CC BY-SA 3.0 · Wikimedia Commons'
+        && /whitespace-nowrap/.test(credit?.querySelector('p:last-child')?.className ?? ''), credit?.innerHTML);
+    ok('the name stands over the credit, not along the top', !!d?.querySelector('h2') && d.querySelector('h2').compareDocumentPosition(credit) === 4 && d.querySelector('h2').parentElement === credit?.parentElement, d?.innerHTML.slice(0, 400));
     const [lic, src] = links(credit);
     ok('the licence links to its deed', lic?.textContent === 'CC BY-SA 3.0' && lic.getAttribute('href') === 'https://creativecommons.org/licenses/by-sa/3.0', lic?.outerHTML);
     ok('"Wikimedia Commons" links to the file\'s page', src?.textContent === 'Wikimedia Commons' && src.getAttribute('href') === 'https://commons.wikimedia.org/wiki/File:Todaiji.jpg', src?.outerHTML);
@@ -211,6 +215,138 @@ section('4. a lesson\'s photo strip opens as one album');
     console.error = was;
     ok('one file twice in a strip opens as two pictures, keyed apart', dialog()?.querySelectorAll('[data-album-thumb]').length === 2 && !errors.some(e => /same key/.test(e)), errors.join(' | ').slice(0, 300));
     await key(dialog(), 'Escape');
+}
+
+section('5. holding the photo: a click closes, two zoom, a drag up or down closes');
+{
+    // jsdom lays nothing out: the fitted photo is 600 x 400 in the middle of a 1000 x 800 screen, its file 1200 wide.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    const proto = window.HTMLElement.prototype;
+    const real = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = function () {
+        const r = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top });
+        if (this.querySelector(':scope > [data-viewer-picture]')) return r(200, 200, 600, 400);
+        if (this.tagName === 'IMG' && host.contains(this)) return r(40, 500, 150, 100);
+        return real.call(this);
+    };
+    await mount(React.createElement(P.TopicPhotoFigure, { photo: photo() }));
+    const picture = () => dialog()?.querySelector('[data-viewer-picture]');
+    const stage = () => dialog()?.querySelector('[data-album-track]')?.parentElement;
+    const zoomOf = () => Number(/scale\(([\d.]+)\)/.exec(picture()?.style.transform ?? '')?.[1] ?? 1);
+    const moved = () => (/translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\)/.exec(picture()?.style.transform ?? '') ?? [0, 0, 0]).slice(1).map(n => Number(n ?? 0));
+    const ev = (type, o) => new window.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0, pointerType: 'touch', ...o });
+    const tapAt = async (x = 500, y = 400, o = {}) => act(async () => {
+        picture().dispatchEvent(ev('pointerdown', { clientX: x, clientY: y, ...o }));
+        picture().dispatchEvent(ev('pointerup', { clientX: x, clientY: y, ...o }));
+        picture().dispatchEvent(ev('click', { clientX: x, clientY: y, ...o }));
+    });
+    const drag = async (points, { type = 'touch', end = 'pointerup', wait = 0 } = {}) => {
+        await act(async () => {
+            picture().dispatchEvent(ev('pointerdown', { clientX: points[0][0], clientY: points[0][1], pointerType: type }));
+            for (const [x, y] of points.slice(1)) stage().dispatchEvent(ev('pointermove', { clientX: x, clientY: y, pointerType: type, button: -1 }));
+        });
+        // Held still before the lift: no flick.
+        if (wait) await settle(wait);
+        if (end) await act(async () => { stage()?.dispatchEvent(ev(end, { clientX: points.at(-1)[0], clientY: points.at(-1)[1], pointerType: type })); });
+        await settle();
+    };
+    const open = async () => { if (!dialog()) await click(opener()); };
+
+    await open();
+    ok('while it is open its place on the page is empty, so the photo is not seen twice', host.querySelector('img').style.visibility === 'hidden');
+    cardPresses = 0;
+    await tapAt();
+    ok('a tap waits a moment for a second one', !!dialog());
+    await settle(P.DOUBLE_TAP_MS + 60);
+    ok('then closes the view, as a tap opened it', !dialog());
+    ok('without turning the card, and the photo is back in its place', cardPresses === 0 && host.querySelector('img').style.visibility === '', host.querySelector('img').getAttribute('style'));
+
+    await open();
+    await tapAt(300, 300); await tapAt(305, 300);
+    ok('two taps zoom in and leave the view open', zoomOf() === 2, picture()?.style.transform);
+    await settle(P.DOUBLE_TAP_MS + 60);
+    ok('and it stays', !!dialog() && zoomOf() === 2);
+    ok('zoomed, the name, credit and strip are out of the way', dialog().querySelector('[data-viewer-footer]').parentElement.style.opacity === '0');
+    await drag([[500, 400], [300, 380]], { wait: 150 });
+    ok('a finger then moves the photo, and does not close it', !!dialog() && zoomOf() === 2 && moved()[0] < 0, picture()?.style.transform);
+    await drag([[500, 400], [-3000, 400]], { wait: 150 });
+    ok('never past its own edge', moved()[0] === -100, String(moved()));
+    await tapAt(300, 300); await tapAt(300, 300);
+    ok('two taps again bring it back to size', zoomOf() === 1, picture()?.style.transform);
+    await tapAt(300, 300, { pointerType: 'mouse' }); await tapAt(300, 300, { pointerType: 'mouse' });
+    await settle(P.DOUBLE_TAP_MS + 60);
+    await tapAt(300, 300, { pointerType: 'mouse' });
+    await settle(P.DOUBLE_TAP_MS + 60);
+    ok('a mouse click on a zoomed photo brings it back to size first', !!dialog() && zoomOf() === 1, picture()?.style.transform);
+
+    await drag([[500, 400], [503, 430], [503, 460]], { wait: 150 });
+    ok('a short drag down springs back', !!dialog() && !picture().style.transform, picture()?.style.transform);
+    await drag([[500, 400], [500, 460], [500, 600]], { end: null });
+    ok('dragged down, the photo follows and the black thins', moved()[1] === 200 && Number(dialog().querySelector('[data-viewer-black]').style.opacity) === 0.5, `${moved()} ${dialog().querySelector('[data-viewer-black]').style.opacity}`);
+    await act(async () => { stage().dispatchEvent(ev('pointercancel', { clientX: 500, clientY: 600 })); });
+    ok('a drag the browser takes away springs back', !!dialog() && !picture().style.transform);
+    await drag([[500, 400], [500, 460], [500, 600]], { wait: 150 });
+    ok('let go far down, it closes', !dialog());
+    await open();
+    await drag([[500, 400], [500, 300], [500, 200]], { type: 'mouse', wait: 150 });
+    ok('dragged up with the mouse too', !dialog());
+
+    // Two fingers.
+    await open();
+    await act(async () => {
+        picture().dispatchEvent(ev('pointerdown', { clientX: 450, clientY: 400 }));
+        picture().dispatchEvent(ev('pointerdown', { clientX: 550, clientY: 400, pointerId: 2, isPrimary: false }));
+        stage().dispatchEvent(ev('pointermove', { clientX: 350, clientY: 400 }));
+        stage().dispatchEvent(ev('pointermove', { clientX: 650, clientY: 400, pointerId: 2, isPrimary: false }));
+    });
+    ok('two fingers moved apart zoom as far as they moved', zoomOf() === 3, picture()?.style.transform);
+    await act(async () => {
+        stage().dispatchEvent(ev('pointerup', { clientX: 650, clientY: 400, pointerId: 2, isPrimary: false }));
+        stage().dispatchEvent(ev('pointerup', { clientX: 350, clientY: 400 }));
+        picture().dispatchEvent(ev('click', { clientX: 350, clientY: 400 }));
+    });
+    await settle(P.DOUBLE_TAP_MS + 60);
+    ok('a pinch let go closes nothing', !!dialog() && zoomOf() === 3, picture()?.style.transform);
+    await key(dialog(), '0');
+    ok('the 0 key brings it back to size', zoomOf() === 1);
+    await key(dialog(), '+');
+    ok('+ zooms in', zoomOf() === 1.5, String(zoomOf()));
+    await key(dialog(), '-');
+    ok('- zooms out', zoomOf() === 1, String(zoomOf()));
+    const button = () => [...dialog().querySelectorAll('button')].find(b => /^Zoom/.test(b.getAttribute('aria-label') ?? ''));
+    await click(button());
+    ok('so does the button, which then says it zooms out', zoomOf() === 2 && button().getAttribute('aria-label') === 'Zoom out', button()?.getAttribute('aria-label'));
+    await click(button());
+    await act(async () => { stage().dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -300, clientX: 500, clientY: 400 })); });
+    ok('and the mouse wheel', zoomOf() > 1.5, String(zoomOf()));
+    await key(dialog(), 'Escape');
+    ok('Escape closes a zoomed photo', !dialog());
+    proto.getBoundingClientRect = real;
+}
+
+section('6. the arithmetic of it');
+{
+    const fit = { left: 200, top: 200, width: 600, height: 400 };
+    const z = P.zoomAt({ s: 1, x: 0, y: 0 }, 2, 300, 300, fit);
+    // The part at (300, 300) is 200 left of and 100 above the centre; twice as large it would be 400 and 200 away.
+    ok('the point zoomed at stays where it is', 500 + z.x - 400 === 300 && 400 + z.y - 200 === 300, JSON.stringify(z));
+    ok('a small file still zooms, a large one to its own pixels', P.tapZoom(600, 300) === 2 && P.tapZoom(600, 1800) === 3 && P.maxZoom(600, 6000) === 12);
+    ok('a flick closes however short; one turned back does not, however far', P.closesOn(40, 1, 800) && P.closesOn(-40, -1, 800) && !P.closesOn(300, -1, 800) && !P.closesOn(10, 1, 800));
+    const over = P.overThumb(fit, { left: 0, top: 0, width: 100, height: 100 }, { cut: true, round: 10 });
+    // 400 high fills the 100 px tile at a quarter; the tile then shows 400 of the 600 across.
+    ok('it flies from a square tile as the tile shows it: filled, and cut at the sides', over.transform === 'translate(-450px, -350px) scale(0.25)' && over.clipPath === 'inset(0px 100px round 40px)', JSON.stringify(over));
+}
+
+section('7. boxed parts');
+{
+    const { renderToStaticMarkup } = require('react-dom/server');
+    const draw = marks => renderToStaticMarkup(React.createElement(P.MarkedImage, { src: '/x', width: 600, height: 400, maxHeight: '18rem', marks }));
+    const count = html => (html.match(/data-marked-box/g) || []).length;
+    const one = draw([{ box: [0.1, 0.2, 0.3, 0.6], label: 'red patch' }]);
+    ok('a box stands at its share of the photo, with its words', count(one) === 1 && /left:10%;top:20%;width:19\.9+\d*%|left:10%;top:20%;width:20%/.test(one) && one.includes('red patch'), one);
+    ok('one part dims the rest; several do not dim each other', /9999px/.test(one) && !/9999px/.test(draw([{ box: [0, 0, 0.2, 0.2] }, { box: [0.5, 0.5, 0.7, 0.7] }])));
+    ok('no parts, no box', count(draw(undefined)) === 0 && count(draw([])) === 0);
 }
 
 await act(async () => root.unmount());
