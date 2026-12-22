@@ -473,12 +473,13 @@ console.log('\n--- Play on a held picture while its redraw is drawn: focus stays
     for (const movedOn of [true, false]) {
         const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
         await settleUntil(600, held);
-        const old = scene();
         let open;
         globalThis.__imageGate = new Promise(r => { open = r; });
         await resize(globalThis.__widths.block - 60);
         await click(playButton());
         await settle(100);
+        // Play runs a fresh copy of the old scene: the redraw is the one after it.
+        const old = scene();
         if (movedOn) outside.focus();
         globalThis.__imageGate = null;
         open();
@@ -561,9 +562,11 @@ console.log('\n--- a fade cut short stays gone ---');
     await settleUntil(700, () => /Ready to draw/.test(text()));
     check('…the block turns to an offer: the fade goes with the drawing', /Ready to draw from this description/.test(text()) && !fading(), text());
     globalThis.__author.answer = SPEC;
+    // The scene that played before is still in the stage behind the offer.
+    const before = scene();
     await click(button(/Draw it/));
-    await settleUntil(700, runs);
-    check('…and the drawing asked for there lands playing, with no fade over it', !!scene() && scene()?.__paused === false && !playButton() && !fading(), `scene ${!!scene()}, paused ${scene()?.__paused}, play ${!!playButton()}, fading ${!!fading()}`);
+    await settleUntil(700, () => scene() !== before && runs());
+    check('…and the drawing asked for there lands playing, with no fade over it', !!scene() && scene() !== before && scene()?.__paused === false && !playButton() && !fading(), `scene ${!!scene()}, paused ${scene()?.__paused}, play ${!!playButton()}, fading ${!!fading()}`);
     m.unmount();
     release();
 }
@@ -664,6 +667,9 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     m = globalThis.__mount(host, props);
     await settle(700);
     await settleUntil(700, () => open);
+    // The written-back source is debounced: let it arrive while the drawing is
+    // still held midway, which is the case this block is about.
+    await settle(450);
     const heldMidway = !!open;
     globalThis.__imageGate = null;
     open?.();
