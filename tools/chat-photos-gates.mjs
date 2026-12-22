@@ -668,7 +668,7 @@ turn = chatPhotos.createPhotoTurn(noSight);
     open();
     await first;
     const unsent = await queued;
-    ok('web search turned off and on again while a search is queued: it is still never sent', wrote.every(s => s === 200) && archive.requests.length === 1 && /^Web search was turned off/.test(unsent.context), JSON.stringify({ wrote, sent: archive.requests.length, unsent: unsent.context }));
+    ok('web search turned off and on again while a search is queued: it is still never sent', wrote.every(s => s === 200) && archive.requests.length === 1 && /^Web search was turned off for a moment/.test(unsent.context) && !/with web search on/.test(unsent.context), JSON.stringify({ wrote, sent: archive.requests.length, unsent: unsent.context }));
     // Off once one photo is here: the answer retried without pictures still has that photo.
     topicPhotos.setPhotoFetchForTest(async (url, init) => { const res = await fakeArchive(url, init); if (archive.requests.length === 2) setSetting.run('ai_web_search', 'off'); return res; });
     archive.requests.length = 0;
@@ -680,6 +680,21 @@ turn = chatPhotos.createPhotoTurn(noSight);
     turn.rewind(start);
     const again = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
     ok('a search cut off after its first photo keeps that photo when the answer is retried', had === 1 && turn.list.length === 1 && archive.requests.length === 2 && /^Web search was turned off/.test(again.context), JSON.stringify({ had, now: turn.list.length, sent: archive.requests.length, partly: partly.context.slice(0, 120), again: again.context.slice(0, 200) }));
+    // The same, switched on again: searched afresh, and a search that then fails keeps the photo too.
+    archive.requests.length = 0;
+    setSetting.run('ai_web_search', 'on');
+    turn = chatPhotos.createPhotoTurn(noSight);
+    await turn.tool.run('Dutch give way sign').catch(() => null);
+    const kept1 = turn.list.length;
+    turn.rewind(start);
+    setSetting.run('ai_web_search', 'on');
+    let failed = 0;
+    topicPhotos.setPhotoFetchForTest(async () => { failed++; return new Response('no', { status: 500 }); });
+    const broken = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    const kept2 = turn.list.length;
+    turn.rewind(start);
+    await turn.tool.run('Dutch give way sign').catch(() => null);
+    ok('…and a second search that fails still lists the photo the first one brought', kept1 === 1 && failed === 1 && kept2 === 1 && turn.list.length === 1, JSON.stringify({ kept1, failed, kept2, last: turn.list.length, broken: broken.context.slice(0, 200) }));
     topicPhotos.setPhotoFetchForTest(fakeArchive);
 }
 setSetting.run('ai_web_search', 'off');

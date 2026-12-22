@@ -223,8 +223,9 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             if (!query) return { context: 'That photo lookup named nothing to search for.', count: 0, summary: 'nothing' };
             let before = fetched.get(query);
             // Cut short by the switch, and on again: searched afresh while a lookup
-            // is left, else answered from the photos it did bring.
-            if (before?.cutShort && web && (lookups < PHOTO_LOOKUPS_PER_TURN || !before.found.length)) before = undefined;
+            // is left, keeping the photos it did bring; else answered from those.
+            const cutBefore = before?.cutShort && web && lookups < PHOTO_LOOKUPS_PER_TURN ? before : null;
+            if (cutBefore) before = undefined;
             if (!before && lookups >= PHOTO_LOOKUPS_PER_TURN) {
                 return { context: `This turn has already run its ${PHOTO_LOOKUPS_PER_TURN} photo lookups. Use the photos already listed, or say plainly that you found none.`, count: 0, summary: 'not run' };
             }
@@ -250,6 +251,9 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 if (!type || !PHOTO_TYPES.has(type.mime)) continue;
                 staged.push({ ...e, buf, mime: type.mime });
             }
+            for (const e of cutBefore?.found ?? []) {
+                if (staged.length < PHOTOS_PER_LOOKUP && !listed(e) && e.buf) staged.push(e);
+            }
             // An archive that asked to slow down earlier this turn is not asked again.
             let archiveDown = web && archiveBusy;
             // Web search was turned off after a first request had gone out.
@@ -267,7 +271,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 if (before.error && !staged.length && !already.length) throw before.error;
             } else if (web && !archiveBusy && staged.length < PHOTOS_PER_LOOKUP) {
                 const stats = { requests: 0, waited: 0 };
-                const record = { found: [], archiveDown: false, error: null };
+                const record = { found: [...(cutBefore?.found ?? [])], archiveDown: false, error: null };
                 let candidates = [];
                 try {
                     candidates = await searchCommons(query, { signal: archiveSignal, stats, mayAsk });
@@ -343,8 +347,10 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 if (!prior) found.push(add(e));
                 else if (!already.includes(prior)) already.push(prior);
             }
-            const head = cutShort || (turnedOff && webSearchEnabled())
-                ? 'Web search was turned off while the archive was being asked, so these are the photos found until then.\n'
+            // On again by now: "turn it on" would be no advice.
+            const backOn = (cutShort || turnedOff) && webSearchEnabled();
+            const head = cutShort ? 'Web search was turned off while the archive was being asked, so it was not searched in full.\n'
+                : turnedOff && backOn ? 'Web search was turned off for a moment before the archive was asked, so it was not searched this time.\n'
                 : web || before?.found.length
                 ? (archiveDown ? 'Wikimedia Commons did not answer in full just now, so these are the photos that could be listed.\n' : '')
                 : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
@@ -356,7 +362,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             if (!found.length) {
                 return {
-                    context: `${head}No photo was found for “${query}”. Say so plainly${web ? '' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
+                    context: `${head}No photo was found for “${query}”. Say so plainly${backOn ? ', and that asking again may find one' : web ? '' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
                     count: 0, summary: 'no results', label: query,
                 };
             }
