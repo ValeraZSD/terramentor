@@ -724,12 +724,13 @@ function normalizeImportPhotos(photos, at, warnings) {
                 photo.media = media;
                 photo.credit = credit;
                 // The marks on it, held to the shapes the app draws; the
-                // file's word on which model placed them is kept as a claim.
+                // file's word on which models placed and checked them is kept as a claim.
                 // An empty list is a photo marked with none: no model is asked again.
                 const marks = storedMarks(p.marks);
                 if (marks) {
                     photo.marks = marks;
                     photo.marked_by = declaredModel(p.marked_by, `the photo "${subject}" at ${at}`, warnings, 'marked_by', 'placed its marks');
+                    photo.marks_checked_by = declaredModel(p.marks_checked_by, `the photo "${subject}" at ${at}`, warnings, 'marks_checked_by', 'checked its marks');
                 }
             } else dropped++;
         }

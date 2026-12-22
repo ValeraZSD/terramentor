@@ -292,6 +292,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
                 declaredBy(card.generated_by), claimUuid('flashcards', card.uuid), speechMarksColumn(card.say));
             cardCount++;
         }
+        const markModel = (model) => (model ? { model, via: 'import' } : null);
         (node.photos || []).forEach((p, idx) => {
             // Only a file of a kind the app keeps a photo as: a course file
             // could name its audio or a huge picture as a "photo".
@@ -303,7 +304,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
                 found?.hash ?? null, c.width ?? null, c.height ?? null, c.file_title ?? null, c.author ?? null,
                 c.licence ?? null, c.licence_url ?? null, c.source_url ?? null, declaredBy(p.generated_by),
                 found && p.marks ? JSON.stringify(p.marks) : null,
-                found && p.marks ? JSON.stringify({ placed: p.marked_by ? { model: p.marked_by, via: 'import' } : null, checked: null }) : null);
+                found && p.marks ? JSON.stringify({ placed: markModel(p.marked_by), checked: markModel(p.marks_checked_by) }) : null);
             if (found) describePhoto.run(photoAlt(p.subject, p.shows), newProjectId, found.hash);
         });
         node.children.forEach((child, idx) => walk(child, newNodeId, idx, path));
