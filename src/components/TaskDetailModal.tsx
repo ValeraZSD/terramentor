@@ -219,7 +219,7 @@ export default function TaskDetailModal({ task, onClose, onOpen, onDismiss }: {
                             {active
                                 ? (progressLine(task.progress)
                                     // A job with no step of its own says what
-                                    // its chip says; one with a percentage has the bar.
+                                    // its row in the task bar says; one with a percentage has the bar.
                                     ?? (task.status === 'running' && percent == null ? progressWord(task.progress) : null))
                                 : null}
                         </Row>
