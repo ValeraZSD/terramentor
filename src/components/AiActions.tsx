@@ -111,7 +111,9 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : failed
                         ? <X className={`${markCls} dark:text-slate-500`} aria-hidden="true" />
                         : <Check className={`${markCls} dark:text-slate-500`} aria-hidden="true" />;
-                const quoted = a.label || a.arg;
+                // read_settings is asked by id ("text-size, theme"): the row waits
+                // for the names the lookup sends back, and never shows the ids.
+                const quoted = a.label || (a.tool === 'read_settings' ? '' : a.arg);
                 return (
                     <li
                         key={`${a.tool}:${a.arg}:${i}`}
@@ -127,11 +129,10 @@ export default function AiActions({ actions, className = '', compact = false }: 
                                 whatever ends the row, never alone. */}
                             {outcome ? (
                                 <>
-                                    <span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>
-                                    {' '}
+                                    {quoted && <><span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>{' '}</>}
                                     <span className="whitespace-nowrap">· {outcome}{mark}</span>
                                 </>
-                            ) : (
+                            ) : !quoted ? mark : (
                                 <span className="text-slate-500 dark:text-slate-400">
                                     “{quoted}<span className="whitespace-nowrap">”{mark}</span>
                                 </span>

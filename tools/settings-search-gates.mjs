@@ -312,7 +312,12 @@ console.log('\n5. the assistant\'s readers');
         'drill_time_scale = 1', 'page_pattern = none'];
     const wrong = expected.filter(e => !fresh.includes(e));
     check('a setting never touched is read as what the app does', wrong.length === 0, `${wrong.join(', ')} in ${fresh}`);
+    // The desktop rows are offered only there, so they are read as the desktop app reads them.
+    process.env.TERRAMENTOR_DESKTOP = '1';
+    const unread = SETTINGS_INDEX.filter(e => !e.secret && (e.keys ?? []).length).filter(e => /names no setting/.test(readSettings(e.id).context)).map(e => e.id);
     const silent = SETTINGS_INDEX.filter(e => !e.secret).flatMap(e => readSettings(e.id).context.match(/\w+ = not set\b/g) ?? []);
+    delete process.env.TERRAMENTOR_DESKTOP;
+    check('every row with a value is read here, the desktop ones too', unread.length === 0, unread.join(', '));
     check(`every readable row says its default when unset (${READABLE_KEYS.length} rows)`, silent.length === 0, silent.join(', '));
     const strays = Object.keys(UNSET).filter(key => !READABLE_KEYS.includes(key));
     check('no default is kept for a row that is not read', strays.length === 0, strays.join(', '));
@@ -386,6 +391,14 @@ console.log('\n5. the assistant\'s readers');
     put.run('ui_language', 'ru');
     const localised = [say(findSetting, 'тёмная тема'), say(readSettings, 'theme')];
     const row = readSettings('theme').label;
+    // "auto" is the browser's list, not the server's own locale: the first language the app has.
+    put.run('ui_language', 'auto');
+    const byBrowser = (acceptLanguage) => readSettings('theme', { acceptLanguage }).label;
+    const auto = [byBrowser('ru-RU,ru;q=0.9,en;q=0.8'), byBrowser('nl;q=0.5,de-DE'), byBrowser('sv,fr;q=0.7'), byBrowser('sv')];
+    const words = ['ru', 'de', 'fr', 'en'].map(l => (l === 'en' ? 'Theme' : JSON.parse(readFileSync(new URL(`../src/locales/${l}.json`, import.meta.url), 'utf8')).Theme));
+    check('with the language on auto, a path follows the browser that asked', auto.join() === words.join(), `${auto} | ${words}`);
+    const viaTool = await settingsTools({ acceptLanguage: 'ru' }).find(t => t.name === 'find_setting').run('dark mode');
+    check('the lookup passes the browser\'s language on', /Настройки › /.test(viaTool.context), viaTool.context.slice(0, 200));
     put.run('ui_language', 'en');
     check('a path is in the interface\'s language', localised.every(t => /Настройки › Общие › [^\n]*Тема/.test(t) && !/Settings › General/.test(t)) && row === 'Тема', `${localised[1]} | ${row}`);
     const reader = settingsTools().find(t => t.name === 'read_settings');

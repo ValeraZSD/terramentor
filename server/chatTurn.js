@@ -306,7 +306,7 @@ const CHAT_TEMPERATURE = 0.35;
 //
 // `page` is where the learner is standing (server/pageContext.js): its text
 // goes into the prompt and its ids scope the first vault search.
-async function runChatTurn({ conversationId, message, page = {}, attachments = [], untyped = null, emit: emitFrame, signal, timeZone = undefined }) {
+async function runChatTurn({ conversationId, message, page = {}, attachments = [], untyped = null, emit: emitFrame, signal, timeZone = undefined, acceptLanguage = '' }) {
     // Said first, before anything can be slow: a turn that started a new
     // conversation has to tell the device that asked which one it is in.
     emitFrame({ conversationId });
@@ -400,7 +400,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             extraTools: [
                 findInChatsTool({ conversationId, zone }),
                 // Where a setting is and what it holds: read-only, never a credential.
-                ...settingsTools(),
+                ...settingsTools({ acceptLanguage }),
                 ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
             ],
         }));

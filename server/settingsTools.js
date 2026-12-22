@@ -22,6 +22,7 @@ import { isTrayHosted, loginItemState } from './desktop.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
+import { languagesFromAcceptHeader } from './creationLanguage.js';
 import { baseLanguage, searchSettings, settingNames } from './settingsSearch.js';
 
 /** @typedef {import('./settingsIndex.js').SettingsIndexEntry} SettingsIndexEntry */
@@ -55,7 +56,7 @@ const ICON = appIconFromSettings({});
  */
 export const UNSET = Object.freeze({
     // ai.js getAISettings, getVisualTier, disabledVisualKinds
-    ai_enabled: 'on', visual_tier: 'full', visual_kinds_off: 'none: every kind is on',
+    ai_enabled: 'on', visual_tier: 'full', visual_kinds_off: 'none switched off by hand; visual_tier can still leave some out',
     // webContext.js
     ai_web_search: 'off',
     // store.ts applySettings
@@ -189,10 +190,15 @@ function entryLine(entry, now, lang) {
     return `- ${entry.id}: ${where}\n  now: ${entryValue(entry, now)}\n  opens with: [[go:settings:${entry.id}]]`;
 }
 
-/** The interface's language; "auto" is the computer's, as the app itself reads it. */
-const uiLanguage = () => {
+/**
+ * The interface's language. "auto" follows the browser that asked, as the page
+ * itself does (src/i18n `detectLanguage`): the first of its languages the app
+ * is translated into, else English. The computer's own only when no browser asked.
+ */
+const uiLanguage = (acceptLanguage = '') => {
     const raw = String(getSetting('ui_language', '') || '');
     if (raw && raw !== 'auto') return baseLanguage(raw);
+    if (acceptLanguage) return languagesFromAcceptHeader(acceptLanguage).map(l => l.code).find(c => baseLanguage(c) === c) ?? 'en';
     try { return baseLanguage(Intl.DateTimeFormat().resolvedOptions().locale); } catch { return 'en'; }
 };
 
@@ -205,8 +211,8 @@ const quoted = (text) => flat(String(text ?? '')).slice(0, 80);
 const OPEN_NOTE = 'To give them a button to one, end your answer with its "opens with" marker on its own line (at most 2). Changing one is theirs to do there, unless it is one of the settings you may change with a set marker.';
 
 /** `find_setting`: the settings a few words find, best first, each with where it lives and what it holds. */
-export function findSetting(query) {
-    const lang = uiLanguage();
+export function findSetting(query, { acceptLanguage = '' } = {}) {
+    const lang = uiLanguage(acceptLanguage);
     const hits = searchSettings(String(query || ''), { lang, limit: 5, desktop: onDesktop() });
     if (!hits.length) {
         return {
@@ -237,7 +243,7 @@ function readLabel(parts, shown, lang) {
 }
 
 /** `read_settings`: named settings (ids from find_setting), a whole page, or all. */
-export function readSettings(arg) {
+export function readSettings(arg, { acceptLanguage = '' } = {}) {
     const asked = String(arg || '').trim().toLowerCase();
     const parts = asked.split(/[\s,;]+/).filter(Boolean).slice(0, READ_MAX);
     // Only the rows this copy of the app draws: a desktop row read on the web
@@ -266,7 +272,7 @@ export function readSettings(arg) {
         };
     }
     const now = readNow();
-    const lang = uiLanguage();
+    const lang = uiLanguage(acceptLanguage);
     const shown = entries.slice(0, READ_MAX);
     const more = entries.length - shown.length;
     return {
@@ -278,7 +284,7 @@ export function readSettings(arg) {
 }
 
 /** The assistant's settings lookups (server/chatTurn.js adds them to every turn). */
-export function settingsTools() {
+export function settingsTools({ acceptLanguage = '' } = {}) {
     return [
         {
             name: 'find_setting',
@@ -287,7 +293,7 @@ export function settingsTools() {
             arg: 'a few words for the setting, in any language, e.g. "dark mode", "font size", "read aloud", "OpenRouter"',
             why: 'where a setting of this app lives and what it is set to right now, whenever they ask how to change something about the app, where a setting is, or what something is set to. Never guess a menu path: look it up',
             note: (q) => `Looking for the setting “${q}”`,
-            async run(query) { return findSetting(query); },
+            async run(query) { return findSetting(query, { acceptLanguage }); },
         },
         {
             name: 'read_settings',
@@ -298,7 +304,7 @@ export function settingsTools() {
             arg: 'setting ids from find_setting separated by commas, a page (general, accessibility, learning, ai, web, devices, library), or all',
             why: 'what the app\'s settings are set to right now, for one page or several settings at once, when an answer depends on them ("why is my feed so short?", "is web search on?"). Passwords, keys and pairing codes are never read',
             note: (q) => `Reading settings “${q}”`,
-            async run(query) { return readSettings(query); },
+            async run(query) { return readSettings(query, { acceptLanguage }); },
         },
     ];
 }
