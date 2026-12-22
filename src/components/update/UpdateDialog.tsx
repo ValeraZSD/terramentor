@@ -105,18 +105,22 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
             // The server's view of the last result at the press, not this
             // tab's store, which may predate a failure another tab saw.
             const before = answer.before !== undefined ? answer.before : status?.install?.result?.at ?? null;
-            const result = await runUpdate({
+            await runUpdate({
                 version: view.version,
                 shownVersion: unbroken(view.version),
                 from: useStore.getState().appVersion?.version ?? status.current,
                 before,
                 origin: { x: at.left + at.width / 2, y: at.top + at.height / 2 },
+                // Still the old version: back to Ready, saying why, so Restart
+                // can be pressed again once the cause is fixed.
+                stayed: async (result) => {
+                    await refresh();
+                    const latest = useStore.getState().updateStatus;
+                    if (result && latest) setRestartError(failedUpdateText(t, result, latest));
+                    setInstalling(false);
+                    setAsking(false);
+                },
             });
-            // Still here, so still the old version: back to Ready, saying why,
-            // so Restart can be pressed again once the cause is fixed.
-            await refresh();
-            const latest = useStore.getState().updateStatus;
-            if (result && latest) setRestartError(failedUpdateText(t, result, latest));
         } catch (e) {
             await refresh();
             // A newer version came out after this one was downloaded: the

@@ -186,10 +186,13 @@ async function goToNewVersion(): Promise<never> {
  * The restart has been agreed by the server. Shows the film from `origin` (the
  * button pressed) and ends this page when the new version is there. Resolves
  * only when the update did NOT happen: with what the updater said, or null
- * when it said nothing or the person stopped waiting.
+ * when it said nothing or the person stopped waiting. `stayed` runs first, with
+ * the film still over the page: what is under it is brought up to date there,
+ * so the film never leaves to show a window that then changes.
  */
-export async function runUpdate({ version, shownVersion, from, before, origin }: {
+export async function runUpdate({ version, shownVersion, from, before, origin, stayed }: {
     version: string; shownVersion: string; from: string | null; before: string | null; origin: { x: number; y: number };
+    stayed?: (result: UpdateResult | null) => Promise<void>;
 }): Promise<UpdateResult | null> {
     running = true;
     gaveUp = false;
@@ -201,6 +204,7 @@ export async function runUpdate({ version, shownVersion, from, before, origin }:
     });
     const outcome = await follow({ version, from, before, started: Date.now(), givenUp: () => gaveUp });
     if (outcome.arrived) return goToNewVersion();
+    if (stayed) await within(ANSWER_MS, stayed(outcome.result));
     if (film) await film.leave(true);
     over();
     return outcome.result;

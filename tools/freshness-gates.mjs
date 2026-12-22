@@ -1098,7 +1098,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
             if (resumed) {
                 Object.assign(film, { active: true, record: { version: '1.11.0', from, before: null, started: Date.now(), phase: 'installing' } });
                 finishUpdateMoment(Promise.resolve());
-            } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, origin: { x: 0, y: 0 } });
+            } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, origin: { x: 0, y: 0 }, stayed: async () => { seen.film.push('window brought up to date'); } });
             // What UpdatePrompt does when it sees the new build by itself.
             afterUpdateMoment(() => seen.queued.push('ran'));
             seen.end = await Promise.race([stayed, load, new Promise((r) => realTimeout(() => r('HUNG'), 5000))]);
@@ -1121,7 +1121,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     const old = await install({ from: '1.9.0', server: around });
     check('a tab that knows an even older version waits for the new one too', old.reloadedOn, ['1.11.0']);
     const back = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
-    check('an update that was put back loads nothing and says why', [back.reloadedOn, back.film, back.end?.reason], [[], ['start', 'leave'], 'why']);
+    check('an update that was put back loads nothing, and says why under the film before it leaves', [back.reloadedOn, back.film, back.end?.reason], [[], ['start', 'window brought up to date', 'leave'], 'why']);
     check('...and what was held back runs then', back.queued, ['ran']);
     const oldBack = await install({ from: '1.9.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
     check('...also in a tab that knows an even older version', [oldBack.reloadedOn, oldBack.end?.reason], [[], 'why']);
