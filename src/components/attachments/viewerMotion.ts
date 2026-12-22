@@ -24,9 +24,19 @@ export function maxZoom(fittedWidth: number, naturalWidth: number): number {
     return fittedWidth > 0 && naturalWidth > 0 ? Math.min(12, Math.max(4, naturalWidth * 2 / fittedWidth)) : 4;
 }
 
-/** What a double tap or the button zooms to: the picture's own pixels, between twice and four times the fitted size. */
-export function tapZoom(fittedWidth: number, naturalWidth: number): number {
-    return fittedWidth > 0 && naturalWidth > 0 ? Math.min(4, Math.max(2, naturalWidth / fittedWidth)) : 2;
+/** A double tap goes this far past a picture's own pixels to fill the screen. */
+const FILL_PAST = 1.5;
+/**
+ * What a double tap or the button zooms to: the picture's own pixels, or as
+ * far as fills the screen where its pixels nearly reach (no black bands above
+ * and below a wide photo on a phone); between twice and four times the fitted
+ * size.
+ */
+export function tapZoom(fit: Size, naturalWidth: number, screen: Size): number {
+    if (!(fit.width > 0 && fit.height > 0 && naturalWidth > 0)) return 2;
+    const own = naturalWidth / fit.width;
+    const fills = Math.max(screen.width / fit.width, screen.height / fit.height);
+    return Math.min(4, Math.max(2, own, Math.min(fills, own * FILL_PAST)));
 }
 
 /** `z` zoomed to `s`, the part of the picture under the screen point (`px`, `py`) staying under it. */

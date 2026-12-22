@@ -301,8 +301,8 @@ const toolMsg = (second?.messages || []).find(m => m.role === 'tool');
 const toolText = textOf(toolMsg?.content);
 ok('the model is told the photos by number', /Photo 1\b/.test(toolText) && /Photo 2\b/.test(toolText) && !/Photo 3\b/.test(toolText), toolText);
 ok('…with their credit and no address', /CC BY-SA 4\.0/.test(toolText) && !/https?:\/\//.test(toolText) && !/wikimedia\.org/.test(toolText), toolText);
-ok('…and, seeing them, how to box a part of one', toolText.includes('[[photo:N|x0,y0,x1,y1|short label]]'), toolText);
-ok('…and how to place one', /\[\[photo:N\]\]|\[\[photo:1\]\]/.test(toolText), toolText);
+ok('…and, seeing them, how to box a part of one', toolText.includes('[[photo:N|name|x0,y0,x1,y1|short label]]'), toolText);
+ok('…and how to place and name one', toolText.includes('[[photo:N|name]]'), toolText);
 const shown = (second?.messages || []).filter(m => m.role === 'user').flatMap(m => picturesIn(m.content));
 ok('a model that sees is shown the two photos after the lookup', shown.length === 2, String(shown.length));
 ok('the drawing is shown as the archive\'s PNG, the photo as its JPEG', shown.some(p => p.image_url.url.startsWith('data:image/png;base64,')) && shown.some(p => p.image_url.url.startsWith('data:image/jpeg;base64,')),
@@ -345,7 +345,7 @@ script.query = null;
 script.answer = 'A stub answer.';
 await ask('Thanks!', { conversationId: conv });
 const hist = (chatCalls()[0]?.messages || []).filter(m => m.role === 'assistant').map(m => textOf(m.content)).join('\n');
-ok('a later turn\'s history names the photos it showed, quoted, never their ids', /A photo was shown here; its file is named “[^”]+”/.test(hist) && !STORED.test(hist) && !/\[\[photo/.test(hist), hist);
+ok('a later turn\'s history names the photos it showed, quoted, never their ids', /A photo was shown here, named “[^”]+”/.test(hist) && !STORED.test(hist) && !/\[\[photo/.test(hist), hist);
 ok('and what it boxed on them', hist.includes('Boxed on it: “shark teeth”.'), hist);
 
 // ---- 5. web search off ----------------------------------------------------------
@@ -481,7 +481,24 @@ ok('one word of two, or a word inside another, does not match', chatPhotos.keptP
     ok('a label may end in a bracket: none of it is left in the text', bracket.text === `See:\n\n[[photo:${id}]]\n\nIt drums.` && bracket.placed[0]?.marks[0]?.label === 'red [top]', JSON.stringify(bracket));
     const broken = place('See:\n\n[[photo:1|10,20,300,400|red patch|\n500,20,700,400|beak]]\n\nIt drums.');
     ok('a marker written over two lines is one marker', broken.text === `See:\n\n[[photo:${id}]]\n\nIt drums.` && broken.placed[0]?.marks.length === 2, JSON.stringify(broken));
-    ok('one the answer stopped inside goes whole', ['Here.\n\n[[photo:1|10,20', 'Here.\n\n[[photo:1|10,20,300,400|red pa', 'Here.\n\n[[photo:1|10,20,300,400|red]'].every(t => place(t).text.trimEnd() === 'Here.'));
+    const breaks = ['1,2,30,40|a\n|1,2,30,50|c', '1,2,30,40|a\n', '1,2,30,40|a| \n1,2,30,50|c', '1,2,30,40|\r\na', '1,2,30,40\n|a', 'Give way\nsign|\n1,2,30,40|a'];
+    const brokenBy = breaks.map(b => place(`See:\n\n[[photo:1|${b}]]\n\nIt drums.`));
+    ok('…wherever its lines break', brokenBy.every(o => o.text === `See:\n\n[[photo:${id}]]\n\nIt drums.` && o.placed[0]?.marks[0]?.label === 'a'), JSON.stringify(brokenBy.map(o => [o.text, o.placed[0]?.marks])));
+    const open = placeChatPhotos('A [[photo:1|10,20 and so on.\nB [[photo:2|sign]]', [{ title: 'x' }, { title: 'y' }], { uuid: () => id });
+    ok('one never closed does not swallow the next', open.placed.length === 1 && open.placed[0].title === 'sign', JSON.stringify(open));
+    // The photo is named by the answer, in its own words; the archive's file name stays only where it gives none.
+    const named = t => place(`See:\n\n[[photo:1|${t}]]`).placed[0];
+    ok('a photo takes the name the answer gives it, for the eye and for a screen reader', named('Street with a give way sign').title === 'Street with a give way sign' && named('Street with a give way sign').alt === 'Street with a give way sign');
+    ok('…and its boxes are read behind the name', JSON.stringify(named('A street|10,20,300,400|sign').marks) === '[{"box":[0.01,0.02,0.3,0.4],"label":"sign"}]' && named('A street|10,20,300,400|sign').title === 'A street');
+    ok('…in any language', named('Улица со знаком').title === 'Улица со знаком' && named('道路標識').title === '道路標識');
+    ok('no name, or numbers for one: it keeps the archive\'s', ['10,20,300,400|sign', '', '1,2,3|a', ' | '].every(t => named(t).title === 'x') && place('[[photo:1]]').placed[0].title === 'x');
+    ok('a long name is cut, markup in it taken out', named('w '.repeat(90)).title.length <= 81 && named('A <b>street</b>').title === 'A street', named('w '.repeat(90)).title);
+    // The server is one thread: a marker with a long run of spaces behind it must not hold it.
+    const slow = ['[[photo:', '[[photo:1', '[[photo:1|', '[[photo:1|a', '[[photo'].flatMap(m => [' ', '\n', ' \n'].map(w => m + w.repeat(20000) + 'x'));
+    const t0 = performance.now();
+    for (const s of slow) { place(s); }
+    ok('thousands of spaces inside a marker take no time', performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)} ms`);
+    ok('one the answer stopped inside goes whole', ['Here.\n\n[[photo:1|10,20', 'Here.\n\n[[photo:1|10,20,300,400|red pa', 'Here.\n\n[[photo:1|10,20,300,400|red]', 'Here.\n\n[[photo ', 'Here.\n\n[[photo:1|A street|\n', 'Here.\n\n[[photo:1 ]'].every(t => place(t).text.trimEnd() === 'Here.'));
     ok('one in a list item or a table row leaves both whole', place('- Red [[photo:1|1,2,30,40|x]]\n- Blue').text.startsWith('- Red\n') && place('| a | b |\n|---|---|\n| c [[photo:1|1,2,30,40|x]] | d |').text.replace(/ +/g, ' ').startsWith('| a | b |\n|---|---|\n| c | d |'),
         JSON.stringify([place('- Red [[photo:1|1,2,30,40|x]]\n- Blue').text, place('| a | b |\n|---|---|\n| c [[photo:1|1,2,30,40|x]] | d |').text]));
 }
@@ -861,6 +878,11 @@ if (client) {
     ok('Copy and Read aloud drop a stored photo\'s line', copied === 'The sign.\n\nOn the road.', JSON.stringify(copied));
     ok('a number not yet resolved never shows', client.readableAnswer('The sign.\n\n[[photo:2]]\n\nMore.') === 'The sign.\n\nMore.');
     ok('nor one still arriving', client.withoutPhotoDrafts('The sign.\n\n[[pho', true) === 'The sign.\n\n' && client.withoutPhotoDrafts('The sign.\n\n[[photo:1', true) === 'The sign.\n\n');
+    const breaks = ['1,2,30,40|a\n|1,2,30,50|c', '1,2,30,40|a\n', '1,2,30,40|a| \n1,2,30,50|c', '1,2,30,40|\r\na', '1,2,30,40\n|a', 'Give way\nsign|\n1,2,30,40|a'];
+    const tail = performance.now();
+    for (const w of [' ', '\n']) for (const m of ['[[photo:', '[[photo:1', '[[photo:1|a']) client.withoutPhotoDrafts(m + w.repeat(20000) + 'x', true);
+    ok('nor do thousands of spaces in one hold the page', performance.now() - tail < 500, `${Math.round(performance.now() - tail)} ms`);
+    ok('a marker broken over lines never shows while the answer arrives', breaks.every(b => client.withoutPhotoDrafts(`See:\n\n[[photo:1|${b}]]\n\nIt drums.`) === 'See:\n\nIt drums.'), JSON.stringify(breaks.map(b => client.withoutPhotoDrafts(`See:\n\n[[photo:1|${b}]]\n\nIt drums.`))));
     ok('a finished stored marker is not a draft', client.withoutPhotoDrafts(storedText, false) === storedText);
     // The server reads any digits ("0001" is photo 1): so does the screen while the answer arrives.
     ok('a number written with leading zeros never shows either', client.withoutPhotoDrafts('The sign.\n\n[[photo:0001]]\n\nMore.', true) === 'The sign.\n\nMore.'

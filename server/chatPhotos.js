@@ -17,7 +17,7 @@
 // result the way `open_attachment` reopens a picture. The answer places a
 // photo by NUMBER (`[[photo:N]]`, the lessons' convention); no address a model
 // wrote is fetched or shown. On a photo it was shown it can box the parts it
-// writes about (`[[photo:N|x0,y0,x1,y1|label]]`, the attachments' convention). When the answer is stored, each placed photo is
+// writes about (`[[photo:N|name|x0,y0,x1,y1|label]]`, the attachments' convention). When the answer is stored, each placed photo is
 // copied into the library's blob store with its credit (`chat_photos`) and its
 // marker becomes the photo's id on a line of its own; the screen draws it
 // there, served by `GET /api/ai/photos/:uuid`. Photos the answer did not place
@@ -39,6 +39,8 @@ export const PHOTOS_PER_LOOKUP = 4;
 export const PHOTOS_PER_ANSWER = 4;
 /** Parts one photo may have boxed. */
 export const MARKS_PER_PHOTO = 3;
+/** The longest name an answer gives a photo. */
+const PHOTO_NAME_MAX = 80;
 /** The longest words beside a box. */
 const MARK_LABEL_MAX = 40;
 /** Photo lookups one turn may run: each is up to five requests to the archive. */
@@ -152,10 +154,10 @@ function entryLine(e) {
     return bits.join(' | ');
 }
 
-export const PLACE_RULE = 'Place a photo with its number on a line of its own: [[photo:N]]. The app shows it there with its credit (author, licence, source); never write an image address or a markdown image.';
+export const PLACE_RULE = 'Place a photo with its number and a name on a line of its own: [[photo:N|name]]. The name says what the photo shows, in two to eight plain words, in the language of the answer, never a file name; the learner reads it under the photo once it is opened, with the credit (author, licence, source), which the app adds. Never write an image address or a markdown image.';
 
 /** Said only with photos the model is shown: a part can be boxed only by one who saw where it is. */
-export const MARK_RULE = `When the learner should look at a certain part, box it on the photo: [[photo:N|x0,y0,x1,y1|short label]], the four numbers in thousandths of the photo's width and height (0,0 is the top-left corner, 1000,1000 the bottom-right), drawn close around the part. Up to ${MARKS_PER_PHOTO} parts, one after another: [[photo:N|x0,y0,x1,y1|label|x0,y0,x1,y1|label]]. Label in one to three words, in the language of the answer. Only a part you clearly see on a photo attached here, and only when the box tells more than the photo alone.`;
+export const MARK_RULE = `When the learner should look at a certain part, box it on the photo: [[photo:N|name|x0,y0,x1,y1|short label]], the four numbers in thousandths of the photo's width and height (0,0 is the top-left corner, 1000,1000 the bottom-right), drawn close around the part. Up to ${MARKS_PER_PHOTO} parts, one after another: [[photo:N|name|x0,y0,x1,y1|label|x0,y0,x1,y1|label]]. Label in one to three words, in the language of the answer. Only a part you clearly see on a photo attached here, and only when the box tells more than the photo alone.`;
 
 /**
  * What a turn's prompt says about photos: what they are for and how one is
@@ -375,15 +377,22 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
 }
 
 /**
- * A numbered marker: group 1 the number, group 2 the parts it boxes, if any.
- * A part may start on a new line, and a label may end in a bracket (`red
- * [top]`): the marker ends at the last two of the brackets there.
+ * What a marker says after its number, each piece behind a `|`. A model may
+ * break it over lines anywhere (never at a blank one), and a label may end in
+ * a bracket (`red [top]`): the marker ends at the last two of the brackets
+ * there. One left open never reaches into the next marker.
  */
-const NUMBERED = /\[\[\s*photo\s*:\s*(\d+)\s*((?:\|\n?(?:(?!\]\](?!\]))[^\n|])*)*)\]\]/gi;
+const PIECE = /\|(?:(?!\]\](?!\])|\[\[)(?:[^|\r\n]|\r?\n(?![ \t]*\r?\n)))*/.source;
+/** A numbered marker: group 1 the number, group 2 its pieces, if any. */
+const NUMBERED = new RegExp(`\\[\\[\\s*photo\\s*:\\s*(\\d+)\\s*((?:${PIECE})*)\\]\\]`, 'gi');
 /** An id-shaped marker the model wrote itself (copied from an earlier answer): only the server places those. */
-const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*(?:\|\n?(?:(?!\]\](?!\]))[^\n|])*)*\]\]/gi;
-/** The start of a marker the answer stopped inside, at its very end. */
-const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36}\s*(?:\|\n?(?:(?!\]\](?!\]))[^\n|])*)*)?\s*\]?\s*$/i;
+const COPIED = new RegExp(`\\[\\[\\s*photo\\s*:\\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\s*(?:${PIECE})*\\]\\]`, 'gi');
+/**
+ * The start of a marker the answer stopped inside, at the very end of the
+ * trimmed text. No two of its runs of whitespace ever meet: where they did, a
+ * marker followed by thousands of spaces held the server for half a minute.
+ */
+const CUT_OFF = new RegExp(`\\[\\[\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*[0-9a-f-]{1,36})?)?)?)?)?)?\\s*(?:\\]|(?:${PIECE})+)?$`, 'i');
 const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
 /**
  * Whitespace a placed photo's own lines leave behind, dropped in this order,
@@ -408,6 +417,18 @@ const LONGEST_PREFIX = 400;
  * front of the photo, behind the words they cite.
  */
 const PHOTOS_THEN_CITED = new RegExp(`((?:\\[\\[photo:[0-9a-f-]{36}\\]\\]\\s*)+)((?:${CITATION_MARKER.source})+)[ \\t]*`, 'gi');
+/** A marker's piece read as a box, in fractions of the photo; null when it is not four numbers. */
+const boxOf = (s) => {
+    const n = s.trim().split(/[\s,]+/).map(Number);
+    if (!s.trim() || n.length !== 4 || !n.every(Number.isFinite)) return null;
+    const scale = Math.max(...n) <= 1 ? 1 : 1000;
+    return n.map(v => Math.min(1, Math.max(0, v / scale)));
+};
+/** What the answer calls the photo: the marker's first piece, where that is words and not a box. */
+export function photoName(raw) {
+    const first = String(raw ?? '').replace(/^\s*\|/, '').split('|')[0];
+    return boxOf(first) || !/\p{L}/u.test(first) ? '' : plainText(first, PHOTO_NAME_MAX);
+}
 /**
  * The parts a marker boxes: `x0,y0,x1,y1|label`, over and over, each box as
  * fractions of the photo. One that is not four numbers, is empty or inverted
@@ -415,12 +436,6 @@ const PHOTOS_THEN_CITED = new RegExp(`((?:\\[\\[photo:[0-9a-f-]{36}\\]\\]\\s*)+)
  */
 export function photoMarks(raw) {
     const parts = String(raw ?? '').split('|');
-    const boxOf = (s) => {
-        const n = s.trim().split(/[\s,]+/).map(Number);
-        if (!s.trim() || n.length !== 4 || !n.every(Number.isFinite)) return null;
-        const scale = Math.max(...n) <= 1 ? 1 : 1000;
-        return n.map(v => Math.min(1, Math.max(0, v / scale)));
-    };
     const marks = [];
     for (let i = 0; i < parts.length && marks.length < MARKS_PER_PHOTO; i++) {
         const box = boxOf(parts[i]);
@@ -571,9 +586,14 @@ function splice(s, edits) {
  */
 export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
     // A stopped answer can end inside a marker ("[[photo:1"): that half goes.
-    let src = String(text ?? '').replace(CUT_OFF, '');
+    let src = String(text ?? '');
+    const whole = src.trimEnd();
+    const uncut = whole.replace(CUT_OFF, '');
+    if (uncut !== whole) src = uncut;
     if (!/\[\[\s*photo\s*:/i.test(src)) return { text: src, placed: [], mapOffset: (o) => Math.min(o, src.length) };
     if (CUT_OFF_CITATION.test(src)) src = src.replace(CUT_OFF_CITATION, '').trimEnd();
+    // A marker broken over lines is one line from here on, as long as it was.
+    for (const marker of [COPIED, NUMBERED]) src = src.replace(marker, m => m.replace(/[\r\n]/g, ' '));
     const placed = [];
     const used = new Set();
     // Decided once, in order, for every numbered marker: its id or nothing.
@@ -585,7 +605,9 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
         const id = uuid();
         // Boxes only from a model that saw the photo: another's are guesses.
         const marks = e.seen ? photoMarks(m[2]) : [];
-        placed.push({ ...e, uuid: id, marks });
+        // Named by the answer, in its language; else as the archive or the course names it.
+        const name = photoName(m[2]);
+        placed.push({ ...e, uuid: id, marks, ...(name && { title: name, alt: name }) });
         ids.push(id);
     }
     const fences = fencedBlocks(src);
@@ -669,16 +691,16 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
     // never land inside a placed marker.
     const steps = [];
     // The code blocks, moved along with the text: what is in one stays as written.
-    let whole = fences;
+    let code = fences;
     const step = (s, changes) => {
         const next = splice(s, changes);
-        whole = whole.map(([a, b]) => [next.map(a), next.map(b - 1) + 1]);
+        code = code.map(([a, b]) => [next.map(a), next.map(b - 1) + 1]);
         steps.push(next);
     };
     const rewrite = (pattern, put) => {
         const { text: s } = steps.at(-1);
         step(s, [...s.matchAll(pattern)]
-            .filter(m => !whole.some(([a, b]) => m.index >= a && m.index < b))
+            .filter(m => !code.some(([a, b]) => m.index >= a && m.index < b))
             .map(m => [m.index, m.index + m[0].length, put(m)]));
     };
     step(src, edits);
@@ -798,11 +820,11 @@ export function photosAsWords(content, shown) {
     return tidy(text.replace(/^[ \t]*\[\[photo:([0-9a-f-]{36})\]\][ \t]*$/gm, (_, id) => {
         const row = shown?.get(id);
         const quoted = (words, max) => `“${String(words).replace(/[“”"]/g, '\'').slice(0, max)}”`;
-        // The name is an archive file's or a course's, written by someone
+        // The name may be an archive file's or a course's, written by someone
         // else: quoted and labelled, never read as the assistant's own words.
         if (!row?.title) return '';
         const boxed = marksOf(row.marks).map(m => m.label).filter(Boolean).map(l => quoted(l, MARK_LABEL_MAX));
-        return `(A photo was shown here; its file is named ${quoted(row.title, 160)}.${boxed.length ? ` Boxed on it: ${boxed.join(', ')}.` : ''})`;
+        return `(A photo was shown here, named ${quoted(row.title, 160)}.${boxed.length ? ` Boxed on it: ${boxed.join(', ')}.` : ''})`;
     }));
 }
 

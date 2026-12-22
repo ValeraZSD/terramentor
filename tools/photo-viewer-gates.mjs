@@ -70,7 +70,7 @@ const cacheDir = mkdtempSync(join(cacheRoot, 'photo-viewer-gates-'));
 process.once('exit', () => rmSync(cacheDir, { recursive: true, force: true }));
 const bundle = join(cacheDir, 'photo.cjs');
 await esbuild.build({
-    stdin: { contents: "export * from './src/components/TopicPhoto.tsx'; export { default as CardFace } from './src/components/CardFace.tsx'; export * from './src/components/attachments/viewerMotion.ts'; export { default as MarkedImage, labelSpots } from './src/components/attachments/MarkedImage.tsx';", resolveDir: repoRoot, loader: 'ts' },
+    stdin: { contents: "export * from './src/components/TopicPhoto.tsx'; export { default as CardFace } from './src/components/CardFace.tsx'; export * from './src/components/attachments/viewerMotion.ts'; export { default as MarkedImage, labelSpots, markLine } from './src/components/attachments/MarkedImage.tsx';", resolveDir: repoRoot, loader: 'ts' },
     bundle: true, format: 'cjs', platform: 'node', outfile: bundle, jsx: 'automatic', packages: 'external', logLevel: 'silent',
     plugins: [{
         name: 'stubs',
@@ -278,6 +278,23 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     ok('never past its own edge', moved()[0] === -100, String(moved()));
     await tapAt(300, 300); await tapAt(300, 300);
     ok('two taps again bring it back to size', zoomOf() === 1, picture()?.style.transform);
+    // The second press in time, its lift late.
+    await tapAt(300, 300);
+    await act(async () => { picture().dispatchEvent(ev('pointerdown', { clientX: 302, clientY: 300 })); });
+    await settle(P.DOUBLE_TAP_MS + 60);
+    ok('a second press held past the wait closes nothing', !!dialog());
+    await act(async () => { picture().dispatchEvent(ev('pointerup', { clientX: 302, clientY: 300 })); picture().dispatchEvent(ev('click', { clientX: 302, clientY: 300 })); });
+    ok('and zooms as it lifts', zoomOf() === 2, picture()?.style.transform);
+    await key(dialog(), '0');
+    await tapAt(300, 300);
+    await act(async () => {
+        picture().dispatchEvent(ev('pointerdown', { clientX: 302, clientY: 300 }));
+        stage().dispatchEvent(ev('pointercancel', { clientX: 302, clientY: 300 }));
+    });
+    await tapAt(300, 300);
+    ok('a second press the browser took away is no part of a later tap', zoomOf() === 1, picture()?.style.transform);
+    await settle(P.DOUBLE_TAP_MS + 60);
+    await open();
     await tapAt(300, 300, { pointerType: 'mouse' }); await tapAt(300, 300, { pointerType: 'mouse' });
     await settle(P.DOUBLE_TAP_MS + 60);
     await tapAt(300, 300, { pointerType: 'mouse' });
@@ -324,7 +341,8 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     await click(button());
     await act(async () => { stage().dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -300, clientX: 500, clientY: 400 })); });
     ok('and the mouse wheel', zoomOf() > 1.5, String(zoomOf()));
-    ok('zoomed, the credit links are out of the keyboard\'s way', dialog().querySelector('[data-viewer-footer]').parentElement.hasAttribute('inert'));
+    ok('zoomed, the credit links are out of the keyboard\'s way', !!dialog().querySelector('[data-viewer-footer]').closest('[inert]'));
+    ok('and the dialog keeps its name, outside what is inert', !!title() && !document.getElementById(dialog().getAttribute('aria-labelledby')).closest('[inert]'), title());
     await key(dialog(), 'Escape');
     ok('Escape closes a zoomed photo', !dialog());
 
@@ -343,7 +361,19 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     ok('a tap is forgotten once something else is asked for', !!dialog() && zoomOf() === 1.5, picture()?.style.transform);
     await key(dialog(), 'Escape');
 
-    // An album: the arrow that had the focus goes away as the picture zooms.
+    // An album: the wheel over the strip turns it; a tap just before closes nothing.
+    await mount(React.createElement(P.TopicPhotoGrid, { photos: [photo(), photo({ uuid: 'cc000000-0000-4000-8000-000000000009', subject: 'Second' })] }));
+    await click(host.querySelector('button[aria-haspopup="dialog"]'));
+    await tapAt();
+    await act(async () => { dialog().querySelector('[data-album-strip]').dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 200 })); });
+    await settle(P.DOUBLE_TAP_MS + 60);
+    ok('a tap is forgotten once the strip turns the album', title() === 'Second', String(title()));
+    const room = dialog()?.querySelector('[data-album-strip] > div')?.style.paddingInline ?? dialog()?.querySelector('[data-album-strip] > div')?.getAttribute('style');
+    // 1200 x 800 at 48 px high: 72 px each, 6 between.
+    ok('two thumbnails stand in the middle together; more than fit scroll', /(?:150|75)px/.test(room), room);
+    if (dialog()) await key(dialog(), 'Escape');
+
+    // The arrow that had the focus goes away as the picture zooms.
     await mount(React.createElement(P.TopicPhotoGrid, { photos: [photo(), photo({ uuid: 'cc000000-0000-4000-8000-000000000009', subject: 'Second' })] }));
     await click(host.querySelector('button[aria-haspopup="dialog"]'));
     const next = [...dialog().querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Next photo');
@@ -356,7 +386,7 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     // The flight, where the browser has one (jsdom has not): asked to close
     // twice, the first closing leaves no timer to shut the next opening.
     const flights = [];
-    proto.animate = function (frames) { flights.push({ el: this, frames, footer: dialog()?.style.getPropertyValue('--viewer-footer') }); return {}; };
+    proto.animate = function (frames) { flights.push({ el: this, frames, footer: dialog()?.style.getPropertyValue('--viewer-footer') }); return flights.at(-1).flight = {}; };
     const tall = Object.getOwnPropertyDescriptor(proto, 'offsetHeight');
     Object.defineProperty(proto, 'offsetHeight', { configurable: true, get() { return this.querySelector?.(':scope > [data-viewer-footer]') ? 90 : 0; } });
     await mount(React.createElement(P.TopicPhotoFigure, { photo: photo() }));
@@ -365,9 +395,12 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     ok('the photo flies to where it will stand, the credit\'s room already taken', flown?.footer === '90px', JSON.stringify(flown?.footer));
     await key(dialog(), 'Escape'); await key(dialog(), 'Escape');
     ok('asked twice, it closes at once', !dialog());
+    const closed = flights.filter(f => f.flight.onfinish !== undefined);
     await open();
     await settle(420);
-    ok('and the next opening stays open', !!dialog());
+    // The browser ends the removed picture's flight all the same, later.
+    await act(async () => { for (const f of closed) f.flight.onfinish?.(); });
+    ok('and the next opening stays open', closed.length > 0 && !!dialog(), `${closed.length}`);
     await key(dialog(), 'Escape'); await key(dialog(), 'Escape');
     Object.defineProperty(proto, 'offsetHeight', tall);
     delete proto.animate;
@@ -408,11 +441,17 @@ section('6. the arithmetic of it');
     ok('labels of parts close together cover neither another part nor each other',
         rects.every((r, i) => boxes.every((b, j) => i === j || !meet(r, b)) && rects.every((o, j) => i === j || !meet(r, o))), JSON.stringify(rects.map(r => r.map(Math.round))));
     ok('and none leaves the photo', rects.every(r => r[0] >= 0 && r[1] >= 0 && r[2] <= w && r[3] <= h), JSON.stringify(rects.map(r => r.map(Math.round))));
+    // The bird's face is left of the nape and above the shoulder: a longer name hung over it.
+    const long = P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w, h });
+    ok('nor lies on what is between the parts', long[1].at === 'below' && !long[1].right, JSON.stringify(long));
     const fit = { left: 200, top: 200, width: 600, height: 400 };
     const z = P.zoomAt({ s: 1, x: 0, y: 0 }, 2, 300, 300, fit);
     // The part at (300, 300) is 200 left of and 100 above the centre; twice as large it would be 400 and 200 away.
     ok('the point zoomed at stays where it is', 500 + z.x - 400 === 300 && 400 + z.y - 200 === 300, JSON.stringify(z));
-    ok('a small file still zooms, a large one to its own pixels', P.tapZoom(600, 300) === 2 && P.tapZoom(600, 1800) === 3 && P.maxZoom(600, 6000) === 12);
+    const wide = { width: 1000, height: 800 };
+    ok('a small file still zooms, a large one to its own pixels', P.tapZoom(fit, 300, wide) === 2 && P.tapZoom(fit, 1800, wide) === 3 && P.maxZoom(600, 6000) === 12);
+    const phone = { width: 390, height: 844 }, across = { width: 358, height: 239 };
+    ok('on a phone a wide photo fills the screen, where its pixels nearly reach', Math.abs(P.tapZoom(across, 960, phone) * 239 - 844) < 1 && Math.abs(P.tapZoom(across, 640, phone) - 640 * 1.5 / 358) < 0.01, `${P.tapZoom(across, 960, phone)} ${P.tapZoom(across, 640, phone)}`);
     ok('a flick closes however short; one turned back does not, however far', P.closesOn(40, 1, 800) && P.closesOn(-40, -1, 800) && !P.closesOn(300, -1, 800) && !P.closesOn(10, 1, 800));
     const over = P.overThumb(fit, { left: 0, top: 0, width: 100, height: 100 }, { cut: true, round: 10 });
     // 400 high fills the 100 px tile at a quarter; the tile then shows 400 of the 600 across.
@@ -425,8 +464,13 @@ section('7. boxed parts');
     const draw = marks => renderToStaticMarkup(React.createElement(P.MarkedImage, { src: '/x', width: 600, height: 400, maxHeight: '18rem', marks }));
     const count = html => (html.match(/data-marked-box/g) || []).length;
     const one = draw([{ box: [0.1, 0.2, 0.3, 0.6], label: 'red patch' }]);
-    ok('a box stands at its share of the photo, with its words', count(one) === 1 && /left:10%;top:20%;width:19\.9+\d*%|left:10%;top:20%;width:20%/.test(one) && one.includes('red patch'), one);
+    ok('a box stands at its share of the photo, with its words', count(one) === 1 && /left:10%;top:20%;width:calc\((?:20|19\.9+\d*)% \* var\(--mark-zoom, 1\) - 0px\)/.test(one) && one.includes('red patch'), one);
     ok('one part dims the rest; several do not dim each other', /9999px/.test(one) && !/9999px/.test(draw([{ box: [0, 0, 0.2, 0.2] }, { box: [0.5, 0.5, 0.7, 0.7] }])));
+    // The line is outside the part, so it hides none of it; only at the photo's edge has it no room there.
+    ok('the line runs around the part', /translate\(-3px, -3px\)/.test(one) && /box-content/.test(one), one);
+    ok('at the photo\'s edge it stays on the photo', /translate\(0px, -3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])) && /- 3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])), draw([{ box: [0, 0.5, 0.2, 0.7] }]));
+    ok('no width in it is divided by the zoom: a browser draws none thinner than a pixel', !/px \/ var\(--mark-zoom/.test(one), one);
+    ok('a tiny part gets the thinner line', P.markLine([0.5, 0.5, 0.55, 0.6], { w: 358, h: 236 }) === 2 && P.markLine([0.1, 0.1, 0.6, 0.6], { w: 358, h: 236 }) === 3 && P.markLine([0.1, 0.1, 0.6, 0.6], null) === 3);
     ok('no parts, no box', count(draw(undefined)) === 0 && count(draw([])) === 0);
 }
 

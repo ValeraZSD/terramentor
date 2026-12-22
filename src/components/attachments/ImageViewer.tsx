@@ -135,6 +135,18 @@ function thumbOf(src: string, dialog: Element | null, opener: Element | null): H
     return img ? img.closest<HTMLElement>('[data-marked-frame]') ?? img : null;
 }
 
+/**
+ * The room at each end of the strip. Half its width, so the first and the last
+ * thumbnail can be scrolled to the middle; or, where all of them fit, what is
+ * left over, halved. In CSS, so it follows the screen: the first term counts
+ * while the thumbnails (`all`) fit, the other as soon as they do not.
+ */
+function stripPadding(items: ViewerPicture[]): string {
+    const wide = items.map(a => (a.width && a.height ? Math.min(96, Math.max(24, 48 * a.width / a.height)) : NaN));
+    const all = Math.ceil(wide.reduce((sum, w) => sum + w, 6 * (items.length - 1)));
+    return Number.isFinite(all) ? `max((100% - ${all}px) / 2, min(50%, (100% - ${all}px) * -9999))` : '50%';
+}
+
 /** How far a finger may move before it counts as a drag, not a tap (CSS px). */
 const SWIPE_START_PX = 8;
 
@@ -172,9 +184,10 @@ function Viewer({ items, start, albumLabel, onClose }: {
     // Kept inside the album as it is now, should the message lose a picture while it is open.
     const at = albumIndex(view.at, count);
     const current = items[at];
-    const tap = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+    // `timer` is null once the second press is down: the wait is over, its lift decides.
+    const tap = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number } | null>(null);
     /** A tap waits for its second one; anything else asked for meanwhile ends the wait. */
-    const forgetTap = useCallback(() => { if (tap.current) clearTimeout(tap.current.timer); tap.current = null; }, []);
+    const forgetTap = useCallback(() => { if (tap.current?.timer) clearTimeout(tap.current.timer); tap.current = null; }, []);
     useEffect(() => forgetTap, [forgetTap]);
     const go = useCallback((next: number) => {
         forgetTap();
@@ -224,7 +237,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
     };
     /** Back to its fitted size. */
     const refit = () => { forgetTap(); setHeld(false); setZoom(FITTED); };
-    const toggleZoom = (px?: number, py?: number) => (zoomed ? refit() : zoomTo(tapZoom(fitted().width, ownWidth()), px, py));
+    const toggleZoom = (px?: number, py?: number) => (zoomed ? refit() : zoomTo(tapZoom(fitted(), ownWidth(), screen()), px, py));
 
     // The footer's height comes off the picture's, whatever it wraps to. Written
     // on the dialog, and before the flight below: that measures the picture
@@ -270,9 +283,13 @@ function Viewer({ items, start, albumLabel, onClose }: {
         // Once, as the viewer opens; the effect below follows the album.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-    // Gone sooner (asked twice): a viewer opened next must not meet this one's timer.
-    const endTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-    useEffect(() => () => clearTimeout(endTimer.current), []);
+    // Gone sooner (asked twice): a viewer opened next must not meet the end of this one's flight.
+    const flightEnd = useRef<{ flight: Animation; timer: ReturnType<typeof setTimeout> } | null>(null);
+    useEffect(() => () => {
+        if (!flightEnd.current) return;
+        clearTimeout(flightEnd.current.timer);
+        flightEnd.current.flight.onfinish = null;
+    }, []);
     const placedFor = useRef(at);
     useLayoutEffect(() => {
         if (placedFor.current === at) return;
@@ -298,7 +315,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
         let gone = false;
         const end = () => { if (!gone) { gone = true; onClose(); } };
         flight.onfinish = end;
-        endTimer.current = setTimeout(end, SHUT_MS + 150);
+        flightEnd.current = { flight, timer: setTimeout(end, SHUT_MS + 150) };
     };
 
     // Who moves the strip: a hand (finger, wheel, trackpad) or the viewer
@@ -339,6 +356,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
         if (i < 0 || i === shown.current) return;
         shown.current = i;
         scrubbedTo.current = i;
+        forgetTap();
         setView({ at: i, cut: true });
     };
     const takeStrip = () => { stripBy.current = 'hand'; };
@@ -368,6 +386,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
             if (Math.abs(travel) < WHEEL_STEP_PX) return;
             const step = Math.sign(travel);
             travel = 0;
+            forgetTap();
             setView(v => {
                 const from = albumIndex(v.at, count);
                 const to = albumIndex(from + step, count);
@@ -376,7 +395,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
         };
         strip.addEventListener('wheel', onWheel, { passive: false });
         return () => strip.removeEventListener('wheel', onWheel);
-    }, [count]);
+    }, [count, forgetTap]);
 
     // An arrow that went away (the album's end, a zoom), or a link or thumbnail
     // out of reach while zoomed, took the focus with it: keep it in the viewer.
@@ -473,6 +492,11 @@ function Viewer({ items, start, albumLabel, onClose }: {
             return;
         }
         if (!e.isPrimary) return;
+        // A second press in time is a double tap however late it lifts, as on
+        // the phones; one whose lift never became a tap is forgotten here.
+        const first = tap.current;
+        if (first && first.timer === null) tap.current = null;
+        else if (first?.timer && Math.hypot(e.clientX - first.x, e.clientY - first.y) < DOUBLE_TAP_PX) { clearTimeout(first.timer); first.timer = null; }
         press.current = {
             id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, does: null, moved: 0, from: zoom,
             trail: [{ x: e.clientX, y: e.clientY, t: e.timeStamp }],
@@ -557,6 +581,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
     // springs back, nothing turns or closes.
     const onPointerCancel = (e: React.PointerEvent) => {
         if (!fingers.current.delete(e.pointerId)) return;
+        forgetTap();
         if (press.current?.id === e.pointerId || pinch.current) letGo();
     };
     // A touch screen holds a finger on the picture it landed on; taking it
@@ -582,6 +607,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
     };
 
     const offset = (rtl ? 1 : -1) * at * 100;
+    const stripRoom = stripPadding(items);
     // The pictures either side of the one shown are ready for a swipe; the rest wait.
     const near = (i: number) => Math.abs(i - at) <= 1;
     // A photo's name stands under it, over its credit; a file's along the top.
@@ -760,9 +786,10 @@ function Viewer({ items, start, albumLabel, onClose }: {
 
                     {under && (
                         // Its padding is backdrop, as anywhere beside the picture; its words are not.
-                        <div ref={footerRef} data-viewer-around className={cx('relative shrink-0 px-4 pb-3 text-center text-white', fades)} style={aside} inert={zoomed} {...backdrop}>
+                        // Zoomed, only the credit is inert: the dialog is named by the title, which must stay readable.
+                        <div ref={footerRef} data-viewer-around className={cx('relative shrink-0 px-4 pb-3 text-center text-white', fades)} style={aside} {...backdrop}>
                             <h2 id={titleId} className="mx-auto line-clamp-2 w-fit max-w-prose text-base font-medium leading-6">{current.name}</h2>
-                            <div data-viewer-footer className="mx-auto mt-0.5 w-fit max-w-full text-sm leading-6 opacity-75">{current.footer}</div>
+                            <div data-viewer-footer inert={zoomed} className="mx-auto mt-0.5 w-fit max-w-full text-sm leading-6 opacity-75">{current.footer}</div>
                         </div>
                     )}
 
@@ -770,6 +797,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                         // Scrolls sideways, the lit thumbnail in the middle: half
                         // the strip's width of room at each end lets the first and
                         // the last reach it, and it settles with a thumbnail there.
+                        // Thumbnails that all fit stand in the middle together.
                         // A tap below the thumbnails closes, as anywhere beside the picture.
                         <div
                             ref={stripRef}
@@ -781,7 +809,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                             onScroll={onStripScroll}
                             {...stripHand}
                         >
-                            <div className="flex w-max gap-1.5 px-[50%]" role="group" aria-label={albumLabel ?? t("Photos in this message")}>
+                            <div className="flex w-max gap-1.5" style={{ paddingInline: stripRoom }} role="group" aria-label={albumLabel ?? t("Photos in this message")}>
                                 {items.map((a, i) => (
                                     <button
                                         key={a.key}

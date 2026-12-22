@@ -679,7 +679,7 @@ export interface ChatPhoto {
     uuid: string;
     /** Always `/api/ai/photos/<uuid>`. */
     src: string;
-    /** The photo's name: its archive file's, or the example a course keeps it for. */
+    /** The photo's name in the answer's words; else its archive file's, or the example a course keeps it for. */
     title: string;
     alt: string;
     width: number | null;

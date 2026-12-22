@@ -18,12 +18,15 @@ const shared = (a: ImageBox, b: ImageBox) => Math.max(0, Math.min(a[2], b[2]) - 
 /**
  * A place for each box's label, on a picture drawn `w` by `h` px: above the
  * box, else under it, else inside its top edge, hanging from either end. The
- * one that stays on the picture and covers the least of the boxes and of the
- * labels already placed; never wider than the room it has.
+ * one that stays on the picture and covers the least of the boxes, of the
+ * labels already placed and of what lies between the boxes (the thing whose
+ * parts they are: a name on a bird's face hides the bird); never wider than
+ * the room it has.
  */
 export function labelSpots(marks: ImageMark[], drawn: { w: number; h: number } | null): LabelSpot[] {
     if (!drawn || drawn.w <= 0 || drawn.h <= 0) return marks.map(({ box }) => ({ at: box[1] < 0.08 ? 'inside' : 'above', right: box[0] > 0.5, max: '16rem' }));
     const boxes = marks.map(({ box }): ImageBox => [box[0] * drawn.w, box[1] * drawn.h, box[2] * drawn.w, box[3] * drawn.h]);
+    const between: ImageBox = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
     const labels: ImageBox[] = [];
     return marks.map(({ label }, i) => {
         const [x0, y0, x1, y1] = boxes[i];
@@ -41,6 +44,7 @@ export function labelSpots(marks: ImageMark[], drawn: { w: number; h: number } |
                 const place: ImageBox = [x, y, x + w, y + LABEL_ROOM_PX];
                 const cost = boxes.reduce((sum, b) => sum + shared(place, b), 0)
                     + labels.reduce((sum, l) => sum + 4 * shared(place, l), 0)
+                    + shared(place, between) / 4
                     // Words cut short cost as much as what they would have covered.
                     + (wants - w) * LABEL_ROOM_PX * 2;
                 if (!best || cost < best.cost) best = { cost, spot: { at, right, max: `min(16rem, ${room}px)` }, place };
@@ -51,30 +55,42 @@ export function labelSpots(marks: ImageMark[], drawn: { w: number; h: number } |
     });
 }
 
-/**
- * A length that stays this size on the screen however far the picture is
- * zoomed (`--mark-zoom`, set by the viewer): a box is a line around the part,
- * not a thing that grows over it.
- */
-const steady = (px: number) => `calc(${px}px / var(--mark-zoom, 1))`;
+/** A part drawn smaller than this (px, its short side) gets the thinner line: the full one weighs more than what it points at. */
+const SMALL_PART_PX = 48;
+/** The line's width in px, for a box on a picture drawn `w` by `h`. */
+export function markLine([x0, y0, x1, y1]: ImageBox, drawn: { w: number; h: number } | null): number {
+    return drawn && Math.min((x1 - x0) * drawn.w, (y1 - y0) * drawn.h) < SMALL_PART_PX ? 2 : 3;
+}
+/** Closer to the picture's edge than this share, the line has no room outside the part. */
+const AT_EDGE = 0.01;
 
-/** One boxed part with its label. */
-function Mark({ mark: { box, label }, spot, alone }: { mark: ImageMark; spot: LabelSpot; alone: boolean }) {
+/**
+ * One boxed part with its label. The line runs AROUND the part, never over it
+ * (inside it only where the picture ends). The viewer zooms the picture by
+ * `--mark-zoom`: the box is laid out that much larger and drawn that much
+ * smaller, so its line, rim and words keep their size on the screen. Dividing
+ * the widths instead made the line grow: a browser rounds a border thinner
+ * than a pixel up to one, and the zoom then multiplied it.
+ */
+function Mark({ mark: { box, label }, spot, line, alone }: { mark: ImageMark; spot: LabelSpot; line: number; alone: boolean }) {
+    const [inLeft, inTop, inRight, inBottom] = [box[0] < AT_EDGE, box[1] < AT_EDGE, box[2] > 1 - AT_EDGE, box[3] > 1 - AT_EDGE].map(Number);
+    const side = (share: number, inside: number) => `calc(${share * 100}% * var(--mark-zoom, 1) - ${inside * line}px)`;
     return (
         <span
             aria-hidden="true"
             data-marked-box
-            // One part alone dims the rest of the picture. Several would each
-            // dim the others, so they get a dark rim that reads on any photo.
-            className={`absolute border-solid border-accent ${alone ? 'shadow-[0_0_0_9999px_rgba(15,23,42,0.16)]' : ''}`}
+            className="absolute box-content rounded-md border-solid border-accent"
             style={{
-                borderWidth: steady(3),
-                borderRadius: steady(6),
-                boxShadow: alone ? undefined : `0 0 0 ${steady(1)} rgba(15,23,42,0.6), inset 0 0 0 ${steady(1)} rgba(15,23,42,0.6)`,
+                borderWidth: line,
+                // One part alone dims the rest of the picture. Several would each
+                // dim the others, so they get a dark rim that reads on any photo.
+                boxShadow: alone ? '0 0 0 calc(9999px * var(--mark-zoom, 1)) rgba(15,23,42,0.16)' : '0 0 0 1px rgba(15,23,42,0.6), inset 0 0 0 1px rgba(15,23,42,0.6)',
                 left: `${box[0] * 100}%`,
                 top: `${box[1] * 100}%`,
-                width: `${(box[2] - box[0]) * 100}%`,
-                height: `${(box[3] - box[1]) * 100}%`,
+                width: side(box[2] - box[0], inLeft + inRight),
+                height: side(box[3] - box[1], inTop + inBottom),
+                transform: `scale(calc(1 / var(--mark-zoom, 1))) translate(${(inLeft - 1) * line}px, ${(inTop - 1) * line}px)`,
+                transformOrigin: '0 0',
             }}
         >
             {label && (
@@ -83,10 +99,8 @@ function Mark({ mark: { box, label }, spot, alone }: { mark: ImageMark; spot: La
                     className="absolute truncate rounded-md bg-accent px-1.5 py-0.5 text-xs font-medium text-white"
                     style={{
                         maxWidth: spot.max,
-                        transform: 'scale(calc(1 / var(--mark-zoom, 1)))',
-                        transformOrigin: `${spot.at === 'above' ? 'bottom' : 'top'} ${spot.right ? 'right' : 'left'}`,
-                        [spot.right ? 'right' : 'left']: steady(-3),
-                        ...(spot.at === 'above' ? { bottom: `calc(100% + ${steady(4)})` } : spot.at === 'below' ? { top: `calc(100% + ${steady(4)})` } : { top: 0 }),
+                        [spot.right ? 'right' : 'left']: -line,
+                        ...(spot.at === 'inside' ? { top: 0 } : { [spot.at === 'above' ? 'bottom' : 'top']: `calc(100% + ${line + 1}px)` }),
                     }}
                 >
                     {label}
@@ -120,20 +134,20 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
     /** Drawn in the frame it appears in, never an empty one first (the page has just shown the same file). */
     atOnce?: boolean;
 }) {
-    const labelled = !!marks?.some(m => m.label);
+    const marked = !!marks?.length;
     const [loaded, setLoaded] = useState<{ src: string; w: number; h: number } | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
     const frameRef = useRef<HTMLSpanElement>(null);
     const [drawn, setDrawn] = useState<{ w: number; h: number } | null>(null);
     useEffect(() => {
         const el = frameRef.current;
-        if (!el || !labelled) return;
+        if (!el || !marked) return;
         const measure = () => setDrawn({ w: el.clientWidth, h: el.clientHeight });
         measure();
         const ro = new ResizeObserver(measure);
         ro.observe(el);
         return () => ro.disconnect();
-    }, [labelled]);
+    }, [marked]);
     // The file's own shape once it has loaded: a stored size that disagrees
     // with the pixels (an orientation the server did not read) must not skew
     // the box. Both numbers come from one source, never one from each.
@@ -166,7 +180,7 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
                 className={w && h ? 'absolute inset-0 block w-full h-full' : 'block max-w-full h-auto'}
                 style={w && h ? undefined : { maxHeight }}
             />
-            {marks?.map((m, i) => <Mark key={i} mark={m} spot={spots[i]} alone={marks.length === 1} />)}
+            {marks?.map((m, i) => <Mark key={i} mark={m} spot={spots[i]} line={markLine(m.box, drawn)} alone={marks.length === 1} />)}
         </span>
     );
 }
