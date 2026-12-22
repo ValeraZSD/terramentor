@@ -1,6 +1,6 @@
 import { api } from '../api';
 import type { CourseUpdatePreview, ImportResult } from '../types';
-import { serverText } from './serverText';
+import { noRoomNotice } from './serverText';
 import { todayStr } from './tree';
 
 /**
@@ -86,13 +86,12 @@ export async function installedEditionOf(file: File): Promise<CourseUpdatePrevie
 }
 
 /**
- * What the importer has to say about a file it took, one line each: what it
- * changed on the way in, and the courses of a library whose files did not fit,
- * in the learner's language.
+ * The courses of a library whose files did not fit, as a notice of its own:
+ * the import went on without them, and they are named with how to make room.
  */
-export function importNotes(result: ImportResult): string[] {
-    const noRoom = (result.failed ?? []).filter(f => f.reason === 'no_room').map(f => `"${f.name}": ${serverText(f)}`);
-    return [...(result.warnings ?? []), ...noRoom];
+export function importNoRoom(result: ImportResult): string | undefined {
+    const noRoom = (result.failed ?? []).filter(f => f.reason === 'no_room');
+    return noRoom.length ? noRoomNotice(noRoom.map(f => ({ ...f, title: f.name }))) : undefined;
 }
 
 /** Import a `.studyvault` (a course or a whole library) or a `.json` file

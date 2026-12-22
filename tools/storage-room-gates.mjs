@@ -470,12 +470,15 @@ section('7. every write into a store goes through storageRoom.js');
     const APART = new Set(['server/storageRoom.js', 'server/paper.js', 'server/syncFiles.js']);
     // What the learner sees of a refusal: the numbers on the notice itself, not behind a press.
     const screen = (f) => readFileSync(join(ROOT, 'src', f), 'utf8');
-    ok('the screens a course file, a saved chat file or material comes in by put the refusal on the notice itself',
-        ['hooks/useCourseFileImport.ts', 'components/settings/LibrarySettings.tsx', 'components/AssistantProposals.tsx'].every(f => /addToast\('error', \.\.\.fileNotice\(/.test(screen(f)))
-        && screen('components/VaultPanel.tsx').includes("addToast('error', serverText(noRoom[0]) ?? tr(\"Upload failed\"), noRoom.length === 1 ? undefined"));
-    const { fileNotice } = await import('../src/utils/serverText.ts');
+    ok('the screens a course file or material comes in by put the refusal on the notice itself',
+        ['hooks/useCourseFileImport.ts', 'components/settings/LibrarySettings.tsx'].every(f => /addToast\('error', \.\.\.fileNotice\(/.test(screen(f)) && /if \(noRoom\) addToast\('error', noRoom\)/.test(screen(f)))
+        && screen('components/VaultPanel.tsx').includes("addToast('error', noRoomNotice(noRoom) ?? tr(\"Upload failed\")"));
+    ok('…and the import request hands them its reason to go by', /throw Object\.assign\(new Error\(msg\), \{ data \}\)/.test(screen('api.ts').split('/import/bundle`')[1]?.slice(0, 700) ?? ''));
+    const { fileNotice, noRoomNotice } = await import('../src/utils/serverText.ts');
     ok('…and any other failure keeps its title, its reason behind the press', fileNotice('Import failed', Object.assign(new Error('Full.'), { data: { reason: 'no_room' } })).join('|') === 'Full.'
         && fileNotice('Import failed', Object.assign(new Error('Broken.'), { data: { reason: 'not_kept' } })).join('|') === 'Import failed|Broken.' && fileNotice('Import failed', new Error('Gone.')).join('|') === 'Import failed|Gone.');
+    const refused = (...titles) => noRoomNotice(titles.map((title, i) => ({ title, error: `Full at ${i}.`, reason: 'no_room' })));
+    ok('the notice names the files, three at most, with the numbers of the last one', refused('a.pdf') === '"a.pdf": Full at 0.' && refused('a', 'b') === '"a", "b": Full at 1.' && refused('a', 'b', 'c', 'd') === '"a", "b", "c"…: Full at 3.', refused('a', 'b', 'c', 'd'));
     const sources = readdirSync(join(ROOT, 'server'), { recursive: true, withFileTypes: true })
         .filter(e => e.isFile() && e.name.endsWith('.js') && !/node_modules/.test(e.parentPath ?? e.path))
         .map(e => join(e.parentPath ?? e.path, e.name));

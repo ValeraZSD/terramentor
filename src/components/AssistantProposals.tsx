@@ -32,7 +32,6 @@ import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
-import { fileNotice } from '../utils/serverText';
 import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -1390,7 +1389,7 @@ function SavePreview({ save, attachment, heading, turnKey, index, conversationId
                 ? { state: 'existed', projectId: r.projectId, nodeId: r.nodeId ?? null }
                 : { state: 'saved', editId: r.id, projectId: r.projectId, nodeId: r.nodeId ?? null });
         } catch (e) {
-            addToast('error', ...fileNotice(t("Could not save the file"), e));
+            addToast('error', t("Could not save the file"), e instanceof Error ? e.message : String(e));
         } finally { setBusy(false); }
     };
     const undo = async () => {

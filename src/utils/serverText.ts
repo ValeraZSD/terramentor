@@ -43,6 +43,18 @@ export function failureMessage(record: { message?: unknown; messageKey?: unknown
 }
 
 /**
+ * The notice for files refused for room: which ones, then the sentence that
+ * holds for them all, how full the library is and how to make room. The names
+ * keep two batches of one upload apart, where the sentence alone is the same.
+ */
+export function noRoomNotice(files: ({ title: string } & Parameters<typeof serverText>[0])[]): string | undefined {
+    // The last one asked about: files taken before it are in its numbers.
+    const said = serverText(files[files.length - 1]);
+    if (!said) return undefined;
+    return `${files.slice(0, 3).map(f => `"${f.title}"`).join(', ')}${files.length > 3 ? '…' : ''}: ${said}`;
+}
+
+/**
  * What a notice says of a file that did not come in: its message and its
  * details. A file refused for room says so on the notice itself, how full the
  * library is and how to make room; any other failure is `title`, its reason

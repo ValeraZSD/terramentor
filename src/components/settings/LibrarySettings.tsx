@@ -6,7 +6,7 @@ import { ArrowDownUp, Download, Upload, Trash2, Layers, Terminal, MessageSquareW
 import { Button, ButtonLink } from '../ui/Button';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 import { ExpandableSection } from '../ui/Disclosure';
-import { IMPORT_ACCEPT, importNotes, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
+import { IMPORT_ACCEPT, importNoRoom, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
@@ -76,10 +76,12 @@ export default function LibrarySettings({ active }: { active: boolean }) {
             // What the importer changed on the way in (a dropped unsafe link, a
             // course already held, a card's missing media) is reported, never
             // silent; a library adds which of its projects did not come.
-            const notes = importNotes(result).join('\n');
+            const notes = (result.warnings ?? []).join('\n');
+            const noRoom = importNoRoom(result);
             if (result.library) {
                 const count = result.imported?.length ?? 1;
                 addToast(result.failed?.length ? 'info' : 'success', tr("{{count}} courses imported", { count }), notes || undefined);
+                if (noRoom) addToast('error', noRoom);
             } else if (notes) {
                 addToast('info', tr("Imported \"{{name}}\" with {{count}} notes", { name: result.name, count: result.warnings!.length }), notes);
             } else {

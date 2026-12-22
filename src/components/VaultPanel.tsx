@@ -11,7 +11,7 @@ import { IconButton, IconLink } from './ui/Button';
 import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import i18n, { k } from '../i18n';
 import { num } from '../utils/numberFormat';
-import { serverText } from '../utils/serverText';
+import { noRoomNotice, serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import OwnLine from './ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
@@ -286,10 +286,10 @@ export default function VaultPanel({
         documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
             tr("Only the first part of its text is used: it is longer than one file may be.")));
         // Nothing is wrong with these files, and one sentence holds for them all. It stands on
-        // the notice itself: how full the library is and how to make room, not behind a press.
+        // the notice itself: which files, how full the library is and how to make room, not behind a press.
         const noRoom = failed.filter(f => f.reason === 'no_room');
-        if (noRoom.length) addToast('error', serverText(noRoom[0]) ?? tr("Upload failed"), noRoom.length === 1 ? undefined
-            : `${tr("{{count}} files were not added", { count: noRoom.length })}\n${noRoom.slice(0, 5).map(f => f.title).join(', ')}${noRoom.length > 5 ? '…' : ''}`);
+        if (noRoom.length) addToast('error', noRoomNotice(noRoom) ?? tr("Upload failed"), noRoom.length <= 3 ? undefined
+            : `${tr("{{count}} files were not added", { count: noRoom.length })}\n${noRoom.map(f => f.title).join(', ')}`);
         failed.filter(f => f.reason !== 'no_room').forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
     };
 
