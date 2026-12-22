@@ -3,7 +3,7 @@ import { useStore } from '../../store';
 import { FeedHeaderData } from '../../types';
 import { parseDate } from '../../utils/tree';
 import TodayActivityModal from './TodayActivityModal';
-import { CalendarDays, CheckCircle2, Clock } from 'lucide-react';
+import { CalendarDays, CheckCircle2, ChevronRight, Clock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { uiLocale } from '../../utils/locale';
 import { useStudyTimeToday } from '../../hooks/useStudyClock';
@@ -76,7 +76,7 @@ export default function FeedHeader({ header }: Props) {
         // the column's width, like the course header's under it.
         <>
         <div className="max-w-2xl mx-auto px-3 sm:px-4">
-            <div className="py-2 border-b border-line">
+            <div className="pt-3 pb-2 border-b border-line">
                 {/* The date, then the chips on their own line. */}
                 <div className="flex flex-col gap-y-1">
                     <h2 className="text-sm sm:text-lg font-bold text-strong truncate max-w-full">{dateLabel}</h2>
@@ -94,6 +94,7 @@ export default function FeedHeader({ header }: Props) {
                                 : <Clock className="w-3 h-3 text-accent-fg" aria-hidden="true" />}
                         >
                             <span className="tabular-nums">{day}</span>
+                            <ChevronRight className="-me-1 w-3 h-3 text-muted rtl:rotate-180" aria-hidden="true" />
                         </Chip>
                         {deadline && (() => {
                             // The dated course under the MOST time pressure (its
