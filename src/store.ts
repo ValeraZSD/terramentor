@@ -705,15 +705,18 @@ let routeSeq = 0;
 let paceSeq = 0;
 /** Today's deadline chip after its plan changed. The stream and the reader's
  *  place in it are left alone; a feed loaded meanwhile brought its own header.
- *  A plan changes none of the day's counts, and an answer given meanwhile has
- *  newer ones: they are kept while the day is the same. */
+ *  An answer given meanwhile has newer counts than this header: they are
+ *  kept while the day is the same. Of two plan changes, the later one's wins. */
+let feedHeaderSeq = 0;
 async function refreshFeedHeader() {
-    if (!useStore.getState().feedHeader) return;
+    const before = useStore.getState().feedHeader;
+    if (!before) return;
     const seq = feedSeq;
+    const mine = ++feedHeaderSeq;
     const header = await api.getFeedHeader().catch(() => null);
-    if (!header || seq !== feedSeq) return;
+    if (!header || seq !== feedSeq || mine !== feedHeaderSeq) return;
     useStore.setState(({ feedHeader: shown }) => ({
-        feedHeader: shown && shown.date === header.date ? { ...header, stats: shown.stats } : header,
+        feedHeader: shown && shown.stats !== before.stats && shown.date === header.date ? { ...header, stats: shown.stats } : header,
     }));
 }
 /** Which loadProjectData call is the newest: only it may paint the tree. */

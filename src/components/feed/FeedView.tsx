@@ -409,7 +409,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         headings.forEach(h => observer.observe(h));
         measure();
         return () => observer.disconnect();
-    }, [blocks, scoped]);
+    }, [blocks, scoped, lookBack]);
     // Where each checklist step can be done: over the cards as Today draws
     // them (course by course), less a lesson drawn as "being written".
     const onboardingTargets = useMemo(() => {

@@ -213,7 +213,11 @@ section('the finish date agrees with whether the course is finished');
 // A changed plan re-reads Today's header; an answer given while that request is
 // out brings newer counts, which the slower header must not put back.
 section('Today\'s header after a plan change');
-for (const [label, date, expected] of [['the same day keeps the newer counts', '2026-06-15', 5], ['a new day takes its own counts', '2026-06-16', 0]]) {
+for (const [label, date, answered, expected] of [
+    ['an answer given meanwhile keeps its newer counts', '2026-06-15', true, 5],
+    ['with no answer meanwhile the header\'s own counts are taken', '2026-06-15', false, 0],
+    ['a new day takes its own counts', '2026-06-16', true, 0],
+]) {
     const s = await show({});
     const { useStore } = s.window.__gate;
     const counts = (n) => ({ itemsDoneToday: n, lessonsReadToday: 0, questionsAnsweredToday: n, accuracyToday: null, cardsReviewedToday: 0, newCardsIntroducedToday: 0 });
@@ -225,10 +229,26 @@ for (const [label, date, expected] of [['the same day keeps the newer counts', '
         : Promise.resolve(reply({ success: true }));
     useStore.setState({ currentProjectId: null, loadProjects: async () => { }, feedHeader: { date: '2026-06-15', stats: counts(4), catchUp: { active: false }, deadline: null } });
     await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
-    useStore.getState().updateFeedStats(counts(5));
+    if (answered) useStore.getState().updateFeedStats(counts(5));
     await s.act(async () => { answerHeader?.(); await settle(); });
     const h = useStore.getState().feedHeader;
     check(`${label}, and the new plan`, h.stats.itemsDoneToday === expected && h.deadline?.name === 'Calculus', JSON.stringify(h));
+    s.close();
+}
+{
+    const s = await show({});
+    const { useStore } = s.window.__gate;
+    const answers = [];
+    s.window.fetch = (url) => {
+        const reply = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return String(url).includes('/feed/header')
+            ? new Promise(res => { answers.push((name) => res(reply({ date: today, stats: {}, catchUp: { active: false }, deadline: { name } }))); })
+            : Promise.resolve(reply({ success: true }));
+    };
+    useStore.setState({ currentProjectId: null, loadProjects: async () => { }, feedHeader: { date: today, stats: {}, catchUp: { active: false }, deadline: null } });
+    for (let i = 0; i < 2; i++) await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
+    await s.act(async () => { answers[1]?.('second'); await settle(); answers[0]?.('first'); await settle(); });
+    check('two plan changes answered out of order: the later one stays', answers.length === 2 && useStore.getState().feedHeader.deadline?.name === 'second', JSON.stringify(useStore.getState().feedHeader));
     s.close();
 }
 
