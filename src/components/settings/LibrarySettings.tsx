@@ -4,8 +4,10 @@ import { useStore } from '../../store';
 import { api } from '../../api';
 import { ArrowDownUp, Download, Upload, Trash2, Layers, Terminal, MessageSquareWarning } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 import { ExpandableSection } from '../ui/Disclosure';
+import { cx } from '../ui/vocabulary';
 import { IMPORT_ACCEPT, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
@@ -105,7 +107,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                     Picking a file IS the import, as on the Projects page,
                     with no second step. Which project, the format and what to add are the
                     project card's Export dialog, opened from here too.
-                    Narrow, the buttons wrap under the text and stay right. */}
+                    Narrow, the buttons go under the text and share that line. */}
                 <input
                     ref={fileInputRef}
                     type="file"
@@ -114,7 +116,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                     className="hidden"
                 />
                 <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4 flex flex-wrap items-center gap-x-4 gap-y-3">
-                    <div className="flex min-w-[12rem] flex-1 items-center gap-4">
+                    <div className={cx('flex items-center gap-4', ACTION_LINE_TEXT)}>
                         <div className="p-2 bg-accent rounded-lg shrink-0">
                             <ArrowDownUp className="w-5 h-5 text-white" aria-hidden="true" />
                         </div>
@@ -123,7 +125,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             <p className="text-sm text-slate-500 dark:text-slate-400">{tr(".studyvault or .json")}</p>
                         </div>
                     </div>
-                    <div className="ms-auto flex shrink-0 items-center gap-2">
+                    <ActionLine>
                         <Button
                             busy={importing}
                             onClick={() => fileInputRef.current?.click()}
@@ -139,7 +141,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                         >
                             {tr("Export")}
                         </Button>
-                    </div>
+                    </ActionLine>
                 </div>
                 {showExport && <ExportProjectModal isOpen onClose={() => setShowExport(false)} />}
             </section>
@@ -267,7 +269,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                         </p>
                                     )}
                                 </div>
-                                <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                <ActionLine>
                                     <ButtonLink
                                         href="/api/visual-feedback/export"
                                         download="visual-feedback.jsonl"
@@ -299,7 +301,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                     >
                                         {tr("Delete")}
                                     </Button>
-                                </div>
+                                </ActionLine>
                             </div>
                         </section>
                     </div>

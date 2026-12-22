@@ -31,6 +31,13 @@
  *  3. With a topic open, the middle view is either at least 20rem wide or not
  *     drawn at all: never a strip.
  *
+ * And on a phone (390 wide in English, 360 in German), every Settings page:
+ *
+ *  4. A line that holds only controls (a menu under its name, a slider and its
+ *     value, buttons under a text) ends where the card's content ends. Each
+ *     control used to keep the width of its own words there, so two rows of one
+ *     card ended in two places, neither of them the card's edge.
+ *
  * The data is the invented course from tools/docs-fixture.mjs in a scratch
  * library (the scratch server sets its library paths in its own process). No
  * model and no network. Without Edge or Chrome it is SKIPPED locally and fails
@@ -191,6 +198,50 @@ const COLUMNS = `(() => {
     return { panel: w(panel), sidebar: w(sidebar), middle: w(middle), rem, least: 20 * rem };
 })()`;
 
+/**
+ * Settings: the lines of drawn controls with nothing else beside them that stop
+ * short of the card's content edge, and how many such lines were read. The card
+ * is the nearest box with side padding; a line is everything at the control's
+ * own height. A switch, a tickbox and a link in a text are not the line's to
+ * stretch, and the start may be indented under its own name.
+ */
+const SHORT_LINES = `(() => {
+    const shown = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.opacity !== '0' && !e.closest('.sr-only, [aria-hidden="true"]'); };
+    const seen = (c) => c && c !== 'transparent' && !/[,/] ?0\\)$/.test(c);
+    const drawn = (e) => { const s = getComputedStyle(e); return e.type === 'range' || seen(s.backgroundColor) || (parseFloat(s.borderTopWidth) > 0 && seen(s.borderTopColor)); };
+    const CONTROL = 'button, select, textarea, a[href], [role="combobox"], [role="radiogroup"], input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"])';
+    const page = document.querySelector('main');
+    const cardOf = (e) => { for (let a = e.parentElement; a && a !== page; a = a.parentElement) { const s = getComputedStyle(a); if (parseFloat(s.paddingLeft) >= 8 && parseFloat(s.paddingRight) >= 8 && a.offsetWidth > 200) return a; } return null; };
+    const short = new Map();
+    let lines = 0;
+    for (const e of page.querySelectorAll(CONTROL)) {
+        if (!shown(e) || !drawn(e) || e.matches('[role="switch"], [role="radio"], [role="checkbox"]') || e.parentElement.closest('button, a, [role="radiogroup"], nav, header')) continue;
+        const card = cardOf(e);
+        if (!card) continue;
+        const c = card.getBoundingClientRect(), s = getComputedStyle(card), r = e.getBoundingClientRect(), middle = r.top + r.height / 2;
+        const start = c.left + parseFloat(s.paddingLeft), end = c.right - parseFloat(s.paddingRight);
+        let from = r.left, to = r.right, words = false;
+        const walk = document.createTreeWalker(card, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+            if (e.contains(n)) continue;
+            const text = n.nodeType === 3;
+            if (text ? !n.data.trim() || n.parentElement.closest('.sr-only') : !n.matches(CONTROL + ', [role="switch"]') || !shown(n)) continue;
+            let rects = [];
+            if (text) { const g = document.createRange(); g.selectNodeContents(n); rects = [...g.getClientRects()]; } else rects = [n.getBoundingClientRect()];
+            for (const q of rects) {
+                if (q.width < 1 || q.top > middle || q.bottom < middle) continue;
+                from = Math.min(from, q.left); to = Math.max(to, Math.min(q.right, end));
+                if (text && !n.parentElement.closest(CONTROL)) words = true;
+            }
+        }
+        if (words && r.left > start + 4) continue;   // beside its name: its own width is right there
+        lines++;
+        const before = Math.round(from - start), after = Math.round(end - to);
+        if (after > 10 || before > 28) short.set(Math.round(middle) + ' ' + after, '"' + (e.getAttribute('aria-label') || e.textContent || e.id || e.type).trim().replace(/\\s+/g, ' ').slice(0, 40) + '": ' + (after > 10 ? after + 'px empty after it' : before + 'px empty before it'));
+    }
+    return { lines, short: [...short.values()] };
+})()`;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------------------
@@ -293,6 +344,38 @@ async function drag(page, { handle, to, narrowTo }, size) {
 }
 
 const t0 = Date.now();
+
+// Settings on a phone: every page, with whatever starts closed opened.
+const PAGES = ['general', 'accessibility', 'learning', 'ai', 'web', 'devices', 'library'];
+const OPEN_ALL = `document.querySelectorAll('main details:not([open]) > summary').forEach((s) => s.click()),
+    [...document.querySelectorAll('main button[aria-expanded="false"]')].filter((b) => !b.getAttribute('aria-haspopup') && b.getAttribute('role') !== 'combobox').forEach((b) => b.click()), 1`;
+const phone = {};
+for (const [lang, width] of [['en', 390], ['de', 360]]) for (const tab of PAGES) {
+    const label = `${width} settings ${tab}, ${lang}`;
+    if (only && !label.includes(only)) continue;
+    phone[label] = async (page) => {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.setting('ui_language', lang);
+        await page.setting('theme', theme);
+        await page.go(`/settings#${tab}`, null);
+        await page.waitFor(`document.querySelector('main [data-setting-row]')`, 'the settings rows');
+        for (let i = 0; i < 2; i++) { await page.evaluate(OPEN_ALL); await sleep(400); }
+        if (shots) writeFileSync(join(shots, `${label.replace(/[^\w]+/g, '-')}.png`), await page.png());
+        const { lines, short } = await page.evaluate(SHORT_LINES);
+        check(`${label}: a line of controls ends at the card's edge (${lines} read)`, lines > 0 && !short.length, short.map((x) => `        ${x}`).join('\n'));
+        await page.setting('ui_language', 'en');
+    };
+}
+if (Object.keys(phone).length) {
+    console.log('\nSettings on a phone:');
+    const scratch = mkdtempSync(join(tmpdir(), 'panel-fit-gates-'));
+    try {
+        await visit('fixture', scratch, [{ states: Object.keys(phone) }], { width: 390, height: 844, scale: 1 }, browserPath, async () => { }, prepare, phone);
+    } finally {
+        removeScratch(scratch);
+    }
+}
+
 for (const size of SIZES) {
     const mine = Object.entries(CASES).filter(([label, s]) => s.size === size && (!only || label.includes(only)));
     if (!mine.length) continue;

@@ -218,7 +218,8 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                 {boolRow('feed_prepare_check', tr("Write the mastery check ahead of time"), tr("So the check opens at once instead of while you wait."))}
                 {boolRow('feed_prepare_cards', tr("Write flashcards ahead of time"), tr("A few cards per taught topic. They start appearing in your feed."))}
                 <div className="px-4 py-3">
-                    <Button variant="quiet" size="sm" onClick={() => void resetAll()}>
+                    {/* A quiet button's word is on the card's edge, not its unseen box. */}
+                    <Button variant="quiet" size="sm" className="-ms-2.5" onClick={() => void resetAll()}>
                         {tr("Reset to defaults")}
                     </Button>
                 </div>

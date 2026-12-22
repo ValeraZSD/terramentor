@@ -22,6 +22,11 @@
  *          nothing here hides behind an unnamed control. Optional reading that
  *          is genuinely long gets a NAME and an `Explain` from `ui/Disclosure`.
  *
+ * A control that does not fit beside its name goes under it and FILLS that
+ * line, whatever it is: a menu, a button, a switch of segments. At its own
+ * width it ended wherever its words did, and two rows in one card ended in two
+ * places (`ActionLine` is the same rule for buttons outside a row).
+ *
  * A control too wide to sit beside its name (the theme previews, a palette)
  * takes `block`, which puts it on its own line under the name and inside the
  * same row — so it is still one setting, not a card of its own.
@@ -137,8 +142,8 @@ function useStacksWhenTight(enabled: boolean, fill = false) {
         if (!enabled || !rowEl || !controlEl || rowEl.clientWidth === 0) return;
         const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
         const floor = Math.min(rowEl.clientWidth * NAME_MIN_FRACTION, NAME_MIN_REM * rem);
-        // Read at `max-content`: a `fill` control stacked under the name is as
-        // wide as the row, and that width would keep it stacked for good. The
+        // Read at `max-content`: a control stacked under the name is as wide
+        // as the row, and that width would keep it stacked for good. The
         // width is put back before anything paints, so nothing moves.
         const was = controlEl.style.width;
         controlEl.style.width = 'max-content';
@@ -178,11 +183,10 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
     control?: React.ReactNode;
     more?: React.ReactNode;
     block?: boolean;
-    /** Beside the name while it fits, like any control; once under it, the
-     *  line is the control's to fill (a `SegmentedControl block="narrow"`,
-     *  whose segments read as one choice across a phone). `block` instead put
-     *  such a switch under its name at EVERY width, a short track with the
-     *  right half of a desktop card empty beside it. */
+    /** The control is a `SegmentedControl block="narrow"`, which pads its
+     *  segments tighter once it fills its line: the row then asks for that
+     *  much more room before it brings the control back beside the name
+     *  (`FILL_RETURN_REM`). Every control fills the line under the name. */
     fill?: boolean;
     /** The control level with the name's first line instead of centred on the
      *  text: for a detail that opens (a disclosure), which would otherwise
@@ -250,15 +254,18 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
                     longest label ("No clock") broke onto two lines. */}
                 {!under && control && <div ref={controlRef} className="flex shrink-0">{control}</div>}
             </div>
-            {/* Stacked, the control keeps its OWN width rather than stretching,
-                unless the row says `fill`; either way the measurement reads it
-                at `max-content`, so filling the line never keeps it stacked.
+            {/* Stacked, the control fills its line, all but an on/off switch,
+                which stays at the end where every other one is. A column, so
+                what is in it is stretched; a plain segmented control's
+                segments share the track, or the track would end in an empty
+                stretch of grey. The measurement reads it at `max-content`, so
+                filling the line never keeps it stacked.
                 A `block` row is never measured, so its control is given the
                 full row: the theme cards and the size slider are laid out
                 across it, and a shrink-to-fit box left both a third wide. */}
             {under && control && (block
                 ? <div>{control}</div>
-                : <div ref={controlRef} className={fill ? '' : 'w-max max-w-full'}>{control}</div>
+                : <div ref={controlRef} data-under-name="" className="flex max-w-full flex-col [&>[role=radiogroup]>*]:flex-1 [&>[role=switch]]:self-end">{control}</div>
             )}
             {more && <div className="mt-3">{more}</div>}
         </div>

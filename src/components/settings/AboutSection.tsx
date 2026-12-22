@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { Code2, Check, Copy, ArrowDownCircle, RefreshCw, RotateCw, Bug } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
+import ActionLine from '../ui/ActionLine';
 import Switch from '../ui/Switch';
 import { SettingNote, SettingRow } from '../ui/SettingRow';
 import ReportProblemDialog from '../ReportProblemDialog';
@@ -141,7 +142,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                     <span className="block">{tr("Updates are downloaded and set up on the computer Terramentor runs on, or from a device signed in with the password.")}</span>
                                 )}
                         </>}
-                        control={canPress && <div className="flex flex-wrap items-center gap-2">
+                        control={canPress && <ActionLine>
                                 {/* The header button's twin: it downloads at once when
                                     there is something to download, and otherwise opens
                                     the same dialog, named for what it shows. */}
@@ -167,7 +168,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                 >
                                     {tr("Check now")}
                                 </Button>
-                            </div>}
+                            </ActionLine>}
                         more={<>
                         <UpdateDialog isOpen={updateOpen} onClose={() => setUpdateOpen(false)} />
 

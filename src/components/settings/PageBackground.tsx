@@ -18,6 +18,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { Button } from '../ui/Button';
+import ActionLine from '../ui/ActionLine';
 import { useRovingGrid } from '../ui/useRovingGrid';
 import { Chip, LABEL, SliderLine, TopLayer, cornerLayers } from './patternControls';
 import BackgroundEditor from './BackgroundEditor';
@@ -353,11 +354,11 @@ export function PageBackground() {
                         // to set here: each shape carries them, in the editor.
                         <div className={stacked ? 'space-y-1' : 'contents'}>
                             <span aria-hidden="true" className={LABEL}>{tr("Design")}</span>
-                            <div>
+                            <ActionLine>
                                 <Button variant="neutral" icon={<PenLine className="h-4 w-4" aria-hidden="true" />} onClick={() => setEditing(true)}>
                                     {tr("Edit design")}
                                 </Button>
-                            </div>
+                            </ActionLine>
                         </div>
                     )}
                     {isTile && <>
@@ -417,7 +418,7 @@ export function PageBackground() {
                         // with one, another in its place or none.
                         <div className={stacked ? 'space-y-1' : 'contents'}>
                             <span aria-hidden="true" className={LABEL}>{tr("Photo")}</span>
-                            <div className="flex flex-wrap gap-2">
+                            <ActionLine>
                                 <Button variant="neutral" busy={uploading} icon={<ImagePlus className="h-4 w-4" aria-hidden="true" />} onClick={() => pickPhoto()}>
                                     {noPhoto ? tr("Choose photo") : tr("Change photo")}
                                 </Button>
@@ -426,7 +427,7 @@ export function PageBackground() {
                                         {tr("Remove photo")}
                                     </Button>
                                 )}
-                            </div>
+                            </ActionLine>
                         </div>
                     )}
                 </div>
