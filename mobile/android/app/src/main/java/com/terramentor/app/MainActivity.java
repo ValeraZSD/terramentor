@@ -28,6 +28,7 @@ import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.json.JSONException;
@@ -47,6 +48,8 @@ public class MainActivity extends BridgeActivity {
     private static long lastCrash;
     /** Counted: an old activity may stop after the new one has started. */
     private static final AtomicInteger STARTED = new AtomicInteger();
+    /** The one that is there now. Used on the screen's thread only. */
+    private static WeakReference<MainActivity> screen = new WeakReference<>(null);
 
     private ShellFiles files;
     /** Null while there is no page: the phone's web view is missing or too old. */
@@ -164,6 +167,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void start(Bundle before) {
+        screen = new WeakReference<>(this);
         PhoneState state = PhoneState.of(this);
         if (state.account() == DueCount.Account.IN) {
             // The cookie lives as long as the app is used: each start gives it its full life again.
@@ -209,7 +213,7 @@ public class MainActivity extends BridgeActivity {
         Turns.Turn turn = shared.turn();
         Background.FILES.execute(() -> {
             try {
-                if (shared.take(intent, turn)) Background.onScreen(() -> tell("tm:shared"));
+                if (shared.take(intent, turn)) Background.onScreen(() -> onTheScreen((now) -> now.tell("tm:shared")));
             } catch (SharedPdf.Refused e) {
                 Background.onScreen(() -> say(app, e.code.equals("too_big") ? R.string.share_too_big : R.string.share_not_pdf));
             } catch (IOException e) {
@@ -219,6 +223,12 @@ public class MainActivity extends BridgeActivity {
         Background.onScreenLater(() -> {
             if (turn.end()) say(app, R.string.share_failed);
         }, SharedFiles.LONGEST_MS);
+    }
+
+    /** For what was slow: the phone may have made the screen anew since it was asked for. */
+    private static void onTheScreen(Consumer<MainActivity> errand) {
+        MainActivity now = screen.get();
+        if (now != null && !now.isDestroyed()) errand.accept(now);
     }
 
     /** The learner has the app on the screen. Asked from any thread. */
@@ -413,10 +423,11 @@ public class MainActivity extends BridgeActivity {
         SignIn.drop(this);
         Reminders.takeDown(this);
         outsideChanged();
-        // Without this page, the next start or the next sign-in wipes.
-        if (isDestroyed()) return;
-        drawLook();
-        afterPage(() -> wipe(() -> open("/")));
+        // Without a screen, the next start or the next sign-in wipes.
+        onTheScreen((now) -> {
+            now.drawLook();
+            now.afterPage(() -> now.wipe(() -> now.open("/")));
+        });
     }
 
     /** Everything the page and the app kept for an account. Nothing of the page may run meanwhile. */

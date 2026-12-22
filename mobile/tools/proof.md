@@ -2,8 +2,8 @@
 
 What the JVM tests cannot show. 1 to 8: the web view asks `RequestRule`, and what the rule leaves to the
 network keeps its cookies, bodies and streams. Run them after a change to `RequestRule`,
-`ShellWebViewClient`, `ShellWebView` or Capacitor's version. 9 to 14: the camera, saving, the bars, the
-reminder, the count and the task. Run the one whose code changed, and all of them before a release.
+`ShellWebViewClient`, `ShellWebView` or Capacitor's version. 9 to 17: the camera, saving, the bars, the
+reminder, the count, the task, leaving and the widget. Run the one whose code changed, and all of them before a release.
 
 Needs a debug build, adb, a site at the build's `tmHost` that the phone reaches over https, and a view of
 that site's request log. `in` below is `node mobile/tools/in-page.mjs`.
@@ -209,3 +209,31 @@ adb shell dumpsys activity activities | grep -E 'Hist +#|taskAffinity='
 The app has one line, `Hist #0` with `MainActivity`, and `taskAffinity=null` under it: no second one and no
 browser page above it after the sign-in. The launcher's icon shows the screen that was left, and the recent
 apps list the app once.
+
+## 15. An event while the page loads again
+
+```sh
+in "(location.reload(), 'asked')"; adb shell input keyevent KEYCODE_HOME
+```
+
+At once share a PDF from the Files app into the app. The question about it appears when the page is up. The
+same with "Don't keep activities" on: share, and leave the app by the Home button before the question is
+there; it is there on the way back.
+
+## 16. Leaving
+
+Settings, "Sign out". The app shows its start screen with "Sign in", not an empty page, and:
+
+```sh
+in "[location.pathname, (await Capacitor.Plugins.Phone.account()).state, (await indexedDB.databases()).length, localStorage.length]"
+adb shell run-as com.terramentor.app.dev cat shared_prefs/phone.xml
+```
+
+The state is `out`, the prefs hold no address and no due times, the widget says "Sign in", and the log has
+one `POST /site/app/sign-out`.
+
+## 17. The widget
+
+In every size it can take, light and dark, at 100% and 200% text (`adb shell settings put system font_scale 2.0`),
+with 7, 128 and 1234 reviews due, with nothing due and signed out: every digit is there, and no text runs into
+the mark or out of the box. Again in German and in Arabic. On Android 11 or older, turn the phone on its side too.

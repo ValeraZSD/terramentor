@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -79,6 +80,12 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/review_widget" />
         </receiver>
+
+        <!-- A library's, open to other callers; the app ships no profile for it to install. -->
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
 
         <!-- Hands one downloaded file to the app that opens it. -->
         <provider

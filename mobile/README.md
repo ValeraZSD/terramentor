@@ -27,7 +27,9 @@ cd android
 
 `tmHost` is the site's host name, with a port if it is not 443. The site must be served over https and
 let `com.terramentor.app.dev` sign in. A debug build also trusts certificates the
-phone's owner installed. The app is `android/app/build/outputs/apk/debug/app-debug.apk`; it installs
+phone's owner installed. Android 17 keeps apps away from addresses on the local network: give the site a
+public address, or build for a host name that points at 127.0.0.1 and run `adb reverse tcp:<port> tcp:<port>`.
+The app is `android/app/build/outputs/apk/debug/app-debug.apk`; it installs
 beside the released one, as "Terramentor dev".
 
 Run `prepare-client` again after every client build. Do not run `cap sync` or `cap copy`: they put

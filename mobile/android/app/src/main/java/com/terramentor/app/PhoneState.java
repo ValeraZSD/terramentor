@@ -1,5 +1,6 @@
 package com.terramentor.app;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.time.DateTimeException;
@@ -10,7 +11,11 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** What the app remembers outside the page: whose reviews it counts, their times, and the reminder. The session itself is not here. */
+/**
+ * What the app remembers outside the page: whose reviews it counts, their times, and the reminder. The session itself is not here.
+ * Written with `commit`: the phone may end the app right after an alarm or a sign-out, and a lost write would ring twice or keep an account.
+ */
+@SuppressLint("ApplySharedPref")
 final class PhoneState {
 
     private static final String DEFAULT_TIME = "09:00";
