@@ -5,6 +5,7 @@ import { addAssistantCard, undoAssistantCard } from '../assistantWrites.js';
 import { applyAssistantEdit, currentValues, editBySource, EditError, saveAssistantAttachment, saveAssistantLink, undoAssistantEdit } from '../assistantEdits.js';
 import { checkCards, checkLink, peekLink } from '../assistantChecks.js';
 import { applyOutline, planOutline } from '../outlineEdits.js';
+import { applyPressed } from '../settingChanges.js';
 import { addRememberLine, checkRememberLine, undoRememberLine } from '../rememberLine.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
@@ -88,6 +89,19 @@ app.post('/api/assistant/edits/:id/undo', (req, res) => {
     try {
         res.json(undoAssistantEdit(req.params.id));
     } catch (e) {
+        sendEditError(res, e);
+    }
+});
+
+// A setting or a search link the assistant prepared (server/settingChanges.js):
+// the press sends the change as it was drawn, the value it replaces included, and
+// it is judged again here. 409 when that value is no longer there, with the change
+// against what is there now. Undo is /api/assistant/edits/:id/undo, like the rest.
+app.post('/api/assistant/settings', (req, res) => {
+    try {
+        res.json({ change: applyPressed(req.body) });
+    } catch (e) {
+        if (!(e instanceof EditError) && e?.status) return res.status(e.status).json(errorBody(e, e.status));
         sendEditError(res, e);
     }
 });

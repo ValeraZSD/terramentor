@@ -45,6 +45,7 @@ import { persistDocument } from './stagedDocuments.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { KeyedError } from './clientError.js';
 import { undoOutline } from './outlineEdits.js';
+import { undoSettingEdit } from './settingChanges.js';
 
 /** What a saved link's title is cut to. */
 export const LINK_TITLE_MAX = 200;
@@ -265,6 +266,7 @@ export function undoAssistantEdit(editId) {
     if (rec.kind === 'link') return undoLink(rec);
     if (rec.kind === 'attachment') return undoAttachment(rec);
     if (rec.kind === 'outline') return undoOutline(rec);
+    if (rec.kind === 'setting' || rec.kind === 'search_link') return undoSettingEdit(rec);
     const k = KINDS[rec.kind];
     const row = k?.read(rec.target_id);
     if (!row) return { gone: true };

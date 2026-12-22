@@ -28,6 +28,10 @@
 //               percent the page shows n/100 as a percent; 0 is refused (it reads
 //                       as "never set")
 //               times   the value is a multiple ("×2")
+//               levels  the page shows a slider's level, 1 upwards, for these stored
+//                       values (src/utils/pagePattern.ts); the assistant speaks levels too
+//               words   what to call the values to the model, where "on" and "off"
+//                       would read the wrong way round
 //               lists   for a comma-separated row: what it is a list OF, said to the model
 //   leave     the entry's rows change_setting does not take, each with why
 //
@@ -39,7 +43,8 @@
 import { k } from './clientError.js';
 
 /**
- * @typedef {{ label: string, values?: Record<string, string>, offer?: string[], percent?: boolean, times?: boolean, lists?: string }} GuideRow
+ * @typedef {{ label: string, values?: Record<string, string>, offer?: string[], percent?: boolean, times?: boolean, lists?: string,
+ *   levels?: readonly string[], words?: Record<string, string> }} GuideRow
  * @typedef {{ does: string, changes: string, act?: 'marker' | 'apply' | 'ask' | 'links', readOnly?: string,
  *   rows?: Record<string, GuideRow>, leave?: Record<string, string> }} GuideEntry
  */
@@ -73,13 +78,14 @@ export const SETTINGS_GUIDE = {
                     school: k("School"), animals: k("Animals"), shapes: k("Shapes"), dots: k("Dots"), custom: k("Your design"), photo: k("Your photo") },
                 // A design is drawn and a photo is chosen on the page: neither is a word to pick.
                 offer: ['none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots'] },
-            page_pattern_strength: { label: k("Pattern strength") },
-            page_pattern_size: { label: k("Pattern size") },
-            page_pattern_spacing: { label: k("Pattern spacing") },
+            page_pattern_strength: { label: k("Pattern strength"), levels: ['10', '20', '30', '40', '50', '60', '70', '80', '90', '100'] },
+            page_pattern_size: { label: k("Pattern size"), levels: ['64', '80', '100', '125', '156', '195', '244', '305', '381', '477'] },
+            page_pattern_spacing: { label: k("Pattern spacing"), levels: ['90', '100', '120', '140', '165', '195', '230', '270', '320', '375'] },
         } },
-    'bottom-bar-names': { act: 'apply', does: 'Whether the phone\'s bottom bar shows each place\'s name under its icon. The row is phone_nav_icons_only, so on means icons alone and off means the names are shown.',
+    'bottom-bar-names': { act: 'apply', does: 'Whether the phone\'s bottom bar shows each place\'s name under its icon.',
         changes: 'The bottom bar on a phone, nothing else.',
-        rows: { phone_nav_icons_only: { label: k("Names in the bottom bar"), values: { true: k("Off"), false: k("On") } } } },
+        rows: { phone_nav_icons_only: { label: k("Names in the bottom bar"), values: { true: k("Off"), false: k("On") },
+            words: { true: 'icons only', false: 'names shown' } } } },
     language: { act: 'marker', does: 'The language of the app\'s own buttons and labels.', changes: 'The interface only. Courses, notes and cards keep their own language.' },
     numbers: { act: 'marker', does: 'How numbers are written: the decimal mark and the thousands separator.', changes: 'How numbers are shown on every screen, not what they are.' },
 

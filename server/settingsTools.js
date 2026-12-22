@@ -32,13 +32,15 @@ const TEXT_QUOTE = 400;
 /** How many settings one `read_settings` call names, at most. */
 const READ_MAX = 40;
 
-const FEED_NAME = {
+/** Each row the feed reads, by the name `getFeedSettings` gives it. */
+export const FEED_NAME = {
     feed_focus_total: 'focusTotal', feed_focus_per_project: 'focusPerProject', feed_due_per_day: 'dueReviewsPerDay',
     feed_new_per_project: 'newCardsPerProjectPerDay', feed_recall_per_batch: 'recallPerBatch', feed_max_parts: 'maxParts',
     feed_practice: 'practice', feed_widgets: 'widgets', feed_prepare_check: 'prepareCheck',
     feed_prepare_cards: 'prepareCards', feed_draw_ahead: 'drawAhead',
 };
-const GATE_NAME = {
+/** Each row of the mastery gate, by the name `getGateConfig` gives it. */
+export const GATE_NAME = {
     mastery_gate_mode: 'mode', mastery_threshold: 'threshold', mastery_check_pass: 'checkPass',
     mastery_check_size: 'checkSize', decay_days: 'decayDays',
 };
@@ -92,7 +94,7 @@ export const READABLE_KEYS = Object.freeze([...new Set(SETTINGS_INDEX.filter(e =
  * line breaks (a profile could otherwise draw a fake "- id:" entry) and no
  * `[[`, which would read as a marker.
  */
-const flat = (text) => text.replace(/\s+/g, ' ').replace(/\[(?=\[)/g, '[ ').replace(/\](?=\])/g, '] ').trim();
+export const flat = (text) => text.replace(/\s+/g, ' ').replace(/\[(?=\[)/g, '[ ').replace(/\](?=\])/g, '] ').trim();
 const show = (v) => (typeof v === 'boolean' ? (v ? 'on' : 'off') : flat(String(v)));
 
 /**

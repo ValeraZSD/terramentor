@@ -177,6 +177,9 @@ console.log('\n2b. the guide: what each setting does, and who may change it');
         if (kind === 'switch' && !values.every(v => named.includes(v))) wrong.push(`${key}: no name for one side`);
         if (kind === 'list' && (!row.lists || !named.every(v => accepts(key, v)) || [...named].sort().join() !== [...VISUAL_KIND_IDS].sort().join())) wrong.push(`${key}: not the kinds there are`);
         if (kind === 'fraction' && !row.percent) wrong.push(`${key}: a fraction the page shows as a percent`);
+        if (row.levels && (kind !== 'number' || row.levels[0] !== String(SETTINGS[key].validate.allows.min) || row.levels.at(-1) !== String(SETTINGS[key].validate.allows.max)
+            || !row.levels.every(v => accepts(key, v)))) wrong.push(`${key}: levels off the row's range`);
+        if (row.words && JSON.stringify(Object.keys(row.words)) !== JSON.stringify(named)) wrong.push(`${key}: words for other values`);
         if ((row.offer ?? []).some(v => !accepts(key, v) || !named.includes(v))) wrong.push(`${key}: offers what the row refuses`);
         if (!['choice', 'switch', 'list', 'fraction', 'number', 'colour'].includes(kind)) wrong.push(`${key}: no way to say a ${kind}`);
     }
@@ -185,6 +188,14 @@ console.log('\n2b. the guide: what each setting does, and who may change it');
     const missing = [...new Set(words.filter(w => !(w in en)))];
     check('every name in the guide is a key in en.json', missing.length === 0, missing.join(' | '));
     const pages = readdirSync(join(ROOT, 'src'), { recursive: true }).filter(f => /\.tsx?$/.test(f) && /settingsGuide/.test(read(join('src', f))));
+    // The slider's levels are the page's, computed there.
+    const pattern = await (await import('./lib/bundleTs.mjs')).bundleTs('src/utils/pagePattern.ts', scratch, { what: 'the pattern levels', platform: 'node', needs: ['storedPatternStrength', 'storedPatternSize', 'storedPatternSpacing'] });
+    if (pattern) {
+        const rows = SETTINGS_GUIDE.background.rows;
+        const off = [['page_pattern_strength', pattern.storedPatternStrength], ['page_pattern_size', pattern.storedPatternSize], ['page_pattern_spacing', pattern.storedPatternSpacing]]
+            .filter(([key, stored]) => rows[key].levels.length !== 10 || rows[key].levels.some((v, i) => v !== stored(i + 1)));
+        check('a pattern level is stored as the page stores it', off.length === 0, off.map(x => x[0]).join(', '));
+    }
     check('no page bundles the guide', pages.length === 0, pages.join(', '));
 }
 

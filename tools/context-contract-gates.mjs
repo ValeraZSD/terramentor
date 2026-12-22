@@ -403,6 +403,7 @@ const NOT_DRIVEN = {
     'assistant.continue': 'the assistant',
     'assistant.lookup_decision': 'the assistant',
     'remember.check': 'one sentence offered for About you, no topic context: tools/remember-line-gates.mjs',
+    'settings.asked': 'whether their typed words ask for one change to a setting, no topic context: tools/setting-changes-gates.mjs',
     'instrument.build': 'the practice builder: a tool loop of its own, tools/instrument-model-gates.mjs',
     'instrument.verify': 'checks one item of an instrument from what a learner sees: no topic context',
     'instrument.verify_blind': 'the same item without its picture',
