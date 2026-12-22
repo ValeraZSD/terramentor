@@ -20,6 +20,7 @@ import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
 import JobModelsSection from './JobModelsSection';
 import LabsPanel from './LabsPanel';
+import { phoneApp } from '../../phoneApp';
 import { switchSaver } from '../../utils/switchSaver';
 import { failureText } from '../../utils/failureText';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
@@ -802,7 +803,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 emb={emb}
             />
 
-            <LabsPanel active={active} snapshot={snapshot} />
+            {/* The screen teacher needs a screen to share, which a phone app's page is never given. */}
+            {!phoneApp() && <LabsPanel active={active} snapshot={snapshot} />}
         </>
     );
 }

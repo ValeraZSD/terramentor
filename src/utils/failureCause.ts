@@ -1,5 +1,6 @@
 import type { AITaskFailure, LessonWrite } from '../types';
 import { k } from '../i18n';
+import { phoneApp } from '../phoneApp';
 
 /** What a failure record must carry for a cause to be named: the message, and
  *  whichever of the record's facts the thrower knew. */
@@ -33,9 +34,10 @@ const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message ||
 
 /** Where the learner adds credit, for the providers whose page is known: the
  *  one OpenRouter's own 402 names. Read from the endpoint's host, never from a
- *  link in the reply's body, which any endpoint could fill. */
+ *  link in the reply's body, which any endpoint could fill. None in the phone
+ *  app: it sends nobody to pay elsewhere. */
 export function addCreditUrl(f: FailureFacts | null | undefined): string | null {
-    if (!f || !outOfCredit(f)) return null;
+    if (!f || !outOfCredit(f) || phoneApp()) return null;
     let host = '';
     try { host = new URL(f.endpoint || '').hostname; } catch { return null; }
     return host === 'openrouter.ai' || host.endsWith('.openrouter.ai') ? 'https://openrouter.ai/settings/credits' : null;

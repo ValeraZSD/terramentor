@@ -1,5 +1,6 @@
 import { k } from '../../../i18n';
 import type { ConnectionFailure, ConnectionKind } from '../../../api';
+import { phoneApp } from '../../../phoneApp';
 
 /**
  * Every way to connect a model, as the learner meets it: a name, one line on
@@ -83,6 +84,10 @@ export const PROVIDER_GROUPS: ProviderGroup[] = [
     { id: 'key', title: k("Paste an API key"), hint: k("Each needs a key made on that company's website.") },
     { id: 'local', title: k("Run it yourself") },
 ];
+
+/** The line under a provider's name. In the phone app OpenRouter has none: it
+ *  is connected on the website, and the app sends nobody to pay elsewhere. */
+export const blurbOf = (p: ProviderInfo): string | null => (p.kind === 'openrouter' && phoneApp() ? null : p.blurb);
 
 export const providerOf = (kind: ConnectionKind) => PROVIDERS.find(p => p.kind === kind) ?? PROVIDERS[PROVIDERS.length - 1];
 

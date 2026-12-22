@@ -29,7 +29,8 @@ const RETURN_KEY = 'terramentor-openrouter-return';
 export async function connectOpenRouter(returnTo: string): Promise<void> {
     const phone = phoneApp();
     if (phone) {
-        try { await phone.openOutside({ url: `${window.location.origin}/settings#ai` }); }
+        // The site by its name: the page's own address in the app need not be the site's.
+        try { await phone.openOutside({ url: `https://${(await phone.info()).host}/settings#ai` }); }
         catch { throw new Error(i18n.t("Could not open the website.")); }
         return;
     }

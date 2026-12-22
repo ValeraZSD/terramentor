@@ -8,7 +8,7 @@ import ModelPicker from '../../ModelPicker';
 import { api, type ConnectionKind, type ConnectionKindRules, type ConnectionTest, type ConnectionsResponse, type OllamaModel, type SavedConnection } from '../../../api';
 import { phoneApp } from '../../../phoneApp';
 import { connectOpenRouter } from '../../../utils/openRouterConnect';
-import { FAILURE_TEXT, REGION_KEY_HINT, limitLinkOf, providerOf } from './providers';
+import { FAILURE_TEXT, REGION_KEY_HINT, blurbOf, limitLinkOf, providerOf } from './providers';
 import ProviderPicker from './ProviderPicker';
 
 type Step = 'pick' | 'form' | 'model';
@@ -99,6 +99,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
     }, [open, initialKind, editing?.id, choosingFor?.id]);
 
     const info = providerOf(kind);
+    const blurb = blurbOf(info);
     const rules = kinds?.[kind];
     const regions = rules?.regions ?? [];
     // Asked up front where the lab documents no model list; anywhere else only
@@ -287,7 +288,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
 
             {step === 'form' && (
                 <form id={formId} className="space-y-4" onSubmit={e => { e.preventDefault(); if (kind !== 'chatgpt') void submit(); }}>
-                    <p className="text-sm text-slate-600 dark:text-slate-300">{t(info.blurb)}</p>
+                    {blurb && <p className="text-sm text-slate-600 dark:text-slate-300">{t(blurb)}</p>}
 
                     {/* The one step a form cannot do for you: Ollama has to be on
                         the computer first, so the link sits where Ollama is
@@ -312,10 +313,11 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                         <div className="space-y-2">
                             {/* What it costs, said before the press, as the
                                 ChatGPT row does: "what would it cost me" was
-                                the first question an outside reader asked. */}
-                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                                the first question an outside reader asked.
+                                Not in the phone app (providers.ts blurbOf). */}
+                            {!phoneApp() && <p className="text-sm text-slate-600 dark:text-slate-300">
                                 {t("OpenRouter has no subscription: you add credit on openrouter.ai, and each model charges its own price for the text it reads and writes (a few are free, with a daily limit).")}
-                            </p>
+                            </p>}
                             <Button
                                 variant="primary"
                                 onClick={() => { connectOpenRouter('/settings#ai').catch((e: any) => setError(e?.message || t("Could not connect OpenRouter"))); }}
