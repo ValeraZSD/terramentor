@@ -14,7 +14,7 @@ const app = routeTable('bulkGeneration');
 
 app.get('/api/projects/:id/bulk-candidates', (req, res) => {
     const projectId = Number(req.params.id);
-    if (!Number.isInteger(projectId)) return res.status(400).json(keyed('Bad project id'));
+    if (!Number.isInteger(projectId)) return res.status(400).json(keyed('Bad course id'));
     try {
         res.json({
             candidates: bulkCandidates(projectId),

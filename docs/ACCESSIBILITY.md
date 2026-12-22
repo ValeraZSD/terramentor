@@ -123,8 +123,8 @@ Elsewhere in the app:
 - The assistant labels each message with who wrote it and announces an answer once, when it
   has finished streaming.
 - A list item or card that can be dragged can also be moved without a drag: Move earlier and Move later
-  in an item's menu, or the arrow keys on its handle, with the item and its new place
-  announced.
+  in an item's menu (on the Courses page, the arrows on each row in Reorder), or the arrow keys
+  on its handle, with the item and its new place announced.
 - Course text (lessons, feed cards, flashcards) carries the course's language, so a screen
   reader reads a Dutch course with a Dutch voice in an English interface.
 - Maths is drawn by KaTeX, which also writes it as MathML for screen readers. Copying a

@@ -175,7 +175,7 @@ export const BUILTIN_PROVIDERS = [
         manifest: {
             id: 'wikipedia', kind: KIND_SEARCH_PROVIDER, label: 'Look up on Wikipedia', icon: 'book',
             name: 'Wikipedia',
-            description: 'Opens in the project\'s study language when set.',
+            description: 'Opens in the course\'s study language when set.',
             urlTemplate: 'https://{lang}.wikipedia.org/w/index.php?search={query}',
             surfaces: ['topic'],
         },

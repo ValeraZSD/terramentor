@@ -78,7 +78,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : a.tool === 'find_photos' ? tr("Looked for photos of")
                         // A label, not a verb: "Read the state of" before a
                         // quoted name has an English word order.
-                        : a.tool === 'project_state' ? tr("Project state")
+                        : a.tool === 'project_state' ? tr("Course state")
                             : a.tool === 'list_documents' ? tr("Listed the documents in")
                                 : a.tool === 'read_document' ? tr("Read the document")
                                     : a.tool === 'read_topic' ? tr("Read the topic")
@@ -175,7 +175,7 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
             case 'project_state':
                 return names.length && names.length <= 2
                     ? tr("looked up {{names}}", { names: named })
-                    : tr("looked up {{count}} projects", { count: names.length || count });
+                    : tr("looked up {{count}} courses", { count: names.length || count });
             case 'list_documents':
                 return names.length && names.length <= 2
                     ? tr("listed the documents in {{names}}", { names: named })

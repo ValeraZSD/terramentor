@@ -2683,12 +2683,12 @@ export interface SearchSuggestion {
     status: string;
 }
 /**
- * One project's row of `GET /api/schedule/overview`, read by the dates strip on
- * its Projects card (`schedule/ProjectDates.tsx`).
+ * One project's row of `GET /api/schedule/overview`, read by the Projects page's
+ * line about courses behind schedule (`projects/behind.ts`).
  *
  * Carries BOTH the declared project window (`start_date`/`deadline`) and the
  * true extent of its scheduled leaves, because the two can disagree and the
- * strip's job is to say so ("Some topics are planned outside these dates")
+ * page's job is to say so ("Some topics are planned outside the course's dates")
  * rather than hide it behind one tidy range.
  */
 export interface ScheduleOverviewRow {
