@@ -88,8 +88,9 @@ export function setLiveEngineForTest(/** @type {typeof realEngine | null} */ fn)
 let current = null;
 
 /**
- * Ends the running session, if there is one, while the database is still open: the server stops
- * by Quit, Ctrl+C or a closed desktop window, and that session's row and record are kept as on End.
+ * Ends the running session, if there is one, while the database is still open, when the server
+ * stops through `shutdownProcess` (Quit or a closed window in the desktop app, a signal where the
+ * launcher handles signals): that session's row and record are kept as on End.
  */
 export function endLiveSession(/** @type {string} */ reason = 'shutdown') {
     try { current?.end(reason); } catch (err) { console.error('[live] the session did not end cleanly:', /** @type {Error} */ (err)?.message); }
