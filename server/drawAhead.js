@@ -94,7 +94,7 @@ async function draw({ kind, brief, hash, signal, emit, retry, restart }) {
             if (signal?.aborted) return { cancelled: true };
             const transient = retry?.when(error) === true;
             if (attempt === 0 && transient) {
-                console.warn(`[DrawAhead] Transient failure drawing ${kind === 'p5' ? 'a simulation' : 'an animation'}, retrying once: ${error?.message}`);
+                console.warn(`[DrawAhead] Transient failure drawing ${kind === 'p5' ? 'a simulation' : kind === 'scene3d' ? 'a 3D model' : 'an animation'}, retrying once: ${error?.message}`);
                 restart();
                 await waitOrCancel(retry.delayMs, signal);
                 if (signal?.aborted) return { cancelled: true };
