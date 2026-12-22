@@ -2488,7 +2488,10 @@ ok('the marks layer exists (src/components/PhotoMarks.tsx)', typeof marksLayer?.
 {
     const layer = readFileSync(join(srcRoot, 'components/PhotoMarks.tsx'), 'utf8'), css = readFileSync(join(srcRoot, 'index.css'), 'utf8');
     const vars = [...new Set(layer.match(/var\(--[\w-]+/g) ?? [])].map(v => v.slice(4));
-    const set = vars.map(v => (css.match(new RegExp(`${v}:\\s*\\d+ \\d+ \\d+;`, 'g')) ?? []).length);
+    const times = (text, v) => (text.match(new RegExp(`${v}:\\s*\\d+ \\d+ \\d+;`, 'g')) ?? []).length;
+    // Once in the whole file, and that once on `:root` alone: under `.dark` the light theme would have none.
+    const root = (css.match(/^:root \{[^}]*\}/gm) ?? []).join('\n');
+    const set = vars.map(v => (times(css, v) === 1 ? times(root, v) : 0));
     ok('its colours are the photo\'s own, each set once for every theme', vars.length === 3 && set.every(n => n === 1)
         && !/(?:bg|text|border)-(?:slate|white|accent)/.test(layer), JSON.stringify({ vars, set }));
 }
