@@ -36,9 +36,10 @@ A new library opens on two or three short steps, and then on **New course**:
    only with **Keep running in the background** on as well. It is the same switch as Settings →
    Library & about → *This computer*.
 2. **About you**: what you do and what you already know, in one optional field. It is sent with
-   each request to the model, so your first course starts at your level. Skip it, and Today asks
-   once more after your first lesson, on a card you can close for good. Write or change the text
-   at any time in Settings → Learning → *Learner profile*.
+   your lesson and chat requests, so both are more personal from the first course on, and your
+   answers shape the app further as you study. Skip it, and Today asks once more after your first
+   lesson, on a card you can close for good. Write or change the text at any time in Settings →
+   Learning → *Learner profile*.
 3. **A model.** The model writes every lesson, diagram and question, so this is the step that
    matters. **Connect OpenRouter** signs you in at openrouter.ai and brings back a key you own
    (you can cap or revoke it there); or paste a key for OpenAI or another OpenAI-compatible

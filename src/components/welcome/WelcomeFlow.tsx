@@ -245,7 +245,7 @@ export default function WelcomeFlow() {
                         <div className="space-y-5">
                             <div>
                                 <h1 ref={title} tabIndex={-1} className="outline-none text-2xl font-semibold text-strong">{t("About you")}</h1>
-                                <p className="mt-2 text-base text-secondary">{t("A few lines let new lessons start at your level.")}</p>
+                                <p className="mt-2 text-base text-secondary">{t("A few lines make your lessons and chats more personal right away. The more you study, the better the app fits you.")}</p>
                             </div>
                             <Field label={t("What do you do, and what do you already know?")}>
                                 {id => (
