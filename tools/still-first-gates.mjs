@@ -174,7 +174,8 @@ await esbuild.build({
             import { createRoot } from 'react-dom/client';
             import VisualBlock from './src/components/visuals/VisualBlock';
             import renderAnimation from './src/components/visuals/renderAnimation';
-            import { listenWhileShown, buildSketchDoc } from './src/components/visuals/renderP5';
+            import { buildSketchDoc } from './src/components/visuals/renderP5';
+            import { listenWhileShown } from './src/components/visuals/frameListen';
             import { readVisualPalette } from './src/components/visuals/palette';
             globalThis.__listenWhileShown = listenWhileShown;
             globalThis.__buildSketchDoc = buildSketchDoc;
@@ -806,8 +807,11 @@ console.log('\n--- p5: a sketch being redrawn off screen still pauses while it s
     } finally {
         window.removeEventListener = realRemove;
     }
-    const p5 = read('src/components/visuals/renderP5.ts');
-    check('…and the renderer listens to its shown sketch that way', /const stopListening = listenWhileShown\(frame, onMessage\);/.test(p5) && /return \(\) => \{\s*stopListening\(\);\s*stopShowing\(\);\s*\};/.test(p5));
+    // Both sandbox renderers, the sketch and the 3D scene, share the listener (frameListen.ts).
+    for (const file of ['renderP5.ts', 'renderScene3d.ts']) {
+        const src = read(`src/components/visuals/${file}`);
+        check(`…and ${file} listens to its shown frame that way`, /const stopListening = listenWhileShown\(frame, onMessage\);/.test(src) && /return \(\) => \{\s*stopListening\(\);\s*stopShowing\(\);\s*\};/.test(src));
+    }
 }
 
 console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
@@ -1134,7 +1138,9 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('the shell keeps a paused drawing held through a redraw of it, never through a new source\'s', /const arrivesStill = \(\) => STILL_KINDS\.has\(kind\)\s*&& \(pausedRef\.current === sourceGenRef\.current \|\| !motionAskedRef\.current/.test(block)
         && /pausedRef\.current = shownGenRef\.current;/.test(block)
         && /if \(cancelled && pausedRef\.current === sourceGenRef\.current\) setRenderNonce\(/.test(block));
-    check('the shell holds both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
+    // A 3D scene is in the set, but its renderer holds only one that moves
+    // (renderScene3d: `ctx.still && probed.moves`); a still one is there to turn.
+    check('the shell holds the kinds that can move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5', 'scene3d'\]\)/.test(block));
     const css = read('src/index.css');
     const overlay = read('src/components/ui/PlayOverlay.tsx');
     // The mark grown under a resting pointer and keeping that size as it fades, the Play

@@ -21,7 +21,7 @@ import { httpStatusOf } from './failureFacts.js';
  * A person pressing Build is never refused.
  */
 
-const BUILD_KINDS = new Set(['widget', 'animation', 'p5']);
+const BUILD_KINDS = new Set(['widget', 'animation', 'p5', 'scene3d']);
 
 /**
  * The recorded failure for this build, under any model.

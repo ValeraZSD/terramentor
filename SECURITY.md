@@ -566,8 +566,10 @@ different cases, covered with the other limits under "What is NOT protected".
   either way, and if OpenAI does not confirm the sign-out the app says so and points to ChatGPT's
   own settings, where the app can be disconnected. Because the callback is
   `127.0.0.1`, the sign-in works only in a browser on the computer the app runs on.
-- **AI-generated visuals run sandboxed, and cannot send anything out.** p5 sketches and
-  compiled widgets execute in `<iframe sandbox="allow-scripts">` with no same-origin access.
+- **AI-generated visuals run sandboxed, and cannot send anything out.** p5 sketches, 3D scenes
+  and compiled widgets execute in `<iframe sandbox="allow-scripts">` with no same-origin access.
+  A 3D scene's library, three.js, is bundled into the app at build time and written into the
+  frame's document with the scene; the frame loads nothing from an address to get it.
   The frame loads `/sandbox.html` (`server/sandboxFrame.js`), served with a policy of its own,
   and the page posts the sketch or widget document into it: a frame built from `srcdoc` would
   inherit the page's `script-src 'self'` and could not run the inline script it is made of.
@@ -580,8 +582,8 @@ different cases, covered with the other limits under "What is NOT protected".
   frame's own policy cannot. And the frame's
   first script removes WebRTC, which no Content-Security-Policy covers, and removes any frame
   the code writes inside its own, which would start with WebRTC intact
-  (`src/components/visuals/sandboxLockdown.ts`). A newly built widget or a sketch whose code
-  names one of these ways out is also sent back to be fixed before it runs
+  (`src/components/visuals/sandboxLockdown.ts`). A newly built widget, or a sketch or 3D scene
+  whose code names one of these ways out, is also sent back to be fixed before it runs
   (`server/leavingFrame.js`); a widget built before that check relies on the three layers
   alone. Pinned by `tools/widget-csp-gates.mjs`; the browser half was measured with a local
   listener: a navigation stopped in Edge, Firefox and WebKit; a WebRTC packet, sent directly,
@@ -1641,7 +1643,13 @@ proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp`
 refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
 template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
 neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
-config sets that option, so it was not reachable).
+config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 8.1.1 through
+`rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
+courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
+through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
+7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing), `postcss-selector-parser` 6.1.5
+→ 6.1.6 (slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
+`@modelcontextprotocol/node` (a path mix-up in its AWS Lambda adapters, which are not used here).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 
