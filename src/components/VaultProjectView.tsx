@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { saveBlob } from '../utils/openOrSave';
+import { exportBundleToFile } from '../utils/projectFiles';
 import VaultPanel from './VaultPanel';
 import Checkbox from './Checkbox';
 import { Upload, Loader2, Check, Layers } from 'lucide-react';
@@ -50,8 +51,7 @@ export default function VaultProjectView() {
         setShowOptions(false);
         setExporting(true);
         try {
-            const { blob, filename } = await api.exportBundle(project.id, { includeNotes, includeProgress });
-            await saveBlob(blob, filename);
+            await exportBundleToFile(project.id, { includeNotes, includeProgress });
         } catch (e: any) {
             addToast('error', t("Export failed"), e.message);
         } finally {

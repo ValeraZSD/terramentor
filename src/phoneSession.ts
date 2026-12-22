@@ -24,14 +24,22 @@ const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listen
 
 export const usePhoneSession = (): PhoneSession => useSyncExternalStore(subscribe, current);
 
+/** An app answers at once; one silent for this long cannot say. */
+const ACCOUNT_WAIT_MS = 3000;
+
 /** Ask the app who is signed in, before anything is asked of the site. */
 export async function askPhoneSession(): Promise<void> {
     const phone = phoneApp();
     if (!phone || current() !== 'asking') return;
-    let next: PhoneSession;
     // An app that cannot say leaves it to the site's first answer.
-    try { next = (await phone.account()).state; } catch { next = 'in'; }
+    const unsaid = new Promise<PhoneSession>((resolve) => { setTimeout(() => resolve('in'), ACCOUNT_WAIT_MS); });
+    const next = await Promise.race([phone.account().then((a): PhoneSession => a.state, (): PhoneSession => 'in'), unsaid]);
     if (current() === 'asking') set(next);
+}
+
+/** The app says who is signed in. A sign-in reloads the page by itself; a sign-out is taken here. */
+export function takeAccount(accountId: string | null): void {
+    if (accountId === null && phoneApp() && !phoneSignedOut()) set('out');
 }
 
 /** The app knows it is not signed in: a request could only be refused. */

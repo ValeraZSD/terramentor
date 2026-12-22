@@ -65,7 +65,7 @@ await require('esbuild').build({
                 contents: `export const useStore = (sel) => sel(globalThis.__store);`, loader: 'js',
             }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
-                contents: `export const api = { exportBundle: async (id, opts) => { globalThis.__calls.push(['exportBundle', id, opts]); return { blob: new Blob(['x']), filename: 'x.studyvault' }; } };`,
+                contents: `export const api = { bundlePath: (id) => '/projects/' + id + '/bundle', exportBundle: async (id, opts) => { globalThis.__calls.push(['exportBundle', id, opts]); return { blob: new Blob(['x']), filename: 'x.studyvault' }; } };`,
                 loader: 'js',
             }));
             build.onLoad({ filter: /^panel-stub$/, namespace: 'stub' }, () => ({

@@ -198,12 +198,12 @@ section('The vault list writes a file size with the reader\'s separator');
     // `humanSize` is private to VaultPanel, so its source is lifted out and run
     // with the real `formatNumber` standing in for `num`.
     const panel = readFileSync(join(repoRoot, 'src/components/VaultPanel.tsx'), 'utf8');
-    const body = /function humanSize\([\s\S]*?\n\}/.exec(panel)?.[0];
-    check('VaultPanel has a humanSize to lift', !!body);
-    if (body) {
-        const js = esbuild.transformSync(body, { loader: 'ts' }).code;
-        const sizeWith = (style) => new Function('num', `${js}\nreturn humanSize;`)(
-            (v, o) => fmt.formatNumber(v, style, o));
+    check('VaultPanel writes sizes with the shared helper', /import \{ humanSize \} from '\.\.\/utils\/fileSize'/.test(panel));
+    {
+        const js = esbuild.transformSync(readFileSync(join(repoRoot, 'src/utils/fileSize.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code;
+        const lifted = { exports: {} };
+        new Function('module', 'exports', js)(lifted, lifted.exports);
+        const sizeWith = (style) => (bytes) => lifted.exports.humanSize(bytes, (v, o) => fmt.formatNumber(v, style, o));
         check('1.5 MB is written 1,5 MB under a comma-decimal style', sizeWith('1.234,5')(1572864) === '1,5 MB', sizeWith('1.234,5')(1572864));
         // Only the comma row above fails on the old toFixed() code. The next
         // three pass on it as well: they guard what the rewrite must keep.

@@ -38,6 +38,7 @@ import { isPhotoPromptCard } from '../utils/photoCard';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
 import { useServerDown } from '../hooks/useServerDown';
+import { handOverReviews } from '../utils/dueHandOver';
 import { lostWithServer, serverDown } from '../utils/serverReach';
 import { ConnectionLine, RateLaterNote } from './ConnectionLine';
 
@@ -277,6 +278,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // from under the learner because its parent re-rendered.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId]);
+
+    // The phone's reminder counts from what this session leaves due.
+    useEffect(() => handOverReviews, []);
 
     const loadDueCards = async () => {
         setLoading(true);

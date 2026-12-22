@@ -24,7 +24,7 @@ import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { cx } from '../ui/vocabulary';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
-import type { NumberOptions } from '../../utils/numberFormat';
+import { humanSize } from '../../utils/fileSize';
 import { serverText } from '../../utils/serverText';
 import { READ_REASON, READ_REASON_OTHER } from '../shortCourses/readReasons';
 import type { ShortReadFail } from '../shortCourses/shortCourseTypes';
@@ -45,15 +45,12 @@ export interface SourceFile {
     error?: string;
     /** A link: what was pasted, read again by Try again. */
     url?: string;
+    /** A file given from outside the window, so the learner cannot pick it
+     *  again: sent again by Try again. */
+    file?: File;
     /** A link that could not be read: why, and the way on the reader offers. */
     fail?: ShortReadFail;
 }
-
-/** The digits follow the interface language (`fmt`); KB and MB are the symbols. */
-const humanSize = (bytes: number, fmt: (value: number, options?: NumberOptions) => string) =>
-    bytes < 1024 * 1024
-        ? `${fmt(Math.max(1, Math.round(bytes / 1024)))} KB`
-        : `${fmt(bytes / 1024 / 1024, { decimals: 1 })} MB`;
 
 /** Material the run can build from: read, with text in it. */
 export const usableSource = (f: SourceFile) => f.status === 'done' && !!f.doc?.ok && !f.doc.noText;
@@ -162,7 +159,7 @@ async function droppedFiles(dt: DataTransfer): Promise<{ loose: File[]; inFolder
     return { loose, inFolder };
 }
 
-/** What the window does with a failed link's way on. */
+/** What the window does with a failed row's way on. */
 export interface LinkFixes {
     onRetry: (key: string) => void;
     onTranscript: (key: string, text: string) => void;
@@ -473,6 +470,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         icon = refusedIcon(isLink);
         line = whyRefused(file, t);
         tone = PROBLEM_REASON;
+        if (file.error && file.file) fix = <Button size="sm" variant="neutral" onClick={() => fixes.onRetry(file.key)}>{t("Try again")}</Button>;
     } else if (doc?.ok && doc.noText) {
         // Not drawn as an error: an amber triangle on a screen about to be
         // confirmed read as "I did something wrong", amber text as a failure.

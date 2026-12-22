@@ -4,6 +4,7 @@ import { SearchProvider } from './utils/searchProviders';
 import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
+import { phoneApp } from './phoneApp';
 import { takeSignedOut } from './phoneSession';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
@@ -252,15 +253,18 @@ const patchThemeCache = (patch: ThemeCache) => {
     } catch { /* private mode — the cache is an optimisation, never a requirement */ }
 };
 
-/** Theme to start with: the last one this device saw, else light. */
+/** Theme to start with: the last one this device saw, else light. The phone
+ *  app's start screen comes before any library and follows the phone, as a new
+ *  library does (public/theme-boot.js paints it). */
 const initialTheme = (): Theme => {
     const cached = readThemeCache().theme;
-    return cached && THEME_IDS.includes(cached) ? cached : 'light';
+    return cached && THEME_IDS.includes(cached) ? cached : phoneApp() ? resolveTheme('system') : 'light';
 };
 
 const initialThemeChoice = (): ThemeChoice => {
     const cached = readThemeCache().themeChoice;
-    return cached && THEME_CHOICES.includes(cached) ? cached : initialTheme();
+    if (cached && THEME_CHOICES.includes(cached)) return cached;
+    return phoneApp() && !readThemeCache().theme ? 'system' : initialTheme();
 };
 
 /** More contrast, resolved; set with the accessibility preferences and read by

@@ -20,8 +20,8 @@
 // start), the goal, the lessons' language, the material, and one button, in a
 // box of fixed size (`COURSE_DIALOG_SIZE`). Appearance is a single tile rather
 // than a set of open controls beside the form.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { Bot, ChevronRight, FileInput, Link2, ListPlus, MessageSquare, PenLine } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
+import { Bot, FileInput, Link2, ListPlus, MessageSquare, PenLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ConnectAIActions from './ConnectAIActions';
 import { isAINotConnected } from '../utils/aiStatus';
@@ -35,6 +35,7 @@ import type { BriefKept } from './ExternalAuthoring';
 import ProjectImportZone from './ProjectImportZone';
 import SourceFiles, { MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
 import { MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
+import { uploadFailure } from '../utils/vaultFiles';
 import { Button } from './ui/Button';
 import { Field, TextArea, TextInput } from './ui/Field';
 import ScrollShade from './ui/ScrollShade';
@@ -43,11 +44,13 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { firstField, focusableIn } from '../hooks/useDialogFocus';
 import { useConfirmDiscard } from '../hooks/useConfirmDiscard';
 import { hasPhysicalKeyboard } from '../utils/platform';
-import { cx, FOCUS_RING } from './ui/vocabulary';
+import { cx } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
 import { preloadCreationRunView } from './creation/CreationRunHost';
 import AppearancePicker from './creation/AppearancePicker';
 import CourseSizeField from './creation/CourseSizeField';
+import ChoiceTile from './creation/ChoiceTile';
+import { onFormFiles } from './creation/formFiles';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
 import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
@@ -63,7 +66,7 @@ const ONE_ROW_FOOT_REM = 38;
 
 /** `draft` refills the form: a creation that failed before it made a project
  *  hands back what was typed, and its files, still read (see `takeDraft`). */
-export default function NewProjectModal({ isOpen, draft, courseLink = null, toForm = false, onClose }: {
+export default function NewProjectModal({ isOpen, draft, courseLink = null, toForm = false, layer, onClose }: {
     isOpen: boolean;
     draft: CreationInput | null;
     /** A course link the app was opened with that could not be read: the dialog opens on Import with it filled in. */
@@ -71,6 +74,8 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, toFo
     /** Open on the Create form, past the first choice: the Today page's
      *  "Create a course" has already made it. */
     toForm?: boolean;
+    /** The dialog's layer, when it can open over another one (`Modal`). */
+    layer?: string;
     onClose: () => void;
 }) {
     const { t } = useTranslation();
@@ -105,7 +110,7 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, toFo
         // "New course": every line in the dialog says course (Course material,
         // Import a course, Lessons…), so the title says it too.
         <Modal isOpen={isOpen} onClose={leave} title={t("New course")} maxWidth={COURSE_DIALOG_SIZE.maxWidth}
-            className={choosing ? '' : COURSE_DIALOG_SIZE.className} fill onBack={back ?? undefined}>
+            className={choosing ? '' : COURSE_DIALOG_SIZE.className} fill layer={layer} onBack={back ?? undefined}>
             <NewProjectForm draft={draft} courseLink={courseLink} toForm={toForm} onClose={onClose} onCancel={cancel} mayLeave={mayLeave} release={release} holdsWork={holdsWork} onChoosing={setChoosing} onBack={onBack} />
         </Modal>
     );
@@ -117,29 +122,6 @@ const fromDraft = (docs: StagedDocument[] = []): SourceFile[] =>
         // A link comes back as a link, not as the text file it was kept as.
         url: doc.ok && doc.source?.url ? doc.source.url : undefined,
     }));
-
-/** One of the window's first two choices: a card the whole of which is the button. */
-function Choice({ icon, title, line, onClick }: { icon: ReactNode; title: string; line: string; onClick: () => void }) {
-    return (
-        <button
-            type="button"
-            data-tile=""
-            onClick={onClick}
-            className={cx(
-                'flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white px-4 py-4 text-start transition-colors',
-                'dark:border-slate-700 dark:bg-slate-800 can-hover:hover:border-accent',
-                FOCUS_RING,
-            )}
-        >
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200">{icon}</span>
-            <span className="min-w-0 flex-1">
-                <span className="block text-base font-medium text-slate-900 dark:text-white">{title}</span>
-                <span className="block text-sm text-slate-500 dark:text-slate-400">{line}</span>
-            </span>
-            <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" aria-hidden="true" />
-        </button>
-    );
-}
 
 function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave, release, holdsWork, onChoosing, onBack }: {
     draft: CreationInput | null;
@@ -269,12 +251,21 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             }
         }).catch((e: any) => {
             if (!mounted.current) return;
-            setFiles(prev => prev.map(f => (keys.includes(f.key) ? { ...f, status: 'done', error: e?.message || t("Upload failed") } : f)));
+            setFiles(prev => prev.map(f => (keys.includes(f.key) ? { ...f, status: 'done', error: f.file ? uploadFailure(e) : e?.message || t("Upload failed") } : f)));
         });
     }, [t]);
 
     const addToast = useStore(s => s.addToast);
-    const addFiles = useCallback((all: File[]) => {
+    /** The batches wait their turn, one request at a time. */
+    const queueStage = useCallback((batch: { file: File; key: string }[]) => {
+        stageQueue.current = stageQueue.current.then(() => {
+            // A row removed while its batch waited is not sent.
+            const kept = batch.filter(b => filesRef.current.some(f => f.key === b.key));
+            return mounted.current && kept.length ? stageBatch(kept.map(b => b.file), kept.map(b => b.key)) : undefined;
+        });
+    }, [stageBatch]);
+    /** `given`: from outside the window, so its row keeps the file for another try. */
+    const addFiles = useCallback((all: File[], given = false) => {
         // SourceFiles has already cut a pick to the room it saw and said so;
         // this is the count that moves at once, so two picks that land in the
         // same tick still share the hundred, and a cut here is said too.
@@ -284,6 +275,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             key: `src-${++rowCount.current}`, name: f.name, size: f.size,
             status: f.size > MAX_FILE_BYTES ? 'done' : 'reading',
             error: f.size > MAX_FILE_BYTES ? t("Over the {{mb}} MB limit for one file.", { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) }) : undefined,
+            file: given && f.size <= MAX_FILE_BYTES ? f : undefined,
         }));
         filesRef.current = [...filesRef.current, ...entries];
         setFiles(prev => [...prev, ...entries]);
@@ -293,14 +285,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         // PDFs would fail together. Each batch fills its own rows. One after
         // another: the server reads one file at a time, and batches sent
         // together would pile up on the learner's disk waiting for it.
-        for (const batch of uploadBatches(sendable, b => b.file.size)) {
-            stageQueue.current = stageQueue.current.then(() => {
-                // A row removed while its batch waited is not sent.
-                const kept = batch.filter(b => filesRef.current.some(f => f.key === b.key));
-                return mounted.current && kept.length ? stageBatch(kept.map(b => b.file), kept.map(b => b.key)) : undefined;
-            });
-        }
-    }, [stageBatch, addToast, t]);
+        for (const batch of uploadBatches(sendable, b => b.file.size)) queueStage(batch);
+    }, [queueStage, addToast, t]);
 
     // Read one link (or a transcript pasted for it) into its row, by its own
     // request. A window closed or a row removed while it read is cleared up by
@@ -373,6 +359,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         onRetry: (key: string) => {
             const f = filesRef.current.find(x => x.key === key);
             if (f?.url) queueRead(key, { url: f.url });
+            else if (f?.file) {
+                setFiles(prev => prev.map(x => (x.key === key ? { ...x, status: 'reading', error: undefined } : x)));
+                queueStage([{ file: f.file, key }]);
+            }
         },
         onTranscript: (key: string, transcript: string) => {
             const f = filesRef.current.find(x => x.key === key);
@@ -450,6 +440,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         if (mode === 'external') externalFrom.current = createMode === 'ai' ? 'ai' : 'import';
         setCreateMode(mode);
     };
+    const takeGiven = useEffectEvent((given: File[]) => { go('ai'); addFiles(given, true); });
+    useEffect(() => onFormFiles((given) => takeGiven(given)), []);
     // Past the first choice, the title's ← says how to come back. The chatbot
     // view's ← goes back to the view it was opened from. Before paint,
     // with the height (`onChoosing`), so the head never shows the old step's.
@@ -593,13 +585,13 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         // takes anything the learner has; importing takes what
                         // was made elsewhere.
                         <div className="space-y-3">
-                            <Choice
+                            <ChoiceTile
                                 icon={<PenLine className="h-5 w-5" />}
                                 title={t("Create a course")}
                                 line={t("Say what you want to learn, and add links or files if you have them. The AI sizes it to fit.")}
                                 onClick={() => go('ai')}
                             />
-                            <Choice
+                            <ChoiceTile
                                 icon={<FileInput className="h-5 w-5" />}
                                 title={t("Import a course")}
                                 line={t("A course file, an Anki deck, a word list, or a course another chatbot wrote.")}

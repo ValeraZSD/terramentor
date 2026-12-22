@@ -1,6 +1,8 @@
-import { api } from '../api';
+import { api, type BundleExportOptions } from '../api';
+import type { PhoneError } from '../phoneApp';
+import { useStore } from '../store';
 import type { CourseUpdatePreview, ImportResult } from '../types';
-import { saveBlob } from './openOrSave';
+import { saveBlob, saveFromServer } from './openOrSave';
 import { todayStr } from './tree';
 
 /**
@@ -37,12 +39,21 @@ function jsonFileName(projectName: string): string {
     return `${slug}-${todayStr()}.json`;
 }
 
+/** Export a course with its files and save it. False when the save was cancelled. */
+export async function exportBundleToFile(projectId: number, options: BundleExportOptions): Promise<boolean> {
+    const inApp = await saveFromServer(api.bundlePath(projectId, options)).catch(async (e: PhoneError) => {
+        // A session that is over leads to the start screen, as from a download link (phone/PhoneGate.tsx).
+        if (e.code === 'denied') await useStore.getState().recheckAuth();
+        throw e;
+    });
+    if (inApp !== null) return inApp;
+    const { blob, filename } = await api.exportBundle(projectId, options);
+    return saveBlob(blob, filename);
+}
+
 /** Export one project in the chosen format and save it. False when the save was cancelled (`saveBlob`). */
 export async function exportProjectToFile(projectId: number, c: ExportChoices): Promise<boolean> {
-    if (c.format === 'studyvault') {
-        const { blob, filename } = await api.exportBundle(projectId, c);
-        return saveBlob(blob, filename);
-    }
+    if (c.format === 'studyvault') return exportBundleToFile(projectId, c);
     const data = await api.exportProject(projectId, c);
     return saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), jsonFileName(data.project.name));
 }

@@ -10,6 +10,7 @@ import { IMPORT_ACCEPT, importProjectFile, installedEditionOf } from '../../util
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
+import ThisPhoneSection from './ThisPhoneSection';
 import RecentlyDeletedSection from './RecentlyDeletedSection';
 import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
@@ -179,6 +180,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
             <RecentlyDeletedSection active={active} />
 
             <ThisComputerSection active={active} onQuit={() => setQuitting(true)} />
+            <ThisPhoneSection active={active} />
 
             {/* The version and the update check before the records: a reader
                 looking for the version stops at the first collapsed row. */}

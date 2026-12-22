@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { api } from '../api';
-import { Document, UploadedDocument } from '../types';
+import { Document } from '../types';
 import {
     Download, FileText, FileSpreadsheet, FileCode, Presentation, File as FileIcon,
     Trash2, ExternalLink, Loader2, AlertCircle, X, Eye, Sigma,
@@ -14,7 +14,10 @@ import { num } from '../utils/numberFormat';
 import { serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import OwnLine from './ui/OwnLine';
-import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
+import { cx } from './ui/vocabulary';
+import { humanSize } from '../utils/fileSize';
+import { MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
+import { reportAdded, VAULT_CHANGED } from '../utils/vaultFiles';
 
 // Anything binary that the server can't read as text is rejected on upload and
 // surfaced as a "failed" doc, so we intentionally don't restrict selection here
@@ -22,21 +25,17 @@ import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/upl
 // PDF/DOCX/XLSX/PPTX get a dedicated parser; everything else is accepted iff it
 // decodes as text.
 
+/** A file's row in a list narrower than 30rem: name and facts over the whole width, the buttons under them. */
+const NARROW = {
+    row: '[@container(max-width:30rem)]:flex-wrap',
+    title: '[@container(max-width:30rem)]:whitespace-normal [@container(max-width:30rem)]:[overflow-wrap:anywhere]',
+    facts: '[@container(max-width:30rem)]:whitespace-normal',
+    actions: '[@container(max-width:30rem)]:basis-full [@container(max-width:30rem)]:justify-end [@container(max-width:30rem)]:gap-1 [@container(max-width:30rem)]:-mb-2 [@container(max-width:30rem)]:-me-2',
+};
+
 function extOf(name: string): string {
     const m = /\.([a-z0-9]+)$/i.exec(name);
     return m ? m[1].toLowerCase() : '';
-}
-
-function humanSize(bytes?: number | null): string {
-    if (bytes === undefined || bytes === null) return '';
-    if (bytes < 1024) return `${bytes} B`;
-    // Through num(), like humanChars below: toFixed() always writes a point,
-    // whatever separator the reader chose.
-    // Whole kilobytes up to 999: a size that rounds to 1,000 KB or more reads as
-    // megabytes, so a grouping separator never appears in a kilobyte figure.
-    const kb = Math.round(bytes / 1024);
-    if (kb < 1000) return `${num(kb, { decimals: 0 })} KB`;
-    return `${num(bytes / 1024 / 1024, { decimals: 1 })} MB`;
 }
 
 // Compact "12,340 chars" for the amount of text extracted from a file.
@@ -192,6 +191,14 @@ export default function VaultPanel({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId, nodeId]);
 
+    // Files added from outside this panel (one shared with the phone app).
+    useEffect(() => {
+        const changed = () => void refresh(true);
+        window.addEventListener(VAULT_CHANGED, changed);
+        return () => window.removeEventListener(VAULT_CHANGED, changed);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [projectId, nodeId]);
+
     // While any PDF is having its math re-read in the background, poll (silently,
     // no loading flicker) so the badge advances on its own. Depend on the boolean,
     // not `docs`, so the interval isn't torn down and recreated on every poll.
@@ -265,7 +272,7 @@ export default function VaultPanel({
             // does not hide what the earlier ones added.
             for (const batch of uploadBatches(sendable, f => f.size)) {
                 const { documents } = await api.uploadDocumentFiles(batch, { projectId, nodeId });
-                reportBatch(documents);
+                reportAdded(documents);
             }
             await refresh();
         } catch (e: any) {
@@ -275,17 +282,6 @@ export default function VaultPanel({
         } finally {
             setUploading(false);
         }
-    };
-
-    const reportBatch = (documents: UploadedDocument[]) => {
-        const ok = documents.filter(d => d.ok).length;
-        const failed = documents.filter(d => !d.ok);
-        if (ok) addToast('success', tr("Added {{count}} files to the vault", { count: ok }));
-        documents.filter(d => d.ok && d.text_only).forEach(d => addToast('info', tr("Only the text of \"{{title}}\" is kept", { title: d.title }),
-            tr("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
-        documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
-            tr("Only the first part of its text is used: it is longer than one file may be.")));
-        failed.forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
     };
 
     const handleDeleteDoc = async (doc: Document) => {
@@ -352,7 +348,7 @@ export default function VaultPanel({
                             <FileKindIcon type={displayKind(undefined, f.name)} />
                             <div className="min-w-0 flex-1">
                                 <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{f.name}</OwnLine></div>
-                                <div className="text-xs text-slate-500 dark:text-slate-400">{tr("{{humanSize}} · will be processed on create", { humanSize: humanSize(f.size) })}</div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">{tr("{{humanSize}} · will be processed on create", { humanSize: humanSize(f.size, num) })}</div>
                             </div>
                             <IconButton size="sm" onClick={() => onStagedFilesChange!(staged.filter((_, idx) => idx !== i))} label={tr("Remove")} icon={<X className="w-4 h-4" />} />
                         </li>
@@ -370,28 +366,29 @@ export default function VaultPanel({
                     ) : docs.length === 0 ? (
                         <p className="text-sm text-slate-500 dark:text-slate-400 px-1 py-2">{tr("No files yet.")}</p>
                     ) : (
-                        <ul className="space-y-1.5">
+                        <ul className="space-y-1.5 [container-type:inline-size]">
                             {docs.map(doc => (
-                                <li key={doc.id} className="flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40">
+                                // In a narrow list the buttons go under the name: four of them
+                                // beside it left "Biology …". A failed file has one, and keeps it.
+                                <li key={doc.id} className={cx('flex items-center gap-x-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40', doc.status !== 'failed' && NARROW.row)}>
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
                                     <div className="min-w-0 flex-1">
-                                        <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{doc.title}</OwnLine></div>
+                                        <div className={cx('truncate text-sm text-slate-700 dark:text-slate-200', NARROW.title)}><OwnLine className={NARROW.title}>{doc.title}</OwnLine></div>
                                         {/* A failed file's reason wraps: it is the one line the reader
                                             must read whole, and a translated one runs longer. */}
-                                        <div className={`text-xs text-slate-500 dark:text-slate-400 ${doc.status === 'failed' ? 'break-words' : 'truncate'}`}>
+                                        <div className={cx('text-xs text-slate-500 dark:text-slate-400', doc.status === 'failed' ? 'break-words' : `truncate ${NARROW.facts}`)}>
                                             {doc.status === 'failed'
                                                 ? <span className="text-red-500">{tr("Failed: {{error}}", { error: serverText(doc) })}</span>
                                                 : <>
-                                                    {(doc.file_type === 'text'
+                                                    {/* Each fact on its own, or a right-to-left line moves "38" away from its "pages". */}
+                                                    <bdi>{(doc.file_type === 'text'
                                                         ? (extOf(doc.original_filename || '') || 'text')
-                                                        : (doc.file_type || 'file')).toUpperCase()}
-                                                    {doc.file_size ? ` · ${humanSize(doc.file_size)}` : ''}
-                                                    {doc.page_count
-                                                        ? ` · ${doc.file_type === 'pptx' ? tr("{{count}} slides", { count: doc.page_count }) : tr("{{count}} pages", { count: doc.page_count })}`
-                                                        : ''}
-                                                    {doc.char_count != null ? ` · ${humanChars(doc.char_count)}` : ''}
+                                                        : (doc.file_type || 'file')).toUpperCase()}</bdi>
+                                                    {!!doc.file_size && <> · <bdi>{humanSize(doc.file_size, num)}</bdi></>}
+                                                    {!!doc.page_count && <> · <bdi>{doc.file_type === 'pptx' ? tr("{{count}} slides", { count: doc.page_count }) : tr("{{count}} pages", { count: doc.page_count })}</bdi></>}
+                                                    {doc.char_count != null && <> · <bdi>{humanChars(doc.char_count)}</bdi></>}
                                                     {doc.embedding_status === 'indexed'
                                                         ? <span className="text-emerald-500" title={tr("Indexed for semantic search")}> {tr("· indexed")}</span>
                                                         : ''}
@@ -413,35 +410,37 @@ export default function VaultPanel({
                                                 </>}
                                         </div>
                                     </div>
-                                    {doc.status !== 'failed' && (
-                                        <IconButton size="sm" onClick={() => openText(doc)} label={tr("View extracted text")} icon={<Eye className="w-4 h-4" />} />
-                                    )}
-                                    {doc.file_hash && doc.status !== 'failed' && (
-                                        <IconLink
-                                            size="sm"
-                                            href={api.documentOriginalUrl(doc.id)}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            label={tr("Open original")}
-                                            icon={<ExternalLink className="w-4 h-4" />}
-                                        />
-                                    )}
-                                    {doc.file_type === 'pdf' && doc.file_hash && doc.status !== 'failed'
-                                        && doc.recovery_status !== 'running' && doc.recovery_status !== 'pending' && (
-                                        <IconButton
-                                            size="sm"
-                                            onClick={() => handleRecover(doc)}
-                                            icon={<Sigma className="w-4 h-4" />}
-                                            label={doc.recovery_status === 'recovered'
-                                                ? tr("Re-run math recovery (e.g. to upgrade OCR to a vision model)")
-                                                : doc.recovery_status === 'skipped'
-                                                    ? tr("Text layer looks clean — run math recovery anyway")
-                                                : doc.recovery_status === 'failed'
-                                                    ? tr("Retry math recovery")
-                                                    : tr("Recover formulas dropped by the PDF text layer")}
-                                        />
-                                    )}
-                                    <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
+                                    <div className={cx('flex shrink-0 items-center gap-3', doc.status !== 'failed' && NARROW.actions)}>
+                                        {doc.status !== 'failed' && (
+                                            <IconButton size="sm" onClick={() => openText(doc)} label={tr("View extracted text")} icon={<Eye className="w-4 h-4" />} />
+                                        )}
+                                        {doc.file_hash && doc.status !== 'failed' && (
+                                            <IconLink
+                                                size="sm"
+                                                href={api.documentOriginalUrl(doc.id)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                label={tr("Open original")}
+                                                icon={<ExternalLink className="w-4 h-4" />}
+                                            />
+                                        )}
+                                        {doc.file_type === 'pdf' && doc.file_hash && doc.status !== 'failed'
+                                            && doc.recovery_status !== 'running' && doc.recovery_status !== 'pending' && (
+                                            <IconButton
+                                                size="sm"
+                                                onClick={() => handleRecover(doc)}
+                                                icon={<Sigma className="w-4 h-4" />}
+                                                label={doc.recovery_status === 'recovered'
+                                                    ? tr("Re-run math recovery (e.g. to upgrade OCR to a vision model)")
+                                                    : doc.recovery_status === 'skipped'
+                                                        ? tr("Text layer looks clean — run math recovery anyway")
+                                                    : doc.recovery_status === 'failed'
+                                                        ? tr("Retry math recovery")
+                                                        : tr("Recover formulas dropped by the PDF text layer")}
+                                            />
+                                        )}
+                                        <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
+                                    </div>
                                 </li>
                             ))}
                         </ul>

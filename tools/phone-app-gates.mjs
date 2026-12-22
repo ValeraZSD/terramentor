@@ -10,6 +10,10 @@
  *     same files come back, so it would reload for ever;
  *   - a signed-out answer that leads anywhere but the app's own start screen;
  *   - a file link or a blob download, which a web view ignores;
+ *   - a shared file let go before it is anywhere else, or read at an address
+ *     that is no longer good;
+ *   - due times that the phone's reminder never gets;
+ *   - a phone clock drawn dark on a dark theme;
  *   - a screen the app does not know it serves (src/appRoutes.json).
  *
  * The real modules, bundled, in a jsdom page with and without the native part.
@@ -21,6 +25,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -43,29 +48,37 @@ const bundle = (await esbuild.build({
             import { createElement, act } from 'react';
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter, useLocation } from 'react-router-dom';
-            import { api } from './src/api';
+            import { api, setAuthRequiredHandler } from './src/api';
             import { useStore } from './src/store';
             import * as phone from './src/phoneApp';
             import * as session from './src/phoneSession';
             import * as files from './src/utils/openOrSave';
-            import { takeSharedFile } from './src/utils/sharedFile';
             import { registerSW } from './src/sw-register';
             import * as freshness from './src/utils/freshness';
             import { installNewBuild } from './src/utils/installUpdate';
+            import { exportBundleToFile as exportBundle } from './src/utils/projectFiles';
             import PhoneGate from './src/components/phone/PhoneGate';
+            import ThisPhoneSection from './src/components/settings/ThisPhoneSection';
+            import GlobalFlashcardReview from './src/components/GlobalFlashcardReview';
+            import NewProjectModal from './src/components/NewProjectModal';
             import RouteChunk from './src/components/RouteChunk';
             import ConnectAIActions from './src/components/ConnectAIActions';
+            import AddConnectionDialog from './src/components/settings/connections/AddConnectionDialog';
+            import ChatTurnError from './src/components/ChatTurnError';
+            import { ConnectionLine } from './src/components/ConnectionLine';
             const Path = () => createElement('i', { id: 'path' }, useLocation().pathname);
             const mount = async (...children) => {
-                const el = document.getElementById('root');
-                await act(async () => { createRoot(el).render(createElement(MemoryRouter, null, createElement(Path), ...children)); });
+                const root = createRoot(document.getElementById('root'));
+                await act(async () => { root.render(createElement(MemoryRouter, null, createElement(Path), ...children)); });
+                return () => act(async () => { root.unmount(); });
             };
-            window.gate = { api, useStore, phone, session, files, takeSharedFile, registerSW, freshness, installNewBuild,
-                PhoneGate, RouteChunk, ConnectAIActions, createElement, act, mount };`,
+            window.gate = { api, setAuthRequiredHandler, useStore, phone, session, files, registerSW, freshness, installNewBuild,
+                PhoneGate, ThisPhoneSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, ChatTurnError, ConnectionLine, exportBundle, createElement, act, mount };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env.DEV': 'false' },
+    // Vite's folder reader: a page with an `extension` has one, else the call throws, as in every other suite.
+    define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env.DEV': 'false', 'import.meta.glob': '__glob' },
     loader: { '.css': 'empty', '.svg': 'dataurl' },
 })).outputFiles[0].text;
 
@@ -73,10 +86,12 @@ const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const SIGNED_OUT = { status: 401, body: { error: 'Sign in again', authRequired: true, site: true } };
 
 /**
- * One page. `native` is what the phone's part answers (absent: a browser).
- * `answer(url, init)` is the server: { status, body }.
+ * One page. `native` is what the phone's part answers (absent: a browser): a
+ * value, an Error it refuses with, or a function of what it was asked.
+ * `answer(url, init)` is the server: { status, body }. `extension`: a client
+ * module of the site's own (src/clientExtension.ts).
  */
-function page({ native = null, answer = () => ({ status: 200, body: {} }) } = {}) {
+function page({ native = null, extension = null, answer = () => ({ status: 200, body: {} }) } = {}) {
     const p = {};
     // A reload is a navigation, which jsdom only reports.
     const reported = new VirtualConsole();
@@ -84,7 +99,8 @@ function page({ native = null, answer = () => ({ status: 200, body: {} }) } = {}
     const dom = new JSDOM('<!doctype html><html><head><meta name="build-id" content="own-build"></head><body><div id="root"></div></body></html>',
         { url: 'https://learn.example/', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: reported });
     const w = dom.window;
-    Object.assign(p, { w, calls: [], fetched: [], workers: { registered: 0, unregistered: 0 }, caches: new Set(['terramentor-old']), xhr: [], clicked: [], reloads: 0 });
+    Object.assign(p, { w, calls: [], fetched: [], workers: { registered: 0, unregistered: 0 }, caches: new Set(['terramentor-old']), xhr: [], clicked: [], revoked: 0, reloads: 0 });
+    if (extension) w.__glob = (files) => (files.startsWith('./extensions/') ? { './extensions/site.ts': { default: extension } } : {});
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     w.IS_REACT_ACT_ENVIRONMENT = true;
@@ -115,18 +131,21 @@ function page({ native = null, answer = () => ({ status: 200, body: {} }) } = {}
     };
     // A file save in a browser is a press on an anchor: jsdom navigates nowhere.
     w.URL.createObjectURL = () => 'blob:https://learn.example/1';
-    w.URL.revokeObjectURL = () => { };
+    w.URL.revokeObjectURL = () => { p.revoked++; };
     w.HTMLAnchorElement.prototype.click = function () { p.clicked.push([this.getAttribute('href'), this.getAttribute('download')]); };
     if (native) {
         const Phone = {};
         for (const [name, value] of Object.entries({
             account: { state: 'in', email: 'a@b.example', accountId: 'x' }, signIn: { started: true }, signOut: undefined, sessionEnded: undefined,
-            ready: undefined, openFile: undefined, saveFile: { saved: true }, openOutside: undefined, shared: { file: null }, sharedDone: undefined, ...native,
+            ready: undefined, look: undefined, openFile: undefined, saveFile: { saved: true }, openOutside: undefined, shared: { file: null }, sharedDone: undefined, setDue: undefined,
+            reminder: { on: false, time: '18:00', permission: 'ask' }, setReminder: ({ on, time }) => ({ on, time, permission: 'granted' }), openNotificationSettings: undefined,
+            info: { platform: 'android', appVersion: '1.2.0', buildId: 'b', host: 'site.example' }, ...native,
         })) {
             Phone[name] = async (args) => {
                 p.calls.push(args === undefined ? [name] : [name, args]);
-                if (value instanceof Error) throw value;
-                return value;
+                const said = typeof value === 'function' ? value(args) : value;
+                if (said instanceof Error) throw said;
+                return said;
             };
         }
         w.Capacitor = { Plugins: { Phone } };
@@ -139,9 +158,22 @@ function page({ native = null, answer = () => ({ status: 200, body: {} }) } = {}
     p.named = (name) => p.calls.filter(([n]) => n === name);
     p.text = () => w.document.getElementById('root').textContent;
     p.settle = async () => { for (let i = 0; i < 5; i++) await p.g.act(async () => { await wait(); }); };
+    p.button = (label) => [...w.document.querySelectorAll('button')].find((x) => (x.getAttribute('aria-label') ?? x.textContent).trim() === label);
+    p.says = () => w.document.querySelector('[role="alert"]')?.textContent ?? null;
+    p.at = () => w.document.getElementById('path').textContent;
+    p.send = async (event, detail) => {
+        await p.g.act(async () => { w.dispatchEvent(new w.CustomEvent(event, { detail })); });
+        await p.settle();
+    };
+    /** The app goes to the background, or comes back. */
+    p.show = async (visible) => {
+        Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: visible ? 'visible' : 'hidden' });
+        await p.g.act(async () => { w.document.dispatchEvent(new w.Event('visibilitychange')); });
+        await p.settle();
+    };
     p.press = async (label) => {
-        const b = [...w.document.querySelectorAll('button')].find((x) => x.textContent.trim() === label);
-        if (!b) return false;
+        const b = p.button(label);
+        if (!b || b.disabled) return false;
         await p.g.act(async () => { b.click(); });
         await p.settle();
         return true;
@@ -237,6 +269,44 @@ section('signed out');
         await p.press('Sign in');
         check('  its button starts the sign-in', p.named('signIn').length, 1);
     }
+    const START = 'Finish in the browser. Your courses then open here.';
+    const waiting = await gate({ account: { state: 'out' } });
+    await waiting.press('Sign in');
+    const before = waiting.text().includes(START);
+    await waiting.send('tm:signin', { code: 'denied' });
+    check('a sign-in the person cancelled is not an error: the first screen again', [before, waiting.text().includes(START), waiting.says(), !!waiting.button('Sign in')], [true, false, null, true]);
+    for (const [code, words] of [['offline', /could not reach the site/], ['failed', /sign-in did not finish/]]) {
+        await waiting.press('Sign in');
+        await waiting.send('tm:signin', { code });
+        check(`a sign-in that ended with "${code}" says so, and stops waiting`, [words.test(waiting.says() ?? ''), waiting.text().includes(START), !!waiting.button('Sign in')], [true, false, true]);
+    }
+    const noBrowser = await gate({ account: { state: 'out' }, signIn: failing('no_app') });
+    await noBrowser.press('Sign in');
+    check('no browser on the phone: said as that', /web browser/.test(noBrowser.says() ?? ''), true);
+
+    const left = await gate({});
+    await left.send('tm:account', { accountId: 'x' });
+    const stays = /THE APP/.test(left.text());
+    await left.send('tm:account', { accountId: null });
+    check('signed out in the app itself: the start screen, not "your session ended"', [stays, /THE APP/.test(left.text()), /signed out/i.test(left.text()), left.named('sessionEnded').length], [true, false, false, 0]);
+
+    await wait(150);
+    check('the start screen is reported as a first screen too', waiting.named('ready').length, 1);
+
+    // Until the app has said who is signed in, a request would go out with no session or the wrong one.
+    const silent = page({ native: { account: () => new Promise(() => { }) } });
+    const long = [];
+    const timeout = silent.w.setTimeout.bind(silent.w);
+    silent.w.setTimeout = (run, ms = 0) => (ms >= 1000 ? long.push(run) : timeout(run, ms));
+    await silent.g.mount(silent.g.createElement(silent.g.PhoneGate, null, 'THE APP'));
+    void silent.g.api.getSettings().catch(() => { });
+    void silent.g.api.uploadAttachment(new silent.w.Blob(['x']), 'a.png').catch(() => { });
+    await silent.settle();
+    check('before the app has answered: nothing drawn, nothing sent', [silent.text(), silent.fetched.length, silent.xhr.length], ['/', 0, 0]);
+    await silent.g.act(async () => { long.forEach((run) => run()); });
+    await silent.settle();
+    check('  one that never answers, or cannot, leaves it to the site', [/THE APP/.test(silent.text()), /THE APP/.test((await gate({ account: failing('failed') })).text())], [true, true]);
+
     const failed = await gate({ account: { state: 'out' }, signIn: failing('offline') });
     await failed.press('Sign in');
     check('a sign-in that could not start says so and can be pressed again',
@@ -251,7 +321,8 @@ section('signed out');
         'an upload with progress': (api, g, p) => { const work = api.inspectAnkiDeck(new p.w.File(['x'], 'a.apkg')); p.xhr[0].finish(401, SIGNED_OUT.body); return work; },
     };
     for (const [name, go] of Object.entries(kinds)) {
-        const p = await gate({}, (url) => (/auth\/status/.test(url) ? { body: { enabled: true, authenticated: false, site: true } } : SIGNED_OUT));
+        const p = await gate({}, (url) => (/auth\/status/.test(url) ? { body: { enabled: true, authenticated: false, site: true } }
+            : /due-times/.test(url) ? {} : SIGNED_OUT));
         const before = /THE APP/.test(p.text());
         await p.g.act(async () => { await Promise.resolve(go(p.g.api, p.g, p)).catch(() => { }); await wait(5); });
         await p.settle();
@@ -265,10 +336,61 @@ section('signed out');
     p.w.document.documentElement.removeAttribute('data-first-screen');
     await wait(150);
     check('the first screen is reported once', p.named('ready').length, 1);
+    await p.g.act(async () => { await p.g.useStore.getState().setTheme('dark'); });
+    check('the app is told the theme on the screen, at start and when it changes', p.named('look'), [['look', { dark: false }], ['look', { dark: true }]]);
     await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('tm:review')); });
     check('a tapped reminder opens /review', p.w.document.getElementById('path').textContent, '/review');
     check('signing out goes through the app, or says it is a browser',
         [await p.g.session.signOutOfApp(), p.named('signOut').length, await browser.g.session.signOutOfApp()], [true, 1, false]);
+}
+
+section('signed out in a browser');
+{
+    const drive = async (native, takes) => {
+        const asked = [];
+        let locks = 0;
+        const p = page({ native, extension: { onSignedOut: (body) => { asked.push(body.site); return takes; } }, answer: () => SIGNED_OUT });
+        if (native) await p.g.session.askPhoneSession();
+        p.g.setAuthRequiredHandler(() => { locks++; });
+        const work = p.g.api.uploadAttachment(new p.w.Blob(['x']), 'a.png').catch(() => { });
+        await p.g.api.getSettings().catch(() => { });
+        p.xhr[0].finish(401, SIGNED_OUT.body);
+        await work;
+        return [asked, locks];
+    };
+    check('a call and an attachment each ask the site\'s own module, which may take it', await drive(null, true), [[true, true], 0]);
+    check('  when it does not, the lock screen comes up', await drive(null, false), [[true, true], 2]);
+    check('  in the app it is never asked', await drive({}, true), [[], 0]);
+}
+
+{
+    // public/theme-boot.js, before the first paint, with no cached theme.
+    const boot = (Capacitor, dark) => {
+        const attributes = new Set(), classes = new Set();
+        runInNewContext(readFileSync(join(root, 'public/theme-boot.js'), 'utf8'), {
+            window: { Capacitor, matchMedia: (q) => ({ matches: dark && q.includes('dark') }) },
+            document: { documentElement: { setAttribute: (k) => attributes.add(k), classList: { add: (c) => classes.add(c) } } },
+            localStorage: { getItem: () => null },
+        });
+        return [attributes.has('data-phone-app'), classes.has('dark')];
+    };
+    check('before a library is known the app is dark when the phone is; a browser starts light, as ever',
+        [boot({}, true), boot({}, false), boot(undefined, true)], [[true, true], [true, false], [false, false]]);
+}
+
+section('no connection');
+{
+    const line = async (native) => {
+        const p = page({ native, answer: () => { throw new TypeError('Failed to fetch'); } });
+        if (native) await p.g.session.askPhoneSession();
+        await p.g.mount(p.g.createElement(p.g.ConnectionLine));
+        await p.g.act(async () => { await p.g.api.getDueTimes().catch(() => { }); });
+        await p.settle();
+        return p.w.document.querySelector('[data-connection-line]')?.textContent ?? '';
+    };
+    // One key for both: a hosted site says it in its own words through its texts, which the app carries too.
+    const inApp = await line({});
+    check('the line under the header comes up in the app, from the text a site can replace', [/^Can't reach Terramentor/.test(inApp), inApp], [true, await line()]);
 }
 
 section('leaving for OpenRouter');
@@ -277,7 +399,29 @@ section('leaving for OpenRouter');
     await p.g.mount(p.g.createElement(p.g.ConnectAIActions, { returnTo: '/' }));
     await p.press('Open the website');
     check('the app opens the site in the browser and asks for no return', [p.named('openOutside'), p.fetched.length],
-        [[['openOutside', { url: 'https://learn.example/settings#ai' }]], 0]);
+        [[['openOutside', { url: 'https://site.example/settings#ai' }]], 0]);
+}
+
+section('nobody is sent to pay elsewhere');
+{
+    const said = async (native) => {
+        const p = page({ native });
+        const { createElement, AddConnectionDialog, ChatTurnError } = p.g;
+        const at = (props) => createElement(AddConnectionDialog, { kinds: {}, onClose() { }, onDone() { }, open: true, ...props });
+        const failure = { message: 'failed (402): {"error":{"message":"Insufficient credits"}}', status: 402, endpoint: 'https://openrouter.ai/api/v1/chat/completions' };
+        const close = await p.g.mount(at({ initialKind: 'openrouter' }));
+        await p.settle();
+        const form = p.w.document.body.textContent;
+        const way = !!p.button(native ? 'Open the website' : 'Sign in with OpenRouter');
+        await close();
+        const stop = await p.g.mount(createElement(ChatTurnError, { failure, message: failure.message, onRetry() { }, onDismiss() { } }));
+        const links = [...p.w.document.querySelectorAll('a')].map((a) => a.href);
+        const retry = !!p.button('Try again');
+        await stop();
+        return [/add credit on openrouter/.test(form), /paid as you use/.test(form), /Or paste a key you already have/.test(form), way, links, retry];
+    };
+    check('the app names no price and links no page to add credit', await said({}), [false, false, true, true, [], true]);
+    check('a browser says what OpenRouter costs and links its credits page', await said(null), [true, true, true, true, ['https://openrouter.ai/settings/credits'], true]);
 }
 
 section('opening and saving files');
@@ -291,32 +435,57 @@ section('opening and saving files');
         (box.querySelector('b') ?? box.querySelector('a')).dispatchEvent(ev);
         return ev.defaultPrevented;
     };
-    const p = page({ native: {}, answer: () => ({ body: 'one line', headers: { 'Content-Disposition': 'attachment; filename="log.txt"' } }) });
+    const p = page({ native: {} });
     const errors = [];
-    p.g.files.watchFileLinks((message) => errors.push(message));
+    p.g.files.watchFileLinks((e) => errors.push(e.message));
     check('a file of the site in a new tab opens in the phone', [link(p, '<a href="/api/documents/7/original#page=3" target="_blank"><b>x</b></a>'), p.named('openFile')],
         [true, [['openFile', { path: '/api/documents/7/original' }]]]);
     link(p, '<a href="/api/activity/export?tz=UTC" download>x</a>');
-    await wait(50);
-    // jsdom's Blob writes its type in lower case.
-    check('a download is saved under its own name', p.named('saveFile'), [['saveFile', { name: 'log.txt', type: 'text/plain;charset=utf-8',base64: Buffer.from('one line').toString('base64') }]]);
-    check('other links are left alone', [link(p, '<a href="https://elsewhere.example/" target="_blank">x</a>'), link(p, '<a href="/projects">x</a>')], [false, false]);
-    check('a blob is saved, and its answer is the phone\'s', [await p.g.files.saveBlob(new p.w.Blob(['hi'], { type: 'text/plain' }), 'codes.txt'), p.named('saveFile')[1]],
+    link(p, '<a href="/site/export/library.zip" download="Library.zip">x</a>');
+    await wait(5);
+    check('a download is fetched by the app, never into the page', [p.named('saveFile'), p.fetched.length],
+        [[['saveFile', { name: '', path: '/api/activity/export?tz=UTC' }], ['saveFile', { name: 'Library.zip', path: '/site/export/library.zip' }]], 0]);
+    check('other links are left alone', [link(p, '<a href="https://elsewhere.example/" target="_blank">x</a>'), link(p, '<a href="/projects">x</a>'), link(p, '<a href="/site/logo.svg" download>x</a>')], [false, false, false]);
+    check('a blob is saved, and its answer is the phone\'s', [await p.g.files.saveBlob(new p.w.Blob(['hi'], { type: 'text/plain' }), 'codes.txt'), p.named('saveFile')[2]],
         [true, ['saveFile', { name: 'codes.txt', type: 'text/plain', base64: 'aGk=' }]]);
     const no = page({ native: { openFile: failing('no_app'), saveFile: { saved: false } } });
     const said = [];
-    no.g.files.watchFileLinks((message) => said.push(message));
+    no.g.files.watchFileLinks((e) => said.push(e.message));
     link(no, '<a href="/api/documents/7/original" target="_blank">x</a>');
     await wait(5);
     check('a file that cannot be opened is said, and a cancelled save is not a save',
         [said, await no.g.files.saveBlob(new no.w.Blob(['hi']), 'a')], [['No app on this phone can open this file.'], false]);
+
+    const bundle = page({ native: {} });
+    bundle.g.useStore.setState({ projects: [] });
+    check('a course with its files is fetched by the app too: in the page it can be too big to hand over',
+        [await bundle.g.exportBundle(4, { includeNotes: true }).catch((e) => e.message), bundle.fetched.length, bundle.named('saveFile')],
+        [true, 0, [['saveFile', { name: '', path: '/api/export/4/bundle?includeNotes=true&includeProgress=false&includeResources=true' }]]]);
+    const twice = page({ native: { saveFile: failing('busy') } });
+    twice.g.files.watchFileLinks((e) => said.push(e.message));
+    link(twice, '<a href="/api/activity/export" download>x</a>');
+    await wait(5);
+    check('a second press while the first is being saved says nothing', said.length, 1);
+    // The app's own fetch met a session that is over: the page asks, and the start screen takes over.
+    const over = page({ native: { saveFile: failing('denied') }, answer: (url) => (/auth\/status/.test(url) ? { body: { enabled: true, authenticated: false, site: true } } : { body: {} }) });
+    await over.g.mount(over.g.createElement(over.g.PhoneGate, null, 'THE APP'));
+    await over.settle();
+    link(over, '<a href="/api/activity/export" download>x</a>');
+    await over.settle();
+    check('a download refused as signed out leads to the start screen, without an error', [!!over.button('Sign in'), over.g.useStore.getState().toasts.length], [true, 0]);
+    const ended = page({ native: { saveFile: failing('denied') }, answer: (url) => (/auth\/status/.test(url) ? { body: { enabled: true, authenticated: false, site: true } } : { body: {} }) });
+    await ended.g.mount(ended.g.createElement(ended.g.PhoneGate, null, 'THE APP'));
+    await ended.settle();
+    await ended.g.exportBundle(4, {}).catch(() => { });
+    await ended.settle();
+    check('  and so does a course export', !!ended.button('Sign in'), true);
 
     const b = page();
     b.g.files.watchFileLinks(() => { });
     check('a browser keeps its link', link(b, '<a href="/api/documents/7/original" target="_blank">x</a>'), false);
     const saved = b.g.files.saveBlob(new b.w.Blob(['hi']), 'a.txt');
     check('and its save is the press it was, in the same moment', b.clicked, [['blob:https://learn.example/1', 'a.txt']]);
-    check('  counted as saved', await saved, true);
+    check('  counted as saved, and its address is good after the press', [await saved, b.revoked], [true, 0]);
 }
 
 section('uploads');
@@ -332,16 +501,241 @@ section('uploads');
     p.xhr[0].upload.onprogress({ lengthComputable: true, loaded: 1, total: 4 });
     stop.abort();
     check('one with progress reports it, and stops when told', [p.xhr[0].at, seen, await work.catch((e) => e.name)], [['POST', '/api/ai/attachments'], [0.25], 'AbortError']);
+    const attach = (end) => { const sent = p.g.api.uploadAttachment(new p.w.Blob(['x']), 'a.png'); end(p.xhr.at(-1)); return Promise.race([sent.catch((e) => e.message), wait(500).then(() => 'still waiting')]); };
+    const large = await attach((x) => x.finish(413, { error: 'Files can be 20 MB.', reason: 'too_many' }));
+    check('a file the server will not take is an answer with its reason', large, { ok: false, name: 'a.png', reason: 'too_many', error: 'Files can be 20 MB.' });
+    check('a dropped connection ends the upload', await attach((x) => x.onerror?.()), 'The upload could not reach the app.');
+    const percent = [];
+    void p.g.api.inspectAnkiDeck(new p.w.File(['x'], 'a.apkg'), (n) => percent.push(n)).catch(() => { });
+    p.xhr.at(-1).upload.onprogress({ lengthComputable: true, loaded: 1, total: 4 });
+    check('an Anki deck reports it in percent', percent, [25]);
 }
+
+const COURSES = [
+    { id: 1, name: 'Physics', status: 'active', color: '#6366f1', icon: 'atom' },
+    { id: 2, name: 'Old Greek', status: 'archived', color: '#6366f1', icon: 'book' },
+];
+const READ = { ok: true, id: 'st1', title: 'Physics.pdf', suggestedTitle: 'Physics', titleFrom: 'name', file_size: 4, char_count: 40, page_count: 1, structure: { method: 'none', topCount: 0 } };
 
 section('a file shared with the app');
 {
-    const file = { id: 's1', name: 'Physics.pdf', size: 4, url: '/__app/shared/abc' };
-    const p = page({ native: { shared: { file } }, answer: () => ({ body: '%PDF' }) });
-    const got = await p.g.takeSharedFile();
-    check('it becomes a File, read once and let go', [got?.name, got?.type, got?.size, p.fetched.map(([u]) => u), p.named('sharedDone')],
-        ['Physics.pdf', 'application/pdf', 4, ['/__app/shared/abc'], [['sharedDone', { id: 's1' }]]]);
-    check('nothing shared, or a browser: none', [await page({ native: {} }).g.takeSharedFile(), await page().g.takeSharedFile()], [null, null]);
+    /**
+     * The signed-in app with files waiting in the phone, as the native part
+     * keeps them: one at a time, each ask gives a new address and ends the
+     * last one, and the file stays until it is let go by its id.
+     */
+    const app = async ({ file = 's1', courses = COURSES, native = {}, answer = () => null } = {}, ...inside) => {
+        let held = file, turn = 0, good = '';
+        const p = page({
+            native: {
+                shared: () => ({ file: held ? { id: held, name: `${held}.pdf`, size: 2048, url: (good = `/__app/shared/${++turn}`) } : null }),
+                sharedDone: ({ id }) => { if (id === held) held = null; },
+                ...native,
+            },
+            answer: (url, init) => answer(url, init) ?? (/^\/__app/.test(url) ? { status: url === good ? 200 : 404, body: '%PDF' }
+                : /documents\/staged$/.test(url) ? { body: { documents: [READ] } } : { body: /languages/.test(url) ? [] : {} }),
+        });
+        p.share = async (id) => { held = id; await p.send('tm:shared'); };
+        p.g.useStore.setState({ projects: courses, projectsLoaded: true, welcome: 'done', authChecked: true });
+        const { mount, createElement, PhoneGate } = p.g;
+        await mount(createElement(PhoneGate, null, createElement('p', null, 'THE APP'), ...inside.map((make) => make(p.g))));
+        await p.settle();
+        p.titles = () => [...p.w.document.querySelectorAll('[role="dialog"] h2')].map((h) => h.textContent);
+        p.dialog = () => p.w.document.querySelector('[role="dialog"]')?.textContent ?? '';
+        p.sent = () => p.xhr.map((x) => [x.at[1], x.body.getAll('files').map((f) => f.name), x.body.get('projectId')]);
+        p.finish = async (i, status, body) => { await p.g.act(async () => { p.xhr[i]?.finish(status, body); }); await p.settle(); };
+        return p;
+    };
+    const added = { documents: [{ ok: true, id: 9, title: 's1.pdf' }] };
+
+    let p = await app();
+    check('one waiting at start is asked about: its name and size, a new course or one of the courses',
+        [/s1\.pdf/.test(p.dialog()), /2 KB/.test(p.dialog()), !!p.button('Physics'), !!p.button('Old Greek'), p.named('sharedDone').length], [true, true, true, false, 0]);
+    await p.press('Physics');
+    check('a course takes it through its own upload', p.sent(), [['/api/documents/upload', ['s1.pdf'], '1']]);
+    check('  it is kept until it is there', p.named('sharedDone').length, 0);
+    await p.finish(0, 200, added);
+    check('  then let go, and the course\'s files open', [p.named('sharedDone'), p.at(), p.titles()], [[['sharedDone', { id: 's1' }]], '/project/1/vault', []]);
+
+    p = await app();
+    await p.press('Physics');
+    await p.g.act(async () => { p.xhr[0]?.onerror(); });
+    await p.settle();
+    const kept = [/could not reach the site/.test(p.says() ?? ''), p.named('sharedDone').length];
+    await p.press('Try again');
+    check('an upload that fails keeps the file and sends it again', [kept, p.sent().map(([, names]) => names)], [[true, 0], [['s1.pdf'], ['s1.pdf']]]);
+
+    // A list longer than the screen, chosen from near its end.
+    p = await app();
+    const pane = [...p.w.document.querySelectorAll('[role="dialog"] *')].find((e) => /overflow-y-auto/.test(e.className));
+    Object.defineProperty(p.w.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.parentElement === pane ? 1400 : 0; } });
+    if (pane) {
+        Object.defineProperties(pane, { scrollHeight: { value: 1432 }, clientHeight: { value: 532 } });
+        pane.scrollTop = 900;
+    }
+    await p.press('Physics');
+    check('  what follows is as tall as the question was on the screen, and read from its top', [pane?.firstElementChild?.style.minHeight, pane?.scrollTop], ['500px', 0]);
+
+    let gone = false;
+    p = await app({ answer: () => { if (gone) throw new TypeError('Failed to fetch'); return null; } });
+    await p.press('Physics');
+    gone = true;
+    await p.g.act(async () => { p.xhr[0]?.onerror(); });
+    await p.settle();
+    await p.press('Back');
+    check('  with no connection the question says so, and nothing in it can be pressed but Cancel',
+        [/could not reach the site/.test(p.dialog()), p.button('Physics')?.disabled, p.button('Cancel')?.disabled], [true, true, false]);
+
+    p = await app();
+    await p.press('Cancel');
+    check('closing the question lets the file go and sends nothing', [p.named('sharedDone'), p.titles(), p.xhr.length], [[['sharedDone', { id: 's1' }]], [], 0]);
+
+    p = await app();
+    await p.share('s2');
+    const both = [/s1\.pdf/.test(p.dialog()), /s2\.pdf/.test(p.dialog())];
+    await p.press('Physics');
+    await p.finish(0, 200, added);
+    check('a second file joins the question, and both are added', [both, p.sent()[0]?.[1], p.named('sharedDone').map(([, a]) => a.id)], [[true, true], ['s1.pdf', 's2.pdf'], ['s1', 's2']]);
+
+    p = await app();
+    await p.press('Physics');
+    await p.share('s2');
+    const apart = p.sent()[0]?.[1];
+    await p.finish(0, 200, added);
+    check('one that comes while another is sent is asked about after it', [apart, /s2\.pdf/.test(p.dialog()), /s1\.pdf/.test(p.dialog()), !!p.button('Physics')], [['s1.pdf'], true, false, true]);
+
+    // Two asks at once would end the first one's address before it is read.
+    p = await app({ file: null });
+    p.w.dispatchEvent(new p.w.Event('tm:shared'));
+    await p.share('s3');
+    check('the file is read at an address that is still good', [/s3\.pdf/.test(p.dialog()), p.fetched.filter(([u]) => /^\/__app/.test(u)).length], [true, 1]);
+
+    p = await app({ answer: (url) => (/^\/__app/.test(url) ? { status: 404 } : null) });
+    const refused = () => [p.titles(), p.g.useStore.getState().toasts.map((t) => t.type), p.named('sharedDone').length];
+    check('one that cannot be read is said, let go, and not asked about', refused(), [[], ['error'], 1]);
+    p = await app({ file: null, answer: (url) => (/^\/__app/.test(url) ? { status: 404 } : null) });
+    const first = p.share('s1');
+    p.w.dispatchEvent(new p.w.Event('tm:shared'));
+    await first;
+    check('  also when the phone says it once more meanwhile', refused(), [[], ['error'], 1]);
+
+    p = await app({ courses: [] });
+    check('no courses yet: only a new one is offered', [!!p.button('Physics'), /Add to a course/.test(p.dialog()), /New course/.test(p.dialog())], [false, false, true]);
+
+    p = await app({ native: { account: { state: 'out' } } });
+    check('signed out: the phone keeps it until there is an account', [p.named('shared').length, p.titles()], [0, []]);
+
+    const pressNew = async (p) => {
+        await p.g.act(async () => { p.w.document.querySelector('[role="dialog"] [data-tile]')?.click(); });
+        await p.settle();
+    };
+    const staged = (p) => p.fetched.filter(([u]) => /documents\/staged$/.test(u)).map(([, , init]) => init.body.getAll('files').map((f) => f.name));
+    p = await app();
+    await pressNew(p);
+    check('a new course opens on its form with the file in it', [p.titles(), staged(p), /s1\.pdf|Physics/.test(p.dialog()), p.named('sharedDone').length], [['New course'], [['s1.pdf']], true, 1]);
+
+    p = await app({ file: null }, (g) => g.createElement(g.NewProjectModal, { isOpen: true, draft: null, onClose() { } }));
+    await p.share('s1');
+    await pressNew({ ...p, w: { document: { querySelector: () => [...p.w.document.querySelectorAll('[role="dialog"]')].at(-1)?.querySelector('[data-tile]') } } });
+    check('a New course form that is already open takes it, and there is no second one', [p.titles(), staged(p)], [['New course'], [['s1.pdf']]]);
+
+    let down = true;
+    p = await app({ answer: (url) => (/documents\/staged$/.test(url) && down ? { status: 503, body: {} } : null) });
+    await pressNew(p);
+    down = false;
+    await p.press('Try again');
+    check('a file the form could not send is sent again from its row', staged(p), [['s1.pdf'], ['s1.pdf']]);
+}
+
+section('this phone, in Settings');
+{
+    const open = async (native) => {
+        const p = page({ native });
+        await p.g.mount(p.g.createElement(p.g.ThisPhoneSection, { active: true }));
+        await p.settle();
+        p.switch = () => p.w.document.querySelector('[role="switch"]')?.getAttribute('aria-checked') ?? null;
+        p.time = () => p.w.document.querySelector('input[type="time"]')?.value ?? null;
+        return p;
+    };
+    check('a browser has no such group', (await open(null)).text(), '/');
+    let p = await open({});
+    const off = [p.switch(), p.time(), /1\.2\.0/.test(p.text())];
+    await p.g.act(async () => { p.w.document.querySelector('[role="switch"]')?.click(); });
+    await p.settle();
+    check('the reminder is one switch, and its time shows once it is on', [off, p.named('setReminder'), p.switch(), p.time()],
+        [['false', null, true], [['setReminder', { on: true, time: '18:00' }]], 'true', '18:00']);
+
+    p = await open({ reminder: { on: true, time: '08:30', permission: 'granted' }, setReminder: failing('failed') });
+    await p.g.act(async () => { p.w.document.querySelector('[role="switch"]')?.click(); });
+    await p.settle();
+    check('a change the phone refused is put back and said', [p.switch(), p.g.useStore.getState().toasts.map((t) => t.type)], ['true', ['error']]);
+
+    let permission = 'denied';
+    p = await open({ reminder: () => ({ on: permission === 'granted', time: '08:30', permission }), setReminder: ({ time }) => ({ on: false, time, permission }) });
+    const blocked = p.switch();
+    await p.press('Open phone settings');
+    const asked = [p.named('setReminder').map(([, a]) => a), p.named('openNotificationSettings').length];
+    permission = 'granted';
+    await p.show(true);
+    check('blocked by the phone: a way to its settings, and what changed there is read on the way back', [blocked, asked, p.switch(), p.time()],
+        [null, [[{ on: true, time: '08:30' }], 1], 'true', '08:30']);
+}
+
+section('due times for the reminder');
+{
+    const DUE = { v: 1, at: '2026-12-22T10:00:00.000Z', owed: 3, due: [], until: 1 };
+    let up = true;
+    const start = async (native = {}, ...inside) => {
+        const p = page({ native, answer: (url) => (/due-times/.test(url) ? (up ? { body: DUE } : { status: 503 }) : { body: { id: 1 } }) });
+        const { mount, createElement, PhoneGate } = p.g;
+        const html = p.w.document.documentElement;
+        html.setAttribute('data-first-screen', '');
+        p.stop = await mount(createElement(PhoneGate, null, createElement('p', null, 'THE APP'), ...inside.map((make) => make(p.g))));
+        await wait(80);
+        await p.settle();
+        p.early = p.named('setDue').length;
+        html.removeAttribute('data-first-screen');
+        await wait(120);
+        await p.settle();
+        p.handed = () => p.named('setDue').length;
+        return p;
+    };
+    let p = await start();
+    check('handed over once the first screen is up', [p.early, p.calls.findIndex(([n]) => n === 'ready') < p.calls.findIndex(([n]) => n === 'setDue'), p.named('setDue')], [0, true, [['setDue', { due: DUE }]]]);
+    await p.show(false);
+    const idle = p.handed();
+    await p.g.api.updateFlashcard(1, { front: 'x' });
+    await p.show(false);
+    const edited = p.handed();
+    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await p.show(true);
+    const shown = p.handed();
+    await p.show(false);
+    const answered = p.handed();
+    await p.show(false);
+    check('  to the background: again only after an answer, once', [idle, edited, shown, answered, p.handed()], [1, 1, 1, 2, 2]);
+    await p.g.api.updateFlashcard(1, { undo_review: true });
+    up = false;
+    await p.show(false);
+    const failed = [p.handed(), p.g.useStore.getState().toasts.length];
+    up = true;
+    await p.show(false);
+    check('  one that fails is silent and goes at the next chance', [failed, p.handed()], [[2, 0], 3]);
+    p = await start({ account: { state: 'out' } });
+    check('  never while signed out', [p.handed(), p.fetched.length], [0, 0]);
+
+    p = await start({}, (g) => g.createElement(g.GlobalFlashcardReview, { title: 'Review', fetchCards: async () => [], onClose() { }, onComplete() { } }));
+    const opened = p.handed();
+    await p.g.api.updateFlashcard(1, { rating: 3 });
+    const during = p.handed();
+    await p.stop();
+    await p.settle();
+    check('  after a review session', [opened, during, p.handed()], [1, 1, 2]);
+    p = page({ answer: () => ({ body: { id: 1 } }) });
+    await (await p.g.mount(p.g.createElement(p.g.PhoneGate, null, 'THE APP')))();
+    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await p.show(false);
+    check('a browser asks for none', p.fetched.filter(([u]) => /due-times/.test(u)).length, 0);
 }
 
 section('the source');

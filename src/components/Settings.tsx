@@ -11,11 +11,12 @@ import WebSettings from './settings/WebSettings';
 import DevicesSettings from './settings/DevicesSettings';
 import LibrarySettings from './settings/LibrarySettings';
 import AISettings from './settings/AISettings';
-import { SETTINGS_SECTIONS, sectionOf, isRenamedSection, TWO_PANE_REM, type SettingsSection } from './settings/sections';
+import { PHONE_LIBRARY_SUMMARY, SETTINGS_SECTIONS, sectionOf, isRenamedSection, TWO_PANE_REM, type SettingsSection } from './settings/sections';
 import { parseSettingsHash, revealSetting } from '../utils/settingTarget';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useAppBack } from '../utils/appBack';
+import { phoneApp } from '../phoneApp';
 
 /**
  * The Settings screen: which section is open, and how a reader moves between
@@ -170,7 +171,7 @@ export default function Settings() {
                                                     </span>
                                                     <span className="min-w-0 flex-1">
                                                         <span className="block text-base font-medium text-slate-900 dark:text-white">{tr(s.label)}</span>
-                                                        <span className="block text-sm text-slate-500 dark:text-slate-400">{tr(s.summary)}</span>
+                                                        <span className="block text-sm text-slate-500 dark:text-slate-400">{tr(s.id === 'library' && phoneApp() ? PHONE_LIBRARY_SUMMARY : s.summary)}</span>
                                                     </span>
                                                     <ChevronRight className="w-5 h-5 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
                                                 </button>

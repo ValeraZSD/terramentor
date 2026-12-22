@@ -9,7 +9,7 @@ import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
-import { phoneApp } from './phoneApp';
+import { phoneApp, type DueTimes } from './phoneApp';
 import { phoneSignedOut, takeSignedOut } from './phoneSession';
 import { filenameFrom, saveBlob } from './utils/openOrSave';
 import { noteCancelledRefusal } from './cancelledRefusal';
@@ -150,7 +150,10 @@ function sendUpload(
             if (xhr.status === 401 && body?.authRequired && phoneApp()) takeSignedOut(body);
             resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, json: async () => body });
         };
-        xhr.onerror = () => reject(new Error(unreached));
+        xhr.onerror = () => {
+            noteNoAnswer();
+            reject(Object.assign(new Error(unreached), { unreached: true }));
+        };
         xhr.onabort = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
         signal?.addEventListener('abort', () => xhr.abort(), { once: true });
         xhr.send(form);
@@ -258,6 +261,9 @@ function noteEvidenceWrite(url: string, method?: string) {
     const m = method?.toUpperCase();
     if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
 }
+
+/** A card was reviewed, or a review taken back: what is due when has changed. */
+export const CARD_REVIEWED = 'terramentor:card-reviewed';
 
 /** What the server says after a study-clock flush (server/studyTime.js). */
 export interface StudyTimeFlushResult {
@@ -1221,8 +1227,9 @@ export const api = {
     // Vault-aware bundle (.studyvault zip = manifest + original files).
     // Private notes and progress are opt-in here exactly as they are for the
     // plain JSON export — a bundle is the shape a shared course ships in.
+    bundlePath: (projectId: number, options?: BundleExportOptions) => `${BASE}/export/${projectId}/bundle?${bundleParams(options)}`,
     exportBundle: async (projectId: number, options?: BundleExportOptions): Promise<{ blob: Blob; filename: string }> => {
-        const res = await apiFetch(`${BASE}/export/${projectId}/bundle?${bundleParams(options)}`);
+        const res = await apiFetch(api.bundlePath(projectId, options));
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
@@ -2183,11 +2190,14 @@ export const api = {
     // `rating`, `undo_review` and `undo_of` are not card columns: they tell the
     // endpoint to append to, or take back from, the review log (see
     // src/utils/srs.ts). A stale undo is refused with `data.conflict`.
-    updateFlashcard: (id: number, data: Partial<Flashcard> & { rating?: number; undo_review?: boolean; undo_of?: string }) =>
-        request<Flashcard>(`/ai/flashcards/${id}`, {
+    updateFlashcard: async (id: number, data: Partial<Flashcard> & { rating?: number; undo_review?: boolean; undo_of?: string }) => {
+        const saved = await request<Flashcard>(`/ai/flashcards/${id}`, {
             method: 'PUT',
             body: JSON.stringify(data)
-        }),
+        });
+        if (data.rating !== undefined || data.undo_review) window.dispatchEvent(new Event(CARD_REVIEWED));
+        return saved;
+    },
 
     // Spaced-repetition tuning: the review log and the FSRS parameter fit.
     getSrsStatus: () => request<SrsStatus>('/srs/status'),
@@ -2221,13 +2231,13 @@ export const api = {
     // multipart Content-Type/boundary, so this bypasses the JSON `request` helper.
     uploadDocumentFiles: async (
         files: File[],
-        opts: { projectId?: number; nodeId?: number; signal?: AbortSignal }
+        opts: { projectId?: number; nodeId?: number; signal?: AbortSignal; onProgress?: (fraction: number) => void }
     ): Promise<{ documents: UploadedDocument[] }> => {
         const form = new FormData();
         files.forEach(f => form.append('files', f));
         if (opts.projectId) form.append('projectId', String(opts.projectId));
         if (opts.nodeId) form.append('nodeId', String(opts.nodeId));
-        const res = await sendUpload('/documents/upload', form, { signal: opts.signal });
+        const res = await sendUpload('/documents/upload', form, { signal: opts.signal, onProgress: opts.onProgress });
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
@@ -2652,6 +2662,8 @@ export const api = {
     getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due'),
     /** What /review opens on, and its session's cards: reviews owed now, no new ones (server/dueTimes.js). */
     getReviewStart: () => request<ReviewStart>('/review'),
+    /** For the phone app's reminder (src/utils/dueHandOver.ts). */
+    getDueTimes: () => request<DueTimes>('/due-times'),
     getDueReviews: () => request<GlobalDueFlashcard[]>('/flashcards/due?only=reviews'),
 
     /** The ledger behind the feed header's chips — see server/today.js. */

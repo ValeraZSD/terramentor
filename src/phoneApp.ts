@@ -33,12 +33,16 @@ export interface PhoneNative {
     sharedDone(o: { id: string }): Promise<void>;
     /** A GET path of the site: fetched with the session, shown by another app. */
     openFile(o: { path: string; name?: string }): Promise<void>;
-    /** The phone's save dialog; `saved` is false when it was cancelled. */
-    saveFile(o: { name: string; type: string; base64: string }): Promise<{ saved: boolean }>;
+    /** The phone's save dialog; `saved` is false when it was cancelled. By `path`
+     *  (a GET path under /api/ or /site/export/) the app fetches the file itself, of
+     *  any size; an empty name is the one the server gives it. */
+    saveFile(o: { name: string; path: string } | { name: string; type: string; base64: string }): Promise<{ saved: boolean }>;
     /** https only. */
     openOutside(o: { url: string }): Promise<void>;
     /** The first screen is up. */
     ready(): Promise<void>;
+    /** The theme on the screen: the phone's own clock and icons are drawn to be read on it. */
+    look(o: { dark: boolean }): Promise<void>;
 }
 
 const CODES = ['offline', 'denied', 'too_big', 'not_pdf', 'no_app', 'busy', 'failed'] as const;
@@ -67,7 +71,7 @@ declare global {
 
 const METHODS: readonly (keyof PhoneNative)[] = [
     'info', 'account', 'signIn', 'signOut', 'sessionEnded', 'reminder', 'setReminder', 'openNotificationSettings', 'setDue',
-    'shared', 'sharedDone', 'openFile', 'saveFile', 'openOutside', 'ready',
+    'shared', 'sharedDone', 'openFile', 'saveFile', 'openOutside', 'ready', 'look',
 ];
 
 let made: { plugin: unknown; phone: PhoneNative } | null = null;
@@ -90,12 +94,18 @@ export function phoneApp(): PhoneNative | null {
     return made.phone;
 }
 
-function on(event: string, cb: () => void): () => void {
-    window.addEventListener(event, cb);
-    return () => window.removeEventListener(event, cb);
+function on(event: string, cb: (detail: Record<string, unknown>) => void): () => void {
+    const heard = (e: Event) => cb(((e as CustomEvent).detail ?? {}) as Record<string, unknown>);
+    window.addEventListener(event, heard);
+    return () => window.removeEventListener(event, heard);
 }
 
 /** A file was shared with the app while the page was open. Returns the unsubscribe. */
 export const onShared = (cb: () => void) => on('tm:shared', cb);
 /** A reminder or the widget was tapped: the page goes to /review. Returns the unsubscribe. */
 export const onReview = (cb: () => void) => on('tm:review', cb);
+/** Who is signed in, at start and on every change; null once signed out on purpose. Returns the unsubscribe. */
+export const onAccount = (cb: (accountId: string | null) => void) =>
+    on('tm:account', ({ accountId }) => cb(typeof accountId === 'string' ? accountId : null));
+/** The browser came back without an account: `denied` when the person cancelled. Returns the unsubscribe. */
+export const onSignInEnded = (cb: (code: PhoneErrorCode) => void) => on('tm:signin', (detail) => cb(phoneErrorCode(detail)));

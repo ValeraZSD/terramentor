@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
-import { onReview, phoneApp } from '../../phoneApp';
-import { askPhoneSession, usePhoneSession } from '../../phoneSession';
-import { useStore } from '../../store';
+import { onAccount, onReview, phoneApp } from '../../phoneApp';
+import { askPhoneSession, phoneSignedOut, takeAccount, usePhoneSession } from '../../phoneSession';
+import { isDarkTheme, useStore } from '../../store';
+import { handOverDueTimes, watchReviews } from '../../utils/dueHandOver';
 import { watchFileLinks } from '../../utils/openOrSave';
 
 const PhoneStart = lazy(() => import('./PhoneStart'));
+const SharedPdf = lazy(() => import('./SharedPdf'));
 
 /**
  * Around the whole app. In a browser it is its children and nothing else. In
@@ -23,27 +25,43 @@ const LOOK_MS = 50;
 function InPhone({ children }: { children: ReactNode }) {
     const navigate = useAppNavigate();
     const addToast = useStore(s => s.addToast);
+    const recheckAuth = useStore(s => s.recheckAuth);
+    const dark = useStore(s => isDarkTheme(s.theme));
     const session = usePhoneSession();
     const asking = session === 'asking';
     const signedIn = session === 'in';
 
     useEffect(() => { void askPhoneSession(); }, []);
+    useEffect(() => onAccount(takeAccount), []);
+    useEffect(() => { void phoneApp()?.look({ dark }).catch(() => { }); }, [dark]);
 
     // The app is told once a screen is drawn and shown (utils/screenSwap.ts hides the first one until it is whole).
+    // The due times go after it: they are for the reminder, never for the screen.
     useEffect(() => {
         if (asking) return;
         const timer = window.setInterval(() => {
             if (!document.getElementById('root')?.childElementCount || document.documentElement.hasAttribute('data-first-screen')) return;
             window.clearInterval(timer);
-            void phoneApp()?.ready().catch(() => { });
+            void phoneApp()?.ready().catch(() => { }).then(handOverDueTimes);
         }, LOOK_MS);
         return () => window.clearInterval(timer);
     }, [asking]);
 
+    useEffect(() => (signedIn ? watchReviews() : undefined), [signedIn]);
     useEffect(() => (signedIn ? onReview(() => navigate('/review')) : undefined), [signedIn, navigate]);
-    useEffect(() => watchFileLinks((message) => addToast('error', message)), [addToast]);
+    useEffect(() => watchFileLinks((error) => {
+        const say = () => addToast('error', error.message);
+        // The app's own fetch was refused: a session that is over leads to the start screen.
+        if (error.code === 'denied') void recheckAuth().then(() => { if (!phoneSignedOut()) say(); });
+        else say();
+    }), [addToast, recheckAuth]);
 
     if (asking) return null;
-    if (signedIn) return <>{children}</>;
-    return <Suspense fallback={null}><PhoneStart ended={session === 'ended'} /></Suspense>;
+    if (!signedIn) return <Suspense fallback={null}><PhoneStart ended={session === 'ended'} /></Suspense>;
+    return (
+        <>
+            {children}
+            <Suspense fallback={null}><SharedPdf /></Suspense>
+        </>
+    );
 }

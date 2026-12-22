@@ -6,7 +6,6 @@
 // to the app's native part (src/phoneApp.ts).
 import i18n from '../i18n';
 import { phoneApp, phoneErrorCode, PhoneError, type PhoneNative } from '../phoneApp';
-import { takeSignedOut } from '../phoneSession';
 
 /** The filename a download should be saved under, read off `Content-Disposition`.
  *
@@ -75,27 +74,25 @@ export async function saveBlob(blob: Blob, filename: string): Promise<boolean> {
     return true;
 }
 
-/** A download link of the server, as the browser would do it: fetched, then saved. */
-async function saveFromServer(phone: PhoneNative, address: URL, name: string): Promise<void> {
-    let res: Response;
-    try { res = await fetch(address.pathname + address.search, { credentials: 'same-origin' }); }
-    catch { throw refused({ code: 'offline' }, 'save'); }
-    if (!res.ok) {
-        const body = res.status === 401 ? await res.json().catch(() => null) : null;
-        if (body?.authRequired) { takeSignedOut(body); return; }
-        throw refused(null, 'save');
-    }
-    await saveThrough(phone, await res.blob(), name || filenameFrom(res, address.pathname.split('/').pop() || 'file'));
+/**
+ * Save a file of the server, fetched by the phone app itself: it can be larger
+ * than the page could hand over. Null in a browser, which has its own way.
+ */
+export async function saveFromServer(path: string, name = ''): Promise<boolean | null> {
+    const phone = phoneApp();
+    if (!phone) return null;
+    try { return (await phone.saveFile({ name, path })).saved; } catch (e) { throw refused(e, 'save'); }
 }
 
 /**
  * In the phone app, take every press on a link to a file of the server: one
  * that opens in a new tab is opened by the phone, one with `download` is saved.
  * One listener for the whole page, so a link is right without knowing about the
- * app. Links elsewhere are the web view's to hand to the browser. Does nothing
- * in a browser. Returns the stop.
+ * app. Links elsewhere are the web view's to hand to the browser. A page asked
+ * for (`#page=`) is dropped, as no viewer takes one: the link says it. Does
+ * nothing in a browser. Returns the stop.
  */
-export function watchFileLinks(onError: (message: string) => void): () => void {
+export function watchFileLinks(onError: (error: PhoneError) => void): () => void {
     const phone = phoneApp();
     if (!phone) return () => { };
     const press = (e: MouseEvent) => {
@@ -104,15 +101,17 @@ export function watchFileLinks(onError: (message: string) => void): () => void {
         const save = a.hasAttribute('download');
         if (!save && a.target !== '_blank') return;
         const address = new URL(a.href, window.location.href);
-        // The site's own files sit outside /api (`/site/...`) and are only ever saved.
+        // The site's own export sits outside /api and is only ever saved.
         const ours = address.origin === window.location.origin && address.protocol !== 'blob:'
-            && (address.pathname.startsWith('/api/') || (save && address.pathname.startsWith('/site/')));
+            && (address.pathname.startsWith('/api/') || (save && address.pathname.startsWith('/site/export/')));
         if (!ours) return;
         e.preventDefault();
+        const path = address.pathname + address.search;
         const work = save
-            ? saveFromServer(phone, address, a.getAttribute('download') ?? '')
-            : phone.openFile({ path: address.pathname + address.search }).catch((err) => { throw refused(err, 'open'); });
-        work.catch((err: Error) => onError(err.message));
+            ? saveFromServer(path, a.getAttribute('download') ?? '')
+            : phone.openFile({ path }).catch((err) => { throw refused(err, 'open'); });
+        // `busy`: a second press while the first is still at it.
+        work.catch((err: PhoneError) => { if (err.code !== 'busy') onError(err); });
     };
     // Captured: a handler on the way that stops the press cannot keep it from here.
     document.addEventListener('click', press, true);

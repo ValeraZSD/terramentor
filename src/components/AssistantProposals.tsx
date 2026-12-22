@@ -16,7 +16,8 @@ import { useOpenMasteryCheck } from '../hooks/useOpenMasteryCheck';
 import Markdown from './Markdown';
 import { Button } from './ui/Button';
 import ReportProblemDialog from './ReportProblemDialog';
-import { ProjectIcon, PROJECT_ICONS } from './ProjectIcon';
+import CourseTile from './CourseTile';
+import { PROJECT_ICONS } from './ProjectIcon';
 import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
@@ -24,7 +25,6 @@ import {
     type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
-import { accentSolidTriplet } from '../utils/color';
 import { projectColourName } from '../../server/projectFields.js';
 import { useCreationRuns } from './creation/creationRuns';
 import { useNumberFormat } from '../hooks/useNumberFormat';
@@ -525,19 +525,6 @@ function ApplyFoot({ outcome, busy, inPlace, canApply, onApply, onUndo, applyLab
                 <span className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</span>
             )}
         </div>
-    );
-}
-
-/** A course's tile as its card draws it: the colour made safe for white, the drawing on it. */
-function CourseTile({ icon, color, size = 'md' }: { icon: string | null | undefined; color: string | null | undefined; size?: 'sm' | 'md' }) {
-    return (
-        <span
-            className={`flex shrink-0 items-center justify-center rounded-lg text-white ${size === 'sm' ? 'h-7 w-7' : 'h-9 w-9'}`}
-            style={{ backgroundColor: `rgb(${accentSolidTriplet(String(color || '#3B82F6'))})` }}
-            aria-hidden="true"
-        >
-            <ProjectIcon icon={icon} className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-        </span>
     );
 }
 

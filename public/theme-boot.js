@@ -16,6 +16,8 @@
     try {
         var root = document.documentElement;
         var mq = function (q) { return !!(window.matchMedia && window.matchMedia(q).matches); };
+        // For the few styles that differ inside the phone app (src/index.css).
+        if (window.Capacitor) root.setAttribute('data-phone-app', '');
         // Settings → Accessibility: motion and text spacing, as attributes
         // the stylesheet reads (`src/utils/accessibility.ts` writes this
         // cache and owns the attributes). Motion that follows the system is
@@ -32,7 +34,12 @@
             if (a.largerUi === true) root.setAttribute('data-larger-ui', '');
         } catch (e) { /* no cache: the stylesheet's defaults */ }
         var cached = localStorage.getItem('terramentor-theme');
-        if (!cached) return;
+        if (!cached) {
+            // The phone app's start screen comes before any library is known:
+            // it follows the phone, as a new library does.
+            if (window.Capacitor && mq('(prefers-color-scheme: dark)')) root.classList.add('dark');
+            return;
+        }
         var t = JSON.parse(cached);
         // A theme that follows the system paints the mode the system asks
         // for on THIS load; the store cached both modes for that reason.
