@@ -19,7 +19,7 @@ import { rejectOversizedBody } from '../uploadGuard.js';
 import { ImportError, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
 import { IMPORT_QUESTION_DEPS } from '../courseFiles.js';
 import { BUNDLE_ZIP_LIMITS, BundleRefusal, readBundleCourse, restoreCardMedia, underlying } from '../bundleCourse.js';
-import { NoRoomError, importsInTurn, noRoomBody } from '../storageRoom.js';
+import { answerRoomError, importsInTurn, keepWhole } from '../storageRoom.js';
 import { freeMediaFiles } from '../vaultBlobs.js';
 import { planCourseUpdate } from '../courseMerge.js';
 import { parseSpeechMarks } from '../speechMarks.js';
@@ -68,7 +68,7 @@ async function readUpload(file, { withMedia = false } = {}) {
                 spent += n;
                 if (spent > limit) throw new Error(`this bundle expands to more than ${Math.round(limit / 1024 / 1024)} MB and is being refused as a compression bomb`);
             };
-            mediaByName = await restoreCardMedia(zip, nodes, charge, warnings);
+            mediaByName = await keepWhole(() => restoreCardMedia(zip, nodes, charge, warnings));
         }
         return { project, nodes, exportedAt: manifest.exported_at, bundle: true, mediaByName, warnings };
     }
@@ -214,10 +214,7 @@ const parseChoices = (raw) => {
 };
 
 const answerRefusal = (res, err) => {
-    if (err instanceof NoRoomError) {
-        res.status(413).json(noRoomBody(err));
-        return true;
-    }
+    if (answerRoomError(res, err)) return true;
     if (err instanceof UpdateRefusal || err instanceof BundleRefusal) {
         res.status(400).json(errorBody(err, 400));
         return true;

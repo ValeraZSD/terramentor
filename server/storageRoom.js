@@ -5,9 +5,11 @@
 //
 // It is asked before a byte is written. A file the store already holds is not
 // asked about: keeping it again takes no room. What is never asked about: an
-// answer photographed on paper (paper.js) and everything the database holds
-// (notes, cards, answers, progress), so a full library can still be studied.
+// answer photographed on paper (paper.js), a text the learner pasted and
+// everything the database holds (notes, cards, answers, progress), so a full
+// library can still be studied.
 // tools/storage-room-gates.mjs holds every store write to this file.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import vaultStorage, { mediaStorage, sha256 } from './vaultStorage.js';
 import { extension } from './extension.js';
 import { KeyedError, errorBody } from './clientError.js';
@@ -37,6 +39,22 @@ export class RoomHookError extends Error {
 /** The answer to a request whose file did not fit: 413, with `reason: 'no_room'`. */
 export const noRoomBody = (err) => ({ ...errorBody(err, 413), reason: 'no_room' });
 
+/** Neither of the two is the file's own fault: a door passes them on in place of "this file could not be read". */
+export const isRoomError = (err) => err instanceof NoRoomError || err instanceof RoomHookError;
+
+/**
+ * Answer a request with either of the two; false for any other error. A broken
+ * hook is logged and answered 500, never with its own words.
+ * @param {{ status(code: number): { json(body: unknown): unknown } }} res
+ * @param {unknown} err
+ */
+export function answerRoomError(res, err) {
+    if (err instanceof NoRoomError) res.status(413).json(noRoomBody(err));
+    else if (err instanceof RoomHookError) res.status(500).json(errorBody(err));
+    else return false;
+    return true;
+}
+
 /**
  * Throw a NoRoomError when a file of `size` bytes may not be written, a
  * RoomHookError when the hook gives no usable answer.
@@ -53,24 +71,55 @@ export function askForRoom(file) {
     if (typeof refusal !== 'object' || typeof refusal.error !== 'string' || !refusal.error) {
         throw new RoomHookError('fileRefusal must return a keyed refusal or null');
     }
-    throw new NoRoomError(refusal);
+    throw Object.assign(new NoRoomError(refusal), { file });
+}
+
+/** What an import under way has written so far, so its refusal can be asked again about the whole. */
+const importUnderWay = new AsyncLocalStorage();
+
+/**
+ * Run an import that is kept whole or not at all: `work` takes back what it
+ * wrote before it throws. A refusal halfway counted those files as used. They
+ * are gone again when the learner reads it, so the hook is asked once more,
+ * about the import as a whole, and its numbers are the library's own.
+ * @template T
+ * @param {() => Promise<T>} work
+ * @returns {Promise<T>}
+ */
+export function keepWhole(work) {
+    const written = { bytes: 0 };
+    return importUnderWay.run(written, async () => {
+        try { return await work(); } catch (err) {
+            if (err instanceof NoRoomError && written.bytes > 0) {
+                try { askForRoom({ ...err.file, size: err.file.size + written.bytes }); } catch (again) {
+                    if (again instanceof NoRoomError) throw again;
+                }
+            }
+            throw err;
+        }
+    });
 }
 
 /**
  * Keep a file in a store. `text` is what was read out of it when that is kept
  * beside it: its bytes count too. `fresh`: this call wrote the file, so a
- * caller that fails later takes back only what it added.
+ * caller that fails later takes back only what it added. `ask` false: the
+ * learner's own words, kept as a file (a pasted transcript), are never refused.
  * @param {'vault' | 'media'} store
  * @param {Buffer} buffer
- * @param {{ text?: string }} [opts]
+ * @param {{ text?: string, ask?: boolean }} [opts]
  * @returns {{ hash: string, size: number, fresh: boolean }}
  */
-export function keepFile(store, buffer, { text = '' } = {}) {
+export function keepFile(store, buffer, { text = '', ask = true } = {}) {
     const files = STORES[store];
     const hash = sha256(buffer);
     if (files.exists(hash)) return { hash, size: buffer.length, fresh: false };
-    askForRoom({ store, hash, size: buffer.length + Buffer.byteLength(text) });
-    return { ...files.put(buffer), fresh: true };
+    const size = buffer.length + Buffer.byteLength(text);
+    if (ask) askForRoom({ store, hash, size });
+    const kept = files.put(buffer);
+    const written = importUnderWay.getStore();
+    if (written) written.bytes += size;
+    return { ...kept, fresh: true };
 }
 
 let importing = Promise.resolve();
@@ -84,7 +133,8 @@ let importing = Promise.resolve();
  * @returns {Promise<T>}
  */
 export function importsInTurn(work) {
-    const run = importing.then(work, work);
-    importing = run.catch(() => { });
+    const run = importing.then(() => work());
+    // Settled to nothing: the last import's answer (its upload with it) is not held here.
+    importing = run.then(() => { }, () => { });
     return run;
 }

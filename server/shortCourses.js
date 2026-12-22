@@ -242,8 +242,8 @@ function pickParts(text, map, picks) {
 }
 
 /** Stage bytes as a file; a file with no text says so and keeps nothing. */
-async function stageBytes(buffer, filename, hint) {
-    const staged = await stageFile(buffer, filename, Date.now(), { hint });
+async function stageBytes(buffer, filename, hint, { pasted = false } = {}) {
+    const staged = await stageFile(buffer, filename, Date.now(), { hint, pasted });
     // Said in its own words: they name the numbers and what makes room.
     if (staged.reason === 'no_room') return { ok: false, reason: 'no_room', fix: null, title: staged.title, ...errorFields(staged) };
     if (!staged.ok) return { ok: false, reason: staged.reason === 'no_text' ? 'no_text' : 'unreadable', fix: null, title: staged.title };
@@ -266,7 +266,7 @@ export async function readSource({ url, transcript, title, buffer, filename } = 
         const link = url ? parseLink(url) : null;
         const at = link?.ok ? link : null;
         const name = String(title || '').trim().slice(0, 300) || partTitle(text) || 'Transcript';
-        const staged = await stageBytes(Buffer.from(text, 'utf8'), fileNameFor(name, 'txt'), hint);
+        const staged = await stageBytes(Buffer.from(text, 'utf8'), fileNameFor(name, 'txt'), hint, { pasted: true });
         if (!staged.ok) return staged;
         return finishStaging(staged.id, {
             kind: at?.video || !at ? 'video' : 'page',

@@ -34,7 +34,7 @@ import { randomUUID } from 'node:crypto';
 import db from './database.js';
 import { readCollectionIsolated } from './ankiCollection.js';
 import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
-import { importsInTurn } from './storageRoom.js';
+import { importsInTurn, keepWhole } from './storageRoom.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
     SKIP_REASONS, linksOfCard, linkResourceType, MAX_LINKS_PER_NODE, MAX_LINKS_TOTAL,
@@ -42,6 +42,7 @@ import {
 import { planStages } from './deckStructure.js';
 import { roleForStage, ROLE_TOPIC } from './nodeRole.js';
 import { mediaStorage } from './vaultStorage.js';
+import { freeMediaFiles } from './vaultBlobs.js';
 
 // Re-exported from ankiNotes.js for callers that import them from here.
 export {
@@ -149,7 +150,7 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         let mediaFiles = new Map(), mediaSkipped = [], mediaFormat = 'none', mediaBytes = 0;
         if (importMedia && wantedMedia.length) {
             ({ files: mediaFiles, skipped: mediaSkipped, format: mediaFormat, bytes: mediaBytes } =
-                await importsInTurn(() => extractMedia(zip, wantedMedia, { onProgress })));
+                await importsInTurn(() => keepWhole(() => extractMedia(zip, wantedMedia, { onProgress }))));
         }
 
         // Resolve every reference to a stored blob; drop (and count) the rest.
@@ -334,7 +335,16 @@ export function stageImport(parsed) {
     for (const [key, val] of staging) {
         if (Date.now() - val.at > STAGING_TTL_MS) staging.delete(key);
     }
+    // A preview left open and never decided on: its pictures would take room
+    // the learner sees nothing of and cannot free.
+    setTimeout(() => { importsInTurn(async () => expireStaged(id, parsed)).catch(() => { }); }, STAGING_TTL_MS + 1000).unref();
     return id;
+}
+
+/** Let an import nobody committed go, with its files that no card and no other preview names. */
+export function expireStaged(id, parsed) {
+    staging.delete(id);
+    freeMediaFiles((parsed.media ?? []).filter(m => !findStagedMedia(m.hash)).map(m => m.hash));
 }
 
 export function getStaged(id) {

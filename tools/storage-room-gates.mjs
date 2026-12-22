@@ -23,7 +23,7 @@
 //      except the ones named here.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -235,7 +235,51 @@ for (const [name, go] of [
     const files = kept().join('\n');
     const before = rows();
     const r = await go();
-    ok(`${name} leaves nothing of itself`, asked().length === 2 && r.status === 413 && kept().join('\n') === files && rows() === before, `asked ${asked().length}, ${r.status}, ${kept().length} files, ${rows()}`);
+    const [one, two, whole] = asked();
+    ok(`${name} leaves nothing of itself`, asked().length === 3 && r.status === 413 && kept().join('\n') === files && rows() === before, `asked ${asked().length}, ${r.status}, ${kept().length} files, ${rows()}`);
+    ok('  …and is asked about once more as a whole, after what it wrote is gone', whole?.size === one?.size + two?.size, JSON.stringify(asked()));
+}
+{
+    // The numbers the learner reads: what the library uses once the course is gone again.
+    const usedNow = () => kept().reduce((n, f) => n + statSync(f).size, 0);
+    const before = usedNow();
+    const pics = [png(), png(), png()];
+    const limit = before + pics[0].length + pics[1].length;
+    room((f) => (usedNow() + f.size > limit ? { ...NO_ROOM(), params: { used: usedNow(), limit } } : null));
+    for (const [name, go] of [
+        ['a course file', async () => upload('/api/import/bundle', 'bundle', 'c.studyvault', await courseFile({ pics }))],
+        ['a course update', () => updateWith(pics)],
+        ['a deck', async () => upload('/api/import/anki/inspect', 'deck', 'r.apkg', await deck(pics))],
+    ]) {
+        const r = await go();
+        ok(`${name} refused on its third picture says what the library uses without it`, r.status === 413 && r.json?.params?.used === before && usedNow() === before, `${r.status} ${JSON.stringify(r.json?.params)}, ${before} before`);
+    }
+}
+{
+    // Room made while the import ran: the refusal it met stands, with no second answer to give.
+    room((f, n) => (n === 2 ? NO_ROOM() : n === 3 ? (() => { throw new Error('hook broke'); })() : null));
+    const r = await upload('/api/import/bundle', 'bundle', 'c.studyvault', await courseFile({ pics: [png(), png()] }));
+    ok('a hook that breaks when asked again leaves the first refusal standing', r.status === 413 && r.json?.params?.used === 99.5, `${r.status} ${r.text.slice(0, 200)}`);
+}
+{
+    // A preview nobody decides on gives its room back when it expires.
+    const timers = [];
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...rest) => { if (ms > 20 * 60 * 1000) timers.push(fn); return real(fn, ms, ...rest); };
+    const files = kept().join('\n');
+    const both = png();
+    room();
+    const first = await upload('/api/import/anki/inspect', 'deck', 'one.apkg', await deck([both, png()]));
+    const second = await upload('/api/import/anki/inspect', 'deck', 'two.apkg', await deck([both]));
+    globalThis.setTimeout = real;
+    const settled = () => new Promise(r => real(r, 200));
+    ok('(two previews wait, each with its own end)', first.json?.stagingId && second.json?.stagingId && timers.length === 2, `${timers.length} timers`);
+    timers[0]?.();
+    await settled();
+    ok('a preview left open gives back its pictures, but not one another preview shows', mediaStorage.exists(sha(both)) && kept().length === files.split('\n').length + 1, `${kept().length} files`);
+    timers[1]?.();
+    await settled();
+    ok('…and the last one to go takes that one too', kept().join('\n') === files, `${kept().length} files`);
 }
 {
     // The first picture is one a card in the library shows already: it stays.
@@ -254,16 +298,21 @@ for (const [name, go] of [
     ok('an update that turns out to be of another course keeps none of its pictures', r.status === 409 && asked().length === 1 && kept().join('\n') === files, `${r.status} asked ${asked().length}`);
 }
 {
-    // Two courses at once that show the same picture: the first writes it and is
-    // refused on its next one, the second must still have it.
+    // Two courses at once that show the same picture. The first writes it and is
+    // refused much later; the second arrives in between, finds the picture there
+    // and has still more to read when the first takes its files back.
     const shared = png();
-    const second = png();
-    const refused = sha(second);
-    room((f) => (f.hash === refused ? NO_ROOM() : null));
-    const [a, b] = await Promise.all([
-        upload('/api/import/bundle', 'bundle', 'a.studyvault', await courseFile({ name: 'Refused', pics: [shared, ...Array.from({ length: 30 }, png), second] })),
-        upload('/api/import/bundle', 'bundle', 'b.studyvault', await courseFile({ name: 'Taken', pics: [shared] })),
-    ]);
+    const last = png();
+    const refused = sha(last);
+    const many = (n) => Array.from({ length: n }, png);
+    const one = await courseFile({ name: 'Refused', pics: [shared, ...many(250), last] });
+    const two = await courseFile({ name: 'Taken', pics: [shared, ...many(500)] });
+    let begun;
+    const writing = new Promise(r => { begun = r; });
+    room((f) => { if (f.hash === sha(shared)) begun(); return f.hash === refused ? NO_ROOM() : null; });
+    const first = upload('/api/import/bundle', 'bundle', 'a.studyvault', one);
+    await writing;
+    const [a, b] = await Promise.all([first, upload('/api/import/bundle', 'bundle', 'b.studyvault', two)]);
     ok('a course refused while another is imported does not take their shared picture with it', a.status === 413 && b.status === 200 && mediaStorage.exists(sha(shared)), `${a.status} ${b.status} ${mediaStorage.exists(sha(shared))}`);
 }
 {
@@ -305,6 +354,8 @@ section('5. study, answers and text are never asked about');
     ok('a pasted text is kept', pasted.status < 300, `${pasted.status} ${pasted.text.slice(0, 200)}`);
     const note = await api('PUT', `/api/nodes/${topic}`, { notes: 'My own note.' });
     ok('a note is kept', note.status < 300, `${note.status} ${note.text.slice(0, 200)}`);
+    const transcript = await api('POST', '/api/short-courses/read', { transcript: words().toString('utf8'), title: 'A talk' });
+    ok('a pasted transcript is kept', transcript.json?.ok === true, `${transcript.status} ${transcript.text.slice(0, 200)}`);
     const text = await upload('/api/import/bundle', 'bundle', 't.studyvault', await courseFile({ name: 'Text only' }));
     ok('a course file of text is imported', text.status === 200 && text.json?.id > 0, `${text.status} ${text.text.slice(0, 200)}`);
     const setting = await api('PUT', '/api/settings/theme', { value: 'dark' });
@@ -325,6 +376,13 @@ for (const [name, answer] of [
     const before = rows();
     const one = await upload('/api/documents/upload', 'files', 'x.png', png(), { projectId: cid });
     const two = await upload('/api/import/bundle', 'bundle', 'c.studyvault', await courseFile({ pics: [png()] }));
+    const others = [
+        await upload('/api/import/anki/inspect', 'deck', 'r.apkg', await deck([png()])),
+        await updateWith([png()]),
+        await upload('/api/documents/staged', 'files', 'book.txt', words()),
+    ];
+    const blamed = [one, two, ...others].filter(r => /threw|fileRefusal|keyed refusal|could not be read|not a (deck|course)/i.test(r.text));
+    ok(`  …is not said to be the file's fault, nor in the hook's words`, blamed.length === 0 && others[0].status === 500 && others[1].status === 500 && others[2].json?.documents?.[0]?.ok === false, [one, two, ...others].map(r => `${r.status} ${r.text.slice(0, 120)}`).join(' | '));
     ok(`a hook that ${name}`, one.json?.documents?.[0]?.ok === false && two.status >= 400 && kept().join('\n') === files && rows() === before && !/secret/.test(one.text + two.text), `${one.text.slice(0, 200)} | ${two.status} ${two.text.slice(0, 200)}`);
 }
 {

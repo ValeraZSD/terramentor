@@ -7,7 +7,7 @@ import { readZipEntry } from './extract.js';
 import { ImportError, normalizeImportProject, normalizeImportTree } from './curriculumSchema.js';
 import { IMPORT_QUESTION_DEPS } from './courseFiles.js';
 import { KeyedError, publicMessage } from './clientError.js';
-import { NoRoomError } from './storageRoom.js';
+import { isRoomError } from './storageRoom.js';
 import { freeMediaFiles } from './vaultBlobs.js';
 
 /** A bundle refused for what is in it. The message is the answer and the
@@ -115,7 +115,7 @@ export async function restoreCardMedia(zip, nodes, charge, warnings) {
         }
     } catch (e) {
         freeMediaFiles([...mediaByName.values()].filter(m => m.fresh).map(m => m.hash));
-        if (e instanceof NoRoomError) throw e;
+        if (isRoomError(e)) throw e;
         throw new BundleRefusal(`Failed to restore card media: ${underlying(e)}`);
     }
     if (mediaSkipped.length) {

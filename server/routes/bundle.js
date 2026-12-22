@@ -11,7 +11,7 @@ import multer from 'multer';
 import fs from 'node:fs';
 import JSZip from 'jszip';
 import vaultStorage, { mediaStorage } from '../vaultStorage.js';
-import { NoRoomError, importsInTurn, keepFile, noRoomBody } from '../storageRoom.js';
+import { NoRoomError, RoomHookError, answerRoomError, importsInTurn, isRoomError, keepFile, keepWhole, noRoomBody } from '../storageRoom.js';
 import { freeMediaFiles, freeVaultBlobs } from '../vaultBlobs.js';
 import { assertZipSafe, extractText, MAX_FILE_BYTES, readZipEntry } from '../extract.js';
 import { LIBRARY_MANIFEST, parseLibraryManifest } from '../libraryArchive.js';
@@ -243,17 +243,19 @@ app.get('/api/export/:projectId/bundle', async (req, res) => {
  *   across its projects, so the ceiling bounds the whole archive and not just
  *   each entry; alone, a bundle gets its own.
  */
-async function importBundleZip(zip, budget) {
+function importBundleZip(zip, budget) {
     // A course is imported whole or not at all: the files it wrote before it
     // failed are taken back.
     const written = { vault: [], media: [] };
-    try {
-        return await writeBundle(zip, written, budget);
-    } catch (e) {
-        freeVaultBlobs(written.vault);
-        freeMediaFiles(written.media);
-        throw e;
-    }
+    return keepWhole(async () => {
+        try {
+            return await writeBundle(zip, written, budget);
+        } catch (e) {
+            freeVaultBlobs(written.vault);
+            freeMediaFiles(written.media);
+            throw e;
+        }
+    });
 }
 
 async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_ZIP_LIMITS.maxTotalBytes } = {}) {
@@ -307,7 +309,7 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
             }
         }
     } catch (e) {
-        if (e instanceof NoRoomError) throw e;
+        if (isRoomError(e)) throw e;
         throw new BundleRefusal(`Failed to restore vault files: ${underlying(e)}`);
     }
 
@@ -451,7 +453,7 @@ async function importLibraryZip(zip) {
             imported.push(await importBundleZip(innerZip, { spent, limit: LIBRARY_INFLATE_LIMIT }));
         } catch (e) {
             if (e instanceof NoRoomError) noRoom ??= e;
-            failed.push({ name: entry.name, ...(e instanceof NoRoomError ? noRoomBody(e) : publicBody(e)) });
+            failed.push({ name: entry.name, ...(e instanceof NoRoomError ? noRoomBody(e) : e instanceof RoomHookError ? errorBody(e) : publicBody(e)) });
         }
     }
     if (!imported.length) {
@@ -500,7 +502,7 @@ app.post('/api/import/bundle', rejectOversizedBody(MAX_LIBRARY_UPLOAD_BYTES + 8 
         }
         return res.json(await importsInTurn(() => importBundleZip(zip)));
     } catch (err) {
-        if (err instanceof NoRoomError) return res.status(413).json(noRoomBody(err));
+        if (answerRoomError(res, err)) return;
         if (err instanceof BundleRefusal) return res.status(400).json(errorBody(err, 400));
         throw err;
     }
