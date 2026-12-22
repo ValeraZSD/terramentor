@@ -55,7 +55,7 @@
 //      frames that did not change, and turns microphone samples into 16 kHz
 //      16-bit audio.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -271,11 +271,13 @@ section('4. the Gemini adapter: reconnecting');
     await settle();
     ok('the held audio follows once it is ready', second.sent.some(m => m.realtimeInput?.audio?.data === Buffer.from([5, 5]).toString('base64')));
     ok('a reconnect is reported', events.some(e => e.type === 'link' && e.up === false) && events.filter(e => e.type === 'link' && e.up).length === 2);
+    ok('going away is a planned swap, not a dropped link', events.filter(e => e.type === 'link' && e.up === false).every(e => e.planned === true));
 
     second.say({ sessionResumptionUpdate: { newHandle: 'h-2', resumable: true } });
     second.drop(1011, 'Internal error');
     await settle();
     ok('a dropped socket with a handle reconnects', FakeSocket.all.length === 3 && FakeSocket.all[2].setup()?.sessionResumption?.handle === 'h-2');
+    ok('and that drop is not a planned one', events.filter(e => e.type === 'link' && e.up === false).at(-1)?.planned === undefined);
     FakeSocket.all[2].say({ setupComplete: {} });
     await settle();
 
@@ -295,6 +297,7 @@ section('4. the Gemini adapter: reconnecting');
     await settle();
     const re = FakeSocket.all[4]?.setup();
     ok('a new help level that changes speaking up reconnects with the handle', re?.proactivity?.proactiveVideo === false && re?.sessionResumption?.handle === 'h-2' && re?.systemInstruction?.parts?.[0]?.text === 'Only when asked.');
+    ok('and says that swap is planned', events.filter(e => e.type === 'link' && e.up === false).at(-1)?.planned === true);
     FakeSocket.all[4].say({ setupComplete: {} });
     await settle();
     engine.close();
@@ -925,21 +928,23 @@ section('6b. the session: what it costs, and what it counts');
         ok('what the learner says after a pause is a turn of its own', seen.find(e => e.type === 'ended')?.summary?.counts?.spoke === 2, JSON.stringify(seen.find(e => e.type === 'ended')?.summary?.counts));
     }
     {
-        // A new help level that turns speaking up off reconnects on purpose; a drop after it is a real one.
+        // The adapter's own socket swaps (going away, a new help level) are planned; only a real drop counts.
         const g = fakeEngine();
         const p = createLiveSession({ startEngine: g.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
         await p.start();
         const seen = [];
         p.attach((e) => seen.push(e));
         p.setHelpLevel('ask');
-        g.emit({ type: 'link', up: false });
+        g.emit({ type: 'link', up: false, planned: true });
         g.emit({ type: 'link', up: true });
         const asked = g.reconfigs.length === 1;
+        g.emit({ type: 'link', up: false, planned: true });
+        g.emit({ type: 'link', up: true });
         g.emit({ type: 'link', up: false });
         g.emit({ type: 'link', up: true });
         p.end('learner');
         const c = seen.find(e => e.type === 'ended')?.summary?.counts;
-        ok('a help-level reconnect is not counted as a dropped link, a later drop is', asked && c?.reconnects === 1, JSON.stringify(c));
+        ok('planned socket swaps are not counted as dropped links, a real drop is', asked && c?.reconnects === 1, JSON.stringify(c));
     }
     ok('the summary names the help level it ended on', ended?.helpLevel === 'stuck');
 }
@@ -1217,6 +1222,7 @@ try {
     ok('the record joins the words into lines, each with its speaker and time', entries.some(e => e.kind === 'you' && e.text === 'Where is the export button?' && typeof e.t === 'number')
         && entries.some(e => e.kind === 'teacher' && e.text === 'Look at the top right.'), r.text);
     ok('it keeps the marks', entries.some(e => e.kind === 'mark' && e.mark?.why === 'Export' && e.mark.box.left === 800), r.text);
+    ok('the record is not cached, so a deleted one stops showing', /no-store/.test((await fetch(`${base}/api/live/history/${kept?.id}/record`)).headers.get('cache-control') || ''));
     const pic = entries.find(e => e.kind === 'picture');
     ok('it keeps the picture the teacher had as its reply began, before the reply', pic?.n === 1 && entries.indexOf(pic) < entries.findIndex(e => e.kind === 'teacher'), r.text);
     r = await fetch(`${base}/api/live/history/${kept?.id}/pictures/1`);
@@ -1310,20 +1316,29 @@ try {
     await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
 
     {
-        // The server stopping (Quit, Ctrl+C, a closed desktop window) ends the running session
-        // as End does, so it is listed with its cost rather than lost.
+        // The server stopping (Quit, a closed desktop window) ends the running session as End
+        // does, so it is listed with its cost and its record rather than lost.
         const { endLiveSession } = await import('../server/routes/live.js');
         let quitEngine = null;
         setLiveEngineForTest(() => { quitEngine = fakeEngine(); return quitEngine.factory; });
+        await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'on' });
         const before = (await call('GET', '/api/live/history')).json?.sessions?.length;
-        r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+        r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck', record: true });
         quitEngine?.emit({ type: 'usage', usage: { promptTokenCount: 1000, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1000 }] } });
+        quitEngine?.emit({ type: 'heard', text: 'Before it stops' });
+        quitEngine?.emit({ type: 'turn' });
         endLiveSession('shutdown');
         const after = (await call('GET', '/api/live/history')).json?.sessions || [];
         ok('a session running when the server stops is ended and listed', r.status === 200 && quitEngine?.closed === 1
             && after.length === before + 1 && after[0]?.why === 'shutdown' && (await call('GET', '/api/live')).json?.session === null, JSON.stringify(after[0]));
+        const quitRecord = (await call('GET', `/api/live/history/${after[0]?.id}/record`)).json?.entries || [];
+        ok('and its record is kept', after[0]?.recorded === true && quitRecord.some(e => e.kind === 'you' && e.text === 'Before it stops'), JSON.stringify(quitRecord));
+        await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'off' });
         endLiveSession('shutdown');
         ok('and with none running, stopping does nothing', (await call('GET', '/api/live/history')).json?.sessions?.length === after.length);
+        // The stop path itself: the session ends before the database closes.
+        const stop = readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'server/index.js'), 'utf8').match(/export function shutdownProcess[\s\S]*?\n\}/)?.[0] || '';
+        ok('the server ends the session before it closes the database', stop.indexOf("endLiveSession('shutdown')") > 0 && stop.indexOf("endLiveSession('shutdown')") < stop.indexOf('stopWithin('), stop);
     }
 
     // The real adapter behind the route, its socket faked: what the engine says
@@ -1547,12 +1562,11 @@ section('9. the page: what it shares and sends');
 {
     // A checkout run without a data directory keeps its records in `server/live-records/`: what was
     // said and pictures of the learner's window never reach git, a Docker image or a desktop zip.
-    const { readFileSync } = await import('node:fs');
     const repo = fileURLToPath(new URL('..', import.meta.url));
     const listed = (f) => readFileSync(join(repo, f), 'utf8').split(/\r?\n/).map(l => l.trim());
     ok('.gitignore leaves session records out at any depth', listed('.gitignore').includes('live-records/'));
     ok('.dockerignore leaves them out of the build context', listed('.dockerignore').includes('**/live-records/'));
-    ok('the desktop build does not copy them', /\^live-records\(\[\\\\\/\]\|\$\)/.test(readFileSync(join(repo, 'tools/build-desktop.mjs'), 'utf8')));
+    ok('the desktop build does not copy them, at any depth under server/', readFileSync(join(repo, 'tools/build-desktop.mjs'), 'utf8').includes(String.raw`if (/(^|[\\/])live-records([\\/]|$)/.test(rel)) return false;`));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { }
