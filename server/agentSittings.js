@@ -445,7 +445,7 @@ const cardRow = (id) => (cardRowStatement ??= db.prepare(`
  */
 function reviewCounts(s) {
     return {
-        total: s.queue.length, reviewed: s.reviewed.size, finished: s.reviewed.size - s.gone, comingBack: s.pending.size, rated: s.ratedCount,
+        total: s.queue.length, reviewed: s.reviewed.size, finished: s.reviewed.size - s.gone.size, comingBack: s.pending.size, rated: s.ratedCount,
         undoable: s.undo.length ? s.undo[s.undo.length - 1].presentationId : null,
     };
 }
@@ -496,7 +496,7 @@ export function startReview({ project = '' }) {
         return { token: null, ...where, text: `No cards are due in ${scope ? `"${scope.name}"` : 'any active project'} right now.` };
     }
     const token = open({
-        kind: 'review', ...where, queue, reviewed: new Set(), gone: 0, pending: new Map(),
+        kind: 'review', ...where, queue, reviewed: new Set(), gone: new Set(), pending: new Map(),
         current: null, undo: [], undone: new Map(), rated: new Map(), ratedCount: 0,
     });
     const s = sittings.get(token);
@@ -520,7 +520,7 @@ export function reviewNext(token, { anyway = false } = {}) {
         if (card) return { kind: 'review', ...reviewCounts(s), card: cardFront(card, s.current.presentationId), revealed: s.current.revealed };
         // Deleted since the session opened: it is not owed any more.
         s.reviewed.add(s.current.idx);
-        s.gone++;
+        s.gone.add(s.current.idx);
         s.pending.delete(s.current.idx);
         const idx = nextIndex(s, now, anyway === true);
         s.current = idx === null ? null : { idx, presentationId: newAttemptId(), revealed: false };
@@ -622,6 +622,7 @@ export function reviewUndo(token, presentationId) {
         throw new SittingError(written.status, written.json?.error || 'The rating could not be taken back.');
     }
     s.reviewed.delete(last.idx);
+    s.gone.delete(last.idx); // back from the trash
     if (last.wasPendingAt != null) s.pending.set(last.idx, last.wasPendingAt);
     else s.pending.delete(last.idx);
     s.ratedCount = Math.max(0, s.ratedCount - 1);

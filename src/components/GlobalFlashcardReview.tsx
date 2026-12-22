@@ -564,9 +564,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
     if (waiting) {
         return (
-            <SessionSurface label={sessionLabel} onBack={onClose} className="items-center justify-center safe-p-8">
-                <div className="max-w-sm w-full text-center space-y-5">
-                    <div className="w-20 h-20 mx-auto rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-700">
+            <SessionSurface label={sessionLabel} onBack={onClose} className="items-center safe-p-8 overflow-y-auto">
+                <div className="my-auto max-w-sm w-full text-center flex flex-col gap-5">
+                    <div className="[@media(max-height:30rem)]:hidden w-20 h-20 mx-auto rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-700">
                         <RotateCcw className="w-10 h-10 text-slate-400" aria-hidden="true" />
                     </div>
                     <div>
@@ -626,7 +626,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             <SessionSurface label={sessionLabel} onBack={onClose} className="items-center safe-p-8 overflow-y-auto">
                 {/* Centred by its margins: on a phone on its side this is taller than the
                     screen, and `justify-center` puts its top out of reach of the scroll. */}
-                <div className="my-auto max-w-md w-full text-center space-y-6">
+                <div className="my-auto max-w-md w-full text-center flex flex-col gap-6">
                     <div className={`[@media(max-height:30rem)]:hidden w-24 h-24 mx-auto rounded-full flex items-center justify-center ${totalReviewed > 0 && !stoppedShort ? 'bg-emerald-100 dark:bg-emerald-900/30' : 'bg-slate-100 dark:bg-slate-700'}`}>
                         {stoppedShort ? (
                             <CircleStop className="w-12 h-12 text-slate-400" />
@@ -673,7 +673,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         </div>
                     )}
 
-                    <div className="flex flex-col gap-2 max-w-xs mx-auto">
+                    <div className="flex flex-col gap-2 w-full max-w-xs mx-auto">
                         {/* Resuming is not "Review again": the queue still holds
                             its position and its history, so going back in must
                             not reload and restart at card 1. */}

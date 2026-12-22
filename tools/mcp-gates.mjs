@@ -1454,6 +1454,21 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const goneEnd = data(await hostCall('review_next', { sitting: goneSitting }));
     ok('a card deleted on the way fills the bar and is not counted as reviewed',
         goneEnd.done === true && goneEnd.total === 2 && goneEnd.reviewed === 2 && goneEnd.finished === 1, JSON.stringify(goneEnd));
+    // Deleted while it waited to come back, restored, then its rating taken back: it is owed again, once.
+    const backTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 2)').run(targetPid, 'Restored on the way').lastInsertRowid);
+    db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, 'Restored fact?', 'x', '2026-01-05T09:00:00.000Z')").run(backTopic);
+    const backSitting = sittingOf(await hostCall('review_cards', { project: String(targetPid) }));
+    const backCard = data(await hostCall('review_next', { sitting: backSitting })).card;
+    await hostCall('review_reveal', { sitting: backSitting, presentationId: backCard?.presentationId });
+    await hostCall('review_rate', { sitting: backSitting, presentationId: backCard?.presentationId, rating: 'again' });
+    const backRow = db.prepare('SELECT * FROM flashcards WHERE id = ?').get(backCard?.cardId ?? -1) ?? {};
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(backRow.id ?? -1);
+    const whileGone = data(await hostCall('review_next', { sitting: backSitting, anyway: true }));
+    db.prepare(`INSERT INTO flashcards (${Object.keys(backRow).join(', ')}) VALUES (${Object.keys(backRow).map(() => '?').join(', ')})`).run(...Object.values(backRow));
+    const backUndone = data(await hostCall('review_undo', { sitting: backSitting, presentationId: backCard?.presentationId }));
+    ok('a restored card whose rating is taken back is owed again, and no count goes below zero',
+        whileGone.total === 1 && whileGone.finished === 0 && backUndone.undone === true && backUndone.reviewed === 0 && backUndone.finished === 0,
+        JSON.stringify({ whileGone, backUndone }));
     // The hint on the Easy button is the interval the press writes.
     const hintAt = (r) => JSON.stringify(plainStep(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays));
     ok('the revealed card\'s Easy hint is the course\'s target too, not the standard 90%',
