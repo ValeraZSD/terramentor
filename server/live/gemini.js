@@ -27,9 +27,10 @@
 //   { type: 'interrupted' } / { type: 'turn' }
 //   { type: 'tool', id, name, args } / { type: 'cancel', ids }
 //   { type: 'usage', usage }             the engine's token counts, as given
-//   { type: 'closed', error? }           the session is over; once
+//   { type: 'closed', error? }           the session is over; once. Its kind is
+//                                        'permission' when the learner's yes is missing
 
-import { assertMayAskModel } from '../modelPermission.js';
+import { modelRefusal } from '../modelPermission.js';
 import { safeWebSocket } from '../netSafety.js';
 
 export const GEMINI_LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -179,8 +180,24 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         emit(error ? { type: 'closed', error: { kind: error.kind, message: error.message } } : { type: 'closed' });
     }
 
-    /** @param {string} text */
+    /** The learner's yes, asked before every message: their voice and picture go to Google. */
+    const refusedNow = () => modelRefusal({ provider: 'gemini', baseUrl: GEMINI_LIVE_URL });
+
+    /** The yes is missing or was taken back: the session ends, and nothing more leaves. @param {string} sentence */
+    function endRefused(sentence) {
+        const old = ws;
+        ws = null;
+        connectGen++;
+        linkDown();
+        sayClosed(engineError('permission', sentence, key));
+        try { old?.close(1000, 'ended'); } catch { }
+    }
+
+    /** True when `text` needs no second try: sent, or never to be sent. @param {string} text */
     function sendNow(text) {
+        if (wanted === 'closed') return true;
+        const sentence = refusedNow();
+        if (sentence) { endRefused(sentence); return true; }
         try { ws.send(text); return true; } catch { return false; }
     }
 
@@ -192,11 +209,11 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     }
 
     async function connect() {
+        const sentence = refusedNow();
+        if (sentence) return endRefused(sentence);
         const gen = ++connectGen;
         let sock;
         try {
-            // Its picture and voice go to Google: the learner's yes first, on every connect.
-            assertMayAskModel({ provider: 'gemini', baseUrl: GEMINI_LIVE_URL });
             sock = await open(GEMINI_LIVE_URL, { headers: { 'x-goog-api-key': key } });
         } catch (err) {
             if (wanted !== 'open' || gen !== connectGen) return;
@@ -254,6 +271,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             attempts = 0;
             // Instructions changed after the setup went out (a new level, a note) are not in it.
             if (config.instructions !== givenInstructions) sendNow(instructionsMessage(config.instructions));
+            if (wanted === 'closed') return;
             emit({ type: 'link', up: true });
             flushHeld();
             if (starting) { const s = starting; starting = null; s.resolve(); }

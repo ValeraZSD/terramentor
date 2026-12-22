@@ -289,6 +289,7 @@ function endedError(kind: string, t: (k: string) => string): string {
     if (kind === 'key') return t("Gemini refused the key. Check it in Settings, under AI & Models.");
     // RESOURCE_EXHAUSTED is a per-minute rate limit as often as spent credit, so both ways out are named.
     if (kind === 'quota') return t("The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.");
+    if (kind === 'permission') return t("AI is not allowed to use what you say and show, so the lesson ended.");
     return t("The connection to Gemini was lost.");
 }
 
