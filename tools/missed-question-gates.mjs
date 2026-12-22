@@ -119,7 +119,7 @@ function topic(pid, title, { parts = 5, status = 'not_started' } = {}) {
 }
 const read = (t, i) => consumeFeedItem({ key: `fi-${t.lessons[i]}`, kind: 'lesson', feedItemId: t.lessons[i], nodeId: t.nodeId });
 const answer = (rowId, nodeId, correct, { attemptId = randomUUID(), kind = 'question', ...result } = {}) =>
-    consumeFeedItem({ key: `fi-${rowId}`, kind, feedItemId: rowId, nodeId, attemptId, result: { correct, answer: 'given', ...result } });
+    consumeFeedItem({ key: `${kind === 'reask' ? 'reask' : 'fi'}-${rowId}`, kind, feedItemId: rowId, nodeId, attemptId, result: { correct, answer: 'given', ...result } });
 /** Every card of a page as a short word: the reask cards by the row they are, the rest by kind. */
 const short = (page) => page.items.map(c => (c.kind === 'reask' ? `reask-${c.feedItemId}` : c.kind));
 const reasksOn = (page) => page.items.filter(c => c.kind === 'reask').map(c => c.feedItemId);
@@ -287,6 +287,48 @@ section('where it is served');
     db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(done.nodeId);
     check('a finished topic\'s miss is served in the next sitting', reasksOn(composeFeed({ limit: 10, projectId: p3, now: days(1) })), [last]);
     check('...and not on the finished topic\'s own page', reasksOn(composeFeed({ limit: 10, nodeId: done.nodeId, now: days(1) })), []);
+
+    // The last question of a chapter missed: nothing of the lesson is left to keep them apart.
+    const p4 = course('Short');
+    const short1 = topic(p4, 'Last question', { parts: 1 });
+    read(short1, 0);
+    const endRow = missed(short1, 0).row;
+    const endKey = `fi-${short1.questions[0]}`;
+    const page4 = (over) => composeFeed({ limit: 10, projectId: p4, ...over });
+    check('missed at the end of a chapter, it does not follow at once', reasksOn(page4({ excludeKeys: new Set([endKey]) })), []);
+    check('...with two cards between, only after the chapter\'s end, which makes three', short(page4({ excludeKeys: new Set([endKey, 'a', 'b']) })), ['checkpoint', `reask-${endRow}`]);
+    check('...and with three, at once', short(page4({ excludeKeys: new Set([endKey, 'a', 'b', 'c']) })), [`reask-${endRow}`, 'checkpoint']);
+    check('nor on a page opened anew within the half hour', [reasksOn(page4({ now: minutes(20) })), reasksOn(page4({ now: minutes(40) }))], [[], [endRow]]);
+    check('...and then it stands inside its chapter, before the end', short(page4({ now: days(1) })), [`reask-${endRow}`, 'checkpoint']);
+
+    // Two owed and one card to keep them apart: the second waits.
+    const p5 = course('Two owed');
+    const two = topic(p5, 'Two misses', { parts: 2 });
+    [0, 1].forEach(i => read(two, i));
+    const [older] = [0, 1].map(i => missed(two, i).row);
+    check('two owed with one card between them: the second waits', short(composeFeed({ limit: 10, projectId: p5, now: days(1) })), [`reask-${older}`, 'checkpoint']);
+
+    // A part with a second question, a saved one: the part is asked out first.
+    const p6 = course('Two questions a part');
+    const past = topic(p6, 'Finished one', { parts: 1 });
+    read(past, 0);
+    const pastRow = missed(past, 0).row;
+    db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(past.nodeId);
+    const wide = topic(p6, 'Wide', { parts: 3 });
+    db.prepare('INSERT INTO quizzes (node_id, title, questions) VALUES (?, ?, ?)').run(wide.nodeId, 'bank', JSON.stringify([{ ...mc('One more on part two?', 'yes'), uuid: 'wide-2' }]));
+    db.prepare("UPDATE feed_items SET meta = ? WHERE node_id = ? AND kind = 'plan'").run(JSON.stringify({ bankParts: { map: { 'wide-2': 2 } } }), wide.nodeId);
+    const wideKinds = composeFeed({ limit: 30, projectId: p6, now: days(1) }).items.slice(0, 7).map(c => (c.source === 'saved' ? 'saved' : c.kind));
+    check('it waits for every question of the part before it', [wideKinds, reasksOn(composeFeed({ limit: 30, projectId: p6, now: days(1) }))],
+        [['lesson', 'question', 'lesson', 'question', 'saved', 'reask', 'lesson'], [pastRow]]);
+
+    // On the home page one course ends on a part and the next has only a second go.
+    db.prepare("UPDATE feed_items SET content = ? WHERE node_id = ? AND kind = 'plan'").run(JSON.stringify({ parts: [{ title: 'one' }, { title: 'not written yet' }] }), open.nodeId);
+    const live = db.prepare("SELECT id FROM projects WHERE status IS NOT 'archived' AND id NOT IN (?, ?)").pluck().all(pA, pB);
+    const park = db.prepare('UPDATE projects SET status = ? WHERE id = ?');
+    const was = new Map(live.map(p => [p, db.prepare('SELECT status FROM projects WHERE id = ?').pluck().get(p)]));
+    for (const p of live) park.run('archived', p);
+    check('...on the page where that part is, too', short(composeFeed({ limit: 10, now: days(1) })).slice(0, 2), ['lesson', `reask-${closedRow}`]);
+    for (const [p, s] of was) park.run(s, p);
 }
 
 // ---- 3. evidence ------------------------------------------------------------------
