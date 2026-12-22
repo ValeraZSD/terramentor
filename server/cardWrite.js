@@ -73,14 +73,16 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
     if (writesReview && parkedByReport(before)) {
         return { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } };
     }
-    // An undo sends the card as it was before its rating. An earlier rating that
-    // arrived or was taken back since that copy was made, here or on another
-    // device, is not in it: one that arrived is in the log, and either way the
-    // card no longer counts one review more than the copy. Then the review is
-    // taken out of the log as it now is (server/reviewReplay.js), and the copy is
-    // used only if it is whole and its memory is still the one logged.
-    const outdated = !!taken && (cameSince(taken) || Number(review_count) !== (before.review_count ?? 0) - 1);
-    const rewritten = outdated && ((stability ?? null) !== (taken.stability_before ?? null) || SRS_STATE_FIELDS.some(f => body[f] === undefined));
+    // An undo sends the card as it was before its rating. That copy is out of
+    // date once other ratings have arrived or were taken back since it was made,
+    // here or on another device. Three things tell: the rating found the card
+    // with another memory than the copy's, a review came in after that rating,
+    // or the card no longer counts one review more than the copy. Then the review
+    // is taken out of the log as it now is (server/reviewReplay.js), and the copy
+    // is used only if it is whole and its memory is the one the rating found.
+    const strange = !!taken && (stability ?? null) !== (taken.stability_before ?? null);
+    const outdated = !!taken && (strange || cameSince(taken) || Number(review_count) !== (before.review_count ?? 0) - 1);
+    const rewritten = strange || (outdated && SRS_STATE_FIELDS.some(f => body[f] === undefined));
     // The schedule is the client's arithmetic. One no scheduler could have set
     // is refused before anything is written (server/scheduleBounds.js), and the
     // memory fields must be finite numbers. This runs after the retry and

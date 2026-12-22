@@ -105,12 +105,14 @@ console.log('\n--- writes no scheduler could have produced are refused ---');
 srs.configureSrs({ w: null });
 // A card with an honest first review a week ago, so it has a memory to judge against.
 const reviewed = mkCard();
+let beforeSecond;
 {
     const at = NOW - 7 * DAY;
     const r = await put(reviewed, srs.computeSrsUpdate(rowOf(reviewed), 'good', new Date(at)));
     check('setup: an honest first rating is taken', r.status === 200, show(r));
     // The fast trace an undo restores is checked against the log, so the log keeps it.
-    const second = srs.computeSrsUpdate(rowOf(reviewed), 'good', new Date(at + 3 * DAY));
+    beforeSecond = rowOf(reviewed);
+    const second = srs.computeSrsUpdate(beforeSecond, 'good', new Date(at + 3 * DAY));
     const fastBefore = rowOf(reviewed).stability_fast;
     await put(reviewed, second);
     let logged = null;
@@ -148,18 +150,22 @@ const refused = async (label, body, id = reviewed) => {
     check('  ...with its own message about the clock', clock.body?.field === 'last_reviewed' && clock.body?.reason === 'clock_ahead'
         && clock.body?.messageKey !== ten.body?.messageKey, JSON.stringify(clock.body));
     await refused('a bare set (no rating) of a due date ten years out is refused', { next_review: iso(NOW + 3652 * DAY) });
-    // A page's copy is from before the rating it takes back, so it counts one review less than the card does now.
+    // A page's copy is from before the rating it takes back.
     const row = rowOf(reviewed);
-    const snap = { ...srs.srsSnapshot(row, row.last_reviewed), review_count: row.review_count - 1 };
+    const snap = srs.srsSnapshot(beforeSecond, row.last_reviewed);
+    const { undo_of: _, ...unnamed } = snap;
     await refused('a restore that invents a memory the card never had is refused',
-        { ...snap, stability: row.stability * 100, stability_fast: row.stability_fast * 100 });
-    const once = mkCard();
-    const untouched = scheduleOf(rowOf(once));
-    await put(once, srs.computeSrsUpdate(rowOf(once), 'good', at));
-    const now = rowOf(once);
-    const miscounted = await put(once, { ...srs.srsSnapshot(now, now.last_reviewed), stability: now.stability * 100, stability_fast: now.stability_fast * 100 });
-    check('one that also miscounts the reviews is not used: the rating goes, and the log says what the card was',
-        miscounted.status === 200 && scheduleOf(rowOf(once)) === untouched && logCount(once) === 0, show(miscounted));
+        { ...unnamed, stability: row.stability * 100, stability_fast: row.stability_fast * 100 });
+    // One that names its rating is held against what that rating found, and is not used when it is another card.
+    for (const [label, count] of [['one that names its rating', 0], ['one that also miscounts the reviews', 1]]) {
+        const once = mkCard();
+        const untouched = rowOf(once);
+        const { stability, stability_fast, last_reviewed } = srs.computeSrsUpdate(untouched, 'good', at);
+        await put(once, srs.computeSrsUpdate(untouched, 'good', at));
+        const invented = await put(once, { ...srs.srsSnapshot(untouched, last_reviewed), review_count: count, stability: stability * 100, stability_fast: stability_fast * 100 });
+        check(`${label} is not used: the rating goes, and the log says what the card was`,
+            invented.status === 200 && scheduleOf(rowOf(once)) === scheduleOf(untouched) && logCount(once) === 0, show(invented));
+    }
     const fresh = mkCard();
     await refused('a never-reviewed card set due a year from now is refused', { next_review: iso(NOW + 365 * DAY) }, fresh);
     await refused('a never-reviewed card given a stability without a rating is refused', { stability: 30, stability_fast: 3 }, fresh);

@@ -33,6 +33,7 @@ const cardStmt = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id =
 const targetStmt = db.prepare('SELECT project_id FROM live_nodes WHERE id = ?');
 const setSinceStmt = db.prepare(`SELECT 1 FROM schedule_events
     WHERE card_id = ? AND kind = 'set' AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
+const setOnTopStmt = db.prepare("SELECT 1 FROM schedule_events WHERE card_id = ? AND kind = 'set' AND json_extract(schedule, '$.last_reviewed') IS ?");
 const startedOverStmt = db.prepare(`SELECT 1 FROM schedule_events
     WHERE card_id = ? AND kind = 'set' AND json_extract(schedule, '$.review_count') = 0 AND json_extract(schedule, '$.next_review') IS NULL
       AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
@@ -71,6 +72,12 @@ export function freeMoment(card, ms) {
 const believable = () => Date.now() + CLOCK_SKEW_MS;
 /** Was the card's schedule set without a rating after `at`? */
 const setSince = (card, at) => !!setSinceStmt.get(card.id, new Date(at).toISOString(), new Date(believable()).toISOString());
+/**
+ * Was the card's schedule set without a rating since the review it stands at?
+ * Such a write leaves `last_reviewed` as it was, which tells the order of the
+ * two without a clock: the one that dated the review may be half an hour out.
+ */
+const setOnTop = (card) => !!setOnTopStmt.get(card.id, card.last_reviewed);
 /**
  * Was the card started over after `at`? Its counters then count from there: a
  * review given before is not in them. A due date set on a card never reviewed
@@ -231,9 +238,11 @@ export function removeReview(card, row, held = null) {
     const rows = reviewsOf(card.id);
     const i = rows.findIndex(r => r.id === row.id);
     const review = rows[i];
-    const counts = startedOver(card, review.t) ? { reviews: 0, lapses: 0 } : { reviews: -1, lapses: lapsed(review) ? -1 : 0 };
+    // A card still at this review was not started over after it.
+    const gone = Date.parse(card.last_reviewed) !== review.t && startedOver(card, review.t);
+    const counts = gone ? { reviews: 0, lapses: 0 } : { reviews: -1, lapses: lapsed(review) ? -1 : 0 };
     let fields = {};
-    if (!setSince(card, review.t)) {
+    if (!setOnTop(card)) {
         // Nothing came between, before or after: the card as it was, to the letter.
         if (held && i === rows.length - 1 && standsAt(card, review) && same(memoryOf(held), memoryBefore(review))) fields = held;
         else {
