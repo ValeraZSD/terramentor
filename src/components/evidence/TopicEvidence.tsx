@@ -103,11 +103,12 @@ function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
     const lifted = !deck && estimate.level !== 'practice' && estimate.score != null && estimate.answersScore != null
         && pct(estimate.score) > pct(estimate.answersScore);
     // The other way round: the steps (the chart's line) end higher than the
-    // number, because missed practice lowered it (the gate keeps the lower).
+    // number, because wrong practice answers or a later wrong agent claim
+    // lowered it (the gate keeps the lower).
     const steps = chartPoints(trail.rows);
     const lastStep = steps.length ? steps[steps.length - 1].value : null;
     // Only with practice to blame: without it the gap is the rates drifting
-    // since the score was stored, and "missed practice" would be untrue.
+    // since the score was stored, and blaming practice would be untrue.
     const lowered = shown && !deck && !lifted && estimate.level !== 'fading' && estimate.score != null
         && (estimate.practiceTotal ?? 0) > 0 && lastStep != null && pct(estimate.score) < pct(lastStep);
     return (
@@ -164,7 +165,9 @@ function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
                     )}
                     {lowered && lastStep != null && (
                         <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                            {t("Your answers here reached {{pct}}%; missed practice lowered it.", { pct: pct(lastStep) })}
+                            {/* "Practice" as in the line above: a wrong card, drill, or a wrong
+                                answer to the assistant (an agent claim) can be what lowered it */}
+                            {t("Your answers here reached {{pct}}%; practice lowered it.", { pct: pct(lastStep) })}
                         </p>
                     )}
                 </div>

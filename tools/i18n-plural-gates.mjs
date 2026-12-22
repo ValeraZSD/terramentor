@@ -123,20 +123,22 @@ process.stdout.write('\n--- plural forms per locale ---\n');
 const NOUN_STAYS_SINGULAR = new Set(['tr', 'fa', 'hi']);
 
 /** Bases whose singular and plural are genuinely the same words in that language.
- *  The list is per language, read against that language's own grammar, never global. */
+ *  The list is per language, read against that language's own grammar, never global.
+ *  An entry is a prefix of the base; one ending in `$` is the whole base, for a
+ *  short base that other keys start with ("{{count}} items" vs "{{count}} items added"). */
 const SAME_BY_DESIGN = {
     // German: "Zeichen" does not change in the plural.
-    de: ['{{count}} of them.', '{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
-    es: ['{{count}} of them.', '{{name}} —'],
-    fr: ['{{count}} of them.', '{{name}} —'],
+    de: ['{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
+    es: ['{{name}} —'],
+    fr: ['{{name}} —'],
     // Italian nouns ending in a consonant are invariable (le flashcard), so the
     // loanword reads the same after 1 and after 3 — that is the language, not a lapse.
-    it: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', 'Attaching',
+    it: ['{{name}} —', '{{count}} AI tasks', 'Attaching',
         'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.'],
-    nl: ['{{count}} of them.', '{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
-    pl: ['{{count}} of them.', '{{name}} —', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
-    pt: ['{{count}} of them.', '{{name}} —', 'Show them now anyway'],
-    ru: ['{{count}} of them.', '{{name}} —', 'Show them now anyway', 'and keep their'],
+    nl: ['{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
+    pl: ['{{name}} —', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
+    pt: ['{{name}} —', 'Show them now anyway'],
+    ru: ['{{name}} —', 'Show them now anyway', 'and keep their'],
     // Arabic avoids number agreement with a label ("العناصر المضافة: 3"), a "×" or a
     // count that sits beside another number, so these read the same for every count.
     ar: ['{{count}} items ', '{{count}} needs your choice', '{{date}}: {{done}} things done',
@@ -146,15 +148,14 @@ const SAME_BY_DESIGN = {
         'Show them now anyway'],
     // Ukrainian neuters in -ання (завдання, читання, посилання, питання) are the same
     // word after 1 and after 3, so a flat pair there is the language, not a lapse.
-    uk: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
+    uk: ['{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
         '{{count}} links found', '{{label}}: {{count}} links found', 'Show them now anyway',
         'and keep their', '{{count}} questions', 'Added {{added}} readings', 'Describe {{pending}} pictures',
         'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings', 'Show {{count}} more AI tasks',
         'Generate {{count}} questions'],
-    // English: neither sentence ties a noun to the count — "1 of them" is as
-    // right as "5 of them", and the other reads its numbers out of two
-    // placeholders that are formatted before they get here.
-    en: ['{{count}} of them.', '{{name}} —'],
+    // English: the sentence reads its numbers out of two placeholders that
+    // are formatted before they get here, so no noun follows the count.
+    en: ['{{name}} —'],
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same
@@ -172,26 +173,37 @@ const SAME_SINCE_PLURAL_SWEEP = {
         '{{width}} × {{height}} pixels',
         'It moved on {{count}} times',
         // The server's refusals (2026-11-21): "Zeichen" again.
-        'At most {{count}} characters', 'New password must be at least', 'Password must be at least'],
+        'At most {{count}} characters', 'New password must be at least', 'Password must be at least',
+        // The 2026-12 read: "Kapitel", "Vorkommen" and "Zeichen" do not inflect; "-mal" is an adverb.
+        '{{count}} chapters', '{{count}} occurrences', 'Longer than {{count}} characters', 'Read it first ({{fmt}} characters)',
+        'listed documents {{count}} times', 'looked through your past answers {{count}} times'],
     fr: ['{{rows}} of {{max}} events', '{{times}} times',
         'Writing search words for {{count}} courses',
         // "mois" is the same word in the plural.
-        '{{count}} months'],
+        '{{count}} months',
+        // "fois" is the same word in the plural.
+        'listed documents {{count}} times'],
     it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,',
         'A message may carry at most', 'Attach at most', 'Reading {{count}} files'],
     nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links', 'It moved on {{count}} times',
         // "uur" and "jaar" after a number stay singular: "3 uur", "2 jaar".
         '{{count}} hours or less', '{{count}} years'],
     // Polish "z {{count}} części": "części" is the genitive singular and plural alike.
-    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read'],
+    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read',
+        // "{{times}}× standardowej prędkości": the sign, not a counted noun.
+        '{{times}} times the standard speed'],
     ru: ['{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
         'A sitting of {{n}}', 'Busiest day',
         'You reviewed all {{length}} flashcards'],
     uk: ['{{date}}: {{done}} things done', '{{length}} questions', '{{resourceCount}} links', '{{round}}% recalled over',
         '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
-        'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews'],
+        'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews',
+        // "завдання", "питання": -ння neuters again.
+        '{{count}} items$', 'feed questions'],
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
+
+const exemptBy = (base, entry) => (entry.endsWith('$') ? base === entry.slice(0, -1) : base.startsWith(entry));
 
 // English's own singular is written by hand, so it gets the same check as every
 // locale: a hand-written `_one` is exactly where "1 sections" appears.
@@ -208,7 +220,7 @@ for (const loc of [...locales, 'en']) {
     if (cats.length > 1 && !NOUN_STAYS_SINGULAR.has(loc)) {
         const exempt = SAME_BY_DESIGN[loc] || [];
         const flat = bases.filter((b) => {
-            if (exempt.some((p) => b.startsWith(p))) return false;
+            if (exempt.some((p) => exemptBy(b, p))) return false;
             const one = d[`${b}_${rules.select(1)}`];
             return one !== undefined && one === d[`${b}_${rules.select(3)}`];
         });
