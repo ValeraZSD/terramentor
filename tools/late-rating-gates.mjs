@@ -192,16 +192,18 @@ section('1. a late rating on a card nothing has happened to since');
 section('2. whatever order they arrive in, the card is that of the order they were given');
 {
     // Named cases first: each is one a learner with a phone and a computer meets.
+    // One clock reading for both dates of a card: its due date is its last review and its interval, to the millisecond.
+    const T0 = Date.now();
     const cases = [
         ['Monday on the phone, Tuesday on the computer', {}, [[4 * DAY, GOOD], [3 * DAY, GOOD]]],
         ['Again on the phone, then Good, then a review on the computer', {}, [[5 * DAY, AGAIN], [5 * DAY - 10 * MIN, GOOD], [2 * DAY, GOOD]]],
-        ['a lapse on the phone before a success on the computer', { stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(Date.now() - 40 * DAY), next_review: iso(Date.now() - 10 * DAY) },
+        ['a lapse on the phone before a success on the computer', { stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(T0 - 40 * DAY), next_review: iso(T0 - 10 * DAY) },
             [[6 * DAY, AGAIN], [4 * DAY, GOOD]]],
-        ['a success on the phone before a lapse on the computer', { stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(Date.now() - 40 * DAY), next_review: iso(Date.now() - 10 * DAY) },
+        ['a success on the phone before a lapse on the computer', { stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(T0 - 40 * DAY), next_review: iso(T0 - 10 * DAY) },
             [[6 * DAY, GOOD], [4 * DAY, AGAIN]]],
-        ['a card whose earlier schedule came from a deck', { stability: 60, fsrs_difficulty: 5, state: 0, last_interval: 60, review_count: 9, last_reviewed: iso(Date.now() - 70 * DAY), next_review: iso(Date.now() - 10 * DAY) },
+        ['a card whose earlier schedule came from a deck', { stability: 60, fsrs_difficulty: 5, state: 0, last_interval: 60, review_count: 9, last_reviewed: iso(T0 - 70 * DAY), next_review: iso(T0 - 10 * DAY) },
             [[6 * DAY, GOOD], [2 * DAY, HARD]]],
-        ['a card last reviewed before it had a memory state', { last_interval: 12, ease_factor: 2.1, review_count: 3, last_reviewed: iso(Date.now() - 20 * DAY), next_review: iso(Date.now() - 8 * DAY) },
+        ['a card last reviewed before it had a memory state', { last_interval: 12, ease_factor: 2.1, review_count: 3, last_reviewed: iso(T0 - 20 * DAY), next_review: iso(T0 - 8 * DAY) },
             [[6 * DAY, GOOD], [2 * DAY, GOOD]]],
     ];
     for (const [name, start, ratings] of cases) {
@@ -950,7 +952,7 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     db.prepare("UPDATE schedule_events SET schedule = json_remove(schedule, '$.uncounted') WHERE card_id = ?").run(over4);
     const first4 = await rateLive(over4, GOOD, now - 30 * MIN);
     const back4 = await put(over4, { undo_review: true, undo_of: first4.body?.last_reviewed });
-    check('a start-over with no list of the reviews before it takes nothing from the count', back4.status === 200 && logOf(over4).length === 1 && cardOf(over4).review_count === 0 && isNew(cardOf(over4)), `${back4.status} ${logOf(over4).length} ${cardOf(over4).review_count}`);
+    check('after a start-over with no list of the reviews before it, a rating is counted and leaves with its count', back4.status === 200 && logOf(over4).length === 1 && cardOf(over4).review_count === 0 && isNew(cardOf(over4)), `${back4.status} ${logOf(over4).length} ${cardOf(over4).review_count}`);
 
     // Which side of the start a review was given on, when the clock that dated it says the other.
     const sideA = card(grown);
