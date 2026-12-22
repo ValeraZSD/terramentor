@@ -1093,6 +1093,49 @@ scenario('a refused answer whose card never comes back', async (c) => {
     c.check('nobody is told again', same(await tab.run(inPage.settled), []));
 });
 
+scenario('a refused answer, refused while the others are on their way', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'hurry');
+    const older = feed(), card = newCard(), late = rating(card);
+    c.expect(older);
+    g.rule = (r) => (r.id === older.id ? { status: 500 } : 'pass');
+    await c.give(tab, older);
+    await until(() => g.sendsOf(older.id).length >= 2);
+    softDelete('flashcards', card);
+    let passOlder, refuseLate;
+    g.rule = (r) => (r.id === older.id && !passOlder ? { hold: new Promise((ok) => { passOlder = ok; }) }
+        : r.id === late.id && !refuseLate ? { reply: new Promise((ok) => { refuseLate = ok; }) } : 'pass');
+    c.check('the screen goes on before the server has answered', (await c.give(tab, late)).saved === false);
+    await tab.run(() => { dispatchEvent(new Event('online')); });
+    await until(() => passOlder);
+    refuseLate();
+    c.check('it is refused while an older one is being sent', await until(() => tab.run((id) => !!t.allAnswers().find((a) => a.id === id)?.refused, late.id)));
+    passOlder();
+    await until(() => older.held() === 1);
+    await tab.run(() => t.sendWaiting());
+    c.check('the server is not asked about it again', g.sendsOf(late.id).filter((r) => r.reached).length === 1, g.sendsOf(late.id));
+    const told = (await tab.run(inPage.settled)).filter((s) => s.id === late.id);
+    c.check('the learner is told once', told.length === 1 && told[0].outcome === 'refused', told);
+});
+
+scenario('a refused answer, asked about when the server fails', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard(), a = rating(card);
+    g.rule = GONE;
+    await c.give(tab, a);
+    softDelete('flashcards', card);
+    await c.back(g, tab);
+    c.check('refused, it stays', await until(async () => (await tab.run(() => t.allAnswers()[0]?.refused)) !== undefined));
+    restore('flashcards', card);
+    c.expect(a);
+    let failed = 0;
+    g.rule = (r) => (r.id === a.id && !failed++ ? { status: 500 } : 'pass');
+    await tab.go(g.url + '/');
+    await until(() => failed);
+    c.check('its card is back, and the same page asks again after the failure', await until(() => a.held() === 1, 15_000), g.sendsOf(a.id));
+});
+
 scenario('an answer that is dropped while others are being sent', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);

@@ -205,9 +205,11 @@ async function pass(): Promise<void> {
     const version = await answerTimes();
     const heldBack = new Set<string>();
     let next = Infinity;
-    for (const a of allAnswers()) {
+    for (const { id } of allAnswers()) {
         if (serverDown()) return;
-        if (!isHeld(a.id) || (a.refused !== undefined && askedAgain.has(a.id))) continue;
+        // As it is by now: one may have been sent, refused or dropped while those before it were on their way.
+        const a = allAnswers().find(held => held.id === id);
+        if (!a || (a.refused !== undefined && askedAgain.has(id))) continue;
         const wait = (notBefore.get(a.id) ?? 0) - Date.now();
         if (wait > 0) next = Math.min(next, wait);
         if (wait > 0 || sending.has(a.id) || heldBack.has(a.subject) || version === null || version < (KNOWN_FROM[a.kind] ?? 1)) {
@@ -218,7 +220,6 @@ async function pass(): Promise<void> {
         const sent = await send(a).finally(() => sending.delete(a.id));
         if (sent.outcome === 'stop') { again(pause(++stops)); return; }
         stops = 0;
-        if (a.refused !== undefined) askedAgain.add(a.id);
         if (sent.outcome === 'wait') {
             const n = (failures.get(a.id) ?? 0) + 1;
             failures.set(a.id, n);
@@ -234,6 +235,7 @@ async function pass(): Promise<void> {
         }
         // Refused before and refused again: nothing new to say, and after so long nothing to wait for.
         if (sent.outcome === 'refused' && a.refused !== undefined) {
+            askedAgain.add(a.id);
             if (Date.now() - (a.refusedAt ?? Infinity) > REFUSED_FOR_MS) void forgetAnswer(a.id);
             continue;
         }
