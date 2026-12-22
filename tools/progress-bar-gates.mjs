@@ -221,10 +221,14 @@ const SURFACES = {
     },
 };
 
-const TAILWIND = {
-    'emerald-400': '#34d399', 'emerald-700': '#047857', 'amber-400': '#fbbf24', 'amber-800': '#92400e',
-    'red-300': '#fca5a5', 'red-700': '#b91c1c', 'blue-400': '#60a5fa', 'blue-700': '#1d4ed8',
-};
+// Tailwind's own palette, so a status token that moves a step needs no edit here.
+const { default: PALETTE } = await import('tailwindcss/colors.js');
+const TAILWIND = new Proxy({}, {
+    get: (_, name) => {
+        const m = typeof name === 'string' && /^([a-z]+)-(\d+)$/.exec(name);
+        return m ? PALETTE[m[1]]?.[m[2]] : undefined;
+    },
+});
 
 // The arithmetic, imported rather than reimplemented.
 const { relLum } = await import(pathToFileURL(path.join(HERE, 'src/utils/color.ts')).href);
@@ -284,10 +288,26 @@ if (!existsSync(path.join(ROOT, COMPONENT))) {
     const indexCss = readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
     const cssDarkFg = indexCss.match(/\.dark\s*\{[^}]*--accent-fg-rgb:\s*([\d ]+);/)?.[1];
 
+    // A colour token (`bg-track`, `bg-success`) names its light and dark value
+    // in `src/utils/designTokens.ts`: read them there, as the stylesheet does.
+    // A checkout from before the tokens (`--root`) has raw classes only.
+    const tokensPath = path.join(ROOT, 'src/utils/designTokens.ts');
+    const { BG_TOKENS, STATUS_TOKENS } = existsSync(tokensPath)
+        ? await import(pathToFileURL(tokensPath).href)
+        : { BG_TOKENS: {}, STATUS_TOKENS: {} };
+    const tokenValue = (v) => {
+        // `@700` is the rung before More contrast, which this suite does not set.
+        const [ref, a] = v.replace(/^@/, '').split('/');
+        const name = /^\d+$/.test(ref) ? `slate-${ref}` : ref;
+        return [name, a ? Number(a) / 100 : 1];
+    };
+
     /** A class list → { light, dark } of [rung-or-name, alpha] for one property. */
     const pick = (classes, prop) => {
         const res = {};
         for (const c of classes.split(/\s+/)) {
+            const token = prop === 'bg' && c.startsWith('bg-') && (BG_TOKENS[c.slice(3)] ?? STATUS_TOKENS[c.slice(3)]);
+            if (token) { res.light = tokenValue(token[0]); res.dark = tokenValue(token[1]); continue; }
             const m = c.match(new RegExp(`^(dark:)?${prop}-((?:slate-\\d+|white|accent-fg|accent|[a-z]+-\\d+))(?:/(\\d+))?$`));
             if (m) res[m[1] ? 'dark' : 'light'] = [m[2], m[3] ? Number(m[3]) / 100 : 1];
         }

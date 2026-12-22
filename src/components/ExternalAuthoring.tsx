@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { Copy, Check, Loader2, ArrowRight, AlertTriangle, BookOpen, ChevronRight } from 'lucide-react';
 import { api } from '../api';
 import { useStore } from '../store';
@@ -225,12 +225,16 @@ const DEPTHS = [
 export type BriefKept = { level: string; goal: string; reply: string };
 
 export function OutlineBriefPanel({
-    subject, setSubject, language, onImported, kept, onKeep,
+    subject, setSubject, language, deadline = '', deadlineField, onImported, kept, onKeep,
 }: {
     subject: string;
     setSubject: (v: string) => void;
     /** The modal's language selection, so the two tabs cannot disagree. */
     language: string;
+    /** The window's deadline (YYYY-MM-DD, '' for none): said in the prompt,
+     *  and the imported course's own. `deadlineField` is its row. */
+    deadline?: string;
+    deadlineField?: ReactNode;
     onImported: (projectId: number, name: string) => void;
     /** What was typed here the last time the panel was open: a step back
      *  and in again finds the level, the goal and the pasted reply still there. */
@@ -265,7 +269,7 @@ export function OutlineBriefPanel({
     // Rebuilt as the brief is typed, debounced — the prompt on screen must be
     // the prompt the button copies, and a stale one is a silently wrong course.
     useEffect(() => {
-        const fields: OutlineBriefFields = { subject, level, goal, depth, language };
+        const fields: OutlineBriefFields = { subject, level, goal, depth, language, deadline };
         let cancelled = false;
         setLoading(true);
         const t = setTimeout(() => {
@@ -276,14 +280,23 @@ export function OutlineBriefPanel({
         }, 300);
         return () => { cancelled = true; clearTimeout(t); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [subject, level, goal, depth, language, attempt]);
+    }, [subject, level, goal, depth, language, deadline, attempt]);
 
     const handleReply = async (parsed: unknown) => {
         setBusy(true);
         setError('');
         try {
             const project = await api.importProject(parsed as never);
-            const warnings = (project as { warnings?: string[] }).warnings || [];
+            const warnings = [...((project as { warnings?: string[] }).warnings || [])];
+            // The course is in the library whatever happens to its date, so a
+            // failed write is said beside it and can be set in the plan.
+            if (deadline) {
+                try {
+                    const { today, studyDays } = await api.newCoursePace();
+                    await api.updateProject(project.id, { start_date: today, deadline, study_days: JSON.stringify(studyDays) });
+                }
+                catch { warnings.push(tr("The deadline was not saved. Set it in the course's plan.")); }
+            }
             // The grid, the workspace header and the dashboard all read the
             // store's project list — every other creation path refreshes it
             // (`createProject`), and this one did not, so opening the new
@@ -374,6 +387,7 @@ export function OutlineBriefPanel({
                     <Select value={depth} onChange={setDepth} aria-label={tr("Depth")}>
                         {DEPTHS.map(d => <option key={d} value={d}>{tr(d)}</option>)}
                     </Select>
+                    {deadlineField}
                 </div>
             </Step>
 

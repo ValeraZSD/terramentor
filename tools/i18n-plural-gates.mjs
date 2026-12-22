@@ -136,8 +136,8 @@ const SAME_BY_DESIGN = {
     it: ['{{name}} —', '{{count}} AI tasks', 'Attaching',
         'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.'],
     nl: ['{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
-    pl: ['{{name}} —', '{{count}} quick questions', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
-    pt: ['{{name}} —', '{{count}} quick questions', 'Show them now anyway'],
+    pl: ['{{name}} —', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
+    pt: ['{{name}} —', 'Show them now anyway'],
     ru: ['{{name}} —', 'Show them now anyway', 'and keep their'],
     // Arabic avoids number agreement with a label ("العناصر المضافة: 3"), a "×" or a
     // count that sits beside another number, so these read the same for every count.
