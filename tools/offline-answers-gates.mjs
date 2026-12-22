@@ -97,19 +97,33 @@ const bundle = (await esbuild.build({
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const gone = () => { throw new TypeError('Failed to fetch'); };
 
+/** An IndexedDB that holds these answers and takes so many ms to open: what src/offline/answerDisk.ts uses of one. */
+function diskOf(answers, ms) {
+    const rows = new Map(answers.map((a) => [a.id, a]));
+    const store = {
+        getAll: () => ({ result: [...rows.values()] }),
+        put: (a) => { rows.set(a.id, a); return {}; },
+        delete: (id) => { rows.delete(id); return {}; },
+    };
+    const db = { close() { }, transaction: () => { const tx = { objectStore: () => store }; setTimeout(() => tx.oncomplete?.(), 0); return tx; } };
+    return { open: () => { const asked = { result: db }; setTimeout(() => asked.onsuccess?.(), ms); return asked; } };
+}
+
 /**
  * A fresh page. `net.mode`: 'up' (the server answers: `net.routes[path]`, else
  * {}) or 'gone' (every request rejects as Chrome does). `net.log` holds every
  * request with its method and parsed body. `storage` seeds localStorage, as a
- * reload of the same browser would find it.
+ * reload of the same browser would find it, and `disk` the IndexedDB of
+ * `diskOf`, which jsdom does not have.
  */
-function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
+function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
     const d = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = d.window;
     for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, v);
     w.matchMedia = (q) => ({ matches: q === '(pointer: fine)', media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } takeRecords() { return []; } };
+    if (disk) w.indexedDB = disk;
     w.scrollTo = () => { };
     w.HTMLElement.prototype.scrollIntoView = function () { };
     w.HTMLElement.prototype.scrollBy = function () { };
@@ -453,6 +467,33 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     const saved = await race(200);
     check('control: one saved while the feed loads is done on the stream composed before it landed',
         saved.fired && saved.done, JSON.stringify(saved));
+}
+{
+    // What is on the disk when the page opens, and the stream that serves its card.
+    const waits = { id: 'disk1', seq: 1, kind: 'feed', method: 'POST', path: '/feed/consume', body: { ...keptFeed('disk1', QCARD.key).payload }, subject: `feed:${QCARD.key}`, shown: { correct: true, answer: '4' } };
+    const routes = { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true }), [CONSUME]: () => json({ error: 'busy' }, 500) };
+    const load = async (disk) => {
+        const p = page({ disk, routes });
+        await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+        const done = !!p.g.useStore.getState().feedDone[QCARD.key];
+        p.close();
+        return done;
+    };
+    check('an answer that is on the disk alone: a feed loaded before the disk was read shows its card done', await load(diskOf([waits], 300)));
+    check('...and one the computer has refused leaves its card open after a reload', !await load(diskOf([{ ...waits, refused: 'Card not found', refusedAt: Date.now() }], 0)));
+    check('control: with nothing on the disk the card is open', !await load(diskOf([], 300)));
+}
+{
+    // Refused, then given once more on the same card, and kept this time.
+    const p = page({ routes: { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true }), [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
+    const give = () => p.g.act(async () => { await p.g.useStore.getState().consumeFeedCard(QCARD.key, keptFeed('twice1', QCARD.key).payload); });
+    await give();
+    check('refused while the learner is there: nothing is kept', p.kept().length === 0 && !p.g.useStore.getState().feedDone[QCARD.key]);
+    p.net.routes[CONSUME] = () => json({ error: 'busy' }, 500);
+    await give();
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    check('...given again under the same name and kept: a stream loaded since shows the card done', p.kept().length === 1 && !!p.g.useStore.getState().feedDone[QCARD.key], `${p.kept().length} kept`);
+    p.close();
 }
 
 // ---------------------------------------------------------------------------

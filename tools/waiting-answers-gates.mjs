@@ -130,15 +130,16 @@ function phone() {
         window.wakeDisk = () => { awake = true; };
         indexedDB.open = (...a) => (awake ? open.apply(indexedDB, a) : {});
     }
-    // Half a second for every removal, or three seconds for every write.
-    for (const [kind, act, ms] of [['slow', 'delete', 500], ['slow-writes', 'put', 3_000]]) {
+    // Half a second for every removal, three seconds for every write, or a third of one to read them all.
+    for (const [kind, act, ms] of [['slow', 'delete', 500], ['slow-writes', 'put', 3_000], ['slow-reads', 'getAll', 350]]) {
         if (disk !== kind) continue;
         const own = IDBObjectStore.prototype[act];
-        IDBObjectStore.prototype[act] = function (what) {
+        IDBObjectStore.prototype[act] = function (...what) {
+            let asked;
             const end = performance.now() + ms;
-            const wait = () => { if (performance.now() < end) this.count().onsuccess = wait; else own.call(this, what); };
+            const wait = () => { if (performance.now() < end) this.count().onsuccess = wait; else asked = own.apply(this, what); };
             wait();
-            return this.count();
+            return { get result() { return asked?.result; } };
         };
     }
     if (disk === 'refused') indexedDB.open = () => { const r = {}; setTimeout(() => { r.error = new DOMException('refused', 'UnknownError'); r.onerror?.(); }, 30); return r; };
@@ -545,6 +546,27 @@ scenario('a server that fails on one answer', async (c) => {
     c.check('…and it is sent like any other', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
 });
 
+scenario('a server that fails on what the learner is not told of', async (c) => {
+    for (const [what, query, a] of [
+        ['minutes studied', '', minutes()],
+        ['an answer this device could not store, which has been said already', 'disk=none&storage=none', feed()],
+    ]) {
+        const g = await c.device();
+        const tab = await c.open(g, query);
+        c.expect(a);
+        g.rule = (r) => (r.id === a.id ? { status: 500 } : 'pass');
+        await c.give(tab, a);
+        for (let i = 0; i < 7; i++) {
+            const n = g.sendsOf(a.id).length;
+            await tab.run(() => { dispatchEvent(new Event('online')); });
+            await until(() => g.sendsOf(a.id).length > n, 10_000);
+        }
+        await tab.run(() => t.sendWaiting());
+        c.check(`${what}: tried again and again, and nobody is told that it cannot be saved`, g.sendsOf(a.id).length >= 7 && same(await tab.run(() => t.stuck), []), [g.sendsOf(a.id).length, await tab.run(() => t.stuck)]);
+        await c.back(g, tab);
+    }
+});
+
 scenario('a gateway that answers in the server\'s place', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -885,16 +907,16 @@ for (const [title, query, stays] of [
     c.expect(online);
     c.check('with a connection an answer is saved as anywhere', (await c.give(tab, online)).saved === true);
     g.rule = GONE;
-    const all = [feed(), rating(newCard())];
+    const all = [feed(), rating(newCard()), minutes()];
     c.expect(...all);
     const began = Date.now();
     const got = [];
     for (const a of all) got.push(await c.give(tab, a));
     const took = Date.now() - began;
     c.check(stays ? 'the page says it is stored' : 'the page says it lasts as long as the page', got.every((r) => r.saved === false && r.stored === stays), got);
-    c.check('…without keeping the learner waiting', took < 12_000, `${took} ms for two`);
+    c.check('…without keeping the learner waiting', took < 15_000, `${took} ms for three`);
     const unkept = await tab.run(() => t.unkept);
-    c.check(stays ? '…and nobody is told that it is not' : '…and the learner is told so, for each', same(unkept, stays ? [] : all.map((a) => a.id)), unkept);
+    c.check(stays ? '…and nobody is told that it is not' : '…and the learner is told so, for each but the minutes', same(unkept, stays ? [] : all.slice(0, 2).map((a) => a.id)), unkept);
     // Every other use of it fails, and the use after that is of a database opened again.
     if (query === 'disk=lost') { const s = await tab.run(inPage.stored); c.check('…and it is on the disk, not only in localStorage', s.first.length === 0 && s.disk.length === all.length, s); }
     c.check('both are held', same(await tab.run(inPage.waiting), all.map((a) => a.id)));
@@ -907,6 +929,19 @@ for (const [title, query, stays] of [
     }
     await c.back(g, tab);
     c.check('back: they are sent, and gone', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+});
+
+scenario('a disk that takes seconds to write, and no room in localStorage', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'disk=slow-writes&storage=full&hurry');
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    c.check('the screen goes on before it is written', same(await c.give(tab, a), { saved: false, stored: false }));
+    c.check('it is written', await until(async () => (await tab.run(inPage.stored)).disk.includes(a.id), 20_000), await tab.run(inPage.stored));
+    await sleep(300);
+    c.check('…and nobody has been told that this device could not', same(await tab.run(() => t.unkept), []) && !await tab.run((id) => t.isOnlyHere(id), a.id), await tab.run(() => t.unkept));
+    await c.back(g, tab);
 });
 
 scenario('a disk that stays silent', async (c) => {
@@ -1027,6 +1062,7 @@ scenario('an answer the server refuses', async (c) => {
     await tab.run(() => t.sendWaiting());
     await tab.run(() => t.sendWaiting());
     c.check('…once, however often it is tried', (await tab.run(inPage.settled)).filter((s) => s.id === lateOne.id).length === 1);
+    c.check('…and this page does not ask the server about it again', g.sendsOf(lateOne.id).filter((r) => r.reached).length === 1, g.sendsOf(lateOne.id));
 
     restore('flashcards', lateCard);
     c.expect(lateOne);
@@ -1138,6 +1174,8 @@ scenario('a card rated and taken back on a review screen, with no connection', a
     const rated = await lists();
     c.check('a list from the server shows both as rated here', same(rated.all, [[kept, 1], [back, 1]]), rated);
     c.check('…and one of cards to review leaves them out', same(rated.due, []), rated);
+    const other = await tab.run(async (row) => (await t.cardsAsRated(async () => [row], { due: true })).map((r) => r.review_count), { ...listed(kept), uuid: randomUUID() });
+    c.check('…but not another card that has the number of one of them', same(other, [0]), other);
 
     // Taken back while a list is on its way: it was asked for when the card was rated.
     const during = await tab.run(async (rows) => {
@@ -1166,6 +1204,94 @@ scenario('a card rated and taken back on a review screen, with no connection', a
     c.check('the rating says which card and topic it means', same(sent?.card, [kept, uuidOf('flashcards', kept)]) && same(sent?.node, [cardOf(kept).node_id, uuidOf('nodes', cardOf(kept).node_id)]), sent);
 });
 
+/** Rate a card on a review screen of this page; its name comes back. */
+const rateOn = (tab, row, how) => tab.run(async (card, rating) => (await t.rateCard(card, rating, 0.9)).given.name, row, how);
+
+scenario('a card rated on two devices, seen on the one whose rating waits', async (c) => {
+    // Its clock is five hours ahead, and it has read the server's.
+    const [g, laptopWay] = [await c.device(), await c.device()];
+    const [tab, laptop] = [await c.open(g, `clock=${5 * HOUR}`), await c.open(laptopWay)];
+    await tab.run(() => t.api.getBuild());
+    const [once, twice, since] = [newCard(), newCard(), newCard()];
+    const asRead = [once, twice, since].map(listed);
+    for (const card of [once, twice, twice]) {
+        const a = rating(card, 'again');
+        c.expect(a);
+        await c.give(laptop, a);
+    }
+    // The server's clock is known to the second.
+    await sleep(2_500);
+    g.rule = GONE;
+    for (const row of asRead) await rateOn(tab, row, 'easy');
+    await sleep(2_500);
+    const last = rating(since, 'again');
+    c.expect(last);
+    await c.give(laptop, last);
+    const rows = [once, twice, since].map(listed);
+    c.check('the other device\'s ratings are at the server, these are not', same(rows.map((r) => r.review_count), [1, 2, 1]), rows.map((r) => r.review_count));
+    const due = await tab.run(async (list) => (await t.cardsAsRated(async () => list, { due: true })).map((r) => r.id), rows);
+    c.check('a card the other device rated before is not asked again here, however often it was', !due.includes(once) && !due.includes(twice), due);
+    c.check('…and one it has rated since is as it left it', same(due, [since]), due);
+    await c.back(g, tab);
+    c.check('back: the server has them in the order they were given', await until(() => same([once, twice, since].map((id) => logOf(id).map((r) => r.rating).join('')), ['14', '114', '41']), 20_000), [once, twice, since].map((id) => logOf(id).map((r) => r.rating).join('')));
+});
+
+scenario('a rating the server refuses', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard();
+    const row = listed(card);
+    g.rule = GONE;
+    await rateOn(tab, row, 'easy');
+    const counts = () => tab.run(async (r) => (await t.cardsAsRated(async () => [r], { due: true })).map((x) => x.review_count), row);
+    c.check('while it waits its card is done', same(await counts(), []), await counts());
+    softDelete('flashcards', card);
+    await c.back(g, tab);
+    c.check('refused, it stays', await until(async () => (await tab.run(() => t.allAnswers()[0]?.refused)) !== undefined));
+    c.check('…and its card is to be reviewed', same(await counts(), [0]), await counts());
+    g.rule = GONE;
+    await tab.go(g.url + '/');
+    await tab.run(() => t.answersRead);
+    c.check('…after a reload too', same(await counts(), [0]) && (await tab.run(inPage.all)).length === 1, await counts());
+});
+
+scenario('a list asked for while the disk is still being read', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard();
+    const row = listed(card);
+    g.rule = GONE;
+    const name = await rateOn(tab, row, 'easy');
+    c.check('the rating is on the disk alone', await until(async () => { const kept = await tab.run(inPage.stored); return kept.first.length === 0 && same(kept.disk, [name]); }), await tab.run(inPage.stored));
+    await tab.go(`${g.url}/?disk=slow-reads`);
+    const [known, due] = await tab.run(async (r) => { const at = t.allAnswers().length; return [at, (await t.cardsAsRated(async () => [r], { due: true })).length]; }, row);
+    c.check('the card is not asked again', due === 0, { known, due });
+    await c.back(g, tab);
+    await until(() => logOf(card).length === 1);
+});
+
+for (const [title, ask] of [
+    ['the stream', (_, node) => t.api.getFeed([], 15, { kind: 'node', id: node }).then((page) => page.items.map((i) => i.card?.id))],
+    ['a course\'s cards to review', (project) => t.api.getDueFlashcards(project).then((cards) => cards.map((r) => r.id))],
+    ['every course\'s cards to review', () => t.api.getAllDueFlashcards().then((cards) => cards.map((r) => r.id))],
+]) scenario(`a card met in ${title} alone`, async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const node = topic(), card = newCard(node);
+    feed(node);
+    // Reviewed before and due again: the day's allowance of new cards is spent by the scenarios before this one.
+    db.prepare("UPDATE flashcards SET review_count = 1, state = 2, stability = 3, stability_fast = 3, fsrs_difficulty = 5, last_interval = 3, last_reviewed = ?, next_review = ? WHERE id = ?")
+        .run(new Date(Date.now() - 4 * DAY).toISOString(), new Date(Date.now() - DAY).toISOString(), card);
+    const ids = await tab.run(ask, pid, node);
+    c.check('it is there', ids.includes(card), { card, ids });
+    g.rule = GONE;
+    const name = await rateOn(tab, listed(card), 'good');
+    const kept = await tab.run((id) => t.allAnswers().find((a) => a.id === id)?.node, name);
+    c.check('its rating says which topic it means', same(kept, [node, uuidOf('nodes', node)]), kept);
+    await c.back(g, tab);
+    await until(() => logOf(card).length === 1);
+});
+
 scenario('minutes studied', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -1174,15 +1300,18 @@ scenario('minutes studied', async (c) => {
     const held = (id) => Math.round(count('SELECT COALESCE(SUM(active_ms), 0) AS n FROM study_time WHERE node_id = ?', id) / MIN);
     let ahead = 0;
     // The browser of this suite is on nobody's screen.
-    const here = () => { Object.defineProperty(document, 'hasFocus', { value: () => true }); Object.defineProperty(document, 'visibilityState', { value: 'visible' }); };
-    const open = async (id) => {
-        await tab.run(here);
-        await tab.run((ms) => setClock(ms), ahead);
-        // The course page, which says which topics these are. It is all that comes through where the rest does not.
+    const here = () => { for (const [name, value] of [['hasFocus', () => true], ['visibilityState', 'visible']]) Object.defineProperty(document, name, { value, configurable: true }); };
+    /** The course page, which says which topics these are. It is all that comes through where the rest does not. */
+    const outline = async () => {
         const was = g.rule;
         g.rule = (r) => (r.path === `/api/projects/${pid}/nodes` ? 'pass' : was(r));
         await tab.run((p) => t.api.getNodes(p).then(() => { }), pid);
         g.rule = was;
+    };
+    const open = async (id, named = true) => {
+        await tab.run(here);
+        await tab.run((ms) => setClock(ms), ahead);
+        if (named) await outline();
         await tab.run((n) => t.study(n), id);
         await tab.run(() => new Promise((ok) => setTimeout(ok, 100)));
     };
@@ -1261,11 +1390,38 @@ scenario('minutes studied', async (c) => {
     await study(2);
     await leave();
     // An older copy of the library is put back: the number of this topic is another's now.
-    db.prepare('UPDATE nodes SET uuid = ? WHERE id = ?').run(randomUUID(), other);
+    const renumber = (id) => db.prepare('UPDATE nodes SET uuid = ? WHERE id = ?').run(randomUUID(), id);
+    renumber(other);
+    // The same while its screen is still open, and the outline is read again before the minutes are handed over.
+    const lastNamed = () => tab.run(() => t.allAnswers().at(-1).body.entries.map((e) => [e.uuid, Math.round(e.ms / 60_000)]));
+    const total2 = (entries) => entries.reduce((n, [, min]) => n + min, 0);
+    const third = topic(), thirdWas = uuidOf('nodes', third);
+    await open(third);
+    await study(2);
+    renumber(third);
+    await outline();
+    await study(1);
+    await leave();
+    const ofThird = await lastNamed();
+    c.check('minutes on a screen that was open before name the topic it showed', ofThird.every(([u]) => u === thirdWas) && total2(ofThird) === 3, [thirdWas, ofThird]);
+    // A screen that is there before any reply has said which topic it is.
+    const fourth = topic(), fourthWas = uuidOf('nodes', fourth);
+    await tab.go(g.url + '/');
+    await tab.run(() => t.answersRead);
+    await open(fourth, false);
+    await study(1);
+    await outline();
+    await study(1);
+    renumber(fourth);
+    await outline();
+    await study(1);
+    await leave();
+    const ofFourth = await lastNamed();
+    c.check('…and one opened before the outline was read, the first it learned', ofFourth.every(([u]) => u === fourthWas) && total2(ofFourth) === 3, [fourthWas, ofFourth]);
     await c.back(g, tab);
     c.check('back: they are all gone from the phone', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
     c.check('the server has every minute once', held(node) === 17, held(node));
-    c.check('…and none on a topic that only has the number', held(other) === 0, held(other));
+    c.check('…and none on a topic that only has the number', [other, third, fourth].every((id) => held(id) === 0), [other, third, fourth].map(held));
 });
 
 // ----------------------------------------------------------------------------

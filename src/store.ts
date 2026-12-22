@@ -2841,6 +2841,8 @@ export const useStore = create<AppState>((set, get) => ({
         // Optimistic: collapse the card immediately; the server call settles stats.
         set(state => ({ feedDone: { ...state.feedDone, [key]: true } }));
         const attemptId = payload.attemptId ?? newAttemptId();
+        // Refused before, and given once more under the same name.
+        refusedIds.delete(attemptId);
         try {
             await giveAnswer({
                 kind: 'feed', method: 'POST', path: '/feed/consume', id: attemptId, subject: `feed:${key}`,

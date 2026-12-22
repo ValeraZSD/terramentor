@@ -62,7 +62,8 @@ export async function unrateCard<C extends Flashcard>({ name, before }: GivenRat
     // The undo is on its way by now. A rating it overtakes counts for nothing
     // when it arrives, so one still here has no reason to go. That holds too
     // where this device stored the rating and has no room for the undo: sent by
-    // the next page, the rating would stand.
+    // the next page, the rating would stand. (One the server has, its reply
+    // lost, stands if the undo is lost: keeping it here would not change that.)
     void forgetAnswer(name);
     const done = await sent;
     const schedule = Object.fromEntries(SRS_STATE_FIELDS.map(f => [f, before[f as keyof C]])) as Partial<C>;
@@ -71,11 +72,19 @@ export async function unrateCard<C extends Flashcard>({ name, before }: GivenRat
 
 const ratingsHere = (): WaitingAnswer[] => allAnswers().filter(a => a.kind === 'rating' && a.refused === undefined);
 
-/** The card as this device last rated it, when that is not in `card` yet; else null. */
+/**
+ * The card as this device last rated it, when that is not in `card` yet; else
+ * null. It is not when the card has fewer reviews, or had its last one before
+ * this rating by the server's clock: another device may have rated it since
+ * this one read it, and then the counts say nothing.
+ */
 export function ratedHere<C extends Flashcard>(card: C, ratings: readonly WaitingAnswer[]): C | null {
     const last = ratings.filter(a => a.subject === subjectOf(card.id) && !takenBack.has(a.id) && (!a.card || !card.uuid || a.card[1] === card.uuid)).pop();
     const state = last?.shown as RatedState | undefined;
-    return state && state.review_count > (card.review_count ?? 0) ? { ...card, ...state } : null;
+    if (!last || !state) return null;
+    const newer = state.review_count > (card.review_count ?? 0)
+        || (last.at ?? NaN) + (last.offset ?? 0) > Date.parse(card.last_reviewed ?? '');
+    return newer ? { ...card, ...state } : null;
 }
 
 /** Is it due now? */
