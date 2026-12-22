@@ -622,6 +622,13 @@ section('a mastery number that was clamped or left empty goes back into its fiel
         if (!threshold || !pass || !decay) { check('the four mastery fields are found', false); return; }
         const sentence = () => [...el.querySelectorAll('p')].find((p) => /counts as proven/.test(p.textContent))?.textContent ?? '';
 
+        // With sync on, the same number may have changed on another computer since
+        // this screen opened: passing through a field must not write this one back.
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true })); });
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
+        await flush();
+        check('a field entered and left as it was writes nothing', saved.length === 0, JSON.stringify(saved));
+
         await type(threshold, '150');
         check('150% is saved as 100% and the field says 100', saved.some(([k, v]) => k === 'mastery_threshold' && v === '1') && threshold.value === '100', threshold.value);
         await type(decay, '999');
