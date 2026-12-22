@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Terramentor’a ekle</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="one">Tekrar edilecek %s kart</item>
+        <item quantity="other">Tekrar edilecek %s kart</item>
+    </plurals>
+    <string name="due_unit">tekrar edilecek</string>
+    <string name="due_nothing">Tekrar edilecek bir şey yok</string>
+    <string name="due_time">Tekrar zamanı</string>
+    <string name="sign_in">Giriş yap</string>
+    <string name="sign_in_again">Yeniden giriş yap</string>
+    <string name="signed_out">Oturumunuz kapandı. Kurslarınızı açmak için yeniden giriş yapın.</string>
+    <string name="widget_label">Tekrar edilecek kartlar</string>
+    <string name="widget_description">Şu anda tekrar edilecek kart sayısı.</string>
+    <string name="reminder_channel">Tekrar hatırlatıcıları</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Giriş yapılan hesap: %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Bu dosya PDF değil.</string>
+    <string name="share_too_big">Bu PDF uygulama için çok büyük. Web sitesinden ekleyin.</string>
+    <string name="share_failed">Uygulama bu dosyayı okuyamadı.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Dosya kaydedilemedi.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Android System WebView bileşenini güncelleyin</string>
+    <string name="update_text">Terramentor için Android System WebView bileşeninin daha yeni bir sürümü gerekiyor. Bu bileşen, telefonunuzda web sayfalarını gösterir.</string>
+    <string name="update_button">Uygulama mağazasını aç</string>
+</resources>

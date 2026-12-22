@@ -1,0 +1,116 @@
+// What the phone app carries of the web client: node --test mobile/tools/
+//
+// A small made-up client goes through prepare.mjs, and the result is compared
+// with what the server itself sends (server/app.js, sandboxFrame.js, runnerFrame.js).
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import express from 'express';
+import { prepare } from './prepare.mjs';
+import { PAGE_HEADERS } from '../../server/pageHeaders.js';
+import { sendSandboxFrame } from '../../server/sandboxFrame.js';
+import { sendRunnerFrame } from '../../server/runnerFrame.js';
+
+const root = mkdtempSync(join(tmpdir(), 'tm-prepare-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const PAGE = '<!doctype html><html><head><meta name="build-id" content="0123456789abcdef"></head><body></body></html>';
+const CLIENT = {
+    'index.html': PAGE,
+    'index.html.br': 'x',
+    'sw.js': 'self.skipWaiting()',
+    'sw.js.gz': 'x',
+    'theme-boot.js': 'boot()',
+    'icons/icon-192.png': 'png',
+    'assets/index-AbC1.js': 'app()',
+    'assets/index-AbC1.js.map': '{}',
+    'assets/index-AbC1.js.gz': 'x',
+    'assets/_virtual_x-1.js': 'worker()',
+    'assets/core-1.wasm': 'wasm',
+};
+
+let made = 0;
+function client(changes = {}) {
+    const dist = join(root, `dist-${++made}`);
+    for (const [name, text] of Object.entries({ ...CLIENT, ...changes })) {
+        if (text === null) continue;
+        mkdirSync(dirname(join(dist, name)), { recursive: true });
+        writeFileSync(join(dist, name), text);
+    }
+    return { dist, out: join(root, `out-${made}`) };
+}
+
+test('the files of the build, and only those', async () => {
+    const { dist, out } = client();
+    mkdirSync(join(out, 'client'), { recursive: true });
+    writeFileSync(join(out, 'client', 'old.js'), 'an older build');
+    writeFileSync(join(out, 'other.txt'), 'not ours');
+    await prepare({ dist, out });
+
+    const shell = JSON.parse(readFileSync(join(out, 'app-shell.json'), 'utf8'));
+    assert.equal(shell.v, 1);
+    assert.equal(shell.buildId, '0123456789abcdef');
+    assert.deepEqual(Object.keys(shell.files).sort(), ['/assets/_virtual_x-1.js', '/assets/core-1.wasm', '/assets/index-AbC1.js',
+        '/icons/icon-192.png', '/index.html', '/runner.html', '/sandbox.html', '/theme-boot.js']);
+    const copied = readdirSync(join(out, 'client'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).length;
+    assert.equal(copied, 8);
+    assert.ok(existsSync(join(out, 'other.txt')));
+    const bytes = readFileSync(join(out, 'client', 'assets', 'index-AbC1.js'));
+    assert.deepEqual(shell.files['/assets/index-AbC1.js'], { size: 5, sha256: createHash('sha256').update(bytes).digest('hex'), type: 'text/javascript; charset=utf-8' });
+    assert.equal(shell.files['/assets/core-1.wasm'].type, 'application/wasm');
+    assert.ok(shell.screens.includes('/project/:projectId') && shell.screens.includes('/'));
+});
+
+test('every document has the headers and the text the server sends', async () => {
+    const { dist, out } = client();
+    await prepare({ dist, out });
+    const shell = JSON.parse(readFileSync(join(out, 'app-shell.json'), 'utf8'));
+
+    // The server's own handlers, behind the same first middleware as server/app.js.
+    const app = express();
+    app.use((req, res, next) => { for (const [k, v] of Object.entries(PAGE_HEADERS)) res.setHeader(k, v); next(); });
+    app.get('/sandbox.html', sendSandboxFrame);
+    app.get('/runner.html', sendRunnerFrame);
+    const server = app.listen(0, '127.0.0.1');
+    try {
+        await new Promise((r) => server.once('listening', r));
+        for (const path of ['/sandbox.html', '/runner.html']) {
+            const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`);
+            assert.equal(readFileSync(join(out, 'client', path), 'utf8'), await res.text());
+            for (const name of ['content-security-policy', 'content-security-policy-report-only', 'x-content-type-options', 'referrer-policy', 'cache-control']) {
+                const ours = Object.entries(shell.headers[path]).find(([k]) => k.toLowerCase() === name)?.[1] ?? null;
+                assert.equal(ours, res.headers.get(name), `${path} ${name}`);
+            }
+        }
+    } finally {
+        server.close();
+    }
+    assert.deepEqual(shell.headers.page, { ...PAGE_HEADERS });
+    assert.match(shell.headers.page['Content-Security-Policy'], /script-src 'self'/);
+    assert.doesNotMatch(shell.headers['/sandbox.html']['Content-Security-Policy'], /connect-src 'self'/);
+});
+
+test('a build that cannot be served as it is stops the work and leaves the last one', async () => {
+    const { dist, out } = client();
+    await prepare({ dist, out });
+    const before = readFileSync(join(out, 'app-shell.json'), 'utf8');
+    for (const [changes, why] of [
+        [{ 'about.html': '<p>' }, /about\.html.*headers/],
+        [{ 'assets/x-1.xyz': 'x' }, /no type/],
+        [{ 'assets/a b.js': 'x' }, /name/],
+        [{ '.env': 'x' }, /name/],
+        [{ 'index.html': '<!doctype html><head></head>' }, /build id/],
+        [{ 'index.html': null }, /index\.html/],
+        [{ 'index.html': PAGE.replace('</head>', '<script src="/assets/gone-1.js"></script></head>') }, /gone-1\.js/],
+    ]) {
+        const bad = client(changes);
+        await assert.rejects(prepare({ dist: bad.dist, out }), why);
+        assert.equal(readFileSync(join(out, 'app-shell.json'), 'utf8'), before);
+        assert.ok(existsSync(join(out, 'client', 'theme-boot.js')));
+    }
+    await assert.rejects(prepare({ dist, out, screens: ['/', '/:any'] }), /screen/);
+    await assert.rejects(prepare({ dist, out, screens: ['/', '/api/x'] }), /screen/);
+});

@@ -1,0 +1,89 @@
+package com.terramentor.app;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class DueCountTest {
+
+    private static final long NOON = 1_800_000_000L;
+    private static final long HOUR = 3600;
+    private static final long DAY = 24 * HOUR;
+
+    /** 3 owed at noon, 2 more at one, 5 more at six the next morning. */
+    private final DueTimes due = DueTimes.of(NOON, 3, new long[] { NOON + HOUR, NOON + 18 * HOUR }, new long[] { 2, 5 }, NOON + 60 * DAY);
+
+    private static void says(DueCount.Words words, long count, DueCount got) {
+        assertEquals(words, got.words);
+        assertEquals(count, got.count);
+    }
+
+    @Test
+    public void countsWhatIsOwedAndWhatCameDueSince() {
+        says(DueCount.Words.COUNT, 3, DueCount.at(DueCount.Account.IN, due, NOON, NOON));
+        says(DueCount.Words.COUNT, 3, DueCount.at(DueCount.Account.IN, due, NOON, NOON + HOUR - 1));
+        says(DueCount.Words.COUNT, 5, DueCount.at(DueCount.Account.IN, due, NOON, NOON + HOUR));
+        says(DueCount.Words.COUNT, 10, DueCount.at(DueCount.Account.IN, due, NOON, NOON + 20 * HOUR));
+    }
+
+    @Test
+    public void nothingIsSaidOnlyWhenItIsKnown() {
+        DueTimes none = DueTimes.of(NOON, 0, new long[] { NOON + HOUR }, new long[] { 1 }, NOON + DAY * 60);
+        says(DueCount.Words.NOTHING, 0, DueCount.at(DueCount.Account.IN, none, NOON, NOON));
+        says(DueCount.Words.COUNT, 1, DueCount.at(DueCount.Account.IN, none, NOON, NOON + HOUR));
+        assertEquals(DueCount.Words.TIME, DueCount.at(DueCount.Account.IN, null, 0, NOON).words);
+        assertEquals(DueCount.Words.TIME, DueCount.at(DueCount.Account.IN, none, NOON, NOON + 27 * HOUR).words);
+        // A list cut short at its end says nothing about later.
+        DueTimes cut = DueTimes.of(NOON, 0, new long[] { NOON + HOUR }, new long[] { 1 }, NOON + HOUR);
+        assertEquals(DueCount.Words.TIME, DueCount.at(DueCount.Account.IN, cut, NOON, NOON + 2 * HOUR).words);
+    }
+
+    @Test
+    public void theNumberGoesAfter26HoursWithoutContact() {
+        assertEquals(DueCount.Words.COUNT, DueCount.at(DueCount.Account.IN, due, NOON, NOON + 26 * HOUR).words);
+        assertEquals(DueCount.Words.TIME, DueCount.at(DueCount.Account.IN, due, NOON, NOON + 26 * HOUR + 1).words);
+        // A later contact keeps it, although the list itself is older.
+        assertEquals(DueCount.Words.COUNT, DueCount.at(DueCount.Account.IN, due, NOON + 25 * HOUR, NOON + 40 * HOUR).words);
+        // A clock that was set back makes the age unknown.
+        assertEquals(DueCount.Words.TIME, DueCount.at(DueCount.Account.IN, due, NOON, NOON - 5 * HOUR).words);
+    }
+
+    @Test
+    public void signedOutHidesEveryNumber() {
+        says(DueCount.Words.SIGN_IN, 0, DueCount.at(DueCount.Account.OUT, due, NOON, NOON));
+        says(DueCount.Words.SIGN_IN_AGAIN, 0, DueCount.at(DueCount.Account.ENDED, due, NOON, NOON));
+    }
+
+    @Test
+    public void aReminderRingsOnlyForSomething() {
+        DueTimes none = DueTimes.of(NOON, 0, new long[0], new long[0], NOON + 60 * DAY);
+        assertTrue(DueCount.at(DueCount.Account.IN, due, NOON, NOON).worthAReminder());
+        assertTrue(DueCount.at(DueCount.Account.IN, due, NOON, NOON + 3 * DAY).worthAReminder());
+        assertFalse(DueCount.at(DueCount.Account.IN, none, NOON, NOON).worthAReminder());
+        assertFalse(DueCount.at(DueCount.Account.IN, none, NOON, NOON + 3 * DAY).worthAReminder());
+        assertFalse(DueCount.at(DueCount.Account.IN, null, 0, NOON).worthAReminder());
+        assertFalse(DueCount.at(DueCount.Account.OUT, due, NOON, NOON).worthAReminder());
+        assertTrue(DueCount.at(DueCount.Account.ENDED, due, NOON, NOON).worthAReminder());
+    }
+
+    @Test
+    public void theWidgetWakesForTheNextChangeOnly() {
+        assertEquals(NOON + HOUR, DueCount.nextChange(DueCount.Account.IN, due, NOON, NOON));
+        assertEquals(NOON + 18 * HOUR, DueCount.nextChange(DueCount.Account.IN, due, NOON, NOON + HOUR));
+        assertEquals(NOON + 26 * HOUR + 1, DueCount.nextChange(DueCount.Account.IN, due, NOON, NOON + 19 * HOUR));
+        assertEquals(0, DueCount.nextChange(DueCount.Account.IN, due, NOON, NOON + 30 * HOUR));
+        assertEquals(0, DueCount.nextChange(DueCount.Account.OUT, due, NOON, NOON));
+    }
+
+    @Test
+    public void aListTheSiteWouldNotSendIsRefused() {
+        assertNull(DueTimes.of(NOON, -1, new long[0], new long[0], NOON));
+        assertNull(DueTimes.of(NOON, 0, new long[] { NOON + 2, NOON + 1 }, new long[] { 1, 1 }, NOON + DAY));
+        assertNull(DueTimes.of(NOON, 0, new long[] { NOON + 1 }, new long[] { 0 }, NOON + DAY));
+        assertNull(DueTimes.of(NOON, 0, new long[4001], new long[4001], NOON + DAY));
+        assertNull(DueTimes.of(NOON, 0, new long[0], new long[0], NOON - 1));
+    }
+}

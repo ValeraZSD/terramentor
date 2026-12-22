@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Toevoegen aan Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="one">%s kaart te herhalen</item>
+        <item quantity="other">%s kaarten te herhalen</item>
+    </plurals>
+    <string name="due_unit">te herhalen</string>
+    <string name="due_nothing">Niets te herhalen</string>
+    <string name="due_time">Tijd om te herhalen</string>
+    <string name="sign_in">Inloggen</string>
+    <string name="sign_in_again">Opnieuw inloggen</string>
+    <string name="signed_out">Je bent uitgelogd. Log opnieuw in om je cursussen te openen.</string>
+    <string name="widget_label">Kaarten te herhalen</string>
+    <string name="widget_description">Hoeveel kaarten je nu kunt herhalen.</string>
+    <string name="reminder_channel">Herinneringen om te herhalen</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Ingelogd als %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Dit bestand is geen pdf.</string>
+    <string name="share_too_big">Deze pdf is te groot voor de app. Voeg hem toe op de website.</string>
+    <string name="share_failed">De app kon dit bestand niet lezen.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Het bestand kon niet worden opgeslagen.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Werk Android System WebView bij</string>
+    <string name="update_text">Terramentor heeft een nieuwere versie van Android System WebView nodig. Dat is het deel van je telefoon dat webpagina’s laat zien.</string>
+    <string name="update_button">Store openen</string>
+</resources>

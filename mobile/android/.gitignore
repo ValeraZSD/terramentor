@@ -1,0 +1,22 @@
+# Build output
+.gradle/
+.kotlin/
+build/
+*.apk
+*.aab
+*.hprof
+
+# This computer's own settings
+local.properties
+.idea/
+*.iml
+
+# Signing keys stay outside the repository
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
+
+# The built client, copied in by mobile/tools/prepare.mjs
+app/src/main/assets/

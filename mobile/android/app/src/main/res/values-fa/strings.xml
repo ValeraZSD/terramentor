@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">افزودن به Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="one">%s کارت برای مرور</item>
+        <item quantity="other">%s کارت برای مرور</item>
+    </plurals>
+    <string name="due_unit">برای مرور</string>
+    <string name="due_nothing">چیزی برای مرور نیست</string>
+    <string name="due_time">وقت مرور است</string>
+    <string name="sign_in">ورود</string>
+    <string name="sign_in_again">ورود مجدد</string>
+    <string name="signed_out">از حساب خارج شدید. برای باز کردن دوره‌هایتان دوباره وارد شوید.</string>
+    <string name="widget_label">کارت‌های آماده مرور</string>
+    <string name="widget_description">تعداد کارت‌هایی که اکنون باید مرور کنید.</string>
+    <string name="reminder_channel">یادآوری‌های مرور</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">واردشده با حساب %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">این فایل PDF نیست.</string>
+    <string name="share_too_big">این PDF برای برنامه بیش از حد بزرگ است. آن را در وب‌سایت اضافه کنید.</string>
+    <string name="share_failed">برنامه نتوانست این فایل را بخواند.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">ذخیره فایل ناموفق بود.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">به‌روزرسانی Android System WebView</string>
+    <string name="update_text">برنامه Terramentor به نسخه جدیدتری از Android System WebView نیاز دارد؛ بخشی از گوشی که صفحه‌های وب را نشان می‌دهد.</string>
+    <string name="update_button">باز کردن فروشگاه برنامه‌ها</string>
+</resources>

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Terramentor에 추가</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="other">복습할 카드 %s장</item>
+    </plurals>
+    <string name="due_unit">복습할 카드</string>
+    <string name="due_nothing">복습할 카드가 없어요</string>
+    <string name="due_time">복습할 시간이에요</string>
+    <string name="sign_in">로그인</string>
+    <string name="sign_in_again">다시 로그인</string>
+    <string name="signed_out">로그아웃되었어요. 코스를 열려면 다시 로그인해 주세요.</string>
+    <string name="widget_label">복습할 카드</string>
+    <string name="widget_description">지금 복습할 카드 수를 보여 줘요.</string>
+    <string name="reminder_channel">복습 알림</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">%s 계정으로 로그인됨</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">PDF 파일이 아니에요.</string>
+    <string name="share_too_big">이 PDF는 너무 커서 앱에서 열 수 없어요. 웹사이트에서 추가해 주세요.</string>
+    <string name="share_failed">앱에서 이 파일을 읽지 못했어요.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">파일을 저장하지 못했어요.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Android System WebView를 업데이트해 주세요</string>
+    <string name="update_text">Terramentor를 쓰려면 더 최신 버전의 Android System WebView가 필요해요. 휴대폰에서 웹 페이지를 보여 주는 부분이에요.</string>
+    <string name="update_button">스토어 열기</string>
+</resources>

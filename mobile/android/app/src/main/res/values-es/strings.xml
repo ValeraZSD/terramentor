@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Añadir a Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="one">%s tarjeta para repasar</item>
+        <item quantity="many">%s tarjetas para repasar</item>
+        <item quantity="other">%s tarjetas para repasar</item>
+    </plurals>
+    <string name="due_unit">para repasar</string>
+    <string name="due_nothing">Nada que repasar</string>
+    <string name="due_time">Hora de repasar</string>
+    <string name="sign_in">Iniciar sesión</string>
+    <string name="sign_in_again">Volver a iniciar sesión</string>
+    <string name="signed_out">Se cerró tu sesión. Vuelve a iniciar sesión para abrir tus cursos.</string>
+    <string name="widget_label">Tarjetas para repasar</string>
+    <string name="widget_description">Cuántas tarjetas tienes para repasar ahora.</string>
+    <string name="reminder_channel">Recordatorios de repaso</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Sesión iniciada como %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Este archivo no es un PDF.</string>
+    <string name="share_too_big">Este PDF es demasiado grande para la app. Añádelo en el sitio web.</string>
+    <string name="share_failed">La app no pudo leer este archivo.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">No se pudo guardar el archivo.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Actualiza Android System WebView</string>
+    <string name="update_text">Terramentor necesita una versión más reciente de Android System WebView, la parte del teléfono que muestra páginas web.</string>
+    <string name="update_button">Abrir la tienda de apps</string>
+</resources>

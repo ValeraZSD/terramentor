@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">إضافة إلى Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="zero">%s بطاقة للمراجعة</item>
+        <item quantity="one">%s بطاقة للمراجعة</item>
+        <item quantity="two">%s بطاقتان للمراجعة</item>
+        <item quantity="few">%s بطاقات للمراجعة</item>
+        <item quantity="many">%s بطاقة للمراجعة</item>
+        <item quantity="other">%s بطاقة للمراجعة</item>
+    </plurals>
+    <string name="due_unit">للمراجعة</string>
+    <string name="due_nothing">لا شيء للمراجعة</string>
+    <string name="due_time">حان وقت المراجعة</string>
+    <string name="sign_in">تسجيل الدخول</string>
+    <string name="sign_in_again">تسجيل الدخول مجددا</string>
+    <string name="signed_out">تم تسجيل خروجك. يلزم تسجيل الدخول مجددا لفتح دوراتك.</string>
+    <string name="widget_label">بطاقات للمراجعة</string>
+    <string name="widget_description">عدد البطاقات التي حان وقت مراجعتها.</string>
+    <string name="reminder_channel">تذكيرات المراجعة</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">تم تسجيل الدخول باسم %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">هذا الملف ليس بصيغة PDF.</string>
+    <string name="share_too_big">ملف PDF هذا أكبر من أن يفتحه التطبيق. يمكن إضافته من الموقع.</string>
+    <string name="share_failed">تعذّر على التطبيق قراءة هذا الملف.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">تعذر حفظ الملف.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">تحديث Android System WebView</string>
+    <string name="update_text">يحتاج Terramentor إلى إصدار أحدث من Android System WebView، وهو الجزء الذي يعرض صفحات الويب في الهاتف.</string>
+    <string name="update_button">فتح متجر التطبيقات</string>
+</resources>

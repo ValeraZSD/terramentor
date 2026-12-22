@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Zu Terramentor hinzufügen</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="one">%s Karte zum Wiederholen</item>
+        <item quantity="other">%s Karten zum Wiederholen</item>
+    </plurals>
+    <string name="due_unit">zum Wiederholen</string>
+    <string name="due_nothing">Nichts zu wiederholen</string>
+    <string name="due_time">Zeit zum Wiederholen</string>
+    <string name="sign_in">Anmelden</string>
+    <string name="sign_in_again">Erneut anmelden</string>
+    <string name="signed_out">Du wurdest abgemeldet. Melde dich erneut an, um deine Kurse zu öffnen.</string>
+    <string name="widget_label">Karten zum Wiederholen</string>
+    <string name="widget_description">Wie viele Karten du jetzt wiederholen kannst.</string>
+    <string name="reminder_channel">Erinnerungen ans Wiederholen</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Angemeldet als %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Diese Datei ist kein PDF.</string>
+    <string name="share_too_big">Dieses PDF ist zu groß für die App. Füge es auf der Website hinzu.</string>
+    <string name="share_failed">Die App konnte diese Datei nicht lesen.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Die Datei konnte nicht gespeichert werden.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Android System WebView aktualisieren</string>
+    <string name="update_text">Terramentor braucht eine neuere Version von Android System WebView. Dieser Teil deines Handys zeigt Webseiten an.</string>
+    <string name="update_button">Store öffnen</string>
+</resources>

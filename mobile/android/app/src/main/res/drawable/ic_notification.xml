@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by mobile/tools/make-icon.mjs from server/iconArt.js. Do not edit. -->
+<!-- White on nothing: Android reads only its shape. No grid, a heavier line. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:translateX="1.725"
+        android:translateY="1.554"
+        android:scaleX="0.055"
+        android:scaleY="0.055">
+        <group>
+            <clip-path android:pathData="M-400 -400 H800 V800 H-400 Z M368.02,8.09 L186.51,98.85 L186.51,280.36 L368.02,189.6 Z M5,189.6 L186.51,280.36 L186.51,98.85 L5,8.09 Z" />
+            <path
+                android:strokeColor="#ffffff"
+                android:strokeWidth="36.302"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M5,189.6 a181.51,181.51 0 1,1 363.02,0 a181.51,181.51 0 1,1 -363.02,0 Z" />
+        </group>
+        <path
+            android:strokeColor="#ffffff"
+            android:strokeWidth="36.302"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M368.02,8.09 L186.51,98.85 L186.51,280.36 L368.02,189.6 Z" />
+        <path
+            android:strokeColor="#ffffff"
+            android:strokeWidth="36.302"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M5,8.09 L186.51,98.85 L186.51,280.36 L5,189.6 Z" />
+        <path
+            android:strokeColor="#ffffff"
+            android:strokeWidth="36.302"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M186.51,8.09 L186.51,371.11" />
+    </group>
+</vector>

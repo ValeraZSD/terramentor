@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Files on their way to another app (OpenFile). -->
+    <cache-path name="open" path="open/" />
+    <!-- A photo taken for an upload (Capacitor's file chooser). -->
+    <external-files-path name="pictures" path="Pictures/" />
+</paths>

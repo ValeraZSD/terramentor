@@ -1,0 +1,112 @@
+import groovy.json.JsonSlurper
+
+apply plugin: 'com.android.application'
+
+// One version for the whole app: mobile/package.json. 1.2.3 is version code 10203.
+def appVersion = new JsonSlurper().parse(file('../../package.json')).version
+def versionParts = appVersion.tokenize('.').collect { it as int }
+
+// The site this app belongs to: -PtmHost=name or name:port.
+def siteHost = { String fallback ->
+    def host = (findProperty('tmHost') ?: fallback).toString().toLowerCase()
+    if (!(host ==~ /[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{2,5})?/)) {
+        throw new GradleException("tmHost must be a host name, with a port if it has one: ${host}")
+    }
+    return "\"${host}\""
+}
+
+// The release key is described by a properties file outside the repository
+// (storeFile, storePassword, keyAlias, keyPassword), named by -PtmSigning=<path>
+// or by tmSigning in the user's own gradle.properties.
+def signingFile = findProperty('tmSigning') ? file(findProperty('tmSigning')) : null
+def signing = new Properties()
+def signingProblem = {
+    if (signingFile == null) return 'no release key: set tmSigning to a properties file outside the repository'
+    if (!signingFile.isFile()) return "the file tmSigning names does not exist: ${signingFile}"
+    def missing = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].findAll { !signing.getProperty(it) }
+    if (missing) return "the tmSigning file has no ${missing.join(', ')}"
+    def repository = file('../../..').canonicalFile.toPath()
+    def store = new File(signing.getProperty('storeFile'))
+    if (!store.isFile()) return "the key store of the tmSigning file does not exist: ${store}"
+    if ([signingFile, store].any { it.canonicalFile.toPath().startsWith(repository) }) return 'the release key must be outside the repository'
+    if (store.name == 'debug.keystore') return 'the debug key cannot sign a release'
+    return null
+}
+if (signingFile?.isFile()) signingFile.withInputStream { signing.load(it) }
+def releaseKeyProblem = signingProblem()
+
+android {
+    namespace = 'com.terramentor.app'
+    compileSdk = rootProject.ext.compileSdkVersion
+    buildToolsVersion = '36.0.0'
+    defaultConfig {
+        applicationId = 'com.terramentor.app'
+        minSdk = rootProject.ext.minSdkVersion
+        targetSdk = rootProject.ext.targetSdkVersion
+        versionCode = versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
+        versionName = appVersion
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+    androidResources {
+        // The default list leaves out folders that start with an underscore; the client may have one.
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+    signingConfigs {
+        if (releaseKeyProblem == null) {
+            release {
+                storeFile = new File(signing.getProperty('storeFile'))
+                storePassword = signing.getProperty('storePassword')
+                keyAlias = signing.getProperty('keyAlias')
+                keyPassword = signing.getProperty('keyPassword')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix = '.dev'
+            buildConfigField 'String', 'TM_HOST', siteHost('tm-phone.test')
+        }
+        release {
+            buildConfigField 'String', 'TM_HOST', siteHost('learn.terramentor.com')
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig = releaseKeyProblem == null ? signingConfigs.release : null
+        }
+    }
+}
+
+tasks.register('requireReleaseKey') {
+    def problem = releaseKeyProblem
+    doLast {
+        if (problem != null) throw new GradleException("This release build cannot be signed: ${problem}")
+    }
+}
+tasks.register('requireClient') {
+    def list = file('src/main/assets/app-shell.json')
+    doLast {
+        if (!list.isFile()) throw new GradleException('The web client is missing. Run: node mobile/tools/prepare.mjs --dist <built client>')
+    }
+}
+tasks.configureEach { task ->
+    if (task.name == 'preReleaseBuild') task.dependsOn 'requireReleaseKey'
+    if (task.name in ['mergeDebugAssets', 'mergeReleaseAssets']) task.dependsOn 'requireClient'
+}
+
+dependencies {
+    implementation project(':capacitor-android')
+    implementation "androidx.activity:activity:$rootProject.ext.androidxActivityVersion"
+    implementation "androidx.appcompat:appcompat:$rootProject.ext.androidxAppCompatVersion"
+    implementation "androidx.browser:browser:$rootProject.ext.androidxBrowserVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$rootProject.ext.androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core:$rootProject.ext.androidxCoreVersion"
+    implementation "androidx.core:core-splashscreen:$rootProject.ext.coreSplashScreenVersion"
+    implementation "androidx.webkit:webkit:$rootProject.ext.androidxWebkitVersion"
+    testImplementation "junit:junit:$rootProject.ext.junitVersion"
+}

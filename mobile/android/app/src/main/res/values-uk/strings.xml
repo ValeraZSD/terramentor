@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Додати до Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="one">%s картка до повторення</item>
+        <item quantity="few">%s картки до повторення</item>
+        <item quantity="many">%s карток до повторення</item>
+        <item quantity="other">%s карток до повторення</item>
+    </plurals>
+    <string name="due_unit">до повторення</string>
+    <string name="due_nothing">Немає чого повторювати</string>
+    <string name="due_time">Час повторювати</string>
+    <string name="sign_in">Увійти</string>
+    <string name="sign_in_again">Увійти знову</string>
+    <string name="signed_out">Ви вийшли з акаунта. Увійдіть знову, щоб відкрити свої курси.</string>
+    <string name="widget_label">Картки до повторення</string>
+    <string name="widget_description">Скільки карток час повторити.</string>
+    <string name="reminder_channel">Нагадування про повторення</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Вхід виконано як %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Це не PDF-файл.</string>
+    <string name="share_too_big">Цей PDF завеликий для застосунку. Додайте його на сайті.</string>
+    <string name="share_failed">Застосунок не зміг прочитати цей файл.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Не вдалося зберегти файл.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Оновіть Android System WebView</string>
+    <string name="update_text">Terramentor потрібна новіша версія Android System WebView. Це частина телефона, яка показує вебсторінки.</string>
+    <string name="update_button">Відкрити магазин застосунків</string>
+</resources>

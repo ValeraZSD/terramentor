@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Tambahkan ke Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="other">%s kartu perlu diulang</item>
+    </plurals>
+    <string name="due_unit">perlu diulang</string>
+    <string name="due_nothing">Tidak ada yang perlu diulang</string>
+    <string name="due_time">Waktunya mengulang</string>
+    <string name="sign_in">Masuk</string>
+    <string name="sign_in_again">Masuk lagi</string>
+    <string name="signed_out">Anda telah keluar. Masuk lagi untuk membuka kursus Anda.</string>
+    <string name="widget_label">Kartu yang perlu diulang</string>
+    <string name="widget_description">Jumlah kartu yang perlu diulang sekarang.</string>
+    <string name="reminder_channel">Pengingat pengulangan</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Masuk sebagai %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Berkas ini bukan PDF.</string>
+    <string name="share_too_big">PDF ini terlalu besar untuk aplikasi. Tambahkan lewat situs web.</string>
+    <string name="share_failed">Aplikasi tidak dapat membaca berkas ini.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Tidak dapat menyimpan berkas.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Perbarui Android System WebView</string>
+    <string name="update_text">Terramentor memerlukan versi yang lebih baru dari Android System WebView, yaitu bagian ponsel yang menampilkan halaman web.</string>
+    <string name="update_button">Buka toko aplikasi</string>
+</resources>

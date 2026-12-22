@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Terramentor में जोड़ें</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="one">दोहराने के लिए %s कार्ड</item>
+        <item quantity="other">दोहराने के लिए %s कार्ड</item>
+    </plurals>
+    <string name="due_unit">दोहराने के लिए</string>
+    <string name="due_nothing">दोहराने के लिए कुछ नहीं</string>
+    <string name="due_time">दोहराने का समय</string>
+    <string name="sign_in">साइन इन करें</string>
+    <string name="sign_in_again">फिर से साइन इन करें</string>
+    <string name="signed_out">आप साइन आउट हो गए हैं। अपने कोर्स खोलने के लिए फिर से साइन इन करें।</string>
+    <string name="widget_label">दोहराने के लिए कार्ड</string>
+    <string name="widget_description">अभी कितने कार्ड दोहराने हैं।</string>
+    <string name="reminder_channel">दोहराने के रिमाइंडर</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">%s के रूप में साइन इन है</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">यह फ़ाइल PDF नहीं है।</string>
+    <string name="share_too_big">यह PDF ऐप के लिए बहुत बड़ी है। इसे वेबसाइट पर जोड़ें।</string>
+    <string name="share_failed">ऐप यह फ़ाइल नहीं पढ़ सका।</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">फ़ाइल सहेजी नहीं जा सकी।</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Android System WebView अपडेट करें</string>
+    <string name="update_text">Terramentor को Android System WebView का नया संस्करण चाहिए। यह फ़ोन का वह हिस्सा है जो वेब पेज दिखाता है।</string>
+    <string name="update_button">ऐप स्टोर खोलें</string>
+</resources>

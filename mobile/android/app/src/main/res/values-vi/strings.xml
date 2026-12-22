@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Thêm vào Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="other">%s thẻ cần ôn tập</item>
+    </plurals>
+    <string name="due_unit">cần ôn tập</string>
+    <string name="due_nothing">Không có gì cần ôn tập</string>
+    <string name="due_time">Đến giờ ôn tập</string>
+    <string name="sign_in">Đăng nhập</string>
+    <string name="sign_in_again">Đăng nhập lại</string>
+    <string name="signed_out">Bạn đã bị đăng xuất. Hãy đăng nhập lại để mở các khóa học của bạn.</string>
+    <string name="widget_label">Thẻ cần ôn tập</string>
+    <string name="widget_description">Số thẻ cần ôn tập lúc này.</string>
+    <string name="reminder_channel">Lời nhắc ôn tập</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Đã đăng nhập bằng %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Tệp này không phải là PDF.</string>
+    <string name="share_too_big">Tệp PDF này quá lớn đối với ứng dụng. Hãy thêm tệp trên trang web.</string>
+    <string name="share_failed">Ứng dụng không đọc được tệp này.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Không thể lưu tệp.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Cập nhật Android System WebView</string>
+    <string name="update_text">Terramentor cần phiên bản mới hơn của Android System WebView, phần hiển thị trang web trên điện thoại.</string>
+    <string name="update_button">Mở cửa hàng ứng dụng</string>
+</resources>

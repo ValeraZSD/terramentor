@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">เพิ่มลงใน Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="other">การ์ดที่ต้องทบทวน %s ใบ</item>
+    </plurals>
+    <string name="due_unit">ที่ต้องทบทวน</string>
+    <string name="due_nothing">ไม่มีอะไรต้องทบทวน</string>
+    <string name="due_time">ถึงเวลาทบทวน</string>
+    <string name="sign_in">ลงชื่อเข้าใช้</string>
+    <string name="sign_in_again">ลงชื่อเข้าใช้อีกครั้ง</string>
+    <string name="signed_out">คุณออกจากระบบแล้ว ลงชื่อเข้าใช้อีกครั้งเพื่อเปิดคอร์สของคุณ</string>
+    <string name="widget_label">การ์ดที่ต้องทบทวน</string>
+    <string name="widget_description">จำนวนการ์ดที่ต้องทบทวนตอนนี้</string>
+    <string name="reminder_channel">การเตือนให้ทบทวน</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">ลงชื่อเข้าใช้ในชื่อ %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">ไฟล์นี้ไม่ใช่ PDF</string>
+    <string name="share_too_big">PDF นี้ใหญ่เกินไปสำหรับแอป โปรดเพิ่มบนเว็บไซต์</string>
+    <string name="share_failed">แอปอ่านไฟล์นี้ไม่ได้</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">ไม่สามารถบันทึกไฟล์ได้</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">อัปเดต Android System WebView</string>
+    <string name="update_text">Terramentor ต้องใช้ Android System WebView เวอร์ชันใหม่กว่านี้ ซึ่งเป็นส่วนของโทรศัพท์ที่แสดงหน้าเว็บ</string>
+    <string name="update_button">เปิดสโตร์</string>
+</resources>

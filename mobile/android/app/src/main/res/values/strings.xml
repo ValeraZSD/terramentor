@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Terramentor</string>
+    <string name="share_label">Add to Terramentor</string>
+
+    <!-- Cards due: the widget and the reminder -->
+    <plurals name="due_count">
+        <item quantity="one">%s card to review</item>
+        <item quantity="other">%s cards to review</item>
+    </plurals>
+    <!-- Under the number -->
+    <string name="due_unit">to review</string>
+    <string name="due_nothing">Nothing to review</string>
+    <string name="due_time">Time to review</string>
+    <string name="sign_in">Sign in</string>
+    <string name="sign_in_again">Sign in again</string>
+    <string name="signed_out">You were signed out. Sign in again to open your courses.</string>
+    <string name="widget_label">Cards to review</string>
+    <string name="widget_description">How many cards you have to review now.</string>
+    <string name="reminder_channel">Review reminders</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Signed in as %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">This file is not a PDF.</string>
+    <string name="share_too_big">This PDF is too large for the app. Add it on the website.</string>
+    <string name="share_failed">The app could not read this file.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Could not save the file.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Update Android System WebView</string>
+    <string name="update_text">Terramentor needs a newer version of Android System WebView, the part of your phone that shows web pages.</string>
+    <string name="update_button">Open the store</string>
+</resources>
