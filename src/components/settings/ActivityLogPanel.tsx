@@ -118,7 +118,9 @@ export default function ActivityLogPanel() {
         }
     }, [addToast, tr]);
 
-    useEffect(() => { void load(filter); }, [load, filter]);
+    // Again when something other than this page wrote a setting: its switch is one.
+    const rev = useStore(s => s.settingsRev);
+    useEffect(() => { void load(filter); }, [load, filter, rev]);
     // Not while a read is out: Refresh's own answer brings the line down.
     useReloadOnReturn(loadError != null, () => load(filter), loading);
     const unread = stats == null && loadError != null;

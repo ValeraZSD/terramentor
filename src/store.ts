@@ -9,6 +9,7 @@ import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
 import { createdToast } from './utils/outlineWords';
+import { runsSettled } from './utils/settingRuns';
 import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
@@ -980,6 +981,8 @@ interface AppState {
      * the open Assistant names at once, not a minute later.
      */
     aiConfigRev: number;
+    /** Counts the settings written by something other than their own control: an open Settings page reads them again. */
+    settingsRev: number;
     /**
      * Has this library been through the welcome screen? `unknown` until the
      * settings arrive, and App shows nothing rather than guess: guessing "done"
@@ -1396,6 +1399,8 @@ interface AppState {
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
     removeSearchProvider: (id: string) => Promise<void>;
     loadSettings: () => Promise<void>;
+    /** Settings the assistant wrote on the server: the screens read them again. */
+    adoptAssistantChanges: (changes: { what: string; key?: string }[]) => Promise<void>;
     /** Leave the welcome screen for good on this library, finished or skipped. */
     finishWelcome: () => Promise<void>;
     openProject: (id: number) => Promise<void>;
@@ -1594,6 +1599,7 @@ export const useStore = create<AppState>((set, get) => ({
     aiProvider: null,
     aiModel: null,
     aiConfigRev: 0,
+    settingsRev: 0,
     welcome: readWelcomeCache() ? 'done' : 'unknown',
     aiWebSearch: false,
     authEnabled: false,
@@ -2334,6 +2340,15 @@ export const useStore = create<AppState>((set, get) => ({
             // reason the app does not open, so an unanswered question is "done".
             if (get().welcome === 'unknown') set({ welcome: 'done' });
         }
+    },
+
+    adoptAssistantChanges: async (changes) => {
+        const keys = changes.filter(c => c.what === 'setting').map(c => c.key ?? '');
+        await Promise.all([
+            keys.length < changes.length ? get().loadSearchProviders() : null,
+            keys.length ? runsSettled().then(() => get().loadSettings()) : null,
+        ]);
+        if (keys.length) set(s => ({ settingsRev: s.settingsRev + 1, ...(keys.some(key => key.startsWith('ai_')) ? { aiConfigRev: s.aiConfigRev + 1 } : {}) }));
     },
 
     finishWelcome: async () => {

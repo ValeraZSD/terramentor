@@ -653,6 +653,43 @@ export interface AiAction {
     at?: { reasoning: number; content: number };
     /** Which part of a document was read: pages 1–5 of 11, or a character span. */
     part?: { unit: 'page' | 'char'; from: number; to: number; of: number };
+    /** The setting or search link this call changed, or prepared for a press. */
+    change?: AssistantChange;
+}
+
+/** A setting's value in words, as data the page translates (server/settingChanges.js). */
+export interface SaidValue {
+    k?: string;
+    n?: number;
+    unit?: 'percent';
+    times?: boolean;
+    colour?: string;
+    list?: string[];
+    text?: string;
+}
+
+/**
+ * One change to a setting or a search link the assistant made or prepared
+ * (server/settingChanges.js, which judges it again on the press).
+ */
+export interface AssistantChange {
+    /** Names the change on record: what a reload finds its Undo by. */
+    ref: string;
+    what: 'setting' | 'link_add' | 'link_switch' | 'link_remove';
+    state: 'applied' | 'waiting';
+    /** The record Undo takes back; present once applied. */
+    edit?: number;
+    entry: string;
+    key?: string;
+    label?: string;
+    /** The stored row it replaces; null when it was never written. */
+    before?: string | null;
+    after?: string;
+    from?: SaidValue;
+    to?: SaidValue;
+    link?: { id?: string; name: string; url: string };
+    /** link_switch: what the link becomes. */
+    enabled?: boolean;
 }
 
 export interface ChatMessage {

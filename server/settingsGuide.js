@@ -118,7 +118,7 @@ export const SETTINGS_GUIDE = {
             decay_days: { label: k("Days before a proven topic fades") },
         } },
     'feed-topics': { act: 'ask', does: 'How many open topics the learning feed teaches side by side, and how many of those may come from one course.', changes: NEXT_BATCH,
-        rows: { feed_focus_total: { label: k("Topics taught at once") }, feed_focus_per_project: { label: k("…of which from one course") } } },
+        rows: { feed_focus_total: { label: k("Topics taught at once") }, feed_focus_per_project: { label: k("Topics taught at once from one course") } } },
     'feed-reviews': { act: 'ask', does: 'The most due flashcards the feed shows in one day.', changes: 'Due cards over this number wait for the next day. No card\'s own schedule changes.',
         rows: { feed_due_per_day: { label: k("Flashcard reviews per day") } } },
     'feed-new-cards': { act: 'ask', does: 'How many flashcards never seen before one course may bring in a day. A deck can have its own number, which wins.', changes: 'How fast new cards start. More new cards today means more reviews in the days after.',
@@ -157,7 +157,7 @@ export const SETTINGS_GUIDE = {
         readOnly: 'Each model is picked from the connected service\'s list on the page, and decides what they are billed.' },
     visuals: { act: 'ask', does: 'Which kinds of picture the tutor may draw, and whether simulations and widgets are offered to every model or only to one named 14B or larger.', changes: 'What new lessons and answers may contain. Anything already drawn stays.',
         rows: {
-            visual_kinds_off: { label: k("Kinds switched off"), lists: 'the kinds that are switched OFF. Give the whole new list, or none to switch every kind on',
+            visual_kinds_off: { label: k("Kinds of picture switched off"), lists: 'the kinds that are switched OFF. Give the whole new list, or none to switch every kind on',
                 values: { mermaid: k("Diagrams"), 'vega-lite': k("Charts"), plot: k("Function graphs"), smiles: k("Molecules"), drill: k("Practice drills"), animation: k("Animations"), p5: k("Simulations"), widget: k("Interactive widgets") } },
             visual_tier: { label: k("Offer simulations and widgets to any model"), values: { full: k("On"), auto: k("Off"), basic: k("Off") }, offer: ['full', 'auto'] },
         } },

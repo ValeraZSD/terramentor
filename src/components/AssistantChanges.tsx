@@ -1,0 +1,233 @@
+import { useEffect, useSyncExternalStore } from 'react';
+import { ArrowRight, Check, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { api } from '../api';
+import { useNumberFormat } from '../hooks/useNumberFormat';
+import { useStore } from '../store';
+import type { AiAction, AssistantChange, SaidValue } from '../types';
+import { listFormat } from '../utils/locale';
+import { ActionBlock, ActionState, ActionToggle } from './ActionBlock';
+import { useLasting } from '../hooks/useLasting';
+
+/**
+ * The settings and search links an answer changed, or prepared for a press.
+ *
+ * The server made or prepared each of them while the answer was written
+ * (server/settingActions.js) and stored it on the lookup's own row, so nothing
+ * here runs because it was drawn: a row says where its change stands and offers
+ * the one press that is true of it. A press sends the change back as it was
+ * drawn, and the server judges it again; when what it replaces is no longer
+ * there, nothing is written and the row redraws from what is.
+ *
+ * The other settings block, `SettingChanges`, is for the looks an answer names
+ * with a marker, which this page itself applies.
+ */
+
+type State = 'waiting' | 'applied' | 'undone' | 'same' | 'kept' | 'gone' | 'failed';
+interface Standing {
+    change: AssistantChange;
+    state: State;
+    /** The record Undo takes back. */
+    edit?: number;
+    busy?: boolean;
+    /** Why the last press wrote nothing. */
+    note?: string;
+}
+
+/**
+ * What became of each change, for the life of the page and outside the row that
+ * draws it: a message is drawn again when its provisional id becomes the stored
+ * one, and a press may still be on its way then.
+ */
+const standings = new Map<string, Standing>();
+const listeners = new Set<() => void>();
+const put = (ref: string, next: Standing) => {
+    standings.set(ref, next);
+    for (const heard of listeners) heard();
+};
+const subscribe = (heard: () => void) => {
+    listeners.add(heard);
+    return () => { listeners.delete(heard); };
+};
+
+const startOf = (change: AssistantChange): Standing => ({ change, state: change.state, edit: change.edit });
+const sameSaid = (a?: SaidValue, b?: SaidValue) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Changes whose writes this page has already read back, so a redrawn message does not ask again. */
+const adopted = new Set<string>();
+
+async function apply(sent: AssistantChange, failTitle: string): Promise<void> {
+    const at = standings.get(sent.ref) ?? startOf(sent);
+    if (at.busy) return;
+    put(sent.ref, { ...at, busy: true, note: undefined });
+    try {
+        const { change } = await api.applyAssistantSetting(at.change);
+        put(sent.ref, { change, state: 'applied', edit: change.edit });
+        void useStore.getState().adoptAssistantChanges([change]);
+    } catch (e) {
+        const { status, data } = e as { status?: number; data?: { change?: AssistantChange | null; gone?: boolean } };
+        const now = data?.change;
+        const message = e instanceof Error ? e.message : String(e);
+        if (status === 409 && data?.gone) return put(sent.ref, { ...at, state: 'gone' });
+        if (status === 409 && now) {
+            // Already as asked, by another hand: nothing left to press.
+            const done = now.what === 'setting' ? sameSaid(now.from, now.to) : now.what === 'link_add' || (now.what === 'link_switch' && now.link?.url === at.change.link?.url);
+            return put(sent.ref, done ? { change: now, state: 'same' } : { change: now, state: 'waiting', note: message });
+        }
+        put(sent.ref, { ...at, state: 'failed' });
+        useStore.getState().addToast('error', failTitle, message);
+    }
+}
+
+async function undo(sent: AssistantChange, failTitle: string): Promise<void> {
+    const at = standings.get(sent.ref) ?? startOf(sent);
+    if (at.busy || at.edit == null) return;
+    put(sent.ref, { ...at, busy: true });
+    try {
+        const r = await api.undoAssistantEdit(at.edit);
+        put(sent.ref, { ...at, state: r.gone ? 'gone' : r.kept?.length ? 'kept' : 'undone' });
+        void useStore.getState().adoptAssistantChanges([at.change]);
+    } catch (e) {
+        put(sent.ref, at);
+        useStore.getState().addToast('error', failTitle, e instanceof Error ? e.message : String(e));
+    }
+}
+
+/** A value as the settings page says it. */
+function Value({ of: said }: { of: SaidValue }) {
+    const { t } = useTranslation();
+    const num = useNumberFormat();
+    const words = said.list ? listFormat(said.list.map(name => t(name)))
+        : said.k ? t(said.k, said.n === undefined ? {} : { n: num(said.n) })
+            : said.colour ? said.colour
+                : said.n === undefined ? said.text ?? ''
+                    : said.unit === 'percent' ? t("{{pct}}%", { pct: num(said.n) }) : num(said.n);
+    return (
+        <span className="inline-flex max-w-full items-center gap-1.5">
+            {said.colour && <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 rounded-full border border-control" style={{ backgroundColor: said.colour }} />}
+            <bdi className="min-w-0 break-words">{words}</bdi>
+        </span>
+    );
+}
+
+/** The address a link opens, whole, with the site it belongs to standing out from the rest. */
+function Address({ url }: { url: string }) {
+    const [, scheme = '', host = '', rest = url] = url.match(/^(https?:\/\/)([^/?#]*)(.*)$/i) ?? [];
+    return (
+        <p className="text-help text-muted">
+            <bdi dir="ltr" className="break-all">{scheme}<span className="text-normal">{host}</span>{rest}</bdi>
+        </p>
+    );
+}
+
+function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: boolean }) {
+    const { t } = useTranslation();
+    const standing = useSyncExternalStore(subscribe, () => standings.get(sent.ref));
+    const { change, state, edit, busy, note } = standing ?? startOf(sent);
+    const slow = useLasting(!!busy, 400);
+    const { ref } = sent;
+
+    // An answer opened again: whether it was pressed or taken back since is on record.
+    useEffect(() => {
+        if (fresh || standings.has(ref)) return;
+        api.getAssistantEdit(ref)
+            .then(({ edit: found }) => {
+                if (found && !standings.has(ref)) put(ref, { change: sent, state: found.undone ? 'undone' : 'applied', edit: found.id });
+            })
+            .catch(() => { /* it stands as it was stored; a press is judged by the server */ });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ref, fresh]);
+
+    const { what, link } = change;
+    const name = what === 'setting' ? t(change.label ?? '') : link?.name ?? '';
+    const [from, to]: (SaidValue | undefined)[] = what === 'setting' ? [change.from, change.to]
+        : what === 'link_switch' ? [{ k: change.enabled ? 'Off' : 'On' }, { k: change.enabled ? 'On' : 'Off' }] : [];
+    const words = what === 'link_add' ? { icon: Plus, press: t("Add"), before: t("Not added yet"), after: t("Added"), same: t("Already one of your search links") }
+        : what === 'link_remove' ? { icon: Trash2, press: t("Remove"), before: t("Not removed yet"), after: t("Removed"), same: '' }
+            : { icon: Check, press: t("Apply"), before: t("Not changed yet"), after: t("Applied"), same: t("Already like this") };
+    const applied = state === 'applied';
+    const pressable = applied ? edit != null : state === 'waiting' || state === 'undone' || state === 'failed';
+
+    return (
+        <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+            <div className="min-w-0 flex-[1_1_9rem] space-y-0.5">
+                <p className="flex flex-wrap items-center gap-x-2 text-help leading-6 text-normal">
+                    <bdi className="font-medium text-strong">{name}</bdi>
+                    {to && (
+                        <span className="inline-flex max-w-full flex-wrap items-center gap-x-1.5">
+                            {from && !sameSaid(from, to) && (
+                                <>
+                                    <Value of={from} />
+                                    <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
+                                    <span className="sr-only">{t("becomes")}</span>
+                                </>
+                            )}
+                            <Value of={to} />
+                        </span>
+                    )}
+                </p>
+                {/* Whole, never a host alone: this is where the words of a search go. */}
+                {link && (what !== 'link_switch' || change.enabled) && <Address url={link.url} />}
+                <div role="status">
+                    {applied ? <ActionState tone="done">{words.after}</ActionState>
+                        : state === 'undone' ? <ActionState plain>{t("Undone")}</ActionState>
+                            : state === 'same' ? <ActionState>{words.same}</ActionState>
+                                : state === 'kept' ? <ActionState plain>{t("Kept: it was changed again since.")}</ActionState>
+                                    : state === 'gone' ? <ActionState plain>{t("No longer one of your search links")}</ActionState>
+                                        : state === 'failed' ? <ActionState tone="warning">{t("Not changed")}</ActionState>
+                                            : note ? <ActionState tone="warning">{note}</ActionState>
+                                                : <ActionState plain>{words.before}</ActionState>}
+                </div>
+            </div>
+            {pressable && (
+                <div className="ms-auto flex max-w-full">
+                    <ActionToggle
+                        done={applied} again={state === 'undone' || state === 'failed'} busy={slow}
+                        icon={words.icon} label={words.press} steady describe={name}
+                        againLabel={state === 'failed' ? t("Try again") : what === 'link_add' ? t("Add again") : what === 'link_remove' ? words.press : undefined}
+                        onDo={() => void apply(sent, t("Could not apply the change"))}
+                        onUndo={() => void undo(sent, t("Could not undo the change"))}
+                    />
+                </div>
+            )}
+        </li>
+    );
+}
+
+/** The changes a turn's lookups carry, in the order they were asked for. */
+export const changesOf = (actions: AiAction[] | null | undefined): AssistantChange[] =>
+    (actions ?? []).flatMap(a => (a.change?.ref ? [a.change] : []));
+
+export default function AssistantChanges({ actions, fresh }: {
+    actions: AiAction[] | null | undefined;
+    /** This page watched the answer arrive: what it saved is news to the screens here. */
+    fresh: boolean;
+}) {
+    const { t } = useTranslation();
+    const changes = changesOf(actions);
+    const saved = changes.filter(c => c.state === 'applied').map(c => c.ref).join();
+
+    useEffect(() => {
+        const news = changesOf(actions).filter(c => c.state === 'applied' && !adopted.has(c.ref));
+        if (!fresh || !news.length) return;
+        for (const c of news) adopted.add(c.ref);
+        void useStore.getState().adoptAssistantChanges(news);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [saved, fresh]);
+
+    const settings = changes.filter(c => c.what === 'setting');
+    const links = changes.filter(c => c.what !== 'setting');
+    return (
+        <>
+            {[{ key: 'settings', icon: SlidersHorizontal, heading: t("Settings"), rows: settings }, { key: 'links', icon: Search, heading: t("Search links"), rows: links }]
+                .filter(box => box.rows.length > 0)
+                .map(box => (
+                    <ActionBlock key={box.key} icon={box.icon} heading={box.heading} data-assistant-changes={box.key}>
+                        <ul className="divide-y divide-hairline">
+                            {box.rows.map(c => <ChangeRow key={c.ref} change={c} fresh={fresh} />)}
+                        </ul>
+                    </ActionBlock>
+                ))}
+        </>
+    );
+}

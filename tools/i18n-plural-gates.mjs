@@ -199,6 +199,7 @@ const SAME_SINCE_PLURAL_SWEEP = {
         '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
         'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews',
         // "завдання", "питання": -ння neuters again.
+        'read about {{count}} settings',
         '{{count}} items$', 'feed questions'],
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];

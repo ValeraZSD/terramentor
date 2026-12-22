@@ -86,6 +86,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     // in one an older build made (server/database.js); the model decides per
     // question whether to search, and each answer shows what it searched for.
     const [webSearch, setWebSearch] = useState(false);
+    const snapshotTaken = useRef(false);
     const searxngInputRef = useRef<HTMLInputElement>(null);
     const searxngSkipBlurRef = useRef(false);
     // The settings read tells what the server holds only if no address write
@@ -124,6 +125,11 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     useEffect(() => {
         if (!snapshot?.ok) return;
         const settings = snapshot.values;
+        setWebSearch(settings.ai_web_search === 'on');
+        // A table read again brings only the switch: the address and the keys
+        // are this section's own, and a key found to work stays so.
+        if (snapshotTaken.current) return;
+        snapshotTaken.current = true;
         api.getSearchKeys().then(status => {
             setSearchKeySaved({
                 tavily: !!status.tavily, brave: !!status.brave, jina: !!status.jina,
@@ -165,7 +171,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             // write that was out when Settings opened has come back since.
             setSearxngUrl((current) => current || (searxngEditedRef.current ? '' : searxngAhead));
         }
-        setWebSearch(settings.ai_web_search === 'on');
     }, [snapshot]);
 
     // Hosted search backends: save on blur (an empty field blurring out does

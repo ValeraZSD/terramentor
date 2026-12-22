@@ -48,19 +48,21 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
     const [userProfile, setUserProfile] = useState('');
     const [profileFocused, setProfileFocused] = useState(false);
     const savedProfileRef = useRef('');
+    const profileFocusedRef = useRef(false);
+    profileFocusedRef.current = profileFocused;
 
     // This tab's half of the one settings read (see settingsSnapshot.ts).
     useEffect(() => {
         if (!snapshot?.ok) return;
         const settings = snapshot.values;
-        if (settings.mastery_gate_mode && ['off', 'advisory', 'enforced'].includes(settings.mastery_gate_mode)) {
-            setGateMode(settings.mastery_gate_mode as 'off' | 'advisory' | 'enforced');
-        }
-        if (settings.mastery_threshold) setMasteryThreshold(String(Math.round(parseFloat(settings.mastery_threshold) * 100)));
-        if (settings.mastery_check_pass) setCheckPass(String(Math.round(parseFloat(settings.mastery_check_pass) * 100)));
-        if (settings.mastery_check_size) setCheckSize(String(parseInt(settings.mastery_check_size, 10)));
-        if (settings.decay_days) setDecayDays(String(parseInt(settings.decay_days, 10)));
-        if (settings.user_profile !== undefined) {
+        const mode = settings.mastery_gate_mode;
+        setGateMode(['off', 'advisory', 'enforced'].includes(mode) ? mode as 'off' | 'advisory' | 'enforced' : 'enforced');
+        setMasteryThreshold(String(Math.round(parseFloat(settings.mastery_threshold || '0.85') * 100)));
+        setCheckPass(String(Math.round(parseFloat(settings.mastery_check_pass || '0.8') * 100)));
+        setCheckSize(String(parseInt(settings.mastery_check_size || '10', 10)));
+        setDecayDays(String(parseInt(settings.decay_days || '14', 10)));
+        // Never over words being typed.
+        if (settings.user_profile !== undefined && !profileFocusedRef.current) {
             setUserProfile(settings.user_profile);
             savedProfileRef.current = settings.user_profile;
         }

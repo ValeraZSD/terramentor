@@ -724,6 +724,9 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
             addToast('error', tr("Could not load this view"), e?.message);
         }
     }, [addToast, tr, showAnyModel]);
+    // Again when something other than this page wrote a setting.
+    const rev = useStore(s => s.settingsRev);
+    useEffect(() => { setLoaded(false); }, [rev]);
     useEffect(() => { if (active && !loaded) void load(); }, [active, loaded, load]);
 
     const toggle = (kind: Kind) => {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { ArrowRight, Check, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
@@ -8,6 +8,7 @@ import {
 import { beginRun, patchRow, runOf, settingState, subscribeRuns, type SettingValue } from '../utils/settingRuns';
 import { A11Y_KEYS, type A11yPrefs } from '../utils/accessibility';
 import { ActionBlock, ActionState, ActionToggle } from './ActionBlock';
+import { useLasting } from '../hooks/useLasting';
 
 type Store = ReturnType<typeof useStore.getState>;
 
@@ -74,17 +75,6 @@ async function put(turn: string, key: SettingKey, value: SettingValue, press: 'a
     const refused = !sameSettingValue(key, held, value) && sameSettingValue(key, held, from);
     patchRow(turn, key, { busy: false, failed: refused && !undoing, ...(refused && undoing ? { undone: false } : {}) });
     if (threw) s.addToast('error', settingName(key), threw instanceof Error ? threw.message : String(threw));
-}
-
-/** True once `on` has lasted `ms`: a save that answers at once never flashes a spinner. */
-function useLasting(on: boolean, ms: number): boolean {
-    const [lasting, setLasting] = useState(false);
-    useEffect(() => {
-        if (!on) { setLasting(false); return; }
-        const id = window.setTimeout(() => setLasting(true), ms);
-        return () => window.clearTimeout(id);
-    }, [on, ms]);
-    return on && lasting;
 }
 
 /** A value by name, with its swatch where it is a colour. */
