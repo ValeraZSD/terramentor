@@ -568,6 +568,14 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     );
 }
 
+/** Text in its own direction, on the side the interface reads from: once it
+ *  wraps, a left-to-right text in an Arabic box would jump to the other edge. */
+const OWN_WAY = 'inline-block max-w-full [text-align:-webkit-match-parent] [text-align:match-parent]';
+
+/** The heading of a change, and what it says once pressed. */
+const headings = (applied: boolean, done: string, offered: string) =>
+    applied ? { heading: done, otherHeading: offered } : { heading: offered, otherHeading: done };
+
 /**
  * A text's two versions, each with the words the other lacks marked. A
  * course's own words may run the other way from the interface: each reads in
@@ -576,8 +584,8 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
 function markedTexts(before: string, after: string, className = ''): [ReactNode, ReactNode] {
     const [a, b] = markedPair(before, after);
     return [
-        <div className={className}><span dir="auto" className="inline-block max-w-full"><MarkedText runs={a} mark="del" /></span></div>,
-        <div className={className}><span dir="auto" className="inline-block max-w-full"><MarkedText runs={b} mark="ins" /></span></div>,
+        <div className={className}><span dir="auto" className={OWN_WAY}><MarkedText runs={a} mark="del" /></span></div>,
+        <div className={className}><span dir="auto" className={OWN_WAY}><MarkedText runs={b} mark="ins" /></span></div>,
     ];
 }
 
@@ -672,9 +680,7 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
     return (
         <ActionBlock
             icon={Pencil}
-            heading={change.outcome?.state === 'applied'
-                ? t("Changed “{{course}}”", { course: courseName })
-                : t("Suggested change for “{{course}}”", { course: courseName })}
+            {...headings(change.outcome?.state === 'applied', t("Changed “{{course}}”", { course: courseName }), t("Suggested change for “{{course}}”", { course: courseName }))}
         >
             {/* What was asked for and refused, before the pair: read after
                 it, the pair had already promised the missing icon. */}
@@ -1115,9 +1121,7 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
         // The course's name in full: on a phone it is most of the line.
         <ActionBlock
             data-outline-preview="" icon={ListTree}
-            heading={applied
-                ? t("Changed the outline of “{{course}}”", { course })
-                : t("Suggested changes to the outline of “{{course}}”", { course })}
+            {...headings(applied, t("Changed the outline of “{{course}}”", { course }), t("Suggested changes to the outline of “{{course}}”", { course }))}
         >
             {steps.some(s => s.ok) && (
                 <div className="border-b border-line px-3 py-2">

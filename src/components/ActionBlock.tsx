@@ -13,9 +13,11 @@ import { cx } from './ui/vocabulary';
  * the same box, so "it did this" and "it would do this" differ by their words
  * and their button, never by their shape.
  */
-export function ActionBlock({ icon: Icon, heading, children, ...data }: {
+export function ActionBlock({ icon: Icon, heading, otherHeading, children, ...data }: {
     icon: LucideIcon;
     heading: ReactNode;
+    /** What the heading says in its other state. The box keeps room for the longer one, so the button stays under the finger. */
+    otherHeading?: string;
     children: ReactNode;
     [data: `data-${string}`]: string | undefined;
 }) {
@@ -24,7 +26,12 @@ export function ActionBlock({ icon: Icon, heading, children, ...data }: {
             {/* Wraps, never cut: the course or topic it names is what the change is about. */}
             <div className="flex items-start gap-2 border-b border-line px-3 py-2.5 text-help text-muted">
                 <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                <span dir="auto" className="min-w-0 break-words">{heading}</span>
+                <span
+                    dir="auto" data-other={otherHeading}
+                    className={cx('min-w-0 break-words', otherHeading && 'grid after:invisible after:min-w-0 after:content-[attr(data-other)] after:[grid-area:1/1]')}
+                >
+                    {otherHeading ? <span className="min-w-0 [grid-area:1/1]">{heading}</span> : heading}
+                </span>
             </div>
             {children}
         </div>
@@ -61,7 +68,7 @@ export function ActionFoot({ state, children, inset = true }: { state?: ReactNod
     return (
         <div data-action-foot className={cx('relative flex flex-wrap items-center gap-x-3 gap-y-2', inset && 'px-3 pb-3')}>
             {/* Always here and never display:none, so a screen reader hears its words change. */}
-            <div role="status" className="min-w-0 flex-[1_1_9rem] empty:sr-only">{state}</div>
+            <div role="status" className="min-w-0 flex-[1_1_7rem] empty:sr-only">{state}</div>
             {children && <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">{children}</div>}
         </div>
     );
