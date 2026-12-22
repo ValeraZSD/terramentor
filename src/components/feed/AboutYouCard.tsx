@@ -108,7 +108,7 @@ export default function AboutYouCard() {
         try {
             // Never cut and never reported saved: the words stay in the field,
             // and are still there after the trip to Settings the message asks for.
-            if (!await saveAboutYou(mine)) {
+            if (await saveAboutYou(mine) === null) {
                 addToast('error', t("About you is full. Remove a line in Settings, Learning, then add this one."));
                 setSaving(false);
                 return;

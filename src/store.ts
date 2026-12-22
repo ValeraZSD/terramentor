@@ -1373,8 +1373,8 @@ interface AppState {
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
     removeSearchProvider: (id: string) => Promise<void>;
     loadSettings: () => Promise<void>;
-    /** Leave the welcome screen for good on this library, finished or skipped. */
-    /** `aboutYou`: About you was answered there, so Today does not ask. */
+    /** Leave the welcome screen for good on this library, finished or skipped.
+     *  `aboutYou`: About you was answered there, so Today does not ask. */
     finishWelcome: (aboutYou?: boolean) => Promise<void>;
     openProject: (id: number) => Promise<void>;
     closeProject: () => void;

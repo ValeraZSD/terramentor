@@ -260,8 +260,9 @@ const NONE = reply('/api/ai/status');
 const NEW_COURSE = { path: '/projects', state: { create: true } };
 /** The welcome at `step`; `status`: the body, or a function giving
  *  `{ status, body }`, a promise of one (answered later), or null (pending).
- *  `store` holds the library's settings, with every one the page saves. */
-const welcomeAt = async (step, status, rows = {}) => {
+ *  `store` holds the library's settings, with every one the page saves.
+ *  `firstRead`: functions that delay the first reads of them, in order. */
+const welcomeAt = async (step, status, rows = {}, firstRead = null) => {
     const store = { ...rows };
     let failWrites = false;
     const w = page((url, init) => {
@@ -271,7 +272,10 @@ const welcomeAt = async (step, status, rows = {}) => {
             store[url.split('/').pop()] = JSON.parse(init.body).value;
             return { status: 200, body: {} };
         }
-        if (url.includes('/api/settings')) return { status: 200, body: { ...store } };
+        if (url.includes('/api/settings')) {
+            const answer = { status: 200, body: { ...store } };
+            return firstRead ? firstRead.shift()?.(answer) ?? answer : answer;
+        }
         const b = reply(url);
         return b === null ? null : { status: 200, body: b };
     });
@@ -304,6 +308,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     const p = await welcomeAt(0, FIXED);
     check('a server that sets the model: two steps, nothing to type on the first', p.text().includes('1 / 2') && boxes(p) === 0, p.text().slice(0, 120));
     await p.press('Continue');
+    check('...and focus is on the new step\'s heading', p.w.document.activeElement?.tagName === 'H1' && p.w.document.activeElement.textContent === 'About you');
     check('...the second is About you: one field under its question', p.text().includes('2 / 2') && boxes(p) === 1 && /What do you do/.test(p.field()?.labels?.[0]?.textContent ?? ''), p.text().slice(0, 200));
     check('...which can be skipped, and has no second way past it', !!p.button('Skip for now') && !p.button('Continue') && !p.button('Set up later'));
     await p.press('Skip for now');
@@ -317,7 +322,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     check('words typed turn Skip into Continue', !!p.button('Continue') && !p.button('Skip for now'));
     p.failWrites(true);
     await p.press('Continue');
-    check('a save that failed stays on the step, keeps the words and says so', p.at().path === '/' && p.field()?.value === '  A nurse.  ' && !!p.w.document.querySelector('[role="alert"]') && p.field().readOnly === false);
+    check('a save that failed stays on the step, keeps the words and says so', p.at().path === '/' && p.field()?.value === '  A nurse.  ' && /Failed to save/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? '') && p.field().readOnly === false);
     p.failWrites(false);
     await p.press('Continue');
     check('saved, it goes on to New course, and Today has nothing left to ask', same(p.at(), NEW_COURSE) && p.store.user_profile === 'A nurse.' && p.store.about_you_ask === 'false', JSON.stringify([p.at(), p.store]));
@@ -349,6 +354,31 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     await p.type('A night nurse.');
     await p.press('Continue');
     check('...and words another tab wrote meanwhile are kept', p.store.user_profile === 'I study in the evenings.\nA night nurse.', JSON.stringify(p.store.user_profile));
+    await p.press('Back');
+    check('...Back then shows it all', p.field()?.value === 'I study in the evenings.\nA night nurse.', p.field()?.value);
+    await p.type('A day nurse.');
+    await p.press('Continue');
+    check('...so a change replaces all that was shown', p.store.user_profile === 'A day nurse.', JSON.stringify(p.store.user_profile));
+    p.close();
+}
+{
+    // The saved text arrives after the typing began: never shown, so never replaced.
+    let late = () => { };
+    const p = await welcomeAt(1, FIXED, { user_profile: 'I study in the evenings.' }, [(a) => new Promise(r => { late = () => r(a); })]);
+    await p.type('A nurse.');
+    await p.act(async () => { late(); await settle(); });
+    check('a slow read of the settings leaves the words being typed', p.field()?.value === 'A nurse.');
+    await p.press('Continue');
+    check('...and they are added to the text it brought', p.store.user_profile === 'I study in the evenings.\nA nurse.', JSON.stringify(p.store.user_profile));
+    p.close();
+}
+{
+    const p = await welcomeAt(1, FIXED);
+    p.store.user_profile = 'x'.repeat(2995);
+    await p.type('A nurse.');
+    await p.press('Continue');
+    check('with no room left nothing is cut or written, and it says why', p.at().path === '/' && p.field()?.value === 'A nurse.' && p.store.user_profile.length === 2995
+        && /About you is full/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? ''));
     p.close();
 }
 {
@@ -392,7 +422,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     check('before the status answers, no step count is drawn', !/\d \/ \d/.test(p.text()));
     await p.press('Continue');
     await p.press('Skip for now');
-    check('About you left before the status answers waits there', p.at().path === '/' && !!p.field() && p.field().readOnly);
+    check('About you left before the status answers waits there', p.at().path === '/' && !!p.field() && p.field().readOnly && p.button('Back')?.disabled === true);
     await p.act(async () => { answer(); await settle(); });
     check('...then opens New course once the server is known to set the model', same(p.at(), NEW_COURSE), JSON.stringify(p.at()));
     p.close();

@@ -37,7 +37,7 @@ import ConnectModel from './ConnectModel';
 const STEP_KEY = 'terramentor-welcome-step';
 const ABOUT_STEP = 1;
 const MODEL_STEP = 2;
-const STATUS_WAIT_MS = 3000; // how long About you waits to learn whether the server sets the model
+const STATUS_WAIT_MS = 3000; // from opening; how long About you may wait to learn whether the server sets the model
 
 function readStep(): number {
     try {
@@ -58,6 +58,15 @@ export default function WelcomeFlow() {
         try { sessionStorage.setItem(STEP_KEY, String(n)); } catch { /* the step resets on reload */ }
         window.scrollTo({ top: 0 });
     };
+    // The button that was pressed is gone with its step, so focus goes to the
+    // new step's heading, which also says where the reader is now.
+    const title = useRef<HTMLHeadingElement>(null);
+    const shown = useRef(step);
+    useEffect(() => {
+        if (shown.current === step) return;
+        shown.current = step;
+        title.current?.focus({ preventScroll: true });
+    }, [step]);
 
     // Whether the server sets the model itself, asked once. The status probes
     // the model, so it can take seconds: About you waits for it, bounded, and
@@ -99,13 +108,14 @@ export default function WelcomeFlow() {
     const [about, setAbout] = useState('');
     const [aboutError, setAboutError] = useState('');
     const savedAbout = useRef('');
+    const typed = useRef(false);     // a read slower than the typing must not claim these words replaced it
     useEffect(() => {
         let live = true;
         api.getSettings().then(s => {
             const text = String(s.user_profile ?? '').trim();
-            if (!live || !text) return;
+            if (!live || !text || typed.current) return;
             savedAbout.current = text;
-            setAbout(now => now || text);
+            setAbout(text);
         }).catch(() => { /* an empty field; Save reads the text again */ });
         return () => { live = false; };
     }, []);
@@ -116,15 +126,17 @@ export default function WelcomeFlow() {
         setAboutError('');
         const mine = about.trim();
         if (mine !== savedAbout.current) {
-            const error = await saveAboutYou(mine, savedAbout.current)
-                .then(ok => ok ? '' : t("About you is full. Remove a line in Settings, Learning, then add this one."))
-                .catch(() => t("Failed to save learner profile"));
-            if (error) {
+            let now: string | null = null;
+            let error = t("About you is full. Remove a line in Settings, Learning, then add this one.");
+            try { now = await saveAboutYou(mine, savedAbout.current); } catch { error = t("Failed to save learner profile"); }
+            if (now === null) {
                 setAboutError(error);
                 setWaiting(false);
                 return;
             }
-            savedAbout.current = mine;
+            // The whole text, with what another tab wrote: Back shows it all.
+            savedAbout.current = now;
+            setAbout(now);
         }
         const status = await statusAsk.current;
         if (finished.current) return;
@@ -167,7 +179,7 @@ export default function WelcomeFlow() {
                             nothing for a translator to get wrong. Not drawn
                             before the server says whether there is a model step. */}
                         {asked && (
-                            <span role="img" className="text-sm tabular-nums text-slate-500 dark:text-slate-400" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
+                            <span role="img" className="text-sm tabular-nums text-muted" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
                                 <span dir="ltr">{step + 1} / {fixed ? 2 : 3}</span>
                             </span>
                         )}
@@ -183,7 +195,7 @@ export default function WelcomeFlow() {
                     {step === 0 && (
                         <div className="space-y-6">
                             <div>
-                                <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("Welcome to Terramentor")}</h1>
+                                <h1 ref={title} tabIndex={-1} className="outline-none text-2xl font-semibold text-strong">{t("Welcome to Terramentor")}</h1>
                                 <p className="mt-1 text-sm font-medium text-accent-fg">{t("AI gets better, so do you.")}</p>
                                 <p className="mt-3 text-base text-slate-600 dark:text-slate-300">
                                     {t("Tell it what you want to learn. An AI model drafts the course and writes every lesson, diagram and question; the app plans it against your deadline, checks what you have really learned, and makes sure you remember it.")}
@@ -232,7 +244,7 @@ export default function WelcomeFlow() {
                     {step === ABOUT_STEP && (
                         <div className="space-y-5">
                             <div>
-                                <h1 className="text-2xl font-semibold text-strong">{t("About you")}</h1>
+                                <h1 ref={title} tabIndex={-1} className="outline-none text-2xl font-semibold text-strong">{t("About you")}</h1>
                                 <p className="mt-2 text-base text-secondary">{t("A few lines let new lessons start at your level.")}</p>
                             </div>
                             <Field label={t("What do you do, and what do you already know?")}>
@@ -243,7 +255,7 @@ export default function WelcomeFlow() {
                                         maxLength={PROFILE_MAX}
                                         value={about}
                                         readOnly={waiting}
-                                        onChange={e => setAbout(e.target.value)}
+                                        onChange={e => { typed.current = true; setAbout(e.target.value); }}
                                         aria-describedby={`${aboutId}-note`}
                                         placeholder={t("e.g. second-year nursing student; comfortable with algebra, rusty on statistics")}
                                     />
@@ -253,7 +265,7 @@ export default function WelcomeFlow() {
                                 {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                             </p>
                             {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
-                            <StepActions onBack={() => setStep(0)}>
+                            <StepActions onBack={() => setStep(0)} waiting={waiting}>
                                 <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={() => void leaveAbout()} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>
@@ -264,7 +276,7 @@ export default function WelcomeFlow() {
                     {step === MODEL_STEP && !fixed && (
                         <div className="space-y-5">
                             <div>
-                                <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("Connect an AI model")}</h1>
+                                <h1 ref={title} tabIndex={-1} className="outline-none text-2xl font-semibold text-strong">{t("Connect an AI model")}</h1>
                                 <p className="mt-2 text-base text-slate-600 dark:text-slate-300">
                                     {t("The model does the teaching: it writes your lessons, diagrams and questions, marks your answers and answers your questions. A better model teaches better, and a hosted one is the quickest way to a good one. Each lesson is written once and kept, so you pay for it once, not every time you read it.")}
                                 </p>
@@ -288,12 +300,12 @@ export default function WelcomeFlow() {
 /** Back on the left, the step's own buttons on the right. Every button keeps
  *  its own width at every size — on a narrow screen the group WRAPS, still
  *  right-aligned, rather than stretching into full-width bars. */
-function StepActions({ onBack, children }: { onBack?: () => void; children: React.ReactNode }) {
+function StepActions({ onBack, waiting = false, children }: { onBack?: () => void; waiting?: boolean; children: React.ReactNode }) {
     const { t } = useTranslation();
     return (
         <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
             {onBack
-                ? <Button variant="quiet" onClick={onBack} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
+                ? <Button variant="quiet" onClick={onBack} disabled={waiting} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
                 : <span />}
             <div className="ms-auto flex flex-wrap justify-end gap-2">{children}</div>
         </div>

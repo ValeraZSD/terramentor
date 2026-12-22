@@ -31,24 +31,25 @@ const holds = (text: string, words: string) => {
 };
 
 /**
- * Add these words to About you: the welcome's step and Today's card. The text
- * is read first, since another tab or a chat may have written it meanwhile;
- * words it holds already are not added twice. `instead` is what the same field
- * saved before: still the whole text, it is replaced rather than added to.
- * False when there is no room: nothing is cut and nothing is written.
+ * Write these words into About you: the welcome's step and Today's card. The
+ * text is read first, since another tab or a chat may have written it
+ * meanwhile: the words are added to that, and not twice. `instead` is the text
+ * the same field last showed as saved: where it is still the whole text, the
+ * words replace it (or, empty, clear it). Resolves with the text as it now
+ * stands, or null when there is no room: nothing is cut, nothing is written.
  */
-export async function saveAboutYou(words: string, instead = ''): Promise<boolean> {
+export async function saveAboutYou(words: string, instead = ''): Promise<string | null> {
     const mine = words.trim();
     const before = String((await api.getSettings()).user_profile ?? '').trim();
     const next = !before || before === instead ? mine
         : !mine || holds(before, mine) ? before
         : `${before}\n${mine}`;
     if (next !== before) {
-        if (next.length > PROFILE_MAX) return false;
+        if (next.length > PROFILE_MAX) return null;
         await api.setSetting('user_profile', next);
     }
     noteAboutYou(next);
-    return true;
+    return next;
 }
 
 export function refreshAboutYou(): void {
