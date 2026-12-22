@@ -326,15 +326,32 @@ done.`);
     // a paragraph's (jsdom computes no styles: the class that does it is read).
     const titled = blocks('1. **First**\n\n   - a\n   - b\n2. **Second**').querySelector('li');
     check('a loose item\'s paragraphs take the list\'s spacing', !!titled && titled.querySelector(':scope > p') && /\[&>p\]:mb-2/.test(titled.className), String(titled?.className));
-    // Where `.prose` sets its markers `list-inside` (index.css), a block first
-    // paragraph starts on the line under its number. The item's first
-    // paragraph has to run inline beside the marker, as a tight item's text does.
+    // The markers hang outside the text (index.css), so a wrapped line starts
+    // under the item's first word and a loose item's first paragraph beside its
+    // number; the list keeps the indent they hang in.
     const css = readFileSync(join(repoRoot, 'src/index.css'), 'utf8');
-    const proseInside = /\.prose\s+(?:ol|ul)\s*\{[^}]*list-inside/.test(css);
-    check('a loose item\'s first paragraph sits beside its number in prose lists',
-        !proseInside || (!!loose && /\[&>p:first-child\]:inline/.test(loose.className) && loose.firstElementChild?.tagName === 'P'),
-        `prose list-inside=${proseInside} li=${String(loose?.className)}`);
-    check('…and the paragraphs after it keep a gap', !proseInside || /\[&>p\+p\]:mt-\d/.test(String(loose?.className)), String(loose?.className));
+    check('list markers hang outside the text, so wrapped lines line up',
+        /\.prose ul\s*\{[^}]*list-outside/.test(css) && /\.prose ol\s*\{[^}]*list-outside/.test(css) && !/@apply[^;]*list-inside/.test(css));
+    const indented = (md, tag) => /\bps-\d/.test(blocks(md).querySelector(tag)?.className ?? '');
+    check('...in an indent both kinds of list have', indented('- a', 'ul') && indented('1. a', 'ol'));
+    // A block whose selector list names it, read without a pattern made from the selector.
+    const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = (selector, what) => bare.split('}').some(block => { const [names, body] = block.split('{').slice(-2); return !!body && names.split(',').some(n => n.trim() === selector) && body.includes(what); });
+    check('...also in a collapsible step, which cuts what sticks out of it', rule('.details-block > ul', 'padding-inline-start: 2.5rem') && rule('.details-block > ol', 'padding-inline-start: 3rem'));
+    check('an item that reads the other way begins beside its marker', rule('.prose li', 'text-align: match-parent') && rule('.prose ul', 'text-align: start'));
+    const indentOf = md => blocks(md).querySelector('ol').style.paddingInlineStart;
+    check('numbers of four digits get the room they take', indentOf('1945. The war ended.') === '6ch' && indentOf('999. a\n1000. b') === '6ch' && indentOf('99. a') === '');
+    // Under an answer that opens in Latin letters, an Arabic list still has its
+    // bullets beside its words; one that goes on after a break keeps its count.
+    const own = (md, tag) => blocks(md).querySelector(tag);
+    const sideOf = (md, tag = 'ul') => own(md, tag)?.style.direction;
+    const [functions, react] = ['\u0627\u0644\u062f\u0648\u0627\u0644', 'React \u0645\u0643\u062a\u0628\u0629'];
+    check('...on the side most of its items read from', sideOf(`JavaScript:\n\n- ${functions}`) === 'rtl' && sideOf('1. a', 'ol') === 'ltr'
+        && sideOf(`- ${react}\n- ${functions}\n- ${functions}`) === 'rtl' && sideOf(`- a\n- b\n- ${functions}`) === 'ltr');
+    check('...a formula, code or a number is no word: the list then takes the answer\'s side', sideOf('1. 2020\n2. 2021', 'ol') === '' && sideOf(`- $x$ ${functions}`) === 'rtl'
+        && sideOf(`- \`map\` ${functions}\n- \`filter\` ${functions}`) === 'rtl');
+    check('...and the answer still counts the list\'s words for its own side', !own(`- ${functions}`, 'ul').hasAttribute('dir'));
+    check('a list that starts at 3 is numbered from 3', own('3. c\n4. d', 'ol')?.getAttribute('start') === '3' && !own('1. a', 'ol').hasAttribute('start'), own('3. c', 'ol')?.outerHTML);
     rmSync(mdScratch, { recursive: true, force: true });
 }
 
