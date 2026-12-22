@@ -378,7 +378,8 @@ console.log('\nPrompt and wiring\n');
     const turn = src('server/chatTurn.js');
     check('the chat turn asks for study time', /buildTodayBriefingContext\(\{[\s\S]{0,400}studyTime: true/.test(turn));
     check('the chat turn tells a model KNOWN to see that a photo can be attached, waiting on no probe', /if \(chatModelKnownToSee\(\)\) system = `\$\{system\}\\n\\n\$\{ATTACH_HINT\}`/.test(turn) && !/await chatModelSees\(\)\) system/.test(turn));
-    check('…and asks whether it sees only after the reply is saved', /const assistantMessageId = saveAssistant\(\);\s*\/\/[^\n]*\n\s*warmChatVision\(\);\s*\/\/[^\n]*\n[^\n]*\n\s*return \{ assistantMessageId, content/.test(turn));
+    check('…and asks whether it sees only after the reply is saved', /const assistantMessageId = saveAssistant\(\);\s*\/\/[^\n]*\n\s*warmChatVision\(\);\s*\/\/[^\n]*\n[^\n]*\n\s*return \{ assistantMessageId, \.\.\.terminal\(\) \}/.test(turn)
+        && /const terminal = \(\) => \(\{ content: finalContent/.test(turn));
     const { knownVision } = await import('../server/ai.js');
     const { chatModelKnownToSee } = await import('../server/chatAttachments.js');
     const asked = knownVision('some-model', { enabled: true, provider: 'openai', apiFormat: 'openai', baseUrl: 'http://127.0.0.1:9/v1', model: 'some-model' });
