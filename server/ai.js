@@ -1111,8 +1111,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
 // it makes Ollama error, so every caller must gate on this. Cached per model name
 // (capabilities are static at runtime); any failure caches as false, so a flaky or
 // older Ollama silently falls back to non-thinking rather than breaking chat.
+// `signal`, when given, rides on the `show` request; a probe it stopped
+// answers no for this call and caches nothing, so the next call asks again.
 const thinkingSupportCache = new Map();
-export async function modelSupportsThinking(model = getAISettings().model, settings = getAISettings()) {
+export async function modelSupportsThinking(model = getAISettings().model, settings = getAISettings(), signal = null) {
     // The capability probe is an Ollama API (`show`). OpenAI-compatible servers
     // have no equivalent — we never send `think`, but reasoning models behind
     // llama.cpp/OpenRouter surface their channel as `reasoning_content` in the
@@ -1123,9 +1125,10 @@ export async function modelSupportsThinking(model = getAISettings().model, setti
     if (thinkingSupportCache.has(key)) return thinkingSupportCache.get(key);
     let supported = false;
     try {
-        const info = await createOllamaClient(settings).show({ model });
+        const info = await createOllamaClient(settings, signal).show({ model });
         supported = Array.isArray(info?.capabilities) && info.capabilities.includes('thinking');
     } catch { supported = false; }
+    if (signal?.aborted) return supported;
     thinkingSupportCache.set(key, supported);
     return supported;
 }
@@ -1179,15 +1182,20 @@ export function catalogueVisionVerdict(body) {
 // different Ollama instance) is picked up without a server restart.
 const VISION_CACHE_TTL_MS = 10 * 60 * 1000;
 const visionSupportCache = new Map(); // model (or `base|model`) → { result, at }
+/** How long a probe waits for its answer: one that never comes must not hold
+ *  a run, which a learner may be stopping, or the runs queued behind it. */
+const VISION_PROBE_MS = 8000;
 // `unknown`: what an Ollama probe that failed answers; 'no' for the callers
 // about to send a picture, 'maybe' for a screen that only describes the model.
-export async function visionAvailability(model = getAISettings().model, settings = getAISettings(), { unknown = 'no' } = {}) {
+// `signal`: the caller's run; stopping it ends the probe at once.
+export async function visionAvailability(model = getAISettings().model, settings = getAISettings(), { unknown = 'no', signal = null } = {}) {
     if (!settings.enabled || !model || nothingConnected(settings)) return 'no';
-    if (settings.provider !== 'ollama') return catalogueVision(settings, model);
+    if (settings.provider !== 'ollama') return catalogueVision(settings, model, signal);
     const cached = visionSupportCache.get(`${settings.ollamaUrl}|${model}`);
     if (cached && Date.now() - cached.at < VISION_CACHE_TTL_MS) return cached.result;
     try {
-        const info = await createOllamaClient(settings).show({ model });
+        const probe = AbortSignal.any([AbortSignal.timeout(VISION_PROBE_MS), ...(signal ? [signal] : [])]);
+        const info = await createOllamaClient(settings, probe).show({ model });
         const caps = Array.isArray(info?.capabilities) ? info.capabilities : [];
         const result = caps.includes('vision') ? 'yes' : 'no';
         visionSupportCache.set(`${settings.ollamaUrl}|${model}`, { result, at: Date.now() });
@@ -1228,7 +1236,7 @@ export function knownVision(model, settings, { stale = false } = {}) {
 // outbound host. A route the endpoint does not publish is an ANSWER and is
 // cached ('maybe'); a failed request is not, for the reason the Ollama branch
 // gives above.
-async function catalogueVision(settings, model) {
+async function catalogueVision(settings, model, signal = null) {
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     const key = `${base}|${model}`;
     const cached = visionSupportCache.get(key);
@@ -1236,7 +1244,10 @@ async function catalogueVision(settings, model) {
     const path = modelEndpointPath(model);
     if (path === null) return 'maybe';
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), VISION_PROBE_MS);
+    const stop = () => controller.abort();
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) controller.abort();
     try {
         const res = await wireFetch(settings)(`${base}/models/${path}/endpoints`, {
             headers: settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {},
@@ -1251,6 +1262,7 @@ async function catalogueVision(settings, model) {
         return cached?.result ?? 'maybe';
     } finally {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
     }
 }
 
@@ -1279,12 +1291,15 @@ const VISION_TRANSCRIBE_PROMPT =
 // vision model chosen on the connection in use) applies when that job has no
 // list of its own. Each model in the list gets its own timer, and the next is
 // asked only after a failure another model could fix (aiJobs.js `fallsOver`).
+// `wanted`, when given, is asked right before each model's request leaves,
+// after its probes: once it answers no, nothing is sent and the call ends with
+// an `UnwantedError` no other model is asked to fix.
 export async function transcribeImageToText(png, options = {}) {
     const { signal, model, answered, seenOnly = false } = options;
     const { chainFor } = await aiJobs();
     let chain = chainFor('vision', { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
-    if (seenOnly) chain = await seeingOnly(chain);
+    if (seenOnly) chain = await seeingOnly(chain, seenOnly === 'listed' ? ['yes', 'listed'] : ['yes'], signal);
     const last = chain[chain.length - 1];
     return withFallback('vision', chain, signal, answered, async (settings) => {
         const text = await transcribeOnce(settings, png, options);
@@ -1357,13 +1372,19 @@ function tellUsage(onUsage, usage, settings) {
 /** The vision list narrowed to the models known to see ('yes'), for work
  *  nobody is watching: a model further down that the catalogue only lists, or
  *  that nothing is known about, is skipped instead of being sent the picture
- *  when the first one fails. Keeps the list's stamp and each model's place. */
-async function seeingOnly(chain) {
+ *  when the first one fails. Keeps the list's stamp and each model's place.
+ *  `accept`: the verdicts that count as seeing; the photo marks pass, which
+ *  runs only in a photo run the learner started, also takes 'listed'
+ *  (server/photoMarks.js), never 'maybe'. */
+async function seeingOnly(chain, accept = ['yes'], signal = null) {
     const places = [];
     for (let i = 0; i < chain.length; i++) {
+        // A stopped run asks no further model what it sees.
+        signal?.throwIfAborted();
         const s = chain[i];
-        if (s.enabled && s.model && await visionAvailability(s.model, s).catch(() => 'no') === 'yes') places.push(i);
+        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s, { signal }).catch(() => 'no'))) places.push(i);
     }
+    signal?.throwIfAborted();
     if (!places.length) throw new Error('No model in the vision list is known to see pictures');
     const seeing = places.map(i => chain[i]);
     for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.length]]) {
@@ -1440,7 +1461,15 @@ function logFallback(job, index, chain, err) {
     });
 }
 
-async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt, mime = 'image/png' } = {}) {
+/** A picture call's `wanted()`, asked right before a request leaves: a no
+ *  sends nothing, and its error is final, so no other model is asked either. */
+function stillWanted(wanted) {
+    if (typeof wanted === 'function' && !wanted()) {
+        throw Object.assign(new Error('The picture is no longer wanted'), { name: 'UnwantedError', final: true });
+    }
+}
+
+async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000, prompt, mime = 'image/png' } = {}) {
     const instruction = prompt || VISION_TRANSCRIBE_PROMPT;
     const visionModel = settings.model;
     if (!visionModel) throw learnerError('No model selected — choose one in Settings → AI & Models');
@@ -1458,6 +1487,7 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
         if (settings.provider === 'openai') {
             const baseUrl = normalizeOpenAIBaseUrl(settings.baseUrl);
             await routingReady(settings);
+            stillWanted(wanted);
             const res = await wireFetch(settings)(`${baseUrl}/chat/completions`, {
                 method: 'POST',
                 headers: openAIHeaders(settings),
@@ -1486,19 +1516,27 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
             return json?.choices?.[0]?.message?.content?.trim() || '';
         }
         // Ollama: images ride on the message as an array of base64 strings.
-        // The SDK has no per-request signal, but this client is created per call,
-        // so client.abort() cancels exactly this request — without it a timed-out
-        // page keeps grinding on the model behind the next page's call.
-        const ollama = new Ollama({ host: settings.ollamaUrl });
-        timeoutController.signal.addEventListener('abort', () => {
-            try { ollama.abort(); } catch { /* already settled */ }
-        }, { once: true });
+        // The client carries this call's signal, so a stop or the timeout closes
+        // the request itself (the SDK's own `abort()` reaches streamed requests
+        // only): without it a timed-out page keeps grinding on the model behind
+        // the next page's call.
+        const ollama = createOllamaClient(settings, timeoutController.signal);
         const messages = [{ role: 'user', content: instruction, images: [base64] }];
+        // A stop or the timeout ends the wait at once, the capability probe's
+        // too: its `show` is sent with this call's signal and so ends with it,
+        // and a run stopped while it asks does not wait for the server's answer,
+        // nor does the next run behind it.
+        const stopped = new Promise((_, reject) => timeoutController.signal.addEventListener('abort',
+            () => reject(timeoutController.signal.reason), { once: true }));
+        timeoutController.signal.throwIfAborted();
         // Reading a page is copying, not reasoning: a model that thinks by
         // default is asked not to, or it spends the window on reasoning and
         // returns an empty reading. A model without the capability is sent no
         // `think` at all. The room after the prompt covers the whole num_predict.
-        const canThink = await modelSupportsThinking(visionModel, settings);
+        const canThink = await Promise.race([modelSupportsThinking(visionModel, settings, timeoutController.signal), stopped]);
+        // A probe stopped mid-question answers no; the stop still ends the call here.
+        timeoutController.signal.throwIfAborted();
+        stillWanted(wanted);
         const numPredict = 8192;
         const response = await Promise.race([
             ollama.chat({
@@ -1511,7 +1549,7 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
                 },
                 messages,
             }),
-            new Promise((_, reject) => timeoutController.signal.addEventListener('abort', () => reject(timeoutController.signal.reason))),
+            stopped,
         ]);
         return response.message?.content?.trim() || '';
     } finally {
@@ -5588,6 +5626,34 @@ List ONLY the topics learned by sight; {"topics": []} when none is.`,
 TOPICS:
 ${topics.map((t, i) => `${i + 1}. ${String(t.title || '').replace(/\s+/g, ' ').trim().slice(0, 200)}${t.description ? ` — ${String(t.description).replace(/\s+/g, ' ').trim().slice(0, 300)}` : ''}`).join('\n')}`,
     }),
+    // Marks on a lesson photo (server/photoMarks.js): a model that sees the
+    // photo points at the parts its "look at" line names. One picture call:
+    // the words go beside the photo. Nothing here names a subject; the
+    // subject and what to look at come last, after the instructions.
+    photo_marks: (subject, shows, lang = null) => `You mark a photo for a lesson, but only where the learner needs the help. Most photos need no mark: a mark covers part of the photo, so it must be worth it.
+First give "subject": the box that just holds the whole SUBJECT in this photo.
+Then look at the parts named in LOOK AT, and at no others (with no LOOK AT, the parts that tell the SUBJECT apart from things like it). Copy the words LOOK AT names each part with into its "words", exactly as they stand there. For each of at most 3 of them, "needed" is true only when a learner who has read its name would still have trouble finding it: it is small, thin, faint, half hidden, easy to take for another part, or lost in a busy photo. "needed" is false when the part is plain to see: it is large, stands out, or the photo is a close view of it. Give each part one mark:
+- "box": a rectangle fitted closely around a part with clear edges;
+- "circle": an oval fitted closely around a small or rounded part;
+- "arrow": for a thin or tiny part (a line, a tip, a spot, a mark on a surface): give only the point on the part that the arrow touches; the app draws the arrow to it.
+Give each mark "from": the side ("left", "right", "top" or "bottom") a straight arrow to the part would come from so that it crosses the least of the SUBJECT, and never its face or another part named here.
+Positions are in thousandths of the photo: x from its left edge (0) to its right edge (1000), y from its top edge (0) to its bottom edge (1000).
+Each "label" names its part in one to four words, as the learner should read it on the photo: never a sentence, never the SUBJECT's own name. Two marks never point at the same part.
+Mark only what you can see clearly in this photo: leave out a part that is hidden, cut off or too small to see, and give no marks at all when the photo does not show the SUBJECT.${lang ? `\n${languageLine(lang)}` : ''}
+CRITICAL: Output ONLY a JSON object: {"subject": {"left": 90, "top": 60, "right": 880, "bottom": 940}, "marks": [{"words": "...", "kind": "box", "left": 120, "top": 80, "right": 260, "bottom": 200, "label": "...", "from": "left", "needed": false}, {"words": "...", "kind": "arrow", "x": 610, "y": 420, "label": "...", "from": "right", "needed": true}]}
+
+SUBJECT: ${String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 160)}${String(shows || '').trim() ? `\nLOOK AT: ${String(shows).replace(/\s+/g, ' ').trim().slice(0, 300)}` : ''}`,
+    // The second look at those marks, drawn on the photo, each numbered in its
+    // own colour (server/photoMarks.js drawMarked). A mark with no plain true
+    // is not kept.
+    photo_mark_check: (subject, marks) => `You check marks drawn on a photo for a lesson, before a learner sees them. Each mark is drawn in its own colour with its number on a disc beside it: a box or an oval drawn around a part, or an arrow whose point touches a part. MARKS says what each one should point at.
+For each mark, look at what is inside its box or oval, or right under its arrow's point, and decide whether it is the part its words name on this SUBJECT.
+"ok" is true only when the mark is on that part, so a learner reading its words looks at the right place. It is false when the mark sits on something else, on empty background or beside the part, cuts most of the part off, or covers so much more than the part that a learner could not tell which part is meant.
+CRITICAL: Output ONLY a JSON object with one entry for every mark: {"marks": [{"mark": 1, "ok": true}, {"mark": 2, "ok": false}]}
+
+SUBJECT: ${String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 160)}
+MARKS:
+${marks.map((m, i) => `${i + 1}. ${m.colour} ${m.shape}: ${String(m.label || '').replace(/\s+/g, ' ').trim().slice(0, 80)}`).join('\n')}`,
     // Pick, for each example, the archive's candidate that is a clear photo of
     // exactly that thing. Candidates are numbered; the answer names numbers
     // only, and anything else in it is ignored (server/topicPhotos.js).
