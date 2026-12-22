@@ -1436,7 +1436,8 @@ async function givePhotosParts(f, missing, photos, signal) {
  * `refuse(candidate)` is one more plain check before the verifier is paid for
  * and `confirm(candidate)` one more model check after it. `strict` is for a
  * question nobody waits on: a weak one is dropped, and with no verdict to be
- * had the return is `{ question: null, undecided: reason }` at once.
+ * had the return is `{ question: null, undecided: reason, away }` at once, `away`
+ * when the model could not be reached.
  */
 async function authorQuestion({ nodeId, title, label, plan, prompt, callId, manifest, source, signal, refuse = null, confirm = null, strict = false }) {
     let question = null;
@@ -1493,7 +1494,7 @@ async function authorQuestion({ nodeId, title, label, plan, prompt, callId, mani
         // Re-authoring would only give another question the same verifier
         // cannot answer.
         if (check.available === false) check = await verifyQuestion(title, candidate, { signal, source });
-        if (strict && check.available === false) return { question: null, undecided: check.reason };
+        if (strict && check.available === false) return { question: null, undecided: check.reason, away: check.away === true };
         if (!check.ok) {
             veto = check.reason;
             fault = check.reason;
@@ -1510,7 +1511,7 @@ async function authorQuestion({ nodeId, title, label, plan, prompt, callId, mani
         }
         if (!weaknesses.length) {
             const agreed = confirm ? await confirm(candidate) : { ok: true };
-            if (agreed.available === false) return { question: null, undecided: agreed.reason };
+            if (agreed.available === false) return { question: null, undecided: agreed.reason, away: agreed.away === true };
             if (agreed.ok) { question = candidate; questionCheck = check; break; }
             veto = agreed.reason;
             fault = agreed.reason;
@@ -1590,8 +1591,8 @@ export async function writeReask(f, miss, signal, scopeMoved = () => false) {
         throw err;
     }
     if (scopeMoved()) return;
-    const { question, check, veto, undecided } = written;
-    if (undecided && holdReask(miss, reverifyWait, { undecided: true }) < REASK_TRIES) {
+    const { question, check, veto, undecided, away } = written;
+    if (undecided && holdReask(miss, reverifyWait, { undecided: !away }) < REASK_TRIES) {
         console.warn(`[FeedGen] "${f.title}": a missed question waits to be asked again (${undecided})`);
         return;
     }
@@ -2357,8 +2358,9 @@ async function runBurst() {
                 // Capped at 99 while work remains: settle() writes the real 100
                 // when the burst finishes, and a chip reading 100% next to a
                 // breathing "running" dot is worse than one reading 97%.
-                percent: Math.min(99, Math.round((buffer.ready / buffer.total) * 100)),
-                message: `${buffer.ready}/${buffer.total} lessons ready · ${target.title} — ${detail}`,
+                // With every topic finished there is no buffer to count.
+                percent: buffer.total ? Math.min(99, Math.round((buffer.ready / buffer.total) * 100)) : 0,
+                message: `${buffer.total ? `${buffer.ready}/${buffer.total} lessons ready · ` : ''}${target.title} — ${detail}`,
             });
 
             try {

@@ -875,7 +875,7 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
         // verdict: it ends the caller's run instead of storing the item
         // unverified or asking the refused model again.
         if (err?.name === 'AbortError' || err?.final === true) throw err;
-        return { ok: true, available: false, reason: `verifier unavailable (${err.message})`, eliminable: null };
+        return { ok: true, available: false, away: true, reason: `verifier unavailable (${err.message})`, eliminable: null };
     }
 }
 
@@ -885,7 +885,7 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
  * (feedGen.js `writeReask`). Words cannot settle it: the likest pairs in a bank
  * are its parallel ones ("a perfect fourth" / "a perfect fifth"), which are two
  * points. Returns { ok, available, reason }; no readable verdict is
- * `available: false`, never a yes.
+ * `available: false`, never a yes, and `away` when the call itself failed.
  */
 export async function samePoint(missed, candidate, { signal } = {}) {
     try {
@@ -901,7 +901,7 @@ export async function samePoint(missed, candidate, { signal } = {}) {
         };
     } catch (err) {
         if (err?.name === 'AbortError' || err?.final === true) throw err;
-        return { ok: false, available: false, reason: `same-point check unavailable (${err.message})` };
+        return { ok: false, available: false, away: true, reason: `same-point check unavailable (${err.message})` };
     }
 }
 

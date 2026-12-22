@@ -218,6 +218,17 @@ section('where it is served');
     check('...nor straight after a part whose question is still being written', [waiting.includes(`reask-${slowRow}`), waiting[waiting.indexOf(`reask-${slowRow}`) - 1] === 'lesson'], [true, false]);
     const heldLesson = composeFeed({ limit: 1, nodeId: slow.nodeId, now: days(1), excludeKeys: new Set([`checkpoint-${slow.nodeId}`, `fi-${slow.lessons[1]}`]) });
     check('...nor first on the page after that part', reasksOn(heldLesson), []);
+    // One course ends on such a part; the next has only a second go to show.
+    const pA = course('Ends on a part');
+    const open = topic(pA, 'Open end', { parts: 1 });
+    db.prepare('DELETE FROM feed_items WHERE id = ?').run(open.questions[0]);
+    const pB = course('Only a second go');
+    const closed = topic(pB, 'Closed', { parts: 1 });
+    read(closed, 0);
+    const closedRow = missed(closed, 0).row;
+    db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(closed.nodeId);
+    const crossing = composeFeed({ limit: 5, projectId: pB, now: days(1), excludeKeys: new Set([`fi-${open.lessons[0]}`]) });
+    check('...while another course\'s last part holds nothing back', reasksOn(crossing), [closedRow]);
     check('the card names its topic and carries the new question', [card?.nodeId, card?.nodeTitle, card?.feedItemId, card?.key, card?.question?.question, card?.projectId], [t.nodeId, 'Levers', row, `reask-${row}`, REWORDED.question, pid]);
     const checkpoint = stream.findIndex(c => c.kind === 'checkpoint' && c.nodeId === t.nodeId);
     check('it stands before its chapter ends', checkpoint === -1 || at < checkpoint);
@@ -443,6 +454,8 @@ const PAIRS = [
     down = 'verifier';
     const offline = await run('Checker away', old, { writer: Array(9).fill(J(good)), judge: Array(9).fill(same(true)) });
     check('no checker: nothing stored, never "practice only"', offline.row ?? null, null);
+    for (let i = 0; i < 3; i++) { replies.writer.push(J(good)); await writeReask({ nodeId: offline.t.nodeId, title: 'Checker away' }, offline.miss); }
+    check('...however often it was out of reach, it is asked again later', pendingReask({ nodeId: offline.t.nodeId, now: days(3) })?.miss?.uuid, offline.miss.uuid);
     down = null;
 
     // Formats a second question cannot be written in from another side.
@@ -546,8 +559,10 @@ section('reports, sweeps, the page that holds the cards');
     const { execFileSync } = await import('node:child_process');
     execFileSync(process.execPath, ['--input-type=module', '-e', `const { default: db } = await import(${JSON.stringify(B + 'database.js')}); db.close();`], { env: process.env, stdio: 'pipe' });
     const left = db.prepare("SELECT id, kind FROM feed_items WHERE node_id = ? AND kind NOT IN ('lesson', 'plan') ORDER BY id").all(s.nodeId);
-    check('at startup a finished topic keeps its unasked rewording and what was missed, and a month-old one goes',
-        left, [{ id: s.questions[0], kind: 'question' }, { id: s.questions[1], kind: 'question' }, { id: fresh, kind: 'reask' }]);
+    check('at startup a finished topic keeps its unasked rewording and its answered questions, and a month-old one goes',
+        left, [0, 1, 2].map(i => ({ id: s.questions[i], kind: 'question' })).concat({ id: fresh, kind: 'reask' }));
+    const kept = checkpointFacts(s.nodeId, getGateConfig());
+    check('...so its checkpoint still counts the right ones', [kept.feedCorrect, kept.feedTotal], [1, 3]);
 }
 
 console.log(`\n${pass} ok, ${fail} failed`);

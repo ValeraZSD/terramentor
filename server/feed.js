@@ -1390,16 +1390,20 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     } catch (err) {
         console.warn(`[feed] missed questions left out: ${err?.message ?? err}`);
     }
-    // A lesson part waits for its own question first, one still being written too.
-    const afterLesson = () => {
-        if (items.length) return items.at(-1).kind === 'lesson';
+    // A lesson part waits for its own question first, one still being written
+    // too. The last part of another course is that course's to finish.
+    const afterLesson = (pid) => {
+        if (items.length) return items.at(-1).kind === 'lesson' && items.at(-1).projectId === pid;
         const [, held] = /^fi-(\d+)$/.exec([...excludeKeys].at(-1) ?? '') ?? [];
-        return !!held && db.prepare('SELECT kind FROM feed_items WHERE id = ?').get(Number(held))?.kind === 'lesson';
+        return !!held && !!db.prepare(`
+            SELECT 1 FROM feed_items f JOIN live_nodes n ON n.id = f.node_id
+            WHERE f.id = ? AND f.kind = 'lesson' AND n.project_id = ?
+        `).get(Number(held), pid);
     };
     /** The first of a course's second goes that may stand after the cards so far, or -1. */
     const reaskFor = (pid) => {
         const list = reasksBy.get(pid);
-        if (!list?.length || afterLesson()) return -1;
+        if (!list?.length || afterLesson(pid)) return -1;
         const above = [...excludeKeys, ...items.map(i => i.key)];
         if (above.slice(-REASK_GAP).some(k => String(k).startsWith('reask-'))) return -1;
         return list.findIndex(miss => gapAfter(miss, above, now));
