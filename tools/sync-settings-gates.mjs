@@ -300,13 +300,14 @@ if (bundle) {
     section('the account replaced from another computer, and empty so far');
     {
         const NOTE = 'It holds nothing yet. The other computer may still be sending its library.';
-        const s = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(0, 0, 0), replaced: true } } });
+        const s = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { question: 5, here: counts(1, 4, 1), there: counts(0, 0, 0), replaced: true, arriving: true } } });
         check('the empty side says why it may be empty', s.text().includes(NOTE), s.text());
         const said = s.q('p').find(p => p.textContent === NOTE);
         check('…as a warning, not one more grey line', /text-warning/.test(said?.className ?? ''), said?.className ?? 'not found');
         s.close();
-        const full = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(2, 4, 1), replaced: true } } });
-        check('…a full one does not', !full.text().includes(NOTE), full.text());
+        const full = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { question: 5, here: counts(1, 4, 1), there: counts(2, 4, 1), replaced: true, arriving: true } } });
+        check('…one with something in it may be half here: it says that', !full.text().includes(NOTE)
+            && full.text().includes('The other computer may still be sending its library.'), full.text());
         full.close();
     }
 
@@ -347,7 +348,7 @@ if (bundle) {
     section('both full: a choice, two buttons that say which');
     {
         const routes = {
-            [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(3, 12, 40, 2), replaced: false } },
+            [STATE]: { ...base, phase: 'choose', connection, choice: { question: 5, here: counts(1, 4, 1), there: counts(3, 12, 40, 2), replaced: false, arriving: false } },
             'POST /api/sync-client/choose': { ok: true },
         };
         const s = await show('sync', routes);
@@ -373,10 +374,11 @@ if (bundle) {
         // Keeping this computer's replaces the account's: every other computer's
         // next round is refused `master_changed` and asks again (syncDriver `survey`).
         check('keeping this computer\'s says the other computers then ask too', s.text().includes('Other computers on your account then ask which one to keep.'), s.text());
+        check('an account nobody is filling: no word about sending', !s.text().includes('may still be sending'), s.text());
         check('no "Open" link while choosing', !s.button('Open'));
         if (theirs) await s.press(theirs);
         const sent = s.sent('POST', '/api/sync-client/choose');
-        check('the press sends that choice', sent.length === 1 && sent[0].body?.keep === 'account', JSON.stringify(sent));
+        check('the press sends that choice', sent.length === 1 && sent[0].body?.keep === 'account' && sent[0].body?.question === 5, JSON.stringify(sent));
         s.close();
     }
 

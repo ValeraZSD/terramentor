@@ -4801,6 +4801,7 @@
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "Наступна модель пробується, коли попередня зайнята (після трьох спроб), не працює, у неї закінчилися кошти, вона відхиляє ключ, не має потрібної моделі або відхиляє запит. Ніколи не пробується після того, як ви зупинили завдання, або коли вже надійшла частина відповіді. Кожен новий запит знову починається з першого вибору.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "Нотатку записано. Закрийте Terramentor і запустіть його знову, щоб відкрилась ваша бібліотека.",
   "The order of some topics or links changes.": "Змінюється порядок деяких тем або посилань.",
+  "The other computer may still be sending its library.": "Можливо, інший комп'ютер ще надсилає свою бібліотеку.",
   "the pages could not be re-read.": "сторінки не вдалося перечитати.",
   "The paper": "Варіант",
   "The paper must be a file of this course": "Варіант має бути файлом цього курсу",

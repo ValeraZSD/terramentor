@@ -1157,7 +1157,7 @@ export const api = {
     syncConnect: (address?: string) =>
         request<{ url: string; opened: boolean } | { refused: SyncBeginRefusal; status?: number }>('/sync-client/connect', { method: 'POST', body: JSON.stringify({ address: address || null }), timeout: 15000 }),
     syncCancel: () => request<SyncState>('/sync-client/cancel', { method: 'POST' }),
-    syncChoose: (keep: 'computer' | 'account') => request<{ ok?: boolean; refused?: string }>('/sync-client/choose', { method: 'POST', body: JSON.stringify({ keep }) }),
+    syncChoose: (keep: 'computer' | 'account', question: number) => request<{ ok?: boolean; refused?: string }>('/sync-client/choose', { method: 'POST', body: JSON.stringify({ keep, question }) }),
     syncNow: () => request<{ ok?: boolean; refused?: string }>('/sync-client/now', { method: 'POST' }),
     syncFocus: () => request<{ ok: boolean }>('/sync-client/focus', { method: 'POST' }),
     syncDisconnect: () => request<SyncState>('/sync-client/disconnect', { method: 'POST', timeout: 20000 }),

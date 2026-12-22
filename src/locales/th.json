@@ -4012,6 +4012,7 @@
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "จะลองโมเดลถัดไปเมื่อโมเดลก่อนหน้าไม่ว่าง (หลังลองสามครั้ง) ใช้งานไม่ได้ เครดิตหมด ปฏิเสธคีย์ ไม่มีโมเดลนั้น หรือปฏิเสธคำขอ แต่จะไม่ลองหลังจากที่คุณหยุดเอง หรือหลังจากที่ได้คำตอบมาบางส่วนแล้ว ทุกคำขอใหม่จะเริ่มที่ตัวเลือกแรกใหม่",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "เขียนโน้ตแล้ว ปิด Terramentor แล้วเปิดใหม่เพื่อเปิดห้องสมุดอีกครั้ง",
   "The order of some topics or links changes.": "ลำดับของบางหัวข้อหรือบางลิงก์จะเปลี่ยนไป",
+  "The other computer may still be sending its library.": "คอมพิวเตอร์อีกเครื่องอาจกำลังส่งห้องสมุดอยู่",
   "the pages could not be re-read.": "ไม่สามารถอ่านหน้าเอกสารซ้ำได้",
   "The paper": "ชุดข้อสอบ",
   "The paper must be a file of this course": "ชุดข้อสอบต้องเป็นไฟล์ของคอร์สนี้",

@@ -360,7 +360,7 @@ const stateFor = (req, state) => {
 app.get('/api/sync-client/state', withDriver((req) => stateFor(req, driver.status())));
 app.post('/api/sync-client/connect', withDriver((req) => driver.beginConnect({ address: typeof req.body?.address === 'string' ? req.body.address : null })));
 app.post('/api/sync-client/cancel', withDriver((req) => stateFor(req, driver.cancelConnect())));
-app.post('/api/sync-client/choose', withDriver((req) => driver.choose(req.body?.keep)));
+app.post('/api/sync-client/choose', withDriver((req) => driver.choose(req.body?.keep, Number(req.body?.question))));
 app.post('/api/sync-client/now', withDriver(() => driver.syncNow()));
 app.post('/api/sync-client/focus', withDriver(() => { driver.focus(); return { ok: true }; }));
 app.post('/api/sync-client/disconnect', withDriver(async (req) => stateFor(req, await driver.disconnect())));

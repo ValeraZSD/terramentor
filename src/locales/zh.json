@@ -4012,6 +4012,7 @@
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "前一个模型繁忙（重试三次后）、宕机、额度用完、拒绝密钥、没有该模型或拒绝请求时，会尝试下一个模型。你手动停止后，或已收到部分回答后，绝不会尝试。每个新请求都从首选重新开始。",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "已写入该文件。退出 Terramentor 并重新启动，即可重新打开你的资料库。",
   "The order of some topics or links changes.": "部分主题或链接的顺序会改变。",
+  "The other computer may still be sending its library.": "另一台电脑可能仍在发送它的课程库。",
   "the pages could not be re-read.": "页面无法重新读取。",
   "The paper": "试卷",
   "The paper must be a file of this course": "试卷必须是本课程的文件",

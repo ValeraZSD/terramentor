@@ -86,7 +86,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     const cancel = () => run('cancel', async () => takeSyncState(await api.syncCancel()));
     const disconnect = () => run('off', async () => { setAsking(false); takeSyncState(await api.syncDisconnect()); });
     const syncNow = () => run('now', () => api.syncNow());
-    const choose = (keep: 'computer' | 'account') => run('choose', () => api.syncChoose(keep));
+    const choose = (keep: 'computer' | 'account', question: number) => run('choose', () => api.syncChoose(keep, question));
 
     const flip = (next: boolean) => {
         if (next) void connect();
@@ -198,7 +198,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                 {phase === 'checking' && <StateRow busy label={t("Checking your account…")} />}
 
                 {phase === 'choose' && state.choice && (
-                    <ChooseRows choice={state.choice} host={host} disabled={!press || pending !== null} onChoose={(keep) => void choose(keep)} />
+                    <ChooseRows choice={state.choice} host={host} disabled={!press || pending !== null} onChoose={(keep, question) => void choose(keep, question)} />
                 )}
 
                 {phase === 'copying' && state.firstCopy && <CopyRow copy={state.firstCopy} locale={locale} />}
@@ -386,9 +386,10 @@ function ConnectProblem({ refusal, error, host, again = false }: { refusal: { wh
 
 function ChooseRows({ choice, host, disabled, onChoose }: {
     choice: NonNullable<SyncState['choice']>; host: string; disabled: boolean;
-    onChoose: (keep: 'computer' | 'account') => void;
+    onChoose: (keep: 'computer' | 'account', question: number) => void;
 }) {
     const { t } = useTranslation();
+    const empty = choice.there.courses === 0 && choice.there.cards === 0;
     // Each button says on its face what it keeps, and each row where the other
     // one's backup goes (server/syncDriver.js: keeping this computer's library
     // has the server save its own first, `/api/sync/replace`; keeping the
@@ -411,18 +412,21 @@ function ChooseRows({ choice, host, disabled, onChoose }: {
                     <p><Counts counts={choice.here} /></p>
                     <p className="mt-0.5">{t("Keeping this one replaces the library in your account; a backup of that one is saved on {{host}}. Other computers on your account then ask which one to keep.", { host })}</p>
                 </>}
-                control={<Button disabled={disabled} onClick={() => onChoose('computer')}>{t("Keep this computer's library")}</Button>}
+                control={<Button disabled={disabled} onClick={() => onChoose('computer', choice.question)}>{t("Keep this computer's library")}</Button>}
             />
             <SettingRow
                 label={t("The library in your account")}
                 alignTop
                 detail={<>
                     <p><Counts counts={choice.there} /></p>
-                    {choice.there.courses === 0 && choice.there.cards === 0
-                        && <p className="mt-0.5 font-medium text-warning">{t("It holds nothing yet. The other computer may still be sending its library.")}</p>}
+                    {(empty || choice.arriving) && (
+                        <p className="mt-0.5 font-medium text-warning">
+                            {empty ? t("It holds nothing yet. The other computer may still be sending its library.") : t("The other computer may still be sending its library.")}
+                        </p>
+                    )}
                     <p className="mt-0.5">{t("Keeping this one replaces this computer's library; a backup of that one is saved on this computer.")}</p>
                 </>}
-                control={<Button disabled={disabled} onClick={() => onChoose('account')}>{t("Keep the account's library")}</Button>}
+                control={<Button disabled={disabled} onClick={() => onChoose('account', choice.question)}>{t("Keep the account's library")}</Button>}
             />
         </>
     );

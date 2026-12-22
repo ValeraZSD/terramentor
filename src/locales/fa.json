@@ -4275,6 +4275,7 @@
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "وقتی مدل قبلی مشغول باشد (پس از سه تلاش)، از کار افتاده باشد، اعتبارش تمام شده باشد، کلید را رد کند، آن مدل را نداشته باشد یا درخواست را نپذیرد، مدل بعدی امتحان می‌شود. هرگز پس از متوقف کردن آن توسط شما یا پس از رسیدن بخشی از یک پاسخ. هر درخواست جدید دوباره از انتخاب اول شروع می‌شود.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "یادداشت نوشته شد. از Terramentor خارج شوید و دوباره آن را اجرا کنید تا کتابخانه‌تان دوباره باز شود.",
   "The order of some topics or links changes.": "ترتیب برخی مباحث یا پیوندها تغییر می‌کند.",
+  "The other computer may still be sending its library.": "شاید رایانه دیگر هنوز در حال فرستادن کتابخانه‌اش باشد.",
   "the pages could not be re-read.": "صفحه‌ها را نمی‌شد دوباره خواند.",
   "The paper": "دفترچه آزمون",
   "The paper must be a file of this course": "دفترچه آزمون باید فایلی از این دوره باشد",

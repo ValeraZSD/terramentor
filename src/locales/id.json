@@ -4012,6 +4012,7 @@
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "Model berikutnya dicoba ketika model sebelumnya sibuk (setelah tiga kali percobaan), tidak aktif, kehabisan kredit, menolak kunci, tidak memiliki model tersebut, atau menolak permintaan. Tidak pernah setelah Anda menghentikannya atau setelah sebagian jawaban diterima. Setiap permintaan baru dimulai lagi dari pilihan pertama.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "Catatan sudah ditulis. Tutup Terramentor dan jalankan lagi untuk membuka kembali perpustakaan Anda.",
   "The order of some topics or links changes.": "Urutan beberapa topik atau tautan berubah.",
+  "The other computer may still be sending its library.": "Komputer lain mungkin masih mengirim perpustakaannya.",
   "the pages could not be re-read.": "halaman tidak dapat dibaca ulang.",
   "The paper": "Naskah",
   "The paper must be a file of this course": "Naskah harus berupa berkas dari kursus ini",

@@ -4275,6 +4275,7 @@
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "अगला मॉडल तब आज़माया जाता है जब उससे पहले वाला व्यस्त हो (तीन कोशिशों के बाद), बंद हो, उसका क्रेडिट खत्म हो, वह कुंजी अस्वीकार करे, उसके पास वह मॉडल न हो या वह अनुरोध लौटा दे। आपके रोकने के बाद या उत्तर का कुछ हिस्सा आ जाने के बाद कभी नहीं। हर नया अनुरोध फिर पहली पसंद से शुरू होता है।",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "नोट लिख दिया गया है। अपनी लाइब्रेरी फिर से खोलने के लिए Terramentor बंद करें और दोबारा शुरू करें।",
   "The order of some topics or links changes.": "कुछ विषयों या लिंकों का क्रम बदल जाता है।",
+  "The other computer may still be sending its library.": "शायद दूसरा कंप्यूटर अभी अपनी लाइब्रेरी भेज रहा है।",
   "the pages could not be re-read.": "पेज फिर से नहीं पढ़े जा सके।",
   "The paper": "प्रश्नपत्र",
   "The paper must be a file of this course": "प्रश्नपत्र इसी कोर्स की कोई फ़ाइल होना चाहिए",

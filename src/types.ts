@@ -3072,7 +3072,8 @@ export interface SyncState {
     /** `page` is null for a reader that is not on the computer: only its own browser can use it. */
     handover?: { page: string | null; host: string; startedAt: number; expiresAt: number } | null;
     connectError?: SyncConnectError | null;
-    choice?: { here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean } | null;
+    /** `question` goes back with the answer. `arriving`: another computer may still be sending what the account holds. */
+    choice?: { question: number; here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean; arriving: boolean } | null;
     /** `replacing`: this computer's own library is still here, and goes once the copy is whole. `files`: the rows are done, stored files follow. */
     firstCopy?: { way: 'up' | 'down'; replacing?: boolean; files?: boolean; up: { left: number; total: number }; down: { done: number; total: number } } | null;
     lastRound?: { at: number; sent: number; accepted: number; merged: number; refused: number; held: number; pulled: number; applied: number; waiting: number; filesUp: number; filesDown: number } | null;

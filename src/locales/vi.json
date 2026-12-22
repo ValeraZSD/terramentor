@@ -4012,6 +4012,7 @@
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "Mô hình tiếp theo sẽ được thử khi mô hình trước bận (sau ba lần thử), ngừng hoạt động, hết số dư, từ chối khóa API, không có mô hình đó hoặc từ chối yêu cầu. Không bao giờ chuyển sau khi bạn chủ động dừng hoặc khi đã nhận được một phần câu trả lời. Mọi yêu cầu mới đều bắt đầu lại từ lựa chọn đầu tiên.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "Đã ghi xong ghi chú. Hãy thoát Terramentor rồi mở lại để mở lại thư viện của bạn.",
   "The order of some topics or links changes.": "Thứ tự của một số chủ đề hoặc liên kết thay đổi.",
+  "The other computer may still be sending its library.": "Máy tính kia có thể vẫn đang gửi thư viện của nó.",
   "the pages could not be re-read.": "không thể đọc lại các trang.",
   "The paper": "Đề thi",
   "The paper must be a file of this course": "Đề thi phải là một tệp thuộc khóa học này",

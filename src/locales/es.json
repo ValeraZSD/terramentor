@@ -4538,6 +4538,7 @@
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "Se prueba el siguiente modelo cuando el anterior está ocupado (tras tres intentos), no está disponible, se quedó sin crédito, rechaza la clave, no tiene ese modelo o rechaza la solicitud. Nunca después de que lo detengas ni después de que llegue parte de una respuesta. Cada solicitud nueva vuelve a empezar por la primera opción.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "La nota se ha escrito. Cierra Terramentor y ábrelo de nuevo para recuperar tu biblioteca.",
   "The order of some topics or links changes.": "Cambia el orden de algunos temas o enlaces.",
+  "The other computer may still be sending its library.": "Puede que el otro ordenador siga enviando su biblioteca.",
   "the pages could not be re-read.": "las páginas no se pudieron volver a leer.",
   "The paper": "El examen",
   "The paper must be a file of this course": "El examen anterior debe ser un archivo de este curso",

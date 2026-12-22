@@ -722,6 +722,8 @@ const C = desktop('C');
     check('a minute on, an open question counts both sides again, and only that',
         [C.status().phase, C.status().choice.there.courses, C.status().choice.here.courses, C.net.requests.slice(asks)],
         ['choose', there + 1, 2, ['GET /api/sync/summary']]);
+    check('…an account that grew meanwhile may still be filling', [st.choice.arriving, C.status().choice.arriving], [false, true]);
+    check('…and it is the same question: an answer to it counts', C.status().choice.question, st.choice.question);
     check('an answer that is no answer is refused', C.driver.choose('both'), { refused: 'nothing_to_choose' });
     // Answered while the count is under way: the late counts do not ask again.
     clock += NEWS_EVERY_MS + 1000;
@@ -817,6 +819,35 @@ const E = desktop('E');
         [G.net.requests.slice(sentBefore).includes('POST /api/sync/replace'), G.status().phase, masterBackups()], [false, 'choose', 1]);
     await G.driver.disconnect();
     await G.idle();
+    // The account's library replaced while a question about the old one is open.
+    const H = desktop('H');
+    course(H.db, 'Zoology', 1, 1);
+    await browserConnect(H);
+    const first = H.status().choice;
+    H.net.hook = async (url, o) => {
+        if (!url.endsWith('/api/sync/summary')) return null;
+        const r = await fetch(url, o);
+        return new Response(JSON.stringify({ ...await r.json(), master: 'someone-elses-library', courses: 7 }), { status: r.status, headers: { 'content-type': 'application/json' } });
+    };
+    clock += NEWS_EVERY_MS + 1000;
+    H.driver._tick();
+    await H.idle();
+    const second = H.status().choice;
+    check('another library in the account while it asks: a new question, with what it holds',
+        [first.replaced, second?.replaced, second?.there.courses, second?.question > first.question], [false, true, 7, true]);
+    const pressesBefore = H.net.requests.length;
+    check('…an answer to the old one is refused, and nothing is replaced',
+        [H.driver.choose('computer', first.question), H.driver.choose('account', NaN), H.status().phase, H.net.requests.length],
+        [{ refused: 'nothing_to_choose' }, { refused: 'nothing_to_choose' }, 'choose', pressesBefore]);
+    // Removed in the account while it asks: neither press could work.
+    H.net.hook = async (url) => url.endsWith('/api/sync/summary') ? new Response(JSON.stringify({ error: 'no' }), { status: 401, headers: { 'content-type': 'application/json' } }) : null;
+    clock += NEWS_EVERY_MS + 1000;
+    H.driver._tick();
+    await H.idle();
+    check('…removed from the account meanwhile: the screen says so', H.status().phase, 'removed');
+    H.net.hook = null;
+    await H.driver.disconnect();
+    await H.idle();
     const saved = readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-'));
     check('"Keep this computer\'s": the account\'s library is saved on the master first', saved.length, 1);
     check('…the master starts again under a new id', masterBefore !== masterAfter, true);

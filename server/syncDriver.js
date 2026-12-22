@@ -92,6 +92,7 @@ export function createSyncDriver(deps) {
         checking: false,
         choice: null,
         choiceMaster: null,
+        question: 0,
         // Bumped by Cancel and Turn off: a claim that began before either is not written.
         connectOp: 0,
         /** @type {Promise<void> | null} the claim now out, if any */
@@ -304,10 +305,15 @@ export function createSyncDriver(deps) {
         // Replaced from elsewhere and empty now: the other computer's library
         // may be on its way there, so this one never goes up unasked.
         if (holdsLibrary(here) && (holdsLibrary(there) || replaced)) {
-            s.choice = { here, there: countsOf(there), replaced };
+            // `question`: a press names the one it answers, so a click on a
+            // screen not yet redrawn never replaces a library it did not show.
+            // `arriving`: what the account holds may be part of a library.
+            s.question = Math.max(s.question + 1, now());
+            s.choice = { question: s.question, here, there: countsOf(there), replaced, arriving: replaced };
             s.lastNewsAt = now();
             return;
         }
+        s.choice = null;
         if (holdsLibrary(here)) {
             // Nothing here is replaced, but the first round rewrites what it
             // pulls back: the screen promised a backup before the first sync.
@@ -521,8 +527,8 @@ export function createSyncDriver(deps) {
     }
 
     /** "Keep this computer's library" or "Keep my account's library". */
-    function choose(keep) {
-        if (!s.choice || !['computer', 'account'].includes(keep) || s.running) return { refused: 'nothing_to_choose' };
+    function choose(keep, question = s.choice?.question) {
+        if (!s.choice || !['computer', 'account'].includes(keep) || question !== s.choice.question || s.running) return { refused: 'nothing_to_choose' };
         s.choice = null;
         // The client is made inside the job: run() makes the abort signal a
         // Turn off cuts the request under way with.
@@ -608,16 +614,26 @@ export function createSyncDriver(deps) {
     /**
      * The question stays open as long as the person likes, while the other
      * computer may still be sending its library: what both sides hold is
-     * counted again. A library with another id is not the one asked about;
-     * the press finds that out and asks anew (`master_changed`).
+     * counted again. A library with another id is not the one asked about
+     * (a third computer replaced it): that is a new question.
      */
     async function recount() {
         const asked = s.choice;
         try {
             const there = await client().summary();
-            if (s.choice !== asked || there?.master !== s.choiceMaster) return;
-            s.choice = { ...asked, here: librarySummary(db), there: countsOf(there) };
-        } catch { /* the counts stay; a press says what is wrong */ }
+            if (s.choice !== asked || s.running) return;
+            if (typeof there?.master === 'string' && there.master !== s.choiceMaster) {
+                await run('recount', () => survey(client(), { replaced: true }));
+                return;
+            }
+            const counts = countsOf(there);
+            const grew = Object.keys(counts).some(k => counts[k] > (asked.there[k] ?? 0));
+            s.choice = { ...asked, here: librarySummary(db), there: counts, arriving: asked.arriving || grew };
+        } catch (err) {
+            // Removed in the account: neither press could work. Anything else
+            // leaves the counts as they are, and a press says what is wrong.
+            if (s.choice === asked && failureOf(err).kind === 'not_connected') { s.choice = null; s.removed = true; }
+        }
     }
 
     async function checkNews() {
