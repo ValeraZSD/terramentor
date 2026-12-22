@@ -493,7 +493,7 @@ if (bundle) {
         section('…turning it off asks first');
         await s.press(s.sw());
         check('a dialog asks', /Turn off sync on this computer\?/.test(s.dialog()?.textContent ?? ''), s.dialog()?.textContent);
-        check('…and says both copies stay whole', /Your library stays whole on this computer and in your account/.test(s.dialog()?.textContent ?? ''));
+        check('…and says each side keeps what it holds', /This computer keeps what it holds now, and so does your account at learn\.terramentor\.com\. Anything not synced yet stays on one side only\./.test(s.dialog()?.textContent ?? ''), s.dialog()?.textContent);
         check('nothing kept: the dialog does not mention the list', !!s.dialog() && !/Kept on this computer/.test(s.dialog()?.textContent ?? ''));
         check('nothing is disconnected yet', s.sent('POST', '/api/sync-client/disconnect').length === 0);
         const keep = [...(s.dialog()?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Cancel');
@@ -551,6 +551,10 @@ if (bundle) {
                 ['Anything not synced yet stays on one side only.'],
                 ['stays whole on this computer and in your account', 'is not finished']],
             ['all sent but one item the account refused', on({ kept: 1, files: { named: 2, here: 2, waiting: 0, local: 0, localReasons: {} } }),
+                ['Anything not synced yet stays on one side only.'],
+                ['stays whole on this computer and in your account']],
+            // Dismissing the kept entry of a refused new item clears the last count of it: the item is still only here.
+            ['a refused item dismissed from the kept list, every count at rest', on({ kept: 0, waiting: { lines: 0, inbox: 0 }, files: { named: 2, here: 2, waiting: 0, local: 0, localReasons: {} } }),
                 ['Anything not synced yet stays on one side only.'],
                 ['stays whole on this computer and in your account']],
             ['a round that failed, nothing counted as waiting', on({ phase: 'offline', offline: 'offline' }),

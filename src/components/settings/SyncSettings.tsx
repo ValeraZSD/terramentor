@@ -55,6 +55,8 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     const hintId = useId();
 
     const phase = state.phase ?? 'off';
+    // With two libraries and the question open, nothing is being copied yet.
+    const firstCopy = phase === 'choose' ? null : state.firstCopy;
     const locale = uiLocale();
     const defaultHost = hostOf(state.defaultMaster ?? '') ?? 'learn.terramentor.com';
     const typedHost = hostOf(address);
@@ -252,19 +254,17 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                 <div className="space-y-3 text-normal">
                     {/* A first copy cut short leaves part of the library on the side it was going
                         to, unless it takes the place of this computer's: that one stays
-                        until the whole copy is here (server/syncDevice.js replaceRound). */}
-                    {phase === 'choose' ? (
-                        <p>{t("This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.", { host })}</p>
-                    ) : state.firstCopy?.replacing ? (
+                        until the whole copy is here (server/syncDevice.js replaceRound).
+                        After it, no count here proves both sides are the same: an item the
+                        account refused is in none once its kept entry is dismissed. */}
+                    {firstCopy?.replacing ? (
                         <p>{t("The library from your account is not here yet. This computer's library is as it was.")}</p>
-                    ) : state.firstCopy?.way === 'up' ? (
+                    ) : firstCopy?.way === 'up' ? (
                         <p>{t("Putting your library online is not finished: your account at {{host}} holds only part of it. This computer keeps the whole library.", { host })}</p>
-                    ) : state.firstCopy?.way === 'down' ? (
+                    ) : firstCopy?.way === 'down' ? (
                         <p>{state.backup
                             ? t("Copying your library to this computer is not finished: this computer holds only part of it. The whole library stays in your account at {{host}}. The backup saved before the first sync is in this library's folder.", { host })
                             : t("Copying your library to this computer is not finished: this computer holds only part of it. The whole library stays in your account at {{host}}.", { host })}</p>
-                    ) : settled(state) ? (
-                        <p>{t("Your library stays whole on this computer and in your account at {{host}}. Changes stop going between them.", { host })}</p>
                     ) : (
                         <p>{t("This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.", { host })}</p>
                     )}
@@ -276,10 +276,6 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
         </div>
     );
 }
-
-/** Both sides hold the same: the last round ended well, and it left no change, no kept item and no file on one side. */
-const settled = (s: SyncState) => s.phase === 'idle' && !!s.files && s.files.here >= s.files.named && !s.files.local
-    && !s.waiting?.lines && !s.waiting?.inbox && !s.kept;
 
 /**
  * A state's name with its dot, at the size of a setting's name: the dot says
