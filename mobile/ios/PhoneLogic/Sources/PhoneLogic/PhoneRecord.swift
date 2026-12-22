@@ -1,3 +1,5 @@
+import Foundation
+
 /// What the app remembers outside the page: whose reviews it counts, their times, and the reminder.
 /// The session itself is not here. Moments are seconds since 1970.
 public struct PhoneRecord: Codable, Equatable {
@@ -87,12 +89,12 @@ public struct PhoneRecord: Codable, Equatable {
         due = list
     }
 
-    public func count(_ now: Int64) -> DueCount {
-        DueCount.at(account, due: due, contact: contact, now: now)
+    public func count(_ now: Int64, zone: TimeZone = .current) -> DueCount {
+        DueCount.at(account, due: due, contact: contact, now: now, zone: zone)
     }
 
-    public func widget(_ now: Int64) -> WidgetPlan {
-        WidgetPlan.make(account, due: due, contact: contact, now: now)
+    public func widget(_ now: Int64, zone: TimeZone = .current) -> WidgetPlan {
+        WidgetPlan.make(account, due: due, contact: contact, now: now, zone: zone)
     }
 
     /// When the app may ask the site by itself again: at most once in 20 hours.
@@ -126,11 +128,11 @@ public struct PhoneRecord: Codable, Equatable {
         public let count: DueCount
     }
 
-    /// The reminders of the days ahead, each with what is known now about its moment. A day with nothing due gets none.
-    public func notices(from now: Int64, moments: [ReminderClock.Moment]) -> [Notice] {
+    /// The reminders of the days ahead, each with what is known now about its moment. A day with nothing to do gets none.
+    public func notices(from now: Int64, moments: [ReminderClock.Moment], zone: TimeZone = .current) -> [Notice] {
         if !reminderWanted || account == .out { return [] }
         if account == .ended, let told = endedNotice, told <= now { return [] }
-        let all = moments.map { Notice(moment: $0, count: count($0.at)) }.filter(\.count.worthAReminder)
+        let all = moments.map { Notice(moment: $0, count: count($0.at, zone: zone)) }.filter(\.count.worthAReminder)
         return account == .ended ? Array(all.prefix(1)) : all
     }
 

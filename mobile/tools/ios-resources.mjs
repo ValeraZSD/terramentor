@@ -27,15 +27,17 @@ const SHARED = {
     sign_in_again: 'sign_in_again',
     signed_out: 'signed_out',
     signed_in_as: 'signed_in_as %@',
-    due_nothing: 'due_nothing',
-    due_time: 'due_time',
-    due_unit: 'due_unit',
+    today_done: 'today_done',
+    today_time: 'today_time',
     widget_label: 'widget_label',
     widget_description: 'widget_description',
     share_not_pdf: 'share_not_pdf',
     share_too_big: 'share_too_big',
     share_failed: 'share_failed',
 };
+
+/** The same for the words that go with a number, which here is a part of the key. */
+const COUNTED = ['topics_today', 'due_count', 'topics_unit', 'cards_unit', 'topics_short', 'cards_short'];
 
 /** Words only the iPhone needs: a share sheet cannot open its app there, and the phone asks for a reason before the camera and the microphone. */
 const OWN = {
@@ -152,13 +154,14 @@ function words() {
     for (const [name, key] of Object.entries(SHARED)) {
         app[key] = every(name, (l) => android[l].texts[name] && unit(android[l].texts[name].replaceAll('%s', '%@')));
     }
-    app['due_count %lld'] = every('due_count', (l) => android[l].plurals.due_count && {
-        variations: { plural: Object.fromEntries(Object.entries(android[l].plurals.due_count).map(([many, text]) => [many, unit(text.replaceAll('%s', '%lld'))])) },
-    });
+    for (const name of COUNTED) {
+        app[`${name} %lld`] = every(name, (l) => android[l].plurals[name] && {
+            variations: { plural: Object.fromEntries(Object.entries(android[l].plurals[name]).map(([many, text]) => [many, unit(text.replaceAll('%s', '%lld'))])) },
+        });
+    }
     return {
         'Shared/Localizable.xcstrings': catalog(app),
         'App/InfoPlist.xcstrings': catalog(texts(REASONS)),
-        'Share/InfoPlist.xcstrings': catalog({ CFBundleDisplayName: every('share_label', (l) => unit(android[l].texts.share_label)) }),
     };
 }
 

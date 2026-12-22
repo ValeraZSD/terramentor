@@ -13,6 +13,13 @@ enum Reminders {
     private static let center = UNUserNotificationCenter.current()
     private static let names = (0..<ReminderClock.days).map { "reviews-\($0)" }
 
+    private static let goalKey = "goal"
+
+    /// Where a tap on the reminder leads.
+    static func goal(_ response: UNNotificationResponse) -> DueCount.Goal {
+        (response.notification.request.content.userInfo[goalKey] as? String).flatMap(DueCount.Goal.init(rawValue:)) ?? .today
+    }
+
     static func permission() async -> Permission {
         switch await center.notificationSettings().authorizationStatus {
         case .notDetermined: return .ask
@@ -35,7 +42,8 @@ enum Reminders {
         for (name, notice) in zip(names, notices) {
             let content = UNMutableNotificationContent()
             content.title = Words.of(notice.count)
-            if notice.count.words == .signInAgain { content.body = String(localized: "signed_out") }
+            if let body = notice.count.words == .signInAgain ? String(localized: "signed_out") : Words.rest(notice.count) { content.body = body }
+            content.userInfo = [goalKey: notice.count.goal.rawValue]
             content.sound = .default
             // The clock on the phone, wherever it is by then.
             let trigger = UNCalendarNotificationTrigger(dateMatching: notice.moment.clock, repeats: false)

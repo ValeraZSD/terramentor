@@ -22,7 +22,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        SceneDelegate.phone?.review()
+        SceneDelegate.phone?.go(to: Reminders.goal(response))
         completionHandler()
     }
 }
@@ -36,9 +36,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
-        let asked = options.notificationResponse != nil || Self.asksForReview(options.urlContexts)
+        let asked = options.notificationResponse.map { Reminders.goal($0) } ?? Self.goal(options.urlContexts)
         let before = session.stateRestorationActivity?.userInfo?["path"] as? String
-        let phone = PhoneViewController(path: asked ? "/review" : before)
+        let phone = PhoneViewController(path: asked?.rawValue ?? before)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = phone
         window.makeKeyAndVisible()
@@ -47,12 +47,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
-        if Self.asksForReview(contexts) { Self.phone?.review() }
+        if let goal = Self.goal(contexts) { Self.phone?.go(to: goal) }
     }
 
     /// The widget's address. The app has no scheme of its own on the phone, so no other app can send one.
-    private static func asksForReview(_ contexts: Set<UIOpenURLContext>) -> Bool {
-        contexts.contains { $0.url.absoluteString == Site.pageOrigin + "/review" }
+    private static func goal(_ contexts: Set<UIOpenURLContext>) -> DueCount.Goal? {
+        let addresses = contexts.map(\.url.absoluteString)
+        return DueCount.Goal.allCases.first { addresses.contains(Site.pageOrigin + $0.rawValue) }
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {

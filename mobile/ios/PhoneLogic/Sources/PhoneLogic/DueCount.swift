@@ -1,4 +1,6 @@
-/// What the widget and the reminder may say about reviews at one moment.
+import Foundation
+
+/// What the widget and the reminder may say about today.
 public struct DueCount: Equatable {
 
     public enum Account: String, Codable {
@@ -10,43 +12,62 @@ public struct DueCount: Equatable {
         case signIn
         /// The site ended the session.
         case signInAgain
-        /// `count` reviews.
+        /// `topics` and `cards`; one of them can be 0.
         case count
         case nothing
-        /// Reviews, without a number: the last contact is too old for one.
+        /// Something, without a number: the last contact is too old for one.
         case time
+    }
+
+    /// Where a tap leads: the page's address.
+    public enum Goal: String, CaseIterable {
+        case review = "/review"
+        /// Today with the list of its topics open (PhoneGate.tsx).
+        case today = "/?topics"
     }
 
     static let freshSeconds: Int64 = 26 * 3600
     /// A phone's clock may run this far behind the site's.
     private static let clockSlackSeconds: Int64 = 600
 
+    /// For the phone's list of widgets.
+    public static let sample = DueCount(words: .count, topics: 3, cards: 12)
+
     public let words: Words
-    public let count: Int64
+    /// Planned for today.
+    public let topics: Int64
+    /// To review now.
+    public let cards: Int64
 
     /// - Parameters:
-    ///   - due: the stored review times
+    ///   - due: what the site told
     ///   - contact: when the site last answered
-    public static func at(_ account: Account, due: DueTimes?, contact: Int64, now: Int64) -> DueCount {
+    ///   - zone: the phone's: its day is the learner's
+    public static func at(_ account: Account, due: DueTimes?, contact: Int64, now: Int64, zone: TimeZone) -> DueCount {
         switch account {
-        case .out: return DueCount(words: .signIn, count: 0)
-        case .ended: return DueCount(words: .signInAgain, count: 0)
+        case .out: return DueCount(words: .signIn, topics: 0, cards: 0)
+        case .ended: return DueCount(words: .signInAgain, topics: 0, cards: 0)
         case .in: break
         }
-        guard let due else { return DueCount(words: .time, count: 0) }
-        let count = due.dueBy(now)
+        guard let due else { return DueCount(words: .time, topics: 0, cards: 0) }
+        let topics = due.topicsOn(PhoneDay.of(now, zone: zone))
+        let cards = due.dueBy(now)
         let fresh = now - contact <= freshSeconds && contact - now <= clockSlackSeconds && now <= due.until
-        if !fresh { return DueCount(words: .time, count: count) }
-        return DueCount(words: count == 0 ? .nothing : .count, count: count)
+        return DueCount(words: !fresh ? .time : topics == 0 && cards == 0 ? .nothing : .count, topics: topics, cards: cards)
     }
 
-    /// Whether a reminder has something to say. A stored list that holds nothing due is no reason to ring, however old.
-    public var worthAReminder: Bool { words == .signInAgain || count > 0 }
+    /// The learner is taken to the review when it is all there is, and otherwise to Today.
+    public var goal: Goal { topics == 0 && cards > 0 ? .review : .today }
+
+    /// Whether a reminder has something to say. A stored list that holds nothing to do is no reason to ring, however old.
+    public var worthAReminder: Bool { words == .signInAgain || topics > 0 || cards > 0 }
 
     /// The next moment the words can change by themselves, or nil.
-    static func nextChange(_ account: Account, due: DueTimes?, contact: Int64, now: Int64) -> Int64? {
-        guard account == .in, let due, at(account, due: due, contact: contact, now: now).words != .time else { return nil }
-        let moments: [Int64?] = [due.nextAfter(now), contact + freshSeconds + 1, due.until + 1]
+    static func nextChange(_ account: Account, due: DueTimes?, contact: Int64, now: Int64, zone: TimeZone) -> Int64? {
+        guard account == .in, let due, at(account, due: due, contact: contact, now: now, zone: zone).words != .time else { return nil }
+        let today = PhoneDay.of(now, zone: zone)
+        let midnight = due.topicsOn(today + 1) == due.topicsOn(today) ? nil : PhoneDay.moment(today + 1, zone: zone)
+        let moments: [Int64?] = [due.nextAfter(now), midnight, contact + freshSeconds + 1, due.until + 1]
         return moments.compactMap { $0 }.filter { $0 > now }.min()
     }
 }
@@ -67,13 +88,13 @@ public struct WidgetPlan: Equatable {
     /// The words change again after the last look, so the phone has to ask for more.
     public let goesOn: Bool
 
-    public static func make(_ account: DueCount.Account, due: DueTimes?, contact: Int64, now: Int64, most: Int = 60) -> WidgetPlan {
-        var looks = [Look(at: now, count: DueCount.at(account, due: due, contact: contact, now: now))]
+    public static func make(_ account: DueCount.Account, due: DueTimes?, contact: Int64, now: Int64, zone: TimeZone, most: Int = 60) -> WidgetPlan {
+        var looks = [Look(at: now, count: DueCount.at(account, due: due, contact: contact, now: now, zone: zone))]
         var last = now
-        while let change = DueCount.nextChange(account, due: due, contact: contact, now: last) {
+        while let change = DueCount.nextChange(account, due: due, contact: contact, now: last, zone: zone) {
             if looks.count == most { return WidgetPlan(looks: looks, goesOn: true) }
             last = max(change, last + leastSeconds)
-            looks.append(Look(at: last, count: DueCount.at(account, due: due, contact: contact, now: last)))
+            looks.append(Look(at: last, count: DueCount.at(account, due: due, contact: contact, now: last, zone: zone)))
         }
         return WidgetPlan(looks: looks, goesOn: false)
     }

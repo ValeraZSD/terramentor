@@ -21,7 +21,6 @@
 		41BEBA584474AC4ED7884025 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C0C64E52E14C76CA628D97AB /* Assets.xcassets */; };
 		48CBEACF5D4BEDEFE4106588 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1049A739BB9365579F2F47CF /* Localizable.xcstrings */; };
 		4B5BCF439FF79FB33FC1A498 /* PhoneShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AF81843848E31DDFB74B7E7B /* PhoneShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		57628945FAAA97591A709FBE /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 4478AE260DA27BA117C15770 /* InfoPlist.xcstrings */; };
 		596E7E22D2FC13C0D5E0B52E /* Client in Resources */ = {isa = PBXBuildFile; fileRef = 46304C92626D71E5545FF090 /* Client */; };
 		654276077C52E46BE2196B5D /* PhoneFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74BECAD637A2B63DA80D6ABF /* PhoneFolder.swift */; };
 		6FC5C753F2A5834CAAF0B74D /* PhoneFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74BECAD637A2B63DA80D6ABF /* PhoneFolder.swift */; };
@@ -96,7 +95,6 @@
 		301CB1C50129E3F9420F917C /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 		3C60813D4B0C4AF0944FFF41 /* ShellFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellFiles.swift; sourceTree = "<group>"; };
 		41E58598245C2FD7D41A9090 /* Shared.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Shared.xcassets; sourceTree = "<group>"; };
-		4478AE260DA27BA117C15770 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		46304C92626D71E5545FF090 /* Client */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Client; sourceTree = "<group>"; };
 		49CE1B8E90B2B79614F302B7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		4F1C75585B87786BC428F1F0 /* PhonePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlugin.swift; sourceTree = "<group>"; };
@@ -192,7 +190,6 @@
 			isa = PBXGroup;
 			children = (
 				1DB049FACD6756A1CBD436E5 /* ShareViewController.swift */,
-				4478AE260DA27BA117C15770 /* InfoPlist.xcstrings */,
 				10654B2B0AA6D42EDCBDE54D /* Info.plist */,
 				CC73A1F5D6C3B55FB2A8E781 /* Share.entitlements */,
 			);
@@ -401,7 +398,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				57628945FAAA97591A709FBE /* InfoPlist.xcstrings in Resources */,
 				48CBEACF5D4BEDEFE4106588 /* Localizable.xcstrings in Resources */,
 				BD95028A83524F22681EC3EC /* Shared.xcassets in Resources */,
 			);

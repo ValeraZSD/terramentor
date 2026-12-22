@@ -100,7 +100,7 @@ final class RequestRuleTests: XCTestCase {
     }
 
     func testAPageLeavesOnlyForTheRightPlace() {
-        for url in [page + "/", page + "/review", page + "/project/1?x=/api", "https://learn.example/review"] { XCTAssertEqual(.stay, rule.mainFrameWay(url), url) }
+        for url in [page + "/", page + "/?topics", page + "/review", page + "/project/1?x=/api", "https://learn.example/review"] { XCTAssertEqual(.stay, rule.mainFrameWay(url), url) }
         for url in [page + "/site/sign-in", page + "/api/documents/1/original", page + "/sandbox.html", page + "/projects//", "https://learn.example/site/privacy",
                     "http://learn.example/", "https://en.wikipedia.org/wiki/X", "https://learn.example:8443/"] {
             XCTAssertEqual(.browser, rule.mainFrameWay(url), url)

@@ -4,6 +4,10 @@ import XCTest
 private let noon: Int64 = 1_800_000_000
 private let hour: Int64 = 3600
 private let day: Int64 = 24 * hour
+/// Where it is noon then, on Friday 15 January.
+private let zone = TimeZone(secondsFromGMT: 4 * 3600)!
+private let friday = PhoneDay.of(noon, zone: zone)
+private let midnight = noon + 12 * hour
 
 /// 3 owed at noon, 2 more at one, 5 more at six the next morning.
 private let due = DueTimes(at: noon, owed: 3, when: [noon + hour, noon + 18 * hour], many: [2, 5], until: noon + 60 * day)
@@ -11,12 +15,16 @@ private let none = DueTimes(at: noon, owed: 0, when: [], many: [], until: noon +
 
 final class DueCountTests: XCTestCase {
 
-    private func says(_ words: DueCount.Words, _ count: Int64, _ got: DueCount, line: UInt = #line) {
-        XCTAssertEqual(DueCount(words: words, count: count), got, line: line)
+    private func says(_ words: DueCount.Words, topics: Int64 = 0, _ cards: Int64, _ got: DueCount, line: UInt = #line) {
+        XCTAssertEqual(DueCount(words: words, topics: topics, cards: cards), got, line: line)
     }
 
     private func at(_ list: DueTimes?, contact: Int64 = noon, _ now: Int64) -> DueCount {
-        DueCount.at(.in, due: list, contact: contact, now: now)
+        DueCount.at(.in, due: list, contact: contact, now: now, zone: zone)
+    }
+
+    private func next(_ list: DueTimes?, contact: Int64 = noon, _ now: Int64) -> Int64? {
+        DueCount.nextChange(.in, due: list, contact: contact, now: now, zone: zone)
     }
 
     func testCountsWhatIsOwedAndWhatCameDueSince() {
@@ -47,8 +55,9 @@ final class DueCountTests: XCTestCase {
     }
 
     func testSignedOutHidesEveryNumber() {
-        says(.signIn, 0, DueCount.at(.out, due: due, contact: noon, now: noon))
-        says(.signInAgain, 0, DueCount.at(.ended, due: due, contact: noon, now: noon))
+        let planned = due?.with(topics: [3], from: friday)
+        says(.signIn, 0, DueCount.at(.out, due: planned, contact: noon, now: noon, zone: zone))
+        says(.signInAgain, 0, DueCount.at(.ended, due: planned, contact: noon, now: noon, zone: zone))
     }
 
     func testAReminderRingsOnlyForSomething() {
@@ -57,8 +66,64 @@ final class DueCountTests: XCTestCase {
         XCTAssertFalse(at(none, noon).worthAReminder)
         XCTAssertFalse(at(none, noon + 3 * day).worthAReminder)
         XCTAssertFalse(at(nil, contact: 0, noon).worthAReminder)
-        XCTAssertFalse(DueCount.at(.out, due: due, contact: noon, now: noon).worthAReminder)
-        XCTAssertTrue(DueCount.at(.ended, due: due, contact: noon, now: noon).worthAReminder)
+        XCTAssertFalse(DueCount.at(.out, due: due, contact: noon, now: noon, zone: zone).worthAReminder)
+        XCTAssertTrue(DueCount.at(.ended, due: due, contact: noon, now: noon, zone: zone).worthAReminder)
+    }
+
+    func testTheTopicsAreThoseOfTheDayOnThePhone() {
+        let planned = none?.with(topics: [3, 5, 0], from: friday)
+        says(.count, topics: 3, 0, at(planned, noon))
+        says(.count, topics: 3, 0, at(planned, midnight - 1))
+        says(.count, topics: 5, 0, at(planned, midnight))
+        says(.nothing, 0, at(planned, contact: noon + 20 * hour, midnight + day))
+        says(.count, topics: 3, 5, at(due?.with(topics: [3, 5, 0], from: friday), noon + hour))
+        // The site can be a day ahead of the phone, and then it shows its first day there too.
+        says(.count, topics: 5, 0, at(none?.with(topics: [5, 0, 0], from: friday + 1), noon))
+        // A site that says nothing about topics.
+        says(.count, 3, at(due, noon))
+    }
+
+    func testATapGoesToTheReviewOnlyWhenThereIsNothingElse() {
+        XCTAssertEqual(.review, at(due, noon).goal)
+        XCTAssertEqual(.today, at(due?.with(topics: [1], from: friday), noon).goal)
+        XCTAssertEqual(.today, at(none, noon).goal)
+        XCTAssertEqual(.today, DueCount.at(.ended, due: due, contact: noon, now: noon, zone: zone).goal)
+    }
+
+    func testAnOldPlanStillRingsButGivesNoNumber() {
+        let planned = none?.with(topics: [0, 2, 4], from: friday)
+        XCTAssertFalse(at(planned, noon).worthAReminder)
+        XCTAssertTrue(at(planned, midnight).worthAReminder)
+        XCTAssertEqual(.time, at(planned, noon + 9 * day).words)
+        XCTAssertTrue(at(planned, noon + 9 * day).worthAReminder)
+        XCTAssertFalse(at(none?.with(topics: [3, 5, 0], from: friday), noon + 9 * day).worthAReminder)
+    }
+
+    func testTheWordsChangeAtMidnightWhenTheNextDayHasAnotherCount() throws {
+        XCTAssertEqual(midnight, next(none?.with(topics: [3, 5, 0], from: friday), noon))
+        XCTAssertEqual(noon + hour, next(due?.with(topics: [3, 5, 0], from: friday), noon))
+        XCTAssertEqual(noon + 26 * hour + 1, next(none?.with(topics: [3, 3, 0], from: friday), noon))
+        // Two in the morning is skipped here on 28 March 2027: midnight is still midnight.
+        let amsterdam = try XCTUnwrap(TimeZone(identifier: "Europe/Amsterdam"))
+        let clock = ISO8601DateFormatter()
+        let morning = Int64(try XCTUnwrap(clock.date(from: "2027-03-28T09:00:00+02:00")).timeIntervalSince1970)
+        let after = Int64(try XCTUnwrap(clock.date(from: "2027-03-29T00:00:00+02:00")).timeIntervalSince1970)
+        let spring = DueTimes(at: morning, owed: 0, when: [], many: [], until: morning + 60 * day)?.with(topics: [1, 2, 3], from: PhoneDay.of(morning, zone: amsterdam))
+        XCTAssertEqual(after, DueCount.nextChange(.in, due: spring, contact: morning, now: morning, zone: amsterdam))
+    }
+
+    func testAPlanTheSiteWouldNotSendIsRefused() throws {
+        let list = try XCTUnwrap(due)
+        XCTAssertNil(list.with(topics: [], from: friday))
+        XCTAssertNil(list.with(topics: [1, -1], from: friday))
+        XCTAssertNil(list.with(topics: [10_000_001], from: friday))
+        XCTAssertNil(list.with(topics: Array(repeating: 1, count: 61), from: friday))
+    }
+
+    func testADayIsReadAsItIsWritten() {
+        XCTAssertEqual(friday, PhoneDay.read("2027-01-15"))
+        XCTAssertEqual("2027-01-15", PhoneDay.text(friday))
+        for wrong in ["", "today", "2027-1-15", "2027-02-30", "2027-01-15T08:00:00Z"] { XCTAssertNil(PhoneDay.read(wrong), wrong) }
     }
 
     func testAListTheSiteWouldNotSendIsRefused() {
@@ -80,31 +145,48 @@ final class DueCountTests: XCTestCase {
             XCTAssertThrowsError(try JSONDecoder().decode(DueTimes.self, from: Data(wrong.utf8)), wrong)
         }
     }
+
+    func testReadsThePlanWithTheList() throws {
+        let text = #"{"v":1,"at":"2027-01-15T08:00:00.000Z","owed":0,"due":[],"until":1805184000,"topics":{"from":"2027-01-15","days":[3,5,0]}}"#
+        let read = try JSONDecoder().decode(DueTimes.self, from: Data(text.utf8))
+        XCTAssertEqual(none?.with(topics: [3, 5, 0], from: friday), read)
+        XCTAssertEqual(read, try JSONDecoder().decode(DueTimes.self, from: JSONEncoder().encode(read)))
+        for (part, wrong) in [("2027-01-15\"", "yesterday\""), ("[3,5,0]", "[]"), ("[3,5,0]", "[3,-5]"), ("[3,5,0]", "[\"three\"]"), ("\"from\"", "\"since\"")] {
+            XCTAssertThrowsError(try JSONDecoder().decode(DueTimes.self, from: Data(text.replacingOccurrences(of: part, with: wrong).utf8)), wrong)
+        }
+    }
 }
 
 final class WidgetPlanTests: XCTestCase {
 
     func testEachChangeHasItsLookAndTheLastOneStays() {
-        let plan = WidgetPlan.make(.in, due: due, contact: noon, now: noon)
+        let plan = WidgetPlan.make(.in, due: due, contact: noon, now: noon, zone: zone)
         XCTAssertEqual([noon, noon + hour, noon + 18 * hour, noon + 26 * hour + 1], plan.looks.map(\.at))
-        XCTAssertEqual([3, 5, 10, 10], plan.looks.map(\.count.count))
+        XCTAssertEqual([3, 5, 10, 10], plan.looks.map(\.count.cards))
         // Without a word from the site the number goes, also when the app is never opened again.
         XCTAssertEqual([.count, .count, .count, .time], plan.looks.map(\.count.words))
         XCTAssertFalse(plan.goesOn)
-        XCTAssertEqual([.signIn], WidgetPlan.make(.out, due: due, contact: noon, now: noon).looks.map(\.count.words))
+        XCTAssertEqual([.signIn], WidgetPlan.make(.out, due: due, contact: noon, now: noon, zone: zone).looks.map(\.count.words))
+    }
+
+    func testTheNextDaysTopicsAreThereAtMidnight() {
+        let plan = WidgetPlan.make(.in, due: none?.with(topics: [3, 0, 4], from: friday), contact: noon, now: noon, zone: zone)
+        XCTAssertEqual([noon, midnight, noon + 26 * hour + 1], plan.looks.map(\.at))
+        XCTAssertEqual([3, 0, 0], plan.looks.map(\.count.topics))
+        XCTAssertEqual([.count, .nothing, .time], plan.looks.map(\.count.words))
     }
 
     func testCloseChangesShareALook() {
         let close = DueTimes(at: noon, owed: 0, when: [noon + 10, noon + 20, noon + 30], many: [1, 1, 1], until: noon + 60 * day)
-        let plan = WidgetPlan.make(.in, due: close, contact: noon, now: noon)
+        let plan = WidgetPlan.make(.in, due: close, contact: noon, now: noon, zone: zone)
         XCTAssertEqual([noon, noon + 300, noon + 26 * hour + 1], plan.looks.map(\.at))
-        XCTAssertEqual(3, plan.looks[1].count.count)
+        XCTAssertEqual(3, plan.looks[1].count.cards)
     }
 
     func testALongDayAsksForMore() {
         let times = (1...50).map { noon + Int64($0) * 600 }
         let long = DueTimes(at: noon, owed: 0, when: times, many: times.map { _ in 1 }, until: noon + 60 * day)
-        let plan = WidgetPlan.make(.in, due: long, contact: noon, now: noon, most: 10)
+        let plan = WidgetPlan.make(.in, due: long, contact: noon, now: noon, zone: zone, most: 10)
         XCTAssertEqual(10, plan.looks.count)
         XCTAssertTrue(plan.goesOn)
     }
@@ -127,9 +209,9 @@ final class PhoneRecordTests: XCTestCase {
         record.keepDue(try list(noon, 7), now: noon)
         record.ended()
         record.signedIn(accountId: "a1", email: "a@learn.example")
-        XCTAssertEqual(7, record.count(noon).count)
+        XCTAssertEqual(7, record.count(noon).cards)
         record.signedIn(accountId: "b2", email: "b@learn.example")
-        XCTAssertEqual(DueCount(words: .time, count: 0), record.count(noon))
+        XCTAssertEqual(DueCount(words: .time, topics: 0, cards: 0), record.count(noon))
         XCTAssertEqual(0, record.contact)
     }
 
@@ -177,11 +259,11 @@ final class PhoneRecordTests: XCTestCase {
     func testTheNewerOfTwoListsStays() throws {
         record.keepDue(try list(noon + 60, 4), now: noon + 60)
         record.keepDue(try list(noon, 9), now: noon + 61)
-        XCTAssertEqual(4, record.count(noon + 61).count)
+        XCTAssertEqual(4, record.count(noon + 61).cards)
         // A list from a clock that ran ahead must not block every later one.
         record.keepDue(try list(noon + 9 * day, 1), now: noon + 9 * day)
         record.keepDue(try list(noon + 120, 2), now: noon + 120)
-        XCTAssertEqual(DueCount(words: .count, count: 2), record.count(noon + 120))
+        XCTAssertEqual(DueCount(words: .count, topics: 0, cards: 2), record.count(noon + 120))
     }
 
     func testAsksTheSiteOnceIn20Hours() {
@@ -201,7 +283,7 @@ final class PhoneRecordTests: XCTestCase {
     }
 
     func testIsReadBackAsItWasWritten() throws {
-        record.keepDue(try XCTUnwrap(due), now: noon)
+        record.keepDue(try XCTUnwrap(due?.with(topics: [3, 5, 0], from: friday)), now: noon)
         record.setReminder(true, time: try XCTUnwrap(ClockTime("19:00")))
         record.attempted(noon)
         XCTAssertEqual(record, try JSONDecoder().decode(PhoneRecord.self, from: JSONEncoder().encode(record)))
@@ -226,11 +308,21 @@ final class NoticeTests: XCTestCase {
         let notices = record.notices(from: noon, moments: moments)
         XCTAssertEqual(14, notices.count)
         // Noon here is eight in the morning: this evening still has a number, tomorrow evening has none.
-        XCTAssertEqual(DueCount(words: .count, count: 5), notices[0].count)
+        XCTAssertEqual(DueCount(words: .count, topics: 0, cards: 5), notices[0].count)
         XCTAssertEqual(Array(repeating: DueCount.Words.time, count: 13), notices.dropFirst().map(\.count.words))
     }
 
-    func testADayWithNothingDueStaysSilent() throws {
+    func testANoticeHasTheTopicsOfItsOwnDay() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        record.keepDue(try XCTUnwrap(DueTimes(at: noon + 1, owed: 0, when: [], many: [], until: noon + 60 * day)?.with(topics: [2, 0, 4], from: friday)), now: noon + 1)
+        let notices = record.notices(from: noon + 1, moments: moments, zone: utc)
+        XCTAssertEqual(DueCount(words: .count, topics: 2, cards: 0), notices[0].count)
+        // Tomorrow has none, so it is silent; the days after the plan keep what its last day has.
+        XCTAssertEqual([moments[0]] + moments.dropFirst(2), notices.map(\.moment))
+        XCTAssertEqual(Array(repeating: DueCount.Words.time, count: 12), notices.dropFirst().map(\.count.words))
+    }
+
+    func testADayWithNothingToDoStaysSilent() throws {
         record.keepDue(try XCTUnwrap(DueTimes(at: noon + 1, owed: 0, when: [noon + 3 * day], many: [1], until: noon + 60 * day)), now: noon + 1)
         XCTAssertEqual(moments.filter { $0.at >= noon + 3 * day }, record.notices(from: noon + 1, moments: moments).map(\.moment))
     }

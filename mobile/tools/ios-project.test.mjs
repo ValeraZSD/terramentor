@@ -1,4 +1,4 @@
-// What can be said about the iPhone project without a Mac: node --test mobile/tools/
+// What can be said about the iPhone project without a Mac: node --test "mobile/tools/*.test.mjs"
 //
 // The project file is read as Xcode reads it (an old-style property list), the property lists as
 // XML, and both are held against the files on the disk and what the Swift code asks for.

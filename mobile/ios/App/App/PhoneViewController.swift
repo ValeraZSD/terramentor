@@ -149,8 +149,8 @@ final class PhoneViewController: CAPBridgeViewController {
     }
 
     /// A reminder or the widget was tapped.
-    func review() {
-        if screenUp { tell("tm:review") } else if path != "/review" { open("/review") }
+    func go(to goal: DueCount.Goal) {
+        if screenUp { tell(goal == .review ? "tm:review" : "tm:today") } else if path != goal.rawValue { open(goal.rawValue) }
     }
 
     /// The view above everything else.
