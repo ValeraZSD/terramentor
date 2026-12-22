@@ -186,7 +186,7 @@ export function courseWriter(projectId, nodes = []) {
         if (w) return w;
     }
     const inCourse = 'node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)';
-    const row = stmt(`SELECT meta FROM feed_items WHERE ${inCourse} AND kind IN ('lesson', 'question', 'reask', 'practice') LIMIT 1`).get(projectId);
+    const row = stmt(`SELECT meta FROM feed_items WHERE ${inCourse} AND kind IN ('lesson', 'question', 'reask', 'practice') AND status <> 'skipped' LIMIT 1`).get(projectId);
     if (row) return { model: stampModel(safeParse(row.meta, {})) };
     for (const table of ['live_quizzes quizzes', 'live_flashcards flashcards']) {
         for (const r of stmt(`SELECT generated_by FROM ${table} WHERE ${inCourse} AND generated_by IS NOT NULL`).iterate(projectId)) {

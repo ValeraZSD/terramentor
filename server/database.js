@@ -1197,7 +1197,7 @@ try {
   // A missed question written again in other words (server/reask.js) is asked
   // in the next sitting even if its topic closed; one never asked is dropped
   // long after its miss stopped counting.
-  db.prepare(`DELETE FROM feed_items WHERE kind = 'reask' AND status <> 'consumed' AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')`).run();
+  db.prepare(`DELETE FROM feed_items WHERE kind = 'reask' AND status <> 'consumed' AND julianday(created_at) < julianday('now', '-30 days')`).run();
 
   // One slot per (node, kind, seq), enforced by the database rather than by
   // check-then-insert: the server is not the only writer

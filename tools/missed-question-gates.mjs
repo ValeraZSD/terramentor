@@ -663,6 +663,8 @@ section('reports, sweeps, the page that holds the cards');
     const [fresh, old] = [missed(s, 0).row, missed(s, 1).row];
     answer(s.questions[2], s.nodeId, true);
     db.prepare("UPDATE feed_items SET created_at = datetime('now', '-40 days') WHERE id = ?").run(old);
+    // A minute short of the limit, on the limit's own day: kept, whatever format the stamp is in.
+    db.prepare("UPDATE feed_items SET created_at = datetime('now', '-30 days', '+1 minute') WHERE id = ?").run(fresh);
     db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(s.nodeId);
     const { execFileSync } = await import('node:child_process');
     execFileSync(process.execPath, ['--input-type=module', '-e', `const { default: db } = await import(${JSON.stringify(B + 'database.js')}); db.close();`], { env: process.env, stdio: 'pipe' });
