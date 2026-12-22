@@ -20,7 +20,7 @@
 // never rewritten: `follow_ups` holds the questions and answers before it,
 // `question` the one it asked.
 import db from './database.js';
-import { answerId, answerIs, answerIsKept, answerIso } from './answerTime.js';
+import { answerId, answerIs, answerIsKept, answerIsOn, answerIso } from './answerTime.js';
 import { ANSWER_FORMATS, hasUsableKey } from './answerFormats.js';
 import { drawFromNode } from './questionLog.js';
 import { headStartFor } from './headStart.js';
@@ -122,8 +122,8 @@ const REF = /^(fi:[1-9]\d{0,11}|q:[0-9a-f-]{8,64})$/i;
 /** Does a ref name one of this topic's questions: its feed row, or a bank entry by uuid? */
 function refBelongs(nodeId, ref) {
     const [kind, id] = [ref.slice(0, ref.indexOf(':')).toLowerCase(), ref.slice(ref.indexOf(':') + 1)];
-    // A kept answer's question may have been cleared away since; no other
-    // topic's has its number.
+    // The question of an answer sent late may have been cleared away since: its
+    // number is then no row's at all, so it is not another topic's question.
     if (kind === 'fi') return !!feedRefStmt().get(Number(id), nodeId) || (answerIsKept() && !feedRowStmt().get(Number(id)));
     return !!bankRefStmt().get(nodeId, id);
 }
@@ -138,7 +138,8 @@ const storedRef = (ref) => (ref.toLowerCase().startsWith('fi:') ? 'feed' : ref);
 /**
  * Record a topic's pre-question round, once. `items` are refs and whether
  * each answer matched its key (null: left blank); nothing else is kept, and
- * nothing here writes evidence. A second record for the topic is a no-op.
+ * nothing here writes evidence. A topic has one round: a second one writes
+ * nothing, and a kept one that comes second (server/answerTime.js) is refused.
  */
 export function recordPreQuestions(nodeId, { outcome, items }) {
     if (!PRE_OUTCOMES.has(outcome)) return apiError('outcome must be answered or skipped');
@@ -150,21 +151,25 @@ export function recordPreQuestions(nodeId, { outcome, items }) {
         const correct = outcome === 'answered' && typeof it.correct === 'boolean' ? it.correct : null;
         clean.push({ ref: it.ref, correct });
     }
+    const subject = `node:${nodeId}`;
+    if (recordedOnce('pre_questions', answerId(), subject)) return { duplicate: true };
     if (!nodeStmt().get(nodeId)) return { missing: true };
     // Only this topic's own questions are kept: a ref to anything else is dropped.
     const kept = clean.filter(it => refBelongs(nodeId, it.ref));
     const done = db.transaction(() => {
         if (askedStmt().get(nodeId)) return { duplicate: true };
-        insertPreStmt().run(
-            nodeId, outcome, kept.length,
-            kept.filter(i => i.correct !== null).length,
-            kept.filter(i => i.correct === true).length,
-            JSON.stringify(kept.map(i => ({ ref: storedRef(i.ref), correct: i.correct }))),
-            answerIso(),
-        );
-        return { ok: true };
+        return recordOnce('pre_questions', answerId(), () => {
+            insertPreStmt().run(
+                nodeId, outcome, kept.length,
+                kept.filter(i => i.correct !== null).length,
+                kept.filter(i => i.correct === true).length,
+                JSON.stringify(kept.map(i => ({ ref: storedRef(i.ref), correct: i.correct }))),
+                answerIso(),
+            );
+            return { ok: true };
+        }, subject).outcome;
     })();
-    answerIs('recorded');
+    answerIs(done.ok ? 'recorded' : 'refused');
     return done;
 }
 
@@ -214,13 +219,17 @@ const markingOf = (row) => ({
     question: row.question ? { text: row.question, n: followUpsOf(row.follow_ups).length + 1, of: FOLLOW_UPS_MAX } : null,
 });
 
+// Three parts, the third (a topic) left out: the shape of a stream card's
+// subject, which sync translates (server/syncWire.js).
+const explainSubject = (feedItemId) => `explain|fi-${feedItemId}|`;
+
 /**
  * The marking this very request already has, or null: a kept explanation sent
  * a second time is not marked again, whatever has become of the model or the
  * part since. `{ missing: true }` when it was deleted with its topic.
  */
-export function markingAlreadyGiven() {
-    const prior = recordedOnce('explain', answerId());
+export function markingAlreadyGiven(feedItemId) {
+    const prior = recordedOnce('explain', answerId(), explainSubject(feedItemId));
     if (!prior) return null;
     const row = prior.outcome?.marking ? markingStmt().get(prior.outcome.marking) : null;
     return row ? markingOf(row) : { missing: true };
@@ -242,7 +251,7 @@ export function markingAlreadyGiven() {
  */
 export async function markExplanation(feedItemId, explanation, reply = null) {
     const row = lessonRowStmt().get(feedItemId);
-    if (!row) return { missing: true };
+    if (!row || !answerIsOn(row.node_id)) return { missing: true };
     let meta = {};
     try { meta = JSON.parse(row.meta || '{}') || {}; } catch { /* no meta */ }
     const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : 1;
@@ -291,7 +300,7 @@ export async function markExplanation(feedItemId, explanation, reply = null) {
             const id = insertExplainStmt().run(row.node_id, partIndex, account, parsed.verdict, parsed.reason, aiProvenance({ job: 'checks' }),
                 parsed.question, followUps.length ? JSON.stringify(followUps) : null, answerIso()).lastInsertRowid;
             return { marking: explainUuidStmt().get(id).uuid };
-        }, `explain|${partIndex}|${row.node_id}`);
+        }, explainSubject(feedItemId));
         return markingOf(markingStmt().get(outcome.marking));
     } finally {
         if (reply) replying.delete(reply.replyTo);

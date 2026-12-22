@@ -5,7 +5,7 @@ import {
 } from '../mastery.js';
 import { answerIs } from '../answerTime.js';
 import { recordMasteryCheck } from '../masteryCheck.js';
-import { AnswerLogError, logAnswers, readTiming, verdictOf } from '../answerLog.js';
+import { AnswerLogError, isLogged, logAnswers, readTiming, verdictOf } from '../answerLog.js';
 import { getEvidenceTrail } from '../evidenceTrail.js';
 import { masteryCheckTarget } from '../today.js';
 import { generateDailyPlan, getGhostQuestions } from '../dailyPlan.js';
@@ -136,12 +136,16 @@ app.post('/api/answer-log/widget', (req, res) => {
     if (!Number.isInteger(nodeId) || nodeId < 1) return res.status(400).json(apiError('nodeId is required'));
     const attemptId = readAttemptId(req.body?.attemptId);
     if (!attemptId) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
+    if (isLogged('widget', attemptId)) {
+        answerIs('recorded');
+        return res.json({ ok: true, duplicate: true });
+    }
     if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
     const measures = req.body?.measures;
     if (measures != null && (typeof measures !== 'object' || Array.isArray(measures))) return res.status(400).json(apiError('measures must be an object'));
     const build = typeof req.body?.build === 'string' && WIDGET_BUILD.test(req.body.build) ? req.body.build : null;
     try {
-        const written = logAnswers('widget', attemptId, [{
+        logAnswers('widget', attemptId, [{
             nodeId,
             format: 'widget',
             response: req.body?.response ?? null,
@@ -151,7 +155,7 @@ app.post('/api/answer-log/widget', (req, res) => {
             ...readTiming(req.body?.timing),
         }]);
         answerIs('recorded');
-        res.json({ ok: true, ...(written ? {} : { duplicate: true }) });
+        res.json({ ok: true });
     } catch (err) {
         if (err instanceof AnswerLogError) return res.status(400).json(apiError(err.message));
         res.status(500).json(errorBody(err));

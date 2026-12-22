@@ -23,7 +23,7 @@
  *   11  study time counted while there was no connection
  *   12  a photo of written work, marked when it arrives
  *   13  what reads the newest answer reads the newest given, not the last to arrive
- *   14  a request that is not a late answer is unchanged
+ *   14  a request that is not a late answer is unchanged, also one that says it is
  *
  * Scratch library, a stub model on loopback, nothing billed. DB_PATH and
  * VAULT_ROOT are set here, before any server module is imported.
@@ -85,7 +85,9 @@ const section = (s) => console.log(`\n--- ${s} ---`);
 const B = new URL('../server/', import.meta.url).href;
 const { default: db } = await import(B + 'database.js');
 const { createApp } = await import(B + 'app.js');
-const { answerClock, answerIsKept, answerMs, givenMs, OLDEST_ANSWER_MS } = await import(B + 'answerTime.js');
+const { LATE_ANSWERS, answerClock, answerIs, answerIsKept, answerMs, givenMs, OLDEST_ANSWER_MS } = await import(B + 'answerTime.js');
+const { recordOnce } = await import(B + 'mastery.js');
+const { agentMastery } = await import(B + 'agentReads.js');
 const { recordClaim } = await import(B + 'claims.js');
 const { getEvidenceTrail } = await import(B + 'evidenceTrail.js');
 const { softDelete } = await import(B + 'softDelete.js');
@@ -196,6 +198,7 @@ section('2. which time an answer is given, from two clock readings');
     // The clock was put right between the answer and the send, so its two readings do not subtract.
     const slow = -2 * DAY;
     check('a clock put right in between: by its reading at the last contact', given({ at: at + 5 * DAY, sent: now, contact: now - 4 * DAY, offset: -5 * DAY }) === at);
+    check('a clock put right before the answer, not since: by the sending', given({ at, sent: now, contact: now - 4 * DAY, offset: 2 * DAY }) === at);
     check('…also when it was set far back', given({ at: at - 400 * DAY, sent: now, contact: now - 4 * DAY, offset: 400 * DAY }) === at);
     check('never after it arrived', given({ at: now + DAY, sent: now }) === now);
     check('never before the last contact', given({ at: now - 9 * DAY, sent: now, contact: now - 4 * DAY, offset: slow }) === now - 4 * DAY);
@@ -233,7 +236,9 @@ section('3. every row an answer writes is dated then, in its own shape');
     const kept = settingOf('time_zone');
     const far = feedRow(topic('Answered in Tokyo'));
     const farAttempt = randomUUID();
-    const ago = 30 * HOUR;
+    // A moment that is one date in Tokyo and the day before in Amsterdam, whatever the hour now.
+    let ago = 30 * HOUR;
+    while (dateIn(Date.now() - ago, 'Asia/Tokyo') === dateIn(Date.now() - ago - MIN, ZONE)) ago += HOUR;
     await call('POST', '/api/feed/consume', answerTo(far, db.prepare('SELECT node_id FROM feed_items WHERE id = ?').get(far).node_id, farAttempt),
         { ...late(ago, { id: farAttempt }), 'x-time-zone': 'Asia/Tokyo' });
     check('an answer given in another zone is on the date it was there', answersOf(farAttempt)[0]?.day === dateIn(Date.now() - ago, 'Asia/Tokyo'), answersOf(farAttempt)[0]?.day);
@@ -258,28 +263,38 @@ section('3. every row an answer writes is dated then, in its own shape');
     }
     check('…while the edit time stays the server\'s now', near(node.updated_at, 0), node.updated_at);
 
-    const q = topic('Quizzed on Saturday');
-    const qb = bank(q);
-    const qa = randomUUID();
-    await call('POST', `/api/ai/quizzes/${qb.id}/attempt`, { score: 5, total: 5, answers: { 0: 'de' }, asked: qb.asked, attemptId: qa }, late(AGO, { id: qa }));
-    const sat = db.prepare('SELECT created_at AS t FROM quiz_attempts WHERE quiz_id = ?').get(qb.id)?.t;
-    check('a quiz sat then', near(sat, AGO) && SQL_SHAPE.test(sat), sat);
-
-    // The moment of the reply on: what a request leaves running is now again.
-    const seen = {};
+    // The middleware alone, around a route of this gate's own.
+    let route = null;
     const mw = answerClock(() => false);
     const mini = createServer((req, res) => {
         req.get = (h) => req.headers[h.toLowerCase()];
-        mw(req, res, () => {
-            seen.during = [answerIsKept(), answerMs()];
-            res.end('ok');
-            setTimeout(() => { seen.after = [answerIsKept(), answerMs()]; }, 20);
-        });
+        req.path = req.url;
+        mw(req, res, () => route(res));
     });
     await new Promise(r => mini.listen(0, '127.0.0.1', r));
-    await (await fetch(`http://127.0.0.1:${mini.address().port}/`, { method: 'POST', headers: late(AGO) })).text();
+    const through = async (fn) => {
+        route = fn;
+        const res = await fetch(`http://127.0.0.1:${mini.address().port}/study-time`, { method: 'POST', headers: late(AGO) });
+        await res.text();
+        return res.headers.get('x-answer-outcome');
+    };
+    // The moment of the reply on: what a request leaves running is now again.
+    const seen = {};
+    await through((res) => {
+        seen.during = [answerIsKept(), answerMs()];
+        res.end('ok');
+        setTimeout(() => { seen.after = [answerIsKept(), answerMs()]; }, 20);
+    });
     await delay(60);
     check('work the request leaves running after its reply is now', seen.during?.[0] === true && Date.now() - seen.during[1] > AGO - MIN && seen.after?.[0] === false && Date.now() - seen.after[1] < MIN, JSON.stringify(seen));
+    check('what is recorded stays recorded, whatever fails after it', await through((res) => { answerIs('recorded'); answerIs('open'); res.statusCode = 500; res.end(); }) === 'recorded');
+    check('a write that was rolled back is not recorded', await through((res) => {
+        try { db.transaction(() => { recordOnce('feed', 'rolled-back', () => ({ ok: true })); throw new Error('later'); })(); } catch { /* as meant */ }
+        res.end();
+    }) === 'open' && count('answer_attempts', "attempt_id = 'rolled-back'") === 0);
+    for (const status of [401, 403, 408, 429]) {
+        check(`a ${status} is not about the answer: open`, await through((res) => { res.statusCode = status; res.end(); }) === 'open');
+    }
     mini.closeAllConnections(); await new Promise(r => mini.close(r));
 }
 
@@ -301,7 +316,6 @@ section('4. the same answer sent twice counts once, for every kind of answer');
         ['a lesson read', 'POST', '/api/feed/consume', { key: `fi-${l1}`, kind: 'lesson', feedItemId: l1, nodeId: n }],
         ['a drill', 'POST', `/api/nodes/${n}/mastery/drill`, { score: 2, total: 2, drillKey: 'cards', items: [{ k: 'c1', c: true }, { k: 'c2', c: true }] }],
         ['a mastery check', 'POST', `/api/projects/${pid}/mastery/mastery-check`, { ...checkBody(n, b), attemptId: undefined }],
-        ['a quiz', 'POST', `/api/ai/quizzes/${b.id}/attempt`, { score: 5, total: 5, answers: { 0: 'de' }, asked: b.asked }],
         ['a widget\'s attempt', 'POST', '/api/answer-log/widget', { nodeId: n, response: { x: 1 } }],
         ['a pre-question', 'POST', `/api/feed/nodes/${pre}/pre-questions`, { outcome: 'answered', items: [{ ref: `fi:${pq}`, correct: true }] }],
         ['study time', 'POST', '/api/study-time', { flushId: 'flush-late-1', entries: [{ nodeId: n, activity: 'reading', hour, ms: 60_000 }] }],
@@ -309,6 +323,10 @@ section('4. the same answer sent twice counts once, for every kind of answer');
         ['work marked by its writer', 'POST', `/api/paper/${pr}/self-grade`, { metCount: 3 }],
         ['a topic marked done', 'PUT', `/api/nodes/${plain}`, { status: 'completed' }],
     ];
+    // A photo is sent as a form: section 12.
+    const sent = [...kinds.map(([, method, path]) => [method, path]), ['POST', '/api/paper/1/grade']];
+    check('every request an answer may be late in is sent twice here', LATE_ANSWERS.every(([method, path]) => sent.some(([m, p]) => m === method && path.test(p.slice(4)))),
+        String(LATE_ANSWERS.filter(([method, path]) => !sent.some(([m, p]) => m === method && path.test(p.slice(4))))));
     const TABLES = ['mastery_evidence', 'answer_log', 'quiz_attempts', 'question_log', 'sitting_reviews', 'pre_questions', 'explain_backs', 'paper_attempts'];
     const everything = () => ({
         ...Object.fromEntries(TABLES.map(t => [t, count(t, '1')])),
@@ -333,6 +351,13 @@ section('4. the same answer sent twice counts once, for every kind of answer');
             check('  …the second send gets the first one\'s mark, and asks no model', id(first) != null && id(first) === id(second) && modelCalls === calls, `${first.text.slice(0, 140)} / ${second.text.slice(0, 140)}`);
         }
     }
+    const dates = {
+        'the round of first questions': db.prepare('SELECT created_at AS t FROM pre_questions WHERE node_id = ?').get(pre)?.t,
+        'the explanation': db.prepare('SELECT created_at AS t FROM explain_backs WHERE node_id = ?').get(n)?.t,
+        'the mark of one\'s own': db.prepare('SELECT created_at AS t FROM paper_attempts WHERE node_id = ?').get(n)?.t,
+    };
+    for (const [name, t] of Object.entries(dates)) check(`${name} is of then, not of now`, near(t, 2 * DAY) && (name.startsWith('the mark') ? SQL_SHAPE : ISO_SHAPE).test(t), String(t));
+
     // Both sends in flight at once: the reply to the first was only slow.
     const l3 = lessonRow(n, 3);
     const twice = late(DAY);
@@ -348,9 +373,57 @@ section('4. the same answer sent twice counts once, for every kind of answer');
     softDelete('nodes', gone);
     const after = await call('POST', `/api/projects/${pid}/mastery/mastery-check`, { ...checkBody(gone, gb), attemptId: undefined }, h);
     check('a check sent again after its topic was deleted is still recorded', after.outcome === 'recorded' && after.body?.passed === true, `${after.status} ${after.outcome} ${after.text.slice(0, 100)}`);
-    const reused = await call('POST', `/api/nodes/${n}/mastery/drill`, { score: 1, total: 1 }, late(DAY, { id: 'one-id' }));
-    const other = await call('POST', `/api/nodes/${pre}/mastery/drill`, { score: 1, total: 1 }, late(DAY, { id: 'one-id' }));
-    check('one id on two different answers is refused, not swallowed', reused.outcome === 'recorded' && other.status === 409 && other.outcome === 'refused', `${other.status} ${other.outcome}`);
+    for (const [name, ...bodies] of [
+        ['a widget\'s attempt', 'POST', (t) => '/api/answer-log/widget', (t) => ({ nodeId: t, response: 1 })],
+        ['a round of first questions', 'POST', (t) => `/api/feed/nodes/${t}/pre-questions`, () => ({ outcome: 'skipped', items: [] })],
+        ['a drill', 'POST', (t) => `/api/nodes/${t}/mastery/drill`, () => ({ score: 1, total: 1 })],
+    ]) {
+        const [method, path, body] = bodies;
+        const t = topic(`${name}, then deleted`), head = late(DAY);
+        await call(method, path(t), body(t), head);
+        softDelete('nodes', t);
+        const r = await call(method, path(t), body(t), head);
+        check(`…${name} the same`, r.status === 200 && r.outcome === 'recorded', `${r.status} ${r.outcome}`);
+    }
+    const pairs = [
+        ['drills', (t) => ['POST', `/api/nodes/${t}/mastery/drill`, { score: 1, total: 1 }]],
+        ['explanations', (t) => ['POST', `/api/feed/lessons/${lessonRow(t, slot)}/explain`, { text: 'An account.' }]],
+        ['marks of one\'s own', (t) => ['POST', `/api/paper/${paperRow(t)}/self-grade`, { metCount: 1 }]],
+        ['rounds of first questions', (t) => ['POST', `/api/feed/nodes/${t}/pre-questions`, { outcome: 'skipped', items: [] }]],
+        ['topics marked done', (t) => ['PUT', `/api/nodes/${t}`, { status: 'completed' }]],
+    ];
+    for (const [name, request] of pairs) {
+        const head = late(DAY);
+        const one = await call(...request(topic(`One of two ${name}`)), head);
+        const two = await call(...request(topic(`The other of two ${name}`)), head);
+        check(`one id on two different ${name} is refused, not swallowed`, one.outcome === 'recorded' && two.status === 409 && two.outcome === 'refused', `${one.outcome} / ${two.status} ${two.outcome}`);
+    }
+
+    // A topic has one round of first questions; another device's stands.
+    const round = topic('Asked first on two devices');
+    const other = topic('Asked first about another topic');
+    const [cleared, theirs] = [feedRow(round), feedRow(n)];
+    db.prepare('DELETE FROM feed_items WHERE id = ?').run(cleared);
+    for (const [on, ref] of [[round, cleared], [other, theirs]]) {
+        await call('POST', `/api/feed/nodes/${on}/pre-questions`, { outcome: 'answered', items: [{ ref: `fi:${ref}`, correct: true }] }, late(DAY));
+    }
+    const roundOf = (t) => db.prepare('SELECT asked, correct FROM pre_questions WHERE node_id = ?').get(t);
+    const [kept, dropped] = [roundOf(round), roundOf(other)];
+    check('a first question cleared away since keeps its answer', kept?.asked === 1 && kept.correct === 1, JSON.stringify(kept ?? null));
+    check('…and one of another topic does not count', dropped?.asked === 0 && dropped.correct === 0, JSON.stringify(dropped ?? null));
+    const secondRound = await call('POST', `/api/feed/nodes/${round}/pre-questions`, { outcome: 'answered', items: [] }, late(HOUR));
+    check('a second round of first questions is not kept, and is not called recorded', secondRound.outcome === 'refused' && count('pre_questions', 'node_id = ?', round) === 1, String(secondRound.outcome));
+
+    // An answer to the marker's question back.
+    const talk = lessonRow(n, 7);
+    const marked = await call('POST', `/api/feed/lessons/${talk}/explain`, { text: 'A first account.' }, late(DAY));
+    const reply = { replyTo: marked.body?.id, text: 'Because it is common.' };
+    let inFlight = null;
+    beforeReply = async () => { inFlight = await call('POST', `/api/feed/lessons/${talk}/explain`, reply, late(DAY)); };
+    const answered = await call('POST', `/api/feed/lessons/${talk}/explain`, reply, late(DAY));
+    check('a reply that is being marked already: open', inFlight?.status === 400 && inFlight.outcome === 'open', `${inFlight?.status} ${inFlight?.outcome}`);
+    const repeated = await call('POST', `/api/feed/lessons/${talk}/explain`, reply, late(DAY));
+    check('…and the same reply afterwards gets that marking', answered.outcome === 'recorded' && repeated.outcome === 'recorded' && repeated.body?.id === answered.body?.id, `${answered.text.slice(0, 80)} / ${repeated.outcome} ${repeated.text.slice(0, 80)}`);
     db.prepare("DELETE FROM settings WHERE key = 'mastery_gate_mode'").run();
     useAI(false);
 }
@@ -368,6 +441,17 @@ section('5. an older answer arriving after newer ones is counted in its place');
     check('…and not what it would be with the old answer last', y.mastery_score > 0.5, String(y.mastery_score));
     check('…with every answer counted', y.total_attempts === 4 && y.correct_attempts === 3, JSON.stringify(y));
     check('…and fading still runs from the newest', near(y.last_updated, DAY), y.last_updated);
+
+    const [placedInOrder, placedLate] = [topic('Placed, then in order'), topic('Placed, then Monday last')];
+    for (const t of [placedInOrder, placedLate]) db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total) VALUES (?, 'placement', 1, 2)").run(t);
+    for (const [ago, ok] of steps) await answer(placedInOrder, ago, ok);
+    for (const [ago, ok] of [...steps.slice(1), steps[0]]) await answer(placedLate, ago, ok);
+    check('a placement taken today does not stand in the way of it', Math.abs(masteryOf(placedInOrder).mastery_score - masteryOf(placedLate).mastery_score) < 1e-9, `${masteryOf(placedInOrder).mastery_score} / ${masteryOf(placedLate).mastery_score}`);
+    const refit = topic('Estimated with other rates');
+    await answer(refit, 3 * DAY);
+    db.prepare('UPDATE node_mastery SET mastery_score = 0.8 WHERE node_id = ?').run(refit);
+    await answer(refit, DAY);
+    check('an answer that is the newest is added to the estimate as it stands', masteryOf(refit).mastery_score > 0.8, String(masteryOf(refit).mastery_score));
 
     // Where the evidence rows are not the whole story they are not replayed.
     const claimed = topic('An agent claimed on it');
@@ -412,15 +496,13 @@ section('6. what the reply says became of it');
     const gone = await call('POST', `/api/nodes/${n}/mastery/drill`, { score: 1, total: 1 }, late(HOUR));
     check('its topic was deleted: refused', gone.status === 404 && gone.outcome === 'refused', `${gone.status} ${gone.outcome}`);
     const nowhere = await call('POST', '/api/no-such-route', {}, late(HOUR));
-    check('a reply with nothing to say about it never says recorded', nowhere.outcome !== 'recorded' && nowhere.outcome != null, `${nowhere.status} ${nowhere.outcome}`);
+    check('a reply that knows nothing of it says nothing', nowhere.status === 404 && nowhere.outcome == null, `${nowhere.status} ${nowhere.outcome}`);
     const broken = await send('POST', '/api/feed/consume', '{"kind":', { 'content-type': 'application/json', ...late(HOUR) });
-    check('a body cut short on the way is not refused for good', broken.outcome !== 'recorded', `${broken.status} ${broken.outcome}`);
-    const q = topic('Its quiz went');
-    const b = bank(q);
-    db.prepare('DELETE FROM quizzes WHERE id = ?').run(b.id);
-    const quiz = await call('POST', `/api/ai/quizzes/${b.id}/attempt`, { score: 5, total: 5, answers: {}, asked: b.asked }, late(HOUR));
-    check('its quiz was deleted for good: refused, not an error sent again for ever', quiz.status === 404 && quiz.outcome === 'refused', `${quiz.status} ${quiz.outcome}`);
-    for (const [name, raw] of [['not JSON', '{nope'], ['a number', '5'], ['far too long', JSON.stringify({ id: 'x'.repeat(5000) })], ['a bad id', JSON.stringify({ id: 'a b', at: Date.now() - DAY, sent: Date.now() })]]) {
+    check('a body cut short on the way is not refused for good', broken.status === 400 && broken.outcome == null, `${broken.status} ${broken.outcome}`);
+    await call('POST', `/api/nodes/${topic('Its id is no id')}/mastery/drill`, { score: 1, total: 1 }, { 'x-answer': JSON.stringify({ id: 'a b', at: Date.now() - DAY, sent: Date.now() }) });
+    check('a text that is no id is not stored as one', count('answer_attempts', "attempt_id = 'a b'") === 0);
+    for (const [name, raw] of [['not JSON', '{nope'], ['a number', '5'], ['a list', '[1]'], ['far too long', JSON.stringify({ id: 'x'.repeat(5000) })], ['a bad id', JSON.stringify({ id: 'a b', at: Date.now() - DAY, sent: Date.now() })],
+        ['times no clock shows', '{"id":"huge","at":1e308,"sent":-1e308,"contact":-1e308,"offset":1e308}']]) {
         const m = topic(`Header: ${name}`);
         const row = feedRow(m);
         const r = await call('POST', '/api/feed/consume', answerTo(row, m, randomUUID()), { 'x-answer': raw });
@@ -464,6 +546,20 @@ section('8. the row number belongs to something else now');
     const card = Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'a', 'b')").run(mine).lastInsertRowid);
     const wrongCard = await call('POST', '/api/answer-log/widget', { nodeId: mine }, late(DAY, { card: [card, randomUUID()] }));
     check('a card number the same', wrongCard.status === 409 && wrongCard.outcome === 'refused', `${wrongCard.status}`);
+    // Found by a card's number alone: the topic the page names has to be the card's.
+    useAI(true); setSetting('paper_vision', 'never');
+    const onMine = () => late(DAY, { node: [mine, uuidOf('nodes', mine)] });
+    for (const [name, path, body] of [
+        ['a mark of one\'s own', `/api/paper/${paperRow(other)}/self-grade`, { metCount: 4 }],
+        ['an explanation', `/api/feed/lessons/${lessonRow(other)}/explain`, { text: 'An account.' }],
+    ]) {
+        const r = await call('POST', path, body, onMine());
+        check(`${name} does not land on another topic's exercise`, r.status === 404 && r.outcome === 'refused' && evidenceOf(other).length === 0 && count('explain_backs', 'node_id = ?', other) === 0, `${r.status} ${r.outcome}`);
+    }
+    useAI(false);
+    softDelete('nodes', other);
+    const binnedOther = await call('POST', '/api/feed/consume', answerTo(feedRow(other), other, randomUUID()), late(DAY, { node: [other, randomUUID()] }));
+    check('a number a deleted topic has is still that topic\'s', binnedOther.status === 409 && evidenceOf(other).length === 0, `${binnedOther.status}`);
     softDelete('nodes', mine);
     const binned = await call('POST', '/api/feed/consume', answerTo(feedRow(mine), mine, 'binned-1'), late(DAY, { id: 'binned-1', node: [mine, uuidOf('nodes', mine)] }));
     check('a topic in the bin is still itself: its answer comes back with it', binned.outcome === 'recorded' && evidenceOf(mine).length === 2, `${binned.status} ${binned.outcome}`);
@@ -520,6 +616,19 @@ section('11. study time counted while there was no connection');
     const at = Date.now() - 2 * DAY, fast = 3 * HOUR;
     await flush('flush-fast', hourOf(at + fast), { 'x-answer': JSON.stringify({ id: randomUUID(), at: at + fast, sent: Date.now() + fast }) });
     check('hours read off a clock three hours fast are put back', rows().length === 1 && rows()[0].hour === hourOf(at), `${JSON.stringify(rows())}, not ${hourOf(at)}`);
+    // Twenty minutes is no other hour.
+    db.prepare('DELETE FROM study_time WHERE node_id = ?').run(n);
+    await flush('flush-20-min-fast', hourOf(at), { 'x-answer': JSON.stringify({ id: randomUUID(), at: at + 20 * MIN, sent: Date.now() + 20 * MIN }) });
+    check('…and off one twenty minutes fast are left', rows().length === 1 && rows()[0].hour === hourOf(at), `${JSON.stringify(rows())}, not ${hourOf(at)}`);
+    db.prepare('DELETE FROM study_time WHERE node_id = ?').run(n);
+    await flush('flush-half-a-header', hourOf(at), { 'x-answer': JSON.stringify({ id: randomUUID(), at }) });
+    check('…and a header with one clock reading moves none', rows().length === 1 && rows()[0].hour === hourOf(at), `${JSON.stringify(rows())}, not ${hourOf(at)}`);
+    const tooOld = [1, 2].map(() => () => flush('flush-too-old', hourOf(Date.now() - 70 * DAY), late(70 * DAY)));
+    const [old1, old2] = [await tooOld[0](), await tooOld[1]()];
+    check('time nothing of which is counted is refused, the second time too', old1.outcome === 'refused' && old2.outcome === 'refused' && old2.body?.duplicate === false, `${old1.outcome} / ${old2.outcome}`);
+    const deleted = topic('Read, then deleted'); softDelete('nodes', deleted);
+    const partly = await call('POST', '/api/study-time', { flushId: 'flush-partly', entries: [deleted, n].map(nodeId => ({ nodeId, activity: 'reading', hour: hourOf(at), ms: MIN })) }, late(2 * DAY));
+    check('…and time some of which is counted is recorded', partly.outcome === 'recorded' && partly.body?.written === 1 && partly.body?.dropped === 1, partly.text.slice(0, 120));
     db.prepare("INSERT INTO study_time_flushes (id, at) VALUES ('flush-remembered', ?)").run(isoAgo(50 * DAY));
     await flush('flush-other', hourOf(at), late(2 * DAY));
     const ms = rows()[0].active_ms;
@@ -571,6 +680,21 @@ section('12. a photo of written work, marked when it arrives');
     beforeReply = () => delay(150);
     const pair = await Promise.all([photo(both, same), photo(both, same)]);
     check('sent twice at once: one mark, and both sends say recorded', count('paper_attempts', 'feed_item_id = ?', both) === 1 && pair.every(p => p.outcome === 'recorded'), pair.map(p => `${p.outcome} ${p.text.slice(0, 60)}`).join(' / '));
+    // Another answer to the exercise gets there while the model has the photo.
+    const race = paperRow(n);
+    beforeReply = async () => { await call('POST', `/api/paper/${race}/self-grade`, { metCount: 4 }); };
+    const beaten = await photo(race, late(AGO));
+    check('marked elsewhere while the model looked: refused, one mark', beaten.outcome === 'refused' && beaten.body?.duplicate === true && count('paper_attempts', 'feed_item_id = ?', race) === 1, `${beaten.outcome} ${beaten.text.slice(0, 80)}`);
+    // The first send is marked while the second is being looked at, and that look finds nothing.
+    const overlap = paperRow(n), id = late(AGO);
+    let firstSend = null;
+    beforeReply = async () => { firstSend = await photo(overlap, id); pageReadable = false; };
+    const lateLook = await photo(overlap, id);
+    pageReadable = true;
+    check('sent twice, and only one look could read it: both say recorded', firstSend?.outcome === 'recorded' && lateLook.outcome === 'recorded', `${firstSend?.outcome} / ${lateLook.outcome} ${lateLook.text.slice(0, 80)}`);
+    const elsewhere = topic('Another\'s exercise');
+    const theirs = await photo(paperRow(elsewhere), late(AGO, { node: [n, uuidOf('nodes', n)] }));
+    check('a photo does not land on another topic\'s exercise', theirs.status === 404 && theirs.outcome === 'refused' && evidenceOf(elsewhere).length === 0, `${theirs.status} ${theirs.outcome}`);
     useAI(false); setSetting('paper_vision', 'never');
 }
 
@@ -586,6 +710,19 @@ section('13. what reads the newest answer reads the newest given, not the last t
     const trail = getEvidenceTrail(n, { threshold: 0.85, checkPass: 0.8, decayDays: 14 });
     const order = (trail.rows ?? trail.evidence ?? []).map(r => r.score);
     check('the list of what moved a topic', order[0] === 2 && order.at(-1) === 0, JSON.stringify(order));
+
+    const c = topic('Checked twice');
+    const b = bank(c);
+    const sit = (score, ago) => call('POST', `/api/projects/${pid}/mastery/mastery-check`, {
+        ...checkBody(c, b), score, attemptId: undefined,
+        review: b.questions.map((q, i) => ({ question: q, userAnswer: i < score ? 'de' : 'het', correct: i < score })),
+    }, late(ago));
+    await sit(5, DAY);
+    await sit(1, 4 * DAY);
+    const told = agentMastery(c);
+    check('the last check an agent is told of', told?.mastery.lastCheck?.score === 5, JSON.stringify(told?.mastery.lastCheck).slice(0, 200));
+    const lines = (told?.text ?? '').split('\n').filter(l => /mastery check: \d\/5/.test(l));
+    check('…and the list it is given', lines.length === 2 && lines[0].endsWith('5/5'), JSON.stringify(lines));
 }
 
 // ============================================================================
@@ -597,8 +734,14 @@ section('14. a request that is not a late answer is unchanged');
     check('…and is dated now, in the same shapes', near(answersOf(a.attempt)[0].created_at, 0) && ISO_SHAPE.test(answersOf(a.attempt)[0].created_at)
         && near(evidenceOf(n)[0].created_at, 0) && SQL_SHAPE.test(evidenceOf(n)[0].created_at) && SQL_SHAPE.test(masteryOf(n).last_updated));
     const read = await call('GET', '/api/build', undefined, late(DAY));
-    check('a read carries no outcome', read.outcome == null);
-    check('the server says that it dates late answers', read.body?.answerTimes === true, read.text);
+    const sameAddress = await call('GET', `/api/nodes/${n}`, undefined, late(DAY));
+    check('a read carries no outcome, at the address of a late answer either', read.outcome == null && sameAddress.outcome == null, `${read.outcome} / ${sameAddress.status} ${sameAddress.outcome}`);
+    check('the server says that it dates late answers', read.body?.answerTimes === 1, read.text);
+    // A request that is not in the list could count twice, so it is never told "recorded".
+    const q = topic('A quiz with the header');
+    const b = bank(q);
+    const quiz = await call('POST', `/api/ai/quizzes/${b.id}/attempt`, { score: 5, total: 5, answers: { 0: 'de' }, asked: b.asked }, late(3 * DAY));
+    check('any other request with the header is dated now and says nothing of it', quiz.status === 200 && quiz.outcome == null && near(evidenceOf(q)[0]?.created_at, 0) && near(db.prepare('SELECT created_at FROM answer_log WHERE node_id = ?').get(q)?.created_at, 0), `${quiz.status} ${quiz.outcome} ${evidenceOf(q)[0]?.created_at}`);
     const seen = await send('GET', '/api/build', undefined, { origin: EMBEDDER });
     check('a page of another allowed origin may read the outcome', /x-answer-outcome/i.test(seen.headers.get('access-control-expose-headers') || ''), String(seen.headers.get('access-control-expose-headers')));
 }

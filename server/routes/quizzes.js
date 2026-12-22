@@ -4,7 +4,6 @@
 // registers other areas' routes between them and Express matches in registration
 // order. A new route goes in the block it belongs with.
 import db from '../database.js';
-import { answerSql } from '../answerTime.js';
 import { softDelete } from '../softDelete.js';
 import {
     AI_PROMPTS, checkAnswerWithAI, generateResponse, probeAiReachable,
@@ -209,8 +208,8 @@ function writeQuizAttempt(req, score, total) {
     const { answers, ghostResults, asked } = req.body || {};
     // score/total cover only this quiz's *own* (non-ghost) questions, so the node's
     // recorded mastery stays an honest assessment of its own material.
-    const result = db.prepare('INSERT INTO quiz_attempts (quiz_id, score, total, answers, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(req.params.quizId, score, total, JSON.stringify(answers), answerSql());
+    const result = db.prepare('INSERT INTO quiz_attempts (quiz_id, score, total, answers) VALUES (?, ?, ?, ?)')
+        .run(req.params.quizId, score, total, JSON.stringify(answers));
 
     // Remember which questions were asked so the next sitting draws the rest:
     // `asked` for a sampled sitting, else every answered index.
@@ -322,8 +321,6 @@ function logQuizAnswers(req, evidenceId, proven) {
     }));
 }
 
-class QuizGoneError extends Error {}
-
 app.post('/api/ai/quizzes/:quizId/attempt', (req, res) => {
     const attempt = readAttempt(req.body);
     if (!attempt) {
@@ -332,15 +329,10 @@ app.post('/api/ai/quizzes/:quizId/attempt', (req, res) => {
     const attemptId = readAttemptId(req.body.attemptId);
     if (attemptId === undefined) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
     try {
-        const { duplicate, outcome } = recordOnce('quiz', attemptId, () => {
-            // A quiz deleted for good while its sitting was open or kept: a
-            // refusal, not a 500 on the foreign key that is sent again for ever.
-            if (!db.prepare('SELECT 1 FROM quizzes WHERE id = ? /* with deleted */').get(req.params.quizId)) throw new QuizGoneError();
-            return writeQuizAttempt(req, attempt.score, attempt.total);
-        }, `quiz:${Number(req.params.quizId)}`);
+        const { duplicate, outcome } = recordOnce('quiz', attemptId, () => writeQuizAttempt(req, attempt.score, attempt.total),
+            `quiz:${Number(req.params.quizId)}`);
         res.json(duplicate ? { ...outcome, duplicate: true } : outcome);
     } catch (err) {
-        if (err instanceof QuizGoneError) return res.status(404).json(keyed('Quiz not found'));
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }

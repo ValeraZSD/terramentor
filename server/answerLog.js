@@ -133,6 +133,10 @@ export class AnswerLogError extends Error {
 let insert = null;
 let nodeExists = null;
 
+let logged = null;
+/** Is this attempt in the log? For an answer sent again after its topic went. */
+export const isLogged = (surface, attemptId) => !!(logged ??= db.prepare('SELECT 1 FROM answer_log WHERE surface = ? AND attempt_id = ? LIMIT 1')).get(surface, attemptId);
+
 /**
  * Write the answers of one attempt. Call it inside the transaction that writes their
  * evidence: it opens none of its own beyond a savepoint, so a failure here fails that

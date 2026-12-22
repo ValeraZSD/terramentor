@@ -31,7 +31,7 @@ import { createShellFallback } from './shellFallback.js';
 import { dataPaths } from './paths.js';
 import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
-import { ANSWER_OUTCOME_HEADER, answerClock } from './answerTime.js';
+import { ANSWER_OUTCOME_HEADER, LATE_ANSWERS_VERSION, answerClock } from './answerTime.js';
 import { learnerClock } from './studyDay.js';
 import { currentAppIcon, currentManifestColors } from './appIconSettings.js';
 import { assertEveryBlockMounted, mountRoutes, routeTable } from './routes/routeTable.js';
@@ -229,8 +229,9 @@ const headMiddleware = app.takeRoutes();
 // server/index.js).
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '..', 'dist');
-// The row number a kept answer names, now another row's (server/answerTime.js).
-// One in the bin still is itself; one that is gone is the route's to refuse.
+// Does the row number an answer names belong to another row by now
+// (server/answerTime.js)? A row in the bin keeps its number. A number no row has
+// is not another's: the route decides what a missing topic means.
 const ROW_UUID = {
     nodes: 'SELECT uuid FROM nodes WHERE id = ? /* with deleted */',
     flashcards: 'SELECT uuid FROM flashcards WHERE id = ? /* with deleted */',
@@ -246,11 +247,11 @@ const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.jo
 // string) because it is asked on every focus.
 //
 // `null` in a dev checkout: there is no dist and the client ignores null.
-// `answerTimes`: this server dates an answer sent late (server/answerTime.js).
-// One that does not say so would date it now, so a page keeps it for later.
+// `answerTimes`: which answers this server can date when they are sent late
+// (server/answerTime.js). An older server says nothing and would date them now.
 app.get('/api/build', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ buildId: servingSPA ? buildId(path.join(distDir, 'index.html')) : null, answerTimes: true });
+    res.json({ buildId: servingSPA ? buildId(path.join(distDir, 'index.html')) : null, answerTimes: LATE_ANSWERS_VERSION });
 });
 
 if (servingSPA) {

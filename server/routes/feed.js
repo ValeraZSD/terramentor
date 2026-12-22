@@ -184,6 +184,7 @@ app.post('/api/feed/nodes/:nodeId/pre-questions', (req, res) => {
         if (out.missing) return res.status(404).json(keyed('Node not found'));
         res.json({ ok: true, ...(out.duplicate ? { duplicate: true } : {}) });
     } catch (err) {
+        if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
 });
@@ -202,7 +203,7 @@ app.post('/api/feed/lessons/:id/explain', async (req, res) => {
         if (!dontKnow && (!text || text.length > EXPLANATION_MAX)) {
             return res.status(400).json(apiError(`text must be 1 to ${EXPLANATION_MAX} characters`));
         }
-        const given = markingAlreadyGiven();
+        const given = markingAlreadyGiven(id);
         if (given) return given.missing ? res.status(404).json(keyed('Lesson not found')) : res.json(given);
         const ai = getAISettings();
         if (!ai.enabled || !ai.model) {
@@ -219,6 +220,7 @@ app.post('/api/feed/lessons/:id/explain', async (req, res) => {
         }
         res.json(out);
     } catch (err) {
+        if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
 });

@@ -1,9 +1,9 @@
 // /api/paper: paper practice, graded from a photo or by the learner.
 import db from '../database.js';
-import { answerId, answerIs } from '../answerTime.js';
+import { answerId, answerIs, answerIsOn } from '../answerTime.js';
 import { consumeFeedItem } from '../feed.js';
-import { recordedOnce } from '../mastery.js';
-import { decidePaperVision, gradePaperAttempt, recordSelfGrade } from '../paper.js';
+import { AttemptReusedError, recordedOnce } from '../mastery.js';
+import { decidePaperVision, gradePaperAttempt, paperSubject, recordSelfGrade } from '../paper.js';
 import multer from 'multer';
 import vaultStorage from '../vaultStorage.js';
 import { sniffMediaType } from '../fileKinds.js';
@@ -42,11 +42,14 @@ function readTimingField(raw) {
     try { return JSON.parse(raw); } catch { return null; }
 }
 
-/** Load a practice feed_item and its authored exercise, or null. Only one of a live topic. */
+/**
+ * Load a practice feed_item and its authored exercise, or null. Only one of a
+ * live topic, and for a kept answer only one of the topic it was given on.
+ */
 function loadPracticeItem(feedItemId) {
     const row = db.prepare(`SELECT f.* FROM feed_items f JOIN live_nodes n ON n.id = f.node_id
         WHERE f.id = ? AND f.kind = 'practice'`).get(feedItemId);
-    if (!row) return null;
+    if (!row || !answerIsOn(row.node_id)) return null;
     let exercise = null;
     try { exercise = JSON.parse(row.content); } catch { return null; }
     if (!exercise || !Array.isArray(exercise.rubric)) return null;
@@ -94,7 +97,7 @@ function storedPaperResult(feedItemId, uuid = null) {
 
 /** The mark a kept answer already has when it is sent again (server/answerTime.js), or null. */
 function markAlreadyGiven(feedItemId) {
-    const prior = recordedOnce('paper', answerId());
+    const prior = recordedOnce('paper', answerId(), paperSubject(feedItemId));
     return prior ? storedPaperResult(feedItemId, prior.outcome?.attempt ?? null) : null;
 }
 
@@ -154,8 +157,9 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
                 result: { score: grade.score, total: grade.total },
             }).duplicate,
         });
-        // The same answer, sent twice, was marked by its other send meanwhile.
-        const twin = result.status === 'duplicate' ? markAlreadyGiven(feedItemId) : null;
+        // The same answer, sent twice, was marked by its other send meanwhile,
+        // whatever this look at the photo came to.
+        const twin = result.status === 'graded' ? null : markAlreadyGiven(feedItemId);
         if (twin) return res.json(twin);
         if (result.status === 'graded') answerIs('recorded');
         // Its topic deleted during marking: nothing was written, whatever the model said.
@@ -173,6 +177,7 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
         if (taken || result.status === 'unreadable') answerIs('refused');
         res.json(taken ? storedPaperResult(feedItemId) : result);
     } catch (err) {
+        if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
 });
@@ -214,6 +219,7 @@ app.post('/api/paper/:feedItemId/self-grade', (req, res) => {
         answerIs(result.status === 'graded' && !result.duplicate ? 'recorded' : 'refused');
         res.json(result);
     } catch (err) {
+        if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
 });

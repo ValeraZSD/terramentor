@@ -16,7 +16,11 @@
 // `updated_at`, an attempt id) stays the server's now, and so does "today" in
 // a reply (server/studyDay.js).
 //
-// Every reply to such a request carries `X-Answer-Outcome`:
+// `LATE_ANSWERS` lists the requests this holds for. Each of them knows an
+// answer it has had before, so one sent twice counts once. The header means
+// nothing on any other request, which runs now and says nothing about it.
+//
+// The reply carries `X-Answer-Outcome`:
 //
 //   recorded  the answer is in the library, by this send or an earlier one of
 //             the same entry. The page forgets an answer on this word alone: a
@@ -26,6 +30,9 @@
 //             answer. The learner is shown it; sending it again by itself is
 //             no use.
 //   open      not yet: the model is off, or something failed. Send it again.
+//
+// A reply without the word (the password check, a body that did not arrive
+// whole, another program at this address) says nothing either way: keep it.
 //
 // No database here: server/studyDay.js and server/mastery.js both read it.
 
@@ -38,7 +45,20 @@ export const ANSWER_OUTCOME_HEADER = 'X-Answer-Outcome';
 export const ANSWER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** No answer is dated earlier than this before it arrives: past it a clock is wrong, not a learner patient. */
 export const OLDEST_ANSWER_MS = 400 * 86_400_000;
-const HEADER_MAX = 1000;
+/** What a page may send late, under /api. A new line here needs its row in section 4 of tools/answer-time-gates.mjs. */
+export const LATE_ANSWERS = [
+    ['POST', /^\/feed\/consume$/],
+    ['POST', /^\/feed\/nodes\/\d+\/pre-questions$/],
+    ['POST', /^\/feed\/lessons\/\d+\/explain$/],
+    ['POST', /^\/nodes\/\d+\/mastery\/drill$/],
+    ['POST', /^\/projects\/\d+\/mastery\/mastery-check$/],
+    ['POST', /^\/answer-log\/widget$/],
+    ['POST', /^\/paper\/\d+\/(self-)?grade$/],
+    ['POST', /^\/study-time$/],
+    ['PUT', /^\/nodes\/\d+$/],
+];
+/** What `/api/build` calls the list above: a page from another build asks before it relies on it. Up by one when it grows. */
+export const LATE_ANSWERS_VERSION = 1;
 /** A route's own refusal. Anything else (a lock, a limit, a failure) says nothing about the answer. */
 const REFUSALS = new Set([400, 404, 409, 413, 422]);
 
@@ -86,6 +106,12 @@ export const answerSql = () => answerIso().slice(0, 19).replace('T', ' ');
 export const answerId = () => live()?.id ?? null;
 /** How far the page's clock was behind the server's when the answer was given: added to a time the body carries. */
 export const answerClockShift = () => live()?.shift ?? 0;
+/**
+ * Is this the topic the answer was given on? For a route that finds its topic
+ * by the row number of a card, which an older copy of the library may have
+ * handed to a card of another topic. True when the header names no topic.
+ */
+export const answerIsOn = (nodeId) => { const named = live()?.nodeId ?? null; return named === null || named === nodeId; };
 
 /**
  * Say what became of the answer in this request, where the reply's status does
@@ -98,25 +124,26 @@ export function answerIs(outcome) {
 }
 
 function readHeader(raw) {
-    if (raw.length > HEADER_MAX) return {};
     try { const v = JSON.parse(raw); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
 }
 
 /**
- * Express middleware. `isOther(table, id, uuid)` says whether that row number
- * now belongs to another row: an older copy of the library put back hands its
- * numbers out a second time, and an answer must not land on whatever has the
- * number now. An unreadable header dates the answer now; it never refuses it.
+ * Express middleware, mounted on /api. `isOther(table, id, uuid)` says whether
+ * that row number now belongs to another row: an older copy of the library put
+ * back hands its numbers out a second time, and an answer must not land on
+ * whatever has the number now. An unreadable header dates the answer now; it
+ * never refuses it.
  */
 export function answerClock(isOther) {
     return (req, res, next) => {
-        const raw = req.method === 'GET' || req.method === 'HEAD' ? null : req.get(ANSWER_HEADER);
-        if (!raw) return next();
+        const raw = req.get(ANSWER_HEADER);
+        if (!raw || !LATE_ANSWERS.some(([method, path]) => method === req.method && path.test(req.path))) return next();
         const header = readHeader(raw);
         const ms = givenMs(header);
         const store = {
             id: typeof header.id === 'string' && ANSWER_ID.test(header.id) ? header.id : null,
-            ms, shift: Number.isFinite(header.at) ? ms - header.at : 0, outcome: null, res,
+            nodeId: Array.isArray(header.node) && Number.isInteger(header.node[0]) ? header.node[0] : null,
+            ms, shift: Number.isFinite(header.at) && Number.isFinite(header.sent) ? ms - header.at : 0, outcome: null, res,
         };
         const writeHead = res.writeHead;
         res.writeHead = function (...args) {

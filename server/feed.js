@@ -1711,9 +1711,9 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
  * bank question's log row. `attemptId` (see `recordOnce`) makes a replayed bank
  * question, which has no row to guard it, count once.
  *
- * An answer is never dropped because its card is no longer there to be answered
- * (cleared away since, or answered on another device first): it is logged, and
- * is not evidence.
+ * An answer with an id is not dropped because its card is no longer there to be
+ * answered (cleared away since, or answered on another device first): it is
+ * logged, and is not evidence.
  */
 export function consumeFeedItem({ key, kind, feedItemId = null, nodeId = null, result = null, attemptId = null, uuid = null, timing = null }) {
     // The card the id answered: a retry names the same one, a reused id another.
