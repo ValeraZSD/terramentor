@@ -292,6 +292,25 @@ console.log('\n--- GlobalFlashcardReview: the same rules ---');
     m.unmount();
 }
 
+console.log('\n--- taken back with no connection: what waits is no rating ---');
+for (const kind of ['view', 'global']) {
+    for (const [when, first] of [['given with no connection', offline], ['the server has', saved]]) {
+        await reset();
+        const m = globalThis.__mount(kind, mkCards());
+        await flush();
+        const doc = window.document;
+        respond = first;
+        await key(' ');
+        await key('4');
+        respond = offline;
+        await key('z');
+        check(`${kind}, a rating ${when}: only its undo waits, on the card it was for`,
+            text(doc.body).includes('Question 1') && globalThis.__kept().map(a => a.kind).join() === 'undo', globalThis.__kept().map(a => a.kind).join());
+        check('…and the note does not speak of ratings', text(doc.body).includes('Not saved yet.') && !saysKept(doc.body), text(doc.body).slice(-300));
+        m.unmount();
+    }
+}
+
 console.log('\n--- GlobalFlashcardReview: no card on screen, nothing rated ---');
 {
     await reset();

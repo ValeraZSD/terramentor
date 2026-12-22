@@ -200,6 +200,7 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
 
 // Our own words for the states.
 const KEPT = /not saved yet/i;
+const RATINGS_KEPT = /your ratings will be saved once your computer is back/i;
 const WHEN_REACHED = /not saved yet.*when your computer can be reached/i;
 const BY_ITSELF = /not saved yet.*saved by itself/i;
 const KEEP_OPEN = /not saved yet.*keep this page open/i;
@@ -622,7 +623,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait(200);
     check('...by its key too: the rating is kept, nothing is toasted', p.kept().filter(a => a.kind === 'rating').length === 1 && p.toasts().length === 0,
         `${p.kept().length} kept; ${p.toasts().join(' | ')}`);
-    check('...and the review says it is not saved yet', KEPT.test(surface?.textContent ?? ''), surface?.textContent.slice(-200));
+    check('...and the review says that ratings are still to be saved', RATINGS_KEPT.test(surface?.textContent ?? ''), surface?.textContent.slice(-200));
     p.close();
 }
 {

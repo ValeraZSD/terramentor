@@ -43,8 +43,8 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
  * can be reached, or at the next try of one that is there and slow or failing.
  * With an answer this device could not store, the page must stay open for it.
- * `many`: a review session, where it stands under the next card and speaks of
- * the ratings before it.
+ * `many`: ratings of a review session, where it stands under the next card and
+ * speaks of those before it. An undo brings its own card back: not `many`.
  */
 export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
     const { t } = useTranslation();

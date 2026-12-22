@@ -111,6 +111,7 @@ export async function cardsAsRated<C extends Flashcard>(load: () => Promise<C[]>
 /** Does a rating of this card wait to be sent? */
 export const useCardWaits = (cardId: number): boolean =>
     useWaiting(waiting => waiting.some(a => a.kind === 'rating' && a.subject === subjectOf(cardId)));
-/** Does one of these ratings, by name, or its taking back wait to be sent? */
-export const useRatingsWait = (names: readonly string[]): boolean =>
-    useWaiting(waiting => waiting.some(a => names.includes(a.kind === 'undo' ? String(a.body.undo_answer) : a.id)));
+/** Which of these ratings, by name, wait to be sent: ratings, or only the taking back of one? */
+export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | null =>
+    useWaiting(waiting => waiting.some(a => names.includes(a.id)) ? 'ratings'
+        : waiting.some(a => a.kind === 'undo' && names.includes(String(a.body.undo_answer))) ? 'undo' : null);
