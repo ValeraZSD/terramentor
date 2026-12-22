@@ -19,6 +19,8 @@ import { rejectOversizedBody } from '../uploadGuard.js';
 import { ImportError, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
 import { IMPORT_QUESTION_DEPS } from '../courseFiles.js';
 import { BUNDLE_ZIP_LIMITS, BundleRefusal, readBundleCourse, restoreCardMedia, underlying } from '../bundleCourse.js';
+import { NoRoomError, noRoomBody } from '../storageRoom.js';
+import { freeMediaFiles } from '../vaultBlobs.js';
 import { planCourseUpdate } from '../courseMerge.js';
 import { parseSpeechMarks } from '../speechMarks.js';
 import {
@@ -212,6 +214,10 @@ const parseChoices = (raw) => {
 };
 
 const answerRefusal = (res, err) => {
+    if (err instanceof NoRoomError) {
+        res.status(413).json(noRoomBody(err));
+        return true;
+    }
     if (err instanceof UpdateRefusal || err instanceof BundleRefusal) {
         res.status(400).json(errorBody(err, 400));
         return true;
@@ -235,11 +241,12 @@ app.post('/api/course-updates/inspect', UPLOAD_GUARD, updateUpload.single('file'
 }));
 
 app.post('/api/course-updates/commit', UPLOAD_GUARD, updateUpload.single('file'), wrap(async (req, res) => {
+    let read = null;
     try {
         const projectId = Number(req.body?.projectId);
         if (!Number.isInteger(projectId) || projectId <= 0) throw new UpdateRefusal('projectId is required');
         const choices = parseChoices(req.body?.choices);
-        const read = await readUpload(req.file, { withMedia: true });
+        read = await readUpload(req.file, { withMedia: true });
         const twin = twinOf(read.project);
         // The preview was of THIS course; a file of another one is refused
         // rather than written over the wrong course.
@@ -269,6 +276,10 @@ app.post('/api/course-updates/commit', UPLOAD_GUARD, updateUpload.single('file')
     } catch (err) {
         if (answerRefusal(res, err)) return;
         throw err;
+    } finally {
+        // Pictures written for an update that was then refused, failed or
+        // changed nothing: no course names them, so they go.
+        freeMediaFiles([...(read?.mediaByName?.values() ?? [])].filter(m => m.fresh).map(m => m.hash));
     }
 }));
 

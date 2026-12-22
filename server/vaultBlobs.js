@@ -4,7 +4,7 @@
 // file, held by every row naming its hash. A blob is deleted only when no row in
 // `HOLDERS` names it. Every place that drops such a row frees through here.
 import db from './database.js';
-import vaultStorage from './vaultStorage.js';
+import vaultStorage, { mediaStorage } from './vaultStorage.js';
 
 // [table, the column that holds the hash]
 const HOLDERS = [
@@ -31,5 +31,14 @@ export function blobHeld(hash) {
 export function freeVaultBlobs(hashes) {
     for (const hash of new Set((hashes || []).filter(Boolean))) {
         if (!blobHeld(hash)) vaultStorage.remove(hash);
+    }
+}
+
+let mediaHeld = null;
+/** The same for the media store: delete each file no course's `media_files` row names. */
+export function freeMediaFiles(hashes) {
+    mediaHeld ||= db.prepare('SELECT 1 FROM media_files WHERE hash = ? LIMIT 1');
+    for (const hash of new Set((hashes || []).filter(Boolean))) {
+        if (!mediaHeld.get(hash)) mediaStorage.remove(hash);
     }
 }

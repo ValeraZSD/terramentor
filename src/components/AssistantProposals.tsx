@@ -32,8 +32,7 @@ import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
-import { LINK_MAX_BYTES } from '../utils/uploadLimits';
-import { READ_REASON, READ_REASON_OTHER } from './shortCourses/readReasons';
+import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import type { TFunction } from 'i18next';
@@ -1749,7 +1748,7 @@ export function ShortCourseProposals({ shorts, attachments, turnKey, onOpen }: {
                 reason === 'no_ai' ? t("Writing it needs an AI connection.")
                     : reason === 'too_big' ? t("It is too long for one short course. Add it with New course on Courses: it becomes a course in phases.")
                     : reason === 'too_small' ? t("Too little for a course.")
-                    : reason ? t(READ_REASON[reason] ?? READ_REASON_OTHER, { size: Math.round(LINK_MAX_BYTES / 1024 / 1024) })
+                    : reason ? readReason({ ...err.data, reason }, t)
                         : err.message);
         } finally {
             setBusy(null);

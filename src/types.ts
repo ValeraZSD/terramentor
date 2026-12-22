@@ -2360,6 +2360,8 @@ export interface UploadedDocument {
     error?: string;
     messageKey?: string;
     params?: Record<string, unknown>;
+    /** `no_room`: refused before it was written (server/storageRoom.js). */
+    reason?: string;
 }
 
 /**

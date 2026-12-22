@@ -39,7 +39,8 @@ import { structureCall } from './creationCalls.js';
 import { safeFetch } from './netSafety.js';
 import { boundedResponse, readCappedJson } from './httpBody.js';
 import { makeThrottledQueue } from './searchBackends.js';
-import { mediaStorage, sha256 } from './vaultStorage.js';
+import { sha256 } from './vaultStorage.js';
+import { NoRoomError, keepFile, noRoomBody } from './storageRoom.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { appVersion, REPO_URL } from './version.js';
 import { failureFacts, logActivity } from './activityLog.js';
@@ -507,7 +508,7 @@ const fileNameFor = (candidate, ext) => {
 };
 
 function keepPhoto(projectId, row, candidate, buf, type, checkedBy) {
-    const { hash, size } = mediaStorage.put(buf);
+    const { hash, size } = keepFile('media', buf);
     stmt(`INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size)
         VALUES (?, ?, ?, ?, 'image', ?)`).run(projectId, hash, fileNameFor(candidate, type.ext), type.mime, size);
     stmt(`UPDATE node_photos SET status = 'found', hash = ?, width = ?, height = ?, file_title = ?,
@@ -740,6 +741,8 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
                 await findForTopic(projectId, n, run);
             } catch (err) {
                 if (err instanceof ArchiveBusy) { outcome = 'busy'; reason = err.message; break; }
+                // The next photo would not fit either.
+                if (err instanceof NoRoomError) { outcome = 'failed'; reason = noRoomBody(err); facts = 'no room'; break; }
                 if (err?.name === 'AbortError' || run.signal.aborted) break;
                 run.stats.failed++;
                 topicsFailed++;

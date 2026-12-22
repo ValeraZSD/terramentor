@@ -285,7 +285,10 @@ export default function VaultPanel({
             tr("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
         documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
             tr("Only the first part of its text is used: it is longer than one file may be.")));
-        failed.forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
+        // Nothing is wrong with these files, and one sentence holds for them all.
+        const noRoom = failed.filter(f => f.reason === 'no_room');
+        if (noRoom.length) addToast('error', tr("{{count}} files were not added", { count: noRoom.length }), serverText(noRoom[0]));
+        failed.filter(f => f.reason !== 'no_room').forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
     };
 
     const handleDeleteDoc = async (doc: Document) => {

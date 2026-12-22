@@ -56,6 +56,10 @@ export interface ShortReadFail {
     title?: string | null;
     url?: string | null;
     host?: string | null;
+    /** With `no_room` only: the server's own sentence (utils/serverText.ts). */
+    error?: string;
+    messageKey?: string;
+    params?: Record<string, unknown>;
 }
 
 export type ShortRead = ShortReadOk | ShortReadFail;

@@ -39,7 +39,7 @@ import { buildSourceMap, pageSpans, withoutPageMarks } from './sourceMap.js';
 import { claimStaged, discardStaged, loadStaged, stagedLanguage, stagedSummary, stageFile } from './stagedDocuments.js';
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
-import { KeyedError, k } from './clientError.js';
+import { KeyedError, errorFields, k } from './clientError.js';
 import { SHORT_TOPICS } from './courseSize.js';
 import { placeComparison, saveComparison, topicNumber } from './comparisonTopics.js';
 
@@ -73,6 +73,9 @@ export class ShortCourseError extends KeyedError {
         this.extra = extra;
     }
 }
+
+/** A source that was read but did not fit in the library, as the refusal of the course. */
+const noRoomFor = (read) => new ShortCourseError(413, read.messageKey ?? read.error, { reason: 'no_room' }, read.params);
 
 /** A video transcript's time marks, which are not words. */
 const TIME_MARK = /\[\d{1,2}:\d\d(?::\d\d)?\]\s*/g;
@@ -241,6 +244,8 @@ function pickParts(text, map, picks) {
 /** Stage bytes as a file; a file with no text says so and keeps nothing. */
 async function stageBytes(buffer, filename, hint) {
     const staged = await stageFile(buffer, filename, Date.now(), { hint });
+    // Said in its own words: they name the numbers and what makes room.
+    if (staged.reason === 'no_room') return { ok: false, reason: 'no_room', fix: null, title: staged.title, ...errorFields(staged) };
     if (!staged.ok) return { ok: false, reason: staged.reason === 'no_text' ? 'no_text' : 'unreadable', fix: null, title: staged.title };
     return staged;
 }
@@ -396,6 +401,7 @@ export async function createShortCourse(body = {}, { acceptLanguage = '', origin
         if (!bytes) throw new ShortCourseError(404, 'That file is no longer in the conversation.');
         if (!aiConfigured()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
         const read = await readSource({ buffer: bytes, filename: att.name }, { acceptLanguage });
+        if (read.reason === 'no_room') throw noRoomFor(read);
         if (!read.ok) throw new ShortCourseError(422, 'That file has no text to build a course from.', { reason: read.reason, fix: read.fix });
         staged = loadStaged([read.stagedId])[0];
         readHere = true;
@@ -403,6 +409,7 @@ export async function createShortCourse(body = {}, { acceptLanguage = '', origin
     } else if (typeof url === 'string' && url.trim()) {
         if (!aiConfigured()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
         const read = await readSource({ url }, { acceptLanguage, signal });
+        if (read.reason === 'no_room') throw noRoomFor(read);
         if (!read.ok) throw new ShortCourseError(422, 'That link could not be read.', { reason: read.reason, fix: read.fix, title: read.title });
         staged = loadStaged([read.stagedId])[0];
         readHere = true;

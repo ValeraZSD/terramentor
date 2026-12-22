@@ -7,6 +7,8 @@ import { readZipEntry } from './extract.js';
 import { ImportError, normalizeImportProject, normalizeImportTree } from './curriculumSchema.js';
 import { IMPORT_QUESTION_DEPS } from './courseFiles.js';
 import { KeyedError, publicMessage } from './clientError.js';
+import { NoRoomError } from './storageRoom.js';
+import { freeMediaFiles } from './vaultBlobs.js';
 
 /** A bundle refused for what is in it. The message is the answer and the
  *  status is always 400. */
@@ -72,8 +74,8 @@ export async function readBundleCourse(zip) {
 
 /**
  * The cards' media, as the Anki door takes it: only files the cards NAME are read, the type
- * comes from the bytes, and the stored key is the content hash. Blobs are written before the
- * caller's transaction; a failed write leaves orphans the startup sweep frees.
+ * comes from the bytes, and the stored key is the content hash. Files are written before the
+ * caller's transaction, and those this call wrote are taken back when it fails.
  *
  * @param {(bytes: number) => void} charge  counts inflated bytes against the bundle's budget
  * @returns {Promise<Map<string, object>>}  file name -> stored media
@@ -112,6 +114,8 @@ export async function restoreCardMedia(zip, nodes, charge, warnings) {
             if (++done % 25 === 0) await new Promise(r => setImmediate(r));
         }
     } catch (e) {
+        freeMediaFiles([...mediaByName.values()].filter(m => m.fresh).map(m => m.hash));
+        if (e instanceof NoRoomError) throw e;
         throw new BundleRefusal(`Failed to restore card media: ${underlying(e)}`);
     }
     if (mediaSkipped.length) {

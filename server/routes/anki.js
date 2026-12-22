@@ -9,6 +9,7 @@ import {
 } from '../ankiImport.js';
 import multer from 'multer';
 import { mediaStorage } from '../vaultStorage.js';
+import { NoRoomError, noRoomBody } from '../storageRoom.js';
 import { buildProjectApkg } from '../ankiExport.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { routeTable } from './routeTable.js';
@@ -49,6 +50,7 @@ app.post('/api/import/anki/inspect', rejectOversizedBody(512 * 1024 * 1024), ank
         const stagingId = stageImport(parsed);
         res.json({ stagingId, ...buildPreview(parsed) });
     } catch (err) {
+        if (err instanceof NoRoomError) return res.status(413).json(noRoomBody(err));
         console.error('[Anki] inspect failed:', err);
         res.status(400).json(errorBody(err, 400));
     }

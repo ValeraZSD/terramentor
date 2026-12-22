@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import vaultStorage from '../vaultStorage.js';
+import { NoRoomError, keepFile, noRoomBody } from '../storageRoom.js';
 import { kindAgrees, originalKind } from '../fileKinds.js';
 import { dataPaths } from '../paths.js';
 import { makePrivateDir } from '../privateFiles.js';
@@ -194,7 +195,7 @@ app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUplo
                 const keep = keepsOriginal(buffer.length);
                 const refusal = keep ? null : textOnlyRefusal(text);
                 if (refusal) throw new KeyedError(refusal.messageKey, refusal.params);
-                const { hash, size } = keep ? vaultStorage.put(buffer) : { hash: null, size: buffer.length };
+                const { hash, size } = keep ? keepFile('vault', buffer, { text }) : { hash: null, size: buffer.length };
                 // Row, chunks, background index and PDF math recovery; shared
                 // with the staged claim.
                 const { docId, chunkCount } = persistDocument({
@@ -208,6 +209,12 @@ app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUplo
             if (!result) break; // the client went away
             results.push(result);
         } catch (err) {
+            // No row for a file with no room: nothing is wrong with it, and a
+            // row would sit in the list for the learner to clear.
+            if (err instanceof NoRoomError) {
+                results.push({ ok: false, title, status: 'failed', ...noRoomBody(err) });
+                continue;
+            }
             // Stored and shown beside the file on every visit, with its key so
             // it can be said in the learner's language (storedReason).
             const why = keptBody(err, keyed('Extraction failed'));

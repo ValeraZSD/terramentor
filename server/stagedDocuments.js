@@ -16,7 +16,7 @@ import { extractText, isTruncated, MAX_FILE_BYTES } from './extract.js';
 import { queueRecovery } from './pdfRecovery.js';
 import { buildSourceMap, withoutPageMarks } from './sourceMap.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
-import vaultStorage from './vaultStorage.js';
+import { NoRoomError, keepFile, noRoomBody } from './storageRoom.js';
 import { freeVaultBlobs } from './vaultBlobs.js';
 import { keptBody, keyed } from './clientError.js';
 
@@ -208,7 +208,14 @@ export async function stageFile(buffer, originalname, now = Date.now(), { hint =
     const refusal = keep ? null : textOnlyRefusal(text);
     if (refusal) return { ok: false, title, ...refusal, reason: 'no_text' };
     const map = buildSourceMap({ text, kind, meta, filename: originalname });
-    const { hash, size } = keep ? vaultStorage.put(buffer) : { hash: null, size: buffer.length };
+    let kept = { hash: null, size: buffer.length };
+    try {
+        if (keep) kept = keepFile('vault', buffer, { text });
+    } catch (err) {
+        if (err instanceof NoRoomError) return { ok: false, title, ...noRoomBody(err) };
+        throw err;
+    }
+    const { hash, size } = kept;
     const id = randomUUID();
     db.prepare(`INSERT INTO staged_documents
         (id, title, original_filename, file_type, content, file_hash, file_size, page_count, source_map, created_at)
