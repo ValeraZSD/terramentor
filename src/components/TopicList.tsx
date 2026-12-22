@@ -3,7 +3,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useTranslation } from 'react-i18next';
 import {
-    Circle, Clock, CheckCircle, MinusCircle, FileText, MoreVertical, BookOpen, ArrowUp, ArrowDown,
+    Circle, CircleDot, CheckCircle, MinusCircle, FileText, MoreVertical, BookOpen, ArrowUp, ArrowDown,
     SkipForward, Trash2, FolderPlus, Pencil, Plus, GripVertical,
 } from 'lucide-react';
 import { useStore } from '../store';
@@ -132,7 +132,7 @@ function StatusMark({ node }: { node: TreeNode }) {
     switch (leafStatus(node)) {
         case 'completed': return <CheckCircle className="w-5 h-5 text-green-500" />;
         case 'skipped': return <MinusCircle className="w-5 h-5 text-slate-500 dark:text-slate-400" />;
-        case 'in_progress': return <Clock className="w-5 h-5 text-blue-500" />;
+        case 'in_progress': return <CircleDot className="w-5 h-5 text-blue-500" />;
         default: return <Circle className="w-5 h-5 text-slate-400 dark:text-slate-500" />;
     }
 }

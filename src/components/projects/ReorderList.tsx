@@ -32,7 +32,7 @@ export function ReorderList({ items, sensors, accessibility, onDragStart, onDrag
     return (
         <DndContext sensors={sensors} accessibility={accessibility} collisionDetection={closestCenter} onDragStart={onDragStart} onDragEnd={onDragEnd}>
             <SortableContext items={items.map(p => p.id)} strategy={verticalListSortingStrategy}>
-                <ol data-reorder-list="" aria-label={t("Course order")} className="mx-auto max-w-2xl rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 divide-y divide-slate-200 dark:divide-slate-700">
+                <ol data-reorder-list="" aria-label={t("Course order")} className="mx-auto max-w-2xl rounded-xl border border-line bg-surface divide-y divide-line">
                     {items.map((project, i) => (
                         <ReorderRow
                             key={project.id}
@@ -72,7 +72,7 @@ function ReorderRow({ project, onUp, onDown }: { project: Project; onUp?: () => 
             // seam. Only the end rows follow the list's corners. A dragged or
             // just-dropped row is rounded, so its ring traces a card's edge
             // rather than a square cut out of the list.
-            className={cx('flex items-center gap-2 px-2 py-2 bg-white dark:bg-slate-800', isDragging || flash ? 'rounded-xl' : 'first:rounded-t-xl last:rounded-b-xl', isDragging && 'drag-ring shadow-lg', flash?.className)}
+            className={cx('flex items-center gap-2 px-2 py-2 bg-surface', isDragging || flash ? 'rounded-xl' : 'first:rounded-t-xl last:rounded-b-xl', isDragging && 'drag-ring shadow-lg', flash?.className)}
         >
             {/* The handle is the drag's only start, so the rest of the row
                 scrolls the page under a finger (`touch-none` here alone). */}
@@ -83,14 +83,14 @@ function ReorderRow({ project, onUp, onDown }: { project: Project; onUp?: () => 
                 {...attributes}
                 {...listeners}
                 aria-label={t("Move {{name}}", { name: project.name })}
-                className={cx('shrink-0 grid place-items-center w-10 h-11 rounded-lg touch-none cursor-grab active:cursor-grabbing text-slate-500 dark:text-slate-400', FOCUS_RING)}
+                className={cx('shrink-0 grid place-items-center w-10 h-11 rounded-lg touch-none cursor-grab active:cursor-grabbing text-muted', FOCUS_RING)}
             >
                 <GripVertical className="w-5 h-5" aria-hidden="true" />
             </button>
-            <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white bg-accent" aria-hidden="true">
+            <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-on-accent bg-accent" aria-hidden="true">
                 <ProjectIcon icon={project.icon} className="h-4 w-4" />
             </span>
-            <bdi id={nameId} className="min-w-0 flex-1 line-clamp-2 break-words font-medium leading-snug text-slate-900 dark:text-white" title={project.name}>{project.name}</bdi>
+            <bdi id={nameId} className="min-w-0 flex-1 line-clamp-2 break-words font-medium leading-snug text-strong" title={project.name}>{project.name}</bdi>
             <IconButton label={t("Move earlier")} aria-describedby={nameId} tooltip={false} disabled={!onUp} onClick={onUp} icon={<ArrowUp className="w-4 h-4" />} />
             <IconButton label={t("Move later")} aria-describedby={nameId} tooltip={false} disabled={!onDown} onClick={onDown} icon={<ArrowDown className="w-4 h-4" />} />
         </li>

@@ -18,7 +18,8 @@ import {
     rememberWritten, sendBatchDone, writePhases, writeSections, writeTopics,
 } from '../creationStages.js';
 import { readSizeChoice, sizeForPhaseCount, sizeFromChoice, SIZE_CHOICES } from '../courseSize.js';
-import { decideCourseShape, shapeByChoice } from '../courseShape.js';
+import { courseTime, windowOf } from '../courseTime.js';
+import { decideCourseShape, shapeByChoice, shapeByDate } from '../courseShape.js';
 import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
 import { askFirstLessons } from '../feedGen.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
@@ -39,6 +40,9 @@ import { claimStaged, filesLanguage as filesLanguageOf, loadStaged, StagedClaime
 import {
     briefBlock, creationSources, hasSources, languageCheckBlock, sourceRanges, sourcesSummary, thinkBlock,
 } from '../sourceMaterial.js';
+import { newCoursePace, newCourseTime } from '../pace.js';
+import { readStudyDays, scheduleWindowError } from '../scheduling.js';
+import { studyToday } from '../studyDay.js';
 import { nextProjectPosition, projectFieldError } from './projectRows.js';
 import { routeTable } from './routeTable.js';
 import { apiError, keyed, KeyedError, publicBody } from '../clientError.js';
@@ -308,7 +312,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         }
         if (data.failure) s.failure = data.failure;
         if (data.shape === 'short' || data.shape === 'phased') s.shape = data.shape;
-        if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner') s.shapeBy = data.by;
+        if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner' || data.by === 'date') s.shapeBy = data.by;
         if (data.phase === 'sized' && SIZE_CHOICES.includes(data.size)) s.sizeChoice = data.size;
         if (data.phase === 'topics_written' && Array.isArray(data.topics)) s.topicsWritten = data.topics.length;
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
@@ -604,6 +608,14 @@ app.post('/api/ai/create-project', (req, res) => {
     // Colour and icon by the plain create's rule, before any model call: they
     // were stored as sent. Unset (absent, null, "") still means the default.
     const unset = (v) => v === undefined || v === null || v === '';
+    // The form's date, when it has one: the course's own deadline, and the room
+    // its size is held to (courseTime.js).
+    const deadline = unset(req.body?.deadline) ? null : req.body.deadline;
+    if (deadline !== null) {
+        const windowError = scheduleWindowError(studyToday(), deadline);
+        if (windowError) return res.status(400).json(keyed(windowError));
+    }
+    const time = newCourseTime(deadline);
     const fieldError = projectFieldError({ color: unset(color) ? undefined : color, icon: unset(icon) ? undefined : icon });
     if (fieldError) return res.status(400).json(fieldError);
     // The learner's files, read when dropped into the dialog
@@ -750,9 +762,10 @@ app.post('/api/ai/create-project', (req, res) => {
         // course in phases.
         send({ phase: 'sizing', message: 'Choosing the course size', messageKey: 'Choosing the course size' });
         const words = src.docs.map(d => sourceWords(d.text));
-        const shape = shapeByChoice(sizeChoice, words) ?? await decideCourseShape({
+        const judged = shapeByChoice(sizeChoice, words) ?? await decideCourseShape({
             name: learnerName, goal: learnerDescription, src, words, signal,
         });
+        const shape = shapeByDate(sizeChoice, judged, time);
         send({ phase: 'sized', shape: shape.shape, by: shape.by, size: sizeChoice });
         if (shape.shape === 'short') {
             if (learningCandidates.length || explainCandidates.length) await settleIdentity();
@@ -769,6 +782,8 @@ app.post('/api/ai/create-project', (req, res) => {
                     // Resolved above; one left open was settled by the identity call.
                     language: { code: projectLanguage, learning: learningLanguage, lang: creationLang },
                     rows: stagedRows,
+                    time,
+                    fill: shape.fill === true,
                     signal,
                 });
             } catch (err) {
@@ -813,7 +828,7 @@ app.post('/api/ai/create-project', (req, res) => {
             // Outer scope, so the outline step can read it after this block.
             // The panel shows the notes, never a trace in another language.
             thinkingText = await readPlanningNotes(
-                streamProjectThinking(name, description, signal, { lang: creationLang, sources: thinkBlock(src) }),
+                streamProjectThinking(name, description, signal, { lang: creationLang, sources: thinkBlock(src), time }),
                 chunk => send({ phase: 'thinking', thinkingChunk: chunk }),
             );
             endCall('thinking');
@@ -837,7 +852,7 @@ app.post('/api/ai/create-project', (req, res) => {
         const afterClaim = [];
         const { projectId, claimedDocs } = db.transaction(() => {
             const id = db.prepare(
-                'INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, ai_generating, creation_finished, generated_by, size_choice) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)'
+                'INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, ai_generating, creation_finished, generated_by, size_choice, start_date, deadline, study_days) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)'
             ).run(
                 name.substring(0, 500),
                 (description || name).substring(0, 5000),
@@ -848,6 +863,7 @@ app.post('/api/ai/create-project', (req, res) => {
                 learningLanguage,
                 addProvenanceFields(null, [identity.nameFromAI && 'name', identity.descriptionFromAI && 'description']),
                 sizeChoice,
+                ...windowOf(time),
             ).lastInsertRowid;
             return { projectId: id, claimedDocs: stagedRows.length ? claimStaged(stagedRows.map(row => row.id), id, afterClaim, { all: true }) : new Map() };
         })();
@@ -922,6 +938,7 @@ app.post('/api/ai/create-project', (req, res) => {
             recordSources: sourceRecorder(src, documentIdOf),
             // The form's Size row (courseSize.js): Medium and Full hold the plan.
             sizeChoice,
+            time,
             provenance: null,
             counts: { categories: 0, elements: 0, subElements: 0, resources: 0 },
             // Parts no answer filled (creationStages.js outlineGapsError).
@@ -1136,7 +1153,7 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const project = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished FROM live_projects projects WHERE id = ?').get(projectId);
+    const project = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) return res.status(404).json(keyed('Course not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A course made of cards has no outline to continue'));
     // A course with no phases (written in one call, a failed one-call,
@@ -1214,6 +1231,12 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             projectSummary: project.summary || project.name, lang: getProjectLanguage(projectId), src,
             // The Size row the course was made with (NULL = Auto).
             sizeChoice: readSizeChoice(project.size_choice),
+            // Counted from its first day, as the first run counted it: what is
+            // still to write is part of the same course.
+            time: courseTime({
+                from: project.start_date, deadline: project.deadline,
+                studyDays: readStudyDays(project.study_days), perWeek: newCoursePace().perWeek,
+            }),
             recordSources: sourceRecorder(src, documentIdOf),
             // The links of topics whose phases already exist; a stage that
             // writes nodes stamps them with the model that wrote them.
@@ -1270,6 +1293,9 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // any section or topic. The learner's Size row holds as for the first
         // run (Medium stays medium, Long never drops to small).
         ctx.size ??= sizeFromChoice(ctx.sizeChoice, sizeForPhaseCount(phases.length));
+        // A size read back that way may expect fewer phases than there are, so a
+        // dated course shares its room between the phases it really has.
+        ctx.phasesMade = phases.length;
         ctx.plan ??= phases.map(p => ({ title: p.title }));
         phases.forEach((p, ci) => rememberWritten(ctx, ci, p, kids(p.id), s => kids(s.id)));
 
