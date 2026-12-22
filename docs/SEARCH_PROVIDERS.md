@@ -55,8 +55,8 @@ printed in Settings. There is no code to review and no permission to grant.
   the course's own search words in front of it unless the title already says them ("Rust Move
   Semantics"), then URL-encoded. A course without search words yet puts the name of the
   language it teaches in front instead, and a title too generic to search alone gets the
-  project name appended.
-- `{lang}`: optional. The project's declared study language code (`nl`, `uk`, …), or `en`.
+  course name appended.
+- `{lang}`: optional. The course's declared study language code (`nl`, `uk`, …), or `en`.
   Useful for `https://{lang}.wikipedia.org/...`.
 
 No other placeholder exists, and an unknown one is rejected rather than ignored; a template must
