@@ -40,6 +40,7 @@ const SETTINGS_SCOPE = [
     'src/components/SearchProvidersPanel.tsx',
     'src/components/SecuritySettings.tsx',
     'src/components/ui/SettingRow.tsx',
+    'src/components/ui/List.tsx',
 ];
 
 /** The whole interface, for the casing rule — a shouted label is shouted
@@ -74,7 +75,7 @@ function noShouting(src, file) {
         if (isComment(line)) return;
         if (/\buppercase\b/.test(line)) {
             fail('caps', file, i + 1, 'text-transform: uppercase',
-                'sentence case — see GROUP_CAPTION in ui/SettingRow.tsx');
+                'sentence case — see GROUP_CAPTION in ui/List.tsx');
         }
         // The same thing done in JS, which no class scan would ever see. A file
         // extension or a currency code is not prose and is allowed by name.

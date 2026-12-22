@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
-import { ChevronRight } from 'lucide-react';
+import { ListRow, ListSection } from './ui/List';
 import { useTranslation } from 'react-i18next';
 import { useSettingsSnapshot } from './settings/settingsSnapshot';
 import LearningSettings from './settings/LearningSettings';
@@ -120,7 +120,7 @@ export default function Settings() {
     // on a move between pages of the narrow shape, never on the first load or a
     // resize between the two shapes.
     const headingRef = useRef<HTMLHeadingElement>(null);
-    const listRef = useRef<HTMLUListElement>(null);
+    const listRef = useRef<HTMLElement>(null);
     const lastPage = useRef<{ shown: SettingsSection | null; narrow: boolean } | null>(null);
     useEffect(() => {
         const prev = lastPage.current;
@@ -147,7 +147,7 @@ export default function Settings() {
                 ("contrast.", "minutes."). */}
             <div className={`max-w-4xl mx-auto pb-12 text-pretty ${narrow ? 'p-4' : 'p-6'}`}>
                 <div className={narrow ? 'mb-4' : 'mb-6'}>
-                    <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-slate-900 dark:text-white focus:outline-none">
+                    <h1 ref={headingRef} tabIndex={-1} className="text-title text-strong focus:outline-none">
                         {onSectionPage ? tr(current.label) : tr("Settings")}
                     </h1>
                 </div>
@@ -157,32 +157,23 @@ export default function Settings() {
                         // THE LIST: one row per section, its name, what it
                         // holds, and a chevron that says a page opens.
                         !current && (
-                            <nav aria-label={tr("Settings sections")}>
-                                <ul ref={listRef} className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60 overflow-hidden">
+                            <nav ref={listRef} aria-label={tr("Settings sections")}>
+                                <ListSection list className="mb-0">
                                     {SETTINGS_SECTIONS.map(s => {
                                         const Icon = s.icon;
                                         return (
-                                            <li key={s.id}>
-                                                <button
-                                                    type="button"
-                                                    data-row
-                                                    data-section={s.id}
-                                                    onClick={() => open(s.id)}
-                                                    className="w-full min-h-16 flex items-center gap-3.5 px-4 py-3 text-start transition can-hover:hover:bg-slate-50 dark:can-hover:hover:bg-slate-700/40 active:bg-slate-100 dark:active:bg-slate-700/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                                                >
-                                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent-fg" aria-hidden="true">
-                                                        <Icon className="w-5 h-5" />
-                                                    </span>
-                                                    <span className="min-w-0 flex-1">
-                                                        <span className="block text-base font-medium text-slate-900 dark:text-white">{tr(s.label)}</span>
-                                                        <span className="block text-sm text-slate-500 dark:text-slate-400">{tr(s.summary)}</span>
-                                                    </span>
-                                                    <ChevronRight className="w-5 h-5 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
-                                                </button>
-                                            </li>
+                                            <ListRow
+                                                key={s.id}
+                                                icon={<Icon />}
+                                                label={tr(s.label)}
+                                                hint={tr(s.summary)}
+                                                onOpen={() => open(s.id)}
+                                                data-row
+                                                data-section={s.id}
+                                            />
                                         );
                                     })}
-                                </ul>
+                                </ListSection>
                             </nav>
                         )
                     ) : (
@@ -201,7 +192,7 @@ export default function Settings() {
                                         aria-current={active ? 'page' : undefined}
                                         className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-start transition ${active
                                             ? 'bg-accent/10 text-accent-fg'
-                                            : 'text-slate-600 dark:text-slate-300 can-hover:hover:bg-slate-200/60 dark:can-hover:hover:bg-slate-800'}`}
+                                            : 'text-secondary can-hover:hover:bg-fill-page/60'}`}
                                     >
                                         <Icon className="w-4 h-4 shrink-0" />
                                         {tr(s.label)}

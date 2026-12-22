@@ -42,19 +42,17 @@ const CATEGORIES = [
     { key: 'node' as const, label: k("Topics"), icon: FileText, color: 'text-blue-600 dark:text-blue-400', bg: 'bg-blue-50 dark:bg-blue-950' },
     { key: 'resource' as const, label: k("Resources"), icon: Link, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950' },
     { key: 'document' as const, label: k("Documents"), icon: BookOpen, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950' },
-    { key: 'setting' as const, label: k("Settings"), icon: SettingsIcon, color: 'text-slate-600 dark:text-slate-300', bg: 'bg-slate-100 dark:bg-slate-900' },
+    { key: 'setting' as const, label: k("Settings"), icon: SettingsIcon, color: 'text-secondary', bg: 'bg-canvas' },
 ];
 
-/** A setting's icon chip: the app's own grey, not a project's colour. */
-const SETTING_COLOR = '#64748B';
-
-function getItemColor(item: SearchResultItem): string {
+/** The project's colour; null for a setting, whose chip is the app's own grey. */
+function getItemColor(item: SearchResultItem): string | null {
     switch (item.type) {
         case 'project': return item.color;
         case 'node': return item.projectColor || '#3B82F6';
         case 'resource': return item.projectColor || '#3B82F6';
         case 'document': return item.projectColor || '#3B82F6';
-        case 'setting': return SETTING_COLOR;
+        case 'setting': return null;
     }
 }
 
@@ -186,10 +184,10 @@ function ResultItem({
             onClick={onSelect}
         >
             <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
-                style={{ backgroundColor: color + '20' }}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${color ? '' : 'bg-track/50'}`}
+                style={color ? { backgroundColor: color + '20' } : undefined}
             >
-                <Icon className="w-4 h-4" style={{ color }} />
+                <Icon className={`w-4 h-4 ${color ? '' : 'text-muted'}`} style={color ? { color } : undefined} />
             </div>
             <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-slate-900 dark:text-white truncate">

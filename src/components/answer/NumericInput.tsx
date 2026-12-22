@@ -52,7 +52,7 @@ export default function NumericInput({ question, value, onChange, disabled, resu
                     // rather than running through it.
                     unit ? 'pe-20' : 'pe-3.5',
                     // Settled: the field stops inviting a caret, but stays read.
-                    result && 'bg-slate-50 dark:bg-slate-800 cursor-default',
+                    result && 'cursor-default',
                 )}
             />
             {unit && (

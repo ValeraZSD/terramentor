@@ -34,7 +34,7 @@ export function Field({ label, help, hint, aside, className, children }: FieldSh
             {(label || aside) && (
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-1">
                     {label && (
-                        <label htmlFor={id} className="text-sm font-medium text-slate-900 dark:text-white cursor-pointer">
+                        <label htmlFor={id} className="text-help font-medium text-strong cursor-pointer">
                             {label}
                         </label>
                     )}
@@ -51,9 +51,9 @@ export function Field({ label, help, hint, aside, className, children }: FieldSh
                 it) cannot be counted, so it stays inline as it always was. */}
             {help && (typeof help === 'string'
                 ? <div className="mb-2"><SettingHelp text={help} /></div>
-                : <p className="text-sm text-slate-500 dark:text-slate-400 mb-2">{help}</p>)}
+                : <p className="text-help text-muted mb-2">{help}</p>)}
             {children(id)}
-            {hint && <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">{hint}</p>}
+            {hint && <p className="mt-1.5 text-help text-muted">{hint}</p>}
         </div>
     );
 }
@@ -88,7 +88,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     if (!icon) return field;
     return (
         <div className="relative min-w-0">
-            <span className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 pointer-events-none" aria-hidden="true">
+            <span className="absolute start-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" aria-hidden="true">
                 {icon}
             </span>
             {field}
