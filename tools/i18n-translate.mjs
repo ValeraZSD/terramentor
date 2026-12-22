@@ -90,7 +90,8 @@ function wanted(code) {
     const out = [];
     for (const [key, english] of Object.entries(en)) {
         const m = /^(.*)_(one|other)$/.exec(key);
-        if (!m) { out.push({ key, english, plural: null }); continue; }
+        // `New_course`: "New", said of a course, so the word takes that noun's form.
+        if (!m) { out.push({ key, english, plural: null, of: key.startsWith(`${english}_`) ? key.slice(english.length + 1) : null }); continue; }
         if (m[2] !== 'other') continue;                         // handle each plural key once, from its _other form
         for (const c of cats) out.push({ key: `${m[1]}_${c}`, english: c === 'one' ? (en[`${m[1]}_one`] ?? english) : english, plural: c });
     }
@@ -111,7 +112,7 @@ ${ADDRESS[code] ? '- ' + ADDRESS[code] : ''}
 
 /** What one batch asks: the same words whether they go to an endpoint or into a file. */
 function prompt(lang, code, items) {
-    const list = items.map((it, i) => `${i + 1}. ${JSON.stringify(it.english)}${it.plural ? `  (plural: ${it.plural})` : ''}`).join('\n');
+    const list = items.map((it, i) => `${i + 1}. ${JSON.stringify(it.english)}${it.plural ? `  (plural: ${it.plural})` : ''}${it.of ? `  (said of: ${it.of})` : ''}`).join('\n');
     return {
         system: SYSTEM(lang, code),
         user: `Translate these ${items.length} strings into ${lang}. Answer with a JSON object whose keys are the numbers "1".."${items.length}".\n\n${list}`,
