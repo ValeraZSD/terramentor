@@ -64,7 +64,8 @@ check('Layout draws the bar on a phone only, and not during an exam',
 check('the phone header keeps the update\'s watcher without its button (progress, spoken note, after-update note)',
     /<UpdateControl noButton \/>/.test(layout) && /noButton\)/.test(read('src/components/update/UpdateControl.tsx')));
 check('the top bar keeps its tabs off a phone only (no places twice)',
-    /const tabRail = isGlobalView && !phoneNav/.test(layout));
+    layout.split('shownTabs.map').length === 2 && layout.indexOf(') : (<>') > layout.indexOf('{phoneNav ? (')
+    && layout.indexOf('shownTabs.map') > layout.indexOf(') : (<>'));
 check('the bar is in the page flow, never laid over it',
     barSource !== '' && !/\bfixed\b/.test(barSource.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')));
 check('the page under the bar leaves the bottom safe area to the bar (main pads it only off a phone)',
@@ -95,9 +96,10 @@ const bundle = (await esbuild.build({
         contents: `
             import { useStore } from './src/store';
             import PhoneNavBar from './src/components/PhoneNavBar';
+            ${BASE ? 'const PhoneSearch = () => null;' : "import PhoneSearch from './src/components/PhoneSearch';"}
             import { touchBottomKeep } from './src/components/ui/Popover';
-            import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
-            const mount = (el) => { const r = createRoot(el); act(() => r.render(createElement(PhoneNavBar))); return r; };
+            import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client'; import { MemoryRouter } from 'react-router-dom';
+            const mount = (el, search) => { const r = createRoot(el); act(() => r.render(search ? createElement(MemoryRouter, null, createElement(PhoneSearch)) : createElement(PhoneNavBar))); return r; };
             window.__gate = { useStore, mount, act, touchBottomKeep };`,
         resolveDir: root, loader: 'tsx',
     },
@@ -112,17 +114,17 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r =>
 /** A phone: no hover, so typing hides the bar. `hover` true is a tablet with a mouse.
  *  `keyboard` gives the window a visualViewport whose height says whether the
  *  on-screen keyboard is up (null: no visualViewport, a focused field is typing). */
-function page({ view = 'today', hover = false, updateStatus = null, keyboard = null, wordsFit = true, iconsOnly = false } = {}) {
+function page({ view = 'today', hover = false, updateStatus = null, keyboard = null, wordsFit = true, packedFits = false, iconsOnly = false, search = false, pointer = false } = {}) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><input id="field"><button id="plain">x</button><div id="root"></div></body></html>',
         { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
-    w.matchMedia = (q) => ({ matches: /hover: hover/.test(q) ? hover : false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+    w.matchMedia = (q) => ({ matches: /hover: hover/.test(q) ? hover : /pointer: fine/.test(q) ? pointer : false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     // jsdom lays nothing out: the bar is 64px tall here.
     Object.defineProperty(w.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches?.('[data-phone-nav]') ? 64 : 0; } });
     // A word wider than its cell (`wordsFit` false): the largest text size.
     if (!wordsFit) {
-        Object.defineProperty(w.HTMLElement.prototype, 'scrollWidth', { configurable: true, get() { return this.hasAttribute?.('data-word') ? 100 : 0; } });
+        Object.defineProperty(w.HTMLElement.prototype, 'scrollWidth', { configurable: true, get() { return this.hasAttribute?.('data-word') ? (packedFits && this.children.length ? 40 : 100) : 0; } });
         Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.hasAttribute?.('data-word') ? 50 : 0; } });
     }
     let vv = null;
@@ -143,19 +145,20 @@ function page({ view = 'today', hover = false, updateStatus = null, keyboard = n
     const went = [];
     useStore.setState({ view, updateStatus, phoneNavIconsOnly: iconsOnly, _navigate: (to) => went.push(to) });
     const el = w.document.getElementById('root');
-    act(() => { mount(el); });
+    act(() => { mount(el, search); });
     const nav = () => w.document.querySelector('[data-phone-nav]');
     const places = () => [...(nav()?.querySelectorAll('button[data-place]') ?? [])];
+    const assistant = () => nav()?.querySelector('button[data-place="assistant"]');
     const navH = () => w.document.documentElement.style.getPropertyValue('--phone-nav-h');
     const setKeyboard = (up) => { vv.height = up ? w.innerHeight - 300 : w.innerHeight; vv.dispatchEvent(new w.Event('resize')); };
-    return { w, act, useStore, went, nav, places, navH, setKeyboard, touchBottomKeep: w.__gate.touchBottomKeep };
+    return { w, act, useStore, went, nav, places, assistant, navH, setKeyboard, touchBottomKeep: w.__gate.touchBottomKeep };
 }
 
 section('The places');
 {
     const p = page();
     const names = p.places().map(b => b.getAttribute('data-place'));
-    check('four places, in order: today, projects, atlas, settings', names.join(',') === 'today,projects,atlas,settings', names.join(','));
+    check('four places and then the assistant: today, projects, atlas, settings, assistant', names.join(',') === 'today,projects,atlas,settings,assistant', names.join(','));
     check('the bar is a named navigation landmark', p.nav()?.tagName === 'NAV' && !!p.nav()?.getAttribute('aria-label'));
     check('every place says its name in words (not an icon alone)',
         p.places().every(b => (b.textContent ?? '').trim().length > 1), p.places().map(b => b.textContent).join('|'));
@@ -188,10 +191,55 @@ section('The places');
     const p = page({ wordsFit: false });
     const named = p.places().map(b => [...b.querySelectorAll('span')].find(s => s.textContent?.trim() && !s.querySelector('span')));
     check('a word that does not fit its cell: every place drops to its icon, its name kept for a screen reader',
-        named.length === 4 && named.every(s => s?.className === 'sr-only'), named.map(s => `${s?.textContent}:${s?.className.slice(0, 20)}`).join('|'));
+        named.length === 5 && named.every(s => s?.className === 'sr-only'), named.map(s => `${s?.textContent}:${s?.className.slice(0, 20)}`).join('|'));
     const marks = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
     check('...and the current place\'s mark is a full circle (equal sides, never the pill squeezed)',
-        marks.every(c => /\bh-11\b/.test(c) && /\bw-11\b/.test(c) && /\brounded-full\b/.test(c) && /\bshrink-0\b/.test(c) && !/max-w-full/.test(c)), marks[0]);
+        marks.every(c => /\baspect-square\b/.test(c) && /\bmax-w-11\b/.test(c) && /\brounded-full\b/.test(c) && /\bshrink-0\b/.test(c) && !/max-w-full/.test(c)), marks[0]);
+}
+
+{
+    const p = page({ wordsFit: false, packedFits: true });
+    check('one word too long for a fifth of the bar: cells as wide as their words, every name still shown',
+        p.nav().dataset.cells === 'packed' && p.places().every(b => b.lastElementChild?.className !== 'sr-only' && /\bflex-auto\b/.test(b.className)),
+        `${p.nav().dataset.cells} ${p.places()[0].className}`);
+}
+
+section('The search in the top bar');
+check('on the places it is the field, one level down (a course, a section of Settings) its icon',
+    /\{phoneField \? <PhoneSearch \/> : <SearchBar iconOnly bare \/>\}/.test(layout)
+    && /const phoneField = isGlobalView \|\| \(view === 'settings' && !settingsSection\);/.test(layout));
+for (const wordsFit of [true, false]) {
+    const p = page({ search: true, wordsFit, pointer: true });
+    const b = p.w.document.querySelector('[data-phone-search] button');
+    const words = b?.querySelector('span');
+    check(wordsFit ? 'its words show in a button as wide as its place, with no keycap'
+        : 'words that do not fit are never cut: the icon alone, still named',
+    b?.getAttribute('aria-label') === 'Search…' && !b.querySelector('kbd')
+        && (wordsFit ? /\bw-full\b/.test(b.className) && !/\bhidden\b/.test(words.className) : words?.className === 'hidden'),
+    `${b?.getAttribute('aria-label')} ${b?.className} / ${words?.className}`);
+    await p.act(async () => { b?.click(); await settle(); });
+    check('...and a press opens the search', !!p.w.document.querySelector('[role="dialog"] input'));
+}
+
+section('The assistant');
+{
+    const p = page({ view: 'projects' });
+    const a = () => p.assistant();
+    check('says it opens a dialog, and is never the current place',
+        a()?.getAttribute('aria-haspopup') === 'dialog' && a()?.getAttribute('aria-expanded') === 'false' && !a()?.hasAttribute('aria-current'));
+    await p.act(async () => { a().click(); await settle(); });
+    check('a press opens it over the page, which stays where it was', p.useStore.getState().assistantOpen === true && p.went.length === 0, JSON.stringify(p.went));
+    check('...and the button says so', a()?.getAttribute('aria-expanded') === 'true');
+    // Its composer in focus must not take the bar away: the button that opened
+    // it would be gone, and closing would drop the focus on the page's top.
+    const opener = a();
+    const overlay = p.w.document.createElement('div');
+    overlay.setAttribute('data-assistant-overlay', '');
+    overlay.innerHTML = '<textarea id="composer"></textarea>';
+    p.w.document.body.append(overlay);
+    await p.act(async () => { p.w.document.getElementById('composer').focus(); await settle(); });
+    check('typing in it keeps the button that opened it mounted', opener.isConnected && a() === opener);
+    check('AssistantDrawer.tsx marks its overlay for that', /ref=\{overlayRef\} data-assistant-overlay=""/.test(read('src/components/AssistantDrawer.tsx')));
 }
 
 section('Names or icons alone (Settings → General)');
@@ -199,9 +247,9 @@ section('Names or icons alone (Settings → General)');
     const p = page();
     const marks = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
     check('by default each name sits under its icon, the mark a pill', marks.every(c => /\bh-8\b/.test(c) && /\bw-14\b/.test(c)), marks[0]);
-    const words = [...p.nav().querySelectorAll('[data-word]'), ...p.places().map(b => b.lastElementChild)];
+    const words = [...p.nav().querySelectorAll('.grid [data-word]'), ...p.places().map(b => b.lastElementChild)];
     check('a name never breaks onto a second line (a two-word name, "Hôm nay", must fit whole or go)',
-        words.length === 8 && words.every(s => /\bwhitespace-nowrap\b/.test(s?.className ?? '')), words.map(s => s?.className.slice(-40)).join('|'));
+        words.length === 10 && words.every(s => /\bwhitespace-nowrap\b/.test(s?.className ?? '')), words.map(s => s?.className.slice(-40)).join('|'));
     check('...and the same in a course\'s row of views, its Plan included',
         (workspace.match(/leading-tight whitespace-nowrap/g) ?? []).length >= 4, `${(workspace.match(/leading-tight whitespace-nowrap/g) ?? []).length} of 4`);
     const tall = p.places()[0].className;
@@ -210,7 +258,7 @@ section('Names or icons alone (Settings → General)');
     check('icons only, chosen: every name goes to a screen reader at once, though all of them fit',
         named.every(s => s?.className === 'sr-only' && (s.textContent ?? '').trim().length > 1), named.map(s => s?.className).join('|'));
     const circles = p.places().map(b => b.querySelector('[data-place-mark]')?.className ?? '');
-    check('...the mark a full circle', circles.every(c => /\bh-11\b/.test(c) && /\bw-11\b/.test(c) && !/max-w-full/.test(c)), circles[0]);
+    check('...the mark a full circle', circles.every(c => /\baspect-square\b/.test(c) && /\bmax-w-11\b/.test(c) && !/max-w-full/.test(c)), circles[0]);
     check('...in a shorter bar (min-h-14, not min-h-16)', /\bmin-h-16\b/.test(tall) && /\bmin-h-14\b/.test(p.places()[0].className) && !/\bmin-h-16\b/.test(p.places()[0].className), p.places()[0].className);
 }
 {
@@ -259,6 +307,26 @@ section('Out of the way of typing');
     });
     await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
     check('a window made shorter (split screen) is not read as a keyboard: a field in focus keeps the bar', p.nav() !== null);
+}
+{
+    // A browser that shrinks the window itself for the keyboard: typing in the
+    // assistant first must not make that height the one "with no keyboard".
+    const p = page({ keyboard: false });
+    const full = p.w.innerHeight;
+    const overlay = p.w.document.createElement('div');
+    overlay.setAttribute('data-assistant-overlay', '');
+    overlay.innerHTML = '<textarea id="composer"></textarea>';
+    p.w.document.body.append(overlay);
+    await p.act(async () => {
+        p.w.document.getElementById('composer').focus();
+        Object.defineProperty(p.w, 'innerHeight', { configurable: true, value: full - 300 });
+        p.setKeyboard(false);
+        p.w.dispatchEvent(new p.w.Event('resize'));
+        await settle();
+    });
+    check('the keyboard up for the assistant leaves the bar under it', p.nav() !== null);
+    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
+    check('...and going straight on to a field of the page hides it, the window still short', p.nav() === null);
 }
 {
     const p = page({ keyboard: true });
