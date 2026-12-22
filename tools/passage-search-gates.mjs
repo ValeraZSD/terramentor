@@ -84,14 +84,15 @@ console.log('\nof two passages holding the question\'s words, which comes first'
     addDocument('Order.md', [
         ['apart', 'A zeppelin needs a hangar.'],
         ['together', 'Visitors see the zeppelin hangar in the morning, long before the brakes, the ropes and the engines are inspected.'],
-        ['ending', 'Marmosettish marmosettish marmosettish.'],
+        ['ending', 'Capybaralike.'],
         ['itself', 'A marmoset sleeps while other small creatures wander.'],
+        ['itself too', 'Every marmoset that was counted in the reserve had been seen there in an earlier year.'],
         ['once', 'A quokka is a small animal that lives on an island with trees, grass, sand, rocks, birds and a lighthouse.'],
         ['often', 'Quokka food, quokka sleep, quokka young: the quokka.'],
     ], { projectId: p });
     const first = async (q) => (await found(q, null, p))[0];
     ok('the one that says them side by side', await first('What is a zeppelin hangar?') === 'together', await found('What is a zeppelin hangar?', null, p));
-    ok('the one with the word itself, before one with its beginning', await first('What is a marmoset?') === 'itself', await found('What is a marmoset?', null, p));
+    ok('the one with the word itself, before one with only the beginning of a rarer word', await first('Is a marmoset a capybara?') === 'itself', await found('Is a marmoset a capybara?', null, p));
     ok('the one that says the word more', await first('What is a quokka?') === 'often', await found('What is a quokka?', null, p));
 }
 
