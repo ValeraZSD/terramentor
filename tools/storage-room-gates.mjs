@@ -468,6 +468,14 @@ section('7. every write into a store goes through storageRoom.js');
     // Named with why: an answer is never refused for room, and a file that
     // syncs is let in by the caller of syncFiles.js (its `allow`), part by part.
     const APART = new Set(['server/storageRoom.js', 'server/paper.js', 'server/syncFiles.js']);
+    // What the learner sees of a refusal: the numbers on the notice itself, not behind a press.
+    const screen = (f) => readFileSync(join(ROOT, 'src', f), 'utf8');
+    ok('the screens a course file, a saved chat file or material comes in by put the refusal on the notice itself',
+        ['hooks/useCourseFileImport.ts', 'components/settings/LibrarySettings.tsx', 'components/AssistantProposals.tsx'].every(f => /addToast\('error', \.\.\.fileNotice\(/.test(screen(f)))
+        && screen('components/VaultPanel.tsx').includes("addToast('error', serverText(noRoom[0]) ?? tr(\"Upload failed\"), noRoom.length === 1 ? undefined"));
+    const { fileNotice } = await import('../src/utils/serverText.ts');
+    ok('…and any other failure keeps its title, its reason behind the press', fileNotice('Import failed', Object.assign(new Error('Full.'), { data: { reason: 'no_room' } })).join('|') === 'Full.'
+        && fileNotice('Import failed', Object.assign(new Error('Broken.'), { data: { reason: 'not_kept' } })).join('|') === 'Import failed|Broken.' && fileNotice('Import failed', new Error('Gone.')).join('|') === 'Import failed|Gone.');
     const sources = readdirSync(join(ROOT, 'server'), { recursive: true, withFileTypes: true })
         .filter(e => e.isFile() && e.name.endsWith('.js') && !/node_modules/.test(e.parentPath ?? e.path))
         .map(e => join(e.parentPath ?? e.path, e.name));

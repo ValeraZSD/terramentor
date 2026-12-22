@@ -15,6 +15,7 @@ import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
 import { useServerDown } from '../../hooks/useServerDown';
 import { failureText } from '../../utils/failureText';
+import { fileNotice } from '../../utils/serverText';
 
 /** Settings → Library & about: import and export, Anki, Recently deleted, where the library
  *  lives on this computer, the two local records, and the version. */
@@ -85,7 +86,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 addToast('success', tr("Course \"{{name}}\" imported successfully", { name: result.name }));
             }
         } catch (e: any) {
-            addToast('error', tr("Import failed"), e.message);
+            addToast('error', ...fileNotice(tr("Import failed"), e));
         } finally {
             setImporting(false);
         }

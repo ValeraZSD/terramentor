@@ -86,6 +86,8 @@ const enPlurals: Record<string, string> = {
     "{{count}} deleted items_other": "{{count}} deleted items",
     "{{count}} earlier release on GitHub_one": "{{count}} earlier release on GitHub",
     "{{count}} earlier release on GitHub_other": "{{count}} earlier releases on GitHub",
+    "{{count}} files were not added_one": "{{count}} file was not added",
+    "{{count}} files were not added_other": "{{count}} files were not added",
     "{{count}} hours or less_one": "{{count}} hour or less",
     "{{count}} hours or less_other": "{{count}} hours or less",
     "{{count}} items added_one": "{{count}} item added",

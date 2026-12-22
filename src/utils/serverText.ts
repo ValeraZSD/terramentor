@@ -41,3 +41,15 @@ export function failureMessage(record: { message?: unknown; messageKey?: unknown
     if (!record) return undefined;
     return serverText({ error: record.message, messageKey: record.messageKey, params: record.params });
 }
+
+/**
+ * What a notice says of a file that did not come in: its message and its
+ * details. A file refused for room says so on the notice itself, how full the
+ * library is and how to make room; any other failure is `title`, its reason
+ * behind a press.
+ */
+export function fileNotice(title: string, e: unknown): [message: string, details?: string] {
+    const said = e instanceof Error ? e.message : String(e);
+    const reason = (e as { data?: { reason?: unknown } } | null)?.data?.reason;
+    return reason === 'no_room' ? [said] : [title, said];
+}

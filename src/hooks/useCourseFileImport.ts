@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
 import { api } from '../api';
 import { importNotes, installedEditionOf } from '../utils/projectFiles';
+import { fileNotice } from '../utils/serverText';
 
 export function useCourseFileImport() {
     const { t } = useTranslation();
@@ -77,7 +78,7 @@ export function useCourseFileImport() {
                 addToast('success', t("Course \"{{name}}\" imported successfully!", { name: newProject.name }));
             }
         } catch (e: any) {
-            addToast('error', t("Import failed"), e.message);
+            addToast('error', ...fileNotice(t("Import failed"), e));
         } finally {
             setImporting(false);
         }
