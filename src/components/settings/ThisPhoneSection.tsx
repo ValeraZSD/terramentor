@@ -60,11 +60,11 @@ export default function ThisPhoneSection({ active }: { active: boolean }) {
         <SettingGroup title={t("This phone")} className={active ? '' : 'hidden'}>
             {reminder && (
                 <SettingRow
-                    label={t("Review reminder")}
-                    hint={blocked ? t("Notifications from this app are turned off on this phone.") : t("When cards are due, at most once a day.")}
+                    label={t("Daily reminder")}
+                    hint={blocked ? t("Notifications from this app are turned off on this phone.") : t("On days with topics planned or cards to review.")}
                     control={blocked
                         ? <Button onClick={() => void allow()}>{t("Open phone settings")}</Button>
-                        : <Switch checked={reminder.on} label={t("Review reminder")} onChange={on => void change({ on, time: reminder.time })} />}
+                        : <Switch checked={reminder.on} label={t("Daily reminder")} onChange={on => void change({ on, time: reminder.time })} />}
                 />
             )}
             {reminder?.on && !blocked && (

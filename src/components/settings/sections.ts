@@ -27,7 +27,7 @@ export const SETTINGS_SECTIONS: {
     { id: 'library', label: k("Library & about"), summary: k("Import, export, version, updates"), icon: Library },
 ];
 
-/** Library & about inside the phone app, which keeps the review reminder there. */
+/** Library & about inside the phone app, which keeps the daily reminder there. */
 export const PHONE_LIBRARY_SUMMARY = k("Reminder, import, export, version");
 
 /** Addresses from before these sections, still followed: a bookmark, a link in an

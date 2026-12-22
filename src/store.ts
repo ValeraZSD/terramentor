@@ -3,6 +3,7 @@ import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
 import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
+import { onPlanChanged } from './utils/dueChanged';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { phoneApp } from './phoneApp';
 import { takeSignedOut } from './phoneSession';
@@ -708,12 +709,12 @@ let routeSeq = 0;
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
 /** How many plan changes asked for Today's header again. Of two, the later one's
- *  header stays, and a feed page asked for before one keeps the deadline and
- *  catch-up on screen. */
+ *  header stays, and a feed page asked for before one keeps the topics, the
+ *  deadline and catch-up on screen. */
 let feedHeaderSeq = 0;
 const headerAfter = (asked: number, shown: FeedHeaderData | null, page: FeedHeaderData) =>
-    shown && asked !== feedHeaderSeq ? { ...page, deadline: shown.deadline, catchUp: shown.catchUp } : page;
-/** Today's deadline chip after its plan changed. The stream and the reader's
+    shown && asked !== feedHeaderSeq ? { ...page, topics: shown.topics, reviews: shown.reviews, deadline: shown.deadline, catchUp: shown.catchUp } : page;
+/** Today's topics and deadline chip after the plan or a topic changed. The stream and the reader's
  *  place in it are left alone; a feed loaded meanwhile brought its own header.
  *  An answer given meanwhile has newer counts than this header: they are
  *  kept while the day is the same. */
@@ -728,6 +729,8 @@ async function refreshFeedHeader() {
         feedHeader: shown && shown.stats !== before.stats && shown.date === header.date ? { ...header, stats: shown.stats } : header,
     }));
 }
+// A topic closed, moved or skipped on any screen, not only a plan changed on this one.
+if (typeof window !== 'undefined') onPlanChanged(() => void refreshFeedHeader());
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
 /** The study hub is asked for on two paths at once (StudyDashboard's effect and
@@ -1099,6 +1102,8 @@ interface AppState {
     /** A mock exam is being answered: the app's own chrome steps aside (ExamFrame). */
     examFocus: boolean;
     showScheduleModal: boolean;
+    /** The list of today's topics is open on Today (FeedHeader). */
+    todayTopicsOpen: boolean;
     scheduleModalProjectId: number | null;
     paceData: PaceData | null;
     paceLoading: boolean;
@@ -1451,6 +1456,9 @@ interface AppState {
     setWorkspaceView: (view: WorkspaceView) => void;
     setExamFocus: (on: boolean) => void;
     setShowScheduleModal: (show: boolean, projectId?: number | null) => void;
+    setTodayTopicsOpen: (open: boolean) => void;
+    /** Opens the list, and counts it anew: a card reviewed since moves no header by itself. */
+    showTodayTopics: () => Promise<void>;
     scheduleProject: (projectId: number, config: ScheduleConfig) => Promise<boolean>;
     removeSchedule: (projectId: number) => Promise<boolean>;
     loadPaceData: (projectId: number) => Promise<void>;
@@ -1644,6 +1652,7 @@ export const useStore = create<AppState>((set, get) => ({
     workspaceView: 'dashboard',
     examFocus: false,
     showScheduleModal: false,
+    todayTopicsOpen: false,
     scheduleModalProjectId: null,
     paceData: null,
     paceLoading: false,
@@ -3675,6 +3684,17 @@ export const useStore = create<AppState>((set, get) => ({
         scheduleModalProjectId: projectId ?? get().currentProjectId,
     }),
 
+    setTodayTopicsOpen: (open) => set({ todayTopicsOpen: open }),
+
+    showTodayTopics: async () => {
+        const known = () => !!get().feedHeader?.topics?.length;
+        // Before the page has loaded it waits for it: Today's header opens the list, or drops the wish when there is nothing to list.
+        const now = !get().feedHeader || known();
+        if (now) set({ todayTopicsOpen: true });
+        await refreshFeedHeader();
+        if (!now && known()) set({ todayTopicsOpen: true });
+    },
+
     scheduleProject: async (projectId, config) => {
         try {
             const result = await api.scheduleProject(projectId, config);
@@ -3687,7 +3707,6 @@ export const useStore = create<AppState>((set, get) => ({
             // phases will overlap" (fewer study days than phases): the
             // verdict says whether a window that short can be met.
             await get().loadProjects();
-            void refreshFeedHeader();
             if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
             get().addToast('success', i18n.t('Plan saved'));
             return true;
@@ -3702,7 +3721,6 @@ export const useStore = create<AppState>((set, get) => ({
             await api.removeSchedule(projectId);
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
-            void refreshFeedHeader();
             if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
             get().addToast('success', i18n.t('Schedule removed'));
             return true;

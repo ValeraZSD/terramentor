@@ -3,6 +3,7 @@ import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
 import type { AnswerTiming } from './utils/answerClock';
 import { newAttemptId } from './utils/attemptId';
+import { dueChanged } from './utils/dueChanged';
 import type { ItemReport, ItemReportTarget, ReportedVisual, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
 import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
@@ -295,15 +296,15 @@ function noteEvidenceWrite(url: string, method?: string) {
     if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
 }
 
-/** What is due when has changed: a card reviewed, or cards that left or came. */
-export const DUE_CHANGED = 'terramentor:due-changed';
-/** The writes that do it: a course's status, a course, topic or card deleted or brought back, an import, an update, a report.
- *  A review says it itself (`updateFlashcard`): most changes of a card move nothing. */
-const DUE_WRITE = /^(PUT|DELETE) \/projects\/\d+$|^DELETE \/(nodes|ai\/flashcards|item-reports)\/\d+$|^POST \/(deleted\/.+\/restore|import(\/bundle|\/anki\/commit)?|item-reports|course-updates\/(commit|\d+\/undo)|assistant\/edits(\/\d+\/undo)?)$/;
+/** The writes that tell who counts what is due (`dueChanged`): a course's status or schedule, a course, topic or card deleted or brought back, a topic added or moved, a check, an import, an update, a report.
+ *  A review and a change of a topic say it themselves (`updateFlashcard`, `updateNode`): most of them move nothing. */
+const DUE_WRITE = /^(PUT|DELETE) \/projects\/\d+$|^(POST|DELETE) \/projects\/\d+\/schedule$|^POST \/projects\/\d+\/(authoring\/material|mastery\/mastery-check)$|^DELETE \/(nodes|ai\/flashcards|item-reports)\/\d+$|^PUT \/nodes\/(reorder|\d+\/move)$|^POST \/(nodes|nodes\/\d+\/(wrap|undo-move)|deleted\/.+\/restore|import(\/bundle|\/anki\/commit)?|item-reports|course-updates\/(commit|\d+\/undo)|assistant\/edits(\/\d+\/undo)?)$/;
+/** What of a topic decides whether, and on which day, the plan has it. */
+const PLANNED_BY = ['status', 'is_note', 'estimated_weight', 'position', 'parent_id'] as const;
 
 /** After a successful write: tell who counts what is due if it can have moved. */
 function noteDueWrite(url: string, method?: string) {
-    if (method && DUE_WRITE.test(`${method.toUpperCase()} ${url}`)) window.dispatchEvent(new Event(DUE_CHANGED));
+    if (method && DUE_WRITE.test(`${method.toUpperCase()} ${url}`)) dueChanged('plan');
 }
 
 /** What the server says after a study-clock flush (server/studyTime.js). */
@@ -1080,7 +1081,11 @@ export const api = {
     // `first_topic` makes a phase together with its first topic, in one write.
     createNode: (nodeData: Partial<Node> & { first_topic?: string }) =>
         request<Node & { first_topic?: Node }>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
-    updateNode: (id: number, updates: NodeUpdate) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
+    updateNode: async (id: number, updates: NodeUpdate) => {
+        const saved = await request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) });
+        if (PLANNED_BY.some((field) => updates[field] !== undefined)) dueChanged('plan');
+        return saved;
+    },
     // `removed`: the phase or section that went with it, having held nothing else.
     deleteNode: (id: number) => request<{ success: boolean; removed?: EmptiedRow | null }>(`/nodes/${id}`, { method: 'DELETE' }),
     deleteEffect: (id: number) => request<{ removes: EmptiedRow | null }>(`/nodes/${id}/delete-effect`),
@@ -2264,7 +2269,7 @@ export const api = {
             method: 'PUT',
             body: JSON.stringify(data)
         });
-        if (data.rating !== undefined || data.undo_review) window.dispatchEvent(new Event(DUE_CHANGED));
+        if (data.rating !== undefined || data.undo_review) dueChanged('review');
         return saved;
     },
 

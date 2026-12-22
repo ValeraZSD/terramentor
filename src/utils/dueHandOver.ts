@@ -1,7 +1,8 @@
-// The phone's reminder and widget count from the due times the page hands to
-// the app: once at start, then after a change since. A hand-over that
+// The phone's reminder and widget count from the due times and the plan's days
+// the page hands to the app: once at start, then after a change since. A hand-over that
 // fails says nothing and goes with the next one. Nothing here runs in a browser.
-import { api, DUE_CHANGED } from '../api';
+import { api } from '../api';
+import { DUE_CHANGED } from './dueChanged';
 import { phoneApp } from '../phoneApp';
 import { phoneSignedOut } from '../phoneSession';
 
