@@ -1503,7 +1503,7 @@ type RememberCheck = Awaited<ReturnType<typeof api.checkRememberLine>>;
  * out, so a card drawn again asks again.
  */
 const rememberChecks = new Map<string, RememberCheck>();
-const keepCheck = (key: string, c: RememberCheck) => { if (!c.existed) rememberChecks.set(key, c); };
+const keepCheck = (key: string, c: RememberCheck) => { if (!c.existed && c.why !== 'off') rememberChecks.set(key, c); };
 /** `gone`: Undo found the line already taken out; Add is offered again, with no "Removed". */
 const rememberOutcomes = new Map<string, 'added' | 'undone' | 'gone'>();
 /** The edit each card's Add wrote: its Undo takes back that line, never another card's. */
@@ -1555,7 +1555,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
             .then(r => { keepCheck(key, r); if (live) setCheckState(r); })
             .catch(() => { /* no verdict, no offer */ });
         return () => { live = false; };
-    }, [key, conversationId, sentence, saves]);
+    }, [key, conversationId, sentence, saves, offers]);
     // Turned off in Settings meanwhile: no card but one whose line was added, for its Undo.
     if (check?.verdict !== 'ok' || (offers === false && outcome !== 'added')) return null;
 
