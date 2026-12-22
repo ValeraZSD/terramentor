@@ -163,6 +163,10 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         );
     }
 
+    // Said once per run: a recall in the round that opens the stream sits
+    // under the round's own header, which already names it.
+    const pill = isSecondTry ? t("Second try") : isRecall && !card.review ? t("Recall") : null;
+
     return (
         <ReportScope>
         <FeedCardShell
@@ -171,9 +175,11 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             nodeTitle={card.nodeTitle}
             // The flag floats at the end of this small label line, as on a
             // flashcard: floated into the stem it read as part of the question.
+            // Beside a pill the line ends short of the card's edge, so the flag
+            // stands under the pill instead.
             subtitle={(
                 <>
-                    {report && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
+                    {report && !pill && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
                     {isRecall
                         ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
                             : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))
@@ -181,12 +187,13 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                             : t("Check your understanding")}
                 </>
             )}
-            // Said once per run: a recall in the round that opens the stream sits
-            // under the round's own header, which already names it.
-            badge={(isRecall && !card.review) || isSecondTry ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
-                    <History className="w-3 h-3" />
-                    {isSecondTry ? t("Second try") : t("Recall")}
+            badge={pill ? (
+                <span className="flex flex-col items-end gap-1">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
+                        <History className="w-3 h-3" />
+                        {pill}
+                    </span>
+                    {report && <span className="-me-1.5 -mb-2 touch:-mb-3.5 larger-ui:-mb-3 flex">{report}</span>}
                 </span>
             ) : undefined}
             // A second try can end wrong, and a green tick over a second miss
