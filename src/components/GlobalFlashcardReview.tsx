@@ -547,7 +547,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 <div className="flex-1 flex items-center justify-center">
                     <div className="text-center">
                         <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
-                        <p className="text-slate-600 dark:text-slate-300 font-medium">{t("Loading due flashcards…")}</p>
+                        <p className="text-secondary font-medium">{t("Loading due flashcards…")}</p>
                     </div>
                 </div>
             </SessionSurface>
@@ -571,7 +571,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                     </div>
                     <div>
                         <h2 className="text-xl font-bold text-slate-900 dark:text-white">{t("Nothing to show just yet")}</h2>
-                        <p className="mt-2 text-slate-600 dark:text-slate-300">
+                        <p className="mt-2 text-secondary">
                             {/* One sentence, one key: a count phrase plus
                                 loose fragments ("still being learned and", a
                                 bare "comes" or "come", the tail) cannot be
@@ -642,13 +642,13 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             {nothingDue ? t("No cards due") : stoppedShort ? t("Session paused") : t("Session complete")}
                         </h2>
                         {(nothingDue || reviewedLine) && (
-                            <p className="text-slate-500 dark:text-slate-400 mt-2">
+                            <p className="text-muted mt-2">
                                 {nothingDue ? t("All flashcards are up to date. Check back later!") : reviewedLine}
                             </p>
                         )}
                         {/* Its own line: two counts are two sentences. */}
                         {stoppedShort && (
-                            <p className="text-slate-500 dark:text-slate-400 mt-1">{t("{{count}} cards still due", { count: remaining })}</p>
+                            <p className="text-muted mt-1">{t("{{count}} cards still due", { count: remaining })}</p>
                         )}
                     </div>
 
@@ -656,7 +656,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         <div>
                             {/* Named: a card asked twice is two answers, so these can add up to
                                 more than the cards in the sentence above. */}
-                            <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">{t("Your answers")}</p>
+                            <p className="mb-2 text-sm text-muted">{t("Your answers")}</p>
                             <div className="flex flex-wrap justify-center gap-2 sm:gap-3">
                                 {RATING_ORDER.map(rating => {
                                     const config = DIFFICULTY_CONFIG[rating];
@@ -737,7 +737,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                     <h2 className="font-semibold text-slate-900 dark:text-white hidden sm:inline shrink-0 truncate">
                         {title ?? t("Flashcard Review")}
                     </h2>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                    <p className="text-sm text-muted tabular-nums truncate">
                         <span dir="ltr" className="sm:hidden">{Math.min(queue.reviewedCount + 1, cards.length)} / {cards.length}</span>
                         <span className="hidden sm:inline">
                             {t("{{min}} of {{length}} cards", { count: cards.length, min: Math.min(queue.reviewedCount + 1, cards.length), length: cards.length })}
@@ -764,7 +764,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                     )}
                 </div>
                 <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                    <div className={`text-xs text-slate-500 dark:text-slate-400 ${hasKeyboard ? 'block' : 'hidden'}`}>
+                    <div className={`text-xs text-muted ${hasKeyboard ? 'block' : 'hidden'}`}>
                         <kbd className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded text-3xs">Space</kbd> {t("flip")}
                         <span className="mx-1">•</span>
                         <kbd className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded text-3xs">1-4</kbd> {t("rate")}
@@ -875,7 +875,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                     {/* Category context */}
                     {((!placeHidden && currentCard.categoryTitle) || currentCard.project_name) && (
                         <div className={`items-center justify-center gap-1.5 mb-3 flex-wrap [@media(max-height:30rem)]:hidden ${projectId != null ? 'hidden sm:flex' : 'flex'}`}>
-                            <span className="text-xs text-slate-500 dark:text-slate-400">{t("From:")}</span>
+                            <span className="text-xs text-muted">{t("From:")}</span>
                             {currentCard.project_name && (
                                 <>
                                     <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-full">
@@ -1025,7 +1025,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 <div className="w-full max-w-2xl mx-auto space-y-1.5 sm:space-y-2">
                     {reportHolds ? (
                         <>
-                            <p className="text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                            <p className="text-center text-xs sm:text-sm text-muted">
                                 {reportedLine(t, currentReport)}
                             </p>
                             <Button variant="primary" size="lg" block onClick={handlePass}>{t("Next card")}</Button>
@@ -1038,7 +1038,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             the ratings answer. */}
                         {/* Greyed ratings say why where the question stood. */}
                         {queue.flipped && down ? <RateLaterNote className="text-xs sm:text-sm" /> : (
-                            <p className="text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
+                            <p className="text-center text-xs sm:text-sm text-muted" aria-hidden={!queue.flipped}>
                                 {queue.flipped ? t("How well did you know this?") : ' '}
                             </p>
                         )}
