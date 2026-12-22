@@ -366,12 +366,14 @@ section('8. About you is one card on Today, after a first lesson');
 const cardWith = async (rows, status = FIXED) => {
     const store = { ...rows };
     let failWrites = false;
+    let held = null;
     const w = page((url, init) => {
         if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
         if (init?.method === 'PUT') {
             if (failWrites) return { status: 500, body: { error: 'boom' } };
             store[url.split('/').pop()] = JSON.parse(init.body).value;
-            return { status: 200, body: {} };
+            const done = { status: 200, body: {} };
+            return held ? held.then(() => done) : done;
         }
         if (url.includes('/api/settings')) return { status: 200, body: { ...store } };
         return null;
@@ -398,6 +400,8 @@ const cardWith = async (rows, status = FIXED) => {
         shown: () => !!w.document.querySelector('section'),
         toasts: () => useStore.getState().toasts,
         failWrites: (on) => { failWrites = on; },
+        // Every write from now on is answered only once the returned function is called.
+        holdWrites: () => { let open; held = new Promise(r => { open = r; }); return () => { held = null; open(); }; },
         close: () => { act(() => r.unmount()); w.close(); },
     };
 };
@@ -478,6 +482,26 @@ for (const [why, rows, status] of [
     c.store.user_profile = full;
     await c.press('Save');
     check('words saved already never meet "About you is full"', c.store.user_profile === full && !c.shown() && !c.toasts().some(x => x.type === 'error'));
+    c.close();
+}
+{
+    const c = await cardWith(ASKED);
+    const seen = [];
+    c.w.HTMLElement.prototype.scrollIntoView = function (how) { seen.push({ el: this, how }); };
+    await c.press('Add');
+    check('Add brings Save into view, over the task dock', seen.length === 1 && seen[0].el.contains(c.button('Save'))
+        && seen[0].how?.block === 'nearest' && /--task-dock-h/.test(seen[0].el.style.scrollMarginBottom), String(seen[0]?.el.style.scrollMarginBottom));
+    await c.type('A nurse.');
+    const answer = c.holdWrites();
+    await c.press('Save');
+    check('the field holds still while it saves', c.field()?.readOnly === true);
+    await c.comeBack();
+    check('...and a card that comes back with a draft moves nothing', c.shown() && seen.length === 1 && c.w.document.activeElement !== c.field());
+    await c.type('A nurse on night shifts.');
+    await c.act(async () => { answer(); await settle(); });
+    check('the save says Saved', c.toasts().some(x => x.type === 'success' && (x.title ?? x.message) === 'Saved'), JSON.stringify(c.toasts()));
+    await c.comeBack();
+    check('words typed after a slow save are not lost to it', c.field()?.value === 'A nurse on night shifts.', JSON.stringify([c.shown(), c.field()?.value]));
     c.close();
 }
 {
