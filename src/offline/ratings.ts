@@ -59,8 +59,10 @@ export async function rateCard<C extends Flashcard>(card: C, rating: ReviewRatin
 export async function unrateCard<C extends Flashcard>({ name, before }: GivenRating<C>): Promise<Partial<C>> {
     takenBack.add(name);
     const sent = giveAnswer<Partial<C>>({ ...about(before), kind: 'undo', body: { undo_answer: name } });
-    // The undo is written down by now. A rating it overtakes counts for
-    // nothing when it arrives, so one still here has no reason to go.
+    // The undo is on its way by now. A rating it overtakes counts for nothing
+    // when it arrives, so one still here has no reason to go. That holds too
+    // where this device stored the rating and has no room for the undo: sent by
+    // the next page, the rating would stand.
     void forgetAnswer(name);
     const done = await sent;
     const schedule = Object.fromEntries(SRS_STATE_FIELDS.map(f => [f, before[f as keyof C]])) as Partial<C>;
@@ -100,6 +102,6 @@ export async function cardsAsRated<C extends Flashcard>(load: () => Promise<C[]>
 /** Does a rating of this card wait to be sent? */
 export const useCardWaits = (cardId: number): boolean =>
     useWaiting(waiting => waiting.some(a => a.kind === 'rating' && a.subject === subjectOf(cardId)));
-/** Does one of these ratings, by name, wait to be sent? */
+/** Does one of these ratings, by name, or its taking back wait to be sent? */
 export const useRatingsWait = (names: readonly string[]): boolean =>
-    useWaiting(waiting => waiting.some(a => a.kind === 'rating' && names.includes(a.id)));
+    useWaiting(waiting => waiting.some(a => names.includes(a.kind === 'undo' ? String(a.body.undo_answer) : a.id)));

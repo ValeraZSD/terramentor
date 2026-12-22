@@ -9,7 +9,8 @@
 // What a reply means is said by one header (server/answerTime.js):
 //
 //   recorded   the answer is forgotten here
-//   refused    it is never sent by itself again; the learner is told
+//   refused    the learner is told, once. Its card or topic may come back out of
+//              the bin, so each start of the page asks once more, for a month
 //   anything else, no reply, a password asked for, a hotel's sign-in page: it
 //   waits. There is no last try and no age at which one is given up.
 //
@@ -18,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, nextSeq, onFirstSend, onReadAtLast, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, onFirstSend, onReadAtLast, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -37,6 +38,10 @@ export interface Settled { answer: WaitingAnswer; outcome: 'recorded' | 'refused
 const PATIENCE_MS = 2_500;
 /** Longest pause between two tries, for one answer or for all. */
 const LONGEST_PAUSE_MS = 10 * 60_000;
+/** After so many tries the learner is told that a server which is there does not write: about half a minute. */
+const STUCK_AFTER = 4;
+/** How long a refused answer is asked about again. */
+const REFUSED_FOR_MS = 30 * 24 * 60 * 60_000;
 const pause = (failures: number) => Math.min(LONGEST_PAUSE_MS, 5_000 * 2 ** Math.max(0, failures - 1));
 /** From this version of its list on, a server knows an answer of this kind that comes late (`answerTimes` of /api/build). */
 const KNOWN_FROM: Partial<Record<WaitingAnswer['kind'], number>> = { rating: 2, undo: 2 };
@@ -56,6 +61,14 @@ const unkept = new Set<(answer: WaitingAnswer) => void>();
 export function onAnswerUnkept(fn: (answer: WaitingAnswer) => void): () => void {
     unkept.add(fn);
     return () => { unkept.delete(fn); };
+}
+
+const stuck = new Set<() => void>();
+let toldStuck = false;
+/** Told once by a page: the server is there, and has failed on the same answer again and again. */
+export function onAnswersStuck(fn: () => void): () => void {
+    stuck.add(fn);
+    return () => { stuck.delete(fn); };
 }
 
 // ---- one send -------------------------------------------------------------------
@@ -113,7 +126,7 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     // Taken back while it was on its way: its refusal is nobody's business now.
     if (sent.outcome === 'refused' && !isHeld(answer.id)) return;
     if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
-    else void writeAnswer({ ...answer, refused: messageOf(sent.error) });
+    else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedAt: Date.now() });
     for (const l of listeners) try { l({ answer, watched, ...sent }); } catch (e) { console.error('[answers] a listener failed:', e); }
 }
 
@@ -127,8 +140,9 @@ const inTime = <T, L>(work: Promise<T>, late: () => L): Promise<T | L> =>
     Promise.race([work, new Promise<L>(ok => setTimeout(() => ok(late()), PATIENCE_MS))]);
 
 /**
- * Give an answer. Written down and on its way before this returns to the event
- * loop, so a page that closes the next moment has done both. Throws only what
+ * Give an answer. It is in localStorage and on its way before this returns to
+ * the event loop, so a page that closes the next moment has done both. (Where
+ * localStorage takes nothing, the disk has it moments later.) Throws only what
  * the server said when it refuses the answer while the screen is waiting; the
  * answer is then not kept, for the learner is there to give another.
  */
@@ -209,10 +223,18 @@ async function pass(): Promise<void> {
             notBefore.set(a.id, Date.now() + pause(n));
             next = Math.min(next, pause(n));
             heldBack.add(a.subject);
+            // One this device could not store has said so already.
+            if (n >= STUCK_AFTER && !toldStuck && !QUIET.has(a.kind) && !isOnlyHere(a.id)) {
+                toldStuck = true;
+                for (const l of stuck) l();
+            }
             continue;
         }
-        // Refused before and refused again: nothing new to say.
-        if (sent.outcome === 'refused' && a.refused !== undefined) continue;
+        // Refused before and refused again: nothing new to say, and after so long nothing to wait for.
+        if (sent.outcome === 'refused' && a.refused !== undefined) {
+            if (Date.now() - (a.refusedAt ?? Infinity) > REFUSED_FOR_MS) void forgetAnswer(a.id);
+            continue;
+        }
         settle(a, sent, false);
     }
     if (version === null || version < NEWEST) again(pause(++stops));

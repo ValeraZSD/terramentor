@@ -43,8 +43,9 @@ export interface WaitingAnswer {
     subject: string;
     /** What the screen shows for it until it is sent. */
     shown?: unknown;
-    /** The server will not take it, in its own words. */
+    /** The server will not take it, in its own words, and since when by this device's clock. */
     refused?: string;
+    refusedAt?: number;
 }
 
 const PREFIX = 'terramentor.answer.';
@@ -63,6 +64,8 @@ const forgotten = new Set<string>();
 const fresh = new Set<string>();
 /** Written nowhere, or not yet: a read of the storages does not find them, and they last as long as this page. */
 const loose = new Set<string>();
+/** Of those, the ones this device has turned away: the learner is asked to keep the page open. */
+const onlyHere = new Set<string>();
 let every: readonly WaitingAnswer[] = [];
 let unsent: readonly WaitingAnswer[] = [];
 
@@ -151,21 +154,41 @@ export async function writeAnswer(answer: WaitingAnswer): Promise<boolean> {
     const text = spill(answer);
     if (text === null) loose.add(answer.id);
     const stored = await onDisk(() => browserDisk!.put(answer));
-    if (stored) loose.delete(answer.id);
+    if (stored) onStorage(answer.id);
+    else if (text === null && held.has(answer.id)) { onlyHere.add(answer.id); publish(); }
     if (stored && text !== null) unspill(answer.id, text);
     ping();
     return !!stored || text !== null;
+}
+
+/** It does not depend on this page any more. */
+function onStorage(id: string): void {
+    loose.delete(id);
+    if (onlyHere.delete(id)) publish();
 }
 
 /** The server has it, or it is not wanted any more. */
 export async function forgetAnswer(id: string): Promise<void> {
     forgotten.add(id);
     loose.delete(id);
+    onlyHere.delete(id);
     fresh.delete(id);
     if (held.delete(id)) publish();
     unspill(id);
     await onDisk(() => browserDisk!.remove(id));
     ping();
+}
+
+/** Put these on the disk, as they are by then. The first it refuses ends it: `onDisk` asks again later. */
+async function putLeft(ids: string[]): Promise<void> {
+    for (const id of ids) {
+        const answer = held.get(id);
+        if (!answer) continue;
+        const text = JSON.stringify(answer);
+        if (!await onDisk(() => browserDisk!.put(answer))) return;
+        unspill(id, text);
+        onStorage(id);
+    }
 }
 
 /** The disk could not be read: what it holds is not known here. */
@@ -189,14 +212,9 @@ export async function readAnswers(): Promise<void> {
     held.clear();
     for (const [id, a] of found) held.set(id, a);
     publish();
-    // Left in localStorage by a page that was closed, or by a disk that failed.
-    if (stored) {
-        for (const a of spilled()) {
-            if (forgotten.has(a.id)) continue;
-            const text = JSON.stringify(a);
-            void onDisk(() => browserDisk!.put(a)).then(done => { if (done) unspill(a.id, text); });
-        }
-    }
+    // Left in localStorage by a page that was closed, or by a disk that failed,
+    // which may not have had the room there either.
+    if (stored) void putLeft([...spilled().map(a => a.id), ...loose]);
     const atLast = unread && !!stored;
     unread = !stored && !!browserDisk;
     if (atLast) for (const l of readers) l();
@@ -241,6 +259,8 @@ function takeOldList(): void {
 export const allAnswers = (): readonly WaitingAnswer[] => every;
 /** The answers that wait: not the one being sent for the first time, nor one refused. */
 export const waitingAnswers = (): readonly WaitingAnswer[] => unsent;
+/** This device would not store it: it lasts as long as the page. */
+export const isOnlyHere = (id: string): boolean => onlyHere.has(id);
 /** Is it still to be sent? One can be taken back while a pass is on its way to it. */
 export const isHeld = (id: string): boolean => held.has(id);
 /** The number after the last one given. */

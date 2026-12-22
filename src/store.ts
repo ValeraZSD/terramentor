@@ -30,7 +30,7 @@ import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
-import { giveAnswer, onAnswerSettled, onAnswerUnkept, QUIET, sendWaiting } from './offline/answerSender';
+import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, QUIET, sendWaiting } from './offline/answerSender';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -3844,8 +3844,13 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     if (answer.kind === 'feed' && key) useStore.getState().unmarkFeedCardDone(key);
     useStore.getState().addToast('error', i18n.t('Failed to save your progress'), messageOf(error));
 });
-// No room on this device: it is sent all the same, while the page is open.
-onAnswerUnkept(() => useStore.getState().addToast('error', i18n.t('Failed to save your progress')));
+/** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */
+function sayOfAnswers(message: string): void {
+    toastProbed = true;
+    try { useStore.getState().addToast('error', message); } finally { toastProbed = false; }
+}
+onAnswerUnkept(() => sayOfAnswers(i18n.t("This device couldn't store your answer. Keep this page open until it is saved.")));
+onAnswersStuck(() => sayOfAnswers(i18n.t("Some answers can't be saved right now. They are kept on this device and sent again by themselves.")));
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from

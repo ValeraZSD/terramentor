@@ -15,8 +15,9 @@
  * Counted time goes to `POST /api/study-time` every half minute and when the window is left.
  * It is an answer like any other (`src/offline/answerSender.ts`): on this device first, sent
  * under its own name, which the server writes once, and kept until it has it. Each entry says
- * which topic it means by `uuid` too, so a library swapped under the same origin never counts
- * another library's minutes. A flush that only asks for today's total is not kept.
+ * which topic it means by `uuid` too (`src/offline/topicNames.ts`; the outline, the feed and the
+ * card lists bring them), so an older library put back does not count them on another topic.
+ * A flush that only asks for today's total is not kept.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { api, newAttemptId, type StudyTimeFlushResult } from '../api';

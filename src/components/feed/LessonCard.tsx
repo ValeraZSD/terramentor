@@ -205,7 +205,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // on only once the save landed, as a question card's does: advancing first
     // scrolled the reader past a lesson that then reopened out of sight.
     // Read while the computer was gone, the save is kept on this device and
-    // sent by itself later (`utils/keptAnswers.ts`): the part is read, and
+    // sent by itself later (`offline/answerSender.ts`): the part is read, and
     // says it is not saved yet.
     const kept = useKeptFeedAnswer(card.key);
     const [attemptId] = useState(() => kept?.id ?? newAttemptId());

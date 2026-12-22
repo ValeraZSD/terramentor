@@ -186,6 +186,9 @@ function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
 
 // Our own words for the states.
 const KEPT = /not saved yet/i;
+const WHEN_REACHED = /not saved yet.*when your computer can be reached/i;
+const BY_ITSELF = /not saved yet.*saved by itself/i;
+const KEEP_OPEN = /not saved yet.*keep this page open/i;
 const LINE = /can'?t reach .*computer/i;
 const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
 
@@ -215,7 +218,7 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.wait(300);
     const first = p.kept()[0];
     check('the answer is kept on this device, with an attempt id', p.kept().length === 1 && !!first?.body?.attemptId && first.body.attemptId === first.id, JSON.stringify(p.kept()));
-    check('the card says the answer is not saved yet', KEPT.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    check('the card says the answer is not saved yet, and is saved when the computer can be reached', WHEN_REACHED.test(c.host.textContent), c.host.textContent.slice(0, 200));
     check('...and no toast for it (the line already says why)', p.toasts().length === 0, p.toasts().join(' | '));
     // Away and back: the card is mounted again from nothing.
     c.done();
@@ -277,11 +280,29 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.wait(300);
     check('a save the server could not write just now is kept, and the card says so, with no toast',
         p.kept().length === 1 && KEPT.test(c.host.textContent) && p.toasts().length === 0, `${p.kept().length} kept; ${p.toasts().join(' | ')}`);
+    check('...it does not say that the computer cannot be reached, which it can', BY_ITSELF.test(c.host.textContent) && !WHEN_REACHED.test(c.host.textContent), c.host.textContent.slice(0, 200));
     p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
     await p.comeBack();
     const names = new Set(p.sent(CONSUME).map(r => r.name));
     check('...and goes later under the same name', p.sent(CONSUME).length >= 2 && names.size === 1 && p.kept().length === 0 && !KEPT.test(c.host.textContent),
         `${p.sent(CONSUME).length} sent, ${names.size} names, ${p.kept().length} kept`);
+    p.close();
+}
+
+{
+    // A browser that stores nothing for this app: the answer lives in the page.
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    p.w.Storage.prototype.setItem = () => { throw new p.w.DOMException('no room', 'QuotaExceededError'); };
+    await p.goAway();
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    check('a device that cannot store the answer: the card asks to keep the page open, and promises nothing else',
+        p.kept().length === 0 && KEEP_OPEN.test(c.host.textContent) && !WHEN_REACHED.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    check('...and one toast says why', p.toasts().length === 1 && /couldn't store your answer.*keep this page open/i.test(p.toasts()[0]), p.toasts().join(' | '));
+    await p.comeBack();
+    check('...the page still open, it is sent once and the card says nothing more', p.sent(CONSUME).length === 1 && !KEPT.test(c.host.textContent), `${p.sent(CONSUME).length} sent`);
     p.close();
 }
 
@@ -323,8 +344,9 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     check('...and no toast yet: it is tried again later', p.toasts().length === 0, p.toasts().join(' | '));
     for (let i = 0; i < 7; i++) await p.comeBack(60);
     const tries = p.sent(CONSUME).filter(r => r.body?.attemptId === 'stuck1').length;
-    check('...and is never given up: eight failed sends later it is still kept', tries >= 8 && p.kept().length === 1 && p.toasts().length === 0,
-        `${tries} tries, ${p.kept().length} left; ${p.toasts().join(' | ')}`);
+    check('...and is never given up: eight failed sends later it is still kept', tries >= 8 && p.kept().length === 1,
+        `${tries} tries, ${p.kept().length} left`);
+    check('...by then one toast has said that some answers cannot be saved now, and are kept', p.toasts().length === 1 && /can't be saved right now.*kept on this device/i.test(p.toasts()[0]), p.toasts().join(' | '));
     p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
     await p.comeBack(100);
     check('...until the server can write it', p.kept().length === 0, `${p.kept().length} left`);
@@ -538,7 +560,9 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait(200);
     check('...it brings the card back, and is kept to be sent', /de fiets/.test(p.w.document.body.textContent) && p.kept().length === 1
         && p.kept()[0].body.undo_answer === given?.name && p.toasts().length === 0, `${JSON.stringify(p.kept().map(a => a.body))}; ${p.toasts().join(' | ')}`);
+    check('...the review says that this is not saved yet', KEPT.test(p.w.document.body.textContent), p.w.document.body.textContent.slice(-200));
     await p.comeBack();
+    check('...until it is', !KEPT.test(p.w.document.body.textContent), p.w.document.body.textContent.slice(-200));
     const puts = p.sent('/api/ai/flashcards/9', 'PUT');
     check('...and goes once, naming the rating, when the computer answers', puts.length === 2 && puts[1].body?.undo_answer === given?.name && p.kept().length === 0,
         `${puts.length} sent, ${p.kept().length} kept`);

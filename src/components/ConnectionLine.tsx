@@ -1,6 +1,7 @@
 import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
+import { isOnlyHere, useWaiting } from '../offline/answerStore';
 
 /**
  * One line under the header while the computer the app runs on cannot be
@@ -37,16 +38,24 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
 }
 
 /**
- * Said on a feed card whose save got no answer because the computer is gone:
- * the answer is kept on this device (`utils/keptAnswers.ts`) and sent by
- * itself once the computer answers again, when this goes.
+ * Said where an answer was given that the server does not have yet, on a feed
+ * card and in both review sessions. It waits (`offline/answerStore.ts`) and is
+ * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
+ * can be reached, or at the next try of one that is there and slow or failing.
+ * With an answer this device could not store, the page must stay open for it.
  */
 export function KeptNote({ className = '' }: { className?: string }) {
     const { t } = useTranslation();
+    const down = useServerDown();
+    const onlyHere = useWaiting(waiting => waiting.some(a => isOnlyHere(a.id)));
     return (
         <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0">{t("Not saved yet. It will be saved when your computer can be reached again.")}</span>
+            <span className="min-w-0">
+                {onlyHere ? t("Not saved yet. Keep this page open until it is.")
+                    : down ? t("Not saved yet. It will be saved when your computer can be reached again.")
+                        : t("Not saved yet. You can go on: it will be saved by itself.")}
+            </span>
         </p>
     );
 }

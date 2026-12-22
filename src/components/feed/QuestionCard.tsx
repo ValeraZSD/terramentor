@@ -57,7 +57,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     const repairFeedVisual = useStore(s => s.repairFeedVisual);
     // An answer kept on this device while the computer was gone (its save got
     // no answer): the card shows it again on a remount, with the note, until
-    // it is sent (`utils/keptAnswers.ts`).
+    // it is sent (`offline/answerStore.ts`).
     const kept = useKeptFeedAnswer(card.key, card.question.uuid);
     const [graded, setGraded] = useState<GradedAnswer | null>(() => shownAnswer<GradedAnswer>(kept));
     // One answer on this card is one attempt: a retry of its save sends the
