@@ -18,6 +18,8 @@ import {
     useMemo,
     useRef,
     type CSSProperties,
+    type ReactNode,
+    type RefObject,
 } from 'react';
 import {
     DragEndEvent,
@@ -36,7 +38,7 @@ import CourseLinkPage, { forgetOpenedFile, readLinkedCourse, readOpenedFile, typ
 import { CourseLinkError } from '../utils/courseLink';
 import { useCourseFileImport } from '../hooks/useCourseFileImport';
 import { ArrowUpDown, Check, Plus } from 'lucide-react';
-import { Button } from './ui/Button';
+import { Button, IconButton } from './ui/Button';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { cx } from './ui/vocabulary';
 import { useElementWidth } from '../hooks/useElementWidth';
@@ -50,6 +52,8 @@ import { Project, ScheduleOverviewRow } from '../types';
 import { api } from '../api';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
+import { usePhoneNav } from '../hooks/usePhoneNav';
+import { useWordsFit } from '../hooks/useWordsFit';
 import { LoadFailedPage } from './LoadFailed';
 import { useDragA11y, useDragKeyboard, useMovedSay, projectName } from '../hooks/useDragA11y';
 import { takeDraft, type CreationInput } from './creation/creationRuns';
@@ -82,6 +86,7 @@ function laneStyle(cards: number): CSSProperties {
 
 /** Which of the page's three views is open: `?show=` in the URL, Active by default. */
 type Show = 'active' | 'finished' | 'archived';
+const VIEWS = ['active', 'finished', 'archived'] as const;
 const showFrom = (search: string): Show => {
     const v = new URLSearchParams(search).get('show');
     return v === 'finished' || v === 'archived' ? v : 'active';
@@ -94,6 +99,7 @@ const showFrom = (search: string): Show => {
 export default function ProjectsGrid() {
     const { t } = useTranslation();
     const serverDown = useServerDown();
+    const phoneNav = usePhoneNav();
     const projects = useStore(s => s.projects);
     const projectsLoaded = useStore(s => s.projectsLoaded);
     const projectsLoadError = useStore(s => s.projectsLoadError);
@@ -386,6 +392,37 @@ export default function ProjectsGrid() {
     // RENDER
     // ------
 
+    // On a phone the top bar names the page, so New course has no heading to
+    // stand beside and left half a row empty. While there
+    // is only Active it is the button in words, as wide as the page; once
+    // something is finished or archived it is "New" at the end of the row of
+    // views, and a plus alone where the word has no room. With no room for the
+    // views on one line beside even that, or the page's own words sending the
+    // reader to "New course", it is in words again.
+    const viewName: Record<Show, string> = { active: t("Active"), finished: t("Finished"), archived: t("Archived") };
+    const inRowMay = phoneNav && hasRecords && counts.active > 0;
+    const newWord = t("New", { context: 'course' });
+    const plusGhost = useRef<HTMLDivElement | null>(null);
+    const newGhost = useRef<HTMLDivElement | null>(null);
+    const viewWords = VIEWS.map(v => `${viewName[v]} ${counts[v]}`).join('|');
+    const plusFits = useWordsFit(plusGhost, `${inRowMay}|${viewWords}`);
+    const newFits = useWordsFit(newGhost, `${inRowMay}|${newWord}|${viewWords}`);
+    const newCourse = !inRowMay || !plusFits ? 'words' : newFits ? 'new' : 'plus';
+    // The views on one line with the button after them, at their natural
+    // widths and a hair of room for rounding: measured, never drawn.
+    const viewsGhost = (ref: RefObject<HTMLDivElement | null>, end: ReactNode) => (
+        <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 overflow-hidden invisible pointer-events-none">
+            <div data-word="">
+                <div className="flex w-max gap-2 text-sm font-medium whitespace-nowrap">
+                    <div className="flex gap-0.5 ps-1 pe-1.5">
+                        {VIEWS.map(v => <span key={v} className="flex gap-1.5 px-1.5">{viewName[v]}<span className="tabular-nums">{counts[v]}</span></span>)}
+                    </div>
+                    {end}
+                </div>
+            </div>
+        </div>
+    );
+
     // No list has come yet and the last load failed (or the computer is gone).
     // The list is unknown, not empty, so the page says what became of it (and
     // loads it by itself once the computer answers, in the store) rather than
@@ -406,7 +443,7 @@ export default function ProjectsGrid() {
                         starts a course • Tap a card to manage it") told what
                         the labelled Study button and a pressable card already
                         say. */}
-                    <div className="flex items-center justify-between gap-4 mb-6">
+                    <div className={cx('flex items-center justify-between gap-4', newCourse === 'words' && 'mb-6')}>
                         {/* On a phone the top bar already names the page
                             (PhoneNavBar's places are at the bottom): the
                             heading stays for a screen reader only. */}
@@ -415,31 +452,46 @@ export default function ProjectsGrid() {
                         </h2>
                         {/* One line at every width: a button is a fixed height,
                             so a wrapped label is two lines pressed into 40px.
-                            The heading beside it wraps instead. `ms-auto`
-                            keeps it at the end where the heading is hidden. */}
-                        <Button variant="primary" className="shrink-0 whitespace-nowrap ms-auto" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
-                            {t("New course")}
-                        </Button>
+                            The heading beside it wraps instead. On a phone its
+                            place waits empty until the list says which size it
+                            is, so it never shrinks before the learner's eyes. */}
+                        {newCourse === 'words' && (
+                            <Button variant="primary" block={phoneNav} className={cx('shrink-0 whitespace-nowrap', phoneNav && !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                {t("New course")}
+                            </Button>
+                        )}
                     </div>
 
                     {hasRecords && (
-                        <div className="mb-6">
-                            <SegmentedControl<Show>
-                                label={t("Which courses")}
-                                onPage
-                                block="narrow"
-                                value={show}
-                                onChange={next => { setReordering(false); setShow(next); }}
-                                options={(['active', 'finished', 'archived'] as const).map(v => ({
-                                    value: v,
-                                    label: (
-                                        <span className="inline-flex items-baseline gap-1.5">
-                                            {v === 'active' ? t("Active") : v === 'finished' ? t("Finished") : t("Archived")}
-                                            <span className="tabular-nums text-slate-600 dark:text-slate-400">{counts[v]}</span>
-                                        </span>
-                                    ),
-                                }))}
-                            />
+                        <div className="relative flex items-start gap-2 mb-6">
+                            {inRowMay && viewsGhost(plusGhost, <span className="w-11" />)}
+                            {inRowMay && viewsGhost(newGhost, <span className="flex gap-1.5 px-3.5"><span className="w-4" />{newWord}</span>)}
+                            {/* Its own block: the switch fills the line it stands in. */}
+                            <div className="min-w-0 flex-1">
+                                <SegmentedControl<Show>
+                                    label={t("Which courses")}
+                                    onPage
+                                    block="narrow"
+                                    value={show}
+                                    onChange={next => { setReordering(false); setShow(next); }}
+                                    options={VIEWS.map(v => ({
+                                        value: v,
+                                        label: (
+                                            <span className="inline-flex items-baseline gap-1.5">
+                                                {viewName[v]}
+                                                <span className="tabular-nums text-slate-600 dark:text-slate-400">{counts[v]}</span>
+                                            </span>
+                                        ),
+                                    }))}
+                                />
+                            </div>
+                            {newCourse === 'new' ? (
+                                <Button variant="primary" className="shrink-0 whitespace-nowrap" aria-label={t("New course")} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                    {newWord}
+                                </Button>
+                            ) : newCourse === 'plus' && (
+                                <IconButton variant="primary" label={t("New course")} icon={<Plus className="w-5 h-5" aria-hidden="true" />} onClick={() => setShowCreate(true)} />
+                            )}
                         </div>
                     )}
 

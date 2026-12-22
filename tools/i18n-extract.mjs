@@ -515,8 +515,8 @@ function writeEnglishLocale(file, keys) {
     const raw = existsSync(file) ? readFileSync(file, 'utf8') : '{}\n';
     const existing = JSON.parse(raw);
     const next = {};
-    for (const [key, { plural }] of keys) {
-        for (const [k, v] of Object.entries(englishEntries(key, plural))) next[k] = k in existing ? existing[k] : v;
+    for (const [key, { plural, english }] of keys) {
+        for (const [k, v] of Object.entries(englishEntries(key, plural, english))) next[k] = k in existing ? existing[k] : v;
     }
     writeFileSync(file, serialiseLike(next, raw));
     return Object.keys(next).length;
