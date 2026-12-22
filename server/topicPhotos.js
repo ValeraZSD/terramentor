@@ -539,7 +539,33 @@ const rowsOf = (nodeId) => stmt('SELECT * FROM node_photos WHERE node_id = ? ORD
 
 /** Runs in progress, by project: `{ controller, nodes: Set<nodeId> }`. */
 const running = new Map();
+/** The searches, one after the other: the archive takes one request at a time.
+ *  A run leaves it once its topics are searched, before it marks anything. */
 let chain = Promise.resolve();
+/** The photos waiting for the vision model, one at a time across every course:
+ *  a search looking at one and a marks pass marking one take turns, photo by
+ *  photo, so neither spends its call's time waiting behind the other's on a
+ *  model that answers one call at a time, and neither waits for more than the
+ *  photos already in line. */
+let visionLine = Promise.resolve();
+/** Run `fn` when this photo's turn comes. A run stopped while it waits throws
+ *  at once; its place is given up only when its turn has come, so nobody
+ *  behind it passes the photo still out. */
+async function inVisionTurn(signal, fn) {
+    const turn = visionLine;
+    let leave;
+    visionLine = new Promise((r) => { leave = () => { turn.then(r); }; });
+    let onStop;
+    const stopped = new Promise((r) => { onStop = r; signal.addEventListener('abort', r, { once: true }); });
+    try {
+        if (!signal.aborted) await Promise.race([turn, stopped]);
+        if (signal.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
+        return await fn();
+    } finally {
+        signal.removeEventListener('abort', onStop);
+        leave();
+    }
+}
 
 export const photosRunning = (projectId) => running.has(Number(projectId));
 /**
@@ -633,7 +659,7 @@ async function findForTopic(projectId, node, run) {
             let checkedBy = null;
             if (run.vision && run.stats.looked < MAX_VISION_CHECKS) {
                 run.stats.looked++;
-                const look = await lookAtPhoto(photo.buf, photo.type.mime, row, { signal: run.signal, drawing: candidate.drawing });
+                const look = await inVisionTurn(run.signal, () => lookAtPhoto(photo.buf, photo.type.mime, row, { signal: run.signal, drawing: candidate.drawing }));
                 if (look.ok === false) { run.stats.refusedByLook++; continue; }
                 if (look.ok === true) checkedBy = look.by;
             }
@@ -656,8 +682,10 @@ async function findForTopic(projectId, node, run) {
  * A course run asks the model which topics are learned by sight first; a topic
  * run re-searches the examples it already has. Resolves with the run's
  * numbers; never throws (a failure is logged and leaves no row pending).
+ * `searched` is called once the run needs the archive no more, so the next
+ * course's search starts while this one's photos are marked.
  */
-async function runPhotos(projectId, { nodeIds = null, controller, handle } = {}) {
+async function runPhotos(projectId, { nodeIds = null, controller, handle, searched } = {}) {
     const started = performance.now();
     const project = stmt('SELECT id, name, description FROM live_projects projects WHERE id = ?').get(projectId);
     const run = {
@@ -777,6 +805,8 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found` });
             await new Promise(r => setImmediate(r));
         }
+        // The archive is free for the next course's search.
+        searched?.();
         // The photos this run kept are marked once every topic is searched, so
         // no lesson waits on it; one already marked keeps its marks. Then up to
         // MAX_MARKED_BESIDE other photos of the course not marked yet (kept
@@ -789,8 +819,10 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             const waiting = stmt(`SELECT p.* FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
                 WHERE n.project_id = ? AND p.status = 'found' AND p.hash IS NOT NULL AND p.marks IS NULL
                 ORDER BY p.node_id, p.position, p.id`).all(projectId);
-            const own = waiting.filter(r => first.has(r.node_id) && failuresOf(r) < MARK_TRIES).map((r, i) => [r, i])
-                .sort((a, b) => first.get(a[0].node_id) - first.get(b[0].node_id) || a[1] - b[1]).map(([r]) => r);
+            // Photos whose call failed go behind the ones not tried yet, then
+            // in study order (the sort is stable): the cut below takes from the end.
+            const own = waiting.filter(r => first.has(r.node_id) && failuresOf(r) < MARK_TRIES)
+                .sort((a, b) => failuresOf(a) - failuresOf(b) || first.get(a.node_id) - first.get(b.node_id));
             const beside = waiting.filter(r => !first.has(r.node_id) && failuresOf(r) < MARK_TRIES)
                 .sort((a, b) => failuresOf(a) - failuresOf(b)).slice(0, MAX_MARKED_BESIDE);
             const todo = [...own, ...beside].slice(0, MAX_MARKED);
@@ -808,7 +840,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
                 const owedNow = () => !!stillOwed.get(todo[i].id, todo[i].hash);
                 if (!owedNow()) continue;
                 // Asked again before each of the two looks is sent.
-                const result = await markPhoto(todo[i], { lang, signal: run.signal, live: owedNow });
+                const result = await inVisionTurn(run.signal, () => markPhoto(todo[i], { lang, signal: run.signal, live: owedNow }));
                 // A failed call leaves the photo unmarked, for a later run. One
                 // whose topic went meanwhile is skipped, with no failure counted.
                 if (!result) {
@@ -867,8 +899,9 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
 /**
  * Start finding photos in the background. Returns `{ started }`; a project
  * with a run already going gets `{ started: false }`. The run is a task the
- * learner sees and can stop; runs queue behind each other, because the
- * archive asks for one request at a time from each user.
+ * learner sees and can stop; their searches queue behind each other, because
+ * the archive asks for one request at a time from each user. A run marking its
+ * photos holds up no search but its own course's.
  */
 export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
     projectId = Number(projectId);
@@ -913,7 +946,9 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
             AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`);
         for (const id of nodeIds) mark.run(id, projectId);
     }
-    const p = chain.then(() => runPhotos(projectId, { nodeIds, controller, handle }))
+    let searched;
+    const searchOver = new Promise((r) => { searched = r; });
+    const p = chain.then(() => runPhotos(projectId, { nodeIds, controller, handle, searched }))
         .then((result) => {
             if (!nodeIds && result) {
                 lastRuns.set(projectId, { outcome: result.outcome, topics: result.topics, found: result.found });
@@ -939,7 +974,8 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
             }
         });
     state.done = p;
-    chain = p.catch(() => { });
+    // The run's end counts too: one that failed or stopped never says it searched.
+    chain = Promise.race([searchOver, p.catch(() => { })]);
     return { started: true, done: p };
 }
 
@@ -1217,10 +1253,10 @@ export function lessonPhotoFields(nodeId, content, { partIndex = 1, partCount = 
 const modelOf = (stored) => {
     try { const m = JSON.parse(stored || 'null')?.model; return typeof m === 'string' && m.trim() ? m.trim() : undefined; } catch { return undefined; }
 };
-const markedModelOf = (stored) => {
+/** The model that placed a photo's marks (`placed`) or passed them (`checked`). */
+const markModelOf = (stored, look) => {
     try {
-        const by = JSON.parse(stored || 'null');
-        const m = by?.placed?.model ?? by?.model;
+        const m = JSON.parse(stored || 'null')?.[look]?.model;
         return typeof m === 'string' && m.trim() ? m.trim() : undefined;
     } catch { return undefined; }
 };
@@ -1231,10 +1267,12 @@ export function exportedPhotos(nodeId, names = null) {
             const marks = storedMarks(r.marks);
             Object.assign(out, {
                 // The marks travel with the photo they sit on, with the model
-                // that placed them, as an example's words do. An empty list
+                // that placed them and the one that checked them, as an
+                // example's words do. An empty list
                 // travels too: the photo was marked with none, not left to mark.
                 marks: marks ?? undefined,
-                marked_by: marks ? markedModelOf(r.marked_by) : undefined,
+                marked_by: marks ? markModelOf(r.marked_by, 'placed') : undefined,
+                marks_checked_by: marks ? markModelOf(r.marked_by, 'checked') : undefined,
                 file_title: r.file_title || undefined,
                 author: r.author || undefined,
                 licence: r.licence || undefined,

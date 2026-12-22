@@ -173,12 +173,14 @@ function markList(text) {
     throw new Error('the reply held no marks list');
 }
 
-/** The marks a model places on one photo, cleaned; `{ marks, by }`. Throws when the call fails. */
-async function placeMarks(buf, mime, row, lang, signal, wanted) {
+/** The marks a model places on one photo, cleaned; `{ marks, by }`. Throws when the call fails.
+ *  `size` is the decoded photo's: the stored one is what an imported course
+ *  file said, and an arrow's tail measured on it would sit in the wrong place. */
+async function placeMarks(buf, mime, row, size, lang, signal, wanted) {
     const answered = {};
     const prompt = AI_PROMPTS.photo_marks(row.subject, row.shows, lang);
     const text = await transcribeImageToText(buf, { prompt, mime, timeout: 90_000, signal, wanted, answered, seenOnly: 'listed', callId: 'photos.mark' });
-    return { marks: cleanMarks({ marks: markList(text) }, { width: row.width, height: row.height, subject: row.subject }), by: aiProvenance({ job: 'vision', answered }) };
+    return { marks: cleanMarks({ marks: markList(text) }, { width: size.width, height: size.height, subject: row.subject }), by: aiProvenance({ job: 'vision', answered }) };
 }
 
 /** Which of `marks` the second look passes, as booleans in their order; `{ ok, by }`. Throws when the call fails. */
@@ -224,7 +226,7 @@ export async function markPhoto(row, { lang = null, signal, live = null } = {}) 
         if (!img) return none;
         const { buf, mime } = await shownCopy(file, type.mime, img);
         if (live && !live()) return null;
-        const placed = await placeMarks(buf, mime, row, lang, signal, live);
+        const placed = await placeMarks(buf, mime, row, img, lang, signal, live);
         if (!placed.marks.length) return { marks: [], refused: 0, by: { placed: parse(placed.by), checked: null } };
         const marked = await drawMarked(buf, placed.marks);
         if (live && !live()) return null;
