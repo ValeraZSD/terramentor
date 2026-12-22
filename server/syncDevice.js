@@ -13,7 +13,9 @@
 //      quietly different: this copy takes the master's row and keeps its own
 //      version in `sync_kept` ("kept on this computer"). A refusal about the
 //      request rather than the row (`update_needed`, `over_plan`) keeps the
-//      line, to go again.
+//      line, to go again. A refused row the master does not have is never
+//      removed here, unless the master removed it for good: this may be its
+//      only copy (`refusedAbsent`).
 //   3. pull: every row whose newest number is past the last one seen, page by
 //      page into `sync_inbox`, which outlives a round cut short; then the
 //      inbox is written in one transaction, parents first, again and again
@@ -47,7 +49,7 @@ import {
     wireContext, writeRow,
 } from './syncWire.js';
 import {
-    CLOCK_WARN_MS, HELD_REASONS, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
+    CLOCK_WARN_MS, HELD_REASONS, LATER_REASONS, STAYS_GROUP, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
     sameValues,
 } from './syncProtocol.js';
 
@@ -283,6 +285,36 @@ function toInbox(db, t, k, seq, v) {
         .run(t, k, seq ?? 0, v == null ? null : JSON.stringify(v));
 }
 
+const forgetStays = (db, t, k) => cached(db, 'DELETE FROM sync_kept WHERE tbl = ? AND row_key = ? AND grp = ?').run(t, k, STAYS_GROUP);
+
+/**
+ * A line refused for a row the master does not have, and did not remove for
+ * good. The row stays here, whatever the reason. Its line waits when the
+ * reason passes by itself; an edit to a row the master never took sends the
+ * whole row next; a new row it cannot take is listed as kept here, and its
+ * next edit tries again.
+ */
+function refusedAbsent(ctx, { wire, local, sent }, a, tally, now) {
+    const db = ctx.db;
+    // The late part of a new row waits with the early one.
+    const latePart = local.grp === NEW_LINE && wire.g !== NEW_LINE;
+    if (LATER_REASONS.includes(a.reason) || latePart) { tally.held++; return; }
+    if (!stillSent(ctx, local, wire, sent)) return;
+    clearLine(db, local);
+    if (local.grp !== NEW_LINE) {
+        cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at) VALUES (?, ?, '${NEW_LINE}', NULL, ?)
+            ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(wire.t, wire.k, local.changed_at);
+        tally.requeued++;
+        return;
+    }
+    tally.refused++;
+    forgetStays(db, wire.t, wire.k);
+    keepVersion(db, {
+        table: wire.t, key: wire.k, group: STAYS_GROUP, device: deviceId(db), reason: a.reason,
+        detail: [a.column, a.detail].filter(Boolean).join(': ') || null, at: isoOf(now), data: sent ?? wire.v,
+    });
+}
+
 /** Take one push's answers: clear what went, keep what lost, queue the master's rows. */
 function takeAnswers(ctx, batch, res, tally, now) {
     const db = ctx.db;
@@ -299,11 +331,16 @@ function takeAnswers(ctx, batch, res, tally, now) {
             if (a.s === 'accepted') {
                 tally.accepted++;
                 if (local && same && !holds) clearLine(db, local);
+                forgetStays(db, wire.t, wire.k);
                 // A topic's estimate: the columns this copy does not send are the master's word.
                 if (a.row && wire.t === 'node_mastery') toInbox(db, wire.t, wire.k, a.seq, a.row);
                 return;
             }
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
+            if (a.s === 'refused' && a.gone && a.reason !== 'gone' && local && local.grp !== GONE_LINE && present(db, wire.t, wire.k)) {
+                refusedAbsent(ctx, { wire, local, sent }, a, tally, now);
+                return;
+            }
             if (a.s === 'merged') tally.merged++; else tally.refused++;
             if (!same) return;
             const lost = a.s === 'refused' || a.lost;
@@ -479,7 +516,138 @@ function applyInbox(ctx, now, fault) {
     return { applied, waiting: left };
 }
 
+// ---- the first copy -------------------------------------------------------------------------
+
+/**
+ * How far this computer's first copy is, across restarts: `up` (this library
+ * goes online), `down` (the account's comes to a computer that holds none),
+ * `replace` (the account's takes the place of this one), then `up-files` or
+ * `down-files` while stored files follow; null once done.
+ */
+export const firstCopyOf = (db) => (syncIsOn(db) ? metaOf(db, 'first_copy') : null);
+export function setFirstCopy(db, step) {
+    if (step == null) cached(db, "DELETE FROM sync_meta WHERE name = 'first_copy'").run();
+    else setMeta(db, 'first_copy', step);
+}
+
+/**
+ * After the account's library came down to a computer that held none: what
+ * was here besides (courses in Recently deleted, their history) is on no
+ * master yet, so each such row gets a `new` line. Without one, a course put
+ * back from Recently deleted would never go up. Settings are left out: the
+ * account's are the ones kept. Returns the lines written.
+ */
+export function queueUnknownRows(db, { at = isoOf(Date.now()) } = {}) {
+    ensureRoundTables(db);
+    let queued = 0;
+    db.transaction(() => {
+        for (const t of WIRE_TABLES) {
+            if (t === 'settings') continue;
+            queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
+                SELECT '${t}', x.uuid, '${NEW_LINE}', NULL, ? FROM "${t}" x WHERE x.uuid IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM sync_rows r WHERE r.tbl = '${t}' AND r.row_key = x.uuid)
+                AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = x.uuid)
+                AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE i.tbl = '${t}' AND i.row_key = x.uuid)`).run(at).changes;
+        }
+    })();
+    return queued;
+}
+
+/** Travelling rows the inbox does not hold: they are not in the library coming down. */
+function removeAllButInbox(db) {
+    for (const t of [...WIRE_TABLES].reverse()) {
+        const wanted = `SELECT row_key FROM sync_inbox WHERE tbl = '${t}' AND body IS NOT NULL`;
+        if (t !== 'settings') { db.prepare(`DELETE FROM "${t}" WHERE uuid IS NULL OR uuid NOT IN (${wanted})`).run(); continue; }
+        for (const k of db.prepare(`SELECT key FROM settings WHERE key NOT IN (${wanted})`).pluck().all()) {
+            if (settingScope(k) === 'library') removeHere(db, 'settings', k);
+        }
+    }
+}
+
+/**
+ * The round that puts the account's library in the place of this one. The
+ * whole of it is fetched into the inbox first, while this library stays as it
+ * is; then, in one transaction, what the account does not hold goes and what
+ * it holds is written. Cut short before that, nothing here has changed, and
+ * the next round goes on from the last page. Nothing of this library is sent.
+ * `beforeSwap` runs just before the transaction, with no request in between:
+ * the backup taken there holds every edit made while the copy came.
+ * Rows both libraries hold are written over, not removed, so what hangs off
+ * them and stays on this computer (chats) stays.
+ */
+export async function replaceRound(db, master, { now = Date.now(), fault = null, pageRows = null, beforeSwap = () => {} } = {}) {
+    if (!syncIsOn(db)) throw new Error('sync is off for this library');
+    ensureRoundTables(db);
+    const { hello, base, paused } = await meet(db, master, now, { askOnNewMaster: true });
+    if (paused) return { paused };
+    if (hello.restored) {
+        db.transaction(() => {
+            cached(db, 'DELETE FROM sync_inbox').run();
+            setMeta(db, 'pulled', '0');
+        })();
+    }
+    setMeta(db, 'master', hello.master);
+    setKnown(db, hello.head);
+    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, pulled: 0 };
+    const stopped = await pullAll(db, master, base, tally, { fault, pageRows });
+    if (stopped) return { paused: stopped, ...tally };
+    beforeSwap();
+    let out = null;
+    db.transaction(() => {
+        quietly(db, () => {
+            cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
+            removeAllButInbox(db);
+            out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
+            setFirstCopy(db, 'down-files');
+            setMeta(db, 'last_round_at', isoOf(now));
+        });
+    })();
+    return { ...tally, ...out, restored: false, clockWarning: clockIsOff(hello) };
+}
+
 // ---- the round --------------------------------------------------------------------------------
+
+const clockIsOff = (hello) => hello.clockOff != null && Math.abs(hello.clockOff) > CLOCK_WARN_MS;
+
+/**
+ * The hello of a round: `{ hello, base }`, or `{ paused }` when the master will
+ * not trade with this build, or is another one than this copy knew.
+ */
+async function meet(db, master, now, { askOnNewMaster }) {
+    const base = { protocol: WIRE_PROTOCOL, device: deviceId(db) };
+    const hello = await master.hello({ ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], clock: now, known: knownPair(db) });
+    if (!hello || hello.refused) return { paused: hello ?? { refused: 'no answer' } };
+    const previous = metaOf(db, 'master');
+    // Another master at the same address: the account's library was replaced
+    // from another computer (syncMaster.js `restartMaster`). The desktop's
+    // driver asks the person again which library to keep (syncLibrary.js)
+    // instead of sending this one's whole library into it.
+    if (askOnNewMaster && previous && previous !== hello.master) return { paused: { refused: 'master_changed', master: hello.master } };
+    // Pushes and pulls name the master this hello met: one replaced during
+    // the round refuses them (`master_changed`) instead of taking them in.
+    if (typeof hello.master === 'string') base.master = hello.master;
+    return { hello, base, previous };
+}
+
+/** Whether the master trades with this build at all, asked before anything here or there changes. */
+export async function askMaster(db, master, { now = Date.now() } = {}) {
+    ensureRoundTables(db);
+    const { hello, paused } = await meet(db, master, now, { askOnNewMaster: false });
+    return paused ? { paused } : { master: typeof hello.master === 'string' ? hello.master : null };
+}
+
+/** Every page past the last one stored, into the inbox. Returns the refusal that ended it, or null. */
+async function pullAll(db, master, base, tally, { fault, pageRows }) {
+    for (let after = Number(metaOf(db, 'pulled') ?? 0); ;) {
+        const page = await master.pull({ ...base, after, ...(pageRows ? { limit: pageRows } : {}) });
+        if (!page || page.refused) return page ?? { refused: 'no answer' };
+        storePage(db, page);
+        tally.pulled += page.rows.length;
+        after = page.through;
+        if (!page.more) return null;
+        fault?.('page');
+    }
+}
 
 /**
  * One round: hello, push, pull, write. Returns what happened:
@@ -495,28 +663,15 @@ function applyInbox(ctx, now, fault) {
 export async function syncRound(db, master, { now = Date.now(), fault = null, pageRows = null, askOnNewMaster = false } = {}) {
     if (!syncIsOn(db)) throw new Error('sync is off for this library');
     ensureRoundTables(db);
-    const device = deviceId(db);
-    const base = { protocol: WIRE_PROTOCOL, device };
-    const hello = await master.hello({ ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], clock: now, known: knownPair(db) });
-    if (!hello || hello.refused) return { paused: hello ?? { refused: 'no answer' } };
-    const previous = metaOf(db, 'master');
-    // Another master at the same address: the account's library was replaced
-    // from another computer (syncMaster.js `restartMaster`). The desktop's
-    // driver asks the person again which library to keep (syncLibrary.js)
-    // instead of sending this one's whole library into it.
-    if (askOnNewMaster && previous && previous !== hello.master) {
-        return { paused: { refused: 'master_changed', master: hello.master } };
-    }
+    const { hello, base, previous, paused } = await meet(db, master, now, { askOnNewMaster });
+    if (paused) return { paused };
     if (hello.restored || (previous && previous !== hello.master)) startOver(db, now);
     setMeta(db, 'master', hello.master);
     setKnown(db, hello.head);
-    // Pushes and pulls name the master this hello met: one replaced during
-    // the round refuses them (`master_changed`) instead of taking them in.
-    if (typeof hello.master === 'string') base.master = hello.master;
     // Rows are judged by the master's clock: a row it accepted is not "too far
     // ahead" here because this computer's clock is behind.
     const ctx = wireContext(db, { now: Math.max(now, hello.clock ?? now) });
-    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, pulled: 0 };
+    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, pulled: 0 };
 
     for (const batch of batches(collectLines(ctx))) {
         const res = await master.push({ ...base, lines: batch.map(e => e.wire) });
@@ -526,22 +681,15 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
         takeAnswers(ctx, batch, res, tally, now);
     }
 
-    for (let after = Number(metaOf(db, 'pulled') ?? 0); ;) {
-        const page = await master.pull({ ...base, after, ...(pageRows ? { limit: pageRows } : {}) });
-        if (!page || page.refused) return { paused: page ?? { refused: 'no answer' }, ...tally };
-        storePage(db, page);
-        tally.pulled += page.rows.length;
-        after = page.through;
-        if (!page.more) break;
-        fault?.('page');
-    }
+    const stopped = await pullAll(db, master, base, tally, { fault, pageRows });
+    if (stopped) return { paused: stopped, ...tally };
     // A fresh context: a uuid read before the push may name another row now
     // (an import while the requests waited).
     const { applied, waiting } = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
     setMeta(db, 'last_round_at', isoOf(now));
     return {
         ...tally, applied, waiting, restored: !!hello.restored,
-        clockWarning: hello.clockOff != null && Math.abs(hello.clockOff) > CLOCK_WARN_MS,
+        clockWarning: clockIsOff(hello),
     };
 }
 

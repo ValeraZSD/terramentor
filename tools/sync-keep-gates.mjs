@@ -1,0 +1,324 @@
+// tools/sync-keep-gates.mjs — sync never loses the only copy of anything: rows
+// a master refuses, courses in Recently deleted, a first copy cut short, and
+// the backups taken before a library is replaced (server/syncDevice.js,
+// server/syncDriver.js, server/syncLibrary.js).
+//
+// Run:  node tools/sync-keep-gates.mjs
+//
+// Each desktop here is the real driver; its master is the real one too
+// (syncMaster.js), answering in this process, so a round can be cut at any
+// request and each check starts from a library of its own. The same paths over
+// HTTP are in tools/sync-desktop-gates.mjs.
+//
+// No model calls, no network, no app server.
+
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+
+const B = new URL('../server/', import.meta.url).href;
+const scratch = mkdtempSync(join(tmpdir(), 'sync-keep-gates-'));
+process.env.DB_PATH = join(scratch, 'app.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+process.env.SECRETS_PATH = join(scratch, 'secrets.json');
+
+const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
+const { createSyncDriver, CONNECTION_SECRET } = await import(B + 'syncDriver.js');
+const { deviceId, enableSync, syncIsOn } = await import(B + 'syncChanges.js');
+const { enableMaster, isMaster, masterHello, masterPull, masterPush, restartMaster } = await import(B + 'syncMaster.js');
+const { masterFiles } = await import(B + 'syncFiles.js');
+const { backupLibrary, backupName, emptyLibrary, librarySummary } = await import(B + 'syncLibrary.js');
+
+let pass = 0, fail = 0;
+const check = (name, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (ok) pass++; else fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
+};
+
+const DAY = 86_400_000;
+const template = S.bootTemplate();
+const open = () => { const db = new Database(template); db.pragma('foreign_keys = ON'); return db; };
+let clock = Date.now();
+const iso = (ms = clock) => new Date(ms).toISOString();
+
+/** A master in this process, spoken to as the driver speaks: through `fetch`. */
+function master() {
+    const db = open();
+    enableMaster(db);
+    const m = { db, now: () => clock, hook: null, asked: [] };
+    const stores = { vault: new S.MemoryStore(), media: new S.MemoryStore() };
+    const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    m.fetch = async (u, o = {}) => {
+        const path = new URL(String(u)).pathname;
+        m.asked.push(path);
+        const hooked = await m.hook?.(path, o);
+        if (hooked) return hooked;
+        const body = o.body ? JSON.parse(o.body) : null;
+        if (path === '/api/sync/news') return json({ mark: null });
+        if (path === '/api/sync/account') return json({ label: null, storage: null });
+        if (path === '/api/sync/hello') return json(masterHello(db, body, { now: m.now() }));
+        if (path === '/api/sync/push') return json(masterPush(db, body, { now: m.now() }));
+        if (path === '/api/sync/pull') return json(masterPull(db, body, { now: m.now() }));
+        if (path === '/api/sync/files') return json(masterFiles(db, stores, body, { allow: () => null }));
+        if (path === '/api/sync/summary') return json({ ...librarySummary(db), master: deviceId(db) });
+        if (path === '/api/sync/replace') {
+            db.transaction(() => { emptyLibrary(db); restartMaster(db); })();
+            return json({ backup: 'x', master: deviceId(db) });
+        }
+        return json({ error: 'no such route here' }, 404);
+    };
+    m.refuse = (body) => json(body);
+    return m;
+}
+
+let serial = 0;
+/** A computer already holding a key to master `m`; nothing has been traded yet. */
+function computer(m, db = open()) {
+    const dir = join(scratch, `computer-${++serial}`);
+    mkdirSync(dir);
+    if (!syncIsOn(db)) enableSync(db);
+    const secrets = new Map([[CONNECTION_SECRET, JSON.stringify({ url: 'https://master.test', key: 'k'.repeat(43), label: null, name: 'pc', connectedAt: iso() })]]);
+    const make = () => createSyncDriver({
+        db, stores: { vault: new S.MemoryStore(), media: new S.MemoryStore() }, appBase: 'http://127.0.0.1:47001',
+        readSecret: (k) => secrets.get(k) ?? '', writeSecret: (k, v) => (v ? secrets.set(k, v) : secrets.delete(k)),
+        openBrowser: () => true, fetch: (u, o) => m.fetch(u, o), now: () => clock, backupDir: dir, computerName: 'pc',
+    });
+    const c = { db, dir, driver: make() };
+    c.restart = () => { c.driver = make(); };
+    c.sync = async () => { c.driver.syncNow(); await c.driver._idle(); };
+    c.choose = async (keep) => { const r = c.driver.choose(keep); await c.driver._idle(); return r; };
+    c.status = () => c.driver.status();
+    c.backups = () => readdirSync(dir).filter(f => f.startsWith('before-sync-')).sort();
+    return c;
+}
+
+function course(db, name, { at = iso(), topics = 2, cards = 2 } = {}) {
+    const run = (sql, ...a) => db.prepare(sql).run(...a);
+    const pid = run("INSERT INTO projects (name, created_at, updated_at, status) VALUES (?, ?, ?, 'active')", name, at, at).lastInsertRowid;
+    for (let t = 0; t < topics; t++) {
+        const nid = run('INSERT INTO nodes (project_id, title, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', pid, `${name} topic ${t + 1}`, t, iso(), iso()).lastInsertRowid;
+        for (let c = 0; c < cards; c++) run('INSERT INTO flashcards (node_id, front, back, created_at) VALUES (?, ?, ?, ?)', nid, `${name} front ${t}.${c}`, 'back', iso());
+    }
+    return pid;
+}
+const trash = (db, pid, at = iso()) => {
+    db.prepare('UPDATE flashcards SET deleted_at = ? WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)').run(at, pid);
+    db.prepare('UPDATE nodes SET deleted_at = ? WHERE project_id = ?').run(at, pid);
+    db.prepare('UPDATE projects SET deleted_at = ? WHERE id = ?').run(at, pid);
+};
+const putBack = (db, pid) => {
+    db.prepare('UPDATE projects SET deleted_at = NULL WHERE id = ?').run(pid);
+    db.prepare('UPDATE nodes SET deleted_at = NULL WHERE project_id = ?').run(pid);
+    db.prepare('UPDATE flashcards SET deleted_at = NULL WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)').run(pid);
+};
+const holds = (db) => { const { courses, topics, cards } = librarySummary(db); return [courses, topics, cards]; };
+const names = (db) => db.prepare('SELECT name FROM projects ORDER BY name').pluck().all();
+const same = (a, b) => {
+    const x = S.wireMap(a), y = S.wireMap(b), out = [];
+    for (const [k, v] of x) if (y.get(k) !== v) out.push(k);
+    for (const k of y.keys()) if (!x.has(k)) out.push(k);
+    return out.slice(0, 5);
+};
+const lost = () => { throw new TypeError('fetch failed'); };
+
+// ============================================================================
+console.log('--- a row the account cannot take stays here ---');
+{
+    // Made while this computer's clock was three days ahead.
+    const m = master(), c = computer(m);
+    course(c.db, 'Calculus', { at: iso(clock + 3 * DAY) });
+    course(c.db, 'Physics');
+    await c.sync();
+    check('a course dated days ahead: it is here, whole', holds(c.db), [2, 4, 8]);
+    check('…the other one went up', names(m.db), ['Physics']);
+    check('…and the first waits, with all that is in it', c.status().waiting.lines > 0, true);
+    await c.sync();
+    check('…still here a round later', holds(c.db), [2, 4, 8]);
+    clock += 3 * DAY;
+    await c.sync();
+    check('its date has come: it goes up by itself, whole', [holds(m.db), c.status().waiting.lines, same(m.db, c.db)], [[2, 4, 8], 0, []]);
+    clock -= 3 * DAY;
+}
+{
+    // The master's own clock two days behind: every row here is "ahead" there.
+    const m = master(), c = computer(m);
+    m.now = () => clock - 2 * DAY;
+    course(c.db, 'Calculus');
+    await c.sync();
+    check('a server whose clock is two days behind takes nothing away here', holds(c.db), [1, 2, 4]);
+    m.now = () => clock;
+    await c.sync();
+    check('…and takes the course once its clock is right', [holds(m.db), same(m.db, c.db)], [[1, 2, 4], []]);
+}
+{
+    // A value no master takes: a NUL in a course's name.
+    const m = master(), c = computer(m);
+    const pid = course(c.db, 'Biology');
+    c.db.prepare('UPDATE projects SET name = ? WHERE id = ?').run('Bio\u0000logy', pid);
+    await c.sync();
+    check('a course with a character no server takes: here, whole', holds(c.db), [1, 2, 4]);
+    const kept = c.driver.kept();
+    check('…and listed, once, with why', kept.map(k => [k.table, k.reason]), [['projects', 'bad_value']]);
+    await c.sync();
+    c.db.prepare("UPDATE projects SET description = 'x' WHERE id = ?").run(pid);
+    await c.sync();
+    check('…an edit elsewhere in it tries again, and it is still listed once', [holds(c.db), c.driver.kept().length], [[1, 2, 4], 1]);
+    c.db.prepare("UPDATE projects SET name = 'Biology' WHERE id = ?").run(pid);
+    await c.sync();
+    check('the name mended: the course goes up with all that is in it', [holds(m.db), same(m.db, c.db)], [[1, 2, 4], []]);
+    check('…and leaves the list', c.driver.kept(), []);
+}
+{
+    // Removed for good elsewhere is another matter: it goes here too, its words kept.
+    const m = master(), c = computer(m);
+    course(c.db, 'History');
+    await c.sync();
+    const key = c.db.prepare("SELECT uuid FROM flashcards WHERE front = 'History front 0.0'").pluck().get();
+    m.db.prepare('DELETE FROM flashcards WHERE uuid = ?').run(key);
+    c.db.prepare("UPDATE flashcards SET back = 'my words' WHERE uuid = ?").run(key);
+    await c.sync();
+    check('a card removed for good elsewhere goes here too, the edit made to it kept',
+        [holds(c.db), c.driver.kept().map(k => [k.reason, k.fields.find(f => f.column === 'back')?.text])], [[1, 2, 3], [['gone', 'my words']]]);
+}
+
+// ============================================================================
+console.log('--- a course in Recently deleted before connecting ---');
+{
+    const m = master(), c = computer(m);
+    course(m.db, 'From the account');
+    const pid = course(c.db, 'Put back later');
+    trash(c.db, pid);
+    await c.sync();
+    check('no library here: the account\'s comes down unasked', [c.status().choice, holds(c.db)], [null, [1, 2, 4]]);
+    putBack(c.db, pid);
+    await c.sync();
+    check('the course put back from Recently deleted is here, whole', holds(c.db), [2, 4, 8]);
+    check('…and in the account', [holds(m.db), same(m.db, c.db)], [[2, 4, 8], []]);
+}
+
+// ============================================================================
+console.log('--- the account\'s library in the place of this one ---');
+{
+    const m = master(), c = computer(m);
+    course(m.db, 'Account course', { topics: 3 });
+    course(c.db, 'Mine');
+    await c.sync();
+    check('both hold one: asked', c.status().phase, 'choose');
+    // The line drops after the first page: nothing here has changed.
+    m.hook = (path) => (path === '/api/sync/pull' ? lost() : null);
+    await c.choose('account');
+    check('the connection lost before the copy is here: this computer\'s library is as it was', [names(c.db), c.status().phase], [['Mine'], 'offline']);
+    check('…and the screen still knows it is replacing', [c.status().firstCopy?.way, c.status().firstCopy?.replacing], ['down', true]);
+    c.restart();
+    check('…after a restart too', c.status().firstCopy?.replacing, true);
+    // An edit made while the copy waits is in the backup.
+    c.db.prepare("UPDATE projects SET description = 'written meanwhile'").run();
+    course(c.db, 'Made meanwhile', { topics: 1, cards: 1 });
+    m.hook = null;
+    await c.sync();
+    check('the connection back: it goes on by itself, unasked', [c.status().choice, names(c.db), same(m.db, c.db)], [null, ['Account course'], []]);
+    check('…nothing of this computer\'s went up', names(m.db), ['Account course']);
+    const [file] = c.backups();
+    const copy = file ? new Database(join(c.dir, file), { readonly: true }) : null;
+    check('…and the backup holds this computer\'s library with what was written meanwhile',
+        copy && [names(copy), copy.prepare("SELECT description FROM projects WHERE name = 'Mine'").pluck().get()], [['Made meanwhile', 'Mine'], 'written meanwhile']);
+    copy?.close();
+    check('…and the copy is done', c.status().firstCopy, null);
+}
+{
+    // Two builds that cannot trade: found out before the question.
+    const m = master(), c = computer(m);
+    course(m.db, 'Account course');
+    course(c.db, 'Mine');
+    m.hook = (path) => (path === '/api/sync/hello' ? m.refuse({ refused: 'update_needed', side: 'sender' }) : null);
+    await c.sync();
+    check('a server on a newer version: paused, not asked, nothing here touched', [c.status().phase, c.status().paused?.refused, names(c.db)], ['paused', 'update_needed', ['Mine']]);
+    m.hook = null;
+    await c.sync();
+    m.hook = (path) => (path === '/api/sync/hello' ? m.refuse({ refused: 'update_needed', side: 'sender' }) : null);
+    await c.choose('account');
+    check('…updated between the question and the answer: this library stays', [names(c.db), c.status().phase], [['Mine'], 'paused']);
+}
+{
+    // Another computer replaced the account's library while the copy came.
+    const m = master(), c = computer(m);
+    course(m.db, 'Account course');
+    course(c.db, 'Mine');
+    await c.sync();
+    m.hook = (path) => (path === '/api/sync/pull' ? lost() : null);
+    await c.choose('account');
+    m.hook = null;
+    m.db.transaction(() => { emptyLibrary(m.db); restartMaster(m.db); })();
+    course(m.db, 'Another library');
+    await c.sync();
+    check('the account\'s library replaced while the copy came: asked again, this one untouched',
+        [c.status().phase, c.status().choice?.replaced, names(c.db)], ['choose', true, ['Mine']]);
+}
+{
+    // Connected before, turned off, connected again: both sides hold the same course.
+    const m = master(), c = computer(m);
+    const pid = course(c.db, 'Shared');
+    await c.sync();
+    c.db.prepare("INSERT INTO chat_messages (project_id, role, content) VALUES (?, 'user', 'What is a limit?')").run(pid);
+    m.db.prepare("UPDATE projects SET name = 'Shared, renamed'").run();
+    await c.driver.disconnect();
+    const again = computer(m, c.db);
+    await again.sync();
+    await again.choose('account');
+    check('the account\'s version of a course both hold is taken', [names(c.db), same(m.db, c.db)], [['Shared, renamed'], []]);
+    check('…and the chats in it, which stay on this computer, are still here', c.db.prepare('SELECT COUNT(*) FROM chat_messages').pluck().get(), 1);
+}
+
+// ============================================================================
+console.log('--- this computer\'s library goes up, cut short ---');
+{
+    const m = master(), c = computer(m);
+    course(c.db, 'Mine', { topics: 3 });
+    m.hook = (path) => (path === '/api/sync/push' ? lost() : null);
+    // Three tries of one push, a moment apart: real waits, kept short here.
+    const wait = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...a) => wait(fn, Math.min(ms, 5), ...a);
+    await c.sync();
+    globalThis.setTimeout = wait;
+    c.restart();
+    check('cut short and restarted: the screen still says it is going up', [c.status().firstCopy?.way, c.status().firstCopy?.up.left > 0], ['up', true]);
+    m.hook = null;
+    await c.sync();
+    check('…and it goes on, with one backup, not one a try', [same(m.db, c.db), c.status().firstCopy, c.backups().length], [[], null, 1]);
+}
+{
+    // Replaced from elsewhere, and that computer's library has not arrived yet.
+    const m = master(), c = computer(m);
+    course(c.db, 'Mine');
+    await c.sync();
+    m.db.transaction(() => { emptyLibrary(m.db); restartMaster(m.db); })();
+    await c.sync();
+    check('the account replaced from elsewhere and still empty: asked, nothing sent',
+        [c.status().phase, c.status().choice?.replaced, c.status().choice?.there.courses, names(m.db)], ['choose', true, 0, []]);
+}
+
+// ============================================================================
+console.log('--- the backups before a library is replaced ---');
+{
+    const dir = join(scratch, 'backups');
+    mkdirSync(dir);
+    const file = (day) => join(dir, backupName(Date.parse(`2026-12-${day}T12:00:00Z`)));
+    const list = () => readdirSync(dir).map(f => f.slice('before-sync-2026-12-'.length, 'before-sync-2026-12-'.length + 2)).sort();
+    const full = open(), empty = open();
+    course(full, 'Everything');
+    for (const day of ['01', '02', '03', '04']) backupLibrary(full, file(day));
+    check('the newest three are kept', list(), ['02', '03', '04']);
+    for (const day of ['05', '06', '07']) backupLibrary(empty, file(day));
+    check('copies of a library with nothing in it push no full one out', list(), ['02', '03', '04', '05', '06', '07']);
+    writeFileSync(join(dir, `${backupName(Date.parse('2026-12-08T12:00:00Z'))}.partial`), 'half');
+    backupLibrary(full, file('09'));
+    check('a half-written one goes', readdirSync(dir).some(f => f.endsWith('.partial')), false);
+}
+
+check('no master here was a computer', isMaster(open()), false);
+console.log(`\n${pass} passed, ${fail} failed`);
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows holds a database open */ }
+process.exit(fail ? 1 : 0);

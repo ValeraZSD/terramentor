@@ -31,12 +31,12 @@
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
-import { queueWholeLibrary, roundState, syncRound } from './syncDevice.js';
+import { askMaster, firstCopyOf, queueUnknownRows, queueWholeLibrary, replaceRound, roundState, setFirstCopy, syncRound } from './syncDevice.js';
 import { fileRound, fileState } from './syncFiles.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
 import { isMaster } from './syncMaster.js';
-import { backupLibrary, backupName, emptyLibrary, forgetMaster, holdsLibrary, librarySummary, waitingLines } from './syncLibrary.js';
+import { backupLibrary, backupName, forgetMaster, holdsLibrary, librarySummary, waitingLines } from './syncLibrary.js';
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
 import { HANDOVER_TTL_MS, RETURN_PATH, cleanName, newHandover, sameSecret } from './syncConnect.js';
 
@@ -53,6 +53,9 @@ export const HELD_RETRY_MS = 5 * 60_000;
 const FOCUS_GAP_MS = 15_000;
 
 const metaOf = (db, name) => (syncIsOn(db) ? db.prepare('SELECT value FROM sync_meta WHERE name = ?').pluck().get(name) ?? null : null);
+
+const setMeta = (db, name, value) => db.prepare(
+    'INSERT INTO sync_meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value').run(name, value);
 
 /** A plain sentence for a failure, never a stack. */
 function failureOf(err) {
@@ -93,8 +96,6 @@ export function createSyncDriver(deps) {
         connectOp: 0,
         /** @type {Promise<void> | null} the claim now out, if any */
         claimDone: null,
-        firstCopy: null,
-        firstTotal: 0,
         running: null,
         asking: null,
         again: false,
@@ -181,7 +182,8 @@ export function createSyncDriver(deps) {
                 if (f.kind === 'offline' || f.kind === 'later') { s.offline = f.kind; return; }
                 s.offline = null;
                 s.error = f;
-                log(`[sync] ${label} failed: ${err?.message ?? err}`);
+                // The other server's words may be in it: one line, never more.
+                log(`[sync] ${label} failed: ${String(err?.message ?? err).replace(/\s+/g, ' ').slice(0, 300)}`);
             } finally {
                 s.lastSig = sig();
                 s.changeSeenAt = editedSince(since) ? now() : null;
@@ -215,7 +217,11 @@ export function createSyncDriver(deps) {
             if (!(err instanceof SyncHttpError) || err.kind !== 'failed') throw err;
         }
         s.notices.delete('library_full');
-        const rows = await syncRound(db, master, { now: now(), askOnNewMaster: true });
+        // The backup is taken once the whole of the account's library is
+        // here, just before the two change places.
+        const rows = firstCopyOf(db) === 'replace'
+            ? await replaceRound(db, master, { now: now(), beforeSwap: backupHere })
+            : await syncRound(db, master, { now: now(), askOnNewMaster: true });
         // Counted before the file step: rows already applied stay applied
         // when the files fail, and the screens must still reload.
         if (rows.applied > 0) s.changes++;
@@ -224,6 +230,17 @@ export function createSyncDriver(deps) {
             s.paused = rows.paused;
             return;
         }
+        // Rows the master never took go up whole, in a round of their own.
+        if (rows.requeued) s.again = true;
+        // The first copy's rows are done, files follow. A full library online
+        // still holds lines of a first copy up: it is not done.
+        const step = firstCopyOf(db);
+        if (step === 'down') {
+            db.transaction(() => {
+                if (queueUnknownRows(db, { at: new Date(now()).toISOString() })) s.again = true;
+                setFirstCopy(db, 'down-files');
+            })();
+        } else if (step === 'up' && !s.notices.has('library_full')) setFirstCopy(db, 'up-files');
         const heldBefore = overPlan(s.files);
         const files = await fileRound(db, stores, master, { now: now() });
         s.files = fileState(db, stores);
@@ -237,7 +254,7 @@ export function createSyncDriver(deps) {
             at: now(), sent: rows.sent, accepted: rows.accepted, merged: rows.merged, refused: rows.refused, held: rows.held,
             pulled: rows.pulled, applied: rows.applied, waiting: rows.waiting, filesUp: files.sent ?? 0, filesDown: files.fetched ?? 0,
         };
-        s.firstCopy = null;
+        if (!files.paused && firstCopyOf(db)?.endsWith('-files')) setFirstCopy(db, null);
         s.backup = s.backup && now() - s.backup.at < 7 * 86_400_000 ? s.backup : null;
         if (planRefused || now() - s.accountAt > ACCOUNT_EVERY_MS) await refreshAccount(master);
     }
@@ -267,8 +284,15 @@ export function createSyncDriver(deps) {
     /** The first connection, or the account's library replaced from elsewhere. */
     async function survey(master, { replaced }) {
         s.checking = true;
-        let there;
+        let there, met;
         try {
+            // A library put back from an older copy knows no sync; its key is still here.
+            if (!syncIsOn(db)) enableSync(db);
+            // Two builds that cannot trade find it out here, before the
+            // question and before either library is touched.
+            met = await askMaster(db, master, { now: now() });
+            s.paused = met.paused ?? null;
+            if (met.paused) return;
             there = await master.summary();
         } finally { s.checking = false; }
         if (!there || typeof there !== 'object') throw new SyncHttpError('failed', 'the master did not say what it holds');
@@ -277,7 +301,9 @@ export function createSyncDriver(deps) {
         const here = librarySummary(db);
         // The master's id, which a replace names back (routes/sync.js).
         s.choiceMaster = typeof there.master === 'string' ? there.master : null;
-        if (holdsLibrary(here) && holdsLibrary(there)) {
+        // Replaced from elsewhere and empty now: the other computer's library
+        // may be on its way there, so this one never goes up unasked.
+        if (holdsLibrary(here) && (holdsLibrary(there) || replaced)) {
             s.choice = { here, there: countsOf(there), replaced };
             return;
         }
@@ -307,7 +333,9 @@ export function createSyncDriver(deps) {
             if (typeof s.choiceMaster !== 'string') return survey(master, { replaced: false });
             backupHere();
             try {
-                await master.replace(deviceId(db), s.choiceMaster);
+                const done = await master.replace(deviceId(db), s.choiceMaster);
+                if (done?.refused) { s.paused = done; return; }
+                s.choiceMaster = typeof done?.master === 'string' ? done.master : null;
             } catch (err) {
                 // Another computer replaced the account's library since the
                 // person saw its counts: they are asked again over the new ones.
@@ -315,22 +343,43 @@ export function createSyncDriver(deps) {
                 throw err;
             }
         }
-        forgetMaster(db);
-        queueWholeLibrary(db, { at: new Date(now()).toISOString() });
-        s.firstCopy = 'up';
-        s.firstTotal = waitingLines(db);
+        startCopy('up');
         await round(master);
     }
 
+    /** `empty`: this computer holds a library, and the account's takes its place. */
     async function keepAccount(master, { empty }) {
-        if (empty) {
-            backupHere();
-            emptyLibrary(db);
-        }
-        forgetMaster(db);
-        s.firstCopy = 'down';
-        s.firstTotal = 0;
+        startCopy(empty ? 'replace' : 'down');
         await round(master);
+    }
+
+    /**
+     * The first copy, written down with the library it trades with: cut
+     * short, the next round goes on with it (and finds another library there
+     * now before it sends or replaces anything) instead of asking again.
+     */
+    function startCopy(step) {
+        db.transaction(() => {
+            forgetMaster(db);
+            if (step === 'up') queueWholeLibrary(db, { at: new Date(now()).toISOString() });
+            setFirstCopy(db, step);
+            setMeta(db, 'first_total', String(step === 'up' ? waitingLines(db) : 0));
+            if (s.choiceMaster) setMeta(db, 'master', s.choiceMaster);
+        })();
+    }
+
+    /** What the first copy still does, for the screen; null once it is done. */
+    function firstCopy(lines, rs) {
+        const step = firstCopyOf(db);
+        if (!step) return null;
+        return {
+            way: step.startsWith('up') ? 'up' : 'down',
+            // This computer's library is still the old one, and is replaced at the end.
+            replacing: step === 'replace',
+            files: step.endsWith('-files'),
+            up: { left: lines, total: Math.max(Number(metaOf(db, 'first_total') ?? 0), lines) },
+            down: { done: rs?.pulled ?? 0, total: rs?.known?.seq ?? 0 },
+        };
     }
 
     // ---- what the screen presses --------------------------------------------------
@@ -516,7 +565,7 @@ export function createSyncDriver(deps) {
             throw err;
         }
         Object.assign(s, {
-            connection: null, handover: null, choice: null, choiceMaster: null, firstCopy: null, removed: false, paused: null, offline: null,
+            connection: null, handover: null, choice: null, choiceMaster: null, lastConnectError: null, removed: false, paused: null, offline: null,
             error: null, failures: 0, retryAt: null, heldRetryAt: null, lastRound: null, mark: null, account: null, accountAt: 0,
             clockWarning: false, files: null, stopping: false,
         });
@@ -583,7 +632,7 @@ export function createSyncDriver(deps) {
         if (s.choice) return 'choose';
         if (!s.connection) return 'off';
         if (s.removed) return 'removed';
-        if (s.running) return s.firstCopy ? 'copying' : 'syncing';
+        if (s.running) return firstCopyOf(db) ? 'copying' : 'syncing';
         if (s.paused) return 'paused';
         if (s.offline) return 'offline';
         if (s.error) return 'error';
@@ -611,11 +660,7 @@ export function createSyncDriver(deps) {
             handover: s.handover ? { page: s.handover.page, host: new URL(s.handover.url).host, startedAt: s.handover.startedAt, expiresAt: s.handover.startedAt + HANDOVER_TTL_MS } : null,
             connectError: s.lastConnectError,
             choice: s.choice,
-            firstCopy: s.firstCopy ? {
-                way: s.firstCopy,
-                up: { left: lines, total: Math.max(s.firstTotal, lines) },
-                down: { done: rs?.pulled ?? 0, total: rs?.known?.seq ?? 0 },
-            } : null,
+            firstCopy: firstCopy(lines, rs),
             lastRound: s.lastRound,
             changes: s.changes,
             lastAttemptAt: s.lastAttemptAt,

@@ -23,6 +23,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { MAX_PUSH_BYTES } from './syncProtocol.js';
+import { DECLARATION_DIGESTS, WIRE_PROTOCOL } from './syncWire.js';
 
 export class SyncHttpError extends Error {
     constructor(kind, message, { status = null, retryAfterMs = null, refused = null } = {}) {
@@ -174,7 +175,9 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
         account: () => call('GET', '/api/sync/account'),
         summary: () => call('GET', '/api/sync/summary'),
         // `master`: the id the person's counts came with (summary), when the master gave one.
-        replace: (device, master = null) => call('POST', '/api/sync/replace', { json: master ? { device, master } : { device } }),
+        replace: (device, master = null) => call('POST', '/api/sync/replace', {
+            json: { protocol: WIRE_PROTOCOL, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], device, ...(master ? { master } : {}) },
+        }),
         disconnect: () => call('POST', '/api/sync/disconnect', { json: {} }),
         claim: (body) => call('POST', '/api/sync/connect/claim', { json: body, auth: false }),
     };

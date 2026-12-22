@@ -225,6 +225,14 @@ export function checkRequest(db, req) {
 const knownPairOk = (k) => k == null || (isPlainObject(k) && Number.isSafeInteger(k.seq)
     && (k.seq === 0 ? k.change == null : k.seq > 0 && typeof k.change === 'string' && k.change.length <= 64));
 
+/** A request that must also name this build's declaration: a hello, and a replace. */
+export function checkTrade(db, req) {
+    const bad = checkRequest(db, req);
+    if (bad) return bad;
+    return req.digest === DECLARATION_DIGESTS[req.protocol] ? null
+        : { refused: 'update_needed', side: 'receiver', detail: 'a declaration this master does not know' };
+}
+
 /**
  * The first message of a round. Refuses a protocol or a declaration this
  * build cannot serve (`update_needed`, and `side` says who must update).
@@ -234,11 +242,8 @@ const knownPairOk = (k) => k == null || (isPlainObject(k) && Number.isSafeIntege
  * last number.
  */
 export function masterHello(db, req, { now = Date.now() } = {}) {
-    const bad = checkRequest(db, req);
+    const bad = checkTrade(db, req);
     if (bad) return bad;
-    if (req.digest !== DECLARATION_DIGESTS[req.protocol]) {
-        return { refused: 'update_needed', side: 'receiver', detail: 'a declaration this master does not know' };
-    }
     if (!knownPairOk(req.known)) return { refused: 'bad_value', detail: 'known is a number and a change, or none' };
     return db.transaction(() => {
         const ctx = wireContext(db, { now });

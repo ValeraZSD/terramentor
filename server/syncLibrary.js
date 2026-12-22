@@ -7,8 +7,10 @@
 //   - Both hold a library: the person picks which one to keep. The other is
 //     saved whole first (a copy of the library file beside it; stored files
 //     are named by their bytes and never removed here, so the copy keeps
-//     every file it names), then emptied, and the kept one is copied over.
-//     Putting two libraries together is a later step.
+//     every file it names). On the master it is then emptied and the kept one
+//     sent up; on this computer it stays until the whole of the account's is
+//     here, and the two change places in one transaction (syncDevice.js
+//     `replaceRound`). Putting two libraries together is a later step.
 //
 // "Holds a library" means a live course or a live card: settings alone, or
 // rows only in Recently deleted, are no library to keep.
@@ -42,10 +44,18 @@ export function librarySummary(db) {
 /** Whether a summary is a library worth keeping (a live course or card). */
 export const holdsLibrary = (s) => !!s && (Number(s.courses) > 0 || Number(s.cards) > 0);
 
+/** The same, read from the library; one that cannot be read holds nothing that is known. */
+function holdsSomething(db) {
+    try { return holdsLibrary(librarySummary(db)); } catch { return false; }
+}
+
 export const BACKUP_PREFIX = 'before-sync-';
 
 /** A file name for a backup taken at `now`, safe on every system. */
 export const backupName = (now = Date.now()) => `${BACKUP_PREFIX}${new Date(now).toISOString().replace(/[:.]/g, '-')}.db`;
+
+/** How many of them a folder keeps, as many as the copies before a migration (database.js). */
+export const KEEP_BACKUPS = 3;
 
 /** Exactly the names `backupName` makes (and their half-written copies), nothing else in the folder. */
 const BACKUP_FILE = /^before-sync-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db(\.partial)?$/;
@@ -53,10 +63,10 @@ const BACKUP_FILE = /^before-sync-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db
 /**
  * Copy the whole library to `file` (VACUUM INTO: a consistent copy while the
  * app runs), with any credential the library file still holds scrubbed from
- * the copy. Older backups in the same folder go once this one is whole: only
- * the newest is kept (a nightly backup of the folder would otherwise carry
- * every one). Only files named as `backupName` names them, and never the
- * library itself, whatever it is called.
+ * the copy. Older backups in the same folder go once this one is whole, all
+ * but the newest three; a library with nothing in it pushes none out, since
+ * the copy it would remove may be the only full one. Only files named as
+ * `backupName` names them, and never the library itself, whatever it is called.
  */
 export function backupLibrary(db, file) {
     if (existsSync(file)) throw new Error(`a backup is already at ${file}`);
@@ -69,18 +79,19 @@ export function backupLibrary(db, file) {
     renameSync(partial, file);
     const dir = dirname(file);
     const library = db.name ? resolve(db.name) : null;
-    for (const f of readdirSync(dir)) {
-        const path = join(dir, f);
-        if (BACKUP_FILE.test(f) && f !== basename(file) && resolve(path) !== library) {
-            try { unlinkSync(path); } catch { /* an older copy left behind costs space, nothing else */ }
-        }
+    const ours = readdirSync(dir).filter(f => BACKUP_FILE.test(f) && resolve(join(dir, f)) !== library).sort().reverse();
+    // The names sort by their time.
+    const whole = ours.filter(f => !f.endsWith('.partial') && f !== basename(file));
+    const old = holdsSomething(db) ? whole.slice(KEEP_BACKUPS - 1) : [];
+    for (const f of [...ours.filter(f => f.endsWith('.partial')), ...old]) {
+        try { unlinkSync(join(dir, f)); } catch { /* an older copy left behind costs space, nothing else */ }
     }
     return file;
 }
 
 /**
- * The media files the backup in `dir` names: the orphan sweep (ankiImport.js
- * `sweepOrphanMedia`) keeps them, so a library put back from the backup has
+ * The media files the backups in `dir` name: the orphan sweep (ankiImport.js
+ * `sweepOrphanMedia`) keeps them, so a library put back from one has
  * its cards' pictures and sounds. A backup that cannot be read names none.
  */
 export function backupMediaHashes(dir) {
@@ -139,7 +150,7 @@ export function forgetMaster(db) {
         // Two fixed names: each statement is made once, where its table exists.
         if (hasTable.get('sync_inbox')) db.prepare('DELETE FROM sync_inbox').run();
         if (hasTable.get('sync_counts')) db.prepare('DELETE FROM sync_counts').run();
-        db.prepare("DELETE FROM sync_meta WHERE name IN ('known', 'master', 'pulled', 'last_round_at')").run();
+        db.prepare("DELETE FROM sync_meta WHERE name IN ('known', 'master', 'pulled', 'last_round_at', 'first_copy', 'first_total')").run();
         forgetFileMarks(db);
     })();
 }

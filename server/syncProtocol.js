@@ -38,6 +38,15 @@ export const CLOCK_WARN_MS = 5 * 60_000;
 /** Refusals that are about the request, not the row: the line stays and goes again later. */
 export const HELD_REASONS = Object.freeze(['update_needed', 'over_plan', 'library_full']);
 
+/**
+ * Refusals of a row the master does not have that pass by themselves: its date
+ * comes, or its course or topic goes up. The row and its line stay.
+ */
+export const LATER_REASONS = Object.freeze(['too_far_ahead', 'parent_missing']);
+
+/** The group of a kept entry whose row is still here: the master does not take it. */
+export const STAYS_GROUP = 'stays';
+
 /** The groups a line of `table` may name. */
 export function groupsOf(table) {
     const groups = new Set([NEW_LINE, GONE_LINE, 'row']);
