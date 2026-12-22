@@ -204,7 +204,7 @@ const PROJECT_FIELD_WORDS: Record<ProjectField, string> = {
 };
 /** A report's reason in a pasted answer (English, like the field names above). */
 const WRONG_REASON_WORDS: Record<ReportReason, string> = {
-    wrong: 'wrong', unclear: 'unclear', off_topic: 'off topic', other: 'something else',
+    wrong: 'wrong', unclear: 'unclear', off_topic: 'off topic', offensive: 'offensive or harmful', other: 'something else',
 };
 
 export interface ProjectEditProposal {

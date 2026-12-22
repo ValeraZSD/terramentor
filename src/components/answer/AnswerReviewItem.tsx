@@ -24,7 +24,7 @@ import { explainRegion } from '../../utils/lessonSelection';
  * few classes apart; the day's ledger now opens a finished sitting and needs the
  * same row a third time, so it is drawn here once.
  */
-export default function AnswerReviewItem({ question, answer, correct, partial = false, unmarked = false, explanation, run, nodeId, nodeTitle, projectName, projectId, surface, badge, report }: {
+export default function AnswerReviewItem({ question, answer, correct, partial = false, unmarked = false, refusal, explanation, run, nodeId, nodeTitle, projectName, projectId, surface, badge, report }: {
     question: QuizQuestion;
     /** What the learner answered — for an unanswered ordering, the order served. */
     answer: string;
@@ -34,6 +34,8 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
     /** No verdict came (`notMarked`): left out of the score, so neither right
      *  nor wrong, and its key is kept back for a later check. */
     unmarked?: boolean;
+    /** Why there is no verdict, where the server said (`GradedAnswer.refusal`). */
+    refusal?: string;
     /** The grader's explanation; the question's own is the fallback. */
     explanation?: string;
     /** A code answer graded by running it: the test rows behind the verdict. */
@@ -87,7 +89,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                 {unmarked && (
                                     <p className={`text-sm font-semibold mb-1 ${look.text}`}>
                                         {t("Not marked")}
-                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {t("The AI model could not be reached, so this answer is left out of the score.")}</span>
+                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {refusal ?? t("The AI model could not be reached, so this answer is left out of the score.")}</span>
                                     </p>
                                 )}
                                 {kind === 'partial' && (

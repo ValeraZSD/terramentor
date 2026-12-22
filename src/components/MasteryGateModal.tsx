@@ -36,7 +36,7 @@ import type { AnswerTiming } from '../utils/answerClock';
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
 /** `helped`: Explain was pressed on the question before Submit; marked and
  *  shown, and left out of the score like an answer nobody marked. */
-type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; refusal?: string; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -519,7 +519,7 @@ export default function MasteryGateModal({
                 if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation, ...wasHelped }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
                 if (graded.correct && !helped.has(i)) correct++;
-                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true } : {}), ...wasHelped, explanation: graded.explanation, run: graded.run };
+                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true, ...(graded.refusal ? { refusal: graded.refusal } : {}) } : {}), ...wasHelped, explanation: graded.explanation, run: graded.run };
             }
             setAnswerResults(results);
 
@@ -536,7 +536,10 @@ export default function MasteryGateModal({
             // judges none): nothing is sent, so nothing is recorded, and the
             // answers stay for Submit to grade again.
             if (unmarked.size > 0 && total < minQ) {
-                const tooFew = t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", { marked: total, total: questions.length - out.size, min: minQ });
+                const counts = { marked: total, total: questions.length - out.size, min: minQ };
+                const tooFew = Object.values(results).some(r => r.refusal)
+                    ? t("Only {{marked}} of {{total}} answers could be marked without AI, and a mastery check needs at least {{min}}. Nothing was recorded.", counts)
+                    : t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", counts);
                 setSubmitError(`${tooFew} ${t("Your answers are still here: submit them again to try once more.")}`);
                 return;
             }
@@ -996,7 +999,9 @@ export default function MasteryGateModal({
                                 {/* The score counts fewer than were answered: why, once. */}
                                 {!result.tooFew && unmarkedCount > 0 && (
                                     <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
-                                        {t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
+                                        {Object.values(answerResults).some(r => r.refusal)
+                                            ? t("Answers that need AI to be marked are left out of the score.")
+                                            : t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
                                     </p>
                                 )}
                                 {!result.tooFew && helpedCount > 0 && (
@@ -1032,6 +1037,7 @@ export default function MasteryGateModal({
                                                     correct={answerResults[i]?.correct ?? false}
                                                     partial={answerResults[i]?.partial}
                                                     unmarked={answerResults[i]?.unmarked}
+                                                    refusal={answerResults[i]?.refusal}
                                                     explanation={answerResults[i]?.explanation}
                                                     run={answerResults[i]?.run}
                                                     nodeId={nodeId}

@@ -3,7 +3,7 @@ import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
 import type { AnswerTiming } from './utils/answerClock';
 import { newAttemptId } from './utils/attemptId';
-import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
+import type { ItemReport, ItemReportTarget, ReportedVisual, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
 import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
@@ -11,6 +11,7 @@ import { readSse } from './utils/sse';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
+import { askForModel, asksForModel, keepRefusalQuiet, needsModelPermission } from './modelPermission';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
@@ -73,8 +74,28 @@ function clientTimeZone(): string | undefined {
  * a phone in another zone than the desktop is served its own day. Headers the
  * caller passes are kept as passed; a FormData body still gets no
  * Content-Type, so the browser writes its boundary.
+ *
+ * A request that waits for the learner's yes to the model asks for it and is
+ * sent again once (`modelPermission.ts`); after "Not now" its caller gets the
+ * refusal. `clock` stops a caller's own timeout while the question is open.
+ * `unasked`: nobody pressed for this request, so nobody is asked.
  */
-function apiFetch(url: string, init: RequestInit = {}, background = false): Promise<Response> {
+interface AskFirst { unasked?: boolean; clock?: { stop: () => void; start: () => void } }
+async function apiFetch(url: string, init: RequestInit = {}, background = false, { unasked = false, clock }: AskFirst = {}): Promise<Response> {
+    const res = await sendOnce(url, init, background);
+    if (!needsModelPermission(res) || unasked || background) return res;
+    clock?.stop();
+    const answer = await askForModel();
+    // A caller that gave up while the question was open does not get its request sent.
+    if (answer === 'allowed' && !init.signal?.aborted) {
+        clock?.start();
+        return sendOnce(url, init, background);
+    }
+    if (answer === 'declined') await keepRefusalQuiet(res, serverText);
+    return res;
+}
+
+function sendOnce(url: string, init: RequestInit, background: boolean): Promise<Response> {
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
@@ -107,7 +128,11 @@ function request<T>(url: string, options?: RequestInit & { timeout?: number }): 
 async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
+    let timeoutId = setTimeout(() => controller.abort(), timeout);
+    const clock = {
+        stop: () => clearTimeout(timeoutId),
+        start: () => { timeoutId = setTimeout(() => controller.abort(), timeout); },
+    };
 
     const userSignal = options?.signal;
     if (userSignal) {
@@ -121,7 +146,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
                 headers: { 'Content-Type': 'application/json' },
                 ...options,
                 signal: controller.signal,
-            });
+            }, false, { clock });
         } catch (err) {
             // Our own timeout, not the caller's abort: the server may only be
             // slow (a model call), so the probe decides; the error says it
@@ -884,6 +909,24 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
             error: error.message || 'Unknown error'
         };
     }
+}
+
+/**
+ * For a press that changes the screen before its request goes (a message sent,
+ * a course started): asks for the learner's yes first, so "Not now" leaves
+ * everything as it was. Starts at once where no deployment asks; a second
+ * press while the first is being answered starts nothing.
+ */
+let asking = false;
+export function withModel(start: () => void): void {
+    if (!asksForModel()) { start(); return; }
+    if (asking) return;
+    asking = true;
+    void (async () => {
+        let needed = false;
+        try { needed = (await api.getAIStatus()).modelPermission === 'needed'; } catch { /* its own request will say what is wrong */ }
+        return !needed || await askForModel() === 'allowed';
+    })().finally(() => { asking = false; }).then(go => { if (go) start(); });
 }
 
 // One presentation of an answer's id (`utils/attemptId.ts`), named here for every caller.
@@ -1753,7 +1796,7 @@ export const api = {
     /** "This is wrong" on one item: the one endpoint the item's flag and the
      *  assistant's prepared report both send (server/routes/itemReports.js).
      *  An item already reported returns that report (`existing`). */
-    reportItem: (body: { ref: string; reason: ReportReason; note?: string | null; surface: ReportSurface }) =>
+    reportItem: (body: { ref: string; reason: ReportReason; note?: string | null; surface: ReportSurface; visual?: ReportedVisual }) =>
         request<{ report: ItemReport; existing: boolean }>('/item-reports', { method: 'POST', body: JSON.stringify(body) }),
 
     /** Undo a report: everything it took is put back. */
@@ -1909,6 +1952,8 @@ export const api = {
         // Where the block is read — recorded on the task so the dock can say
         // where the repair came from and take the reader back (ids only).
         origin?: import('./types').AITaskOrigin,
+        // A repair the block started by itself, not a press.
+        unasked = false,
     ): Promise<{ code: string; redrawn: boolean }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/repair-visual`, {
             method: 'POST',
@@ -1922,7 +1967,7 @@ export const api = {
                 origin,
             }),
             signal,
-        });
+        }, false, { unasked });
 
         // A non-2xx never carries an SSE stream — reading it as one would find no
         // `data:` lines and silently resolve with an empty fix, masking the real
@@ -1930,7 +1975,7 @@ export const api = {
         if (!response.ok) {
             let msg = `Visual repair failed (HTTP ${response.status})`;
             try { const d: any = await response.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
-            throw new Error(msg);
+            throw Object.assign(new Error(msg), { modelPermission: needsModelPermission(response) });
         }
 
         const body = response.body;
@@ -1980,14 +2025,14 @@ export const api = {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ spec, ...opts }),
             signal,
-        });
+        }, false, { unasked: !!opts.auto });
         if (!response.ok) {
             let msg = `widget build request failed (${response.status})`;
             try {
                 const j = await response.json();
                 msg = serverText(j) ?? msg;
             } catch { /* non-JSON error body */ }
-            throw new Error(msg);
+            throw Object.assign(new Error(msg), { modelPermission: needsModelPermission(response) });
         }
         // Which build the server answered for, so the block can watch the task
         // list for it (a build another device starts, finishes or fails).
@@ -2038,14 +2083,14 @@ export const api = {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ kind, brief, ...opts }),
             signal,
-        });
+        }, false, { unasked: !!opts.auto });
         if (!response.ok) {
             let msg = `visual authoring request failed (${response.status})`;
             try {
                 const j = await response.json();
                 msg = serverText(j) ?? msg;
             } catch { /* non-JSON error body */ }
-            throw new Error(msg);
+            throw Object.assign(new Error(msg), { modelPermission: needsModelPermission(response) });
         }
         // Which build the server answered for, so the block can watch the task
         // list for it (a build another device starts, finishes or fails).

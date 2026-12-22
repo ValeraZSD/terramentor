@@ -298,6 +298,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             if ((err as { timedOut?: unknown } | null)?.timedOut === true) { setUnmarked(null); setUnreached('slow'); return; }
             // The server answered with an error: no verdict, nothing marked.
             setUnreached(false);
+            // Only the learner's yes to the model is missing: its own sentence.
+            if ((err as { data?: { modelPermission?: boolean } } | null)?.data?.modelPermission) { setUnmarked((err as Error).message); return; }
             setUnmarked(t("The AI model could not be reached, so this answer was not marked. Try again."));
         } finally {
             if (checkSeq.current === mine) setChecking(false);

@@ -1,0 +1,198 @@
+// tools/model-permission-client-gates.mjs — the question before the model is
+// first used, on the client (src/modelPermission.ts, `apiFetch` in src/api.ts,
+// components/ModelPermissionHost.tsx).
+//
+// Run:  node tools/model-permission-client-gates.mjs
+//
+// Deterministic, no model, no network: the real api.ts and host bundled into
+// jsdom with a stand-in client extension, and a `fetch` that refuses as
+// server/modelPermission.js does until it has the yes.
+//
+//   1. A yes sends the refused request once more, and its caller sees only the
+//      answer. "Not now" gives the caller the refusal and sends nothing.
+//   2. One press, one question: requests refused together share it, and after
+//      "Not now" the rest of the same press is not asked again; the next press is.
+//   3. A request nobody pressed for never opens it.
+//   4. A press that changes the screen first (`withModel`) starts after the
+//      yes, once, and not at all after "Not now".
+//   5. The request's own time limit does not run while the question is open.
+//   6. With no such screen in the build nothing is asked and nothing waits.
+
+import { createRequire } from 'node:module';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { JSDOM } = require('jsdom');
+const { build } = await import('esbuild');
+
+const repo = fileURLToPath(new URL('..', import.meta.url));
+// Under node_modules so the bundles resolve `react` and `i18next` from the repo.
+const cache = join(repo, 'node_modules', '.cache');
+mkdirSync(cache, { recursive: true });
+const scratch = mkdtempSync(join(cache, 'model-permission-client-gates-'));
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const pause = (ms) => new Promise(r => { setTimeout(r, ms); });
+
+const { window } = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
+for (const [k, value] of Object.entries({
+    window, document: window.document, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node,
+    localStorage: window.localStorage, sessionStorage: window.sessionStorage, navigator: window.navigator,
+    location: window.location, IS_REACT_ACT_ENVIRONMENT: false,
+})) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+
+// The server: `allowed` is the learner's saved yes.
+const server = { allowed: false, sent: [] };
+const SENTENCE = 'A yes is needed first.';
+const reply = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+globalThis.fetch = window.fetch = async (url, init = {}) => {
+    const path = String(url).replace(/^https?:\/\/[^/]+/, '').replace(/^\/api/, '');
+    if (init.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    if (path.startsWith('/ai/status')) return reply(200, { configured: true, reachable: true, ...(server.allowed ? {} : { modelPermission: 'needed' }) });
+    if (!path.startsWith('/ai/')) return reply(200, {});
+    server.sent.push(path);
+    if (!server.allowed) return reply(403, { error: SENTENCE, modelPermission: true }, { 'X-Model-Permission': 'needed' });
+    return reply(200, { correct: true, explanation: 'marked' });
+};
+
+const load = async (name, withScreen) => {
+    const outfile = join(scratch, `${name}.mjs`);
+    await build({
+        stdin: {
+            contents: `
+                import * as React from 'react';
+                import { createRoot } from 'react-dom/client';
+                import ModelPermissionHost from './src/components/ModelPermissionHost';
+                export * from './src/api';
+                export const mount = (el) => { const root = createRoot(el); root.render(React.createElement(ModelPermissionHost)); return () => root.unmount(); };`,
+            resolveDir: repo, loader: 'tsx',
+        },
+        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', packages: 'external', jsx: 'automatic',
+        plugins: [{
+            name: 'stand-in extension',
+            setup(b) {
+                b.onLoad({ filter: /[\\/]src[\\/]clientExtension\.ts$/ }, () => ({
+                    contents: withScreen
+                        ? `export const clientExtension = { ModelPermission: ({ onAnswer }) => { globalThis.question.shown++; globalThis.question.answer = onAnswer; return null; } };`
+                        : 'export const clientExtension = {};',
+                    loader: 'js',
+                }));
+            },
+        }],
+    });
+    return import(pathToFileURL(outfile).href);
+};
+
+const question = globalThis.question = { shown: 0, answer: null };
+/** Wait for the question, then answer it. False when none came. */
+const answer = async (allowed) => {
+    for (let i = 0; i < 40 && !question.answer; i++) await pause(5);
+    const say = question.answer;
+    question.answer = null;
+    if (!say) return false;
+    if (allowed) server.allowed = true;
+    say(allowed);
+    await pause(5);
+    return true;
+};
+const press = async () => { await pause(3); window.dispatchEvent(new window.Event('pointerdown')); await pause(3); };
+const fresh = () => { server.allowed = false; server.sent.length = 0; question.shown = 0; question.answer = null; };
+const settled = (p) => p.then(value => ({ value }), error => ({ error }));
+
+try {
+    const app = await load('asks', true);
+    const { api } = app;
+    const unmount = app.mount(window.document.getElementById('root'));
+    await pause(30);
+    const grade = () => settled(api.checkAnswer('Why?', 'Because', 'So'));
+
+    console.log('\n1. a yes sends the request again, "Not now" does not');
+    fresh(); await press();
+    let one = grade();
+    check('the refused request asks', await answer(true));
+    let got = await one;
+    check('after the yes its caller has the answer', got.value?.correct === true, String(got.error));
+    check('it was sent twice in all', server.sent.length === 2, String(server.sent));
+
+    fresh(); await press();
+    one = grade();
+    await answer(false);
+    got = await one;
+    check('after "Not now" its caller has the server\'s sentence', got.error?.message === SENTENCE && got.error?.data?.modelPermission === true, String(got.error));
+    check('and nothing more was sent', server.sent.length === 1);
+
+    console.log('\n2. one press, one question');
+    const before = question.shown;
+    got = await grade();
+    check('the next request of the same press is refused without a question', !!got.error && question.shown === before);
+    await press();
+    one = grade();
+    check('the next press asks again', await answer(false));
+    await one;
+    fresh(); await press();
+    const together = [grade(), grade(), grade()];
+    await answer(true);
+    const all = await Promise.all(together);
+    check('three requests at once share one question', question.shown === 1 && all.every(r => r.value), `${question.shown} shown`);
+
+    console.log('\n3. a request nobody pressed for');
+    fresh(); await press();
+    got = await settled(api.authorVisual('chart', 'A rising line', { auto: true }));
+    check('a drawing the page starts by itself is refused without a question', got.error?.modelPermission === true && question.shown === 0);
+    one = settled(api.authorVisual('chart', 'A rising line', { auto: false }));
+    check('the same drawing, pressed, asks', await answer(false));
+    await one;
+
+    console.log('\n4. a press that changes the screen first');
+    fresh(); await press();
+    let started = 0;
+    const start = () => { started++; };
+    app.withModel(start); app.withModel(start);
+    await answer(false);
+    check('"Not now": it never starts', started === 0);
+    await press();
+    app.withModel(start); app.withModel(start);
+    await pause(20);
+    check('it waits for the answer', started === 0);
+    await answer(true);
+    check('a yes starts it once, though it was pressed twice', started === 1, String(started));
+    question.shown = 0;
+    app.withModel(start);
+    await pause(20);
+    check('with the yes given it starts without a question', started === 2 && question.shown === 0);
+
+    console.log('\n5. the time limit');
+    fresh(); await press();
+    // Every limit set from here on is 60 ms long; the question stays open for 150.
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, ms >= 1000 ? 60 : ms, ...rest);
+    one = grade();
+    await pause(150);
+    globalThis.setTimeout = realSetTimeout;
+    await answer(true);
+    got = await one;
+    check('a question left open longer than the limit does not end the request', got.value?.correct === true, String(got.error));
+    unmount();
+
+    console.log('\n6. a build with no such screen');
+    const plain = await load('plain', false);
+    const off = plain.mount(window.document.getElementById('root'));
+    fresh(); await press();
+    started = 0;
+    plain.withModel(start);
+    check('a press starts at once', started === 1);
+    got = await settled(plain.api.checkAnswer('Why?', 'Because', 'So'));
+    check('a refusal is only an error', got.error?.message === SENTENCE && server.sent.length === 1 && question.shown === 0);
+    off();
+} finally {
+    rmSync(scratch, { recursive: true, force: true });
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

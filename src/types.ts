@@ -827,6 +827,8 @@ export interface AITaskFailure {
     final?: boolean | null;
     /** The final refusal is "no AI model is connected" (server/ai.js noModelError). */
     noModel?: boolean | null;
+    /** Only the learner's yes to the model was missing (server/modelPermission.js). */
+    modelPermission?: boolean | null;
     responseBody: string | null;
     rawResponse: string | null;
     causes: string[];
@@ -2003,6 +2005,8 @@ export interface LessonWrite {
     thinkingChars?: number | null;
     final?: boolean | null;
     noModel?: boolean | null;
+    /** Only the learner's yes to the model is missing (src/modelPermission.ts): nothing failed. */
+    modelPermission?: boolean | null;
     messageKey?: string | null;
     params?: Record<string, unknown> | null;
 }
@@ -2422,6 +2426,8 @@ export interface AIStatus {
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */
     modelFixed?: boolean;
+    /** The learner has not said yes to this model yet, where a deployment asks first (src/modelPermission.ts). */
+    modelPermission?: 'needed';
     model: string;
     enabled: boolean;
     available: boolean;

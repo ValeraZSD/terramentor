@@ -26,7 +26,7 @@ import { useTranslation } from 'react-i18next';
 import ConnectAIActions from './ConnectAIActions';
 import { isAINotConnected } from '../utils/aiStatus';
 import { useStore } from '../store';
-import { api, type SizeChoice } from '../api';
+import { api, withModel, type SizeChoice } from '../api';
 import Modal from './Modal';
 import { StudyLanguageField } from './ProjectFormFields';
 import { freeColour } from '../utils/freeColour';
@@ -687,7 +687,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         foot holds Create alone. One primary button, and Cancel is the dialog's ✕ (and
                         Escape). Narrow, it takes the full width. */}
                     <div className={cx('flex', wide ? 'shrink-0' : '[&>button]:w-full')}>
-                        <Button variant="primary" onClick={handleCreateWithAI} disabled={!!blockedAI} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
+                        <Button variant="primary" onClick={() => withModel(handleCreateWithAI)} disabled={!!blockedAI} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
                             {t("Create with AI")}
                         </Button>
                     </div>
