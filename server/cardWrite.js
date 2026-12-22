@@ -4,7 +4,8 @@
 // against a double write and turned into evidence alike.
 import db from './database.js';
 import { logScheduleEvent, writesSchedule } from './softDelete.js';
-import { hasAppReview, logReview, normalizeRating, undoLastReview, undoReview } from './reviewLog.js';
+import { appReview, hasAppReview, logReview, normalizeRating, undoLastReview, undoReview } from './reviewLog.js';
+import { removeReview } from './reviewReplay.js';
 import { recordCardEvidence } from './cardEvidence.js';
 import { cardEdited, parkedByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
@@ -137,10 +138,15 @@ export function writeCard(id, body = {}) {
     // come back.
     const reviewRating = normalizeRating(rating);
     const isReview = !!reviewRating && last_reviewed !== undefined;
+    // A snapshot from before an earlier rating arrived (server/lateRating.js)
+    // would restore a card without it: the review is taken out instead.
+    const taken = undo_review === true && undo_of != null ? appReview(before.id, undo_of) : null;
+    const outdated = !!taken && stability !== undefined && (stability ?? null) !== (taken.stability_before ?? null);
     // An event records the schedule as stored, never the request, so replaying
     // the events arrives at the same card.
     const stored = () => db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(before.id);
     db.transaction(() => {
+        if (outdated) return removeReview(before, taken);
         if (updates.length > 0) {
             db.prepare(`UPDATE flashcards SET ${updates.join(', ')} WHERE id = ?`).run(...values);
         }
@@ -153,10 +159,10 @@ export function writeCard(id, body = {}) {
             });
         } else if (undo_review === true) {
             // An event, naming the review taken back.
-            const taken = [];
-            if (undo_of != null) undoReview(before.id, undo_of, taken);
-            else undoLastReview(before.id, taken);
-            logScheduleEvent(before.id, 'undo', { schedule: stored(), reviewUuid: taken[0] ?? null });
+            const removed = [];
+            if (undo_of != null) undoReview(before.id, undo_of, removed);
+            else undoLastReview(before.id, removed);
+            logScheduleEvent(before.id, 'undo', { schedule: stored(), reviewUuid: removed[0] ?? null });
         } else if (updates.length > 0 && writesSchedule(body)) {
             // No review explains a schedule set without a rating, so the event
             // is its record.

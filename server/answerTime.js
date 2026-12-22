@@ -56,9 +56,11 @@ export const LATE_ANSWERS = [
     ['POST', /^\/paper\/\d+\/(self-)?grade$/],
     ['POST', /^\/study-time$/],
     ['PUT', /^\/nodes\/\d+$/],
+    ['PUT', /^\/ai\/flashcards\/\d+$/],
+    ['POST', /^\/item-reports$/],
 ];
 /** What `/api/build` calls the list above: a page from another build asks before it relies on it. Up by one when it grows. */
-export const LATE_ANSWERS_VERSION = 1;
+export const LATE_ANSWERS_VERSION = 2;
 /** A route's own refusal. Anything else (a lock, a limit, a failure) says nothing about the answer. */
 const REFUSALS = new Set([400, 404, 409, 413, 422]);
 

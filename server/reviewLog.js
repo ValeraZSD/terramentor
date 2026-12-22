@@ -55,12 +55,10 @@ const reclaimStmt = db.prepare(`
 `);
 
 /**
- * Record one review performed in this app.
- * @param before  the flashcard row as it was BEFORE the update
- * @param after   the fields the update wrote (stability, stability_fast, fsrs_difficulty)
- * @param rating  1-4
+ * What the log says of a review given at `now`: the card before it and after.
+ * Also used where a review is worked out again (server/reviewReplay.js).
  */
-export function logReview({ before, after, rating, now = new Date() }) {
+export function reviewValues({ before, after, now }) {
     const prevAt = before?.last_reviewed ? Date.parse(before.last_reviewed) : NaN;
     const elapsed = Number.isFinite(prevAt) ? Math.max(0, (now.getTime() - prevAt) / DAY_MS) : 0;
     // A migrated SM-2 card has no FSRS state yet; if it was reviewed it is in
@@ -68,13 +66,29 @@ export function logReview({ before, after, rating, now = new Date() }) {
     const stateBefore = before?.stability != null
         ? (before.state ?? 2)
         : ((before?.review_count ?? 0) > 0 || before?.last_reviewed ? 2 : 0);
+    // Nine places are a millisecond told exactly: the review before this one may
+    // be in no log, and a review taken out again (server/reviewReplay.js) works
+    // its time out from here.
+    return {
+        state_before: stateBefore, elapsed_days: Number(elapsed.toFixed(9)), scheduled_days: before?.last_interval ?? null,
+        stability_before: before?.stability ?? null, difficulty_before: before?.fsrs_difficulty ?? null,
+        stability_after: after?.stability ?? null, difficulty_after: after?.fsrs_difficulty ?? null,
+        stability_fast_before: before?.stability_fast ?? null, stability_fast_after: after?.stability_fast ?? null,
+    };
+}
+
+/**
+ * Record one review performed in this app. Returns its row number.
+ * @param before  the flashcard row as it was BEFORE the update
+ * @param after   the fields the update wrote (stability, stability_fast, fsrs_difficulty)
+ * @param rating  1-4
+ */
+export function logReview({ before, after, rating, now = new Date() }) {
+    const v = reviewValues({ before, after, now });
     const info = insertStmt.run(
-        before.id, now.toISOString(), rating, stateBefore,
-        Number(elapsed.toFixed(6)),
-        before?.last_interval ?? null,
-        before?.stability ?? null, before?.fsrs_difficulty ?? null,
-        after?.stability ?? null, after?.fsrs_difficulty ?? null,
-        before?.stability_fast ?? null, after?.stability_fast ?? null,
+        before.id, now.toISOString(), rating, v.state_before, v.elapsed_days, v.scheduled_days,
+        v.stability_before, v.difficulty_before, v.stability_after, v.difficulty_after,
+        v.stability_fast_before, v.stability_fast_after,
         'app', null,
     );
     return Number(info.lastInsertRowid);
@@ -91,12 +105,15 @@ function reviewedAtOf(stamp) {
     return Number.isNaN(at.getTime()) ? null : at.toISOString();
 }
 
-/** Has this exact rating (by its `last_reviewed` stamp) already been logged? */
-export function hasAppReview(cardId, stamp) {
+/** The in-app review a rating stamped `last_reviewed` is logged as, or null. */
+export function appReview(cardId, stamp) {
     const at = reviewedAtOf(stamp);
-    if (!at) return false;
-    return !!db.prepare(`SELECT 1 FROM review_log WHERE card_id = ? AND source = 'app' AND reviewed_at = ?`).get(cardId, at);
+    if (!at) return null;
+    return db.prepare(`SELECT * FROM review_log WHERE card_id = ? AND source = 'app' AND reviewed_at = ? ORDER BY id DESC LIMIT 1`).get(cardId, at) ?? null;
 }
+
+/** Has this exact rating (by its `last_reviewed` stamp) already been logged? */
+export const hasAppReview = (cardId, stamp) => appReview(cardId, stamp) !== null;
 
 /**
  * Take back the in-app review a rating stamped `stamp`. Returns rows removed

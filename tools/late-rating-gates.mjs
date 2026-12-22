@@ -1,0 +1,655 @@
+#!/usr/bin/env node
+/**
+ * tools/late-rating-gates.mjs — a card rated without a connection, or on two devices, ends where one device would have put it.
+ *
+ * Run:  node tools/late-rating-gates.mjs
+ *
+ * A page keeps a rating it cannot send and sends it later, by then perhaps
+ * after a newer rating of the same card from another device. Applied as they
+ * arrive, Monday's rating on top of Tuesday's schedules the card as if Monday
+ * came last. Every request goes over HTTP to the real app with the `X-Answer`
+ * header (server/answerTime.js).
+ *
+ * What a card should come to is worked out here, by the scheduler the pages
+ * use (src/utils/srs.ts), rating after rating in the order they were given.
+ *
+ *    1  a late rating on a card nothing has happened to since
+ *    2  whatever order ratings and undos arrive in, the card and its log are those of the order they were given
+ *    3  taken back: before the rating arrives, after it, and instead of it
+ *    4  sent twice, or under a stamp the log already holds
+ *    5  the counters, and the day a new card counts on
+ *    6  a log that does not explain the card: the schedule stands, the rating is kept
+ *    7  the changed log travels to the other computers
+ *    8  a card that was reported or deleted
+ *    9  what a rating of an old version of a card says about its topic
+ *   10  a card's report, sent late
+ *   11  a page or an agent that takes back its rating after an earlier one arrived
+ *   12  requests that are not late ratings
+ *
+ * Scratch library, no model, nothing billed. DB_PATH and VAULT_ROOT are set
+ * here, before any server module is imported.
+ */
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import Database from 'better-sqlite3';
+
+const scratch = mkdtempSync(join(tmpdir(), 'late-rating-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.HOST = '127.0.0.1';
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const section = (s) => console.log(`\n--- ${s} ---`);
+
+const B = new URL('../server/', import.meta.url).href;
+const { default: db } = await import(B + 'database.js');
+const { createApp } = await import(B + 'app.js');
+const { softDelete, restore } = await import(B + 'softDelete.js');
+const { setRetention } = await import(B + 'decks.js');
+const { enableSync } = await import(B + 'syncChanges.js');
+const { enableMaster, masterHello, masterPull, masterPush } = await import(B + 'syncMaster.js');
+const { syncRound } = await import(B + 'syncDevice.js');
+const { reviewNext, reviewRate, reviewReveal, reviewUndo, startReview } = await import(B + 'agentSittings.js');
+const { appDifficultyFromFsrs, computeSrsUpdate, configureSrs, srsSnapshot } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
+const { FSRS7_DEFAULT_WEIGHTS } = await import('ts-fsrs/models/fsrs-7');
+const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+setSetting('ai_enabled', 'false');
+
+const server = createServer(createApp());
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const ZONE = 'Europe/Amsterdam';
+const call = async (method, path, body, headers = {}) => {
+    const res = await fetch(base + path, {
+        method, headers: { 'x-time-zone': ZONE, 'content-type': 'application/json', ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: res.status, body: json, text, outcome: res.headers.get('x-answer-outcome') };
+};
+
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const iso = (ms) => new Date(ms).toISOString();
+/** The header of an answer given at `t`, on a clock that is right. */
+const late = (t, id = randomUUID(), more = {}) => ({ 'x-answer': JSON.stringify({ id, at: t, sent: Date.now(), ...more }) });
+
+// ---- fixtures ------------------------------------------------------------------
+const project = (name) => Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
+const pid = project('Fixture: late ratings');
+const topic = (title, inProject = pid) => Number(db.prepare('INSERT INTO nodes (project_id, title) VALUES (?, ?)').run(inProject, title).lastInsertRowid);
+const words = topic('Words');
+let made = 0;
+const card = (fields = {}, nodeId = words) => {
+    // What the app shows as a card's difficulty follows from the scheduler's.
+    const shown = fields.fsrs_difficulty == null ? {} : { difficulty: appDifficultyFromFsrs(fields.fsrs_difficulty) };
+    const all = { node_id: nodeId, front: `Front ${++made}`, back: 'Back', ...shown, ...fields };
+    return Number(db.prepare(`INSERT INTO flashcards (${Object.keys(all).join(', ')}) VALUES (${Object.keys(all).map(() => '?').join(', ')})`)
+        .run(...Object.values(all)).lastInsertRowid);
+};
+const cardOf = (id) => db.prepare('SELECT * FROM flashcards WHERE id = ?').get(id);
+const logOf = (id) => db.prepare('SELECT * FROM review_log WHERE card_id = ? ORDER BY reviewed_at, id').all(id);
+const eventsOf = (id, kind) => db.prepare('SELECT * FROM schedule_events WHERE card_id = ? AND kind = ?').all(id, kind);
+const NAMES = [null, 'again', 'hard', 'good', 'easy'];
+const [AGAIN, HARD, GOOD, EASY] = [1, 2, 3, 4];
+/** A rating the page kept: the body it would have sent then, from a schedule nobody else has seen. */
+const rateLate = (id, rating, t, answer = randomUUID(), more = {}) =>
+    call('PUT', `/api/ai/flashcards/${id}`, { ...computeSrsUpdate({}, NAMES[rating], new Date(t)), ...more }, late(t, answer));
+/** A rating as a page with a connection sends it, computed from the card as the server has it. */
+const rateLive = (id, rating, t = Date.now()) => call('PUT', `/api/ai/flashcards/${id}`, computeSrsUpdate(cardOf(id), NAMES[rating], new Date(t)));
+const takeBack = (id, answer, headers = late(Date.now())) => call('PUT', `/api/ai/flashcards/${id}`, { undo_answer: answer }, headers);
+
+// ---- what a card should come to ------------------------------------------------
+const FIELDS = ['stability', 'stability_fast', 'fsrs_difficulty', 'state', 'learning_steps', 'last_interval', 'difficulty', 'last_reviewed', 'next_review', 'lapses', 'review_count'];
+const near = (a, b) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b)));
+const isNew = (c) => c.stability == null && !c.last_reviewed && !(c.review_count > 0);
+/** The card after `ratings` ([{t, rating}], any order), and what its log should say of each. */
+function expected(start, ratings, retention) {
+    let at = { ...start };
+    const log = [];
+    for (const { t, rating } of [...ratings].sort((a, b) => a.t - b.t)) {
+        const update = computeSrsUpdate(at, NAMES[rating], new Date(t), retention);
+        log.push({
+            reviewed_at: iso(t), rating,
+            state_before: isNew(at) ? 0 : at.stability == null ? 2 : at.state,
+            elapsed_days: at.last_reviewed ? (t - Date.parse(at.last_reviewed)) / DAY : 0,
+            scheduled_days: at.last_interval,
+            stability_before: at.stability ?? null, difficulty_before: at.fsrs_difficulty ?? null, stability_fast_before: at.stability_fast ?? null,
+            stability_after: update.stability, difficulty_after: update.fsrs_difficulty, stability_fast_after: update.stability_fast,
+        });
+        const { rating: _r, ...fields } = update;
+        at = { ...at, ...fields, review_count: (at.review_count ?? 0) + 1 };
+    }
+    return { card: at, log };
+}
+/** The first field in which the stored card or its log is not the expected one, or null. */
+function offFrom(id, want) {
+    const got = cardOf(id), log = logOf(id);
+    for (const f of FIELDS) if (!near(got[f] ?? null, want.card[f] ?? null)) return `card.${f} is ${got[f]}, not ${want.card[f]}`;
+    if (log.length !== want.log.length) return `${log.length} rows in the log, not ${want.log.length}`;
+    for (const [i, row] of want.log.entries()) {
+        for (const [f, v] of Object.entries(row)) if (!near(log[i][f] ?? null, v ?? null)) return `review ${i + 1}: ${f} is ${log[i][f]}, not ${v}`;
+    }
+    return null;
+}
+/** The times the server gave the ratings of a card, by the entry that carried them. */
+const timeOf = (answer) => {
+    const o = db.prepare("SELECT outcome FROM answer_attempts WHERE surface = 'card_rating' AND attempt_id = ?").get(answer);
+    return Date.parse(JSON.parse(o.outcome).at);
+};
+const count = (table, where, ...args) => db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...args).n;
+
+// ============================================================================
+section('1. a late rating on a card nothing has happened to since');
+{
+    const id = card();
+    const start = cardOf(id);
+    const t = Date.now() - 3 * DAY;
+    const res = await rateLate(id, GOOD, t, 'first-1', { stability: 900, stability_fast: 900, next_review: iso(t + 3000 * DAY), last_interval: 3000, state: 2 });
+    check('it is recorded, and said so', res.status === 200 && res.outcome === 'recorded', `${res.status} ${res.outcome} ${res.text.slice(0, 160)}`);
+    const [row] = logOf(id);
+    check('…at the time it was given', row && Math.abs(Date.parse(row.reviewed_at) - t) < 5000 && cardOf(id).last_reviewed === row.reviewed_at, row?.reviewed_at);
+    const at = Date.parse(row?.reviewed_at);
+    check('…with the server\'s own schedule, whatever the page had worked out', offFrom(id, expected(start, [{ t: at, rating: GOOD }])) === null, String(offFrom(id, expected(start, [{ t: at, rating: GOOD }]))));
+    check('…and the reply is the card as it now stands', res.body?.id === id && res.body.stability === cardOf(id).stability && res.body.next_review === cardOf(id).next_review, res.text.slice(0, 200));
+
+    // The course's own target, and the learner's own weights.
+    const strict = project('A stricter course');
+    setRetention(strict, 0.95);
+    const onStrict = topic('Words', strict);
+    const grown = { stability: 20, stability_fast: 14, fsrs_difficulty: 5, state: 2, last_interval: 20, review_count: 4, last_reviewed: iso(Date.now() - 30 * DAY), next_review: iso(Date.now() - 10 * DAY) };
+    const [a, b] = [card(grown), card(grown, onStrict)];
+    for (const x of [a, b]) await rateLate(x, GOOD, Date.now() - 2 * DAY);
+    check('a course with a target of its own is scheduled to it', cardOf(b).last_interval < cardOf(a).last_interval
+        && offFrom(b, expected({ ...cardOf(b), ...grown, lapses: 0 }, [{ t: Date.parse(cardOf(b).last_reviewed), rating: GOOD }], 0.95)) === null, `${cardOf(a).last_interval} / ${cardOf(b).last_interval}`);
+    const own = FSRS7_DEFAULT_WEIGHTS.map((w, i) => (i === 2 ? w * 1.5 : w));
+    setSetting('fsrs_params', JSON.stringify(own));
+    const fitted = card();
+    configureSrs({ w: null });
+    await rateLate(fitted, GOOD, Date.now() - DAY);
+    configureSrs({ w: own });
+    const byOwn = computeSrsUpdate({}, 'good').stability;
+    configureSrs({ w: null });
+    check('the learner\'s fitted weights are used', near(cardOf(fitted).stability, byOwn) && !near(byOwn, computeSrsUpdate({}, 'good').stability), `${cardOf(fitted).stability} / ${byOwn}`);
+    db.prepare("DELETE FROM settings WHERE key = 'fsrs_params'").run();
+
+    const strangerly = card();
+    const seen = await call('PUT', `/api/ai/flashcards/${strangerly}`, { rating: 'good' }, late(Date.now() - HOUR));
+    check('a rating named in words is taken as well', seen.outcome === 'recorded' && logOf(strangerly)[0]?.rating === GOOD, seen.text.slice(0, 120));
+}
+
+// ============================================================================
+section('2. whatever order they arrive in, the card is that of the order they were given');
+{
+    // Named cases first: each is one a learner with a phone and a computer meets.
+    const cases = [
+        ['Monday on the phone, Tuesday on the computer', {}, [[4 * DAY, GOOD], [3 * DAY, GOOD]]],
+        ['Again on the phone, then Good, then a review on the computer', {}, [[5 * DAY, AGAIN], [5 * DAY - 10 * MIN, GOOD], [2 * DAY, GOOD]]],
+        ['a lapse on the phone before a success on the computer', { stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(Date.now() - 40 * DAY), next_review: iso(Date.now() - 10 * DAY) },
+            [[6 * DAY, AGAIN], [4 * DAY, GOOD]]],
+        ['a success on the phone before a lapse on the computer', { stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(Date.now() - 40 * DAY), next_review: iso(Date.now() - 10 * DAY) },
+            [[6 * DAY, GOOD], [4 * DAY, AGAIN]]],
+        ['a card whose earlier schedule came from a deck', { stability: 60, fsrs_difficulty: 5, state: 0, last_interval: 60, review_count: 9, last_reviewed: iso(Date.now() - 70 * DAY), next_review: iso(Date.now() - 10 * DAY) },
+            [[6 * DAY, GOOD], [2 * DAY, HARD]]],
+        ['a card last reviewed before it had a memory state', { last_interval: 12, ease_factor: 2.1, review_count: 3, last_reviewed: iso(Date.now() - 20 * DAY), next_review: iso(Date.now() - 8 * DAY) },
+            [[6 * DAY, GOOD], [2 * DAY, GOOD]]],
+    ];
+    for (const [name, start, ratings] of cases) {
+        for (const order of ['forwards', 'backwards']) {
+            const id = card(start);
+            const before = cardOf(id);
+            const sent = ratings.map(([ago, rating]) => ({ t: Date.now() - ago, rating, answer: randomUUID() }));
+            const replies = [];
+            for (const s of order === 'forwards' ? sent : [...sent].reverse()) replies.push(await rateLate(id, s.rating, s.t, s.answer));
+            const said = replies.every(r => r.status === 200 && r.outcome === 'recorded');
+            const off = said ? offFrom(id, expected(before, sent.map(s => ({ t: timeOf(s.answer), rating: s.rating })))) : replies.map(r => r.text.slice(0, 80)).join(' ');
+            check(`${name}, arriving ${order}`, off === null, String(off));
+        }
+    }
+
+    // The computer's rating came from a page with a connection, which knows nothing of all this.
+    const mixed = card();
+    const fresh = cardOf(mixed);
+    const tuesday = Date.now() - 2 * DAY;
+    await rateLive(mixed, GOOD, tuesday);
+    await rateLate(mixed, AGAIN, Date.now() - 3 * DAY, 'mixed-1');
+    const mixedOff = offFrom(mixed, expected(fresh, [{ t: timeOf('mixed-1'), rating: AGAIN }, { t: tuesday, rating: GOOD }]));
+    check('a page with a connection rated it first', mixedOff === null, String(mixedOff));
+    check('…and that rating keeps the stamp the page knows it by', cardOf(mixed).last_reviewed === iso(tuesday), cardOf(mixed).last_reviewed);
+
+    // Then every order there is: random ratings, random arrival, undos in between, some of them sent twice.
+    let seed = 20261222;
+    const rand = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) / 2 ** 24; };
+    const pick = (list) => list[Math.floor(rand() * list.length)];
+    const starts = cases.map(([, start]) => start);
+    const wrong = [];
+    let replayed = 0, undone = 0;
+    for (let n = 0; n < 120; n++) {
+        const id = card(pick(starts));
+        const before = cardOf(id);
+        let t = Date.now() - (5 + rand() * 9) * DAY;
+        const ratings = Array.from({ length: 2 + Math.floor(rand() * 4) }, () => {
+            t += pick([MIN, 6 * MIN, 11 * MIN, 5 * HOUR, 30 * HOUR]) * (1 + rand());
+            return { t, rating: pick([AGAIN, HARD, GOOD, GOOD, EASY]), answer: randomUUID() };
+        }).filter(r => r.t < Date.now() - MIN);
+        const program = ratings.map(r => ({ rate: r }));
+        for (const r of ratings) if (rand() < 0.3) { program.push({ undo: r }); r.gone = true; }
+        for (const r of ratings) if (rand() < 0.2) program.push({ rate: r });
+        for (let i = program.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [program[i], program[j]] = [program[j], program[i]]; }
+        const told = [];
+        let newest = 0;
+        for (const step of program) {
+            const r = step.rate ?? step.undo;
+            const res = step.rate ? await rateLate(id, r.rating, r.t, r.answer) : await takeBack(id, r.answer);
+            if (step.rate && !r.gone && r.t < newest) replayed++;
+            if (step.undo) undone++;
+            newest = Math.max(newest, r.t);
+            if (res.status !== 200 || res.outcome !== 'recorded') told.push(`${res.status} ${res.outcome}`);
+        }
+        const left = ratings.filter(r => !r.gone).map(r => ({ t: timeOf(r.answer), rating: r.rating }));
+        const want = expected(before, left);
+        const off = told[0] ?? offFrom(id, want);
+        if (off) wrong.push(`card ${n}: ${program.map(p => `${p.rate ? 'rate' : 'undo'}${ratings.indexOf(p.rate ?? p.undo) + 1}`).join(' ')} → ${off}`);
+    }
+    check('120 cards, their ratings and undos in random order', wrong.length === 0, `${wrong.length} wrong: ${wrong.slice(0, 3).join(' | ')}`);
+    check('…of which many arrived after a newer one, and many were taken back', replayed > 40 && undone > 60, `${replayed} / ${undone}`);
+}
+
+// ============================================================================
+section('3. taken back: before the rating arrives, after it, and instead of it');
+{
+    const grown = { stability: 25, stability_fast: 15, fsrs_difficulty: 6, state: 2, last_interval: 25, review_count: 6, lapses: 2, difficulty: 3, last_reviewed: iso(Date.now() - 30 * DAY), next_review: iso(Date.now() - 4 * DAY) };
+    const same = (id, start) => FIELDS.filter(f => !near(cardOf(id)[f] ?? null, start[f] ?? null)).join(', ');
+    const id = card(grown);
+    const start = cardOf(id);
+    await rateLate(id, AGAIN, Date.now() - DAY, 'undo-1');
+    check('(the rating moved the card)', same(id, start) !== '' && cardOf(id).lapses === 3);
+    const undo = await takeBack(id, 'undo-1');
+    check('after it: the card is exactly as it was before', undo.outcome === 'recorded' && same(id, start) === '' && logOf(id).length === 0, `${undo.status} ${undo.text.slice(0, 100)}; differs in ${same(id, start)}`);
+    check('…the reply is that card', undo.body?.id === id && undo.body.stability === 25, undo.text.slice(0, 160));
+    const [event] = eventsOf(id, 'undo');
+    check('…and the undo is on record, naming its review', eventsOf(id, 'undo').length === 1 && /^[0-9a-f-]{36}$/.test(event?.review_uuid ?? '') && JSON.parse(event.schedule).stability === 25, JSON.stringify(event));
+    const again = await takeBack(id, 'undo-1');
+    check('…twice: once', again.outcome === 'recorded' && same(id, start) === '' && eventsOf(id, 'undo').length === 1, `${again.status} ${same(id, start)}`);
+    const back = await rateLate(id, AGAIN, Date.now() - DAY, 'undo-1');
+    check('…and the rating sent again after that stays taken back', back.outcome === 'recorded' && same(id, start) === '' && logOf(id).length === 0, `${back.outcome} ${same(id, start)}`);
+
+    const early = await takeBack(id, 'undo-2');
+    const then = await rateLate(id, EASY, Date.now() - DAY, 'undo-2');
+    check('before it: the rating writes nothing when it comes', early.outcome === 'recorded' && then.outcome === 'recorded' && then.status === 200 && same(id, start) === '' && logOf(id).length === 0, `${early.outcome} ${then.outcome} ${same(id, start)}`);
+
+    // Two ratings, the older one taken back.
+    const two = card(grown);
+    const was = cardOf(two);
+    await rateLate(two, AGAIN, Date.now() - 3 * DAY, 'undo-3');
+    await rateLate(two, GOOD, Date.now() - 2 * DAY, 'undo-4');
+    await takeBack(two, 'undo-3');
+    const off = offFrom(two, expected(was, [{ t: timeOf('undo-4'), rating: GOOD }]));
+    check('an older one: the newer is worked out without it', off === null, String(off));
+    // A date the learner's report or an older build had left on the card is not one the log can tell.
+    const odd = card({ ...grown, next_review: iso(Date.now() + 2 * DAY) });
+    const oddWas = cardOf(odd);
+    await rateLate(odd, GOOD, Date.now() - DAY, 'undo-5');
+    await takeBack(odd, 'undo-5');
+    check('a due date the schedule does not explain comes back as well', same(odd, oddWas) === '', same(odd, oddWas));
+
+    const live = card(grown);
+    const liveWas = cardOf(live);
+    await rateLate(live, GOOD, Date.now() - DAY, 'undo-6');
+    const direct = await takeBack(live, 'undo-6', {});
+    check('a page with a connection takes one back the same way', direct.status === 200 && direct.outcome === null && same(live, liveWas) === '', `${direct.status} ${direct.outcome} ${same(live, liveWas)}`);
+    for (const bad of ['', 7, 'x'.repeat(65), null, 'a b']) {
+        const r = await takeBack(live, bad);
+        check(`a name that is none is refused: ${JSON.stringify(bad)?.slice(0, 12)}`, r.status === 400 && r.outcome === 'refused' && count('answer_attempts', "surface = 'card_rating' AND attempt_id = ?", String(bad)) === 0, `${r.status} ${r.outcome}`);
+    }
+    const other = card();
+    await rateLate(other, GOOD, Date.now() - DAY, 'undo-7');
+    const cross = await takeBack(live, 'undo-7');
+    check('the rating of another card is not taken back under this one', cross.status === 409 && cross.outcome === 'refused' && logOf(other).length === 1, `${cross.status} ${cross.outcome}`);
+}
+
+// ============================================================================
+section('4. sent twice, or under a stamp the log already holds');
+{
+    const id = card();
+    const t = Date.now() - 2 * DAY;
+    await rateLate(id, GOOD, t, 'twice-1');
+    const one = JSON.stringify([cardOf(id), logOf(id)]);
+    const second = await rateLate(id, GOOD, t, 'twice-1');
+    check('the same rating twice counts once', second.outcome === 'recorded' && second.body?.id === id && JSON.stringify([cardOf(id), logOf(id)]) === one, `${second.outcome} ${second.text.slice(0, 100)}`);
+    await rateLive(id, EASY, Date.now() - DAY);
+    const two = JSON.stringify([cardOf(id), logOf(id)]);
+    await rateLate(id, GOOD, t, 'twice-1');
+    check('…also after a newer one', JSON.stringify([cardOf(id), logOf(id)]) === two);
+
+    const other = card();
+    const cross = await rateLate(other, GOOD, t, 'twice-1');
+    check('one name on two cards is refused, not swallowed', cross.status === 409 && cross.outcome === 'refused' && logOf(other).length === 0, `${cross.status} ${cross.outcome}`);
+
+    // Two buttons pressed in the same millisecond of a coarse clock.
+    const quick = card();
+    const at = Date.now() - DAY;
+    const ms = at + 1000;
+    const both = [{ id: 'same-ms-1', rating: AGAIN }, { id: 'same-ms-2', rating: GOOD }];
+    for (const { id: name, rating } of both) {
+        await call('PUT', `/api/ai/flashcards/${quick}`, { rating }, { 'x-answer': JSON.stringify({ id: name, at: ms, sent: ms - 3650 * DAY, contact: at, offset: 0 }) });
+    }
+    const [r1, r2] = logOf(quick);
+    check('two ratings at one moment are two, in the order they came', logOf(quick).length === 2 && r1.reviewed_at === iso(ms) && r2.reviewed_at === iso(ms + 1) && r1.rating === AGAIN, JSON.stringify(logOf(quick).map(r => [r.reviewed_at, r.rating])));
+
+    // Sent by the page as it was before it kept ratings, its reply lost, and kept by the page after.
+    const old = card();
+    const stamp = Date.now() - 5 * HOUR;
+    await rateLive(old, GOOD, stamp);
+    const adopted = await call('PUT', `/api/ai/flashcards/${old}`, { rating: GOOD, last_reviewed: iso(stamp) }, late(stamp - 7 * MIN, 'adopt-1'));
+    check('a rating the server has under the page\'s own stamp is that rating', adopted.outcome === 'recorded' && logOf(old).length === 1 && cardOf(old).review_count === 1, `${adopted.outcome} ${logOf(old).length}`);
+    await takeBack(old, 'adopt-1');
+    check('…and can be taken back by its new name', logOf(old).length === 0 && isNew(cardOf(old)) && cardOf(old).state === 0, JSON.stringify(cardOf(old)));
+
+    // A header nobody can read: kept all the same, as of now.
+    const blind = card();
+    const unread = await call('PUT', `/api/ai/flashcards/${blind}`, { rating: GOOD }, { 'x-answer': 'not json' });
+    check('a header that cannot be read dates the rating now', unread.outcome === 'recorded' && Math.abs(Date.now() - Date.parse(logOf(blind)[0]?.reviewed_at)) < 5000, `${unread.outcome} ${logOf(blind)[0]?.reviewed_at}`);
+}
+
+// ============================================================================
+section('5. the counters, and the day a new card counts on');
+{
+    const course = project('Counted');
+    const n = topic('Words', course);
+    const introduced = async () => (await call('GET', `/api/projects/${course}/deck`)).body?.introducedToday;
+    const id = card({}, n);
+    await rateLive(id, GOOD);
+    const today = await introduced();
+    await rateLate(id, GOOD, Date.now() - 2 * DAY);
+    check('a new card first seen on the phone two days ago is not one of today\'s', today === 1 && await introduced() === 0, `${today} → ${await introduced()}`);
+
+    const lapsed = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(Date.now() - 40 * DAY), next_review: iso(Date.now() - 10 * DAY) }, n);
+    await rateLive(lapsed, AGAIN, Date.now() - DAY);
+    check('(a lapse on the computer)', cardOf(lapsed).lapses === 2);
+    // On the phone it lapsed a little earlier; ten minutes on, the computer asked it again: relearning, one lapse in all.
+    await rateLate(lapsed, AGAIN, Date.now() - DAY - 5 * MIN, 'lapse-1');
+    check('a second Again while it is being relearned is no second lapse', cardOf(lapsed).lapses === 2 && cardOf(lapsed).review_count === 7, JSON.stringify([cardOf(lapsed).lapses, cardOf(lapsed).review_count]));
+    await takeBack(lapsed, 'lapse-1');
+    check('…taken back: the lapse is the computer\'s again', cardOf(lapsed).lapses === 2 && cardOf(lapsed).review_count === 6 && logOf(lapsed)[0].state_before === 2, JSON.stringify([cardOf(lapsed).lapses, cardOf(lapsed).review_count]));
+}
+
+// ============================================================================
+section('6. a log that does not explain the card: the schedule stands, the rating is kept');
+{
+    const grown = { stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(Date.now() - 40 * DAY), next_review: iso(Date.now() - 10 * DAY) };
+    const SCHEDULE = FIELDS.filter(f => f !== 'review_count' && f !== 'lapses');
+    const shape = (id) => JSON.stringify(SCHEDULE.map(f => cardOf(id)[f]));
+    const cases = {
+        'its schedule was set by hand since': (id) => call('PUT', `/api/ai/flashcards/${id}`, { next_review: iso(Date.now() + 5 * DAY) }),
+        'its schedule was written by an import since': (id) => db.prepare('UPDATE flashcards SET stability = 77, stability_fast = 50 WHERE id = ?').run(id),
+        'its last review is not in the log': (id) => db.prepare('UPDATE flashcards SET last_reviewed = ? WHERE id = ?').run(iso(Date.now() - DAY), id),
+        'a review in between is missing from the log': async (id) => {
+            await rateLive(id, GOOD, Date.now() - 2 * DAY);
+            await rateLive(id, GOOD, Date.now() - DAY);
+            db.prepare('DELETE FROM review_log WHERE id = (SELECT id FROM review_log WHERE card_id = ? ORDER BY reviewed_at DESC LIMIT 1 OFFSET 1)').run(id);
+        },
+        'the log since is another program\'s': (id) => db.prepare("UPDATE review_log SET source = 'anki' WHERE card_id = ?").run(id),
+        'the steps before it are not in the log': (id) => db.prepare('UPDATE review_log SET state_before = 3 WHERE card_id = ?').run(id),
+    };
+    for (const [name, change] of Object.entries(cases)) {
+        const id = card(grown);
+        await rateLive(id, GOOD, Date.now() - 3 * DAY);
+        await change(id);
+        const [was, rows, counted, lapses] = [shape(id), logOf(id), cardOf(id).review_count, cardOf(id).lapses];
+        const answer = randomUUID();
+        const res = await rateLate(id, AGAIN, Date.now() - 4 * DAY, answer);
+        const log = logOf(id);
+        const joined = log.find(r => r.rating === AGAIN);
+        check(`${name}: the schedule stands`, res.outcome === 'recorded' && shape(id) === was, `${res.status} ${res.outcome} ${was} → ${shape(id)}`);
+        check('  …the rating is in the log, with no memory of its own', log.length === rows.length + 1 && !!joined && joined.stability_after == null && joined.stability_before === rows[0].stability_before
+            && JSON.stringify(log.filter(r => r !== joined)) === JSON.stringify(rows), JSON.stringify(joined));
+        const relearning = name.startsWith('the steps');
+        check('  …and it is counted', cardOf(id).review_count === counted + 1 && cardOf(id).lapses === lapses + (relearning ? 0 : 1), `${counted} → ${cardOf(id).review_count}, ${lapses} → ${cardOf(id).lapses}`);
+        const undo = await takeBack(id, answer);
+        check('  …until it is taken back', undo.outcome === 'recorded' && shape(id) === was && cardOf(id).review_count === counted && cardOf(id).lapses === lapses && JSON.stringify(logOf(id)) === JSON.stringify(rows), `${undo.text.slice(0, 80)} ${cardOf(id).review_count} ${cardOf(id).lapses}`);
+    }
+
+    // Started over on the computer after the phone rated it.
+    const reset = card(grown);
+    await call('PUT', `/api/ai/flashcards/${reset}`, { stability: null, stability_fast: null, fsrs_difficulty: null, state: 0, learning_steps: 0, last_reviewed: null, next_review: null, review_count: 0, lapses: 0 });
+    const res = await rateLate(reset, GOOD, Date.now() - DAY);
+    check('a card started over since stays new', res.outcome === 'recorded' && isNew(cardOf(reset)) && cardOf(reset).state === 0 && logOf(reset).length === 1, JSON.stringify(FIELDS.map(f => cardOf(reset)[f])));
+
+    // A stamp from a clock that was a month ahead is no newer review: the card would never move again until then.
+    const ahead = card({ ...grown, last_reviewed: iso(Date.now() + 30 * DAY), next_review: iso(Date.now() + 60 * DAY) });
+    const moved = await rateLate(ahead, GOOD, Date.now() - HOUR);
+    check('a card last reviewed next month, by its own account, is rated all the same', moved.outcome === 'recorded' && logOf(ahead)[0]?.stability_after > 0
+        && Math.abs(Date.parse(cardOf(ahead).last_reviewed) - (Date.now() - HOUR)) < 5000, JSON.stringify([cardOf(ahead).last_reviewed, logOf(ahead)[0]?.stability_after]));
+    const setAhead = card(grown);
+    db.prepare("INSERT INTO schedule_events (card_id, kind, created_at) VALUES (?, 'set', ?)").run(setAhead, iso(Date.now() + 30 * DAY));
+    await rateLate(setAhead, GOOD, Date.now() - HOUR);
+    check('…and so is one whose schedule was set next month', logOf(setAhead)[0]?.stability_after > 0, JSON.stringify(logOf(setAhead)[0]));
+
+    // The newest of two, taken back where the older one never found its place.
+    const pair = card(grown);
+    const start = cardOf(pair);
+    await rateLate(pair, GOOD, Date.now() - 2 * DAY, 'pair-2');
+    db.prepare('UPDATE review_log SET state_before = 3 WHERE card_id = ?').run(pair);
+    await rateLate(pair, GOOD, Date.now() - 3 * DAY, 'pair-1');
+    await takeBack(pair, 'pair-2');
+    check('the newest taken back puts the card back, not the count of the one that stays', cardOf(pair).stability === start.stability && cardOf(pair).last_reviewed === start.last_reviewed && cardOf(pair).review_count === start.review_count + 1 && logOf(pair).length === 1, JSON.stringify([cardOf(pair).stability, cardOf(pair).review_count]));
+}
+
+// ============================================================================
+section('8. a card that was reported or deleted');
+{
+    const id = card();
+    await rateLate(id, GOOD, Date.now() - 3 * DAY, 'gone-1');
+    const mine = await call('POST', '/api/item-reports', { ref: `card:${id}`, reason: 'wrong' });
+    check('(the learner\'s own card is parked by a report)', mine.status === 201, mine.text.slice(0, 160));
+    const was = JSON.stringify([cardOf(id), logOf(id)]);
+    const onParked = await rateLate(id, GOOD, Date.now() - DAY, 'gone-2');
+    check('a rating of a reported card is refused, in words', onParked.status === 409 && onParked.outcome === 'refused' && !!onParked.body?.error && JSON.stringify([cardOf(id), logOf(id)]) === was, `${onParked.status} ${onParked.outcome}`);
+    const knownParked = await rateLate(id, GOOD, Date.now() - 3 * DAY, 'gone-1');
+    check('…one from before the report, sent again, is recorded already', knownParked.status === 200 && knownParked.outcome === 'recorded', `${knownParked.status} ${knownParked.outcome}`);
+    const undoParked = await takeBack(id, 'gone-1');
+    check('…and is not taken back while the report stands', undoParked.status === 409 && undoParked.outcome === 'refused' && JSON.stringify([cardOf(id), logOf(id)]) === was, `${undoParked.status} ${undoParked.outcome}`);
+    const unknownParked = await takeBack(id, 'gone-3');
+    await call('DELETE', `/api/item-reports/${mine.body?.report?.id}`);
+    const after = await rateLate(id, GOOD, Date.now() - DAY, 'gone-2');
+    check('…after the report is undone it is taken', after.outcome === 'recorded' && logOf(id).length === 2, `${after.status} ${after.outcome}`);
+    const withdrawn = await rateLate(id, GOOD, Date.now() - 2 * DAY, 'gone-3');
+    check('one taken back while the card was reported stays taken back', unknownParked.outcome === 'recorded' && withdrawn.outcome === 'recorded' && logOf(id).length === 2, `${unknownParked.outcome} ${withdrawn.outcome} ${logOf(id).length}`);
+
+    softDelete('flashcards', id);
+    const gone = await rateLate(id, GOOD, Date.now() - HOUR, 'gone-4');
+    check('a rating of a deleted card is refused', gone.status === 404 && gone.outcome === 'refused' && logOf(id).length === 2, `${gone.status} ${gone.outcome}`);
+    const known = await rateLate(id, GOOD, Date.now() - 3 * DAY, 'gone-1');
+    check('…one from before, sent again, is recorded already', known.status === 200 && known.outcome === 'recorded', `${known.status} ${known.outcome}`);
+    const undoGone = await takeBack(id, 'gone-1');
+    check('…and is not taken back while the card is deleted', undoGone.status === 404 && undoGone.outcome === 'refused' && logOf(id).length === 2, `${undoGone.status} ${undoGone.outcome}`);
+    const unknownGone = await takeBack(id, 'gone-5');
+    restore('flashcards', id);
+    const later = await rateLate(id, GOOD, Date.now() - HOUR, 'gone-4');
+    check('…restored: it is taken', later.outcome === 'recorded' && logOf(id).length === 3, `${later.status} ${later.outcome}`);
+    await rateLate(id, GOOD, Date.now() - HOUR, 'gone-5');
+    check('one taken back while the card was deleted stays taken back', unknownGone.outcome === 'recorded' && logOf(id).length === 3, `${unknownGone.outcome} ${logOf(id).length}`);
+
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(id);
+    const forGood = await rateLate(id, GOOD, Date.now() - 3 * DAY, 'gone-1');
+    const never = await rateLate(id, GOOD, Date.now() - 3 * DAY, 'gone-6');
+    const undoNever = await takeBack(id, 'gone-1');
+    check('deleted for good: one from before is recorded, a new one refused, an undo has nothing left to do', forGood.outcome === 'recorded' && never.outcome === 'refused' && undoNever.outcome === 'recorded', `${forGood.outcome} ${never.outcome} ${undoNever.outcome}`);
+}
+
+// ============================================================================
+section('9. what a rating of an old version of a card says about its topic');
+{
+    const n = topic('Reported, then edited');
+    const evidence = () => db.prepare("SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard' ORDER BY id").all(n);
+    const [odd, ...rest] = Array.from({ length: 12 }, () => card({}, n));
+    await call('POST', '/api/item-reports', { ref: `card:${odd}`, reason: 'wrong' });
+    await call('PUT', `/api/ai/flashcards/${odd}`, { front: 'Put right' });
+    // Rated on the phone before the edit, arriving after it.
+    await rateLate(odd, AGAIN, Date.now() - 2 * DAY);
+    let sent = 0;
+    while (evidence().length === 0 && sent < rest.length) await rateLate(rest[sent++], GOOD, Date.now() - DAY - (rest.length - sent) * MIN);
+    const [row] = evidence();
+    check('a rating given before the learner put the card right does not count against the topic', row && row.score === row.total && row.total === sent, JSON.stringify(row ?? null));
+    check('…and the ratings that do are dated when they were given', row && Math.abs(Date.parse(`${row.created_at.replace(' ', 'T')}Z`) - (Date.now() - DAY)) < HOUR, row?.created_at);
+    await rateLate(odd, AGAIN, Date.now());
+    const covered = new Set(evidence().flatMap(r => JSON.parse(r.metadata).reviews));
+    for (let i = 0; i < 8 && evidence().length < 2; i++) await rateLate(rest[i], GOOD, Date.now());
+    const later = evidence().at(-1);
+    const [, newest] = logOf(odd);
+    check('one given after it does', evidence().length === 2 && !covered.has(newest.uuid) && JSON.parse(later.metadata).reviews.includes(newest.uuid) && !JSON.parse(later.metadata).reviews.includes(logOf(odd)[0].uuid), JSON.stringify(later?.metadata));
+
+    // A rating that joins its place among newer ones counts as well.
+    const m = topic('Rated out of order');
+    const cards = Array.from({ length: 6 }, () => card({}, m));
+    for (const c of cards.slice(0, 2)) await rateLive(c, GOOD);
+    for (const c of cards.slice(0, 2)) await rateLate(c, GOOD, Date.now() - 2 * DAY);
+    for (const c of cards.slice(2)) await rateLate(c, GOOD, Date.now() - DAY);
+    const counted = db.prepare("SELECT SUM(total) AS n FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard'").get(m).n;
+    check('a rating placed before a newer one is evidence too', counted >= 5, String(counted));
+}
+
+// ============================================================================
+section('10. a card\'s report, sent late');
+{
+    const id = card();
+    const t = Date.now() - 2 * DAY;
+    const send = (name, body = { ref: `card:${id}`, reason: 'wrong', note: 'The article is wrong.' }) => call('POST', '/api/item-reports', body, late(t, name));
+    const one = await send('report-1');
+    check('it is filed, and said so', one.status === 201 && one.outcome === 'recorded' && one.body?.report?.ref === `card:${id}` && one.body.existing === false, `${one.status} ${one.outcome} ${one.text.slice(0, 160)}`);
+    check('…at the time it was made', Math.abs(Date.parse(one.body?.report?.createdAt) - t) < 5000, one.body?.report?.createdAt);
+    const two = await send('report-1');
+    check('…once, with the same report back', two.outcome === 'recorded' && two.body?.report?.id === one.body?.report?.id && count('item_reports', 'item_key = ?', `card:${id}`) === 1, two.text.slice(0, 120));
+    await call('DELETE', `/api/item-reports/${one.body?.report?.id}`);
+    const three = await send('report-1');
+    check('one the learner has undone since is not filed again', three.outcome === 'recorded' && !!three.body?.report?.undoneAt && count('item_reports', 'item_key = ? AND undone_at IS NULL', `card:${id}`) === 0, three.text.slice(0, 160));
+    const standing = await call('POST', '/api/item-reports', { ref: `card:${id}`, reason: 'other' });
+    const joined = await send('report-2');
+    check('one on an item reported meanwhile is that report', joined.status === 200 && joined.outcome === 'recorded' && joined.body?.existing === true && joined.body.report?.id === standing.body?.report?.id, joined.text.slice(0, 160));
+    const cross = await send('report-1', { ref: `card:${card()}`, reason: 'wrong' });
+    check('one name on two reports is refused', cross.status === 409 && cross.outcome === 'refused', `${cross.status} ${cross.outcome}`);
+    const bad = await send('report-3', { ref: `card:${id}`, reason: 'because' });
+    check('a report nobody can read is refused', bad.status === 400 && bad.outcome === 'refused', `${bad.status} ${bad.outcome}`);
+
+    // A lesson card whose number has gone to another topic's since (an older copy of the library put back).
+    const [mine, theirs] = [topic('Reported topic'), topic('Another topic')];
+    const row = Number(db.prepare("INSERT INTO feed_items (node_id, kind, seq, status, content, meta) VALUES (?, 'lesson', 1, 'ready', 'Text.', ?)").run(theirs, JSON.stringify({ partIndex: 1, partTitle: 'Part' })).lastInsertRowid);
+    const uuid = db.prepare('SELECT uuid FROM nodes WHERE id = ?').get(mine).uuid;
+    const stray = await call('POST', '/api/item-reports', { ref: `fi:${row}`, reason: 'wrong' }, late(t, 'report-4', { node: [mine, uuid] }));
+    check('a report never lands on another topic\'s lesson', stray.status === 409 && stray.outcome === 'refused' && count('item_reports', 'item_key = ?', `fi:${row}`) === 0, `${stray.status} ${stray.outcome}`);
+    const right = await call('POST', '/api/item-reports', { ref: `fi:${row}`, reason: 'wrong' }, late(t, 'report-5', { node: [theirs, db.prepare('SELECT uuid FROM nodes WHERE id = ?').get(theirs).uuid] }));
+    check('…and does on its own', right.status === 201 && right.outcome === 'recorded', `${right.status} ${right.outcome} ${right.text.slice(0, 120)}`);
+}
+
+// ============================================================================
+section('11. a page or an agent that takes back its rating after an earlier one arrived');
+{
+    const page = card();
+    const start = cardOf(page);
+    const now = Date.now();
+    const update = computeSrsUpdate(start, 'good', new Date(now));
+    await call('PUT', `/api/ai/flashcards/${page}`, update);
+    const snapshot = srsSnapshot(start, update.last_reviewed);
+    await rateLate(page, GOOD, now - 3 * DAY, 'open-1');
+    const undo = await call('PUT', `/api/ai/flashcards/${page}`, snapshot);
+    const off = offFrom(page, expected(start, [{ t: timeOf('open-1'), rating: GOOD }]));
+    check('an open page: the earlier rating stays, on the card and in the log', undo.status === 200 && off === null, `${undo.status} ${off}`);
+    check('…and the reply is that card', undo.body?.review_count === 1 && undo.body.last_reviewed === cardOf(page).last_reviewed, undo.text.slice(0, 160));
+
+    const course = project('Reviewed by an agent');
+    const c = card({}, topic('Words', course));
+    const was = cardOf(c);
+    const { token } = startReview({ project: 'Reviewed by an agent' });
+    const shown = reviewNext(token).card?.presentationId;
+    reviewReveal(token, shown);
+    reviewRate(token, shown, 'good');
+    check('(an agent rated it)', logOf(c).length === 1);
+    await rateLate(c, HARD, Date.now() - 2 * DAY, 'agent-1');
+    reviewUndo(token, shown);
+    const agentOff = offFrom(c, expected(was, [{ t: timeOf('agent-1'), rating: HARD }]));
+    check('an agent\'s review: the same', agentOff === null, String(agentOff));
+}
+
+// ============================================================================
+section('12. requests that are not late ratings');
+{
+    const id = card();
+    const edit = await call('PUT', `/api/ai/flashcards/${id}`, { front: 'Changed' }, late(Date.now() - DAY));
+    check('a change to the text is no answer: refused, nothing written', edit.status === 400 && edit.outcome === 'refused' && cardOf(id).front !== 'Changed', `${edit.status} ${edit.outcome}`);
+    const plain = await call('PUT', `/api/ai/flashcards/${id}`, { front: 'Changed' });
+    check('…without the header it is what it always was', plain.status === 200 && plain.outcome === null && cardOf(id).front === 'Changed');
+    const live = await rateLive(id, GOOD);
+    check('a rating without the header says nothing of lateness and keeps the page\'s schedule', live.status === 200 && live.outcome === null && logOf(id).length === 1 && count('answer_attempts', "surface = 'card_rating' AND subject = ?", `card|${cardOf(id).uuid}|`) === 0, `${live.status} ${live.outcome}`);
+    const strange = await rateLate(id, GOOD, Date.now(), 'strange-1', {});
+    check('(its next one, late)', strange.outcome === 'recorded');
+    const none = await call('PUT', `/api/ai/flashcards/${id}`, { rating: 9 }, late(Date.now()));
+    check('a rating that is none is refused', none.status === 400 && none.outcome === 'refused', `${none.status} ${none.outcome}`);
+    const elsewhere = await call('PUT', `/api/ai/flashcards/${id}`, { rating: GOOD }, late(Date.now(), randomUUID(), { card: [id, randomUUID()] }));
+    check('a rating of a card whose number is another\'s now is refused', elsewhere.status === 409 && elsewhere.outcome === 'refused' && logOf(id).length === 2, `${elsewhere.status} ${elsewhere.outcome}`);
+    const build = await call('GET', '/api/build');
+    check('a page can tell that ratings may be late', build.body?.answerTimes === 2, build.text.slice(0, 120));
+
+    // Nothing half done: the log cannot be written, so the card is not moved either, and the page keeps the rating.
+    const torn = card();
+    await rateLive(torn, GOOD);
+    const was = JSON.stringify([cardOf(torn), logOf(torn)]);
+    db.exec("CREATE TEMP TRIGGER no_card BEFORE UPDATE ON main.flashcards BEGIN SELECT RAISE(ABORT, 'injected'); END");
+    const cut = await rateLate(torn, GOOD, Date.now() - DAY, 'torn-1');
+    db.exec('DROP TRIGGER no_card');
+    check('a write that fails half way leaves nothing, and is to be sent again', cut.status === 500 && cut.outcome === 'open' && JSON.stringify([cardOf(torn), logOf(torn)]) === was, `${cut.status} ${cut.outcome}`);
+    const retry = await rateLate(torn, GOOD, Date.now() - DAY, 'torn-1');
+    check('…then it is recorded', retry.outcome === 'recorded' && logOf(torn).length === 2, `${retry.outcome}`);
+}
+
+// ============================================================================
+// Last: sync stays on for the library once it is.
+section('7. the changed log travels to the other computers');
+{
+    const now = Date.now();
+    const id = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) });
+    await rateLive(id, GOOD, now - 2 * DAY);
+    // A copy opened from memory has no write-ahead log to read.
+    db.pragma('journal_mode = DELETE');
+    const file = db.serialize();
+    const [master, other] = [new Database(file), new Database(file)];
+    for (const copy of [master, other]) copy.pragma('foreign_keys = ON');
+    enableMaster(master);
+    enableSync(other);
+    enableSync(db);
+    const net = { hello: (r) => masterHello(master, r), push: (r) => masterPush(master, r), pull: (r) => masterPull(master, r) };
+    const settle = async () => { for (let i = 0; i < 4; i++) for (const c of [db, other]) await syncRound(c, net); };
+    await settle();
+    const uuid = cardOf(id).uuid;
+    const COLUMNS = 'r.uuid, r.reviewed_at, r.rating, r.state_before, r.elapsed_days, r.scheduled_days, r.stability_before, r.stability_after, r.stability_fast_before, r.stability_fast_after, r.difficulty_before, r.difficulty_after';
+    const held = (c) => JSON.stringify([
+        c.prepare(`SELECT ${COLUMNS} FROM review_log r JOIN flashcards f ON f.id = r.card_id WHERE f.uuid = ? ORDER BY r.reviewed_at`).all(uuid),
+        c.prepare(`SELECT ${FIELDS.join(', ')} FROM flashcards WHERE uuid = ?`).get(uuid),
+    ]);
+    check('(all three copies hold the same card)', held(db) === held(master) && held(db) === held(other), `${held(db)} / ${held(master)}`);
+    const was = held(db);
+    await rateLate(id, AGAIN, Date.now() - 4 * DAY, 'sync-1');
+    check('(the late rating changed the later review\'s row)', held(db) !== was && logOf(id)[1].state_before === 3, held(db).slice(0, 200));
+    await settle();
+    check('a review worked out again is worked out on every copy', held(master) === held(db) && held(other) === held(db), `\n ${held(db)}\n ${held(master)}\n ${held(other)}`);
+    await takeBack(id, 'sync-1');
+    await settle();
+    check('…and so is its undo', held(db) === was && held(master) === was && held(other) === was, `\n ${was}\n ${held(db)}\n ${held(master)}\n ${held(other)}`);
+    master.close(); other.close();
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+server.closeAllConnections();
+await new Promise(r => server.close(r));
+try { db.close(); rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the db */ }
+process.exitCode = fail ? 1 : 0;
+// Timers of the app's own may still be waiting; nothing is left to wait for.
+setTimeout(() => process.exit(), 500).unref();
