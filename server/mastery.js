@@ -1,5 +1,6 @@
 import db, { NOW_ISO } from './database.js';
 import { GUESS_BY_FORMAT } from './answerFormats.js';
+import { ANSWER_ID, answerId, answerIs, answerIsKept, answerSql } from './answerTime.js';
 import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading.js';
 import { statementCache } from './statements.js';
 import {
@@ -114,13 +115,15 @@ export const MAX_ATTEMPT_QUESTIONS = 500;
  * nothing. Keyed on the id, never the question. With no id the writes still run
  * in one transaction. `surface` keeps the three submissions' ids apart.
  */
-const ATTEMPT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const ATTEMPT_ID_ERROR = 'attemptId must be 1-64 characters of A-Z, a-z, 0-9, _ or -';
 
-/** The id when valid, `null` when absent, `undefined` when present and malformed (the caller's 400). */
+/**
+ * The id when valid, `undefined` when present and malformed (the caller's 400).
+ * Absent: the kept answer's own id (server/answerTime.js), or `null`.
+ */
 export function readAttemptId(value) {
-    if (value === undefined || value === null) return null;
-    return typeof value === 'string' && ATTEMPT_ID.test(value) ? value : undefined;
+    if (value === undefined || value === null) return answerId();
+    return typeof value === 'string' && ANSWER_ID.test(value) ? value : undefined;
 }
 
 /**
@@ -135,15 +138,18 @@ export class AttemptReusedError extends Error {
     }
 }
 
+function priorOf(surface, attemptId, subject) {
+    if (!attemptId) return null;
+    const prior = db.prepare('SELECT outcome, subject FROM answer_attempts WHERE surface = ? AND attempt_id = ?').get(surface, attemptId);
+    if (!prior) return null;
+    // A row from before subjects were kept (NULL) answers as it always did.
+    if (subject != null && prior.subject != null && prior.subject !== subject) throw new AttemptReusedError();
+    return { duplicate: true, outcome: prior.outcome == null ? null : JSON.parse(prior.outcome) };
+}
+
 const recordTx = db.transaction((surface, attemptId, write, subject) => {
-    if (attemptId) {
-        const prior = db.prepare('SELECT outcome, subject FROM answer_attempts WHERE surface = ? AND attempt_id = ?').get(surface, attemptId);
-        if (prior) {
-            // A row from before subjects were kept (NULL) answers as it always did.
-            if (subject != null && prior.subject != null && prior.subject !== subject) throw new AttemptReusedError();
-            return { duplicate: true, outcome: prior.outcome == null ? null : JSON.parse(prior.outcome) };
-        }
-    }
+    const prior = priorOf(surface, attemptId, subject);
+    if (prior) return prior;
     const outcome = write();
     if (attemptId) {
         db.prepare('INSERT INTO answer_attempts (surface, attempt_id, outcome, subject) VALUES (?, ?, ?, ?)')
@@ -161,7 +167,20 @@ const recordTx = db.transaction((surface, attemptId, write, subject) => {
  * (claims.js). IMMEDIATE, so a second process queues rather than races.
  */
 export function recordOnce(surface, attemptId, write, subject = null) {
-    return recordTx.immediate(surface, attemptId, write, subject == null ? null : String(subject));
+    const done = recordTx.immediate(surface, attemptId, write, subject == null ? null : String(subject));
+    // Inside a caller's transaction nothing has committed yet: the caller says so.
+    if (!db.inTransaction) answerIs('recorded');
+    return done;
+}
+
+/**
+ * What `recordOnce` stored for this id, or null: for a write that must know
+ * before it starts (a model call, a gate that has moved on since).
+ */
+export function recordedOnce(surface, attemptId, subject = null) {
+    const prior = priorOf(surface, attemptId, subject == null ? null : String(subject));
+    if (prior) answerIs('recorded');
+    return prior;
 }
 
 /**
@@ -188,31 +207,55 @@ export function updateMasteryFromAttempt(nodeId, score, total, evidenceType = 'q
     return applyAttempt(nodeId, score, total, evidenceType, metadata);
 }
 
+/**
+ * Must this answer be replayed into its place? Only one that was kept and is
+ * older than an answer already here: folded last it would count as the newest,
+ * and one wrong answer from Monday would undo what Tuesday proved. The replay
+ * rebuilds from the evidence rows alone, so it is not used where they are not
+ * the whole story: an agent's claim moved the estimate, or older versions left
+ * counters no row explains.
+ */
+function answeredOutOfOrder(record, at) {
+    if (!answerIsKept()) return false;
+    const { newer, total } = stmt(`
+        SELECT MAX(julianday(created_at) > julianday(?)) AS newer, SUM(total) AS total
+        FROM mastery_evidence WHERE node_id = ? AND evidence_type != 'placement'
+    `).get(at, record.node_id);
+    return newer === 1 && total === record.total_attempts && !claimMoved(record.node_id);
+}
+
 // The evidence row and the counters it moves are ONE write. Inside a caller's
-// transaction this runs as a savepoint.
+// transaction this runs as a savepoint. Dated when the answer was given
+// (server/answerTime.js).
 const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadata) => {
     const record = getNodeMastery(nodeId);
+    const at = answerSql();
+    const outOfOrder = answeredOutOfOrder(record, at);
 
     const evidenceId = Number(db.prepare(`
-        INSERT INTO mastery_evidence (node_id, evidence_type, score, total, metadata)
-        VALUES (?, ?, ?, ?, ?)
-    `).run(nodeId, evidenceType, score, total, metadata ? JSON.stringify(metadata) : null).lastInsertRowid);
+        INSERT INTO mastery_evidence (node_id, evidence_type, score, total, metadata, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+    `).run(nodeId, evidenceType, score, total, metadata ? JSON.stringify(metadata) : null, at).lastInsertRowid);
 
     // With a known item format, its guess floor replaces the global default: a
     // correct true/false is weaker evidence than a correct calculation. An
     // ASSESSMENT is one sitting, one observation, one transition; a seeded
     // prior counts when above the nominal one (masteryFold.js).
     const folded = foldObservation(record, score, total, { p_G: guessOfEvidence(metadata), ...activeRates() });
-    const currentP = folded.mastery_score;
+    const currentP = outOfOrder ? replayOwnEvidence(nodeId, seedOf(record)) : folded.mastery_score;
     const newTotalAttempts = folded.total_attempts;
     const newCorrectAttempts = folded.correct_attempts;
 
+    // The fading clock runs from the newest answer: an older one arriving late
+    // does not turn it back. A topic never measured has no answer to keep, and
+    // a stored time still to come is a clock put right since.
     db.prepare(`
         UPDATE node_mastery
         SET mastery_score = ?, total_attempts = ?, correct_attempts = ?,
-            last_updated = CURRENT_TIMESTAMP
+            last_updated = CASE WHEN total_attempts > 0 AND julianday(last_updated) > julianday(?)
+                AND julianday(last_updated) <= julianday('now') THEN last_updated ELSE ? END
         WHERE node_id = ?
-    `).run(currentP, newTotalAttempts, newCorrectAttempts, nodeId);
+    `).run(currentP, newTotalAttempts, newCorrectAttempts, at, at, nodeId);
 
     return {
         mastery_score: currentP,
