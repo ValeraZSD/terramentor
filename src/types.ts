@@ -1221,11 +1221,11 @@ export interface FeedCheckpointCard extends FeedCardCommon {
     /**
      * Part of `masteryScore` was seeded — from a proven topic in another
      * project, or from a placement answer — and hasn't been earned here yet, so
-     * the BKT clause of the gate is suspended. Without this the card would show
-     * a high percentage next to a refusal to complete and look broken.
+     * the BKT clause of the gate is suspended: the card says the head start
+     * does not count until the check confirms it.
      */
     borrowedEstimate?: boolean;
-    /** Which seed set the borrowed part, so the card names the right one. */
+    /** Which seed set the borrowed part, transfer or placement. */
     borrowedFrom?: 'transfer' | 'placement' | null;
     /**
      * `masteryScore` is over the threshold only because of card reviews and
@@ -1234,12 +1234,11 @@ export interface FeedCheckpointCard extends FeedCardCommon {
      */
     practiceLifted?: boolean;
     /**
-     * The estimate the gate counts (practice taken out); what the card shows,
-     * so its number agrees with the gate's refusal. Absent on an old payload.
+     * The estimate the gate counts (practice taken out). Absent on an old payload.
      */
     gateScore?: number;
     /**
-     * What the card prints: `gateScore`, raised by right card and drill answers
+     * What a learner is shown elsewhere: `gateScore`, raised by right card and drill answers
      * up to `practiceCeiling` (under the line). Absent on an old payload.
      */
     shownScore?: number;

@@ -523,8 +523,8 @@ export function checkpointFacts(nodeId, gate) {
         // The number shown is the one the gate counts, so '99%' never sits
         // beside 'not finished'.
         gateScore = el.gate_score ?? masteryScore;
-        // What the card prints: the gate's number, raised by right practice
-        // answers up to a ceiling under the line (its refusal quotes it too).
+        // What a learner is shown (the refusal quotes it): the gate's number, raised by right practice
+        // answers up to a ceiling under the line.
         shownScore = el.shown_score ?? gateScore;
         practiceCeiling = el.practice_ceiling ?? 0;
         practiceRight = el.practice_right ?? 0;

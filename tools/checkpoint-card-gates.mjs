@@ -74,6 +74,7 @@ const stubs = {
             () => sel(g.__st.state));
         useStore.getState = () => g.__st.state;`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        export const EVIDENCE_CHANGED = 'evidence-changed';
         let attempts = 0; export const newAttemptId = () => 'a'.repeat(31) + (++attempts % 10);`,
     // The player plays one full round as soon as it mounts.
     'player': `import { useEffect } from 'react';

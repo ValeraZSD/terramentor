@@ -311,7 +311,7 @@ export function checkMasteryEligibility(nodeId, threshold = 0.85, checkPass = 0.
         eligible,
         mastery_score: record.mastery_score,
         gate_score: gateScore,
-        // What a learner-facing reader prints (the end card, the refusal).
+        // What a learner-facing reader prints (the refusal).
         shown_score: shownScore,
         practice_ceiling: practiceCeiling(threshold),
         // The estimate is over the line and only practice put it there. Only

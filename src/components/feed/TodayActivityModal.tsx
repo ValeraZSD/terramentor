@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import Modal from '../Modal';
@@ -93,8 +93,11 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     const rebuild = async () => {
         setRebuilding(true);
         await loadFeed();
-        onClose();
+        // Closed meanwhile, and perhaps opened again: that one is not ours to close.
+        if (mounted.current) onClose();
     };
+    const mounted = useRef(true);
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
     useEffect(() => {
         let cancelled = false;

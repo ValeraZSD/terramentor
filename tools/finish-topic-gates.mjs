@@ -306,6 +306,39 @@ try {
                 && app.toasts().includes("Couldn't load the evidence"), JSON.stringify([g.__finish.calls, app.toasts()]));
         });
     }
+    {
+        // The numbers opened, closed while a re-read is on its way: it stays closed.
+        const trail = { nodeId: 11, nodeTitle: 'Oven spring', count: 1, shakyCount: 0, shaky: [], threshold: 0.85, rows: [], steps: [],
+            estimate: { level: 'learning', score: 0.4, answersScore: 0.4, practiceTotal: 0, practiceRight: 0 } };
+        const h = harness({ getEvidenceTrail: async () => trail });
+        await withCard(card({ evidenceCount: 1, ...WON }), async (el) => {
+            const asked = [];
+            h.facts = async (id) => { asked.push(id); return { ...card(), eligible: false, evidenceCount: 0 }; };
+            const b = buttonsIn(el).find(x => /^See the evidence/.test(x.label));
+            if (b) await click(b.el);
+            const dialog = () => doc.querySelector('[role=dialog]');
+            check('…and opens it where the learner is', !!dialog(), doc.body.textContent.slice(0, 200));
+            // A report made in the dialog voids the last answer.
+            await app.act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); });
+            await settle(500);
+            check('a report while it is open: the card waits, and the dialog (with its Undo) stays', !!dialog() && asked.length === 0, `asked ${asked.length}`);
+            await app.act(async () => { doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+            await settle(400);
+            check('closed: the card asks again, and no longer claims a proof', !dialog() && asked.length === 1
+                && said(el) === 'The mastery check is a short test that shows if you know this topic.' && !/See the evidence/.test(el.textContent), `${asked.length} · ${said(el)}`);
+        });
+    }
+    for (const [what, c, claims] of [['open and proven', WON, true], ['completed and proven', { ...WON, nodeStatus: 'completed' }, true], ['not proven', {}, false]]) {
+        const h = harness();
+        await withCard(card({ gateMode: 'enforced', ...c }), async (el) => {
+            let asked = 0;
+            h.facts = async () => { asked++; return { ...card({ gateMode: 'enforced', ...c }), eligible: false }; };
+            await app.act(async () => { for (let i = 0; i < 3; i++) window.dispatchEvent(new window.Event('evidence-changed')); });
+            await settle(500);
+            check(claims ? `${what}, then a report voids an answer: asked once, and the proof is no longer claimed` : `${what}: evidence moving elsewhere asks nothing`,
+                claims ? asked === 1 && !/answers prove/.test(said(el)) : asked === 0, `${asked} · ${said(el)}`);
+        });
+    }
     // Marked done, and the server not heard from yet: how it closed is not known,
     // so the card claims neither a completion nor a proof.
     for (const mode of ['off', 'advisory', 'enforced']) {

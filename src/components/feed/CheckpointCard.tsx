@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../../api';
+import { api, EVIDENCE_CHANGED } from '../../api';
 import { useStore } from '../../store';
 import { FeedCheckpointCard } from '../../types';
 import { Award, CheckCircle2, ShieldAlert } from 'lucide-react';
@@ -68,6 +68,13 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         if (gateOnHere) gateWasOnHere.current = true;
         else if (gateWasOnHere.current) { gateWasOnHere.current = false; askAgain(); }
     }, [gateOnHere]);
+    // Asking again while the evidence dialog is open could take its button away
+    // (a report in it can void the last answer), and the dialog's Undo with it.
+    const evidenceOpen = useRef(false);
+    const onEvidenceOpen = (open: boolean) => {
+        evidenceOpen.current = open;
+        if (!open) askAgain();
+    };
     // How this card closed the topic. It stands until facts asked for after it
     // land: the ones it was composed with predate it.
     const [closedHere, setClosedHere] = useState<'skipped' | 'unproven' | 'completed' | 'proven' | null>(null);
@@ -88,6 +95,19 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         return () => { stale = true; };
     }, [savedHere, asked, done, composed.nodeId]);
     const card: FeedCheckpointCard = live ? { ...composed, ...live } : composed;
+    // A report anywhere can void the answer a proof rests on, and it is no answer
+    // saved here: a card that says "your answers prove it" asks again, once per burst.
+    const claimsProof = card.eligible || closedHere === 'proven';
+    useEffect(() => {
+        if (!claimsProof) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const changed = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { if (!evidenceOpen.current) askAgain(); }, 400);
+        };
+        window.addEventListener(EVIDENCE_CHANGED, changed);
+        return () => { clearTimeout(timer); window.removeEventListener(EVIDENCE_CHANGED, changed); };
+    }, [claimsProof]);
     const addToast = useStore(s => s.addToast);
     const openMasteryGate = useStore(s => s.openMasteryGate);
     const skipNode = useStore(s => s.skipNode);
@@ -209,11 +229,13 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                     {t("End of topic")}
                 </p>
                 {(card.evidenceCount ?? 0) > 0 && (
-                    <EvidenceButton nodeId={card.nodeId} answers={card.evidenceCount!} onClosed={askAgain} />
+                    <EvidenceButton nodeId={card.nodeId} answers={card.evidenceCount!} onOpenChange={onEvidenceOpen} />
                 )}
             </div>
 
+            {/* Keyed: an alert is announced when it appears, not when a status turns into one. */}
             <p
+                key={end.tone}
                 data-topic-end={state}
                 role={end.tone === 'warning' ? 'alert' : 'status'}
                 className={`flex items-start gap-2 text-body font-medium ${end.tone === 'success' ? 'text-success' : end.tone === 'warning' ? 'text-warning' : 'text-strong'}`}

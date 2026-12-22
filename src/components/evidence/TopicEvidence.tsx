@@ -428,20 +428,26 @@ function EvidenceDialog({ trail, onClose, onChanged }: { trail: EvidenceTrail; o
  * card): the trail is read on the press. `answers` is how many answers it lists;
  * with none there is nothing to open, and the caller draws no button.
  */
-export function EvidenceButton({ nodeId, answers, onClosed }: { nodeId: number; answers: number; onClosed?: () => void }) {
+export function EvidenceButton({ nodeId, answers, onOpenChange }: { nodeId: number; answers: number; onOpenChange?: (open: boolean) => void }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const [trail, setTrail] = useState<EvidenceTrail | null>(null);
     const [loading, setLoading] = useState(false);
-    const read = async () => {
+    const open = async () => {
         setLoading(true);
         try {
-            setTrail(await api.getEvidenceTrail(nodeId));
+            const read = await api.getEvidenceTrail(nodeId);
+            onOpenChange?.(true);
+            setTrail(read);
         } catch (e: any) {
             addToast('error', t("Couldn't load the evidence"), e?.message);
         } finally {
             setLoading(false);
         }
+    };
+    // Read again for the open dialog; one closed meanwhile stays closed.
+    const reread = () => {
+        api.getEvidenceTrail(nodeId).then(d => setTrail(shown => shown && d)).catch(() => { /* it keeps what it shows */ });
     };
     return (
         <>
@@ -449,7 +455,7 @@ export function EvidenceButton({ nodeId, answers, onClosed }: { nodeId: number; 
                 variant="quiet"
                 size="sm"
                 className="-me-2"
-                onClick={read}
+                onClick={open}
                 busy={loading}
                 icon={<History className="h-4 w-4" aria-hidden="true" />}
             >
@@ -458,8 +464,8 @@ export function EvidenceButton({ nodeId, answers, onClosed }: { nodeId: number; 
             {trail && (
                 <EvidenceDialog
                     trail={trail}
-                    onClose={() => { setTrail(null); onClosed?.(); }}
-                    onChanged={read}
+                    onClose={() => { setTrail(null); onOpenChange?.(false); }}
+                    onChanged={reread}
                 />
             )}
         </>
