@@ -101,8 +101,7 @@ async function reloadScreens() {
     const resources = selectedNodeId != null ? loadResources(selectedNodeId) : null;
     window.dispatchEvent(new Event(EVIDENCE_CHANGED));
     const done = await Promise.allSettled([settings, course, resources]);
-    // A course or topic that is gone (404) does not come back by asking again.
-    if (seq === reloadSeq) reloadOwed = done.some(d => d.status === 'rejected' && d.reason?.status !== 404);
+    if (seq === reloadSeq) reloadOwed = done.some(d => d.status === 'rejected');
 }
 
 /**

@@ -881,20 +881,15 @@ if (bundle) {
         check('…after a few tries, not with every look', reads('/api/settings') === had, `${had} -> ${reads('/api/settings')}`);
         const clock = s.w.Date.now;
         s.w.Date.now = () => clock() + 61_000;
-        routes['GET /api/settings'] = {};
         await look();
         check('…but a minute later again', reads('/api/settings') === had + 1, `${had} -> ${reads('/api/settings')}`);
-        s.w.Date.now = () => clock() + 200_000;
+        s.w.Date.now = () => clock() + 130_000;
+        routes['GET /api/settings'] = {};
         await look();
-        check('…and once they are in, no more', reads('/api/settings') === had + 1, `${had} -> ${reads('/api/settings')}`);
-
-        useStore.setState({ selectedNodeId: 9 });
-        routes['GET /api/nodes/9/resources'] = { status: 404, body: { error: 'gone' } };
-        routes[STATE] = on({ changes: 5 });
+        check('…and the minute after that, when that one failed too', reads('/api/settings') === had + 2, `${had} -> ${reads('/api/settings')}`);
+        s.w.Date.now = () => clock() + 260_000;
         await look();
-        had = reads('/api/nodes/9/resources');
-        await look();
-        check('a topic that is gone is not asked for again', had === 1 && reads('/api/nodes/9/resources') === 1, `${had}`);
+        check('…and once they are in, no more', reads('/api/settings') === had + 2, `${had} -> ${reads('/api/settings')}`);
         s.close();
     }
 
