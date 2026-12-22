@@ -244,6 +244,14 @@ process.env.TERRAMENTOR_BROWSER_PROFILE = profileDir;
 /* What quitting closes. Armed by the launcher that RUNS the server (main,
  * below), never by a transient open. */
 let appProfile = null;
+/** This run leaves for an update and its window waits on the page that shows
+ *  it (src/utils/updateMoment.ts): the next version finds it open. */
+let windowStays = false;
+/** Given to the next version's launcher: a window is already waiting for it. */
+const WINDOW_STAYS_FLAG = '--window-stays';
+/** How long that window gets to speak up. Its page asks for the server about
+ *  every second; past this it is taken for gone or stuck. */
+const WINDOW_STAYS_MS = 15_000;
 /** The window's saved pages this start set aside (lib.js clearStaleWindowContent). */
 let staleAsides = [];
 
@@ -331,7 +339,8 @@ function armWindowStep(windowMode) {
  * Forcibly: a polite taskkill /T leaves the window standing. The profile is the
  * app's own and the next launch opens a URL, so there is no session to lose.
  */
-process.on('exit', () => {
+process.on('exit', () => { if (!windowStays) closeWindows(); });
+function closeWindows() {
     if (!appProfile) return;
     try {
         let r;
@@ -357,7 +366,16 @@ process.on('exit', () => {
         // after an update a second window beside the new one: say so in the log.
         if (r && (r.error || r.status !== 0)) console.warn(`Could not close the app's windows: ${r.error?.message || `exit ${r.status}`}`);
     } catch { /* leaving anyway; the page's own screen says the app has stopped */ }
-});
+}
+
+/** How a window opens, as the library's settings say. */
+async function windowPreferences(url) {
+    let status = null;
+    try {
+        status = await (await fetch(`${url}/api/desktop/status`, { signal: AbortSignal.timeout(10_000) })).json();
+    } catch { /* a preference, not a requirement */ }
+    return { windowMode: status?.windowMode || DEFAULT_WINDOW_MODE, autostartWindow: status?.autostartWindow || DEFAULT_AUTOSTART_WINDOW };
+}
 
 /*
  * A launch page is deleted once its proof has expired. A run that leaves sooner
@@ -480,6 +498,7 @@ function startUpdater(request) {
     const kept = [];
     if (flag('--port')) kept.push('--port', flag('--port'));
     if (has('--no-window')) kept.push('--no-window');
+    if (request?.windowStays) kept.push(WINDOW_STAYS_FLAG);
     const plan = {
         appRoot,
         waitPids: [process.pid, trayHosted ? process.ppid : null].filter(Boolean),
@@ -646,6 +665,7 @@ async function startedMidSwap() {
                 } catch { /* the log line above stands */ }
                 return;
             }
+            windowStays = request?.windowStays === true;
             server.shutdownProcess('update');
         });
     }
@@ -723,14 +743,23 @@ async function startedMidSwap() {
     // both stay.
     appProfile = profileDir;
     let openedWindow = false;
-    if (wantWindow) {
-        let mode = DEFAULT_WINDOW_MODE;
-        let autostartWindow = DEFAULT_AUTOSTART_WINDOW;
-        try {
-            const status = await (await fetch(`${ready.url}/api/desktop/status`, { signal: AbortSignal.timeout(10_000) })).json();
-            if (status?.windowMode) mode = status.windowMode;
-            if (status?.autostartWindow) autostartWindow = status.autostartWindow;
-        } catch { /* a preference, not a requirement */ }
+    if (has(WINDOW_STAYS_FLAG)) {
+        // The update was asked for in the app's own window, which is still up
+        // and loads this version itself. Exactly one window either way: one
+        // that says nothing is closed before a new one opens.
+        openedWindow = true;
+        const until = Date.now() + WINDOW_STAYS_MS;
+        const look = setInterval(async () => {
+            const seen = server.ownWindowSeen();
+            if (!seen && Date.now() < until) return;
+            clearInterval(look);
+            if (seen) { console.log('The window the update was asked in is still open; no other is opened'); return; }
+            console.log('The window the update was asked in did not come back; opening another');
+            closeWindows();
+            openWindow(await windowAddress(ready.url, ready.port), (await windowPreferences(ready.url)).windowMode);
+        }, 500);
+    } else if (wantWindow) {
+        const { windowMode: mode, autostartWindow } = await windowPreferences(ready.url);
         if (opening != null || shouldOpenWindow({ wantWindow, autostart, autostartWindow, trayHosted })) {
             // The bound port itself: a URL drops 80 and 443, and a file's proof
             // is made for the port the server checks it on.

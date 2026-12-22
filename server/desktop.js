@@ -241,6 +241,11 @@ function openFolder(dir) {
     }
 }
 
+/** The app's own window (its cookie) has pinged this process. The launcher
+ *  asks after an update that left the window open (desktop/launcher.js). */
+export const ownWindowSeen = () => windowSeen;
+let windowSeen = false;
+
 /**
  * Build the desktop lifecycle for one server process.
  *
@@ -440,7 +445,7 @@ export function createDesktop({
             const build = typeof req.body?.build === 'string' && /^[0-9a-f]{6,64}$/i.test(req.body.build) ? req.body.build : null;
             let mine = false;
             try { mine = fromWindow(req); } catch { /* the heartbeat itself must still answer */ }
-            if (mine) pagePinged(id, build);
+            if (mine) { windowSeen = true; pagePinged(id, build); }
         }
         res.json({ ok: true });
     });

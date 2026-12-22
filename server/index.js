@@ -39,6 +39,7 @@ import { expireResult } from './appUpdate.js';
 import { sweepStaged } from './stagedDocuments.js';
 // For the desktop launcher, the one caller that can start the updater.
 export { setUpdateInstaller } from './appUpdate.js';
+export { ownWindowSeen } from './desktop.js';
 
 bootMark('modules run');
 
