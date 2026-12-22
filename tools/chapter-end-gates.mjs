@@ -4,8 +4,8 @@
  *
  * Run:  node tools/chapter-end-gates.mjs
  *
- * A topic stream must not open on "End of chapter" with the topic's own new
- * cards under it, and a course stream must not stack one "End of chapter" per
+ * A topic stream must not open on "End of topic" with the topic's own new
+ * cards under it, and a course stream must not stack one "End of topic" per
  * finished topic at the top. The topic's new cards come first and the
  * checkpoint closes them, on both scopes; and a page too short for all of them
  * still carries the checkpoint.
