@@ -85,6 +85,7 @@ globalThis.__author = { calls: [], answer: null };
 globalThis.__widget = { calls: [], lookup: { html: '', cached: false }, build: 'pending' };
 // The repair/rebuild endpoint: what it was asked, and its next answers.
 globalThis.__repair = { calls: [], answers: [] };
+globalThis.__refs = [];
 
 const stubs = {
     store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490' });
@@ -120,6 +121,8 @@ const stubs = {
             },
             reportRepairUnusable: async () => ({}),
             reportVisual: async () => ({ id: null }),
+            // Which drawings the block asks about: a report is filed under this ref.
+            listItemReports: async ({ refs }) => { globalThis.__refs.push(...refs); return { reports: [], written: {} }; },
             cancelTask: async () => ({}),
           };`,
     i18n: `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
@@ -569,6 +572,36 @@ console.log('\n--- a resize redraws a graph, never a widget ---');
     await resize(600);
     await resize(560);
     check('a widget is not rendered again when its width changes', globalThis.__widget.calls.length === lookups, `${lookups} -> ${globalThis.__widget.calls.length} calls`);
+    m.unmount();
+}
+
+console.log('\n--- a report is filed under the drawing\'s source ---');
+{
+    // The same id the client and the server make of a drawing (utils/itemReports.ts visualRef).
+    const refOf = (kind, code) => {
+        let h = 0x811c9dc5;
+        for (const c of `${kind}\u0000${code}`) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+        return `vis:${h.toString(16).padStart(8, '0')}-${code.length.toString(36)}`;
+    };
+    const flagged = () => !!host.querySelector('button[aria-label="Report this drawing"]');
+    globalThis.__widths = { block: 900, row: 420 };
+    const code = '{"data":[{"fn":"BROKEN(x)"}]}';
+    globalThis.__refs = [];
+    globalThis.__repair.answers = [{ code: '{"data":[{"fn":"x"}]}' }];
+    const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code, live: false, surface: 'assistant', autoRepair: true });
+    await settle(900);
+    check('a repaired drawing has its flag', !!host.querySelector('[data-drawn]') && flagged(), text());
+    check('...under the source it repairs, which the next visit finds again', globalThis.__refs.length > 0 && globalThis.__refs.every((r) => r === refOf('plot', code)), JSON.stringify([globalThis.__refs, refOf('plot', code)]));
+    globalThis.__repair.answers = ['pending'];
+    await click(button(/Fix this/));
+    const note = host.querySelector('textarea, input[type="text"]');
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(note), 'value').set.call(note, 'the line is too steep');
+        note.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await click(button(/^Save and rebuild$/));
+    await settle(300);
+    check('...and keeps it while the drawing is made again', globalThis.__repair.calls.length > 0 && globalThis.__repair.answers.length === 0 && flagged(), text());
     m.unmount();
 }
 

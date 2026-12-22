@@ -72,7 +72,7 @@ export interface SentReport {
 }
 
 /** A drawing has no row of its own, so its report brings its code (`visualRef`). */
-export interface ReportedVisual { kind: string; code: string; nodeId?: number }
+export interface ReportedVisual { kind: string; code: string; nodeId?: number; messageId?: number }
 
 const SENT_TEXT_MAX = 20_000;
 

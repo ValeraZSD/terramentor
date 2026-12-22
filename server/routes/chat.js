@@ -151,8 +151,6 @@ app.delete('/api/ai/conversations/:id', (req, res) => {
         return res.status(409).json(keyed('The assistant is still answering in this conversation. Stop it first.'));
     }
     const removed = db.transaction(() => {
-        // A report on an answer holds a copy of it.
-        db.prepare("DELETE FROM item_reports WHERE kind = 'answer' AND item_key IN (SELECT 'msg:' || id FROM chat_messages WHERE conversation_id = ?)").run(id);
         db.prepare('DELETE FROM chat_messages WHERE conversation_id = ?').run(id);
         return db.prepare('DELETE FROM chat_conversations WHERE id = ?').run(id).changes;
     })();

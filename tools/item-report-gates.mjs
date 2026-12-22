@@ -1206,9 +1206,15 @@ section('12. an assistant\'s answer and an AI drawing are reported too, and no e
     ok('neither moved the topic\'s evidence or estimate', JSON.stringify([evidenceOf(t1), masteryOf(t1)]) === beforeAll);
     ok('Undo clears the drawing\'s', (await undo(onDrawing.json?.report?.id)).json?.report?.undoneAt != null && (await call('GET', `/api/item-reports?refs=${vis}`)).json?.reports?.length === 0);
     const onceMore = await report(`msg:${answered}`, 'offensive');
-    ok('a deleted conversation takes its reports, and the copies in them, with it', onceMore.status === 201 && (await call('DELETE', `/api/ai/conversations/${conv}`)).status === 200
-        && db.prepare("SELECT COUNT(*) AS n FROM item_reports WHERE kind = 'answer'").get().n === 0);
-
+    const inAnswer = await call('POST', '/api/item-reports', { ref: vis, reason: 'wrong', surface: 'assistant', visual: { ...drawing, messageId: answered } });
+    ok('a deleted conversation takes its reports, and the copies in them, with it: on the answer and on a drawing in it', onceMore.status === 201 && inAnswer.status === 201 && (await call('DELETE', `/api/ai/conversations/${conv}`)).status === 200
+        && db.prepare("SELECT COUNT(*) AS n FROM item_reports WHERE kind = 'answer' OR (kind = 'visual' AND undone_at IS NULL)").get().n === 0);
+    // A message can also go with its course, or in the sweep: then too.
+    const course = Number(db.prepare("INSERT INTO projects (name) VALUES ('Gone soon')").run().lastInsertRowid);
+    const kept = Number(db.prepare("INSERT INTO chat_messages (project_id, role, content, created_at) VALUES (?, 'assistant', 'Of that course.', ?)").run(course, pinned()).lastInsertRowid);
+    const ofCourse = await report(`msg:${kept}`, 'wrong');
+    db.prepare('DELETE FROM projects WHERE id = ?').run(course);
+    ok('an answer deleted with its course takes its report too', ofCourse.status === 201 && db.prepare("SELECT COUNT(*) AS n FROM item_reports WHERE kind = 'answer'").get().n === 0);
 }
 
 server.close(); stub.close();

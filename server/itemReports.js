@@ -486,6 +486,8 @@ function visualTarget(p, visual) {
     return {
         ref: refOf(p), kind: 'visual', nodeId, projectId: nodeId == null ? null : projectOf(nodeId),
         item: { kind: visual.kind, code: visual.code.slice(0, REPORT_COPY_CHARS) }, modelWritten: true, parsed: p,
+        // The answer it stands in: the report goes when that does (database.js item_reports_message_ad).
+        messageId: visual.messageId,
     };
 }
 
@@ -846,11 +848,11 @@ export function readReportBody(body) {
     const surface = typeof body?.surface === 'string' && REPORT_SURFACES.has(body.surface) ? body.surface : null;
     let visual = null;
     if (body.visual != null) {
-        const { kind, code, nodeId } = body.visual;
+        const { kind, code, nodeId, messageId } = body.visual;
         if (typeof kind !== 'string' || !/^[a-z0-9]{1,24}$/.test(kind) || typeof code !== 'string' || code.length > VISUAL_CODE_MAX) {
             throw new ReportError(400, BAD_REF);
         }
-        visual = { kind, code, nodeId: Number.isSafeInteger(nodeId) && nodeId > 0 ? nodeId : null };
+        visual = { kind, code, nodeId: Number.isSafeInteger(nodeId) && nodeId > 0 ? nodeId : null, messageId: Number.isSafeInteger(messageId) && messageId > 0 ? messageId : null };
     }
     return { ref, reason, note: note || null, surface, visual };
 }
@@ -862,7 +864,7 @@ const reportTx = db.transaction(({ ref, reason, note, surface, visual }) => {
     const target = parsed.type === 'vis' ? visualTarget(parsed, visual) : resolveTarget(ref);
     if (!target) throw new ReportError(404, 'That item is not here any more.');
 
-    const undo = { evidence: [], mastery: [], banks: [], moved: {} };
+    const undo = { evidence: [], mastery: [], banks: [], moved: {}, ...(target.messageId ? { messageId: target.messageId } : {}) };
     const touched = new Set([target.nodeId].filter(n => n != null));
     // A bank question may also have been answered in the check of a topic
     // that compares its own (comparisonTopics.js).

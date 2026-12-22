@@ -1212,7 +1212,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const undrawnNoun = kind === 'p5' ? tr("simulation") : tr("animation");
 
     // Reported, the drawing is not shown: its card is the title and the way back.
-    const reportRef = useMemo(() => (status === 'ok' && !live ? visualRef(kind, activeCode) : null), [status, live, kind, activeCode]);
+    // By the source, never by a repair of it: a repair is written anew on the
+    // next visit unless the host stores it, and then it is the source. A
+    // redraw of the same source keeps the report it had.
+    const [drawnSource, setDrawnSource] = useState<string | null>(null);
+    useEffect(() => { if (status !== 'pending') setDrawnSource(status === 'ok' ? debouncedCode : null); }, [status, debouncedCode]);
+    const reportable = !live && (status === 'ok' || (status === 'pending' && drawnSource === debouncedCode));
+    const reportRef = useMemo(() => (reportable ? visualRef(kind, debouncedCode) : null), [reportable, kind, debouncedCode]);
     const report = useReportOn(reportRef);
     const [reportOpen, setReportOpen] = useState(false);
     const [reportedHere, setReportedHere] = useState(false);
@@ -1284,7 +1290,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     );
 
     const reportLabel = tr("Report this drawing");
-    const reportButton = status === 'ok' && !live && (
+    const reportButton = reportable && (
         <IconButton {...TOOL} onClick={() => setReportOpen(true)} label={reportLabel} icon={<Flag size={14} aria-hidden="true" />} />
     );
 
@@ -1367,7 +1373,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     itemRef={reportRef}
                     surface={surface?.startsWith('assistant') ? 'assistant' : 'topic'}
                     writer={null}
-                    visual={{ kind, code: activeCode, nodeId }}
+                    visual={{ kind, code: debouncedCode, nodeId, messageId }}
                     onClose={() => setReportOpen(false)}
                     onReported={() => { setReportOpen(false); setReportedHere(true); }}
                 />
