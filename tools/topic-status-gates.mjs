@@ -221,9 +221,9 @@ if (typeof tree.nextLeafStatus === 'function') {
     check('…and cycles on from what it shows', /status: nextLeafStatus\(node\)/.test(row) && !/nextStatus\[node\.status\]/.test(row));
     check('the navigation row draws the effective status', /switch \(effectiveNodeStatus\)/.test(src('src/components/Sidebar.tsx')));
     const panel = src('src/components/DetailPanel.tsx');
-    check('the panel presses the button leafStatus names', /shownStatus = leafStatus\(/.test(panel) && /aria-pressed=\{shownStatus === value\}/.test(panel));
-    check('…and "Not started" cannot be pressed over the learner\'s own work',
-        /disabled=\{value === 'not_started' && hasOwnWork\}/.test(panel) && /hasOwnWork = \(node\?\.seen \?\? 0\) > 0 \|\| \(node\?\.attempts \?\? 0\) > 0/.test(panel));
+    check('the panel\'s Status list stands on the status leafStatus names', /shownStatus = leafStatus\(/.test(panel) && /<Select[^<]*value=\{shownStatus\}/.test(panel));
+    check('…and "Not started" is not offered over the learner\'s own work',
+        /TOPIC_STATUSES\.filter\(\(\{ value \}\) => value !== 'not_started' \|\| !hasOwnWork\)/.test(panel) && /hasOwnWork = \(node\?\.seen \?\? 0\) > 0 \|\| \(node\?\.attempts \?\? 0\) > 0/.test(panel));
     for (const file of ['TopicRow', 'GlobeMap']) {
         const text = src(`src/components/atlas/${file}.tsx`);
         check(`${file} colours a topic by topicDotStatus`, /topicDotStatus\(/.test(text) && !/topic\.attempts > 0 \|\| topic\.status === 'in_progress'/.test(text));
