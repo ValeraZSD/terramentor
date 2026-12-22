@@ -275,6 +275,18 @@ type(textarea(), 'saved by keys');
 press('Enter', { ctrlKey: true }, textarea());
 await flush();
 check('Ctrl+Enter still saves', saves.length === 1 && saves[0] === 'saved by keys', JSON.stringify(saves));
+click(buttonNamed(/^Edit/)); await flush();
+type(textarea(), 'saved by Ctrl+S');
+const ctrlS = press('ы', { ctrlKey: true, code: 'KeyS' }, textarea());
+await flush();
+check('Ctrl+S saves too, as Ctrl+Enter does (any layout: "ы" on the key printed S)',
+    ctrlS.defaultPrevented && saves.length === 2 && saves[1] === 'saved by Ctrl+S' && !textarea(), JSON.stringify(saves));
+click(buttonNamed(/^Edit/)); await flush();
+type(textarea(), 'not by Ctrl+Shift+S');
+press('S', { ctrlKey: true, shiftKey: true, code: 'KeyS' }, textarea());
+press('s', { ctrlKey: true, code: 'KeyS', repeat: true }, textarea());
+await flush();
+check('Ctrl+Shift+S and a held-down repeat save nothing', saves.length === 2 && !!textarea(), JSON.stringify(saves));
 act(() => notesRoot3.unmount());
 
 section('Escape while an input method is composing belongs to the input method');
