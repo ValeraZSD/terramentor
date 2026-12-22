@@ -25,8 +25,9 @@ export const CLICK_SLOP = 5;
 
 /** The oldest step of the journey, and the newest. Age is drawn as presence.
  *  Thin: the route is drawn OVER the cities, and at 4 px it hid the very
- *  places it was walking through. */
-export const JOURNEY_MIN_ALPHA = 0.42;
+ *  places it was walking through. The oldest step is still clearly a line: it
+ *  runs over finished cities, the strongest colours on the map. */
+export const JOURNEY_MIN_ALPHA = 0.6;
 export const JOURNEY_MIN_WIDTH = 1.1;
 export const JOURNEY_MAX_WIDTH = 2.2;
 /**
@@ -34,10 +35,16 @@ export const JOURNEY_MAX_WIDTH = 2.2;
  * ink over it. The same halo every label on this map wears, and for the same
  * reason — a dark line crossing a dark bubble and a pale one crossing pale paper
  * both disappear into what they cross, and this path runs over every bubble in
- * the library by design.
+ * the library by design. The halo does not fade with the line's age: under an old,
+ * paler line it is what still parts the ink from a city of the same darkness.
  */
 export const JOURNEY_HALO_WIDTH = 2.4;
 export const JOURNEY_HALO_ALPHA = 0.7;
+/** A place the route has been, a bead on the line: its radius and its halo's, px.
+ *  Small on purpose. The city under it is the topic; the bead only says that the
+ *  line stops here and does not merely pass. */
+export const JOURNEY_STOP_RADIUS = 2.4;
+export const JOURNEY_STOP_HALO = 3.8;
 /** A segment shorter than this on screen has no room for a direction mark. */
 export const ARROW_MIN_LENGTH = 26;
 export const ARROW_SIZE = 4.5;
@@ -132,8 +139,10 @@ export const TRACE_TOPIC_DIM = 0.18;
  * How solidly a TRACED course's own topics are drawn when the zoom says the
  * topic layer is not there yet.
  *
- * The journey runs between those places at every distance, so they are marked at
- * every distance — the ends of a line have to be somewhere. Not 1: zoomed right
+ * Only for a country too small on the screen to be drawn as its cities: with the
+ * cities in, the traced topics ARE cities and carry no dot. The journey runs
+ * between those places at every distance, so they are marked at every distance:
+ * the ends of a line have to be somewhere. Not 1: zoomed right
  * out they are a handful of pinpricks inside their bubbles, and at full strength
  * they read as a second kind of region rather than as the places the line lands
  * on.

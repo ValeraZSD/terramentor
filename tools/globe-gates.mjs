@@ -682,8 +682,10 @@ check('a leg with no corner in it is the great circle', (() => {
         && !/journeyPlace/.test(flightSrc)
         && !/journeyPlace/.test(globeSrc)
         && /const dirOf = \(id: number\): Vec3 \| null => traceAt\.get\(id\)\?\.u \?\? null;/.test(globeSrc));
-    // The other half of the same bargain: the route's own topics are marked at
-    // every distance, or the line ends at places with nothing on them.
+    // The other half of the same bargain: in a country too small for cities the
+    // route's own topics are marked at every distance, or the line ends at places
+    // with nothing on them. (With the cities in, the route's beads mark them:
+    // the harness counts those on a drawn frame.)
     check('…and the route’s own dots are drawn however far out the reader is',
         /if \(detail > 0\.01 \|\| traceAt\) \{/.test(globeSrc)
         && /const solid = traceAt && onCourse \? Math\.max\(detail, TRACE_DOT_MIN\) : detail;/.test(globeSrc));

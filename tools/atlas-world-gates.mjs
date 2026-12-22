@@ -293,7 +293,7 @@ if (C && T && P && libraries.length) {
         }
         return inside;
     };
-    let worstSpread = 0, worstName = '', gaps = 0, overlaps = 0, inside = 0;
+    let worstSpread = 0, worstName = '', gaps = 0, overlaps = 0, inside = 0, asked = 0, wrongCity = 0;
     let countWrong = 0, centreAstray = 0, centreOff = 0, built = 0, ms = 0, pastCap = 0;
     const r = rng(11);
     for (const c of countries) {
@@ -329,7 +329,11 @@ if (C && T && P && libraries.length) {
             for (const city of cut.cities) if (inLoops(patch, city.loops, q)) { hits++; owner = city.id; }
             if (hits === 0) gaps++;
             else if (hits > 1) overlaps++;
-            else counts.set(owner, counts.get(owner) + 1);
+            else {
+                counts.set(owner, counts.get(owner) + 1);
+                // The pointer's answer, against this suite's own reading of the outlines.
+                if (s % 40 === 0) { asked++; if (C.cityAt?.(cut, q) !== owner) wrongCity++; }
+            }
         }
         const vals = [...counts.values()];
         const spread = Math.max(...vals) / Math.max(1, Math.min(...vals));
@@ -342,6 +346,8 @@ if (C && T && P && libraries.length) {
     check('the cities fill their country: under 1% of it in no city', gaps / inside < 0.01,
         `${(100 * gaps / inside).toFixed(2)}% of ${inside} samples`);
     check('no ground is in two cities: under 1%', overlaps / inside < 0.01, `${(100 * overlaps / inside).toFixed(2)}%`);
+    check('a pointer anywhere in a city finds that city, not only near its middle',
+        asked > 200 && wrongCity / asked < 0.002, `${wrongCity} of ${asked} places wrong`);
     check('every topic\'s dot stands inside its own city', centreAstray === 0, `${centreAstray} do not`);
     check('every topic\'s dot stands on its own country', centreOff === 0, `${centreOff} do not`);
     console.log(`        (${built} countries cut in ${ms.toFixed(0)} ms)`);
@@ -565,14 +571,27 @@ if (J) {
     check('the route is a thin line over the cities (≤ 2.4 px at its widest, halo ≤ 2.4)',
         J.JOURNEY_MAX_WIDTH <= 2.4 && J.JOURNEY_HALO_WIDTH <= 2.4, `${J.JOURNEY_MAX_WIDTH} + halo ${J.JOURNEY_HALO_WIDTH}`);
 }
-const LL = await load('src/components/atlas/cityLines.ts', ['cityLines']);
+const LL = await load('src/components/atlas/cityLines.ts', ['cityLines', 'citiesShown', 'waterlines']);
 if (LL) {
-    const far = LL.cityLines(0), close = LL.cityLines(1), mid = LL.cityLines(0.5);
-    check('zoomed out, the sea keeps its waterlines and the border its grey', far.ripple === 1 && far.surface === 0);
-    check('with the cities in, no waterline crosses a strait', close.ripple === 0, `ripple ${close.ripple}`);
+    // A country is its cities at every zoom. The size of a city on the screen
+    // decides, so the one thing that hides them is being too small to see.
+    check('a city 4 px across is not drawn, one of 12 px is there in full',
+        LL.citiesShown(2) === 0 && LL.citiesShown(6) === 1, `${LL.citiesShown(2)} and ${LL.citiesShown(6)}`);
+    const sizes = [1, 2, 3, 4, 5, 8, 20, 80];
+    check('…and a larger city is never less there than a smaller one',
+        sizes.every((s, i) => i === 0 || LL.citiesShown(s) >= LL.citiesShown(sizes[i - 1])));
+    check('zoomed out the sea keeps its waterlines, up close none crosses a strait',
+        LL.waterlines(0) === 1 && LL.waterlines(1) === 0 && LL.waterlines(0.5) > 0 && LL.waterlines(0.5) < 1);
+    const far = LL.cityLines(0, 1), close = LL.cityLines(1, 40), mid = LL.cityLines(0.5, 40);
+    check('a country drawn whole has a grey border 1 px wide, and no city borders',
+        far.surface === 0 && far.borderWidth === 1 && far.cityBorderAlpha === 0);
+    const small = LL.cityLines(1, 6);
+    check('small cities get thinner borders, still thinner than their country\'s',
+        small.cityBorderWidth < close.cityBorderWidth && small.borderWidth > small.cityBorderWidth,
+        `${small.cityBorderWidth} in ${small.borderWidth}, up close ${close.cityBorderWidth} in ${close.borderWidth}`);
     check('…and the country border is the surface colour, wider than any city border',
         close.surface === 1 && close.borderWidth > close.cityBorderWidth, `${close.borderWidth} vs ${close.cityBorderWidth}`);
-    check('…getting there smoothly', mid.ripple > 0 && mid.ripple < 1 && mid.surface > 0 && mid.surface < 1);
+    check('…getting there smoothly', mid.surface > 0 && mid.surface < 1);
 }
 
 // ---- a drag redraws only what shows ------------------------------------------

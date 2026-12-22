@@ -17,7 +17,7 @@ import {
     type LabelClaim,
 } from './mapLabels';
 import {
-    CLICK_SLOP, JOURNEY_MIN_ALPHA, JOURNEY_MIN_WIDTH, JOURNEY_MAX_WIDTH, JOURNEY_HALO_WIDTH,
+    CLICK_SLOP, JOURNEY_MIN_ALPHA, JOURNEY_MIN_WIDTH, JOURNEY_MAX_WIDTH, JOURNEY_HALO_WIDTH, JOURNEY_STOP_RADIUS, JOURNEY_STOP_HALO,
     JOURNEY_HALO_ALPHA, ARROW_MIN_LENGTH, ARROW_SIZE, TRACE_REGION_DIM, TRACE_TOPIC_DIM, TRACE_DOT_MIN, LOOK_AHEAD, FIT_AHEAD,
     ZOOM_DEAD_OUT, ZOOM_DEAD_IN, ZOOM_OUT_OMEGA, ZOOM_IN_OMEGA, END_OMEGA, END_ZOOM_OMEGA,
     IDLE_GAP_MS, paintHead,
@@ -33,8 +33,8 @@ import {
     FLAT_HALF_W, FLAT_HALF_H, FLAT_DX_DLON, flatScale, flatScaleMax, flatCosLat, flatUnit, flatMinK, flatRow,
 } from './globeProjection';
 import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuild';
-import type { City } from './globeCities';
-import { cityLines } from './cityLines';
+import { cityAt, type City } from './globeCities';
+import { cityLines, citiesShown, waterlines, type CityLines } from './cityLines';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { landView, flatHomeYaw } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
@@ -281,12 +281,16 @@ const FLICK_MIN_PX = 900;
 const FLICK_STILL_MS = 80;
 /** Below this the flick has stopped; anything less is a loop running for nothing. */
 const SPIN_FLOOR = 0.012;
-/** Cities fade in over the first part of the topics' own ramp. */
-const CITY_DETAIL = 0.45;
+/** The sea's waterlines are gone this far into the topics' own ramp. */
+const WATERLINE_DETAIL = 0.45;
+/** Cities that arrive on a map already drawn fade in over this long, ms. */
+const CITIES_FADE_MS = 400;
 /** Half the box the replay's head keeps clear of names, px: its marker and glow. */
 const HEAD_CLEAR = 12;
 /** The margin kept clear round a panel floating over the map, px. */
 const CHROME_CLEAR = 4;
+/** The ring under a name whose city has no dot, px. */
+const NAMED_RING = 2.5;
 /** How far above its dot the place a replay reaches has its name's bottom
  *  edge, px: where a one-line name centred 30px up always ended. */
 const LANDED_NAME_LIFT = 22.5;
@@ -560,6 +564,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const heldCitiesRef = useRef(builtCities);
     if (journeyStep == null) heldCitiesRef.current = builtCities;
     const cityMap = heldCitiesRef.current;
+    /** How far the cities have faded in, 0 to 1. They are built beside the map
+     *  and can land seconds after it is drawn; ones that were ready when it
+     *  opened are simply there, and so are a film's. */
+    const cityFadeRef = useRef(cityMap || capture ? 1 : 0);
     /** Topic by id, for the cities' fill. */
     const topicById = useMemo(() => {
         const m = new Map<number, AtlasTopic>();
@@ -826,20 +834,34 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     }, [radius]);
 
     /**
-     * What is under the pointer — and `forHover` is not a detail. The sheet's
-     * rule, for the sheet's reason: zoomed in, the topics ARE the layer and the
-     * cap behind them is scenery, so the ground between two dots is not a place
-     * the reader is pointing at. Answering it with the region's card puts a
-     * panel over the topics at every step of dot → gap → dot. A press still
-     * takes the region: it is deliberate, and it opens no card of its own.
+     * What is under the pointer. Zoomed out it is the country. Zoomed in, the
+     * topics are the layer: a topic is its city, so anywhere in the city is the
+     * topic, not only the middle of it.
+     *
+     * A country whose cities are not built, or are too small to be drawn, still
+     * shows dots, and there `forHover` matters: the ground between two dots is
+     * not a place the reader is pointing at, and answering it with the region's
+     * card puts a panel over the topics at every step of dot → gap → dot. A
+     * press still takes the region: it is deliberate, and opens no card.
      */
     const pick = useCallback((px: number, py: number, forHover = false): Hit | null => {
         const world = worldAt(px, py);
         if (!world) return null;                       // off the planet
         const R = radius();
         const { placed: all, detail } = drawnRef.current;
+        const countryAt = () => {
+            const owner = live.current.terrain.ownerAt(world);
+            return owner === OCEAN ? undefined : all.find(x => x.region.id === owner);
+        };
 
         if (detail > TOPIC_PICK_DETAIL) {
+            const p = countryAt();
+            const country = p && live.current.cityMap?.get(p.region.id);
+            if (p && country && citiesShown(country.cityAngle * R) > 0.5) {
+                const id = cityAt(country, world);
+                const t = p.topics.find(x => x.topic.id === id);
+                if (t) return { kind: 'topic', region: p.region, topic: t.topic };
+            }
             // A thumb's worth of slack around the dot, converted to an angle so
             // the tolerance shrinks with the foreshortening the way the dot
             // itself does.
@@ -860,9 +882,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         }
         // The ground under the pointer belongs to exactly one territory, or to
         // the sea — the same rule that drew it, asked at this one point.
-        const owner = live.current.terrain.ownerAt(world);
-        if (owner === OCEAN) return null;
-        const p = all.find(x => x.region.id === owner);
+        const p = countryAt();
         return p ? { kind: 'region', region: p.region, topic: null } : null;
     }, [radius, worldAt]);
 
@@ -1528,18 +1548,32 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         }
         // …and the waterlines rippling out from every shore, fainter each
         // ring. Before the land, so where two shores are close the land
-        // covers whatever ripple crossed the strait. They go as the cities
-        // come (`cityLines.ts`): up close, a ripple crossing a narrow strait
+        // covers whatever ripple crossed the strait. They go as the reader comes
+        // close (`cityLines.ts`): up close, a ripple crossing a narrow strait
         // is a grey scribble between two coasts.
         const { cityMap, topicById } = live.current;
-        const cityA = cityMap ? clamp(detail / CITY_DETAIL, 0, 1) : 0;
-        const lines = cityLines(cityA);
+        if (!cityMap) cityFadeRef.current = capture ? 1 : 0;
+        else if (cityFadeRef.current < 1) {
+            cityFadeRef.current = reduceMotion ? 1 : Math.min(1, cityFadeRef.current + dt * 1000 / CITIES_FADE_MS);
+        }
+        /** Each country's cities on this frame: how large one is, how far they
+         *  are in, and the lines that go with it. A country with none is whole. */
+        // A film is judged at the size of the FILM: its frame is drawn in a small
+        // preview box and scaled up, and what fits must not depend on that box.
+        const seenAt = capture ? dpr : 1;
+        const cities = new Map<number, { px: number; shown: number; lines: CityLines }>();
+        if (cityMap) for (const [id, country] of cityMap) {
+            const px = country.cityAngle * R;
+            const shown = citiesShown(px * seenAt) * cityFadeRef.current;
+            if (shown > 0.01) cities.set(id, { px, shown, lines: cityLines(shown, px) });
+        }
+        const ripple = waterlines(detail / WATERLINE_DETAIL);
         ctx.strokeStyle = palette.waterline;
         ctx.lineWidth = 1;
-        if (lines.ripple > 0.01) {
+        if (ripple > 0.01) {
             for (const wl of terrain.waterlines) {
                 if (!facesUs(wl.line)) continue;
-                ctx.globalAlpha = (presence.get(wl.b) ?? 1) * (wl.ring === 1 ? 1 : 0.5) * lines.ripple;
+                ctx.globalAlpha = (presence.get(wl.b) ?? 1) * (wl.ring === 1 ? 1 : 0.5) * ripple;
                 strokeLine(wl.line);
             }
         }
@@ -1572,15 +1606,18 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             ctx.fill('evenodd');
         }
 
-        // ---- the cities, arriving with the topics. Zoomed in, a country is
-        // the topics it holds, each a place of about one size with a border of
-        // its own (`globeCities.ts`). Every city is filled in its topic's own
+        // ---- the cities. A country is the topics it holds, each a place of
+        // about one size with a border of its own (`globeCities.ts`), at every
+        // zoom that leaves a city large enough to see. Every city is filled in its topic's own
         // colour, the one its dot carries: the course's hue at the topic's
         // rung, started or not: the country's own colour is a mix of every
         // course in it, and a city wearing it would contradict its dot.
         // Every city gets its border.
-        if (cityMap && cityA > 0.01) {
+        if (cityMap) {
             for (const land of terrain.territories) {
+                const its = cities.get(land.id);
+                if (!its) continue;
+                const { shown, lines } = its;
                 const country = cityMap.get(land.id);
                 const p = byRegion.get(land.id);
                 if (!country || !p || !land.loops.some(facesUs)) continue;
@@ -1614,7 +1651,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
                     if (!any) continue;
                     const off = !!traceAt && !traceAt.has(c.id);
-                    ctx.globalAlpha = cityA * here * (off ? TRACE_TOPIC_DIM : 1);
+                    ctx.globalAlpha = shown * here * (off ? TRACE_TOPIC_DIM : 1);
                     ctx.fillStyle = fill;
                     ctx.fill('evenodd');
                 }
@@ -1648,16 +1685,21 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
 
         // Borders between territories, then the coastline over them: a border
         // is a line across ground, a coast is where the ground ends, and the
-        // second is the one that says "continent". As the cities come in the
-        // border turns the surface colour and grows wider than any city
-        // border, the outline of the whole round the outlines of its parts —
-        // a grey one read as one more city border.
-        ctx.lineWidth = lines.borderWidth;
-        for (const [colour, share] of [[palette.border, 1 - lines.surface], [palette.surface, lines.surface]] as const) {
-            if (share < 0.01) continue;
-            ctx.strokeStyle = colour;
+        // second is the one that says "continent". Between two countries drawn
+        // as cities the border is the surface colour and wider than any city
+        // border, the outline of the whole round the outlines of its parts:
+        // a grey one read as one more city border. It follows whichever of the
+        // two is less far in, so no country drawn whole gets a white edge.
+        for (const white of [false, true]) {
+            ctx.strokeStyle = white ? palette.surface : palette.border;
             for (const b of terrain.borders) {
                 if (!facesUs(b.line)) continue;
+                const one = cities.get(b.a), two = cities.get(b.b);
+                const lines = one && two ? (one.shown < two.shown ? one : two).lines : null;
+                const surface = lines?.surface ?? 0;
+                const share = white ? surface : 1 - surface;
+                if (share < 0.01) continue;
+                ctx.lineWidth = lines?.borderWidth ?? 1;
                 ctx.globalAlpha = share * Math.max(presence.get(b.a) ?? 1, presence.get(b.b) ?? 1);
                 strokeLine(b.line);
             }
@@ -1766,7 +1808,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     const age = was > 2 ? (i - 1) / (was - 2) : 1;
                     const width = JOURNEY_MIN_WIDTH + (JOURNEY_MAX_WIDTH - JOURNEY_MIN_WIDTH) * age;
                     const alpha = (JOURNEY_MIN_ALPHA + (1 - JOURNEY_MIN_ALPHA) * age) * fade;
-                    ctx.globalAlpha = alpha * JOURNEY_HALO_ALPHA;
+                    ctx.globalAlpha = fade * JOURNEY_HALO_ALPHA;
                     ctx.strokeStyle = palette.lit;
                     ctx.lineWidth = width + JOURNEY_HALO_WIDTH;
                     strokeLeg(whole);
@@ -1806,7 +1848,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // ink over it — because this line crosses every cap in the
                 // library by design, and a dark line over a dark cap and a pale
                 // one over pale paper both disappear into what they cross.
-                ctx.globalAlpha = alpha * JOURNEY_HALO_ALPHA;
+                ctx.globalAlpha = JOURNEY_HALO_ALPHA;
                 ctx.strokeStyle = palette.lit;
                 ctx.lineWidth = width + JOURNEY_HALO_WIDTH;
                 strokeLeg(whole, upTo);
@@ -1846,6 +1888,25 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 ctx.closePath();
                 ctx.fillStyle = palette.ink;
                 ctx.fill();
+            }
+
+            // Every place the route has been, a bead on the line. In the ink
+            // of the line and not the topic's colour: the city under it wears
+            // that colour, and a mark the colour of its ground is no mark. A
+            // cut takes the beads it undoes away with the old line.
+            const reached = Math.min(dirs.length, cut ? Math.max(landed, Math.round(cut.from)) : landed);
+            for (let i = 0; i < reached; i++) {
+                const d = dirs[i], v = d ? view(d) : null;
+                if (!v || v[2] <= 0) continue;
+                const pt = project(v, cx, cy, R);
+                const strength = (i < landed ? 1 : 1 - (cut?.p ?? 1)) * ramped(v[2], 0, LIMB_FADE);
+                for (const [r, colour] of [[JOURNEY_STOP_HALO, palette.lit], [JOURNEY_STOP_RADIUS, palette.ink]] as const) {
+                    ctx.globalAlpha = strength;
+                    ctx.fillStyle = colour;
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+                    ctx.fill();
+                }
             }
 
             // The two ends: a hollow ring where the course was started, and the
@@ -1974,10 +2035,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 { size: 13, weight: 700, alpha: label.alpha }, Math.min(w * 0.6, 260), 2, 'bottom');
         }
 
-        // The topic dots, once the reader is close enough for them to mean
-        // anything — and the traced course's own at every distance, because the
-        // journey is drawn between them at every distance and the ends of a
-        // line have to be somewhere.
+        // The topics' names, once the reader is close enough to read them, and
+        // the dots. A city IS its topic, so a country drawn as cities has no dot
+        // on every one of them: only what stands out keeps its mark, a search
+        // match, the topic being pointed at, the place a replay is arriving at
+        // (the route puts its own beads on the stops it has made). A traced
+        // course in a country too small for cities keeps its dots at every
+        // distance: the ends of a line have to be somewhere.
         if (detail > 0.01 || traceAt) {
             /** A dot that may take a name: where its ring goes if the name
              *  lands (null for a dot already ringed in the accent, or off the
@@ -1988,11 +2052,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             for (const { p, v: cv } of visible) {
                 if (cv[2] < -0.02) continue;
                 const dim = regionMatches(p.region) ? 1 : 0.16;
+                const its = cities.get(p.region.id);
+                const cityA = its?.shown ?? 0;
                 const rr = Math.max(p.dotAngle * R * (1 - 0.7 * cityA), 1.4);
                 // With the cities in, a topic's name is its CITY's name, and
                 // the room it has is the city's, not the shrinking dot's.
-                const country = cityA > 0.01 ? cityMap?.get(p.region.id) : undefined;
-                const nameRoom = country ? Math.max(rr, country.cityAngle * R * cityA) : rr;
+                const nameRoom = its ? Math.max(rr, its.px * cityA) : rr;
                 let slot = 0;
                 const nameable = nameRoom > NAME_DOT_MIN && namesIn;
                 for (const { topic, u } of p.topics) {
@@ -2045,8 +2110,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // How far the drawn dot reaches from its centre, rings
                     // included: its name stands above that, and keeps it clear.
                     let dotReach: number | null = null;
-                    if (shown) {
-                        ctx.globalAlpha = alpha;
+                    // How much of the dot is left once its city is in.
+                    // A replay's arrival comes and goes with its light.
+                    const mark = isMatch || isFocused ? 1 : Math.max(1 - cityA, lit);
+                    if (shown && mark <= 0.01) {
+                        // No dot, but the small ring its name points with.
+                        dotReach = NAMED_RING + 0.75;
+                        ring = { x: s.x, y: s.y, rx: NAMED_RING, ry: NAMED_RING, rotation: 0, a: alpha };
+                    } else if (shown) {
+                        ctx.globalAlpha = alpha * mark;
                         // A dot is a small cap ON THE GROUND, drawn the way a
                         // region's cap is: squeezed along the line to the planet's
                         // centre as the ground turns away. Drawn as a screen circle
@@ -2085,7 +2157,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                             // ground painted from the same ramp, and an untouched
                             // topic on an untouched territory is one colour on
                             // itself without an edge that is not that colour.
-                            ctx.globalAlpha = solid * edge * 0.6 * dim;
+                            ctx.globalAlpha = solid * edge * 0.6 * dim * mark;
                             ctx.strokeStyle = palette.coast;
                             ctx.lineWidth = 1;
                             ctx.stroke();
@@ -2262,7 +2334,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // it. Without it the flight stops on whatever frame the camera settled.
         // A cut still fading is the same: nothing may move, and the old path
         // is still going away.
-        const busy = moving || fading || flying || !!flown?.cut;
+        const citiesArriving = !!cityMap && cityFadeRef.current < 1;
+        const busy = moving || fading || citiesArriving || flying || !!flown?.cut;
         stillRef.current = !busy;
         if (busy) requestDraw();
         else lastFrame.current = 0;

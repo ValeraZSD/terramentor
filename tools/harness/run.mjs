@@ -109,6 +109,9 @@ const ctx = new Proxy({
         });
     },
     stroke() {
+        // An arc that is only stroked is a ring: the next shape's fill is not its.
+        const last = rec.arcs[rec.arcs.length - 1];
+        if (last && last.f === undefined) last.f = null;
         if (pathPts.length) {
             rec.strokes.push({
                 s: this.strokeStyle, w: ctxState.lineWidth, a: ctxState.globalAlpha,
@@ -314,6 +317,16 @@ const handle = globalThis.__mountAtlas(el, sheetProps);
 flush(10);
 await new Promise(r => setTimeout(r, 60));
 flush(10);
+// The cities are built beside the map and fade in when they land: every frame
+// read below is of the finished map, so wait for them, however slow the machine.
+for (let i = 0; i < 400 && !handle.ref.current.citiesSettled(); i++) {
+    await new Promise(r => setTimeout(r, 25));
+    flush(1);
+}
+// They land outside `act`, where React asks for the frame that starts the fade in
+// a task of its own: let that run, then draw the fade to its end.
+await new Promise(r => setTimeout(r, 50));
+flush(60);
 
 const canvas = window.document.querySelector('canvas');
 
@@ -396,6 +409,9 @@ const inFrame = (p, m = 0) => p.x > -m && p.x < 900 + m && p.y > -m && p.y < 600
 
 console.log(`\n--- the map draws (${atlas.regions.length} regions, ${atlas.stats.mapped} topics) ---`);
 check('the canvas mounted', !!canvas);
+check('the cities have come in and the map is at rest, asking for no more frames',
+    handle.ref.current.citiesSettled() && handle.ref.current.settled() && rafQueue.length === 0,
+    `${rafQueue.length} frames asked for`);
 const first = settle();
 // The whole sheet is in frame at the opening view, so every territory is.
 check('every region is drawn as land', landColours(first).length >= atlas.regions.length - 5,
@@ -480,19 +496,20 @@ console.log('\n--- a hover asks about the layer the reader is in ---');
         .filter(a => a.x > 20 && a.x < 880 && a.y > 20 && a.y < 580)
         .sort((a, b) => Math.hypot(a.x - middle.x, a.y - middle.y) - Math.hypot(b.x - middle.x, b.y - middle.y));
     check('there are topic dots to point at', dots.length > 3, `${dots.length} dots`);
-    // Somewhere near the middle that is NOT a dot: the ground the pointer
-    // crosses. Taken from the drawn frame, so it is a real gap in the real
-    // picture rather than a place the harness believes is empty.
-    const gap = (() => {
+    // Places near the middle that are NOT by a dot: the ground the pointer
+    // crosses. Taken from the drawn frame, so these are real gaps in the real
+    // picture rather than places the harness believes are empty.
+    const gaps = (() => {
+        const found = [];
         for (let ring = 30; ring <= 260; ring += 20) {
             for (let a = 0; a < 360; a += 11) {
                 const x = middle.x + Math.cos(a * Math.PI / 180) * ring;
                 const y = middle.y + Math.sin(a * Math.PI / 180) * ring;
                 if (x < 20 || x > 880 || y < 20 || y > 580) continue;
-                if (dots.every(d => Math.hypot(d.x - x, d.y - y) > 26)) return { x, y };
+                if (dots.every(d => Math.hypot(d.x - x, d.y - y) > 26)) found.push({ x, y });
             }
         }
-        return null;
+        return found.filter((_, i) => i % 4 === 0);
     })();
     if (dots.length) {
         pointer('pointermove', dots[0].x, dots[0].y);
@@ -509,14 +526,14 @@ console.log('\n--- a hover asks about the layer the reader is in ---');
         check('every topic dot in the frame answers a hover with its card', misses.length === 0,
             `${misses.length} of ${dots.length} dots answer nothing`);
     }
-    if (gap) {
-        pointer('pointermove', gap.x, gap.y);
-        flush(3);
-        check('hovering the ground between two topics opens nothing',
-            card() === 'none', `card is ${card()}`);
-    } else {
-        check('a gap between the dots was findable', false);
-    }
+    // A topic is its city, so the ground away from its middle is the topic too;
+    // the sea is nothing. Never the country, which is scenery at this zoom.
+    const over = gaps.map(g => { pointer('pointermove', g.x, g.y); flush(2); return card(); });
+    const said = (kind) => over.filter(k => k === kind).length;
+    check('hovering a city away from its middle opens its topic\'s card',
+        gaps.length > 10 && said('topic') > gaps.length / 2,
+        `${said('topic')} of ${gaps.length} places, ${said('none')} nothing`);
+    check('…and never the country\'s', said('region') === 0, `${said('region')} did`);
     // …and zoomed out, where the countries ARE the layer, the region's card is
     // exactly what a hover should give.
     const out = home();
@@ -727,6 +744,12 @@ check('framing the course puts every step of the route on screen',
     const { seen, bare } = endsOnDots(framed);
     check('every leg runs from one marked topic to the next', seen > 0 && bare === 0,
         `${bare} of ${seen} leg ends on screen are away from a dot`);
+    // The mark is in the line's own ink. In the topic's colour it stood on a
+    // city of that same colour and could not be seen.
+    const beads = framed.arcs.filter(a => a.f === INK && a.r < 3);
+    check('…and each stop on it is a bead in the ink of the line',
+        trace.journey.length > 1 && beads.length >= trace.journey.length - 1,
+        `${beads.length} beads for ${trace.journey.length} stops`);
 }
 {
     const land = landColours(framed);
@@ -739,7 +762,7 @@ check('framing the course puts every step of the route on screen',
 // It is the only thing that says which way the route runs.
 check('the journey fades back into the past rather than being one flat line',
     trace.journey.length < 3
-    || (inkOf(framed).some(s => s.a > 0.9) && inkOf(framed).some(s => s.a < 0.5)),
+    || (inkOf(framed).some(s => s.a > 0.9) && inkOf(framed).some(s => s.a < 0.7)),
     `alphas ${Math.min(...inkOf(framed).map(s => s.a)).toFixed(2)}..${Math.max(...inkOf(framed).map(s => s.a)).toFixed(2)}`);
 // The walked path is stroked twice — a halo in the paper's colour, then the ink
 // over it — so every stroke of ink is IMMEDIATELY PRECEDED by a wider stroke in
@@ -1514,7 +1537,32 @@ console.log('\n--- the planet draws what shows ---');
     check('zoomed out, the planet projects fewer of a coast\'s points than zoomed in on the same side',
         nFar > 10 && nFar < nNear * 0.9,
         `${nFar.toFixed(1)} points a coast at k ${k0.toFixed(2)}, ${nNear.toFixed(1)} at ${(k0 * 2.5).toFixed(2)}`);
-    // Before the change the fixture painted 33 dots here, 26 of them off it.
+    // A country is its cities at every zoom: the same cells in the same colours
+    // far out and close up. It used to be one flat colour until the reader came
+    // close, with the topics as dots on it. A city is a fill one clip deeper than
+    // the land; its dot would be a small arc.
+    const cityColours = (snap) => {
+        const land = snap.fills.filter(f => f.rule === 'evenodd' && f.n > 8);
+        const depth = Math.min(...land.map(f => f.clips));
+        return snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth);
+    };
+    const away = zoomTo(k0), near = zoomTo(k0 * 2);
+    const farCities = cityColours(away), nearCities = cityColours(near);
+    const farColours = new Set(farCities.map(f => f.f));
+    check('zoomed out, the countries are drawn as their cities', farCities.length > 20,
+        `${farCities.length} city fills at k ${k0.toFixed(2)}, ${nearCities.length} at ${(k0 * 2).toFixed(2)}`);
+    check('…in the colours they have up close', nearCities.length > 0 && nearCities.every(f => farColours.has(f.f)),
+        [...new Set(nearCities.map(f => f.f))].filter(c => !farColours.has(c)).join(', '));
+    const spots = (snap) => snap.arcs.filter(a => a.r < 30 && a.f).length;
+    check('…with no dot on every one of them, at either zoom', spots(away) === 0 && spots(near) === 0,
+        `${spots(away)} far out, ${spots(near)} close`);
+
+    // A search still marks what it found. Before the change the fixture painted
+    // 33 dots here, 26 of them off the frame.
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({
+        ...props, ref: g.ref, matches: new Set(atlas.regions.flatMap(r => r.topics.map(t => t.id))),
+    })));
+    flush(5);
     const close = zoomTo(4.5);
     const dots = close.arcs.filter(a => a.r < 30);
     const outside = dots.filter(a => !inFrame(a, a.r + 1));
