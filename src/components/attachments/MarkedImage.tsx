@@ -15,6 +15,17 @@ const PART_HIDDEN = 1500;
 /** Where a box's label stands: above the box, under it or inside its top edge; from which end it hangs, how far it is slid back past that end to stay on the picture, how wide it may be. */
 export interface LabelSpot { at: 'above' | 'below' | 'inside'; right: boolean; slid: string; max: string }
 
+/** A label's width in px at the usual text size, guessed from its letters: about 6 each, a CJK one the full 12. */
+const guessedWidth = (label: string) => [...label].reduce((sum, c) => sum + (c > '\u2e7f' ? 12 : 6), 0);
+let pen: CanvasRenderingContext2D | null | undefined;
+/** The same, measured in the page's own font: capitals and wide letters take far more than the guess, and a label given too little is cut. */
+function measuredWidth(label: string): number {
+    pen ??= document.createElement('canvas').getContext('2d');
+    if (!pen) return guessedWidth(label);
+    pen.font = `500 12px ${getComputedStyle(document.body).fontFamily}`;
+    return Math.ceil(pen.measureText(label).width);
+}
+
 /** How much of `a` lies on `b`, both in px. */
 const shared = (a: ImageBox, b: ImageBox) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
 
@@ -28,7 +39,7 @@ const shared = (a: ImageBox, b: ImageBox) => Math.max(0, Math.min(a[2], b[2]) - 
  * below them, so it points away from the rest; never wider than its room.
  * `rem` is the page's text size (16 px, times the interface scale): labels grow with it.
  */
-export function labelSpots(marks: ImageMark[], size: { w: number; h: number } | null, rem = 16): LabelSpot[] {
+export function labelSpots(marks: ImageMark[], size: { w: number; h: number } | null, rem = 16, widthOf = guessedWidth): LabelSpot[] {
     // Measured in the label's own terms, so its numbers hold at every text size.
     const drawn = size && { w: size.w * 16 / rem, h: size.h * 16 / rem };
     if (!drawn || drawn.w <= 0 || drawn.h <= 0) return marks.map(({ box }) => ({ at: box[1] < 0.08 ? 'inside' : 'above', right: box[0] > 0.5, slid: '0rem', max: '16rem' }));
@@ -37,8 +48,8 @@ export function labelSpots(marks: ImageMark[], size: { w: number; h: number } | 
     // Every place each label could take, with what it covers whatever the others do.
     const choices = marks.map(({ label }, i) => {
         const [x0, y0, x1, y1] = boxes[i];
-        // The width guessed from its letters (12 px text: about 6 each, a CJK one the full 12) and its padding.
-        const wants = Math.min(256, [...(label ?? '')].reduce((sum, c) => sum + (c > '\u2e7f' ? 12 : 6), 14));
+        // Its words and its padding, a pixel to spare on each side.
+        const wants = Math.min(256, widthOf(label ?? '') + 14);
         const w = Math.min(wants, Math.max(0, drawn.w - 8));
         const all: { cost: number; spot: LabelSpot; place: ImageBox }[] = [];
         // The end with more room first: at an equal cost it stays.
@@ -194,7 +205,7 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
             </span>
         );
     }
-    const spots = marks?.length ? labelSpots(marks, drawn, drawn?.rem) : [];
+    const spots = marks?.length ? labelSpots(marks, drawn, drawn?.rem, measuredWidth) : [];
     // One weight on one picture, the smallest part's.
     const line = Math.min(...(marks ?? []).map(m => markLine(m.box, drawn)));
     return (

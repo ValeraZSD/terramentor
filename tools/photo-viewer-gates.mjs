@@ -451,6 +451,9 @@ section('6. the arithmetic of it');
     // A narrow phone at 150%: a name longer than the room beside its box slides along, whole.
     const slidden = P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w: 351, h: 234 }, 24);
     ok('a long name slides along rather than being cut or covering another part', parseFloat(slidden[1].slid) > 0 && parseFloat(slidden[1].max.split(',')[1]) >= 134 / 16 && slidden[1].at === 'below', JSON.stringify(slidden));
+    // The page measures its words: capitals take twice the guess, and get it.
+    const caps = P.labelSpots([{ box: [0.45, 0.4, 0.55, 0.6], label: 'MAXIMUM SPEED' }], { w: 160, h: 200 }, 16, () => 100)[0];
+    ok('a label is given the width its words measure', parseFloat(caps.max.split(',')[1]) * 16 >= 114, JSON.stringify(caps));
     // A pixel more or less of picture moves no name.
     const sizes = [341, 342, 345, 351, 357].map(px => P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w: px, h: px * 2 / 3 }, 24).map(s => s.at + s.right).join(' '));
     ok('names keep their places at nearly the same size', new Set(sizes).size === 1, JSON.stringify(sizes));
