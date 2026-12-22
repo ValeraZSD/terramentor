@@ -4657,7 +4657,7 @@
   "Your answers are still here: submit them again to try once more.": "답변은 그대로 남아 있어요. 다시 제출해서 한 번 더 시도해 보세요.",
   "Your answers are still here.": "답변은 그대로 남아 있어요.",
   "Your answers here cleared the bar.": "여기서의 답변은 기준을 넘었어요.",
-  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "여기서의 답변은 {{pct}}%였는데, 연습에서 틀린 답 때문에 낮아졌어요.",
+  "Your answers here reached {{pct}}%; practice lowered it.": "여기서의 답변은 {{pct}}%였는데, 연습으로 낮아졌어요.",
   "Your answers so far say you are still learning it.": "지금까지의 답변을 보면 아직 학습 중이에요.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "답변을 저장하지 못했어요 ({{reason}}). 답변은 그대로 남아 있어요. 제출을 눌러 다시 보내 주세요.",
   "Your atlas isn't drawn yet": "아틀라스를 아직 그리지 않았어요",

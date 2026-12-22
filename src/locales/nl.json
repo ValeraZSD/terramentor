@@ -4927,7 +4927,7 @@
   "Your answers are still here: submit them again to try once more.": "Je antwoorden staan er nog: verstuur ze opnieuw om het nog eens te proberen.",
   "Your answers are still here.": "Je antwoorden staan er nog.",
   "Your answers here cleared the bar.": "Je antwoorden hier haalden de norm.",
-  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "Je antwoorden hier haalden {{pct}}%; foute antwoorden bij het oefenen verlaagden dit.",
+  "Your answers here reached {{pct}}%; practice lowered it.": "Je antwoorden hier haalden {{pct}}%; oefening bracht het omlaag.",
   "Your answers so far say you are still learning it.": "Je antwoorden tot nu toe zeggen dat je het nog leert.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "Je antwoorden zijn niet opgeslagen ({{reason}}). Ze staan er nog — verstuur ze opnieuw.",
   "Your atlas isn't drawn yet": "Je atlas is nog niet getekend",

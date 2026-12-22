@@ -4657,7 +4657,7 @@
   "Your answers are still here: submit them again to try once more.": "Các câu trả lời của bạn vẫn còn đây: hãy nộp lại để thử một lần nữa.",
   "Your answers are still here.": "Các câu trả lời của bạn vẫn còn đây.",
   "Your answers here cleared the bar.": "Các câu trả lời của bạn ở đây đã vượt ngưỡng đạt.",
-  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "Các câu trả lời của bạn ở đây đạt {{pct}}%; những câu trả lời sai khi luyện tập đã kéo con số này xuống.",
+  "Your answers here reached {{pct}}%; practice lowered it.": "Các câu trả lời của bạn ở đây đạt {{pct}}%; việc luyện tập đã kéo con số này xuống.",
   "Your answers so far say you are still learning it.": "Các câu trả lời của bạn cho đến nay cho thấy bạn vẫn đang học nội dung này.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "Các câu trả lời của bạn chưa được lưu ({{reason}}). Chúng vẫn còn đây — nhấn Nộp để gửi lại.",
   "Your atlas isn't drawn yet": "Atlas của bạn chưa được vẽ",

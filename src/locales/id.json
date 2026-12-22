@@ -4657,7 +4657,7 @@
   "Your answers are still here: submit them again to try once more.": "Jawaban Anda masih ada di sini: kirim lagi untuk mencoba sekali lagi.",
   "Your answers are still here.": "Jawaban Anda masih ada di sini.",
   "Your answers here cleared the bar.": "Jawaban Anda di sini mencapai batas lulus.",
-  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "Jawaban Anda di sini mencapai {{pct}}%; jawaban salah saat latihan menurunkannya.",
+  "Your answers here reached {{pct}}%; practice lowered it.": "Jawaban Anda di sini mencapai {{pct}}%; latihan menurunkannya.",
   "Your answers so far say you are still learning it.": "Jawaban Anda sejauh ini menunjukkan topik ini masih dalam proses dipelajari.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "Jawaban Anda tidak tersimpan ({{reason}}). Jawaban masih ada di sini — tekan Kirim untuk mengirimnya lagi.",
   "Your atlas isn't drawn yet": "Atlas Anda belum digambar",

@@ -4657,7 +4657,7 @@
   "Your answers are still here: submit them again to try once more.": "คำตอบของคุณยังอยู่ที่นี่ ส่งอีกครั้งเพื่อลองใหม่",
   "Your answers are still here.": "คำตอบของคุณยังอยู่ที่นี่",
   "Your answers here cleared the bar.": "คำตอบของคุณที่นี่ผ่านเกณฑ์แล้ว",
-  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "คำตอบของคุณที่นี่ได้ {{pct}}% คำตอบที่ผิดในการฝึกทำให้ลดลง",
+  "Your answers here reached {{pct}}%; practice lowered it.": "คำตอบของคุณที่นี่ได้ {{pct}}% การฝึกทำให้ลดลง",
   "Your answers so far say you are still learning it.": "จากคำตอบของคุณจนถึงตอนนี้ แสดงว่ายังอยู่ระหว่างเรียนรู้เรื่องนี้",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "บันทึกคำตอบไม่สำเร็จ ({{reason}}) คำตอบยังอยู่ที่นี่ กด \"ส่ง\" เพื่อส่งอีกครั้ง",
   "Your atlas isn't drawn yet": "ยังไม่ได้วาดแผนที่ความรู้ของคุณ",

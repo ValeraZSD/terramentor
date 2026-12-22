@@ -4927,7 +4927,7 @@
   "Your answers are still here: submit them again to try once more.": "Your answers are still here: submit them again to try once more.",
   "Your answers are still here.": "Your answers are still here.",
   "Your answers here cleared the bar.": "Your answers here cleared the bar.",
-  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "Your answers here reached {{pct}}%; wrong answers in practice lowered it.",
+  "Your answers here reached {{pct}}%; practice lowered it.": "Your answers here reached {{pct}}%; practice lowered it.",
   "Your answers so far say you are still learning it.": "Your answers so far say you are still learning it.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.",
   "Your atlas isn't drawn yet": "Your atlas isn't drawn yet",

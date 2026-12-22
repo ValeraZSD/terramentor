@@ -6007,7 +6007,7 @@
   "Your answers are still here: submit them again to try once more.": "إجاباتك ما زالت هنا: يمكنك إرسالها مرة أخرى للمحاولة من جديد.",
   "Your answers are still here.": "إجاباتك ما زالت هنا.",
   "Your answers here cleared the bar.": "اجتازت إجاباتك هنا الحد المطلوب.",
-  "Your answers here reached {{pct}}%; wrong answers in practice lowered it.": "بلغت إجاباتك هنا {{pct}}%، وخفضتها الإجابات الخاطئة في التدريب.",
+  "Your answers here reached {{pct}}%; practice lowered it.": "بلغت إجاباتك هنا {{pct}}%، وخفضها التدريب.",
   "Your answers so far say you are still learning it.": "تشير إجاباتك حتى الآن إلى أنه ما زال قيد التعلم.",
   "Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.": "لم تحفظ إجاباتك ({{reason}}). ما زالت هنا، ويمكن إرسالها مرة أخرى بالضغط على «إرسال».",
   "Your atlas isn't drawn yet": "لم يرسم أطلسك بعد",
