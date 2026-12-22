@@ -65,7 +65,7 @@ const stubs = {
     // every subscriber (the card re-reads on the bump).
     'store': `import { useSyncExternalStore } from 'react';
         const g = globalThis;
-        g.__st = { state: { feedSavedByNode: {}, masteryGate: { isOpen: false, nodeId: null }, addToast() { }, openMasteryGate() { }, skipNode: async () => true,
+        g.__st = { state: { feedSavedByNode: {}, masteryGate: { isOpen: false, nodeId: null }, addToast() { }, setEndCardFilled() { }, openMasteryGate() { }, skipNode: async () => true,
             noteAnswerSaved(id) {
                 g.__st.state = { ...g.__st.state, feedSavedByNode: { ...g.__st.state.feedSavedByNode, [id]: (g.__st.state.feedSavedByNode[id] ?? 0) + 1 } };
                 g.__st.subs.forEach(cb => cb());
@@ -182,8 +182,8 @@ if (CheckpointCard) {
 if (CheckpointCard) {
     const asked = [];
     globalThis.__api = { getCheckpointFacts: (id) => { asked.push(id); return Promise.resolve({ ...afterCheck, eligible: false, nodeStatus: 'in_progress' }); } };
-    const card = { ...composed, key: 'checkpoint-65', nodeId: 65, eligible: true };
-    const visit = async (meanwhile) => {
+    const proven = { ...composed, key: 'checkpoint-65', nodeId: 65, eligible: true };
+    const visit = async (card, meanwhile) => {
         const host = document.createElement('div');
         document.body.appendChild(host);
         const r = createRoot(host);
@@ -195,17 +195,24 @@ if (CheckpointCard) {
         host.remove();
         return text;
     };
-    const first = await visit();
+    const first = await visit(proven);
     ok('first drawn: the composed facts, and no request', first === 'Your answers prove you know this topic.' && asked.length === 0, `${first}, ${asked.length} request(s)`);
-    const second = await visit();
+    const second = await visit(proven);
     ok('drawn again after another screen: it asks, and drops a proof that is gone',
         asked.length > 0 && second === 'To finish this topic, pass its mastery check, a short test.', `${second}, ${asked.length} request(s)`);
-    const undone = await visit(async () => {
-        globalThis.__api = { getCheckpointFacts: () => Promise.resolve({ ...afterCheck, nodeStatus: 'in_progress' }) };
+    // Composed before its answers: the proof came later, so nothing in the card itself remembers it.
+    const later = { ...composed, key: 'checkpoint-66', nodeId: 66, eligible: false };
+    const facts = (eligible) => { globalThis.__api = { getCheckpointFacts: () => Promise.resolve({ ...afterCheck, eligible, nodeStatus: 'in_progress' }) }; };
+    await visit(later);
+    facts(true);
+    const won = await visit(later);
+    facts(false);
+    const undone = await visit(later, async () => {
+        facts(true);
         await act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); await new Promise(r => setTimeout(r, 500)); });
         await settle();
     });
-    ok('drawn a third time and the report undone there: the proof is claimed again', undone === 'Your answers prove you know this topic.', undone);
+    ok('drawn a third time and the report undone there: the proof is claimed again', won === undone && undone === 'Your answers prove you know this topic.', undone);
     globalThis.__api = undefined;
 }
 
@@ -233,7 +240,7 @@ if (CheckpointCard && DrillModal) {
     await act(async () => { saveDrill?.({ mastery_score: 0.99 }); });
     await settle();
     ok('…once written, the card asks for its facts again', asked.includes(64), `${asked.length} request(s)`);
-    ok('…and says what the practice says', said(host) === 'Your cards and drills say you know this topic: pass the mastery check to prove it.', host.textContent.slice(0, 200));
+    ok('…and says what the practice says', said(host) === 'Your cards and drills are going well: pass the mastery check to prove you know this topic.', host.textContent.slice(0, 200));
     await act(() => r.unmount());
     host.remove();
     globalThis.__api = undefined;

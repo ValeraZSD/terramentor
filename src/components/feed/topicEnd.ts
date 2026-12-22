@@ -73,10 +73,10 @@ export function topicEnd({ state, gateMode, proven, refused, checkFailed, practi
             const say = (line: string, tone: TopicEnd['tone'] = 'plain'): TopicEnd => ({ line, tone, main: 'check', other });
             if (refused) return say(REFUSED, 'warning');
             if (checkFailed) return say(k("You have not passed the mastery check yet: try again when you are ready."));
-            if (practiceLifted) return say(k("Your cards and drills say you know this topic: pass the mastery check to prove it."));
+            if (practiceLifted) return say(k("Your cards and drills are going well: pass the mastery check to prove you know this topic."));
             if (borrowed) return say(k("You had a head start on this topic: the mastery check shows if you know it."));
             return say(gateMode === 'advisory'
-                ? k("The mastery check is a short test that shows if you know this topic.")
+                ? k("The mastery check is optional: a short test that shows if you know this topic.")
                 : k("To finish this topic, pass its mastery check, a short test."));
         }
     }

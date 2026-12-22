@@ -152,6 +152,11 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         borrowed: card.borrowedEstimate,
     });
 
+    // The stream's own way onward is filled only while this card fills nothing.
+    const filled = state === 'open' && end.main !== null;
+    const setEndCardFilled = useStore(s => s.setEndCardFilled);
+    useEffect(() => { setEndCardFilled(composed.key, filled); }, [composed.key, filled, setEndCardFilled]);
+
     const closed = (how: NonNullable<typeof closedHere>) => {
         setClosedHere(how);
         setRefused(null);

@@ -117,6 +117,7 @@ try {
                 import MasteryGateModal from './src/components/MasteryGateModal';
                 export { CONTROL_VARIANT } from './src/components/ui/vocabulary';
                 export const ready = () => i18nReady;
+                export const endFilled = (key) => useStore.getState().endCardFilled[key];
                 export const gate = () => useStore.getState().masteryGate;
                 export const closeGate = () => useStore.getState().closeMasteryGate();
                 export const openGate = (...a) => useStore.getState().openMasteryGate(...a);
@@ -237,7 +238,7 @@ try {
     };
     const REFUSED = 'Your answers do not prove this topic yet: pass the mastery check to prove it.';
     const FAILED = 'You have not passed the mastery check yet: try again when you are ready.';
-    const LIFTED = 'Your cards and drills say you know this topic: pass the mastery check to prove it.';
+    const LIFTED = 'Your cards and drills are going well: pass the mastery check to prove you know this topic.';
     const HEAD_START = 'You had a head start on this topic: the mastery check shows if you know it.';
     const SKIPPED_CHECK = 'You skipped this topic, but you can still take its mastery check.';
     const SKIPPED_PROVEN = 'You skipped this topic, but your answers prove you know it.';
@@ -250,7 +251,7 @@ try {
     // [mode, state, facts, the sentence, the filled button, the outlined ones]
     const TABLE = [];
     for (const [mode, intro, out] of [
-        ['advisory', 'The mastery check is a short test that shows if you know this topic.', T.done],
+        ['advisory', 'The mastery check is optional: a short test that shows if you know this topic.', T.done],
         ['enforced', 'To finish this topic, pass its mastery check, a short test.', T.skip],
     ]) {
         TABLE.push(
@@ -288,6 +289,8 @@ try {
                 labels(bs.filter(b => b.fill === 'primary')) === (main ?? '')
                 && labels(bs.filter(b => b.fill === 'neutral')) === others.join(' | ')
                 && bs.length === (main ? 1 : 0) + others.length, describe(bs));
+            check(`${mode}, ${state}: the stream hears whether the card fills a button`,
+                app.endFilled(card().key) === !!main, String(app.endFilled(card().key)));
             check(`${mode}, ${state}: no figure and no bar on the card`,
                 !/\d/.test(el.textContent) && !el.querySelector('[role=progressbar], [role=meter]'), el.textContent.slice(0, 200));
             check(`${mode}, ${state}: no answers, so no way into an empty evidence view`,
@@ -334,7 +337,7 @@ try {
             await app.act(async () => { doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
             await settle(400);
             check('closed: the card asks again, and no longer claims a proof', !dialog() && asked.length === 1
-                && said(el) === 'The mastery check is a short test that shows if you know this topic.' && !/See the evidence/.test(el.textContent), `${asked.length} · ${said(el)}`);
+                && said(el) === 'The mastery check is optional: a short test that shows if you know this topic.' && !/See the evidence/.test(el.textContent), `${asked.length} · ${said(el)}`);
         });
         h.facts = async () => card({ evidenceCount: 1 });
         await withCard(card({ evidenceCount: 1 }), async (el) => {
@@ -342,6 +345,8 @@ try {
             b?.el.focus();
             if (b) await click(b.el);
             await settle(100);
+            const dlg = doc.querySelector('[role=dialog]');
+            check('open: the focus is in the dialog', !!dlg && dlg.contains(doc.activeElement), doc.activeElement?.outerHTML.slice(0, 120));
             await app.act(async () => { doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
             await settle(100);
             check('closed: the focus is back on the button that opened it', doc.activeElement === b?.el, doc.activeElement?.outerHTML.slice(0, 120));

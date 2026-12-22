@@ -121,9 +121,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // are answered or skipped: the cards after it ask those same questions
     // again, after the part, and shown under the round they would be asked
     // twice on one screen. Paging waits too (no sentinel below).
-    // While the end card has a filled button of its own, the way onward under it is outlined.
-    const endCardOpen = feedCards.some(c => c.kind === 'checkpoint' && !feedDone[c.key]
-        && c.nodeStatus !== 'completed' && c.nodeStatus !== 'skipped');
+    // While an end card draws a filled button of its own, the way onward under it is outlined.
+    const endCardOpen = useStore(s => s.feedCards.some(c => c.kind === 'checkpoint' && s.endCardFilled[c.key]));
     const roundAt = feedCards.findIndex(c => c.kind === 'lesson' && !!c.preQuestions?.length && !feedDone[c.key]);
     const roundOpen = roundAt >= 0;
     const feedTransfers = useStore(s => s.feedTransfers);
