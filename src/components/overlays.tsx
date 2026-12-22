@@ -1,7 +1,9 @@
-import { useEffect, type ComponentProps, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useRef, type ComponentProps, type ComponentType, type ReactNode } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { mathFonts } from '../utils/mathFonts';
 import { confirmUnreachable } from '../utils/serverReach';
 import { checkFreshness, reloadOntoNewBuild } from '../utils/freshness';
 import { onDemand, useOnDemand, type OnDemand } from './onDemand';
@@ -56,12 +58,20 @@ type Anki = typeof import('./AnkiImportModal')['default'];
 type Explain = typeof import('./SelectionExplain')['default'];
 type Activity = typeof import('./feed/TodayActivityModal')['default'];
 
-const assistant = onDemand<Assistant>(() => import('./AssistantDrawer').then(m => m.default));
-const mastery = onDemand<Mastery>(() => import('./MasteryGateModal').then(m => m.default));
-const placement = onDemand<Placement>(() => import('./PlacementModal').then(m => m.default));
-const anki = onDemand<Anki>(() => import('./AnkiImportModal').then(m => m.default));
-const explain = onDemand<Explain>(() => import('./SelectionExplain').then(m => m.default));
-const activity = onDemand<Activity>(() => import('./feed/TodayActivityModal').then(m => m.default));
+/** The panel once KaTeX's faces are here too, so a formula in it does not change
+ *  width a moment after it is drawn (`feed/feedCards.tsx` does the same). */
+const withFonts = async <M,>(code: Promise<{ default: M }>): Promise<M> => {
+    const { default: panel } = await code;
+    await mathFonts();
+    return panel;
+};
+
+const assistant = onDemand<Assistant>(() => withFonts(import('./AssistantDrawer')));
+const mastery = onDemand<Mastery>(() => withFonts(import('./MasteryGateModal')));
+const placement = onDemand<Placement>(() => withFonts(import('./PlacementModal')));
+const anki = onDemand<Anki>(() => withFonts(import('./AnkiImportModal')));
+const explain = onDemand<Explain>(() => withFonts(import('./SelectionExplain')));
+const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivityModal')));
 
 /**
  * The assistant's panel while its code is on the way: the same surface in the
@@ -70,6 +80,9 @@ const activity = onDemand<Activity>(() => import('./feed/TodayActivityModal').th
  */
 function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>) {
     const { t } = useTranslation();
+    // Over the page it is a dialog already: Escape and Back close it.
+    const ref = useRef<HTMLDivElement>(null);
+    useDialogFocus(!docked, ref, { onEscape: onClose });
     const panel = (
         <aside
             aria-label={t("Assistant")}
@@ -88,7 +101,7 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
     );
     if (docked) return panel;
     return (
-        <div className="fixed inset-0 z-50 flex justify-end safe-ps-0">
+        <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Assistant")} className="fixed inset-0 z-50 flex justify-end safe-ps-0 outline-none">
             <div className="absolute inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
             {panel}
         </div>
@@ -110,6 +123,11 @@ export function SelectionExplain() {
         const ask = () => { if (!document.getSelection()?.isCollapsed) void explain.preload(); };
         document.addEventListener('selectionchange', ask);
         return () => document.removeEventListener('selectionchange', ask);
+    }, [Loaded]);
+    // It listens for a change of selection, and the one that asked for it is
+    // already made: said again, so the first selection is offered Explain too.
+    useEffect(() => {
+        if (Loaded && document.getSelection()?.isCollapsed === false) document.dispatchEvent(new Event('selectionchange'));
     }, [Loaded]);
     return Loaded ? <Loaded /> : null;
 }

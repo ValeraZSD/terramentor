@@ -49,6 +49,7 @@ const bundle = (await esbuild.build({
         contents: `
             import { useStore } from './src/store';
             import AssistantDrawer from './src/components/AssistantDrawer';
+            import * as overlays from './src/components/overlays';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, props) => {
@@ -56,7 +57,13 @@ const bundle = (await esbuild.build({
                 act(() => root.render(createElement(MemoryRouter, null, createElement(AssistantDrawer, props))));
                 return root;
             };
-            window.__gate = { useStore, mount, act };`,
+            const mountOverlay = (el, name, props) => {
+                const root = createRoot(el);
+                const draw = (p) => act(() => root.render(createElement(MemoryRouter, null, createElement(overlays[name], p))));
+                draw(props);
+                return { draw, close: () => act(() => root.unmount()) };
+            };
+            window.__gate = { useStore, mount, mountOverlay, act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -88,7 +95,7 @@ function page({ tasks = [] } = {}) {
     const requests = [];
     w.fetch = (url, init = {}) => new Promise((ok, no) => { requests.push({ url: String(url), method: init.method || 'GET', body: init.body, ok, no, answered: false }); });
     w.eval(bundle);
-    const { useStore, mount, act } = w.__gate;
+    const { useStore, mount, mountOverlay, act } = w.__gate;
     useStore.setState({ aiTasks: tasks, themeChoice: 'light', theme: 'light', _navigate: () => { } });
     const el = w.document.getElementById('root');
     const resizes = [];
@@ -148,6 +155,7 @@ function page({ tasks = [] } = {}) {
                 await settle();
             });
         },
+        mountOverlay: (name, props) => mountOverlay(el, name, props),
         text: () => w.document.body.textContent,
         themeWrites: () => requests.filter(q => /\/settings\/theme$/.test(q.url) && q.method === 'PUT').length,
         close: () => { if (r) act(() => r.unmount()); w.close(); },
@@ -234,6 +242,29 @@ async function droppedTurn(p, question, taskId) {
     check('followed turn: its change is applied', p.useStore.getState().themeChoice === 'dark', `theme is ${p.useStore.getState().themeChoice}`);
     check('…once, though the history reload swapped the row for the stored one', p.themeWrites() === 1, `${p.themeWrites()} writes`);
     check('…and offers Undo', !!p.button(/^Undo/));
+    p.close();
+}
+{
+    // A followed turn whose socket drops is followed again after a pause, though nothing
+    // about the task changed meanwhile, and a server that stays away is asked four times
+    // in all (the first follow and MAX_REATTACH more).
+    const p = page({ tasks: [{ id: 't5', kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+    const follows = () => p.requests.filter(q => /\/tasks\/t5\/stream$/.test(q.url)).length;
+    const history = async () => { while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark')]))) { /* every reload */ } };
+    const followed = async (n) => { for (const t = Date.now(); follows() < n && Date.now() - t < 7000;) { await p.act(async () => { await new Promise(r => setTimeout(r, 100)); }); await history(); } return follows() >= n; };
+    const drop = async () => { const s = p.stream(); await p.answer(/\/tasks\/t5\/stream$/, s.response); await s.frame({ chunk: 'Switching' }); await s.close(); await history(); };
+    await history();
+    check('dropped follow: the running turn was followed', await followed(1), `${follows()} requests`);
+    await drop();
+    check('dropped follow: followed again with no change to the task', await followed(2), `${follows()} requests`);
+    if (follows() === 2) {
+        await drop(); await followed(3); await drop(); await followed(4); await drop();
+        await p.act(async () => { await new Promise(r => setTimeout(r, 6500)); });
+        await history();
+        check('…and no more than MAX_REATTACH times', follows() === 4, `${follows()} requests`);
+    }
     p.close();
 }
 {
@@ -625,6 +656,56 @@ section('reasoning still waiting to be drawn when the turn ends is kept');
     if (header && !p.text().includes('It has a size and a direction.')) await p.fire(header, 'click');
     check('…the whole of it', p.text().includes('It has a size and a direction.'), p.text().slice(-300));
     p.close();
+}
+
+/** Holds what a panel waits for: its code is handed over once the faces are here. */
+function heldFonts(p) {
+    let release;
+    const held = new Promise(r => { release = r; });
+    Object.defineProperty(p.w.document, 'fonts', { value: { load: () => held }, configurable: true });
+    return async () => { await p.act(async () => { release([]); await settle(); }); };
+}
+if (!BASE) {
+    section('the assistant over a page, opened before its code is here');
+    const p = page();
+    const arrive = heldFonts(p);
+    const opener = p.w.document.createElement('button');
+    p.w.document.body.appendChild(opener);
+    opener.focus();
+    let closed = 0;
+    const props = { open: true, onClose: () => { closed++; }, docked: false, width: 420, onResize: () => { } };
+    const o = p.mountOverlay('AssistantDrawer', props);
+    await p.act(async () => { await settle(); });
+    const dialog = () => p.w.document.querySelector('[role="dialog"]');
+    check('its place is a dialog that waits', !!dialog()?.querySelector('[aria-busy="true"]') && !p.w.document.querySelector('textarea'));
+    check('…with focus in it', !!dialog()?.contains(p.w.document.activeElement));
+    await p.act(async () => { p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); });
+    check('…and Escape closes it', closed === 1, `${closed} times`);
+    await arrive();
+    check('its code arrives: the panel is there', !!p.w.document.querySelector('textarea') && !p.w.document.querySelector('aside[aria-busy="true"]'));
+    check('…with focus still in it', !!dialog()?.contains(p.w.document.activeElement));
+    o.draw({ ...props, open: false });
+    await p.act(async () => { await settle(); });
+    check('closed, focus is back on the button that opened it', p.w.document.activeElement === opener, p.w.document.activeElement?.outerHTML.slice(0, 80));
+    o.close(); p.close();
+}
+if (!BASE) {
+    section('a selection made before Explain is here is not lost');
+    const p = page();
+    const arrive = heldFonts(p);
+    const o = p.mountOverlay('SelectionExplain', {});
+    const text = p.w.document.createElement('p');
+    text.textContent = 'A wave carries energy.';
+    p.w.document.body.appendChild(text);
+    const range = p.w.document.createRange();
+    range.selectNodeContents(text);
+    p.w.document.getSelection().addRange(range);
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('selectionchange')); await settle(); });
+    let heard = 0;
+    p.w.document.addEventListener('selectionchange', () => { heard++; });
+    await arrive();
+    check('its code arrives: it hears of the selection already made', heard === 1, `${heard} times`);
+    o.close(); p.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

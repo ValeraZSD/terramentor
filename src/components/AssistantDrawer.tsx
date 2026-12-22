@@ -883,6 +883,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const freshIdsRef = useRef<Set<number>>(new Set());
     /** Task ids this panel has already followed (or started itself). */
     const attachedRef = useRef<Set<string>>(new Set());
+    /** Counts released ids: the follow effect runs again on it, since a task
+     *  whose stream dropped may not change for a long time. */
+    const [released, setReleased] = useState(0);
+    const releaseTask = useCallback((id: string) => {
+        attachedRef.current.delete(id);
+        setReleased(n => n + 1);
+    }, []);
     /** Re-follows after a dropped socket, per task id (bounded by MAX_REATTACH). */
     const reattachTriesRef = useRef<Map<string, number>>(new Map());
     /** `open` for async continuations, which must not see the value their effect captured. */
@@ -1460,7 +1467,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 const tries = (reattachTriesRef.current.get(taskId) ?? 0) + 1;
                 reattachTriesRef.current.set(taskId, tries);
                 if (tries <= MAX_REATTACH) {
-                    window.setTimeout(() => attachedRef.current.delete(taskId), REATTACH_DELAY_MS * tries);
+                    window.setTimeout(() => releaseTask(taskId), REATTACH_DELAY_MS * tries);
                 }
             }
             // A FINISHED answer goes into the list under the same id before the
@@ -1525,7 +1532,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 }
             }
         }
-    }, [appendReasoning, noteContentStarted, loadHistory, trackActions, say, reasoningPaint]);
+    }, [appendReasoning, noteContentStarted, loadHistory, trackActions, say, reasoningPaint, releaseTask]);
 
     // Pick up a global turn that is already in flight.
     //
@@ -1571,7 +1578,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 if (openRef.current && !abortRef.current && conversationIdRef.current === target) attachToTask(active.id);
                 else attachedRef.current.delete(active.id);
             });
-    }, [open, streaming, chatTasks, loadHistory, attachToTask, switchTo]);
+    }, [open, streaming, chatTasks, released, loadHistory, attachToTask, switchTo]);
 
     // And a global turn that already FAILED while nobody was watching. The
     // question comes off the screen with the failure (the server drops an

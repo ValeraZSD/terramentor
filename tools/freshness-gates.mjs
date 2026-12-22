@@ -192,7 +192,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const src = (f) => readFileSync(join(repoRoot, 'src', 'components', f), 'utf8');
         const imported = [
             ...[...src('feed/feedCards.tsx').matchAll(/await import\('\.\/([\w/]+)'\)/g)].map(m => `feed/${m[1]}`),
-            ...[...src('overlays.tsx').matchAll(/=> import\('\.\/([\w/]+)'\)/g)].map(m => m[1]),
+            ...[...src('overlays.tsx').matchAll(/=> withFonts\(import\('\.\/([\w/]+)'\)\)/g)].map(m => m[1]),
         ].sort();
         check('every on-demand import is on the worker\'s list, and nothing else',
             ON_DEMAND.map(f => f.replace(/^src\/components\/|\.tsx?$/g, '')).sort(), imported);
