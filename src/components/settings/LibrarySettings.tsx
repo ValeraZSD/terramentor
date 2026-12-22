@@ -81,7 +81,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
             if (result.library) {
                 const count = result.imported?.length ?? 1;
                 addToast(result.failed?.length ? 'info' : 'success', tr("{{count}} courses imported", { count }), notes || undefined);
-                if (noRoom) addToast('error', noRoom);
+                if (noRoom) addToast('error', ...noRoom);
             } else if (notes) {
                 addToast('info', tr("Imported \"{{name}}\" with {{count}} notes", { name: result.name, count: result.warnings!.length }), notes);
             } else {

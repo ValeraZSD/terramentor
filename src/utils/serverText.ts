@@ -46,12 +46,14 @@ export function failureMessage(record: { message?: unknown; messageKey?: unknown
  * The notice for files refused for room: which ones, then the sentence that
  * holds for them all, how full the library is and how to make room. The names
  * keep two batches of one upload apart, where the sentence alone is the same.
+ * With more than three, every name is in the details.
  */
-export function noRoomNotice(files: ({ title: string } & Parameters<typeof serverText>[0])[]): string | undefined {
+export function noRoomNotice(files: ({ title: string } & Parameters<typeof serverText>[0])[]): [message: string, details?: string] | undefined {
     // The last one asked about: files taken before it are in its numbers.
     const said = serverText(files[files.length - 1]);
     if (!said) return undefined;
-    return `${files.slice(0, 3).map(f => `"${f.title}"`).join(', ')}${files.length > 3 ? '…' : ''}: ${said}`;
+    const message = `${files.slice(0, 3).map(f => `"${f.title}"`).join(', ')}${files.length > 3 ? '…' : ''}: ${said}`;
+    return files.length > 3 ? [message, files.map(f => f.title).join(', ')] : [message];
 }
 
 /**

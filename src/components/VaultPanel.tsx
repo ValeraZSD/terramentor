@@ -288,8 +288,10 @@ export default function VaultPanel({
         // Nothing is wrong with these files, and one sentence holds for them all. It stands on
         // the notice itself: which files, how full the library is and how to make room, not behind a press.
         const noRoom = failed.filter(f => f.reason === 'no_room');
-        if (noRoom.length) addToast('error', noRoomNotice(noRoom) ?? tr("Upload failed"), noRoom.length <= 3 ? undefined
-            : `${tr("{{count}} files were not added", { count: noRoom.length })}\n${noRoom.map(f => f.title).join(', ')}`);
+        if (noRoom.length) {
+            const [message, names] = noRoomNotice(noRoom) ?? [tr("Upload failed")];
+            addToast('error', message, names && `${tr("{{count}} files were not added", { count: noRoom.length })}\n${names}`);
+        }
         failed.filter(f => f.reason !== 'no_room').forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
     };
 

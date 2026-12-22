@@ -89,7 +89,7 @@ export async function installedEditionOf(file: File): Promise<CourseUpdatePrevie
  * The courses of a library whose files did not fit, as a notice of its own:
  * the import went on without them, and they are named with how to make room.
  */
-export function importNoRoom(result: ImportResult): string | undefined {
+export function importNoRoom(result: ImportResult): ReturnType<typeof noRoomNotice> {
     const noRoom = (result.failed ?? []).filter(f => f.reason === 'no_room');
     return noRoom.length ? noRoomNotice(noRoom.map(f => ({ ...f, title: f.name }))) : undefined;
 }

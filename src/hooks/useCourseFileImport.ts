@@ -73,7 +73,7 @@ export function useCourseFileImport() {
                 // A whole-library .studyvault: the project opened is the first of
                 // them, and the notes say which others did not come.
                 addToast(newProject.failed?.length ? 'info' : 'success', t("{{count}} courses imported", { count: newProject.imported?.length ?? 1 }), libraryNotes || undefined);
-                if (noRoom) addToast('error', noRoom);
+                if (noRoom) addToast('error', ...noRoom);
             } else if (warnings.length) {
                 addToast('info', t("Imported \"{{name}}\" with {{count}} notes", { name: newProject.name, count: warnings.length }), libraryNotes);
             } else {
