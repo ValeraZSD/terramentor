@@ -59,11 +59,18 @@ export default defineConfig({
         rolldownOptions: {
             output: {
                 codeSplitting: {
+                    // A group takes what its modules import as well, so React
+                    // is claimed first: the Markdown group once held
+                    // `react/jsx-runtime`, and every first load fetched
+                    // Markdown and KaTeX to get it.
                     groups: [{
+                        name: 'vendor-react',
+                        priority: 1,
+                        test: /[\/]node_modules[\/](react|react-dom|react-router|react-router-dom|scheduler|zustand)[\/]/,
+                    }, {
                         debugName: 'vendor',
                         name(id) {
                             if (!id.includes('node_modules')) return null;
-                            if (/[\/]node_modules[\/](react|react-dom|react-router|react-router-dom|scheduler|zustand)[\/]/.test(id)) return 'vendor-react';
                             if (/[\/]node_modules[\/]katex[\/]/.test(id)) return 'vendor-katex';
                             if (/[\/]node_modules[\/](react-markdown|remark-|rehype-|micromark|mdast-|hast-|unified|unist-|vfile|react-syntax-highlighter[\\/](?!.*async-languages))/.test(id)) return 'vendor-markdown';
                             if (/[\/]node_modules[\/]lucide-react[\/]/.test(id)) return 'vendor-icons';
