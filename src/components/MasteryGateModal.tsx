@@ -840,7 +840,7 @@ export default function MasteryGateModal({
                                 <>
                                     <QuestionsProgress step={step} centred className="mt-4 w-full max-w-xs" />
                                     <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center text-balance">
-                                        {t("Each question is checked before you see it, and one that fails is replaced. You can close this and come back.")}
+                                        {t("Each question is checked before you see it, and one that fails is replaced. You can leave and come back.")}
                                     </p>
                                 </>
                             )}

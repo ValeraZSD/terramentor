@@ -401,7 +401,7 @@ async function writeRun(rounds, { target = 4, together = true, hold = false, sig
                 during?.({ nodeId, round: asks.length });
                 const reply = rounds[asks.length - 1] ?? [];
                 if (reply instanceof Error) throw reply;
-                const text = JSON.stringify(reply.map(s => (typeof s === 'string' ? mc(`${s} [w${wseq}]: what is {2} + "2"?`) : s)));
+                const text = typeof reply === 'function' ? reply() : JSON.stringify(reply.map(s => (typeof s === 'string' ? mc(`${s} [w${wseq}]: what is {2} + "2"?`) : s)));
                 for (let i = 0; i < text.length; i += 37) {
                     // The last words wait until a first check is back, when checks run beside the writing.
                     const last = i + 37 >= text.length;
@@ -443,6 +443,10 @@ for (const together of [true, false, undefined]) {
     check('...but not for ever: two more rounds, then the questions that passed are the quiz', short.counts === '4,1,1' && short.good === 3 && short.bank.length === 3 && !short.error, said(short));
     const broken = await writeRun([GOOD3, new Error('stub: the writer went away')]);
     check('a replacement call that fails costs nothing that passed', !broken.error && broken.good === 3 && broken.bank.length === 3, said(broken));
+    // The reply ends inside its second question, which no repair can close.
+    const cut = await writeRun([['CONFIRM a', 'DISPUTE b', 'DISPUTE c', 'CONFIRM d'], () => JSON.stringify([mc('CONFIRM e: what is 2 + 2?'), mc('CONFIRM f: what is 2 + 2?')]).slice(0, -90) + '\\', ['CONFIRM g']]);
+    check('a replacement that arrived whole before its reply was cut off is kept, and ready never passes written',
+        cut.good === 4 && cut.bank.length === 4 && cut.bank.some(q => q.question.startsWith('CONFIRM e')) && cut.steps.every(s => s.ready <= s.written), said(cut) + JSON.stringify(cut.steps));
     const none = await writeRun([['DISPUTE a', 'DISPUTE b'], ['DISPUTE c', 'DISPUTE d'], ['DISPUTE e', 'DISPUTE f']], { target: 2 });
     check('every question failing in every round says so and leaves no bank', none.asks.length === 3 && /failed the answer check/.test(none.error?.message) && none.bank === null, said(none));
     const silent = await writeRun([['SILENT a', 'SILENT b', 'SILENT c', 'SILENT d'], ['CONFIRM e']]);

@@ -292,8 +292,8 @@ export function shapeQuizReply(nodeId, aiResponse, { questionType = null } = {})
         const { question, defects } = shapeQuestion(raw, nodeId, allow);
         if (question) {
             // The same question twice in one reply would be asked twice.
-            if (!seen.has(questionKey(question))) questions.push(question);
-            seen.add(questionKey(question));
+            if (!seen.has(askedKey(question))) questions.push(question);
+            seen.add(askedKey(question));
         }
         else if (defects) {
             console.warn(`[Quiz] Dropped a question for node ${nodeId}: ${defects.join('; ')}`);

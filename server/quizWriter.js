@@ -151,14 +151,14 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
             const seen = new Set(own.map(questionKey));
             const kept = new Set(own.filter(q => verdict(q)?.ok !== false).map(askedKey));
             const isNew = (q) => !kept.has(askedKey(q)) && !seen.has(questionKey(q)) && !!seen.add(questionKey(q));
-            const alreadyRead = new Set();
+            const alreadyRead = new Map();   // askedKey → question, read while the reply came in
             const onText = (chunk) => {
                 for (const text of read(chunk)) {
                     const question = readQuizQuestion(text, nodeId, allows);
-                    if (!question || kept.has(askedKey(question)) || seen.has(questionKey(question)) || alreadyRead.has(questionKey(question))) continue;
+                    if (!question || kept.has(askedKey(question)) || seen.has(questionKey(question)) || alreadyRead.has(askedKey(question))) continue;
                     // More than were asked for is not checked before it is known to be kept.
                     if (round > 0 && alreadyRead.size >= missing) continue;
-                    alreadyRead.add(questionKey(question));
+                    alreadyRead.set(askedKey(question), question);
                     written++;
                     if (early) startCheck(question);
                     report();
@@ -167,18 +167,26 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
 
             let fresh;
             try {
-                const reply = await write({
-                    count: missing,
-                    more: round > 0 ? { written: own.map(q => q.question), failed } : null,
-                    onText,
-                });
+                let reply = '';
+                try {
+                    reply = await write({
+                        count: missing,
+                        more: round > 0 ? { written: own.map(q => q.question), failed } : null,
+                        onText,
+                    });
+                } catch (err) {
+                    // A replacement that arrived whole before the call broke is kept.
+                    if (round === 0 || signal?.aborted || !alreadyRead.size) throw err;
+                }
                 if (round === 0) {
                     const quiz = finalizeQuiz(nodeId, reply, includeGhosts, { decayDays, questionType, fromLessons });
                     quizId = quiz.id;
                     fresh = quiz.questions.filter(q => !q.isGhost);
                 } else {
                     let shaped = [];
-                    try { shaped = shapeQuizReply(nodeId, reply, allows).filter(isNew); } catch { /* nothing usable in it */ }
+                    try { shaped = shapeQuizReply(nodeId, reply, allows).filter(isNew); } catch { /* cut off, or nothing usable in it */ }
+                    // Already counted, and perhaps passed: a cut-off reply does not lose them.
+                    if (!shaped.length) shaped = [...alreadyRead.values()];
                     // Nothing new in this reply: the next round asks once more.
                     if (!shaped.length) continue;
                     // More than were missing is not kept: the learner asked for a number.

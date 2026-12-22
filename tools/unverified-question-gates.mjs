@@ -215,7 +215,7 @@ if (argv[0] === '--client') {
         const m = await mount(h(MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 3, nodeTitle: 'Adding', projectId: 1, onPassed() { } }));
         const text = m.host.textContent;
         check('reopened while its questions are being checked, the dialog rejoins that work', joined === 1 && /Checking the questions…/.test(text) && /Written: 10 of 10\s*Ready: 3 of 10/.test(text), text.slice(0, 240));
-        check('...says it can be closed, and does not say none could be checked', /You can close this and come back/.test(text) && !/could be checked yet/.test(text), text.slice(0, 300));
+        check('...says one can leave, and does not say none could be checked', /You can leave and come back/.test(text) && !/could be checked yet/.test(text), text.slice(0, 300));
         m.done();
     }
     {

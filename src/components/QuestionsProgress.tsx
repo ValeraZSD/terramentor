@@ -24,12 +24,12 @@ export function questionsStep(phase: string, d?: QuizSteps): QuestionsStep | nul
 export function useStepTitle() {
     const { t } = useTranslation();
     return (s: QuestionsStep) => (!s.writing ? t("Checking the questions…")
-        : s.replacing > 0 ? t("Replacing {{count}} questions that did not pass…", { count: s.replacing })
+        : s.replacing > 0 ? t("Replacing {{count}} faulty questions…", { count: s.replacing })
             : t("Writing your questions…"));
 }
 
 const READY = 'bg-accent-fg';
-const WRITTEN = 'bg-accent-fg/40';
+const WRITTEN = 'bg-accent-fg/50';
 
 /**
  * One bar, two shades: the solid part is ready, the paler part is written and

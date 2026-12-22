@@ -189,7 +189,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         setLoading(false);
     };
 
-    const handleGenerateQuiz = async () => {
+    /** Writes a set, or with `join` follows the one already being written for this topic. */
+    const generateQuestions = async (join = false) => {
         genAbortRef.current?.abort();
         const controller = new AbortController();
         genAbortRef.current = controller;
@@ -208,19 +209,32 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 controller.signal,
                 (chars) => setThinkingChars(chars),
                 (phase, _waited, detail) => { const now = questionsStep(phase, detail); if (now && !controller.signal.aborted) setStep(now); },
+                { joinOnly: join },
             );
             await loadData('questions');
-            addToast('success', t("Questions generated"));
+            if (!join) addToast('success', t("Questions generated"));
             setShowQuizOptions(false);
         } catch (error: any) {
             // A detach (node switch / unmount) isn't a failure — the task keeps
             // running in the dock.
-            if (!controller.signal.aborted) addToast('error', t("Could not generate questions"), error.message);
+            if (controller.signal.aborted) { /* detached */ }
+            // Over by the time it was joined: the list has them.
+            else if (join && error.code === 'not_writing') await loadData('questions');
+            else addToast('error', t("Could not generate questions"), error.message);
         } finally {
             if (genAbortRef.current === controller) genAbortRef.current = null;
             if (!controller.signal.aborted) setGenerating(null);
         }
     };
+
+    // Back on this panel while the topic's questions are still being written, by
+    // this panel or by its mastery check: show how far they are.
+    const writingTask = useStore(s => s.aiTasks.find(task => task.nodeId === nodeId
+        && (task.kind === 'quiz' || task.kind === 'mastery_check')
+        && (task.status === 'running' || task.status === 'queued'))?.id);
+    useEffect(() => {
+        if (writingTask && !genAbortRef.current) void generateQuestions(true);
+    }, [writingTask]);
 
     const handleGenerateFlashcards = async () => {
         genAbortRef.current?.abort();
@@ -389,10 +403,13 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 {/* In place of the options: they cannot be changed until it is done. */}
                 {generating === 'questions' && (
                     <div className="p-4 bg-surface border border-line rounded-xl space-y-3">
-                        <p role="status" className="font-medium text-secondary">{step ? stepTitle(step) : generationStep}</p>
+                        <div className="flex items-center gap-2 font-medium text-secondary">
+                            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent-fg" aria-hidden="true" />
+                            <p role="status">{step ? stepTitle(step) : generationStep}</p>
+                        </div>
                         {step && <QuestionsProgress step={step} />}
                         <p className="text-sm text-muted">
-                            {t("Each question is checked before you see it, and one that fails is replaced. You can close this and come back.")}
+                            {t("Each question is checked before you see it, and one that fails is replaced. You can leave and come back.")}
                         </p>
                     </div>
                 )}
@@ -436,7 +453,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                             <Button
                                 variant="primary"
                                 className="flex-1"
-                                onClick={handleGenerateQuiz}
+                                onClick={() => void generateQuestions()}
                                 disabled={generating === 'cards'}
                             >
                                 {t("Generate {{count}} questions", { count: questionCount })}

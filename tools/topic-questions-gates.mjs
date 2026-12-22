@@ -136,6 +136,7 @@ const toasts = [];
 const confirms = [];
 globalThis.__confirm = false;
 globalThis.__store = new Proxy({
+    aiTasks: [],
     addToast: (...a) => toasts.push(a),
     showConfirm: async (o) => { confirms.push(o.title); return globalThis.__confirm; },
     a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true, largerUi: false },
@@ -165,6 +166,7 @@ const written = [];
 const sent = []; // [id, update] for every rating written
 const reads = { questions: 0, cards: 0 };
 let finishCards = null;
+let holdQuestions = null;
 // A failing list, and card reads held open to land later and in any order.
 let questionsFail = false;
 let holdCards = false;
@@ -176,7 +178,7 @@ globalThis.__api = {
         const answer = cards.slice();
         return holdCards ? new Promise(r => heldCards.push(() => r(answer))) : answer;
     },
-    streamGenerateQuiz: async (...args) => { generated.push(args); return { id: 99 }; },
+    streamGenerateQuiz: async (...args) => { generated.push(args); await holdQuestions; return { id: 99 }; },
     streamGenerateFlashcards: () => new Promise(r => { finishCards = r; }),
     deleteQuiz: async (id) => { deleted.push(['quiz', id]); },
     deleteFlashcard: async (id) => { deleted.push(['card', id]); cards = cards.filter(c => c.id !== id); },
@@ -188,6 +190,38 @@ const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); 
 const buttons = (el) => [...el.querySelectorAll('button')];
 const button = (el, label) => buttons(el).find(b => (b.textContent || '').trim() === label);
 const click = async (b) => { if (!b) return; await act(async () => { b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); }); await flush(); };
+
+console.log('--- a set being written: how far it is, also after leaving and coming back ---');
+{
+    let finish;
+    holdQuestions = new Promise(r => { finish = r; });
+    const text = (m) => m.el.textContent;
+    const at = (args) => act(async () => { args[7]('generating', 0, { written: 3, verified: 2, verifyTotal: 5, replacing: 2 }); });
+    let m = globalThis.__mount({ nodeId: 5, topicTitle: 'Optics' });
+    await flush();
+    await click(button(m.el, 'More questions'));
+    await click(button(m.el, 'Generate 5 questions'));
+    check('the options give way to the progress as soon as it starts', /Starting…/.test(text(m)) && !button(m.el, 'Generate 5 questions') && !button(m.el, 'Cancel'), text(m).slice(0, 200));
+    await at(generated.at(-1));
+    check('...which says how many are written, ready and being replaced', /Replacing 2 faulty questions…/.test(text(m)) && /Written: 3 of 5/.test(text(m)) && /Ready: 2 of 5/.test(text(m)), text(m).slice(0, 200));
+    m.unmount();
+    globalThis.__store.aiTasks = [{ id: 't1', kind: 'quiz', nodeId: 5, status: 'running' }];
+    m = globalThis.__mount({ nodeId: 5, topicTitle: 'Optics' });
+    await flush();
+    check('coming back joins the running set and starts no second one', generated.length === 2 && generated[1][8]?.joinOnly === true && !generated[0][8]?.joinOnly, JSON.stringify(generated.map(a => a[8])));
+    await at(generated.at(-1));
+    check('...and shows how far it is', /Written: 3 of 5/.test(text(m)) && button(m.el, 'More questions')?.disabled, text(m).slice(0, 200));
+    await act(async () => { finish(); });
+    await flush();
+    check('...until it is over', !/Written: /.test(text(m)) && !button(m.el, 'More questions')?.disabled, text(m).slice(0, 200));
+    m.unmount();
+    globalThis.__store.aiTasks = [];
+    holdQuestions = null;
+    generated.length = 0;
+    toasts.length = 0;
+    reads.questions = 0;
+    reads.cards = 0;
+}
 
 console.log('--- the tab: sets by their size, no sitting ---');
 {
