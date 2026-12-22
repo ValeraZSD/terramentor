@@ -9,35 +9,54 @@ export interface ImageMark { box: ImageBox; label?: string | null }
 /** The label's height above the box, gap included, in px (text-xs + padding). */
 const LABEL_ROOM_PX = 26;
 
-/** Where a box's label stands: inside its top edge or above it, from which end it hangs, how wide it may be. */
-interface LabelSpot { inside: boolean; right: boolean; max: string }
+/** Where a box's label stands: above the box, under it or inside its top edge; from which end it hangs, how wide it may be. */
+export interface LabelSpot { at: 'above' | 'below' | 'inside'; right: boolean; max: string }
+
+/** How much of `a` lies on `b`, both in px. */
+const shared = (a: ImageBox, b: ImageBox) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
 
 /**
- * A place for each box's label. It sits on the box's top edge, or inside it
- * when the picture drawn this size has no room above the box or another box's
- * label is there already. It hangs from whichever end of the box leaves it
- * more of the picture, and is never wider than that.
+ * A place for each box's label, on a picture drawn `w` by `h` px: above the
+ * box, else under it, else inside its top edge, hanging from either end. The
+ * one that stays on the picture and covers the least of the boxes and of the
+ * labels already placed; never wider than the room it has.
  */
-function labelSpots(marks: ImageMark[], drawn: { w: number; h: number } | null): LabelSpot[] {
-    const taken: ImageBox[] = [];
-    return marks.map(({ box, label }) => {
-        if (!label || !drawn || drawn.w <= 0 || drawn.h <= 0) return { inside: box[1] < 0.08, right: box[0] > 0.5, max: '16rem' };
-        const roomRight = (1 - box[0]) * drawn.w;
-        const roomLeft = box[2] * drawn.w;
-        const room = Math.max(0, Math.floor(Math.max(roomLeft, roomRight)) - 4);
-        const right = roomLeft > roomRight;
-        let inside = box[1] * drawn.h < LABEL_ROOM_PX;
-        // In fractions of the picture, the width guessed from the label's length.
-        const w = Math.min(256, room, label.length * 7 + 14) / drawn.w;
-        const h = LABEL_ROOM_PX / drawn.h;
-        const x = right ? box[2] - w : box[0];
-        const place = (y: number): ImageBox => [x, y, x + w, y + h];
-        const free = (b: ImageBox) => !taken.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
-        if (!inside && !free(place(box[1] - h)) && free(place(box[1]))) inside = true;
-        taken.push(place(inside ? box[1] : box[1] - h));
-        return { inside, right, max: `min(16rem, ${room}px)` };
+export function labelSpots(marks: ImageMark[], drawn: { w: number; h: number } | null): LabelSpot[] {
+    if (!drawn || drawn.w <= 0 || drawn.h <= 0) return marks.map(({ box }) => ({ at: box[1] < 0.08 ? 'inside' : 'above', right: box[0] > 0.5, max: '16rem' }));
+    const boxes = marks.map(({ box }): ImageBox => [box[0] * drawn.w, box[1] * drawn.h, box[2] * drawn.w, box[3] * drawn.h]);
+    const labels: ImageBox[] = [];
+    return marks.map(({ label }, i) => {
+        const [x0, y0, x1, y1] = boxes[i];
+        let best: { cost: number; spot: LabelSpot; place: ImageBox } | null = null;
+        // The end with more room first: at an equal cost it stays.
+        for (const right of x1 > drawn.w - x0 ? [true, false] : [false, true]) {
+            const room = Math.max(0, Math.floor(right ? x1 : drawn.w - x0) - 4);
+            // The width guessed from the label's length.
+            const wants = Math.min(256, (label?.length ?? 0) * 7 + 14);
+            const w = Math.min(wants, room);
+            const x = right ? x1 - w : x0;
+            for (const at of ['above', 'below', 'inside'] as const) {
+                const y = at === 'above' ? y0 - LABEL_ROOM_PX : at === 'below' ? y1 : y0;
+                if (at !== 'inside' && (y < 0 || y + LABEL_ROOM_PX > drawn.h)) continue;
+                const place: ImageBox = [x, y, x + w, y + LABEL_ROOM_PX];
+                const cost = boxes.reduce((sum, b) => sum + shared(place, b), 0)
+                    + labels.reduce((sum, l) => sum + 4 * shared(place, l), 0)
+                    // Words cut short cost as much as what they would have covered.
+                    + (wants - w) * LABEL_ROOM_PX * 2;
+                if (!best || cost < best.cost) best = { cost, spot: { at, right, max: `min(16rem, ${room}px)` }, place };
+            }
+        }
+        if (label) labels.push(best!.place);
+        return best!.spot;
     });
 }
+
+/**
+ * A length that stays this size on the screen however far the picture is
+ * zoomed (`--mark-zoom`, set by the viewer): a box is a line around the part,
+ * not a thing that grows over it.
+ */
+const steady = (px: number) => `calc(${px}px / var(--mark-zoom, 1))`;
 
 /** One boxed part with its label. */
 function Mark({ mark: { box, label }, spot, alone }: { mark: ImageMark; spot: LabelSpot; alone: boolean }) {
@@ -47,10 +66,11 @@ function Mark({ mark: { box, label }, spot, alone }: { mark: ImageMark; spot: La
             data-marked-box
             // One part alone dims the rest of the picture. Several would each
             // dim the others, so they get a dark rim that reads on any photo.
-            className={`absolute rounded-md border-[3px] border-accent ${alone
-                ? 'shadow-[0_0_0_9999px_rgba(15,23,42,0.16)]'
-                : 'shadow-[0_0_0_1px_rgba(15,23,42,0.6),inset_0_0_0_1px_rgba(15,23,42,0.6)]'}`}
+            className={`absolute border-solid border-accent ${alone ? 'shadow-[0_0_0_9999px_rgba(15,23,42,0.16)]' : ''}`}
             style={{
+                borderWidth: steady(3),
+                borderRadius: steady(6),
+                boxShadow: alone ? undefined : `0 0 0 ${steady(1)} rgba(15,23,42,0.6), inset 0 0 0 ${steady(1)} rgba(15,23,42,0.6)`,
                 left: `${box[0] * 100}%`,
                 top: `${box[1] * 100}%`,
                 width: `${(box[2] - box[0]) * 100}%`,
@@ -60,8 +80,14 @@ function Mark({ mark: { box, label }, spot, alone }: { mark: ImageMark; spot: La
             {label && (
                 <span
                     dir="auto"
-                    className={`absolute truncate rounded-md bg-accent px-1.5 py-0.5 text-xs font-medium text-white ${spot.inside ? 'top-0' : 'bottom-full mb-1'}`}
-                    style={{ maxWidth: spot.max, ...(spot.right ? { right: -3 } : { left: -3 }) }}
+                    className="absolute truncate rounded-md bg-accent px-1.5 py-0.5 text-xs font-medium text-white"
+                    style={{
+                        maxWidth: spot.max,
+                        transform: 'scale(calc(1 / var(--mark-zoom, 1)))',
+                        transformOrigin: `${spot.at === 'above' ? 'bottom' : 'top'} ${spot.right ? 'right' : 'left'}`,
+                        [spot.right ? 'right' : 'left']: steady(-3),
+                        ...(spot.at === 'above' ? { bottom: `calc(100% + ${steady(4)})` } : spot.at === 'below' ? { top: `calc(100% + ${steady(4)})` } : { top: 0 }),
+                    }}
                 >
                     {label}
                 </span>

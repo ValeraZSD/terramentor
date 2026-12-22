@@ -347,6 +347,15 @@ html:not(.dark) body::after {
   --c-slate-900: 23 23 23;
 }
 
+/* How far a picture in the viewer is zoomed. A number the browser can animate:
+   the boxes and labels on the picture keep their size at every step of a zoom
+   (components/attachments/MarkedImage.tsx), not only at its end. */
+@property --mark-zoom {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
 .dark {
   color-scheme: dark;
   /* Brighten accent text in dark mode so links/labels clear AA on dark surfaces.

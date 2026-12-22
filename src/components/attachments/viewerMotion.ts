@@ -15,8 +15,8 @@ interface Size { width: number; height: number }
 
 /** From here it counts as zoomed: a pinch let go at 1.02 is back at the fitted size. */
 export const ZOOMED_FROM = 1.05;
-/** A second tap this soon after the first, this near it, is a double tap. */
-export const DOUBLE_TAP_MS = 220;
+/** A second tap this soon after the first, this near it, is a double tap: the wait phones themselves use. */
+export const DOUBLE_TAP_MS = 300;
 export const DOUBLE_TAP_PX = 25;
 
 /** The most a picture zooms: twice its own pixels, never less than four times the fitted size. */

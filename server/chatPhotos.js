@@ -363,17 +363,27 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
          * pictures numbers its photos afresh. The lookups it already ran stay
          * spent; run again, the same search is answered from what it found.
          */
+        /**
+         * These pictures did not reach the model after all (past the request's
+         * limit, or refused): its boxes on them would be guesses. All of them,
+         * without a list.
+         */
+        unseen(labels) { for (const e of list) if (!labels || labels.includes(`Photo ${e.n}`)) e.seen = false; },
         mark: () => ({ listed: list.length }),
         rewind(at) { list.length = at.listed; showedPictures = false; for (const e of list) e.seen = false; },
     };
 }
 
-/** A numbered marker: group 1 the number, group 2 the parts it boxes, if any. */
-const NUMBERED = /\[\[\s*photo\s*:\s*(\d+)\s*(?:\|((?:(?!\]\])[^\n])*))?\]\]/gi;
+/**
+ * A numbered marker: group 1 the number, group 2 the parts it boxes, if any.
+ * A part may start on a new line, and a label may end in a bracket (`red
+ * [top]`): the marker ends at the last two of the brackets there.
+ */
+const NUMBERED = /\[\[\s*photo\s*:\s*(\d+)\s*((?:\|\n?(?:(?!\]\](?!\]))[^\n|])*)*)\]\]/gi;
 /** An id-shaped marker the model wrote itself (copied from an earlier answer): only the server places those. */
-const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*(?:\|(?:(?!\]\])[^\n])*)?\]\]/gi;
+const COPIED = /\[\[\s*photo\s*:\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*(?:\|\n?(?:(?!\]\](?!\]))[^\n|])*)*\]\]/gi;
 /** The start of a marker the answer stopped inside, at its very end. */
-const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36}(?:\s*\|(?:(?!\]\])[^\n])*)?)?\s*\]?\s*$/i;
+const CUT_OFF = /\[\[\s*p(?:h(?:o(?:t(?:o)?)?)?)?(?:\s*:\s*[0-9a-f-]{0,36}\s*(?:\|\n?(?:(?!\]\](?!\]))[^\n|])*)*)?\s*\]?\s*$/i;
 const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
 /**
  * Whitespace a placed photo's own lines leave behind, dropped in this order,

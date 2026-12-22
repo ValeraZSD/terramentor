@@ -839,7 +839,7 @@ export function paragraphBreak(sofar, piece) {
  * @returns {Promise<{fullText: string, thinkingText: string, thinkingChars: number, calls: object[]}>}
  */
 export async function runNativeAgentTurn({
-    system, history = [], message, images = [], pictureCap = Infinity, tools = [], items, context, calls, startRound, emit, signal,
+    system, history = [], message, images = [], pictureCap = Infinity, onLeftOut, tools = [], items, context, calls, startRound, emit, signal,
     spent = 0, said = { content: '', reasoning: '' },
 }) {
     const msgs = [
@@ -981,6 +981,7 @@ export async function runNativeAgentTurn({
             const carried = msgs.reduce((n, m) => n + (Array.isArray(m?.images) ? m.images.length : 0), 0);
             const fit = opened.slice(0, Math.max(0, pictureCap - carried));
             const left = opened.slice(fit.length);
+            if (left.length) onLeftOut?.(left);
             const over = left.length ? ` ${picturesLeftOutNote(left)}` : '';
             msgs.push(fit.length
                 ? {

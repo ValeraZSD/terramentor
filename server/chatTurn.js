@@ -194,7 +194,7 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
  *
  * @returns {Promise<string>} what the continuation added ('' when it wrote nothing)
  */
-async function runLateLookups({ tail, tools, calls, items, context, message, system, history, emit, signal, answer, at = null, images = [], pictureCap = Infinity, spent = 0 }) {
+async function runLateLookups({ tail, tools, calls, items, context, message, system, history, emit, signal, answer, at = null, images = [], pictureCap = Infinity, onLeftOut, spent = 0 }) {
     // `spent`: lookups an earlier, refused attempt at this turn already ran
     // (see runNativeAgentTurn's parameter of the same name).
     const remaining = MAX_CALLS_PER_TURN - spent - calls.length;
@@ -213,6 +213,7 @@ async function runLateLookups({ tail, tools, calls, items, context, message, sys
         // Only what a lookup reopened can be over: the turn's own pictures were
         // cut to the room before it began. What is cut is named to the model.
         const dropped = images.length > pictureCap ? images.splice(pictureCap) : [];
+        if (dropped.length) onLeftOut?.(dropped);
         // `failed` is set by runToolCalls for an engine that refused AND for a
         // tool that threw.
         const failed = wanted.some(c =>
@@ -479,6 +480,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     let images = sees ? [...own, ...ragImages] : [];
     // The words above say every one is attached: what did not fit is named.
     const overRoom = images.splice(pictureRoom());
+    // A photo the model is not sent is one it cannot box (chatPhotos.js).
+    const onLeftOut = (left) => photoTurn.unseen(left.map(p => p.label));
+    if (overRoom.length) onLeftOut(overRoom);
     if (overRoom.length) user = `${user}\n\n${picturesLeftOutNote(overRoom)}`;
 
     let fullResponse = '';
@@ -658,7 +662,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             try {
                 const res = await runNativeAgentTurn({
                     // `user`: the question with its files' block; `images`: its pictures.
-                    system, history, message: user, images, pictureCap: PICTURES_PER_REQUEST,
+                    system, history, message: user, images, pictureCap: PICTURES_PER_REQUEST, onLeftOut,
                     tools: ragTools, items: ragItems, context: ragLooked, calls: toolCalls, spent: spentBeforeRetry, said,
                     startRound: (msgs, withTools) => streamResponse(msgs, '', [], {
                         callId: 'assistant.native',
@@ -728,7 +732,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 fullResponse = tail.head;
                 const continued = await runLateLookups({
                     tail, tools: ragTools, calls: toolCalls, items: ragItems, context: ragLooked,
-                    message: user, system, history, emit: emitTurn, signal, images, pictureCap: pictureRoom(), spent: spentBeforeRetry,
+                    message: user, system, history, emit: emitTurn, signal, images, pictureCap: pictureRoom(), onLeftOut, spent: spentBeforeRetry,
                     // The answer had begun: the rows stand after what it wrote.
                     at: { reasoning: thinkingText.length, content: fullResponse.length },
                     answer: async (contUser, contHistory) => {
@@ -751,6 +755,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                             } catch (e) {
                                 if (began || signal.aborted || !(images.length || contHistory.some(h => h.images)) || !isPictureRefusal(e)) throw e;
                                 rememberPicturesRefused(endpointKey(e.failedOn || aiSettings));
+                                photoTurn.unseen();
                                 yield* pass(`${contUser}\n\n${PICTURES_REFUSED_NOTE}`, [], contHistory.map(({ role, content }) => ({ role, content })));
                             }
                         };

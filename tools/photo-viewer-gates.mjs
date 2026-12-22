@@ -57,10 +57,11 @@ window.fetch = globalThis.fetch = async () => { throw new Error('no network here
 
 const stubs = {
     'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k), i18n: { language: "en" } });',
-    'store': 'export const useStore = sel => sel({}); export const themeKeyOf = (t, tint) => `${t}:${tint}`;',
+    'store': 'export const useStore = sel => sel({ a11y: {} }); export const themeKeyOf = (t, tint) => `${t}:${tint}`;',
     'api': 'export const api = { attachmentFileUrl: id => `/api/ai/attachments/${id}/file` };',
+    'css': '',
     'clock': 'export function useStudyClock() {}',
-    'i18n': 'export const currentLocale = () => "en"; export default { language: "en" };',
+    'i18n': 'export const currentLocale = () => "en"; export const k = s => s; export default { language: "en" };',
 };
 const cacheRoot = join(repoRoot, 'node_modules', '.cache');
 mkdirSync(cacheRoot, { recursive: true });
@@ -68,11 +69,12 @@ const cacheDir = mkdtempSync(join(cacheRoot, 'photo-viewer-gates-'));
 process.once('exit', () => rmSync(cacheDir, { recursive: true, force: true }));
 const bundle = join(cacheDir, 'photo.cjs');
 await esbuild.build({
-    stdin: { contents: "export * from './src/components/TopicPhoto.tsx'; export * from './src/components/attachments/viewerMotion.ts'; export { default as MarkedImage } from './src/components/attachments/MarkedImage.tsx';", resolveDir: repoRoot, loader: 'ts' },
+    stdin: { contents: "export * from './src/components/TopicPhoto.tsx'; export { default as CardFace } from './src/components/CardFace.tsx'; export * from './src/components/attachments/viewerMotion.ts'; export { default as MarkedImage, labelSpots } from './src/components/attachments/MarkedImage.tsx';", resolveDir: repoRoot, loader: 'ts' },
     bundle: true, format: 'cjs', platform: 'node', outfile: bundle, jsx: 'automatic', packages: 'external', logLevel: 'silent',
     plugins: [{
         name: 'stubs',
         setup(b) {
+            b.onResolve({ filter: /\.css$/ }, () => ({ path: 'css', namespace: 'stub' }));
             b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
             b.onResolve({ filter: /^(\.\.\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
             b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
@@ -244,7 +246,7 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     const drag = async (points, { type = 'touch', end = 'pointerup', wait = 0 } = {}) => {
         await act(async () => {
             picture().dispatchEvent(ev('pointerdown', { clientX: points[0][0], clientY: points[0][1], pointerType: type }));
-            for (const [x, y] of points.slice(1)) stage().dispatchEvent(ev('pointermove', { clientX: x, clientY: y, pointerType: type, button: -1 }));
+            for (const [x, y] of points.slice(1)) stage().dispatchEvent(ev('pointermove', { clientX: x, clientY: y, pointerType: type, button: -1, buttons: 1 }));
         });
         // Held still before the lift: no flick.
         if (wait) await settle(wait);
@@ -320,13 +322,90 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     await click(button());
     await act(async () => { stage().dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -300, clientX: 500, clientY: 400 })); });
     ok('and the mouse wheel', zoomOf() > 1.5, String(zoomOf()));
+    ok('zoomed, the credit links are out of the keyboard\'s way', dialog().querySelector('[data-viewer-footer]').parentElement.hasAttribute('inert'));
     await key(dialog(), 'Escape');
     ok('Escape closes a zoomed photo', !dialog());
+
+    // The button comes up where the page cannot hear it: the bare cursor moves nothing.
+    await open();
+    await act(async () => {
+        picture().dispatchEvent(ev('pointerdown', { clientX: 500, clientY: 400, pointerType: 'mouse', buttons: 1 }));
+        stage().dispatchEvent(ev('pointermove', { clientX: 500, clientY: 600, pointerType: 'mouse', button: -1, buttons: 0 }));
+    });
+    ok('a mouse with no button held drags nothing', !picture().style.transform, picture().style.transform);
+
+    // A tap, then another control before the wait is over.
+    await tapAt();
+    await key(dialog(), '+');
+    await settle(P.DOUBLE_TAP_MS + 60);
+    ok('a tap is forgotten once something else is asked for', !!dialog() && zoomOf() === 1.5, picture()?.style.transform);
+    await key(dialog(), 'Escape');
+
+    // An album: the arrow that had the focus goes away as the picture zooms.
+    await mount(React.createElement(P.TopicPhotoGrid, { photos: [photo(), photo({ uuid: 'cc000000-0000-4000-8000-000000000009', subject: 'Second' })] }));
+    await click(host.querySelector('button[aria-haspopup="dialog"]'));
+    const next = [...dialog().querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Next photo');
+    next.focus();
+    await key(next, '+');
+    ok('zoomed from an arrow, the keyboard still works', dialog().contains(document.activeElement), document.activeElement?.tagName);
+    ok('and the strip is out of its way', dialog().querySelector('[data-album-strip]').hasAttribute('inert'));
+    await key(dialog(), 'Escape');
+
+    // The flight, where the browser has one (jsdom has not): asked to close
+    // twice, the first closing leaves no timer to shut the next opening.
+    const flights = [];
+    proto.animate = function (frames) { flights.push({ el: this, frames, footer: dialog()?.style.getPropertyValue('--viewer-footer') }); return {}; };
+    const tall = Object.getOwnPropertyDescriptor(proto, 'offsetHeight');
+    Object.defineProperty(proto, 'offsetHeight', { configurable: true, get() { return this.querySelector?.(':scope > [data-viewer-footer]') ? 90 : 0; } });
+    await mount(React.createElement(P.TopicPhotoFigure, { photo: photo() }));
+    await open();
+    const flown = flights.find(f => f.el.hasAttribute('data-viewer-picture'));
+    ok('the photo flies to where it will stand, the credit\'s room already taken', flown?.footer === '90px', JSON.stringify(flown?.footer));
+    await key(dialog(), 'Escape'); await key(dialog(), 'Escape');
+    ok('asked twice, it closes at once', !dialog());
+    await open();
+    await settle(420);
+    ok('and the next opening stays open', !!dialog());
+    await key(dialog(), 'Escape'); await key(dialog(), 'Escape');
+    Object.defineProperty(proto, 'offsetHeight', tall);
+    delete proto.animate;
     proto.getBoundingClientRect = real;
+}
+
+section('...and a flash card\'s photo opens under the answer\'s name');
+{
+    const media = {
+        front: [{ hash: hash('d'), kind: 'image', prompt: true }],
+        back: [{ hash: hash('d'), kind: 'image', credit: { author: 'Ann Lee', licence: 'CC BY-SA 3.0', licenceUrl: null, sourceUrl: null } }],
+    };
+    const face = flipped => React.createElement(P.CardFace, { front: '', back: '**Great tit**', extra: '', flipped, media });
+    await mount(face(false));
+    ok('the question side opens nothing: the credit would give the answer', !!host.querySelector('img') && !opener());
+    await mount(face(true));
+    await click(opener());
+    ok('the answer side opens the photo named by the answer, without its markup', title() === 'Great tit', title());
+    await key(dialog(), 'Escape');
 }
 
 section('6. the arithmetic of it');
 {
+    // Three parts close together on a phone-wide photo (357 x 238): no label lies on another part or another label.
+    const parts = [
+        { box: [0.535, 0.165, 0.588, 0.305], label: 'black nape' },
+        { box: [0.482, 0.3, 0.538, 0.57], label: 'shoulder patch' },
+        { box: [0.388, 0.51, 0.462, 0.725], label: 'red under tail' },
+    ];
+    const w = 357, h = 238;
+    const rects = P.labelSpots(parts, { w, h }).map((s, i) => {
+        const [x0, y0, x1, y1] = parts[i].box.map((v, k) => v * (k % 2 ? h : w));
+        const lw = parts[i].label.length * 7, y = s.at === 'above' ? y0 - 24 : s.at === 'below' ? y1 + 2 : y0;
+        return s.right ? [x1 - lw, y, x1, y + 22] : [x0, y, x0 + lw, y + 22];
+    });
+    const meet = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+    const boxes = parts.map(p => p.box.map((v, k) => v * (k % 2 ? h : w)));
+    ok('labels of parts close together cover neither another part nor each other',
+        rects.every((r, i) => boxes.every((b, j) => i === j || !meet(r, b)) && rects.every((o, j) => i === j || !meet(r, o))), JSON.stringify(rects.map(r => r.map(Math.round))));
+    ok('and none leaves the photo', rects.every(r => r[0] >= 0 && r[1] >= 0 && r[2] <= w && r[3] <= h), JSON.stringify(rects.map(r => r.map(Math.round))));
     const fit = { left: 200, top: 200, width: 600, height: 400 };
     const z = P.zoomAt({ s: 1, x: 0, y: 0 }, 2, 300, 300, fit);
     // The part at (300, 300) is 200 left of and 100 above the centre; twice as large it would be 400 and 200 away.

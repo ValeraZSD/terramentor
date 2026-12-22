@@ -10,9 +10,9 @@
  */
 
 /** A number the model wrote, not yet a stored photo: any digits, as the server reads them (`[[photo:0001]]` is photo 1), with or without the parts it boxes. */
-const NUMBERED = /[ \t]*\[\[\s*photo\s*:\s*\d+\s*(?:\|(?:(?!\]\])[^\n])*)?\]\][ \t]*/gi;
+const NUMBERED = /[ \t]*\[\[\s*photo\s*:\s*\d+\s*(?:\|\n?(?:(?!\]\](?!\]))[^\n|])*)*\]\][ \t]*/gi;
 /** The start of one still arriving at the very end: `[[`, `[[pho`, `[[photo:1`. */
-const ARRIVING = /\[\[(?:\s*p(?:h(?:o(?:t(?:o(?:\s*:\s*\d*\s*(?:\|(?:(?!\]\])[^\n])*)?\]?)?)?)?)?)?)?$/i;
+const ARRIVING = /\[\[(?:\s*p(?:h(?:o(?:t(?:o(?:\s*:\s*\d*\s*(?:\|\n?(?:(?!\]\](?!\]))[^\n|])*)*\]?)?)?)?)?)?)?$/i;
 
 /** The text with every numbered photo marker taken out (and, `streaming`, a half-written one at its end). */
 export function withoutPhotoDrafts(text: string, streaming = false): string {

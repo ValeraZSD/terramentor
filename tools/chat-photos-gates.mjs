@@ -477,6 +477,10 @@ ok('one word of two, or a word inside another, does not match', chatPhotos.keptP
     const out = place('See the bird: [[photo:1|10,20,300,400|red patch]] It drums.');
     ok('a marker with a box is placed like any other, its numbers and label out of the text', out.text === `See the bird:\n\n[[photo:${id}]]\n\nIt drums.` && out.placed[0].marks[0].label === 'red patch', JSON.stringify(out));
     ok('a photo the model was not shown is placed with no box: where the part is would be a guess', place('[[photo:1|10,20,300,400|red patch]]', false).placed[0].marks.length === 0);
+    const bracket = place('See:\n\n[[photo:1|10,20,300,400|red [top]]]\n\nIt drums.');
+    ok('a label may end in a bracket: none of it is left in the text', bracket.text === `See:\n\n[[photo:${id}]]\n\nIt drums.` && bracket.placed[0]?.marks[0]?.label === 'red [top]', JSON.stringify(bracket));
+    const broken = place('See:\n\n[[photo:1|10,20,300,400|red patch|\n500,20,700,400|beak]]\n\nIt drums.');
+    ok('a marker written over two lines is one marker', broken.text === `See:\n\n[[photo:${id}]]\n\nIt drums.` && broken.placed[0]?.marks.length === 2, JSON.stringify(broken));
     ok('one the answer stopped inside goes whole', ['Here.\n\n[[photo:1|10,20', 'Here.\n\n[[photo:1|10,20,300,400|red pa', 'Here.\n\n[[photo:1|10,20,300,400|red]'].every(t => place(t).text.trimEnd() === 'Here.'));
     ok('one in a list item or a table row leaves both whole', place('- Red [[photo:1|1,2,30,40|x]]\n- Blue').text.startsWith('- Red\n') && place('| a | b |\n|---|---|\n| c [[photo:1|1,2,30,40|x]] | d |').text.replace(/ +/g, ' ').startsWith('| a | b |\n|---|---|\n| c | d |'),
         JSON.stringify([place('- Red [[photo:1|1,2,30,40|x]]\n- Blue').text, place('| a | b |\n|---|---|\n| c [[photo:1|1,2,30,40|x]] | d |').text]));
@@ -870,6 +874,8 @@ if (client) {
     ok('no credit is written under it: a press opens it with the credit (photo-viewer-gates)', !/Ann Lee|CC BY|Wikimedia|<figcaption|<a /.test(html) && /aria-haspopup="dialog"/.test(html), html);
     const boxed = renderToStaticMarkup(React.createElement(client.ChatPhotoFigure, { photo: { ...photo, marks: [{ box: [0.1, 0.2, 0.4, 0.5], label: 'shark teeth' }] } }));
     ok('a part the answer pointed at is boxed on it, and named for a screen reader', /data-marked-box/.test(boxed) && />shark teeth</.test(boxed) && /alt="[^"]*shark teeth"/.test(boxed), boxed);
+    ok('nor one whose parts run over two lines, whole or arriving', client.withoutPhotoDrafts('The sign.\n\n[[photo:1|1,2,30,40|a|\n5,6,70,80|b [c]]]\n\nMore.', true) === 'The sign.\n\nMore.'
+        && client.withoutPhotoDrafts('The sign.\n\n[[photo:1|1,2,30,40|a|\n5,6', true) === 'The sign.\n\n');
     ok('a number still arriving with its boxes never shows', client.withoutPhotoDrafts('The sign.\n\n[[photo:1|100,200,3', true) === 'The sign.\n\n'
         && client.withoutPhotoDrafts('The sign.\n\n[[photo:1|100,200,300,400|red [top] patch]', true) === 'The sign.\n\n'
         && client.withoutPhotoDrafts('The sign.\n\n[[photo:1|100,200,300,400|red patch]]\n\nMore.') === 'The sign.\n\nMore.');

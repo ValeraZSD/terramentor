@@ -2264,6 +2264,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_chat_photos_conversation ON chat_photos(conversation_id);
   CREATE INDEX IF NOT EXISTS idx_chat_photos_hash ON chat_photos(file_hash);
 `);
+addColumnIfMissing('chat_photos', 'marks', 'TEXT');
 
 // "This is wrong" (server/itemReports.js): a learner's report on an item that
 // tests them. `item_key` is the item's ref (`q:<uuid>`, `fi:<id>`, `card:<id>`,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react';
@@ -172,13 +172,18 @@ function Viewer({ items, start, albumLabel, onClose }: {
     // Kept inside the album as it is now, should the message lose a picture while it is open.
     const at = albumIndex(view.at, count);
     const current = items[at];
+    const tap = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+    /** A tap waits for its second one; anything else asked for meanwhile ends the wait. */
+    const forgetTap = useCallback(() => { if (tap.current) clearTimeout(tap.current.timer); tap.current = null; }, []);
+    useEffect(() => forgetTap, [forgetTap]);
     const go = useCallback((next: number) => {
+        forgetTap();
         setView(v => {
             const from = albumIndex(v.at, count);
             const to = albumIndex(next, count);
             return to === from ? v : { at: to, cut: Math.abs(to - from) > 1 };
         });
-    }, [count]);
+    }, [count, forgetTap]);
 
     // The page's reading direction, read once: the album runs that way, like the strip.
     const rtl = useMemo(() => isRtl(), []);
@@ -197,9 +202,8 @@ function Viewer({ items, start, albumLabel, onClose }: {
     const fingers = useRef(new Map<number, { x: number; y: number }>());
     // The last press moved something or was a pinch: its click is not a tap.
     const dragged = useRef(false);
-    const tap = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
-    const forgetTap = () => { if (tap.current) clearTimeout(tap.current.timer); tap.current = null; };
-    useEffect(() => forgetTap, []);
+    // Not every browser says on a click what made it.
+    const byMouse = useRef(false);
     // Another picture starts at its fitted size.
     const [zoomFor, setZoomFor] = useState(at);
     if (zoomFor !== at) { setZoomFor(at); setZoom(FITTED); setDy(null); }
@@ -214,10 +218,27 @@ function Viewer({ items, start, albumLabel, onClose }: {
     /** Zoom to `s` about a point of the screen (its middle, by default), and settle there. */
     const zoomTo = (s: number, px = window.innerWidth / 2, py = window.innerHeight / 2) => {
         const fit = fitted();
+        forgetTap();
         setHeld(false);
         setZoom(z => settleZoom(zoomAt(z, Math.min(most(), Math.max(1, s)), px, py, fit), fit, screen()));
     };
-    const toggleZoom = (px?: number, py?: number) => (zoomed ? setZoom(FITTED) : zoomTo(tapZoom(fitted().width, ownWidth()), px, py));
+    /** Back to its fitted size. */
+    const refit = () => { forgetTap(); setHeld(false); setZoom(FITTED); };
+    const toggleZoom = (px?: number, py?: number) => (zoomed ? refit() : zoomTo(tapZoom(fitted().width, ownWidth()), px, py));
+
+    // The footer's height comes off the picture's, whatever it wraps to. Written
+    // on the dialog, and before the flight below: that measures the picture
+    // where it will stand, not before the footer took its room.
+    const footerRef = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const el = footerRef.current;
+        const measure = () => dialogRef.current?.style.setProperty('--viewer-footer', `${el?.offsetHeight ?? 0}px`);
+        measure();
+        if (!el) return;
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [at]);
 
     // The picture leaves its thumbnail and goes back to it. While the viewer is
     // open the thumbnail's place is empty: a page that still showed it under a
@@ -249,6 +270,9 @@ function Viewer({ items, start, albumLabel, onClose }: {
         // Once, as the viewer opens; the effect below follows the album.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+    // Gone sooner (asked twice): a viewer opened next must not meet this one's timer.
+    const endTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    useEffect(() => () => clearTimeout(endTimer.current), []);
     const placedFor = useRef(at);
     useLayoutEffect(() => {
         if (placedFor.current === at) return;
@@ -274,7 +298,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
         let gone = false;
         const end = () => { if (!gone) { gone = true; onClose(); } };
         flight.onfinish = end;
-        setTimeout(end, SHUT_MS + 150);
+        endTimer.current = setTimeout(end, SHUT_MS + 150);
     };
 
     // Who moves the strip: a hand (finger, wheel, trackpad) or the viewer
@@ -354,22 +378,33 @@ function Viewer({ items, start, albumLabel, onClose }: {
         return () => strip.removeEventListener('wheel', onWheel);
     }, [count]);
 
-    // An arrow that went away at the end of the album took the focus with it: keep it in the viewer.
+    // An arrow that went away (the album's end, a zoom), or a link or thumbnail
+    // out of reach while zoomed, took the focus with it: keep it in the viewer.
     useEffect(() => {
         const dialog = dialogRef.current;
-        if (dialog && !dialog.contains(document.activeElement)) dialog.focus({ preventScroll: true });
-    }, [at]);
+        const on = document.activeElement;
+        if (dialog && (!dialog.contains(on) || on?.closest('[inert]'))) dialog.focus({ preventScroll: true });
+    }, [at, zoomed]);
+    // The screen turned or changed size: a zoomed picture settles on the new one.
+    useEffect(() => {
+        const onResize = () => { if (!press.current?.does && !pinch.current) setZoom(z => settleZoom(z, fitted(), screen())); };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+        // Everything it reads is a ref or the window.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const onKeyDown = (e: React.KeyboardEvent) => {
         if (e.altKey || e.ctrlKey || e.metaKey) return;
         const by = e.key === '+' || e.key === '=' ? 1.5 : e.key === '-' || e.key === '_' ? 1 / 1.5 : 0;
         if (by) { e.preventDefault(); zoomTo(zoom.s * by); return; }
         if (e.shiftKey) return;
-        if (e.key === '0') { e.preventDefault(); setHeld(false); setZoom(FITTED); return; }
+        if (e.key === '0') { e.preventDefault(); refit(); return; }
         // The arrow keys look around a zoomed picture, by where they point.
         const [px, py] = e.key === 'ArrowLeft' ? [1, 0] : e.key === 'ArrowRight' ? [-1, 0] : e.key === 'ArrowUp' ? [0, 1] : e.key === 'ArrowDown' ? [0, -1] : [0, 0];
         if (zoomed && (px || py)) {
             e.preventDefault();
+            forgetTap();
             setHeld(false);
             setZoom(z => settleZoom({ ...z, x: z.x + px * KEY_PAN_PX, y: z.y + py * KEY_PAN_PX }, fitted(), screen()));
             return;
@@ -388,11 +423,12 @@ function Viewer({ items, start, albumLabel, onClose }: {
     onStageWheel.current = e => {
         e.preventDefault();
         if (closing.current || press.current?.does) return;
+        forgetTap();
         const px = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
-        const fit = fitted();
+        const place = fitted();
         const s = Math.min(most(), Math.max(1, zoom.s * Math.exp(-px * (e.ctrlKey ? 0.01 : 0.002))));
         setHeld(true);
-        setZoom(z => { const next = zoomAt(z, s, e.clientX, e.clientY, fit); return s <= 1 ? FITTED : s < ZOOMED_FROM ? next : settleZoom(next, fit, screen()); });
+        setZoom(z => { const next = zoomAt(z, s, e.clientX, e.clientY, place); return s <= 1 ? FITTED : s < ZOOMED_FROM ? next : settleZoom(next, place, screen()); });
     };
     useEffect(() => {
         const stage = stageRef.current;
@@ -416,6 +452,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
     // which follows it; a mouse has the arrows. Two fingers zoom.
     const onPointerDown = (e: React.PointerEvent) => {
         if (closing.current || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        byMouse.current = e.pointerType === 'mouse';
         if (e.isPrimary) {
             // A first finger again means the last one is gone, though its lift
             // never reached the stage: it no longer holds anything.
@@ -443,6 +480,9 @@ function Viewer({ items, start, albumLabel, onClose }: {
     };
     const onPointerMove = (e: React.PointerEvent) => {
         if (!fingers.current.has(e.pointerId)) return;
+        // The mouse button came up where this could not hear it (off the
+        // picture's part of the screen): it holds nothing any more.
+        if (e.pointerType === 'mouse' && !(e.buttons & 1)) { onPointerCancel(e); return; }
         fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
         const two = pinch.current;
         if (two) {
@@ -535,25 +575,11 @@ function Viewer({ items, start, albumLabel, onClose }: {
         const first = tap.current;
         if (first) {
             forgetTap();
-            if (Math.hypot(x - first.x, y - first.y) < DOUBLE_TAP_PX) { setHeld(false); toggleZoom(x, y); return; }
+            if (Math.hypot(x - first.x, y - first.y) < DOUBLE_TAP_PX) { toggleZoom(x, y); return; }
         }
-        const mouse = (e.nativeEvent as PointerEvent).pointerType === 'mouse';
-        const once = () => { tap.current = null; if (zoomed && mouse) { setHeld(false); setZoom(FITTED); } else requestClose(); };
+        const once = () => { tap.current = null; if (zoomed && byMouse.current) refit(); else requestClose(); };
         tap.current = { timer: setTimeout(once, DOUBLE_TAP_MS), x, y };
     };
-
-    // The footer's height comes off the picture's, whatever it wraps to.
-    const footerRef = useRef<HTMLDivElement>(null);
-    const [footerHeight, setFooterHeight] = useState(0);
-    useLayoutEffect(() => {
-        const el = footerRef.current;
-        if (!el) { setFooterHeight(0); return; }
-        const measure = () => setFooterHeight(el.offsetHeight);
-        measure();
-        const ro = new ResizeObserver(measure);
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, [at]);
 
     const offset = (rtl ? 1 : -1) * at * 100;
     // The pictures either side of the one shown are ready for a swipe; the rest wait.
@@ -561,11 +587,13 @@ function Viewer({ items, start, albumLabel, onClose }: {
     // A photo's name stands under it, over its credit; a file's along the top.
     const under = !!current.footer;
     const black = dy === null ? 1 : blackAt(dy, window.innerHeight);
-    // The words and controls go sooner than the black does.
-    const bars = { opacity: black * black };
+    // The words and controls are gone while the black still covers the page: two texts never stand on each other.
+    const bars = { opacity: Math.max(0, 1 - (1 - black) * 5) };
+    // A zoomed picture lies under the buttons, and it may be white.
+    const overPhoto = zoomed ? 'subtle' : 'quiet';
     const aside = zoomed ? { opacity: 0, pointerEvents: 'none' as const } : bars;
     const fades = dy === null && 'transition-opacity duration-200 motion-off:transition-none';
-    const maxHeight = `calc(100dvh - ${many ? '8.75rem' : '4.75rem'} - ${footerHeight}px - var(--safe-top) - var(--safe-bottom))`;
+    const maxHeight = `calc(100dvh - ${many ? '8.75rem' : '4.75rem'} - var(--viewer-footer, 0px) - var(--safe-top) - var(--safe-bottom))`;
     // A portal's events still bubble through the React tree, into the chat
     // panel's file drop; a file dragged over the viewer is not one for it.
     const noDrop = (e: React.DragEvent) => {
@@ -630,18 +658,21 @@ function Viewer({ items, start, albumLabel, onClose }: {
                             <IconLink
                                 href={current.src}
                                 download={current.download}
+                                variant={overPhoto}
                                 label={t("Download")}
                                 icon={<Download className="w-5 h-5" aria-hidden="true" />}
                             />
                         )}
                         {/* A finger pinches or taps twice; a mouse has a button that says it can. */}
                         <IconButton
+                            variant={overPhoto}
                             label={zoomed ? t("Zoom out") : t("Zoom in")}
                             icon={zoomed ? <ZoomOut className="w-5 h-5" aria-hidden="true" /> : <ZoomIn className="w-5 h-5" aria-hidden="true" />}
-                            onClick={() => { setHeld(false); toggleZoom(); }}
+                            onClick={() => toggleZoom()}
                             className="hidden can-hover:inline-flex"
                         />
                         <IconButton
+                            variant={overPhoto}
                             label={t("Close")}
                             icon={<X className="w-5 h-5" aria-hidden="true" />}
                             onClick={requestClose}
@@ -679,13 +710,15 @@ function Viewer({ items, start, albumLabel, onClose }: {
                                             <div
                                                 ref={i === at ? pictureRef : undefined}
                                                 data-viewer-picture={i === at ? '' : undefined}
+                                                // The keys and the buttons do all a press here does.
+                                                role="presentation"
                                                 onClick={onPictureClick}
                                                 className={cx(
-                                                    i === at && !held && 'transition-transform duration-200 ease-out motion-off:transition-none',
+                                                    i === at && !held && 'transition-[transform,--mark-zoom] duration-200 ease-out motion-off:transition-none',
                                                     zoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-out',
                                                 )}
                                                 style={i === at && (zoom !== FITTED || dy !== null)
-                                                    ? { transform: `translate(${zoom.x}px, ${zoom.y + (dy ?? 0)}px) scale(${zoom.s})` }
+                                                    ? { transform: `translate(${zoom.x}px, ${zoom.y + (dy ?? 0)}px) scale(${zoom.s})`, '--mark-zoom': zoom.s } as CSSProperties
                                                     : undefined}
                                             >
                                                 <MarkedImage
@@ -727,7 +760,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
 
                     {under && (
                         // Its padding is backdrop, as anywhere beside the picture; its words are not.
-                        <div ref={footerRef} data-viewer-around className={cx('relative shrink-0 px-4 pb-3 text-center text-white', fades)} style={aside} {...backdrop}>
+                        <div ref={footerRef} data-viewer-around className={cx('relative shrink-0 px-4 pb-3 text-center text-white', fades)} style={aside} inert={zoomed} {...backdrop}>
                             <h2 id={titleId} className="mx-auto line-clamp-2 w-fit max-w-prose text-base font-medium leading-6">{current.name}</h2>
                             <div data-viewer-footer className="mx-auto mt-0.5 w-fit max-w-full text-sm leading-6 opacity-75">{current.footer}</div>
                         </div>
@@ -743,6 +776,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                             data-album-strip
                             data-viewer-around
                             style={aside}
+                            inert={zoomed}
                             className="relative shrink-0 snap-x snap-mandatory overflow-x-auto px-4 pb-3 pt-1 [scrollbar-width:none]"
                             onScroll={onStripScroll}
                             {...stripHand}
