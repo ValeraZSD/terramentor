@@ -114,7 +114,9 @@ const AT_EDGE = 0.01;
  * than a pixel up to one, and the zoom then multiplied it.
  *
  * Drawn twice, its line and then its `words`: all the words lie over all the
- * lines, so no part's line runs through the name of another.
+ * lines, so no part's line runs through the name of another. The words' own
+ * line is transparent, in forced colours too, and never `visibility`: the
+ * viewer empties a photo's place with that, names included.
  */
 function Mark({ mark: { box, label }, spot, line, alone, words }: { mark: ImageMark; spot: LabelSpot; line: number; alone: boolean; words: boolean }) {
     const [inLeft, inTop, inRight, inBottom] = [box[0] < AT_EDGE, box[1] < AT_EDGE, box[2] > 1 - AT_EDGE, box[3] > 1 - AT_EDGE].map(Number);
@@ -125,7 +127,7 @@ function Mark({ mark: { box, label }, spot, line, alone, words }: { mark: ImageM
         <span
             aria-hidden="true"
             {...(words ? {} : { 'data-marked-box': true })}
-            className={`absolute box-content rounded-md border-solid ${words ? 'invisible pointer-events-none' : 'border-accent'}`}
+            className={`absolute box-content rounded-md border-solid ${words ? 'border-transparent forced-color-adjust-none pointer-events-none' : 'border-accent'}`}
             style={{
                 borderWidth: line,
                 padding: air,
@@ -144,7 +146,7 @@ function Mark({ mark: { box, label }, spot, line, alone, words }: { mark: ImageM
             {words && label && (
                 <span
                     dir="auto"
-                    className="visible absolute truncate rounded-md bg-accent px-1.5 py-0.5 text-xs font-medium text-white"
+                    className="absolute truncate rounded-md bg-accent px-1.5 py-0.5 text-xs font-medium text-white"
                     style={{
                         maxWidth: spot.max,
                         // Flush with the line's outside; one slid along counts from the part itself.

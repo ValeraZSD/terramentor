@@ -502,6 +502,7 @@ section('7. boxed parts');
     ok('the line has a white rim, seen on a dark photo', /box-shadow:0 0 0 1px rgba\(255, ?255, ?255/.test(one), one);
     const crossed = draw([{ box: [0.1, 0.2, 0.3, 0.6], label: 'first' }, { box: [0.3, 0.2, 0.5, 0.6], label: 'second' }]);
     ok('every name lies over every line: none runs through another part\'s name', count(crossed) === 2 && crossed.lastIndexOf('data-marked-box') < crossed.indexOf('>first<') && crossed.indexOf('>first<') < crossed.indexOf('>second<'), crossed);
+    ok('a name hides with its photo: nothing in the frame sets its own visibility', !/class="[^"]*\b(?:in)?visible\b/.test(crossed) && !/visibility/.test(crossed), crossed);
     ok('no parts, no box', count(draw(undefined)) === 0 && count(draw([])) === 0);
 }
 
