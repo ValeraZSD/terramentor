@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { api } from '../../api';
 import Modal from '../Modal';
 import { Button } from '../ui/Button';
+import { useStore } from '../../store';
 import type { LiveHelpLevel, LiveRecordEntry } from './liveTypes';
 
 /** "1:05" from the session's start. */
@@ -42,6 +43,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
     onDeleted: () => void;
 }) {
     const { t } = useTranslation();
+    const showConfirm = useStore(s => s.showConfirm);
     const [entries, setEntries] = useState<LiveRecordEntry[] | null>(null);
     const [failed, setFailed] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -62,6 +64,13 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
     const markName = (k: string) => (k === 'point' ? t("a dot") : k === 'ring' ? t("a ring") : k === 'arrow' ? t("an arrow") : k === 'label' ? t("a caption") : k);
 
     const remove = async () => {
+        const sure = await showConfirm({
+            title: t("Delete this record"),
+            message: t("This cannot be undone."),
+            confirmLabel: t("Delete"),
+            variant: 'danger',
+        });
+        if (!sure) return;
         setDeleting(true);
         setDeleteFailed(false);
         try { await api.liveRecordDelete(id); onDeleted(); }

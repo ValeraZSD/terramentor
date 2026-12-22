@@ -58,12 +58,22 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
     // The box around the list, not the list: the list's own width changes with its scrollbar,
     // which the button's shape can bring in and take away.
     const boxRef = useRef<HTMLDivElement>(null);
+    const headingRef = useRef<HTMLHeadingElement>(null);
     const px = useElementWidth(boxRef);
     const words = px >= WORDS_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
 
+    // A deleted record takes its row's button with it, so the dialog has nothing to give focus
+    // back to: it goes to the list's heading instead of the top of the page.
+    const focusHeading = useRef(false);
+    useEffect(() => {
+        if (open || !focusHeading.current) return;
+        focusHeading.current = false;
+        headingRef.current?.focus({ preventScroll: true });
+    }, [open]);
+
     return (
         <div ref={boxRef}>
-            <h3 className="mb-1 text-sm font-semibold text-normal">{t("Past sessions")}</h3>
+            <h3 ref={headingRef} tabIndex={-1} className="mb-1 text-sm font-semibold text-normal outline-none">{t("Past sessions")}</h3>
             <ul className="grid max-h-72 grid-cols-[minmax(0,1fr)_auto_auto] divide-y divide-line overflow-y-auto">
                 {sessions.map((s) => {
                     const minutes = Math.round(s.liveMs / 60000);
@@ -82,7 +92,7 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                             {s.recorded && (
                                 <div className="flex justify-end ps-3">
                                     {/* One element in both shapes, so focus stays on it when the width changes. */}
-                                    <Button size="sm" variant="neutral" className={words ? undefined : 'touch:min-w-11'} aria-label={t("Open record")} title={words ? undefined : t("Open record")} onClick={() => setOpen(s)}>
+                                    <Button size="sm" variant="neutral" className={words ? undefined : 'touch:min-w-11'} aria-label={`${t("Open record")}, ${when(s.startedAt)}`} title={words ? undefined : t("Open record")} onClick={() => setOpen(s)}>
                                         {words ? t("Open record") : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
                                     </Button>
                                 </div>
@@ -98,7 +108,14 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                     title={t("Session of {{when}}", { when: when(open.startedAt) })}
                     onClose={() => setOpen(null)}
                     // A deletion that ends after its dialog was closed and another record opened leaves that one open.
-                    onDeleted={() => { onRecordGone(open.id); setOpen(o => (o?.id === open.id ? null : o)); }}
+                    onDeleted={() => {
+                        onRecordGone(open.id);
+                        setOpen(o => {
+                            if (o?.id !== open.id) return o;
+                            focusHeading.current = true;
+                            return null;
+                        });
+                    }}
                 />
             )}
         </div>
