@@ -12,7 +12,8 @@ import ProgressBar from './ui/ProgressBar';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, formatInterval, spokenInterval, requeueAt, isStaleUndo, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, requeueAt, isStaleUndo, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { comesBackIn, longestComesBack } from '../utils/comesBack';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
@@ -194,7 +195,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                     <div className="w-20 h-20 mx-auto bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mb-4">
                         <ThumbsUp className="w-10 h-10 text-green-500" />
                     </div>
-                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t("Session Complete!")}</h2>
+                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t("Session complete")}</h2>
                     <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: flashcards.length, length: flashcards.length })}</p>
 
                     <div className="flex gap-3 mt-8 justify-center">
@@ -202,7 +203,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                             {t("Done")}
                         </Button>
                         <Button variant="primary" onClick={() => queue.reset()}>
-                            {t("Study Again")}
+                            {t("Study again")}
                         </Button>
                     </div>
                 </div>
@@ -307,7 +308,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                 : t("How well did you know this?")}
                         </p>
                     )}
-                    <div className="relative">
+                    <div data-rating-row className="relative">
                     {!queue.flipped && (
                         <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => queue.setFlipped(true)}
                             className="absolute inset-0 z-10 h-full">
@@ -315,7 +316,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                         </Button>
                     )}
                     <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} aria-hidden={!queue.flipped}
-                        className={`flex gap-2 outline-none ${queue.flipped ? '' : 'invisible'}`}>
+                        data-rating-grid={notDueYet ? undefined : ''}
+                        className={`${notDueYet ? 'flex gap-2 ' : ''}outline-none ${queue.flipped ? '' : 'invisible'}`}>
                         {ratings.map(rating => {
                             const days = notDueYet ? 0 : computeNextInterval(currentCard, rating, new Date(), retention).intervalDays;
                             return (
@@ -324,14 +326,13 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                 rating={rating}
                                 label={notDueYet && rating === 'good' ? t("Knew it") : undefined}
                                 when={notDueYet
-                                    // In words here: "<10m" beside "3.3mo" read as the
-                                    // run's own verdict, when one is the run re-asking
-                                    // and the other is the date the card already had.
+                                    // Not two intervals: one is the run re-asking, the
+                                    // other the date the card already had.
                                     ? (rating === 'again'
                                         ? t("Back in this run")
                                         : t("Still due {{day}}", { day: dayLabel(currentCard.next_review ?? '') }))
-                                    : formatInterval(days, t)}
-                                spoken={notDueYet ? undefined : spokenInterval(days, t)}
+                                    : comesBackIn(days)}
+                                reserve={notDueYet ? undefined : longestComesBack()}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 // A rating that writes waits for the computer; a

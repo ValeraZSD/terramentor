@@ -702,29 +702,27 @@ export function isReportedCard(card: { next_review?: string | null }): boolean {
  *
  * `days` is fractional, from `computeNextInterval`.
  *
- * The units are `t` keys so a Russian reader gets "17 дн." and not "17d"; called
- * without `t` it prints the English shorthand (this module is also run by
- * `srs-gates.mjs` with no i18n behind it, and those assertions are on that text).
+ * This is the compact form a connected AI model is sent. A screen says it in
+ * words (`comesBackIn` in `comesBack.ts`).
  */
-export function formatInterval(days: number, t?: TFunction): string {
+export function formatInterval(days: number): string {
     const { unit, n } = intervalStep(days);
     switch (unit) {
-        case 'minutes': return t ? t("<{{n}}m", { n }) : `<${n}m`;
-        case 'hours': return t ? t("<{{n}}h", { n }) : `<${n}h`;
-        case 'days': return t ? t("{{n}}d", { n }) : `${n}d`;
-        case 'months': return t ? t("{{n}}mo", { n }) : `${n}mo`;
-        default: return t ? t("{{n}}y", { n }) : `${n}y`;
+        case 'minutes': return `<${n}m`;
+        case 'hours': return `<${n}h`;
+        case 'days': return `${n}d`;
+        case 'months': return `${n}mo`;
+        default: return `${n}y`;
     }
 }
 
 /**
- * The same interval in words, for a screen reader: "1.8mo" is read letter by
- * letter and "<10m" as "less than 10 m". The number is the one the button
- * shows, so what is heard and what is seen never disagree.
+ * The length of an interval in words, for a sentence that already has its own
+ * "in" (a rating button's hint, "next review in 2 months"). The number is the one the rating button
+ * shows (`plainStep`), so the button and the line after it never disagree.
  */
 export function spokenInterval(days: number, t: TFunction): string {
-    const { unit, n } = intervalStep(days);
-    const count = Number(n);
+    const { unit, n: count } = plainStep(days);
     switch (unit) {
         case 'minutes': return t("{{count}} minutes or less", { count });
         case 'hours': return t("{{count}} hours or less", { count });
@@ -732,6 +730,18 @@ export function spokenInterval(days: number, t: TFunction): string {
         case 'months': return t("{{count}} months", { count });
         default: return t("{{count}} years", { count });
     }
+}
+
+/**
+ * An interval as a person says it: a whole number and its unit. Days up to a
+ * month, where one day more is a real difference between two ratings; months up
+ * to two years, because "in 1 year" for both 12 and 17 months says too little.
+ */
+export function plainStep(days: number): { unit: 'minutes' | 'hours' | 'days' | 'months' | 'years'; n: number } {
+    const { unit, n } = intervalStep(days);
+    if (unit === 'minutes' || unit === 'hours' || unit === 'days') return { unit, n: Number(n) };
+    const months = Math.round(days / 30.44);
+    return months < 24 ? { unit: 'months', n: months } : { unit: 'years', n: Math.round(days / 365.25) };
 }
 
 /** Which unit an interval is written in, and its number as written. */

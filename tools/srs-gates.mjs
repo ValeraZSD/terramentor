@@ -53,7 +53,7 @@ await esbuild.build({
 
 const srs = await import(pathToFileURL(out).href);
 const {
-    computeSrsUpdate, computeNextInterval, formatInterval, appDifficultyFromFsrs,
+    computeSrsUpdate, computeNextInterval, formatInterval, plainStep, appDifficultyFromFsrs,
     REQUEST_RETENTION, DEFAULT_EASE, SRS_STATE_FIELDS, srsSnapshot,
     requeueAt, isInLearning, CARD_STATE, LEARNING_STEPS, RELEARNING_STEPS,
     retentionVerdict, MIN_VERDICT_REVIEWS, VERDICT_BAND,
@@ -391,12 +391,16 @@ check('a whole day is still a day, not 24h, and carries no "<"', formatInterval(
 check('nothing day-scale or longer is hedged',
     [3, 14, 29, 45, 400].every(d => !formatInterval(d).startsWith('<')),
     [3, 14, 29, 45, 400].map(d => formatInterval(d)).join(' '));
-// The units are `t` keys: given a translator they come out of it, and every
-// interpolated number is a string, so a locale's separator is its own business.
-const fakeT = (key, { n }) => key.replace('{{n}}', `[${n}]`);
-check('with a translator, every unit goes through it',
-    [1 / 1440, 1 / 24, 17, 45, 400].map(d => formatInterval(d, fakeT)).join(' ') === '<[1]m <[1]h [17]d [1.5]mo [1.1]y',
-    [1 / 1440, 1 / 24, 17, 45, 400].map(d => formatInterval(d, fakeT)).join(' '));
+// What a screen says instead: whole numbers a person would say, days kept
+// apart up to a month, months up to two years.
+const plain = (d) => { const { n, unit } = plainStep(d); return `${n} ${unit}`; };
+check('plain words: whole numbers only', [1.8 * 30.44, 45, 400, 1000].every(d => Number.isInteger(plainStep(d).n)),
+    [1.8 * 30.44, 45, 400, 1000].map(plain).join(', '));
+check('plain words: 1.8 months is 2 months', plain(1.8 * 30.44) === '2 months', plain(1.8 * 30.44));
+check('plain words: days stay apart under a month', plain(12) === '12 days' && plain(16) === '16 days' && plain(29) === '29 days');
+check('plain words: months up to two years, then years', plain(30) === '1 months' && plain(400) === '13 months' && plain(715) === '23 months'
+    && plain(730) === '2 years' && plain(1100) === '3 years', [30, 400, 715, 730, 1100].map(plain).join(', '));
+check('plain words: the ladder in minutes and hours', plain(1 / 1440) === '1 minutes' && plain(10 / 1440) === '10 minutes' && plain(0.5) === '12 hours');
 
 // ---- undo: the snapshot must cover everything a review writes ---------------
 //

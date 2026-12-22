@@ -1536,6 +1536,20 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         reviewKeys.close();
     }
 
+    // The sentence is written around a whole phrase ("in 9 minutes", "9분 후"),
+    // so the view says the wait in the learner's language, never as "<9m".
+    for (const [language, expected] of [['en', /2 cards are still being learned and come back in 9 minutes\./], ['ko', /9분 후 다시 나와요/]]) {
+        const opened = { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': language } } };
+        const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyInMinutes: 9 } }));
+        try {
+            await waitingView.until(() => waitingView.doc.querySelector('.outcome-title'));
+            const said = waitingView.doc.querySelector('.outcome')?.textContent ?? '';
+            ok(`cards still being learned: when they come back is said in words (${language})`, expected.test(said), said);
+        } finally {
+            waitingView.close();
+        }
+    }
+
     const stubSeq = { type: 'sequence', question: 'Order the steps.', items: ['same', 'same', 'z'] };
     const stubMc = { type: 'multiple_choice', question: 'Pick one.', options: ['a', 'b'] };
     const stubCheck = (name) => {
@@ -1644,7 +1658,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         { result: { _meta: { 'terramentor/nothing': 'no_cards' }, content: [{ type: 'text', text: 'Nothing is due today.' }] } }, () => answerWith({}), { frameFocused: true });
     try {
         await nothingDue.until(() => nothingDue.doc.querySelector('.title'));
-        ok('the "No Cards Due" screen takes focus when it appears', nothingDue.doc.activeElement?.textContent === 'No Cards Due', nothingDue.doc.activeElement?.outerHTML.slice(0, 120));
+        ok('the "No cards due" screen takes focus when it appears', nothingDue.doc.activeElement?.textContent === 'No cards due', nothingDue.doc.activeElement?.outerHTML.slice(0, 120));
     } finally {
         nothingDue.close();
     }

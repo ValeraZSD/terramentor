@@ -8,8 +8,6 @@
 // `tools/i18n-gates.mjs` fails if this file and en.json disagree.
 
 const enPlurals: Record<string, string> = {
-    " ({{answers}} answers)_one": " ({{answers}} answer)",
-    " ({{answers}} answers)_other": " ({{answers}} answers)",
     "…and {{count}} more files not added._one": "…and {{count}} more file not added.",
     "…and {{count}} more files not added._other": "…and {{count}} more files not added.",
     "· {{count}} generations_one": "· {{count}} generation",
@@ -56,7 +54,7 @@ const enPlurals: Record<string, string> = {
     "{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score._other": "{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.",
     "{{count}} answers_one": "{{count}} answer",
     "{{count}} answers_other": "{{count}} answers",
-    "{{count}} cards are still being learned and come back {{readyIn}}._one": "{{count}} card are still being learned and come back {{readyIn}}.",
+    "{{count}} cards are still being learned and come back {{readyIn}}._one": "{{count}} card is still being learned and comes back {{readyIn}}.",
     "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} cards are still being learned and come back {{readyIn}}.",
     "{{count}} cards met_one": "{{count}} card met",
     "{{count}} cards met_other": "{{count}} cards met",

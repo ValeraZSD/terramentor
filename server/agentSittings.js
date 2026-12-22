@@ -527,7 +527,7 @@ export function reviewNext(token, { anyway = false } = {}) {
     for (const at of s.pending.values()) if (soonest === null || at < soonest) soonest = at;
     return {
         kind: 'review', ...reviewCounts(s), done: true,
-        ...(soonest !== null ? { waiting: { count: s.pending.size, readyIn: formatInterval(Math.max(0, soonest - now) / 86_400_000) } } : {}),
+        ...(soonest !== null ? { waiting: { count: s.pending.size, readyInMinutes: Math.max(1, Math.ceil((soonest - now) / 60_000)) } } : {}),
     };
 }
 

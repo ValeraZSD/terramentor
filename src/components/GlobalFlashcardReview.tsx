@@ -4,7 +4,9 @@ import { usePortalAccent } from '../hooks/usePortalAccent';
 import { focusIsLost } from '../utils/a11y';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useInertPage } from '../hooks/useInertPage';
-import { usePhysicalKeyboard } from '../utils/platform';
+import { useCanHover, usePhysicalKeyboard } from '../utils/platform';
+import { comesBackIn, longestComesBack } from '../utils/comesBack';
+import { usePhoneNav } from '../hooks/usePhoneNav';
 import { api } from '../api';
 import { Flashcard } from '../types';
 import { parseCardMedia } from './CardMedia';
@@ -14,13 +16,14 @@ import { useStore } from '../store';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, formatInterval, spokenInterval, requeueAt, isStaleUndo, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, requeueAt, isStaleUndo, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
 import {
     ArrowLeft, RotateCcw, Brain,
     BookOpen, ChevronRight, CheckCircle2, Check,
-    Loader2, SkipForward, Pencil, Undo2, CircleStop
+    Loader2, SkipForward, Pencil, Undo2, CircleStop, MoreVertical
 } from 'lucide-react';
 import { Button, IconButton } from './ui/Button';
+import { MenuPopover, MenuItem, menuTriggerKeys } from './ui/Popover';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import ProgressBar from './ui/ProgressBar';
 import { RatingButton } from './flashcards/RatingButton';
@@ -119,9 +122,8 @@ const SURFACE = 'fixed inset-0 z-[45] safe-p-0 flex flex-col overflow-hidden pag
 /** The session's own screens (cards waiting, paused, complete) are the whole
  *  screen and are pressed on a phone: their actions stack at full width, lg. */
 const SESSION_ACTION = { size: 'lg', block: true } as const;
-/** The header's tools hide their words on a phone, so each one keeps a square
- *  touch target there. */
-const SESSION_TOOL = { size: 'sm', variant: 'quiet', className: 'shrink-0 touch:min-w-11' } as const;
+/** The header's tools, each an icon with its word. */
+const SESSION_TOOL = { size: 'sm', variant: 'quiet', className: 'shrink-0' } as const;
 
 /**
  * …and it is rendered at the end of the BODY, never where it was written.
@@ -139,7 +141,7 @@ const SESSION_TOOL = { size: 'sm', variant: 'quiet', className: 'shrink-0 touch:
  * containing block, and a surface that claims the screen must not depend on
  * which screen opened it.
  */
-function SessionSurface({ className = '', label, children }: { className?: string; label: string; children: ReactNode }) {
+function SessionSurface({ className = '', label, onBack, children }: { className?: string; label: string; onBack: () => void; children: ReactNode }) {
     const { anchor, accent } = usePortalAccent(true);
     // It covers the whole page, so it keeps the keyboard the way a dialog does:
     // focus in, Tab kept inside (it walked out onto the hidden page behind),
@@ -147,14 +149,16 @@ function SessionSurface({ className = '', label, children }: { className?: strin
     // `aria-modal` dialog: the session keys stand down whenever a modal is
     // open (the card editor over the session), so marking the session itself
     // modal would switch Space and 1-4 off. No Escape: closing is the back
-    // arrow, and a session is not something a stray key should end.
+    // arrow, and a session is not something a stray key should end. The
+    // phone's own Back is that arrow: without `onBack` it left the page under
+    // the session instead of the session.
     // `data-owns-keyboard` keeps the app-wide `c` / `a` from opening a panel
     // UNDER the session and taking focus out of it.
     // The page behind is inert as well: a screen reader's browse mode moves by
     // its own keys, not by Tab, and walked out onto the page and pressed it.
     useInertPage(true);
     const surfaceRef = useRef<HTMLDivElement>(null);
-    useDialogFocus(true, surfaceRef);
+    useDialogFocus(true, surfaceRef, { onBack });
     return (
         <>
             <span ref={anchor} hidden aria-hidden="true" />
@@ -212,16 +216,15 @@ function CardChip({ tone, children }: { tone: ChipTone; children: React.ReactNod
 }
 
 /**
- * "in about 4 minutes" — the only place in this app that counts DOWN.
+ * "in 4 minutes" — the only place in this app that counts DOWN.
  *
- * Rounded up and hedged on purpose: the exact second is not information the
- * learner can act on, and a countdown ticking through 0:03, 0:02 invites them to
- * sit and watch it, which is precisely the behaviour the learn-ahead limit
- * exists to avoid.
+ * Rounded up on purpose: the exact second is not information the learner can
+ * act on, and a countdown ticking through 0:03, 0:02 invites them to sit and
+ * watch it, which is precisely the behaviour the learn-ahead limit exists to
+ * avoid.
  */
 function readyIn(at: number, now: number): string {
-    const mins = Math.max(1, Math.ceil((at - now) / 60_000));
-    return mins === 1 ? 'in about a minute' : `in about ${mins} minutes`;
+    return comesBackIn(Math.max(1, Math.ceil((at - now) / 60_000)) / 1440);
 }
 
 /** Higher difficulty = harder card (the app's 0-5 display value, derived from
@@ -235,6 +238,17 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // Keycaps are named only when the keys do something (`key_shortcuts`).
     const keyShortcuts = useStore(s => s.keyShortcuts);
     const hasKeyboard = usePhysicalKeyboard() && keyShortcuts;
+    // A phone, or any screen used with a finger: one way out, Undo, and the rest
+    // in a menu with its words. A mouse on a wider window keeps every tool on
+    // the row.
+    const phone = usePhoneNav();
+    const canHover = useCanHover();
+    const compact = phone || !canHover;
+    const [moreOpen, setMoreOpen] = useState(false);
+    const moreRef = useRef<HTMLButtonElement>(null);
+    // A window made wider takes the menu away: its open state goes too, or the
+    // review keys would stay off with nothing on screen to close.
+    useEffect(() => { if (!compact) setMoreOpen(false); }, [compact]);
     const sessionLabel = title ?? t("Flashcard Review");
     // A rating needs the computer: greyed out while it cannot be reached (the
     // line at the top says why), flipping and reading still work. Not kept for
@@ -248,6 +262,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [loadError, setLoadError] = useState<unknown>(null);
     const [skipped, setSkipped] = useState(0);
     const [removed, setRemoved] = useState(0);
+    /** Reported cards moved past: out of the session, but not reviewed. */
+    const [passed, setPassed] = useState(0);
     const [editing, setEditing] = useState(false);
     const [endedEarly, setEndedEarly] = useState(false);
     const [results, setResults] = useState<Record<ReviewRating, number>>({
@@ -290,7 +306,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             setCards(dueCards);
         } catch (e: any) {
             // On screen, with a way to try again. A toast alone left `cards`
-            // empty, and an empty session reads as "No Cards Due".
+            // empty, and an empty session reads as "No cards due".
             setLoadError(e ?? new Error(''));
         } finally {
             setLoading(false);
@@ -430,6 +446,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 setResults(prev => ({ ...prev, [step.rating]: Math.max(0, prev[step.rating] - 1) }));
             } else if (step.kind === 'skip') {
                 setSkipped(n => Math.max(0, n - 1));
+            } else if (step.kind === 'pass') {
+                setPassed(n => Math.max(0, n - 1));
             }
             // Popped only once the restore has landed: a failed write leaves the
             // step on the stack and the screen still describing the truth.
@@ -467,6 +485,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const handlePass = () => {
         if (writing.current) return;
         undoSteps.current.push({ kind: 'pass', index: queue.index });
+        setPassed(n => n + 1);
         queue.advance();
     };
 
@@ -500,7 +519,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // would act on the hidden card End session left the queue on. Undo
         // alone stays on the Complete screen of a session that ran out: it is
         // the only way back from a mis-tap on the last card.
-        enabled: !editing && (cardOnScreen || undoFromComplete),
+        // The More menu's rows own the keys while it is open.
+        enabled: !editing && !moreOpen && (cardOnScreen || undoFromComplete),
         flipped: queue.flipped,
         onFlip: () => { if (cardOnScreen) queue.setFlipped(f => !f); },
         onRate: cardOnScreen ? (i) => confirmRate.press(RATING_ORDER[i], () => handleRate(RATING_ORDER[i])) : undefined,
@@ -517,7 +537,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
     if (loading) {
         return (
-            <SessionSurface label={sessionLabel}>
+            <SessionSurface label={sessionLabel} onBack={onClose}>
                 <div className="flex-1 flex items-center justify-center">
                     <div className="text-center">
                         <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
@@ -530,7 +550,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
     if (loadError !== null) {
         return (
-            <SessionSurface label={sessionLabel} className="items-center justify-center safe-p-8">
+            <SessionSurface label={sessionLabel} onBack={onClose} className="items-center justify-center safe-p-8">
                 <LoadFailed title={t("Couldn't load your cards")} waiting={t("Waiting for your cards")} error={loadError} onRetry={loadDueCards} onClose={onClose} />
             </SessionSurface>
         );
@@ -538,7 +558,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
     if (waiting) {
         return (
-            <SessionSurface label={sessionLabel} className="items-center justify-center safe-p-8">
+            <SessionSurface label={sessionLabel} onBack={onClose} className="items-center justify-center safe-p-8">
                 <div className="max-w-sm w-full text-center space-y-5">
                     <div className="w-20 h-20 mx-auto rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-700">
                         <RotateCcw className="w-10 h-10 text-slate-400" aria-hidden="true" />
@@ -578,27 +598,26 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     if (sessionComplete) {
         const totalReviewed = results.again + results.hard + results.good + results.easy;
         // Three states reached this screen and only two messages existed, so
-        // ending a session early with nothing reviewed announced "No Cards Due
+        // ending a session early with nothing reviewed announced "No cards due
         // - all flashcards are up to date", which is the one thing that is
         // certainly false: the cards are still due, the learner just left. It
         // also offered no way back in, because the resume button was gated on
         // having reviewed something - so a mis-tapped End session read as an
         // empty deck and stranded you on Done.
-        const nothingDue = cards.length === 0;
         const remaining = cards.length - queue.reviewedCount;
-        const stoppedShort = !nothingDue && endedEarly && !queue.isComplete && remaining > 0;
+        const stoppedShort = cards.length > 0 && endedEarly && !queue.isComplete && remaining > 0;
         // Cards finished, not buttons pressed. With a (re)learning ladder one
         // card can take three or four answers, and "you reviewed 92 flashcards"
-        // out of a deck of 88 is a number that cannot be true. The answer count
-        // is still worth having — it is the work done — so it rides along in
-        // brackets, and only when the two actually differ.
-        const finished = queue.reviewedCount;
-        const reviewedLine = t("You reviewed {{count}} flashcards", { count: finished })
-            + (totalReviewed > finished ? t(" ({{answers}} answers)", { count: totalReviewed, answers: totalReviewed }) : '')
-            + (skipped > 0 ? t(", skipped {{skipped}}", { skipped }) : '')
-            + (removed > 0 ? t(", deleted {{removed}}", { removed }) : '');
+        // out of a deck of 88 is a number that cannot be true. A card deleted
+        // or reported on the way was not reviewed. One whole sentence and no
+        // more: fragments glued after it ("(9 answers), skipped 1") fit no
+        // other language, and the answers are counted in the tiles below.
+        const finished = Math.max(0, queue.reviewedCount - removed - passed);
+        const reviewedLine = finished > 0 ? t("You reviewed {{count}} flashcards", { count: finished }) : null;
+        // Nothing came, or everything that came was deleted or reported unanswered.
+        const nothingDue = cards.length === 0 || (!stoppedShort && finished === 0 && totalReviewed === 0);
         return (
-            <SessionSurface label={sessionLabel} className="items-center justify-center safe-p-8 overflow-y-auto">
+            <SessionSurface label={sessionLabel} onBack={onClose} className="items-center justify-center safe-p-8 overflow-y-auto">
                 <div className="max-w-md w-full text-center space-y-6">
                     <div className={`w-24 h-24 mx-auto rounded-full flex items-center justify-center ${totalReviewed > 0 && !stoppedShort ? 'bg-emerald-100 dark:bg-emerald-900/30' : 'bg-slate-100 dark:bg-slate-700'}`}>
                         {stoppedShort ? (
@@ -612,16 +631,17 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
                     <div>
                         <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-                            {nothingDue ? t("No Cards Due") : stoppedShort ? t("Session Paused") : t("Session Complete!")}
+                            {nothingDue ? t("No cards due") : stoppedShort ? t("Session paused") : t("Session complete")}
                         </h2>
-                        <p className="text-slate-500 dark:text-slate-400 mt-2">
-                            {nothingDue
-                                ? t("All flashcards are up to date. Check back later!")
-                                : stoppedShort
-                                    ? `${t("{{count}} cards still due", { count: remaining })}${totalReviewed > 0 ? `. ${reviewedLine}` : ''}`
-                                    : reviewedLine
-                            }
-                        </p>
+                        {(nothingDue || reviewedLine) && (
+                            <p className="text-slate-500 dark:text-slate-400 mt-2">
+                                {nothingDue ? t("All flashcards are up to date. Check back later!") : reviewedLine}
+                            </p>
+                        )}
+                        {/* Its own line: two counts are two sentences. */}
+                        {stoppedShort && (
+                            <p className="text-slate-500 dark:text-slate-400 mt-1">{t("{{count}} cards still due", { count: remaining })}</p>
+                        )}
                     </div>
 
                     {totalReviewed > 0 && (
@@ -641,7 +661,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                     )}
 
                     <div className="flex flex-col gap-2 max-w-xs mx-auto">
-                        {/* Resuming is not "Review Again": the queue still holds
+                        {/* Resuming is not "Review again": the queue still holds
                             its position and its history, so going back in must
                             not reload and restart at card 1. */}
                         {stoppedShort ? (
@@ -657,17 +677,25 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                     queue.reset();
                                     setSkipped(0);
                                     setRemoved(0);
+                                    setPassed(0);
                                     setEndedEarly(false);
                                     setResults({ again: 0, hard: 0, good: 0, easy: 0 });
                                     loadDueCards();
                                 }}
                             >
-                                {t("Review Again")}
+                                {t("Review again")}
                             </Button>
                         )}
                         <Button {...SESSION_ACTION} onClick={onComplete}>
                             {t("Done")}
                         </Button>
+                        {/* A mis-tap on the last card: with keys, Z takes it back
+                            from here; without them this is the only way. */}
+                        {undoFromComplete && !hasKeyboard && (
+                            <Button {...SESSION_ACTION} variant="quiet" onClick={() => void handleUndo()} busy={undoing} disabled={down}>
+                                {undoSteps.current[undoSteps.current.length - 1]?.kind === 'rate' ? t("Undo the last rating") : t("Undo")}
+                            </Button>
+                        )}
                     </div>
                 </div>
             </SessionSurface>
@@ -679,16 +707,16 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const progressPercent = cards.length > 0 ? Math.round((queue.reviewedCount / cards.length) * 100) : 0;
 
     return (
-        <SessionSurface label={sessionLabel}>
+        <SessionSurface label={sessionLabel} onBack={onClose}>
             {/* Header. ONE row, not a title over a subtitle: the second line
                 cost 16px of a screen whose scarcest resource is vertical space,
                 to repeat a word ("Flashcard Review") that the four rating
                 buttons at the bottom already make obvious. The count is the
                 part worth keeping, so it moves up onto the row. */}
-            <div className="flex items-center gap-2 px-2 py-1.5 sm:px-6 sm:py-3 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shrink-0">
+            <div data-review-header className="flex items-center gap-2 px-2 py-1.5 sm:px-6 sm:py-3 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shrink-0">
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                     <IconButton size="sm" onClick={onClose} label={t("Close review")} icon={<ArrowLeft className="w-5 h-5" />} />
-                    <Brain className="w-5 h-5 text-accent-fg shrink-0" aria-hidden="true" />
+                    <Brain className="hidden sm:block w-5 h-5 text-accent-fg shrink-0" aria-hidden="true" />
                     <h2 className="font-semibold text-slate-900 dark:text-white hidden sm:inline shrink-0 truncate">
                         {title ?? t("Flashcard Review")}
                     </h2>
@@ -736,52 +764,75 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             onClick={() => void handleUndo()}
                             busy={undoing}
                             disabled={down}
-                            // The label is `hidden sm:inline`, so on a phone the
-                            // button is an icon and a title attribute — neither
-                            // of which a screen reader announces.
                             aria-label={t("Undo the last rating")}
                             title={t("Go back to the previous card and take back its rating")}
                             icon={<Undo2 className="w-4 h-4" aria-hidden="true" />}
                         >
-                            <span className="hidden sm:inline">{t("Undo")}</span>
+                            {t("Undo")}
                         </Button>
                     )}
-                    {/* Fixing a card where you met it. A bad card is only ever
-                        noticed mid-review, and "remember to fix it later" means
-                        never. */}
-                    <Button
-                        {...SESSION_TOOL}
-                        onClick={() => setEditing(true)}
-                        title={t("Edit or delete this card")}
-                        aria-label={t("Edit or delete this card")}
-                        icon={<Pencil className="w-4 h-4" aria-hidden="true" />}
-                    >
-                        <span className="hidden sm:inline">{t("Edit")}</span>
-                    </Button>
-                    <Button
-                        {...SESSION_TOOL}
-                        onClick={handleSkip}
-                        title={t("Skip this card")}
-                        aria-label={t("Skip this card")}
-                        icon={<SkipForward className="w-4 h-4" aria-hidden="true" />}
-                    >
-                        <span className="hidden sm:inline">{t("Skip")}</span>
-                    </Button>
-                    {/* The icon is not decoration here. Every button in this row
-                        hides its label below `sm:`, so a button with no icon
-                        renders as an EMPTY 44px tap target on a phone — present,
-                        pressable, invisible. This one shipped without one. */}
-                    <Button
-                        {...SESSION_TOOL}
-                        onClick={() => setEndedEarly(true)}
-                        // No aria-label: it would read "End this review session"
-                        // over a visible "End session" that a voice user says.
-                        // Below `sm:` the label is hidden and the title names it.
-                        title={t("End this review session")}
-                        icon={<CircleStop className="w-4 h-4" aria-hidden="true" />}
-                    >
-                        <span className="hidden sm:inline">{t("End session")}</span>
-                    </Button>
+                    {compact ? (
+                        <>
+                            <IconButton
+                                ref={moreRef}
+                                size="sm"
+                                label={t("More")}
+                                tooltip={false}
+                                icon={<MoreVertical className="w-5 h-5" />}
+                                aria-haspopup="menu"
+                                aria-expanded={moreOpen}
+                                onClick={() => setMoreOpen(o => !o)}
+                                onKeyDown={menuTriggerKeys(() => setMoreOpen(true))}
+                            />
+                            <MenuPopover open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={t("More")} align="end">
+                                <MenuItem icon={<Pencil className="w-4 h-4" />} onSelect={() => {
+                                    // The editor hands focus back to whatever held it, and this row is about to go.
+                                    moreRef.current?.focus();
+                                    setMoreOpen(false);
+                                    setEditing(true);
+                                }}>
+                                    {t("Edit or delete this card")}
+                                </MenuItem>
+                                <MenuItem icon={<SkipForward className="w-4 h-4" />} onSelect={() => { setMoreOpen(false); handleSkip(); }}>
+                                    {t("Skip this card")}
+                                </MenuItem>
+                            </MenuPopover>
+                        </>
+                    ) : (
+                        <>
+                            {/* Fixing a card where you met it. A bad card is only ever
+                                noticed mid-review, and "remember to fix it later" means
+                                never. */}
+                            <Button
+                                {...SESSION_TOOL}
+                                onClick={() => setEditing(true)}
+                                title={t("Edit or delete this card")}
+                                aria-label={t("Edit or delete this card")}
+                                icon={<Pencil className="w-4 h-4" aria-hidden="true" />}
+                            >
+                                {t("Edit")}
+                            </Button>
+                            <Button
+                                {...SESSION_TOOL}
+                                onClick={handleSkip}
+                                title={t("Skip this card")}
+                                aria-label={t("Skip this card")}
+                                icon={<SkipForward className="w-4 h-4" aria-hidden="true" />}
+                            >
+                                {t("Skip")}
+                            </Button>
+                            <Button
+                                {...SESSION_TOOL}
+                                onClick={() => setEndedEarly(true)}
+                                // No aria-label: it would read "End this review session"
+                                // over a visible "End session" that a voice user says.
+                                title={t("End this review session")}
+                                icon={<CircleStop className="w-4 h-4" aria-hidden="true" />}
+                            >
+                                {t("End session")}
+                            </Button>
+                        </>
+                    )}
                 </div>
             </div>
 
@@ -976,7 +1027,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             ratings will fill: the same place under the thumb,
                             and a real button for a keyboard or a screen reader
                             (the plate above is content, not a control). */}
-                        <div className="relative">
+                        <div data-rating-row className="relative">
                         {/* The card's full width (an easy target on a phone), but
                             an outline, not a fill: the card is what the learner
                             looks at, and a green bar under every question
@@ -988,15 +1039,15 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             </Button>
                         )}
                         <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1}
-                            className={`grid grid-cols-4 gap-2 sm:gap-3 transition-opacity outline-none ${queue.flipped ? '' : 'invisible opacity-0'}`} aria-hidden={!queue.flipped}>
+                            data-rating-grid className={`transition-opacity outline-none ${queue.flipped ? '' : 'invisible opacity-0'}`} aria-hidden={!queue.flipped}>
                             {RATING_ORDER.map((rating, idx) => {
                                 const days = computeNextInterval(currentCard, rating, new Date(), retention).intervalDays;
                                 return (
                                 <RatingButton
                                     key={rating}
                                     rating={rating}
-                                    when={formatInterval(days, t)}
-                                    spoken={spokenInterval(days, t)}
+                                    when={comesBackIn(days)}
+                                    reserve={longestComesBack()}
                                     onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                     armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                     disabled={!queue.flipped || saving || down}
