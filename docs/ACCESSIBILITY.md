@@ -202,8 +202,8 @@ Without one, or to keep a report private, write to
 [privacy@terramentor.com](mailto:privacy@terramentor.com) and say the same: what you were trying
 to do and what got in the way.
 
-A report is treated as a bug and labelled `accessibility`. The tracker is public, so leave out
-anything private there.
+A report is treated as a bug, whichever way it arrives. One filed on GitHub is labelled
+`accessibility`; the tracker is public, so leave out anything private there.
 
 [SECURITY.md](../SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
 not one; use the form or the address above.
