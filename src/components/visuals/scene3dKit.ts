@@ -870,6 +870,15 @@ export const SCENE3D_KIT_JS = String.raw`
                 return !!r && o !== self && !(s[0] >= r.l && s[0] <= r.r && s[1] >= r.t && s[1] <= r.b) && through(s, r.l, r.t, r.r, r.b);
             });
         }
+        // Whether words with a line back stand against another label's dot,
+        // nearer to it than to their own: "Plate boundary" beside the dot of
+        // the oceanic plate read as that plate's name. A new place keeps 20 px
+        // off; words already in one stay until 12, or they hop as a part passes.
+        function misread(bx, by, w, h, seg, ox, oy, near) {
+            if (!seg) return false;
+            var d = Math.hypot(Math.max(bx - ox, 0, ox - bx - w), Math.max(by - oy, 0, oy - by - h));
+            return d < (near || 20) && d < Math.hypot(seg[2] - seg[0], seg[3] - seg[1]);
+        }
         function scoreOf(c, w, h, it) {
             var s = covered(c.bx, c.by, w, h, it);
             if (s === Infinity) return s;
@@ -881,6 +890,9 @@ export const SCENE3D_KIT_JS = String.raw`
                 if (c.seg && o.seg && cross(c.seg, o.seg)) s += 1500;
             });
             if (c.seg && overPart(c.seg, it)) s += 1500;
+            var near = c.key === it.l.place ? 12 : 20;
+            if (items.some(function (o) { return o !== it && !o.rect && misread(c.bx, c.by, w, h, c.seg, o.x, o.y, near); })
+                || boxes.some(function (o) { return misread(c.bx, c.by, w, h, c.seg, o.ax, o.ay, near) || misread(o.x, o.y, o.l.w, o.l.h, o.seg, c.ax, c.ay, near); })) s += 1500;
             return s;
         }
         var RING = [[1, 0], [-1, 0], [0, -1], [0, 1], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7], [-0.7, 0.7]];
@@ -985,6 +997,10 @@ export const SCENE3D_KIT_JS = String.raw`
             var s = leadOf(b.x, y, b.l.w, b.l.h, b.ax, b.ay);
             return !!s && overPart(s, items[b.n]);
         }
+        function byOther(b, y) {
+            var s = leadOf(b.x, y, b.l.w, b.l.h, b.ax, b.ay);
+            return boxes.some(function (o) { return o !== b && misread(b.x, y, b.l.w, b.l.h, s, o.ax, o.ay); });
+        }
         boxes.sort(function (a, b) { return a.y - b.y; });
         boxes.forEach(function (b, i) {
             b.y = Math.max(2, Math.min(H - b.l.h - 2, b.y));
@@ -995,8 +1011,9 @@ export const SCENE3D_KIT_JS = String.raw`
                     if (y < 2 || y + b.l.h > H - 2 || clash(b, y, i)) return;
                     // Two pixel rows of words on a part already cost three label
                     // heights: at three a row, 6 px down onto the Earth beat 28 px up.
-                    // A line across a part costs as much as words on one.
-                    var cost = s + (Math.min(1, onParts(b, y) / 2) + (leadOver(b, y) ? 1 : 0)) * b.l.h * 3 + Math.abs(y + b.l.h / 2 - b.ay) * 0.01;
+                    // A line across a part costs as much as words on one, and
+                    // so does a place against another label's dot.
+                    var cost = s + (Math.min(1, onParts(b, y) / 2) + (leadOver(b, y) ? 1 : 0) + (byOther(b, y) ? 1 : 0)) * b.l.h * 3 + Math.abs(y + b.l.h / 2 - b.ay) * 0.01;
                     if (!best || cost < best.cost) best = { y: y, cost: cost };
                     // No place further off than the best one costs can beat it.
                     reach = Math.min(reach, best.cost + 1);

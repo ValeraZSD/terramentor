@@ -208,6 +208,20 @@ const SEASONS = (a, sun) => TILT(true).replace("color: 'yellow'", `color: '${sun
     .replace('views({', `const toward = label([0, 1.3, -R], 'N leans toward Sun');\nconst away = label([0, 1.3, R], 'N leans away');\nviews({`)
     .replace("  caption(", "  toward.show(Math.cos(a) > 0.8);\n  away.show(Math.cos(a) < -0.8);\n  caption(");
 const SEASONS_AT = [0.1, 3.1, 6.2];
+// Six names round one bend, two of their points nearly on each other: moved
+// off its own point, one name came to stand against another part's dot.
+const PLATES = `title('A plate going under');
+const slab = tube([[-5, -0.25, 0], [0, -0.25, 0], [0.8, -0.42, 0], [1.4, -0.85, 0], [3.5, -2.95, 0]], {r: 0.25, color: 'purple'});
+const cont = box({size: [4.4, 0.8, 1.5], at: [2.8, 0.3, 0], color: 'brown'});
+const water = box({size: [5.6, 0.75, 1.5], at: [-2.2, 0.35, 0], color: 'blue', opacity: 0.25});
+const mantle = box({size: [10, 3.2, 1.5], at: [0, -2.4, 0], color: 'orange', opacity: 0.18});
+label(slab, 'Oceanic plate');
+label(cont, 'Continental plate');
+label(water, 'Ocean');
+label(mantle, 'Mantle');
+label([0.3, -0.05, 0], 'Trench');
+label([0.6, 1.2, 0], 'Plate boundary');
+views({'Side': [0, 0, 1], 'Trench': {from: [0, 0.2, 1], look: [0.4, -0.3, 0], zoom: 2.5}, 'Angled': [0.6, 0.5, 1]});`;
 // A dashed curve is a path, not a guide: it is framed whole, as the same
 // curve drawn solid is.
 const ARC = (dashed) => `title('A path round a pair');
@@ -998,6 +1012,32 @@ async function inBrowser(browserPath, threeCode) {
         check(`an Earth passing its marked months on a 300px card draws, its Sun found (${seasonsDrawn} of ${SEASONS_AT.length})`, seasonsDrawn === SEASONS_AT.length && sunFound);
         check(`...and no name's line runs across the Sun (${crossed.join(', ') || 'none'}; lines read in ${withLines}, June shown in ${juneShown})`,
             crossed.length === 0 && withLines === SEASONS_AT.length && juneShown === SEASONS_AT.length);
+        // A name moved off its point never stands against another name's dot
+        // (within 12 px of it, and nearer than to its own): it reads as that
+        // part's name. In every view, in the order a reader presses them.
+        const misread = [];
+        let platesDrawn = 0, moved = 0;
+        for (const width of [300, 640]) {
+            await open();
+            if (await draw(PLATES, { width, dark: true, still: true }) === 'ok') platesDrawn++;
+            const run = await frame();
+            for (const v of [0, 1, 2, 1, 0]) {
+                await run(`document.querySelectorAll('#s3-views button')[${v}].click()`);
+                await sleep(900);
+                const names = await run(`[...document.querySelectorAll('.s3-label')].filter((l) => l.style.display !== 'none').map((l) => {
+                    const d = l.querySelector('i').getBoundingClientRect(), s = l.querySelector('span').getBoundingClientRect();
+                    return { text: l.textContent, x: (d.left + d.right) / 2, y: (d.top + d.bottom) / 2, l: s.left, r: s.right, t: s.top, b: s.bottom, line: l.querySelector('b').style.display === 'block' };
+                })`);
+                keep(`plates-${width}-${v}`, await shot((await boxes(run)).frame));
+                const away = (o, n) => Math.hypot(Math.max(n.l - o.x, 0, o.x - n.r), Math.max(n.t - o.y, 0, o.y - n.b));
+                for (const n of names.filter((x) => x.line)) {
+                    moved++;
+                    for (const o of names) if (o !== n && away(o, n) < 12 && away(o, n) < away(n, n)) misread.push(`${n.text} by ${o.text}'s dot at ${width}px, view ${v + 1}`);
+                }
+            }
+        }
+        check(`a crowded bend draws on a phone and a wide card (${platesDrawn} of 2)`, platesDrawn === 2);
+        check(`...and no moved name stands against another part's dot (${[...new Set(misread)].join('; ') || 'none'}; ${moved} moved names read)`, misread.length === 0 && moved > 0);
         // A long name beside a narrow part on a phone breaks into two lines
         // and stands off the part; on a wide card it keeps one line.
         await open();
