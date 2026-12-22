@@ -26,32 +26,17 @@
  * takes `block`, which puts it on its own line under the name and inside the
  * same row — so it is still one setting, not a card of its own.
  *
- * `SettingGroup` is the card those rows live in: a quiet caption, then one
- * surface with hairlines between the rows. Group captions are how a long page
- * stays skimmable — the eye reads six captions, not thirty labels.
+ * `SettingGroup` is the card those rows live in: `ListSection` (`ui/List.tsx`),
+ * a quiet caption, then one surface with hairlines between the rows. Group
+ * captions are how a long page stays skimmable — the eye reads six captions,
+ * not thirty labels.
  */
 import React, { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { SettingHintContext } from './settingHint';
+import { GROUP_CAPTION, ListSection, NOTE_TEXT } from './List';
 
-/**
- * A GROUP'S CAPTION IS NOT SHOUTED.
- *
- * No `text-transform: uppercase`. In Cyrillic, for one, it is actively harder
- * to read: capitals lose the ascenders and descenders that give a word its
- * silhouette, so a heading in capitals is a grey brick where the same words in
- * sentence case are a shape. The rule holds for every label in the app, not just this
- * one — guard: `tools/settings-vocabulary-gates.mjs`.
- *
- * Sentence case, not Title Case: the caption is translated into twelve
- * languages, and Title Case is an English typographic rule that is simply
- * wrong in Russian, Dutch, Spanish and most of the rest. One rule that holds
- * everywhere beats a rule that looks right in one locale.
- *
- * Losing the capitals costs the caption some of its weight, so the colour
- * takes it back: slate-600 on the light page is 7.0:1 against slate-500's
- * 4.8:1, and slate-300 on the dark page is 11.6:1.
- */
-export const GROUP_CAPTION = 'mb-2 px-1 text-sm font-semibold text-slate-600 dark:text-slate-300';
+// The caption moved to the grouped list it heads; importers still find it here.
+export { GROUP_CAPTION };
 
 /**
  * A setting's explanation. ONE LINE OR FIVE, IT IS ON THE PAGE.
@@ -72,7 +57,7 @@ export const GROUP_CAPTION = 'mb-2 px-1 text-sm font-semibold text-slate-600 dar
  * is for badges, counters and code.
  */
 export function SettingNote({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-    return <p className={`text-sm text-slate-500 dark:text-slate-400 ${className}`}>{children}</p>;
+    return <p className={`${NOTE_TEXT} ${className}`}>{children}</p>;
 }
 
 /** The same paragraph, from a string. `Field` passes its `help` through here so
@@ -82,32 +67,18 @@ export function SettingHelp({ text }: { text: React.ReactNode }) {
 }
 
 /**
- * A titled card holding setting rows. The rows draw their own top border via
- * `divide-y`, so a row never has to know whether it is first.
+ * A titled card holding setting rows: a `ListSection` under its settings name.
+ * The rows draw their own top border via `divide-y`, so a row never has to
+ * know whether it is first.
  */
 export function SettingGroup({ title, intro, children, className = '' }: {
     title: React.ReactNode;
-    /** A paragraph under the heading, kept closed until asked for. */
+    /** A paragraph under the heading. */
     intro?: React.ReactNode;
     children: React.ReactNode;
     className?: string;
 }) {
-    return (
-        <section className={`mb-6 ${className}`}>
-            {/* A caption, not a headline: it labels the card below it rather
-                than announcing a chapter. Still an h2 — the page's outline is
-                what a screen reader navigates by. */}
-            <h2 className={GROUP_CAPTION}>{title}</h2>
-            {intro && (
-                <div className="mb-2 px-1">
-                    <SettingNote>{intro}</SettingNote>
-                </div>
-            )}
-            <div className="divide-y divide-slate-100 dark:divide-slate-700/60 rounded-xl bg-white shadow-sm dark:bg-slate-800">
-                {children}
-            </div>
-        </section>
-    );
+    return <ListSection heading={title} intro={intro} className={className}>{children}</ListSection>;
 }
 
 /**
@@ -230,7 +201,7 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
     const name = (
         <Name
             {...(htmlFor ? { htmlFor } : {})}
-            className="block font-medium text-slate-900 dark:text-white"
+            className="block font-medium text-strong"
         >
             {label}
         </Name>
@@ -238,7 +209,7 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
 
     return (
         <SettingHintContext.Provider value={hint ? hintId : undefined}>
-        <div id={id} className={`px-4 py-3 ${className}`}>
+        <div id={id} data-setting-row="" className={`px-gutter py-row ${className}`}>
             {/* THE CONTROL NEVER DROPS BELOW THE NAME.
                 `flex-wrap` with a fixed 192px name column breaks the row
                 whenever the name's column plus the control exceeds the card,
@@ -265,13 +236,13 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
                 <div className="min-w-0 flex-1">
                     {name}
                     {hint && (
-                        <p id={hintId} className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{hint}</p>
+                        <p id={hintId} className={`mt-0.5 ${NOTE_TEXT}`}>{hint}</p>
                     )}
                     {/* A <div> with the hint's type, not a <p>: a detail may
                         hold blocks (a status line over a note, a disclosure
                         with a button in it), and a block inside a <p> is
                         invalid markup the parser closes early. */}
-                    {detail && <div className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{detail}</div>}
+                    {detail && <div className={`mt-0.5 ${NOTE_TEXT}`}>{detail}</div>}
                 </div>
                 {/* A flex row, so a `block="narrow"` switch beside the name
                     knows it SHARES its line and keeps its own width: in a plain

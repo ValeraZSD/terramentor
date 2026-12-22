@@ -12,7 +12,7 @@ import { FOCUS_RING } from './ui/vocabulary';
 export function BrandLockup({ word }: { word: boolean }) {
     const detailed = useStore(s => s.appIcon.style === 'full');
     return (
-        <span dir="ltr" translate="no" className="flex items-center gap-2.5 whitespace-nowrap text-slate-900 dark:text-white">
+        <span dir="ltr" translate="no" className="flex items-center gap-2.5 whitespace-nowrap text-strong">
             <BrandMark grid={detailed} className="w-7 h-7 shrink-0" />
             {word && <span className="text-base tracking-tight"><span className="font-semibold">Terra</span>mentor</span>}
         </span>

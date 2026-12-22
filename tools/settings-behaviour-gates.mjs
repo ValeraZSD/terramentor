@@ -245,9 +245,10 @@ section('the Tailscale row: the switch lets your devices in, the button shares t
         const buttons = () => [...el.querySelectorAll('button')];
         const byText = (re) => buttons().find((b) => re.test(b.textContent));
         const sw = el.querySelector('[role="switch"]');
-        // The row is the SettingRow box that holds the switch.
-        const tsRow = () => el.querySelector('[role="switch"]')?.closest('.px-4.py-3');
-        const phoneRow = () => [...el.querySelectorAll('.px-4.py-3')].find((r) => /Connect a phone/.test(r.textContent));
+        // The row is the SettingRow box that holds the switch (found by its
+        // marker, not its padding classes, so a spacing change keeps the check).
+        const tsRow = () => el.querySelector('[role="switch"]')?.closest('[data-setting-row]');
+        const phoneRow = () => [...el.querySelectorAll('[data-setting-row]')].find((r) => /Connect a phone/.test(r.textContent));
 
         check('control: the switch is on and the app is not shared yet', sw?.getAttribute('aria-checked') === 'true');
         check('control: the two rows are found apart', !!tsRow() && !!phoneRow() && tsRow() !== phoneRow());
@@ -333,7 +334,7 @@ section('the Tailscale row with its switch off (a new library) does not say the 
     await mounted('OtherDevices, switch off', () => h(OtherDevices, { active: true }), async (el) => {
         await flush();
         const sw = el.querySelector('[role="switch"]');
-        const row = sw?.closest('.px-4.py-3');
+        const row = sw?.closest('[data-setting-row]');
         check('control: the switch is there and off', sw?.getAttribute('aria-checked') === 'false');
         const text = row?.textContent ?? '';
         // The sentence that is true only while the switch is on.
