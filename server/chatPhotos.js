@@ -473,8 +473,12 @@ function listItems(s, fences) {
         let end = row, next = 0;
         for (let j = i + 1; j < lines.length; j++) {
             const [from, text] = lines[j];
-            // A photo's own line ends no item either, wherever it starts.
-            if (!text.replace(MARKER, '').trim()) continue;
+            // A photo's own line ends no item either, wherever it starts; one
+            // indented under the item is the item's.
+            if (!text.replace(MARKER, '').trim()) {
+                if (text.trim() && indentOf(text) >= depth) end = from + text.length;
+                continue;
+            }
             if (indentOf(text) < depth) { next = indentOf(text); break; }
             const fence = fenceAt(from);
             while (fence && j + 1 < lines.length && lines[j + 1][0] < fence[1]) j++;
@@ -568,11 +572,13 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
             under = blocks.find(([a, b]) => under > a && under < b)?.[1] ?? under;
             const own = inside[0]?.start === start ? inside[0] : null;
             // The item's next words, past the photos in between. A list close
-            // enough to the edge stands without the item's marker.
+            // enough to the edge stands without the item's marker, unless an
+            // item before it would take it for its own.
             const more = bare && own && own.end > own.row && !hollow(src.slice(own.start, own.end))
                 ? end + UP_TO_WORDS.exec(src.slice(end))[0].length : 0;
             const lead = more ? src.slice(src.lastIndexOf('\n', more - 1) + 1, own.end) : '';
-            if (more && !(indentOf(lead) < 4 && LINE_PREFIX.test(lead))) {
+            const above = more ? src.slice(0, start).trimEnd().split('\n').at(-1) : '';
+            if (more && !(indentOf(lead) < 4 && LINE_PREFIX.test(lead) && !indentOf(above) && !LINE_PREFIX.test(above))) {
                 // They move up to where the photo stood.
                 edits.push([from, to + /^[ \t]*/.exec(src.slice(to, end))[0].length, '']);
                 if (head.search(MARKER) < 0) edits.push([src[end - 1] === '\r' ? end - 1 : end, more, CITATION_HINT.test(src.slice(start, end)) ? ' ' : '']);
