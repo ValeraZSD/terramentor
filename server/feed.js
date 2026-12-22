@@ -484,9 +484,12 @@ export function getFocusForNode(nodeId, { maxTotal } = {}) {
  * the topic BEFORE its parts are read, so the composed numbers go stale.
  */
 export function checkpointFacts(nodeId, gate) {
-    const qRows = db.prepare(`
-        SELECT result FROM feed_items WHERE node_id = ? AND kind IN ('question', 'reask') AND status = 'consumed'
+    // A second go (server/reask.js) counts beside the topic's own questions,
+    // never alone: a finished topic's are swept, and "1/1" would be all it says.
+    const answered = db.prepare(`
+        SELECT kind, result FROM feed_items WHERE node_id = ? AND kind IN ('question', 'reask') AND status = 'consumed'
     `).all(nodeId);
+    const qRows = answered.some(r => r.kind === 'question') ? answered : [];
     let feedCorrect = 0, feedTotal = 0;
     for (const r of qRows) {
         const res = parseJsonText(r.result);
