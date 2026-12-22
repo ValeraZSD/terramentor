@@ -733,7 +733,7 @@ export interface ChatConversationHit extends ChatConversation {
 // Every kind the server can put on the dock. `KIND_LABEL` in TaskDock.tsx is
 // keyed by this union, so a kind added here fails the build until it is named —
 // which is the only thing that catches the gap: a kind the client does not know
-// still draws a chip, it just draws it as the generic "AI task".
+// still draws a row, it just draws it as the generic "AI task".
 export type AITaskKind =
     | 'today_chat' | 'quiz' | 'mastery_check'
     | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'

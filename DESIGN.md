@@ -159,9 +159,10 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 |---|---|---|
 | `Button`, `IconButton`, `ButtonLink`, `IconLink` | every action: `primary` (once a screen), `neutral`, `subtle`, `quiet` (a dismissal), `danger` | a link inside text |
 | `ListSection` + `ListRow` (`ui/List.tsx`) | a grouped list of rows that open a page (chevron) or show a value | a row holding a control |
-| `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper) | a row that opens a page |
+| `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper); one that does not fit goes under its name and fills the line, a switch stays at the end | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
 | `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |
+| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem | a dialog's foot (`DialogFooter`) |
 | `ColorField` | every colour choice | |
 | `Chip`, `ChipLink` | a small label or filter | a button's job |
 | `MenuPopover` + `MenuItem`, `PanelPopover` | a menu of actions, a panel over the page | a dialog's job |
