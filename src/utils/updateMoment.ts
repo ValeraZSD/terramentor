@@ -10,7 +10,7 @@
 //   3. fetch the new version's files while the film still plays, and let its
 //      service worker take over, so the page has nothing left to wait for,
 //   4. load the page ONCE; the film goes on where it was,
-//   5. the new page's first screen is whole: the film leaves
+//   5. the new page's first screen is whole: the film says so and leaves
 //      (`finishUpdateMoment`).
 //
 // While it runs, nothing else reloads the page: UpdatePrompt asks
@@ -30,6 +30,7 @@ interface UpdateFilm {
     start(o: { version: string; from: string | null; before: string | null; title: string; line: string; simple: boolean }): void;
     say(line: string, label?: string, press?: () => void): void;
     carry(): void;
+    finish(title: string, line: string): void;
     leave(quiet?: boolean): Promise<void>;
     drop(): void;
 }
@@ -50,6 +51,8 @@ const FETCH_MS = 20_000;
 /** The film is never shorter than this: a restart can take two seconds, and a
  *  picture that comes and goes at once reads as a glitch. */
 const LEAST_MS = 3_200;
+/** How long "it worked" stands before the wave: two short lines, read once. */
+const DONE_MS = 1_500;
 
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
@@ -235,7 +238,11 @@ export function finishUpdateMoment(shown: Promise<void>): void {
         // The app's own start is over: the wave does not share the first
         // second with it.
         await new Promise<void>((r) => { if ('requestIdleCallback' in window) requestIdleCallback(() => r(), { timeout: 1_500 }); else setTimeout(r, 300); });
-        await pause(Math.max(0, started + LEAST_MS - Date.now()));
+        // Said only when the server that answers IS the version asked for.
+        const who = quiet ? 'away' : await within(ANSWER_MS, whoAnswers());
+        const done = typeof who === 'object' && who?.version === version;
+        if (done) film.finish(i18n.t("Updated"), `Terramentor ${version}`);
+        await pause(Math.max(done ? DONE_MS : 0, started + LEAST_MS - Date.now()));
         await film.leave(quiet);
         over();
     })();

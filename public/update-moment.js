@@ -292,7 +292,7 @@
         text: {
           color: { dark: '#ffffff', light: '#0b1220' }, out: [0, .22], rest: 2.9,
           // line `i` at `t`: how far under its place, in parts of the screen's height, and how much of it is there
-          at: function (t, i) { t -= .32 + i * .03; return { y: (.44 - i * .01) * (1 - spring(t, 6, .52)[0]), a: ss(.06, .38, t) }; }
+          at: function (t, i) { t -= .29 + i * .01; return { y: .52 * (1 - spring(t, 6, .57)[0]), a: ss(.06, .38, t) }; }
         },
         create: function (canvas, env) {
           var gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: !!env.capture });
@@ -343,7 +343,7 @@
               drift('oD', [.4, -.011], [.1, .012], [.3, .02], [.9, -.015]);
               u('oE', (t * .02) % 4096, (-t * .035) % 4096); u('t', t); u('d', d);
               // the mark comes up faster than the water, goes past its place and swings back to it
-              var k = spring(t - .24, 6, .56), sway = t > .24 ? Math.exp(-(t - .24) * 2) * Math.sin((t - .24) * 5.2) : 0;
+              var k = spring(t - .24, 6, .58), sway = t > .24 ? Math.exp(-(t - .24) * 2) * Math.sin((t - .24) * 5.2) : 0;
               u('K', -.62 * (1 - k[0]), .2 * sway, clamp(k[1] * .035, -.12, .12), Math.min(1, Math.abs(k[1]) * .16));
               if (d < 0 && t < ENTER) {
                 var r = ss(.02, 1, t), a = .055 * ss(.05, .3, t) * (1 - .75 * ss(.55, 1, t));
@@ -732,6 +732,18 @@
             // Only a new word: writing the same one makes a screen reader say it all again.
             if (action.textContent !== (label || '')) action.textContent = label || '';
             action.onclick = label ? press : null;
+        },
+
+        /** It worked: both lines change under one short fade. */
+        finish: function (head, text) {
+            if (!api.active || !title || leaving) return;
+            fade(words, '0', 140);
+            setTimeout(function () {
+                if (!title || leaving) return;
+                title.textContent = head; line.textContent = text;
+                box.setAttribute('aria-label', head);
+                fade(words, '1', 220);
+            }, 150);
         },
 
         /** About to load the new version: the film plays on until this page

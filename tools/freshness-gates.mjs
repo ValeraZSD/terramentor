@@ -1069,12 +1069,12 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     const realTimeout = globalThis.setTimeout;
     const realNow = Date.now;
     /** Press Restart on a page that knows `from`; `server(n)` is the n-th answer to "which version?" (null: away, an object: that body with a 403).
-     *  `resumed`: the page was loaded by hand in the middle of it instead. */
-    const install = async ({ from, server, result = () => null, resumed = false }) => {
+     *  `resumed`: the page was loaded by hand in the middle of it instead, or (`phase` 'reloading') is the new version's own. */
+    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing' }) => {
         const seen = { asked: 0, last: undefined, reloadedOn: [], film: [], said: [], queued: [] };
         const film = {
             active: false, record: null, ready() { },
-            start() { film.active = true; seen.film.push('start'); }, say(line) { if (seen.said.at(-1) !== line) seen.said.push(line); }, carry() { seen.film.push('carry'); },
+            start() { film.active = true; seen.film.push('start'); }, say(line) { if (seen.said.at(-1) !== line) seen.said.push(line); }, carry() { seen.film.push('carry'); }, finish(title, line) { seen.film.push(`${title}: ${line}`); },
             leave: async () => { film.active = false; seen.film.push('leave'); }, drop() { },
         };
         let loaded = () => { };
@@ -1096,12 +1096,12 @@ console.log('\n--- installing an update ends in one load of the new version ---'
             const { runUpdate, finishUpdateMoment, afterUpdateMoment } = await import(`${pathToFileURL(outfile).href}?run=${Math.random()}`);
             let stayed = new Promise(() => { });
             if (resumed) {
-                Object.assign(film, { active: true, record: { version: '1.11.0', from, before: null, started: Date.now(), phase: 'installing' } });
+                Object.assign(film, { active: true, record: { version: '1.11.0', from, before: null, started: Date.now(), phase } });
                 finishUpdateMoment(Promise.resolve());
             } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, simple: false, stayed: async () => { seen.film.push('window brought up to date'); } });
             // What UpdatePrompt does when it sees the new build by itself.
             afterUpdateMoment(() => seen.queued.push('ran'));
-            seen.end = await Promise.race([stayed, load, new Promise((r) => realTimeout(() => r('HUNG'), 5000))]);
+            seen.end = await Promise.race([stayed, load, new Promise((r) => realTimeout(() => r('HUNG'), phase === 'reloading' ? 400 : 5000))]);
             // A second load would come within the next polls: ten seconds of them.
             await new Promise((r) => realTimeout(r, 100));
         } finally { globalThis.setTimeout = realTimeout; Date.now = realNow; }
@@ -1114,6 +1114,10 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     check('...and the app\'s own reload for a new build is held back, not a second one', plain.queued, []);
     const byHand = await install({ from: '1.10.0', server: around, resumed: true });
     check('a page loaded by hand in the middle waits on, and loads the new version once', [byHand.reloadedOn, byHand.film], [['1.11.0'], ['carry']]);
+    const after = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading' });
+    check('the new version says it is there before the film leaves, and loads nothing more', [after.reloadedOn, after.film], [[], ['Updated: Terramentor 1.11.0', 'leave']]);
+    const other = await install({ from: '1.10.0', server: () => '1.10.0', resumed: true, phase: 'reloading' });
+    check('...but not while another version is the one answering', other.film, ['leave']);
     const refused = await install({ from: '1.10.0', server: (n) => (n > 4 && n < 8 ? { error: 'no' } : around(n)) });
     check('an answer with no version in it is not a new version', refused.reloadedOn, ['1.11.0']);
     // Open since before an earlier update: the server still running is already
