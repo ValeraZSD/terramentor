@@ -17,7 +17,7 @@ import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, keyed } from '../clientError.js';
 import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
-import { libraryPace, projectVerdict, weekSoFar, workOverTime, workSoFar } from '../pace.js';
+import { libraryPace, newCoursePace, projectVerdict, weekSoFar, workOverTime, workSoFar } from '../pace.js';
 import { libraryCapacity } from '../capacity.js';
 
 let openTopic = null;
@@ -245,6 +245,12 @@ app.post('/api/projects/:id/recalibrate', (req, res) => {
         console.error('[Recalibrate] Error:', err);
         res.status(500).json(errorBody(err));
     }
+});
+
+// The New course form counts what fits before a picked date with these
+// (courseTime.js), the same two facts the creation is sized with.
+app.get('/api/pace/new-course', (_req, res) => {
+    res.json(newCoursePace());
 });
 
 app.get('/api/projects/:id/pace', (req, res) => {

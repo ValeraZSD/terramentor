@@ -6,11 +6,33 @@ import { useTranslation } from 'react-i18next';
 import SegmentedControl from '../ui/SegmentedControl';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import type { SizeChoice } from '../../api';
+import { shortDay } from '../plan/verdict';
 import { COURSE_SIZES, SHORT_TOPICS, topicRange } from '../../../server/courseSize.js';
+import { fewestTopics, onlyShortFits, topicsByDate, type CourseTime } from '../../../server/courseTime.js';
 
-export default function CourseSizeField({ size, setSize }: { size: SizeChoice; setSize: (s: SizeChoice) => void }) {
+export default function CourseSizeField({ size, setSize, time = null }: {
+    size: SizeChoice;
+    setSize: (s: SizeChoice) => void;
+    /** What the picked deadline leaves room for; null without one. */
+    time?: CourseTime | null;
+}) {
     const { t } = useTranslation();
     const fmt = useNumberFormat();
+    // With a deadline the line says what fits before it, by the numbers the
+    // course is then held to (server/courseTime.js). A size the date does not
+    // cut keeps its usual line.
+    const byDate = (choice: SizeChoice): string | null => {
+        if (!time) return null;
+        const date = shortDay(time.deadline, time.from);
+        const count = topicsByDate(choice, time);
+        const say = { count, n: fmt(count), date };
+        if (choice === 'auto') return onlyShortFits(time)
+            ? t("About {{n}} topics fit by {{date}}: the course will cover what matters most.", say)
+            : t("About {{n}} topics fit by {{date}}. The AI keeps the course within that.", say);
+        const fewest = fewestTopics(choice);
+        if (fewest > time.fit) return t("About {{n}} topics fit by {{date}}. This size starts at {{min}}, so the course is kept to that.", { count: time.fit, n: fmt(time.fit), date, min: fmt(fewest) });
+        return count < topicsByDate(choice, { ...time, fit: Infinity }) ? t("Up to {{n}} topics, to fit by {{date}}.", say) : null;
+    };
     const [mediumMin, mediumMax] = topicRange('medium');
     const meaning: Record<SizeChoice, string> = {
         auto: t("The AI picks the size from your name, goal and material."),
@@ -46,7 +68,7 @@ export default function CourseSizeField({ size, setSize }: { size: SizeChoice; s
                 {order.map(s => (
                     <p key={s} aria-hidden={s !== size}
                         className={`col-start-1 row-start-1 ${s === size ? '' : 'invisible'}`}>
-                        {meaning[s]}
+                        {byDate(s) ?? meaning[s]}
                     </p>
                 ))}
             </div>

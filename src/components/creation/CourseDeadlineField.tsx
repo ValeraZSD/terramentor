@@ -1,0 +1,76 @@
+// The New course form's Deadline row: no deadline (the default), a length from
+// today, or a date. Whatever is picked is ONE date, the course's own deadline
+// (`projects.deadline`): a length only fills it in, and the date stays on show
+// beside it, so "in 2 months" is never a promise about an unseen day.
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { k } from '../../i18n';
+import { Field, TextInput } from '../ui/Field';
+import { Select } from '../ui/Select';
+import { addDays, addMonths, isScheduleDate, MAX_SCHEDULE_DAYS } from '../../../server/studyWeek.js';
+
+const LENGTHS: { key: string; label: string; from: (today: string) => string }[] = [
+    { key: '2w', label: k("In 2 weeks"), from: today => addDays(today, 14) },
+    { key: '1m', label: k("In 1 month"), from: today => addMonths(today, 1) },
+    { key: '2m', label: k("In 2 months"), from: today => addMonths(today, 2) },
+    { key: '3m', label: k("In 3 months"), from: today => addMonths(today, 3) },
+    { key: '6m', label: k("In 6 months"), from: today => addMonths(today, 6) },
+    { key: '1y', label: k("In 1 year"), from: today => addMonths(today, 12) },
+];
+
+/**
+ * Why a course cannot have this date, as a key, or null. `said` is false while
+ * a year is still being typed digit by digit (0002, 0020, 0202): the button
+ * waits, but no sentence flickers through on every key.
+ */
+export function deadlineProblem(deadline: string, today: string): { said: boolean; text: string } | null {
+    if (!deadline) return null;
+    if (deadline < today) return { said: deadline.slice(0, 4) >= '1000', text: k("This date has passed. Choose a later one.") };
+    if (!isScheduleDate(deadline) || deadline > addDays(today, MAX_SCHEDULE_DAYS)) return { said: true, text: k("A schedule can span at most 20 years.") };
+    return null;
+}
+
+export default function CourseDeadlineField({ deadline, setDeadline, today, fit = false }: {
+    deadline: string;
+    setDeadline: (d: string) => void;
+    today: string;
+    /** The select as wide as its longest option, for a form with room beside it. */
+    fit?: boolean;
+}) {
+    const { t } = useTranslation();
+    // "On a date…" was picked, or the date was edited by hand. Otherwise the
+    // select names the length the date came from.
+    const [byDate, setByDate] = useState(false);
+    const length = LENGTHS.find(l => l.from(today) === deadline)?.key;
+    const value = byDate || (deadline && !length) ? 'date' : length ?? '';
+    const pick = (v: string) => {
+        setByDate(v === 'date');
+        if (v !== 'date') setDeadline(LENGTHS.find(l => l.key === v)?.from(today) ?? '');
+    };
+    return (
+        <Field label={t("Deadline")}>
+            {id => (
+                // The date shares the select's row, so picking one moves nothing below.
+                <div className={fit ? 'flex gap-3' : value ? 'grid grid-cols-2 gap-3' : ''}>
+                    <Select id={id} fit={fit} value={value} onChange={pick}>
+                        <option value="">{t("No deadline")}</option>
+                        {LENGTHS.map(l => <option key={l.key} value={l.key}>{t(l.label)}</option>)}
+                        <option value="date">{t("On a date…")}</option>
+                    </Select>
+                    {value && (
+                        <div className={fit ? 'w-44' : 'min-w-0'}>
+                            <TextInput
+                                type="date"
+                                aria-label={t("Deadline")}
+                                value={deadline}
+                                min={today}
+                                aria-invalid={!!deadlineProblem(deadline, today) || undefined}
+                                onChange={e => { setByDate(true); setDeadline(e.target.value); }}
+                            />
+                        </div>
+                    )}
+                </div>
+            )}
+        </Field>
+    );
+}

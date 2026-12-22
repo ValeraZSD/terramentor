@@ -41,6 +41,7 @@ import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { KeyedError, k } from './clientError.js';
 import { SHORT_TOPICS } from './courseSize.js';
+import { shortTopicsWithin, windowOf } from './courseTime.js';
 import { placeComparison, saveComparison, topicNumber } from './comparisonTopics.js';
 
 /**
@@ -508,7 +509,7 @@ export function asSourceRows(rows = []) {
  * only the staged material, which the window takes back on "Back".
  * Returns `{ projectId, name, topics: [{ title, description }] }`.
  */
-export async function writeShortCourseNow({ name = '', goal = '', color = '', icon = '', language: explicit = '', rows = [], acceptLanguage = '', signal, answered = {} } = {}) {
+export async function writeShortCourseNow({ name = '', goal = '', color = '', icon = '', language: explicit = '', rows = [], acceptLanguage = '', signal, answered = {}, time = null, fill = false } = {}) {
     const given = cleanLine(name, 500);
     const shown = asSourceRows(rows);
     const src = creationSources(shown);
@@ -529,7 +530,10 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     });
     const sources = withText ? shortBlock(src) : null;
     const prompt = AI_PROMPTS.short_course(promptTitle(title), {
-        topics: withText ? topicCountFor(words) : 4, proposed: [], fromTopic: !withText, lang: language.lang, sources, goal,
+        // With a date, no more than fit before it; `fill`: the subject is
+        // bigger than that, so the course takes the whole room (courseTime.js).
+        topics: fill ? shortTopicsWithin(SHORT.maxTopics, time) : shortTopicsWithin(withText ? topicCountFor(words) : 4, time),
+        proposed: [], fromTopic: !withText, lang: language.lang, sources, goal, time,
     });
     const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.write_now' });
     if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
@@ -547,10 +551,10 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     const afterCommit = [];
     db.transaction(() => {
         projectId = Number(db.prepare(`INSERT INTO projects
-            (name, description, color, icon, position, content_language, learning_language, ai_generating, generated_by, made_from)
-            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM live_projects projects), ?, ?, 0, NULL, ?)`)
+            (name, description, color, icon, position, content_language, learning_language, ai_generating, generated_by, made_from, start_date, deadline, study_days)
+            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM live_projects projects), ?, ?, 0, NULL, ?, ?, ?, ?)`)
             .run(startName, String(goal || '').trim().slice(0, 5000), projectColour(color) || '#3B82F6', projectIconName(icon) || 'book',
-                language.code, language.learning, JSON.stringify(madeFrom)).lastInsertRowid);
+                language.code, language.learning, JSON.stringify(madeFrom), ...windowOf(time)).lastInsertRowid);
         // Every staged row goes into the course, a scan with no text included,
         // as a course in phases keeps them. One another creation claimed while
         // this one waited on the model throws, and the course is not written.

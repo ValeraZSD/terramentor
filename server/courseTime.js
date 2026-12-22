@@ -1,0 +1,125 @@
+// How much of a course fits before the day the learner needs it by.
+//
+// The New course form asks for an optional date (`projects.deadline`, the one
+// the plan and the pace already read). It bounds the course's size: a CEILING,
+// never a target, so a year asked for one chapter is still one chapter. No
+// date, no bound: the course and every prompt are as they were.
+//
+// Pure (no database, no clock), so the form counts with the same code the
+// server sizes the course with. `pace.js newCoursePace` reads the two facts
+// about the learner that it needs.
+
+import { COURSE_SIZES, PLAN_SIZES, SHORT_TOPICS, sizeFromChoice, topicRange } from './courseSize.js';
+import { countStudyDays, DEFAULT_STUDY_DAYS, isScheduleDate } from './studyWeek.js';
+
+/** One topic a study day, until the learner's own record says otherwise. */
+export const TOPICS_PER_STUDY_DAY = 1;
+
+/**
+ * How far the learner's record may move that: a slow month must not turn a
+ * two-month course into five topics, nor a week of cramming into two hundred.
+ */
+const PER_DAY_BOUNDS = [0.5, 3];
+
+/**
+ * @typedef {{ from: string, deadline: string, studyDays: number[], days: number, fit: number }} CourseTime
+ */
+
+/**
+ * The time a new course has, or null without a usable date. `fit` is how many
+ * topics there is room for, both end days counted.
+ *
+ * @param {{ from: string, deadline?: string|null, studyDays?: number[], perWeek?: number|null }} input
+ *   `from`: the first day of study. `perWeek`: topics a week from the
+ *   learner's record, null while there is too little of one.
+ * @returns {CourseTime | null}
+ */
+export function courseTime({ from, deadline, studyDays = DEFAULT_STUDY_DAYS, perWeek = null }) {
+    if (!isScheduleDate(from) || !isScheduleDate(deadline) || deadline < from) return null;
+    const days = countStudyDays(from, deadline, studyDays);
+    const [low, high] = PER_DAY_BOUNDS;
+    const perDay = perWeek > 0 ? Math.min(high, Math.max(low, perWeek / studyDays.length)) : TOPICS_PER_STUDY_DAY;
+    return { from, deadline, studyDays, days, fit: Math.max(1, Math.floor(days * perDay)) };
+}
+
+/** `start_date`, `deadline` and `study_days` as a new course's row stores them; no date leaves the column defaults' values. */
+export function windowOf(time) {
+    return [time?.from ?? null, time?.deadline ?? null, JSON.stringify(time?.studyDays ?? DEFAULT_STUDY_DAYS)];
+}
+
+/** Topics a short course keeps to: what was planned, or what fits, never under its floor. */
+export function shortTopicsWithin(planned, time) {
+    return time ? Math.max(SHORT_TOPICS[0], Math.min(planned, time.fit)) : planned;
+}
+
+/**
+ * A size's ranges cut so the whole course holds no more topics than fit. The
+ * fewest the size can come to is its floor: a size the learner picked, or
+ * material too long for less, is never refused for a near date.
+ *
+ * Cut by trying every count each level may have and keeping the largest course
+ * under the cap; among equals, the one nearest its size's own proportions.
+ */
+export function rangesWithin(size, fit) {
+    const base = COURSE_SIZES[size];
+    const [fewest, most] = topicRange(size);
+    const cap = Math.max(fit, fewest);
+    if (most <= cap) return base;
+    const upTo = ([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+    let best = null;
+    for (const phases of upTo(base.phases)) for (const sections of upTo(base.sections)) for (const topics of upTo(base.topics)) {
+        const total = phases * sections * topics;
+        if (total > cap) continue;
+        const shares = [phases / base.phases[1], sections / base.sections[1], topics / base.topics[1]];
+        const skew = Math.max(...shares) - Math.min(...shares);
+        if (!best || total > best.total || (total === best.total && skew < best.skew)) best = { total, skew, phases, sections, topics };
+    }
+    return {
+        phases: [base.phases[0], best.phases],
+        sections: [base.sections[0], best.sections],
+        topics: [base.topics[0], best.topics],
+    };
+}
+
+/** The sizes the phase plan may choose between: those whose fewest topics fit, the smallest always. */
+export function planSizesWithin(time, among = PLAN_SIZES) {
+    if (!time) return among;
+    const fitting = among.filter(size => topicRange(size)[0] <= time.fit);
+    return fitting.length ? fitting : among.slice(0, 1);
+}
+
+/** The sizes a learner's choice leaves open, by the date when there is one. */
+export function sizesFor(choice, time = null) {
+    if (choice === 'medium') return ['medium'];
+    if (choice === 'short') return ['small'];
+    return planSizesWithin(time, choice === 'full' ? ['standard', 'full'] : PLAN_SIZES);
+}
+
+/** The size the run keeps to: the plan's answer under the learner's choice, or the largest that fits when it answered with one that does not. */
+export function sizeByDate(choice, planned, time) {
+    const size = sizeFromChoice(choice, planned);
+    const open = sizesFor(choice, time);
+    return open.includes(size) ? size : open.at(-1);
+}
+
+/**
+ * Auto settles the shape itself when only a short course fits; a size the
+ * learner picked stands. Material too long for one level is still in phases
+ * (courseShape.js).
+ */
+export function onlyShortFits(time) {
+    return !!time && time.fit < topicRange(PLAN_SIZES[0])[0];
+}
+
+/** The fewest topics a course of this choice has, whatever its date. */
+export function fewestTopics(choice) {
+    return choice === 'short' || choice === 'auto' ? SHORT_TOPICS[0] : topicRange(sizesFor(choice)[0])[0];
+}
+
+/** What the form says beside a picked date: the most topics a course of this choice will hold by then. */
+export function topicsByDate(choice, time) {
+    if (choice === 'short') return shortTopicsWithin(SHORT_TOPICS[1], time);
+    if (choice === 'auto') return Math.max(SHORT_TOPICS[0], time.fit);
+    const r = rangesWithin(sizesFor(choice, time).at(-1), time.fit);
+    return r.phases[1] * r.sections[1] * r.topics[1];
+}
