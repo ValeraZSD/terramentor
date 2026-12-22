@@ -29,9 +29,10 @@ const TEMPLATE = join(root, 'src', 'sw-template.js');
  *  hashed: index.html's classic scripts, without which an offline launch
  *  paints in the default theme (`theme-boot.js`), states English as the
  *  page's language (`lang-boot.js`), or has nothing watching for a page that
- *  never comes up (`boot-guard.js`). Their CONTENT goes into the build id,
+ *  never comes up (`boot-guard.js`); and the film an update is installed
+ *  behind (`update-moment.js`), wanted while the server is away. Their CONTENT goes into the build id,
  *  since their name never changes. */
-const PUBLIC_SHELL = ['boot-guard.js', 'lang-boot.js', 'theme-boot.js'];
+const PUBLIC_SHELL = ['boot-guard.js', 'lang-boot.js', 'theme-boot.js', 'update-moment.js'];
 
 function shellFiles(bundle) {
     const out = new Set(['/', ...PUBLIC_SHELL.map(f => '/' + f)]);

@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Copy, Download, ExternalLink, Loader2 } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink } from 'lucide-react';
 import Modal from '../Modal';
 import { Button, ButtonLink } from '../ui/Button';
 import ProgressBar from '../ui/ProgressBar';
@@ -10,11 +10,11 @@ import { useStore } from '../../store';
 import { useDesktop } from '../../hooks/useDesktop';
 import { api } from '../../api';
 import { copyText } from '../../utils/clipboard';
-import { canReloadNow, reloadOntoNewBuild } from '../../utils/freshness';
+import { canReloadNow } from '../../utils/freshness';
+import { loadUpdateMoment, putUpdateMomentAway, runUpdate } from '../../utils/updateMoment';
 import { megabytes, unbroken, updateView } from './updateView';
 import ReleaseNotesList from './ReleaseNotes';
 import { failedUpdateText } from './UpdateNotice';
-import type { UpdateResult } from '../../types';
 
 /**
  * The one place an update is explained and acted on. Opened from the header
@@ -31,12 +31,10 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     const downloadUpdate = useStore(s => s.downloadUpdate);
     const cancelDownload = useStore(s => s.cancelUpdateDownload);
     const runningTasks = useStore(s => s.aiTasks.filter(task => task.status === 'running').length);
-    // The version being installed, and the time on the last attempt's result
-    // at the press: a result with another time is this attempt's.
-    const [restarting, setRestarting] = useState<{ version: string; before: string | null } | null>(null);
     const [restartError, setRestartError] = useState<string | null>(null);
     const [details, setDetails] = useState(false);
-    // Restart asks GitHub once more first; that takes a moment.
+    // From the press until the update did or did not happen. Restart asks
+    // GitHub once more first; then the film covers this dialog.
     const [asking, setAsking] = useState(false);
     // Which download a newer release replaced, and by which version: the
     // line about it shows only while that newer version is the one arriving.
@@ -49,16 +47,14 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     // its piece; a later download of the same version is not "instead".
     useEffect(() => { if (view.kind !== 'downloading') setOvertaken(null); }, [view.kind]);
 
-    if (restarting) {
-        return <RestartingDialog version={restarting.version} before={restarting.before} onFailed={(result) => {
-            // The updater never took over, so this window and its server are
-            // still the old version: back to Ready, saying why, so Restart
-            // can be pressed again once the cause is fixed.
-            setRestarting(null);
-            const latest = useStore.getState().updateStatus;
-            if (latest) setRestartError(failedUpdateText(t, result, latest));
-        }} />;
-    }
+    // The film comes from the server the restart ends: have it here before.
+    const ready = isOpen && view.kind === 'ready';
+    useEffect(() => {
+        if (!ready) return;
+        void loadUpdateMoment();
+        return putUpdateMomentAway;
+    }, [ready]);
+
     if (!status || view.kind === 'none') return null;
 
     const releaseUrl = status.latest?.url || `${status.repoUrl}/releases`;
@@ -95,7 +91,8 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         </ButtonLink>
     );
 
-    const restart = async () => {
+    const restart = async (e: MouseEvent<HTMLButtonElement>) => {
+        const at = e.currentTarget.getBoundingClientRect();
         if (view.kind !== 'ready') return;
         setRestartError(null);
         setAsking(true);
@@ -103,7 +100,19 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
             const answer = await api.restartToUpdate();
             // The server's view of the last result at the press, not this
             // tab's store, which may predate a failure another tab saw.
-            setRestarting({ version: view.version, before: answer.before !== undefined ? answer.before : status?.install?.result?.at ?? null });
+            const before = answer.before !== undefined ? answer.before : status?.install?.result?.at ?? null;
+            const result = await runUpdate({
+                version: view.version,
+                shownVersion: unbroken(view.version),
+                from: useStore.getState().appVersion?.version ?? status.current,
+                before,
+                origin: { x: at.left + at.width / 2, y: at.top + at.height / 2 },
+            });
+            // Still here, so still the old version: back to Ready, saying why,
+            // so Restart can be pressed again once the cause is fixed.
+            await refresh();
+            const latest = useStore.getState().updateStatus;
+            if (result && latest) setRestartError(failedUpdateText(t, result, latest));
         } catch (e) {
             await refresh();
             // A newer version came out after this one was downloaded: the
@@ -307,61 +316,5 @@ function HowToUpdate() {
                 {t("Open the download page")}
             </ButtonLink>
         </>
-    );
-}
-
-/**
- * After "Restart now": the server is going away, and in the desktop window the
- * launcher closes this window and a new one opens on the new version. In a
- * browser tab (a phone on the tailnet) nothing closes it, so it waits for the
- * server to come back and reloads onto whatever answers — the new version, or
- * the old one if the update was put back, which then says so itself.
- */
-function RestartingDialog({ version, before, onFailed }: { version: string; before: string | null; onFailed: (result: UpdateResult) => void }) {
-    const { t } = useTranslation();
-    const [slow, setSlow] = useState(false);
-    const from = useStore(s => s.appVersion?.version);
-    const refresh = useStore(s => s.refreshUpdates);
-    const started = useRef(Date.now());
-    const failed = useRef(onFailed);
-    useEffect(() => { failed.current = onFailed; }, [onFailed]);
-    useEffect(() => {
-        let stop = false;
-        // The old server can still answer for a moment after "Restart now",
-        // so the same version counts as "back" only once a request has failed
-        // in between: then it is the old version put back after a failed
-        // start, and its own note explains. A new version is back at once.
-        let wentDown = false;
-        const tick = async () => {
-            if (stop) return;
-            try {
-                const v = await api.getVersion();
-                if (v.version !== from || wentDown) { await reloadOntoNewBuild(); return; }
-                // Still the old server, never gone: the updater may not have
-                // started at all (a full disk), in which case the launcher
-                // wrote a failed result and keeps this server running. Without
-                // this look the dialog waited for a restart that never comes.
-                const result = await api.getUpdates().then(s => s.install?.result, () => null);
-                if (!stop && result && result.ok === false && (result.at ?? null) !== before) {
-                    await refresh();
-                    failed.current(result);
-                    return;
-                }
-            } catch { wentDown = true; }
-            if (Date.now() - started.current > 180_000) setSlow(true);
-            setTimeout(tick, 1500);
-        };
-        const first = setTimeout(tick, 3000);
-        return () => { stop = true; clearTimeout(first); };
-    }, [from, before, refresh]);
-    return (
-        <Modal isOpen onClose={() => {}} closable={false} title={t("Installing Terramentor {{version}}", { version: unbroken(version) })} maxWidth="max-w-md">
-            <div className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-200" role="status">
-                <Loader2 className="w-5 h-5 motion-on:animate-spin shrink-0 text-accent-fg" aria-hidden="true" />
-                <p>{slow
-                    ? t("This is taking longer than usual. If Terramentor does not reopen, start it again from the Start menu or its folder.")
-                    : t("Terramentor will close and open again by itself in a few seconds.")}</p>
-            </div>
-        </Modal>
     );
 }

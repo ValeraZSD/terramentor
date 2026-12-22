@@ -170,6 +170,9 @@ self.addEventListener('fetch', (event) => {
                     // the cached shell the next visitor sees; nor does a file
                     // opened as a page (the icon, a script in the address bar).
                     if (res.ok && !res.redirected && isPage(res) && !res.headers.has('X-Not-App-Shell')) keep('/', res.clone());
+                    // A proxy answering for a server that is away (in the middle
+                    // of an update): the app's own page, as when offline.
+                    if (res.status >= 500) return (await fromCache('/')) || res;
                     return res;
                 } catch {
                     return (await fromCache('/')) || (await fromCache('/index.html')) || Response.error();

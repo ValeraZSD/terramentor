@@ -5,7 +5,8 @@ import App from './App';
 import './index.css';
 import { registerSW } from './sw-register';
 import { i18nReady } from './i18n';
-import { revealFirstScreen } from './utils/screenSwap';
+import { revealFirstScreen, FIRST_SCREEN_CAP_MS, UPDATED_SCREEN_CAP_MS } from './utils/screenSwap';
+import { finishUpdateMoment, updateMomentShowing } from './utils/updateMoment';
 import { watchOpenedCourseLinks } from './utils/openedCourseLink';
 
 // A course link the app was opened with leaves the address before anything
@@ -17,7 +18,8 @@ watchOpenedCourseLinks();
 // arrive, and mounting first would paint English and then swap every label.
 void i18nReady.then(() => {
     // Kept out of sight until the first screen is whole (utils/screenSwap.ts).
-    revealFirstScreen();
+    // After an update that is also when its film leaves (utils/updateMoment.ts).
+    finishUpdateMoment(revealFirstScreen(updateMomentShowing() ? UPDATED_SCREEN_CAP_MS : FIRST_SCREEN_CAP_MS));
     ReactDOM.createRoot(document.getElementById('root')!).render(
         <React.StrictMode>
             <BrowserRouter>

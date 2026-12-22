@@ -118,6 +118,32 @@ export async function findWaitingWorker(): Promise<boolean> {
     return waitingWorker !== null;
 }
 
+/**
+ * Fetch the build the server has now and let its worker take over, WITHOUT a
+ * reload: the caller loads the page itself (utils/updateMoment.ts). The
+ * worker's install stores that build's shell, so the load that follows comes
+ * from this machine. False when there is no worker to do it, or it did not
+ * finish within `ms`.
+ */
+export async function takeOverNow(ms: number): Promise<boolean> {
+    if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) return false;
+    const until = Date.now() + ms;
+    const wait = () => new Promise((r) => setTimeout(r, 100));
+    try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (!reg) return false;
+        await Promise.race([reg.update(), new Promise((r) => setTimeout(r, ms))]);
+        while (reg.installing && Date.now() < until) await wait();
+        const next = reg.waiting;
+        if (!next) return false;
+        handOver(next, { reload: false });
+        const claimed = Date.now() + HANDOVER_MS;
+        while (navigator.serviceWorker.controller !== next && Date.now() < claimed) await wait();
+        return navigator.serviceWorker.controller === next;
+    } catch { return false; }
+}
+const HANDOVER_MS = 3_000;
+
 /** How long a waiting worker gets to say which build it belongs to. It answers
  *  from memory; silence means a worker from before the question existed. */
 const HOLDS_MS = 1_000;

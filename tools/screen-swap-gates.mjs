@@ -390,7 +390,7 @@ console.log('\n--- the app is wired to it ---');
     const api = src('src/api.ts');
     check('every request goes through the read counter, with its full address',
         /return trackRead\(sendRequest<T>\(url, options\), options\?\.method, `\$\{BASE\}\$\{url\}`\)/.test(api) && /const BASE = '\/api'/.test(api));
-    check('the app starts hidden until its first screen is whole', /revealFirstScreen\(\)/.test(src('src/main.tsx')));
+    check('the app starts hidden until its first screen is whole', /revealFirstScreen\(/.test(src('src/main.tsx')));
     const css = src('src/index.css');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);
     check('...hidden by opacity alone, so a field can still take focus and a click still lands',

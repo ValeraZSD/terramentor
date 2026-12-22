@@ -1,0 +1,232 @@
+// Installing an update, from "Restart now" to the updated app.
+//
+// The restart ends the server this page came from, and the page has to be
+// loaded once more to run the new version. While that happens the person looks
+// at one full-screen film (public/update-moment.js) instead of an app losing
+// its connection. This file decides; the film only draws:
+//
+//   1. the restart is agreed: cover the page (`runUpdate`),
+//   2. ask until the server answers as another version, or says it stayed,
+//   3. fetch the new version's files while the film still plays, and let its
+//      service worker take over, so the page has nothing left to wait for,
+//   4. load the page ONCE; the film goes on where it was,
+//   5. the new page's first screen is whole: the film leaves
+//      (`finishUpdateMoment`).
+//
+// While it runs, nothing else reloads the page: UpdatePrompt asks
+// `afterUpdateMoment` first. Two roads to one reload are how a page loads twice.
+
+import i18n from '../i18n';
+import { ownBuildId } from './freshness';
+import { takeOverNow } from '../sw-register';
+import { pingNow } from '../hooks/useDesktop';
+import type { UpdateResult } from '../types';
+
+/** What public/update-moment.js puts on the window. */
+interface UpdateFilm {
+    active: boolean;
+    record: { version: string; from: string | null; before: string | null; started: number; phase: 'installing' | 'reloading' } | null;
+    ready(on?: boolean): void;
+    start(o: { version: string; from: string | null; before: string | null; origin: { x: number; y: number }; title: string; line: string }): void;
+    say(line: string, label?: string, press?: () => void): void;
+    carry(): void;
+    leave(quiet?: boolean): Promise<void>;
+    drop(): void;
+}
+declare global { interface Window { terramentorMoment?: UpdateFilm } }
+
+const SCRIPT = '/update-moment.js';
+/** Between two questions to a server that is away or not finished. */
+const ASK_MS = 700;
+const ANSWER_MS = 4_000;
+/** The old version, back and answering for this long with nothing said about
+ *  why, is an update that did not happen. */
+const STAYED_MS = 15_000;
+const SLOW_MS = 30_000;
+const STUCK_MS = 180_000;
+/** The longest the new version's files are waited for before the page loads
+ *  anyway and fetches the rest itself. */
+const FETCH_MS = 20_000;
+/** The film is never shorter than this: a restart can take two seconds, and a
+ *  picture that comes and goes at once reads as a glitch. */
+const LEAST_MS = 3_200;
+
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
+    Promise.race([work.catch(() => null), pause(ms).then(() => null)]);
+
+let loading: Promise<UpdateFilm | null> | null = null;
+
+/** Have the film ready before it is needed: the server it comes from is about
+ *  to go away. `null` when it cannot be had; the update runs without it. */
+export function loadUpdateMoment(): Promise<UpdateFilm | null> {
+    if (window.terramentorMoment) { window.terramentorMoment.ready(); return Promise.resolve(window.terramentorMoment); }
+    loading ??= new Promise((resolve) => {
+        const script = document.createElement('script');
+        script.src = SCRIPT;
+        script.onload = () => { window.terramentorMoment?.ready(); resolve(window.terramentorMoment ?? null); };
+        script.onerror = () => { loading = null; script.remove(); resolve(null); };
+        document.head.appendChild(script);
+    });
+    return loading;
+}
+
+/** The dialog was closed without a press: give the graphics memory back. */
+export function putUpdateMomentAway(): void { window.terramentorMoment?.ready(false); }
+
+let running = false;
+/** The person closed a film that waited too long. */
+let gaveUp = false;
+const waiting = new Set<() => void>();
+
+/** Run `then` once no update is being installed in this page: at once, usually. */
+export function afterUpdateMoment(then: () => void): void {
+    if (running || window.terramentorMoment?.active) waiting.add(then);
+    else then();
+}
+function over(): void {
+    running = false;
+    const all = [...waiting];
+    waiting.clear();
+    all.forEach((then) => then());
+}
+
+type Answer = 'away' | 'locked' | { version: string };
+
+async function ask(path: string): Promise<Response | null> {
+    try {
+        const res = await fetch(path, { cache: 'no-store', credentials: 'include', signal: AbortSignal.timeout(ANSWER_MS) });
+        // A 5xx is a proxy in front answering for a server that is not there.
+        return res.status >= 500 ? null : res;
+    } catch { return null; }
+}
+async function whoAnswers(): Promise<Answer> {
+    const res = await ask('/api/version');
+    if (!res) return 'away';
+    if (res.status === 401) return 'locked';
+    try { return { version: String((await res.json()).version) }; } catch { return 'away'; }
+}
+async function lastResult(): Promise<UpdateResult | null> {
+    try { return (await (await ask('/api/updates'))!.json()).install?.result ?? null; } catch { return null; }
+}
+
+type Outcome = { arrived: true } | { arrived: false; result: UpdateResult | null };
+
+/** Ask until the new version answers, the old one says it stayed, or
+ *  `givenUp` says the person stopped waiting. */
+async function follow({ from, before, started, givenUp }: { from: string | null; before: string | null; started: number; givenUp: () => boolean }): Promise<Outcome> {
+    // The old server still answers for a moment after the press, so the same
+    // version means "it stayed" only with a word about it, or once it has been
+    // away and has settled again.
+    let wentAway = false;
+    let sameSince = 0;
+    while (!givenUp()) {
+        const who = await whoAnswers();
+        if (who === 'away') { wentAway = true; sameSince = 0; }
+        else if (who === 'locked') { if (wentAway) return { arrived: true }; }
+        else if (from !== null && who.version !== from) return { arrived: true };
+        else {
+            const result = await lastResult();
+            if (result && (result.at ?? null) !== before) return result.ok === false ? { arrived: false, result } : { arrived: true };
+            if (wentAway) {
+                sameSince ||= Date.now();
+                if (Date.now() - sameSince > STAYED_MS) return { arrived: false, result: null };
+            }
+        }
+        const film = window.terramentorMoment;
+        const waited = Date.now() - started;
+        if (waited > STUCK_MS) film?.say(stuckLine(), i18n.t("Close"), () => { gaveUp = true; });
+        else if (waited > SLOW_MS) film?.say(i18n.t("Still working on it. This can take a few minutes."));
+        await pause(ASK_MS);
+    }
+    return { arrived: false, result: null };
+}
+
+function stuckLine(): string {
+    return /^(localhost|127\.|\[?::1)/.test(location.hostname)
+        ? i18n.t("This is taking longer than usual. If Terramentor does not reopen, start it again from the Start menu or its folder.")
+        : i18n.t("This is taking longer than usual. If Terramentor is not open on your computer, start it there.");
+}
+
+/** Everything the new version's first screen needs, fetched behind the film. */
+async function fetchNewVersion(): Promise<void> {
+    if (await takeOverNow(FETCH_MS)) return;
+    // No service worker here (plain http on the network, or switched off): the
+    // files go into the browser's own cache, where the page finds them.
+    await within(FETCH_MS, (async () => {
+        const page = new DOMParser().parseFromString(await (await fetch('/', { cache: 'no-cache', credentials: 'include' })).text(), 'text/html');
+        const files = [...page.querySelectorAll('script[src], link[rel="modulepreload"], link[rel="stylesheet"]')]
+            .map((el) => el.getAttribute('src') ?? el.getAttribute('href') ?? '')
+            .filter((url) => url.startsWith('/'));
+        await Promise.all(files.map((url) => fetch(url).then((res) => res.blob()).catch(() => null)));
+    })());
+}
+
+/** Load the page on the new version, once. Never resolves: the page ends. */
+async function goToNewVersion(): Promise<never> {
+    pingNow();
+    const film = window.terramentorMoment;
+    if (film?.active) film.say(i18n.t("Almost there."));
+    await fetchNewVersion();
+    if (film?.active) film.carry();
+    window.location.reload();
+    return new Promise<never>(() => { });
+}
+
+/**
+ * The restart has been agreed by the server. Shows the film from `origin` (the
+ * button pressed) and ends this page when the new version is there. Resolves
+ * only when the update did NOT happen: with what the updater said, or null
+ * when it said nothing or the person stopped waiting.
+ */
+export async function runUpdate({ version, shownVersion, from, before, origin }: {
+    version: string; shownVersion: string; from: string | null; before: string | null; origin: { x: number; y: number };
+}): Promise<UpdateResult | null> {
+    running = true;
+    gaveUp = false;
+    const film = await within(1_500, loadUpdateMoment());
+    film?.start({
+        version, from, before, origin,
+        title: i18n.t("Installing Terramentor {{version}}", { version: shownVersion }),
+        line: i18n.t("It restarts by itself, then opens right here."),
+    });
+    const outcome = await follow({ from, before, started: Date.now(), givenUp: () => gaveUp });
+    if (outcome.arrived) return goToNewVersion();
+    if (film) await film.leave(true);
+    over();
+    return outcome.result;
+}
+
+/**
+ * The page that comes after. The film is already up (public/theme-boot.js
+ * loads it before the first paint); `shown` is the moment the first screen is
+ * whole behind it. A page loaded in the middle of an update, by hand, goes on
+ * waiting instead.
+ */
+export function finishUpdateMoment(shown: Promise<void>): void {
+    const film = window.terramentorMoment;
+    if (!film?.active || !film.record) return;
+    running = true;
+    gaveUp = false;
+    const { phase, from, before, started } = film.record;
+    void (async () => {
+        let quiet = false;
+        if (phase === 'installing') {
+            const outcome = await follow({ from, before, started, givenUp: () => gaveUp });
+            if (outcome.arrived) {
+                const build = await ask('/api/build').then((r) => (r?.ok ? r.json() : null)).catch(() => null);
+                if (build?.buildId && build.buildId !== ownBuildId()) return goToNewVersion();
+            } else quiet = true;
+        }
+        await shown;
+        // The app's own start is over: the wave does not share the first
+        // second with it.
+        await new Promise<void>((r) => { if ('requestIdleCallback' in window) requestIdleCallback(() => r(), { timeout: 1_500 }); else setTimeout(r, 300); });
+        await pause(Math.max(0, started + LEAST_MS - Date.now()));
+        await film.leave(quiet);
+        over();
+    })();
+}
+
+/** Whether this page is the one after an update, still behind its film. */
+export const updateMomentShowing = (): boolean => window.terramentorMoment?.active === true;

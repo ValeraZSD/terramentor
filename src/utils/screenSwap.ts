@@ -104,14 +104,18 @@ export const FIRST_SCREEN_CAP_MS = 1500;
  * screen, not a header over an empty page, then cards, then each card's dates.
  * "Whole" is the move's test plus something drawn at all: before the app
  * knows whether a password or the welcome comes first it draws nothing.
+ * Resolves when it is shown. `cap`: longer when something else is on view
+ * meanwhile (the film of an update).
  */
-export function revealFirstScreen(): void {
+export function revealFirstScreen(cap = FIRST_SCREEN_CAP_MS): Promise<void> {
     const root = document.documentElement;
-    const reveal = () => root.removeAttribute('data-first-screen');
+    let shown = () => {};
+    const done = new Promise<void>((resolve) => { shown = resolve; });
+    const reveal = () => { root.removeAttribute('data-first-screen'); shown(); };
     const started = performance.now();
     let quiet = 0;
     const check = () => {
-        if (performance.now() - started >= FIRST_SCREEN_CAP_MS) return reveal();
+        if (performance.now() - started >= cap) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
         quiet = !drawn || readsOpenSince(0) > 0 || screenBusy('#root') ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
@@ -119,7 +123,12 @@ export function revealFirstScreen(): void {
     };
     root.setAttribute('data-first-screen', 'pending');
     setTimeout(check, CHECK_MS);
+    return done;
 }
+
+/** The same, for the page that comes after an update: the film over it hides
+ *  the wait, so a slow phone gets the time to draw the whole screen. */
+export const UPDATED_SCREEN_CAP_MS = 8_000;
 
 type ViewTransitionStart = (update: () => Promise<void>) => {
     ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void>;
