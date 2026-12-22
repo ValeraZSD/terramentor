@@ -49,11 +49,13 @@ const used = collectAppKeys(repoRoot);
 ok('the source uses translation keys', used.size > 1000, `${used.size} distinct keys`);
 const en = JSON.parse(readFileSync(join(localesDir, 'en.json'), 'utf8'));
 const expected = {};
-for (const [key, { plural }] of used) Object.assign(expected, englishEntries(key, plural));
+for (const [key, { plural, english }] of used) Object.assign(expected, englishEntries(key, plural, english));
 const missingFromEn = Object.keys(expected).filter((k) => !(k in en));
 check('every key in the source has an en.json entry (run tools/i18n-extract.mjs)', missingFromEn.slice(0, 5), []);
 const staleInEn = Object.keys(en).filter((k) => !(k in expected));
 check('en.json carries no key the source stopped using', staleInEn.slice(0, 5), []);
+const rawContext = [...used].filter(([key, { english }]) => english && en[key] !== english).map(([key]) => key);
+check('a context key reads its plain English in en.json, never the key with its suffix', rawContext, []);
 // What a learner studies is a "course" on every screen. These few keep the
 // word because it names a file field, a program parameter, a physics example
 // or a generic purpose; a placeholder name ({{project}}) is not text.
