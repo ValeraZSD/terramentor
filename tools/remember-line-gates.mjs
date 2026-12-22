@@ -392,7 +392,7 @@ ok('...and dropped text', /noteUntyped\(/.test(handler('onDrop')), handler('onDr
 ok('every send says what it did not type', /untyped: sentUntyped/.test(drawer) && /sentUntyped = untypedOfSend\(/.test(drawer));
 const appSends = [...drawer.matchAll(/send\(tr\([^)]*\)[^)]*\)/g)].map(m => m[0]);
 ok(`a starter chip is sent as not typed (${appSends.length} sends of the app's own text)`, appSends.length >= 1 && appSends.every(s => /untyped:/.test(s)), appSends.join(' | '));
-ok('..."Continue generating" too', /const ask = tr\("Please continue[^"]*"\); send\(ask, \{ untyped: \[ask\] \}\)/.test(drawer));
+ok('..."Continue generating" too', /const ask = tr\("Please continue[^"]*"\); withModel\(\(\) => send\(ask, \{ untyped: \[ask\] \}\)\)/.test(drawer));
 const { untypedOfSend } = await import(pathToFileURL(outWrites).href);
 ok('a send from the composer carries what the composer noted', JSON.stringify(untypedOfSend({ message: 'I said x', composer: ['x'] })) === '["x"]');
 ok('a screen\'s own text (a chip) is untyped whole', JSON.stringify(untypedOfSend({ message: 'Plan my week', composer: [], given: ['Plan my week'] })) === '["Plan my week"]');

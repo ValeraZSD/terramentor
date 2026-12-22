@@ -63,7 +63,7 @@ function screenFailure(record, error, said) {
         httpStatus: record.httpStatus, model: record.model, attempts: record.attempts,
         looped: record.looped, emptyReply: record.emptyReply, reasoningTokens: record.reasoningTokens,
         produced: record.produced,
-        final: record.final, noModel: record.noModel, messageKey: record.messageKey, params: record.params,
+        final: record.final, noModel: record.noModel, modelPermission: record.modelPermission, messageKey: record.messageKey, params: record.params,
     };
 }
 

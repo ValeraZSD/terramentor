@@ -21,7 +21,9 @@
  *
  *   node tools/phone-app-gates.mjs
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -82,6 +84,10 @@ const bundle = (await esbuild.build({
     loader: { '.css': 'empty', '.svg': 'dataurl' },
 })).outputFiles[0].text;
 
+const tokens = async () => {
+    const code = (await esbuild.build({ entryPoints: [join(root, 'src/utils/designTokens.ts')], bundle: true, write: false, format: 'esm' })).outputFiles[0].text;
+    return import(`data:text/javascript,${encodeURIComponent(code)}`);
+};
 const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const SIGNED_OUT = { status: 401, body: { error: 'Sign in again', authRequired: true, site: true } };
 
@@ -372,10 +378,36 @@ section('signed out in a browser');
             document: { documentElement: { setAttribute: (k) => attributes.add(k), classList: { toggle: (c, on) => on ? classes.add(c) : classes.delete(c) }, style: {} } },
             localStorage: { getItem: () => null },
         });
-        return [attributes.has('data-phone-app'), classes.has('dark')];
+        return [attributes.has('data-phone-app'), classes.has('dark'), attributes.has('data-starting')];
     };
     check('before a library is known the page is dark when the device is, in the app and in a browser',
-        [boot({}, true), boot({}, false), boot(undefined, true)], [[true, true], [true, false], [false, true]]);
+        [boot({}, true), boot({}, false), boot(undefined, true)].map(([, dark]) => dark), [true, false, true]);
+    check('  the app\'s start-up mark stands from the first paint, in the app only', [boot({}, true), boot(undefined, true)].map(([app, , mark]) => [app, mark]), [[true, true], [false, false]]);
+}
+
+{
+    // The phone shows its own start-up screen, then the page: one mark in one place on one colour.
+    const res = 'mobile/android/app/src/main/res';
+    const made = mkdtempSync(join(tmpdir(), 'tm-icon-'));
+    try {
+        const page = join(made, 'start-mark.svg');
+        execFileSync(process.execPath, [join(root, 'mobile/tools/make-icon.mjs'), '--out', join(made, 'res'), '--page', page]);
+        const files = readdirSync(join(made, 'res'), { recursive: true, withFileTypes: true }).filter((f) => f.isFile())
+            .map((f) => relative(join(made, 'res'), join(f.parentPath, f.name)).replaceAll('\\', '/'));
+        const lf = (p) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+        check('the app\'s icons are the ones its drawing gives', [files.length, files.filter((f) => lf(join(made, 'res', f)) !== read(`${res}/${f}`))], [9, []]);
+        check('  and so is the mark the page draws while it starts', lf(page) === read('public/icons/start-mark.svg'), true);
+    } finally { rmSync(made, { recursive: true, force: true }); }
+    const css = read('src/index.css');
+    const rule = css.match(/html\[data-starting\]::after \{[^}]*\}/)?.[0] ?? '';
+    check('  at the size of the phone\'s own, in the middle', [/width: 288px;\s+height: 288px;/.test(rule), /inset: 0;/.test(rule), /margin: auto;/.test(rule), /start-mark\.svg/.test(rule)], [true, true, true, true]);
+    // The app's own colours are the client's tokens without a tint, by day and by night.
+    const { BG_TOKENS, TEXT_TOKENS } = await tokens();
+    const ramp = Object.fromEntries([...css.matchAll(/--c-(?:slate-)?(white|\d+): (\d+) (\d+) (\d+);/g)].reverse()
+        .map(([, name, ...rgb]) => [name, `#${rgb.map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`]));
+    const want = (mode) => ({ page: ramp[BG_TOKENS.canvas[mode]], card: ramp[BG_TOKENS.surface[mode]], ink: ramp[TEXT_TOKENS.strong[mode]], ink_soft: ramp[TEXT_TOKENS.secondary[mode]] });
+    const has = (folder) => Object.fromEntries([...read(`${res}/${folder}/colors.xml`).matchAll(/<color name="(\w+)">(#\w+)</g)].map(([, name, hex]) => [name, hex.toLowerCase()]));
+    check('  the app around the page has the page\'s colours', [has('values'), has('values-night')], [want(0), want(1)]);
 }
 
 section('no connection');

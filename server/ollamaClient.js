@@ -8,6 +8,7 @@
  * service for `/api/tags`. One subclass covers every `new Ollama(…)`.
  */
 import { Ollama as OllamaSdk } from 'ollama';
+import { permitted } from './modelPermission.js';
 import { localEndpointFetch } from './netSafety.js';
 
 export class Ollama extends OllamaSdk {
@@ -18,7 +19,9 @@ export class Ollama extends OllamaSdk {
      * its metadata check only while the fetch it wraps is the real one.
      */
     constructor({ signal, ...config } = {}) {
-        const checked = localEndpointFetch(config.fetch ?? fetch);
+        // Asking about a model, fetching one and removing one carry its name only.
+        const checked = permitted(localEndpointFetch(config.fetch ?? fetch), { provider: 'ollama', ollamaUrl: config.host },
+            (url) => /\/api\/(?:show|pull|delete)$/.test(url));
         super({
             ...config,
             fetch: signal

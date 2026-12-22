@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
+import { isCancelledRefusal } from '../../cancelledRefusal';
 import { useStore } from '../../store';
 import Markdown from '../Markdown';
 import MathText from '../MathText';
@@ -221,7 +222,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setProblem(result.status === 'unreadable' ? result.reason : serverText(result) ?? null);
             setPhase('adjust');
         } catch (err: any) {
-            setProblem(err.message);
+            // "Not now" to the model question is an answer, not a problem.
+            if (!isCancelledRefusal(err.message)) setProblem(err.message);
             setPhase('adjust');
         } finally {
             setBusy(false);
@@ -237,7 +239,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setSolution(referenceSolution);
             setPhase('selfmark');
         } catch (err: any) {
-            setProblem(err.message);
+            if (!isCancelledRefusal(err.message)) setProblem(err.message);
         } finally {
             setBusy(false);
         }

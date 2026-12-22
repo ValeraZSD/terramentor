@@ -9,6 +9,7 @@ import { useShownLocation } from './hooks/useShownLocation';
 import AuthGate from './components/AuthGate';
 import Layout from './components/Layout';
 import PasswordAgainDialog from './components/PasswordAgainDialog';
+import ModelPermissionHost from './components/ModelPermissionHost';
 import { ErrorBoundary, workspaceFallback } from './components/ErrorBoundary';
 import RouteChunk, { preloadRouteChunk } from './components/RouteChunk';
 import { preloadScheduleModal } from './components/ScheduleModalHost';
@@ -186,7 +187,7 @@ export default function App() {
     // which it is, nothing is drawn rather than the wrong one (store `welcome`).
     if (welcome === 'unknown') return null;
     // The welcome connects a model too, so the password dialog rides along.
-    if (welcome === 'needed' && !welcomeWaits) return <><RouteChunk name={k("Welcome")} load={importWelcome} /><PasswordAgainDialog /></>;
+    if (welcome === 'needed' && !welcomeWaits) return <><RouteChunk name={k("Welcome")} load={importWelcome} /><PasswordAgainDialog /><ModelPermissionHost /></>;
 
     const workspace = (
         <RouteChunk name={k("Workspace")} load={importWorkspace} fallback={workspaceFallback} />
@@ -196,6 +197,7 @@ export default function App() {
         <ErrorBoundary componentName={k("Application")}>
             <UpdatePrompt />
             <PasswordAgainDialog />
+            <ModelPermissionHost />
             <Layout>
                 <Suspense fallback={<RouteFallback />}>
                     <Routes location={shown}>

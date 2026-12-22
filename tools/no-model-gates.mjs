@@ -401,7 +401,7 @@ try {
         check('the panel holds every way to send on the server\'s answer, not on the main model',
             // `|| down`: the computer known gone holds Send too (offline-answers-gates).
             /const cannotAnswer = status\?\.chatReady === false( \|\| down)?;/.test(drawer)
-            && /if \(!cannotAnswer\) send\(input\);/.test(drawer)
+            && /if \(!cannotAnswer\) withModel\(\(\) => send\(input\)\);/.test(drawer)
             && /<Chip key=\{p\} disabled=\{cannotAnswer\}/.test(drawer)
             && /disabled=\{cannotAnswer \|\| composer\.busy/.test(drawer)
             && (drawer.match(/disabled=\{cannotAnswer\}/g) || []).length === 3);

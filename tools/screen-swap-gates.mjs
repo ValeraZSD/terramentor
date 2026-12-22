@@ -375,6 +375,23 @@ console.log('\n--- opening the app ---');
     await advance(40);
     check(`a start that never draws is shown at the cap (${FIRST_SCREEN_CAP_MS} ms), never kept hidden`,
         early && !html.hasAttribute('data-first-screen'));
+
+    // In the phone app the mark of its start-up screen stands until there is a screen (public/theme-boot.js, index.css).
+    html.setAttribute('data-starting', '');
+    revealFirstScreen();
+    await advance(FIRST_SCREEN_CAP_MS + 400);
+    check('the phone app\'s mark stays past the cap while nothing is drawn', html.hasAttribute('data-starting') && !html.hasAttribute('data-first-screen'));
+    appRoot.innerHTML = '<main><p>Your projects</p></main>';
+    await advance(40);
+    check('...and goes with the first screen', !html.hasAttribute('data-starting'));
+    html.setAttribute('data-starting', '');
+    appRoot.innerHTML = '<main><p aria-busy="true">Your projects</p></main>';
+    revealFirstScreen();
+    await advance(200);
+    const together = html.hasAttribute('data-starting') && html.hasAttribute('data-first-screen');
+    appRoot.innerHTML = '<main><p>Your projects</p></main>';
+    await advance(60);
+    check('...in one step: never the mark over a screen', together && !html.hasAttribute('data-starting') && !html.hasAttribute('data-first-screen'));
 }
 
 // The harness above wires the pieces the way the app does; these pin that the

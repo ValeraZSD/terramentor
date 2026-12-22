@@ -17,7 +17,7 @@ import { getProjectLanguage, languageDirective, languageDirectiveForResponse, le
 // the prompt or the answer.
 import { logActivity, failureFacts } from './activityLog.js';
 import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
-import { sameUpToFiller } from './answerTokens.js';
+import { markedByKey } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageLine } from './promptContext.js';
 import { stripSendStamp } from './chatContext.js';
@@ -27,6 +27,7 @@ import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
+import { mayAskModel } from './modelPermission.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
@@ -214,6 +215,12 @@ export function aiConfigured() {
     } catch {
         return false;
     }
+}
+
+/** For work nobody pressed for: a model is chosen, and the learner's yes to it
+ *  is not missing where a deployment asks for one (modelPermission.js). */
+export function aiMayWork() {
+    return aiConfigured() && mayAskModel(getAISettings);
 }
 
 export function getAISettings() {
@@ -4219,7 +4226,7 @@ export const ITEM_REPORT_GUIDE = `WHEN THEY SAY A QUESTION, CARD, LESSON OR DRIL
 Prepare a report as ONE fenced block, at most 1 per message, naming the item by its ref exactly as listed — never an item that is not listed, never a ref you made up:
 \`\`\`wrong
 item: the ref, e.g. q:… or fi:… or card:…
-reason: wrong | unclear | off_topic | other
+reason: wrong | unclear | off_topic | offensive | other
 note: what is wrong and what is right, in their language, one or two sentences
 rewrite: yes
 \`\`\`
@@ -5648,18 +5655,6 @@ function codeTestList(tests) {
 }
 
 /**
- * The answers a slash key names: "gold/au" and "colour/color" are two ways to
- * say one answer, so either is the whole of it. Only words split, and only a
- * word of four letters or more stands for the key alone: "km/h", "mg/kg",
- * "tcp/ip" and "1/2" are one answer each, and "au" goes to the checker.
- */
-function keyAlternatives(key) {
-    const parts = key.split('/').map(s => s.trim());
-    if (parts.length < 2 || !parts.every(p => /^[\p{L}\p{M}\s]+$/u.test(p))) return [key];
-    return [key, ...parts.filter(p => p.replace(/[^\p{L}]/gu, '').length >= 4)];
-}
-
-/**
  * `answer_checker` for a task that tests FORM. `lang` is the course's content
  * language (language.js): the form is judged in the language it teaches
  * (`lang.learning`); a course that teaches no other language is named as the
@@ -5802,26 +5797,10 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     // Every explanation below is rendered to the learner on their own answer, so
     // they are written in the second person like the model's are — a verdict
     // that reads "Basic comparison used" is the app talking to its developer.
-    if (normalizedUser === normalizedCorrect)
+    const marked = markedByKey(correctAnswer, userAnswer, { exact });
+    if (marked === 'same')
         return { correct: true, explanation: code ? 'That is the reference solution, line for line.' : 'That is exactly it.' };
-    // Quick accept for a short answer that says the key: the same words,
-    // numbers and signs, in any script, up to an article or a copula ("axon"
-    // for "the axon", "hond" for "de hond"), or one of a slash key's
-    // alternatives ("gold" for "gold/au"). Containment is never enough: "not
-    // oxygen" holds "oxygen", "котлета" holds "кот", "2x+3-1" holds "2x+3",
-    // and one item of a listed key ("red, blue") is half an answer. Any other
-    // word, a negator or a quantifier above all, goes to the checker below.
-    if (
-        !exact &&
-        normalizedCorrect.length < 10 &&
-        normalizedUser.length < 15 &&
-        keyAlternatives(normalizedCorrect).some(k => sameUpToFiller(normalizedUser, k))
-    ) {
-        return {
-            correct: true,
-            explanation: 'You named the key idea.',
-        };
-    }
+    if (marked) return { correct: true, explanation: 'You named the key idea.' };
     // A grader failure must never be scored as a wrong ANSWER. A reply with no
     // parseable JSON would otherwise mark a possibly-correct answer wrong, and
     // because every feed answer writes `updateMasteryFromAttempt`, that verdict

@@ -26,6 +26,7 @@ import { dataPaths } from './paths.js';
 import { makePrivateDir } from './privateFiles.js';
 import { indexDocument, removeChunkVectors } from './embeddings.js';
 import { transcribeImageToText, visionAvailability, getAISettings } from './ai.js';
+import { mayAskModel } from './modelPermission.js';
 import { firstChoice } from './aiJobs.js';
 
 const require = createRequire(import.meta.url);
@@ -243,7 +244,8 @@ async function decideVision() {
     // learner gave that job one, else the recovery model on the connection in use.
     const head = firstChoice('vision', { model: getRecoveryVisionModel() || null });
     const model = head.model;
-    if (!model || head.unavailable || mode === 'never') return { use: 'no', model };
+    // A page is the learner's: without their yes to the model it is read by OCR.
+    if (!model || head.unavailable || mode === 'never' || !mayAskModel(head)) return { use: 'no', model };
     // 'always' = the user takes responsibility (they know their endpoint/model
     // serves images) — force it, don't second-guess the probe.
     if (mode === 'always') return { use: 'yes', model };

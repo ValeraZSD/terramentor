@@ -1,8 +1,8 @@
 /**
  * Comparing a typed answer with a key without a model.
  *
- * Used by the quick accept in ai.js `checkAnswerWithAI` and by feedQuality.js
- * `sameAnswer`. Both read an answer as a list of tokens: words in any script
+ * Used by the quick accept of a typed answer (`markedByKey`) and by
+ * feedQuality.js `sameAnswer`. Both read an answer as a list of tokens: words in any script
  * (letters with their combining marks), numbers with sign and decimals, and
  * every other sign as a token of its own (`+`, `×`, `≤`, brackets, `°`, an
  * arrow). Spacing and sentence punctuation are not tokens.
@@ -116,4 +116,39 @@ export function sameUpToFiller(a, b) {
         else if (!isFiller(long, i)) return false;
     }
     return j === short.length;
+}
+
+/**
+ * The answers a slash key names: "gold/au" and "colour/color" are two ways to
+ * say one answer, so either is the whole of it. Only words split, and only a
+ * word of four letters or more stands for the key alone: "km/h", "mg/kg",
+ * "tcp/ip" and "1/2" are one answer each, and "au" goes to the checker.
+ */
+function keyAlternatives(key) {
+    const parts = key.split('/').map(s => s.trim());
+    if (parts.length < 2 || !parts.every(p => /^[\p{L}\p{M}\s]+$/u.test(p))) return [key];
+    return [key, ...parts.filter(p => p.replace(/[^\p{L}]/gu, '').length >= 4)];
+}
+
+/**
+ * How the key alone marks a typed answer right, with no model: 'same' (its own
+ * words), 'says' (a short answer that says it), or null when a checker has to
+ * read it. `exact` (code, a task that tests form): only the key as typed,
+ * whitespace aside. Read by the grader (ai.js `checkAnswerWithAI`) and by the
+ * route guard, which asks for the learner's yes only when a model is needed
+ * (modelPermission.js).
+ *
+ * 'says' is the same words, numbers and signs, in any script, up to an article
+ * or a copula ("axon" for "the axon", "hond" for "de hond"), or one of a slash
+ * key's alternatives ("gold" for "gold/au"). Containment is never enough: "not
+ * oxygen" holds "oxygen", "котлета" holds "кот", "2x+3-1" holds "2x+3", and
+ * one item of a listed key ("red, blue") is half an answer. Any other word, a
+ * negator or a quantifier above all, goes to the checker.
+ */
+export function markedByKey(correctAnswer, userAnswer, { exact = false } = {}) {
+    const plain = (s) => (exact ? s.replace(/\s+/g, ' ').trim() : s.toLowerCase().trim());
+    const user = plain(userAnswer);
+    const key = plain(correctAnswer);
+    if (user === key) return 'same';
+    return !exact && key.length < 10 && user.length < 15 && keyAlternatives(key).some(k => sameUpToFiller(user, k)) ? 'says' : null;
 }

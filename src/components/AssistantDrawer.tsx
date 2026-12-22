@@ -1,6 +1,6 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppNavigate } from '../hooks/useAppNavigate';
-import { api } from '../api';
+import { api, withModel } from '../api';
 import { useStore } from '../store';
 import Markdown from './Markdown';
 import { splitOpenTargets, splitDestinations, splitTutorActions, type Destination } from '../utils/tutorActions';
@@ -17,6 +17,8 @@ import { compareTopicIds, type CompareCardProposal } from '../utils/compareBlock
 import { choicesLive, splitChoices } from '../utils/assistantChoices';
 import { ChoiceButtons } from './AssistantChoices';
 import { screenItems } from '../utils/itemReportStore';
+import { answerRef } from '../utils/itemReports';
+import ReportItem from './ui/ReportItem';
 import AttachMenu from './attachments/AttachMenu';
 import AttachmentChips from './attachments/AttachmentChips';
 import MessageAttachments from './attachments/MessageAttachments';
@@ -2588,7 +2590,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 live={!streaming && choicesLive(displayMessages, index, streaming)}
                                                 disabled={cannotAnswer}
                                                 onPick={(answer, byKeyboard) => {
-                                                    send(answer, { keepComposer: true });
+                                                    withModel(() => send(answer, { keepComposer: true }));
                                                     // The buttons go with the press: from the keyboard the
                                                     // composer is next, otherwise the conversation, so focus
                                                     // never falls out of the panel.
@@ -2698,6 +2700,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                         className={readAloudOn ? '' : '-ms-2'}
                                                         onFailed={() => addToast('error', tr("Could not copy"), tr("Your browser blocked clipboard access."))}
                                                     />
+                                                    <ReportItem itemRef={isStreaming ? null : answerRef(savedId)} surface="assistant" />
                                                 </div>
                                             )}
                                             {/* Topics this answer pointed at. The ids are its idea;
@@ -2753,7 +2756,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                 });
                                 return;
                             }
-                            send(t, { keepComposer: tapped, resend: retryFiles, untyped: turnError.untyped });
+                            withModel(() => send(t, { keepComposer: tapped, resend: retryFiles, untyped: turnError.untyped }));
                         }}
                         onDismiss={() => setTurnError(null)}
                         /* With no model connected a retry meets the same
@@ -2824,7 +2827,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     <Button
                         size="sm"
                         disabled={cannotAnswer}
-                        onClick={() => { const ask = tr("Please continue your previous answer from exactly where you stopped."); send(ask, { untyped: [ask] }); }}
+                        onClick={() => { const ask = tr("Please continue your previous answer from exactly where you stopped."); withModel(() => send(ask, { untyped: [ask] })); }}
                         title={tr("Ask the AI to continue where it stopped")}
                         icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
                     >
@@ -2836,7 +2839,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 {messages.length === 0 && !streaming && !showList && composer.files.length === 0 && (
                     <div className="flex flex-wrap gap-1.5">
                         {(behind ? [...QUICK_PROMPTS, BEHIND_PROMPT] : QUICK_PROMPTS).map(p => (
-                            <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p), { untyped: [tr(p)] })}>
+                            <Chip key={p} disabled={cannotAnswer} onClick={() => withModel(() => send(tr(p), { untyped: [tr(p)] }))}>
                                 {tr(p)}
                             </Chip>
                         ))}
@@ -2888,7 +2891,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         }}
                         onKeyDown={e => {
                             // An IME's Enter confirms a conversion; it is not a send.
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!cannotAnswer) send(input); }
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!cannotAnswer) withModel(() => send(input)); }
                         }}
                         // A picture or file on the clipboard (a screenshot, a
                         // file copied in Explorer) is an attachment, not text:
@@ -2920,7 +2923,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         <IconButton
                             size="lg"
                             variant="primary"
-                            onClick={() => send(input)}
+                            onClick={() => withModel(() => send(input))}
                             // Files alone are a message; an upload still running is waited for.
                             // and one that failed holds Send until it is retried or removed.
                             disabled={cannotAnswer || composer.busy || composer.failed.length > 0 || (!input.trim() && !composer.ready.length)}

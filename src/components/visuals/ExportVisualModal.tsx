@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { isCancelledRefusal } from '../../cancelledRefusal';
 
 /**
  * "Save" on a visual: the drawing as a file — a GIF for an animation, a PNG
@@ -154,7 +155,8 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
             setText(t => ({ title: res.title || t.title, caption: res.caption || t.caption }));
         } catch (e) {
             if (run !== draftRun.current) return;
-            setNote(e instanceof Error ? e.message : tr("The AI could not draft a caption."));
+            const why = e instanceof Error ? e.message : tr("The AI could not draft a caption.");
+            if (!isCancelledRefusal(why)) setNote(why);
         } finally {
             if (run === draftRun.current) setDrafting(false);
         }

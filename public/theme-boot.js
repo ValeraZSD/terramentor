@@ -16,8 +16,13 @@
     try {
         var root = document.documentElement;
         var mq = function (q) { return !!(window.matchMedia && window.matchMedia(q).matches); };
-        // For the few styles that differ inside the phone app (src/index.css).
-        if (window.Capacitor) root.setAttribute('data-phone-app', '');
+        // For the few styles that differ inside the phone app (src/index.css),
+        // and the mark that stands there until the first screen does
+        // (`revealFirstScreen` in src/utils/screenSwap.ts takes it away).
+        if (window.Capacitor) {
+            root.setAttribute('data-phone-app', '');
+            root.setAttribute('data-starting', '');
+        }
         // Settings → Accessibility: motion and text spacing, as attributes
         // the stylesheet reads (`src/utils/accessibility.ts` writes this
         // cache and owns the attributes). Motion that follows the system is

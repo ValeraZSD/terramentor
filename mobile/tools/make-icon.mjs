@@ -1,6 +1,6 @@
 // The phone app's icons, written from the app's one drawing (server/iconArt.js).
 //
-//   node mobile/tools/make-icon.mjs [--art server/iconArt.js] [--out <res folder>] [--store store-512.png]
+//   node mobile/tools/make-icon.mjs [--art server/iconArt.js] [--out <res folder>] [--page start-mark.svg] [--store store-512.png]
 //
 // Run it again when the art changes. Nothing here holds path data: `markArt()`
 // draws the mark as SVG and `toVector()` rewrites that SVG as a vector drawable.
@@ -28,6 +28,7 @@ const arg = (name, fallback) => {
 };
 const artFile = arg('art', resolve(here, '../../server/iconArt.js'));
 const out = arg('out', resolve(here, '../android/app/src/main/res'));
+const page = arg('page', resolve(here, '../../public/icons/start-mark.svg'));
 const store = arg('store', null);
 
 const art = await import(pathToFileURL(artFile).href);
@@ -198,6 +199,13 @@ for (const [name, text] of Object.entries(files)) {
     writeFileSync(join(out, name), text);
 }
 
+// The same start-up mark for the page, which draws it until its first screen is
+// there (`html[data-starting]` in src/index.css). A mask: only its shape is used.
+const mask = fitted(SPLASH, 288, 96, '#000000');
+mkdirSync(dirname(page), { recursive: true });
+writeFileSync(page, '<!-- Written by mobile/tools/make-icon.mjs from server/iconArt.js. Do not edit. -->\n'
+    + `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 288"><g transform="translate(${num(mask.dx)} ${num(mask.dy)})">${mask.svg}</g></svg>\n`);
+
 if (store) {
     // The launcher's own picture: the 72dp a mask leaves, full square, never rounded.
     const { pngFromSvg } = await import(pathToFileURL(join(dirname(artFile), 'iconRaster.js')).href);
@@ -212,4 +220,4 @@ const say = (name, m) => console.log(`${name.padEnd(13)} mark ${m.d.toFixed(1)}d
 say('launcher', launcher);
 say('splash', splash);
 say('notification', small);
-console.log(`${Object.keys(files).length} files in ${out}${store ? `, and ${store}` : ''}`);
+console.log(`${Object.keys(files).length} files in ${out}, and ${page}${store ? `, and ${store}` : ''}`);

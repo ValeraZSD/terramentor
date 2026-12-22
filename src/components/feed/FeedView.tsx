@@ -441,7 +441,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const studyHeader = studying ? (
         // Drawn on the page like the home feed's strip (FeedHeader): it
         // scrolls away with the page, so a fill would only hide the pattern.
-        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+        <div className="w-full max-w-2xl mx-auto px-3 sm:px-4">
             <div className="py-2.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700">
                 <Button
                     size="sm"

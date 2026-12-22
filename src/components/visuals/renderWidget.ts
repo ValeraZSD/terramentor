@@ -14,7 +14,7 @@ import { newAttemptId } from '../../utils/attemptId';
 import i18n from '../../i18n';
 import { num } from '../../utils/numberFormat';
 import { reportFrameActivity } from '../../utils/frameActivity';
-import { VisualUndrawnError, isUndrawnError, isConnectionFailure, declinedReason } from './resolveBrief';
+import { VisualUndrawnError, isUndrawnError, isConnectionFailure, declinedReason, waitsForPermission } from './resolveBrief';
 
 // Interactive widgets — the Gemini "generative UI" two-agent split,
 // local-first. The ```widget fence holds a small functional SPEC (Title /
@@ -267,6 +267,7 @@ async function compileVerified(
             ({ html } = built);
         } catch (e) {
             if (isUndrawnError(e)) throw e;
+            if (waitsForPermission(e)) throw new VisualUndrawnError('widget');
             // Aborts and user-cancelled builds are final — never burn a retry on them.
             // So is a dropped connection: the build may have finished on the
             // server meanwhile, and a fix pass built against the network's

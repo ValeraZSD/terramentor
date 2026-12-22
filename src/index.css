@@ -697,6 +697,26 @@ html[data-first-screen="pending"] #root {
   opacity: 0;
 }
 
+/* The phone app's start-up mark, where and as large as the phone's own
+   start-up screen draws it (`ic_splash.xml`; both come from
+   mobile/tools/make-icon.mjs), so a slow start is one still picture and not
+   an empty page. `public/theme-boot.js` sets it, screenSwap.ts ends it. */
+html[data-starting]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: 288px;
+  height: 288px;
+  background-color: rgb(var(--c-slate-900));
+  mask: url("/icons/start-mark.svg") center / contain no-repeat;
+  pointer-events: none;
+}
+
+html.dark[data-starting]::after {
+  background-color: rgb(var(--c-white));
+}
+
 /* Text spacing. The widest step is at least what WCAG 1.4.12 asks a page to
    survive (letters 0.12em, words 0.16em, lines 1.5, paragraphs 2em); no gate
    yet opens a screen at it to look for clipped text. On every

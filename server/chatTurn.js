@@ -25,6 +25,7 @@ import {
 } from './chatContext.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { activeGenerations } from './creationRuns.js';
+import { reportedAnswers } from './itemReports.js';
 import {
     ATTACH_HINT, ATTACHMENTS_GUIDE, PICTURES_PER_REQUEST, chatModelKnownToSee, chatModelSees, claimAttachments, conversationHasAttachments, endpointKey,
     getAttachment, historyAttachmentNote, hotPictureMessages, openAttachmentTool, pictureFor, rememberPicturesRefused,
@@ -379,6 +380,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         WHERE conversation_id = ? AND id IS NOT ?
         ORDER BY created_at DESC, id DESC LIMIT 10
     `).all(conversationId, askedAgain).reverse();
+    // An answer the learner reported is not given back to the model to build on.
+    const reported = reportedAnswers(historyRows.filter(r => r.role === 'assistant').map(r => r.id));
+    for (const r of historyRows) if (reported.has(r.id)) r.content = '(The learner reported this answer, so its text is left out.)';
     const filesOf = rowsByMessage(historyRows.map(r => r.id));
     const ownPictures = [...pending, ...keptFiles].filter(r => pictureFor(r) !== null).length;
     const hot = sees ? hotPictureMessages(historyRows.map(r => r.id), filesOf, PICTURES_PER_REQUEST - ownPictures) : new Set();
