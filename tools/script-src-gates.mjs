@@ -298,9 +298,9 @@ check('server/sandboxFrame.js names the shell, its policy and its document',
         child.once('exit', () => done(0));
     });
     // What describes one answer, not the policy: its type, length, caching,
-    // the connection, and the server's name.
+    // the connection, the server's name, and what another origin's page may read.
     const OWN = new Set(['content-type', 'content-length', 'cache-control', 'etag', 'last-modified', 'accept-ranges', 'vary',
-        'date', 'connection', 'keep-alive', 'x-powered-by', 'access-control-allow-credentials']);
+        'date', 'connection', 'keep-alive', 'x-powered-by', 'access-control-allow-credentials', 'access-control-expose-headers']);
     const sent = async (path) => {
         if (!port) return `the server did not start: ${said.slice(-400)}`;
         const r = await new Promise((ok, no) => get({ host: '127.0.0.1', port, path, agent: false }, (a) => { a.resume(); ok(a); }).on('error', no));
