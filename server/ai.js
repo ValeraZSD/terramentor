@@ -5547,15 +5547,16 @@ ${topics.map((t, i) => `${i + 1}. ${String(t.title || '').replace(/\s+/g, ' ').t
     // photo points at the parts its "look at" line names. One picture call:
     // the words go beside the photo. Nothing here names a subject; the
     // subject and what to look at come last, after the instructions.
-    photo_marks: (subject, shows, lang = null) => `You mark a photo for a lesson, so the learner sees on the photo itself the parts the lesson tells them to look at.
-Mark the 1 to 3 parts named in LOOK AT (with no LOOK AT, the parts that tell the SUBJECT apart from things like it), each with one mark:
+    photo_marks: (subject, shows, lang = null) => `You mark a photo for a lesson, but only where the learner needs the help. Most photos need no mark: a mark covers part of the photo, so it must be worth it.
+First give "subject": the box that just holds the whole SUBJECT in this photo.
+Then look at the parts named in LOOK AT (with no LOOK AT, the parts that tell the SUBJECT apart from things like it). For each of at most 3 of them, "needed" is true only when a learner who has read its name would still have trouble finding it: it is small, thin, faint, half hidden, easy to take for another part, or lost in a busy photo. "needed" is false when the part is plain to see: it is large, stands out, or the photo is a close view of it. Give each part one mark:
 - "box": a rectangle fitted closely around a part with clear edges;
 - "circle": an oval fitted closely around a small or rounded part;
 - "arrow": for a thin or tiny part (a line, a tip, a spot, a mark on a surface): give only the point on the part that the arrow touches; the app draws the arrow to it.
 Positions are in thousandths of the photo: x from its left edge (0) to its right edge (1000), y from its top edge (0) to its bottom edge (1000).
 Each "label" names its part in one to four words, as the learner should read it on the photo: never a sentence, never the SUBJECT's own name. Two marks never point at the same part.
 Mark only what you can see clearly in this photo: leave out a part that is hidden, cut off or too small to see, and give no marks at all when the photo does not show the SUBJECT.${lang ? `\n${languageLine(lang)}` : ''}
-CRITICAL: Output ONLY a JSON object: {"marks": [{"kind": "box", "left": 120, "top": 80, "right": 460, "bottom": 300, "label": "..."}, {"kind": "arrow", "x": 610, "y": 420, "label": "..."}]}
+CRITICAL: Output ONLY a JSON object: {"subject": {"left": 90, "top": 60, "right": 880, "bottom": 940}, "marks": [{"kind": "box", "left": 120, "top": 80, "right": 260, "bottom": 200, "label": "...", "needed": false}, {"kind": "arrow", "x": 610, "y": 420, "label": "...", "needed": true}]}
 
 SUBJECT: ${String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 160)}${String(shows || '').trim() ? `\nLOOK AT: ${String(shows).replace(/\s+/g, ' ').trim().slice(0, 300)}` : ''}`,
     // The second look at those marks, drawn on the photo, each numbered in its

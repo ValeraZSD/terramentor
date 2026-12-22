@@ -24,16 +24,28 @@ const RAW_LABEL_MAX = 300;
 const MIN_SIDE = 0.02;
 /** ...and one over more than this much of it marks the whole photo, not a part. */
 const MAX_AREA = 0.6;
+/** A part over more than this much of the photo (a quarter of it each way) is
+ *  plain to see: it gets no mark unasked. */
+const PLAIN_AREA = 0.0625;
+/** A subject over less than this much of the photo is small: an outline on it
+ *  would cover what the learner came to see, so an arrow from outside points at it. */
+const SMALL_SUBJECT = 0.25;
 /** An arrow's length, as a part of the photo's shorter side, and how far its tail keeps from the edge. */
 const ARROW_LENGTH = 0.2;
 const EDGE = 0.04;
+/** How far outside a small subject an arrow starts, and the longest arrow drawn to get there. */
+const CLEAR = 0.06;
+const ARROW_LONGEST = 0.5;
 
 const round = (n) => Math.round(n * 1000) / 1000;
 /** The joiners Persian, Hindi and emoji spell with; every other format character
  *  (a direction override, a zero-width space) is dropped from a label. */
 const JOINERS = new Set([String.fromCharCode(0x200c), String.fromCharCode(0x200d)]);
-/** A name as compared: case, spacing and punctuation aside. */
-const nameKey = (s) => String(s).normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** A name as compared: case, spacing and punctuation aside. Vowel signs count:
+ *  in Hindi or Thai two names may differ in nothing else. */
+const nameKey = (s) => String(s).normalize('NFKC').toLocaleLowerCase()
+    // The sign that picks an emoji's look is a mark too, and spells nothing.
+    .replace(/\p{Variation_Selector}/gu, '').replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 const clamp01 = (n) => Math.min(1, Math.max(0, n));
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
 
@@ -47,21 +59,36 @@ const finite = (n) => typeof n === 'number' && Number.isFinite(n);
 export function markLabel(raw) {
     if (typeof raw !== 'string' || raw.length > RAW_LABEL_MAX) return null;
     if (/<[^>]*>/.test(raw)) return null;
-    const text = raw
-        // A link in any form: a scheme (http:, javascript:, mailto:), www., a
-        // host with a path after it, an e-mail address.
-        .replace(/\b[a-z][a-z0-9+.-]*:(?=\S)\S*/gi, ' ')
-        .replace(/\bwww\.\S+/gi, ' ')
-        .replace(/\S*[\w-]\.[a-z]{2,}\/\S*/gi, ' ')
-        .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, ' ')
-        .replace(/\p{Cf}/gu, (ch) => (JOINERS.has(ch) ? ch : ''))
-        .replace(/[\u0000-\u001f\u007f-\u009f<>[\]{}`*_#|\\]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+    // Until nothing changes: dropping a character can leave a link standing that
+    // no pattern saw before, and a stored label is cleaned again when it is read.
+    let text = raw, before;
+    do { before = text; text = plainWords(text); } while (text !== before);
     if (!text || text.length > LABEL_MAX) return null;
     // Punctuation alone names nothing.
     if (!/[\p{L}\p{N}]/u.test(text)) return null;
     return text;
+}
+
+/** One pass of the cleaning. It only takes characters away or makes them spaces, so repeating it ends. */
+function plainWords(text) {
+    const kept = text.replace(/\p{Cf}/gu, (ch) => (JOINERS.has(ch) ? ch : ''));
+    // A link is looked for with the joiners out too: one inside it would hide it.
+    const bare = kept.replace(/\p{Cf}/gu, '');
+    const unlinked = withoutLinks(bare);
+    return (unlinked === bare ? kept : unlinked)
+        .replace(/[\u0000-\u001f\u007f-\u009f<>[\]{}`*_#|\\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/** A link in any form becomes a space: a scheme (http:, javascript:, mailto:),
+ *  www., a host with a path after it, an e-mail address. */
+function withoutLinks(text) {
+    return text
+        .replace(/\b[a-z][a-z0-9+.-]*:(?=\S)\S*/gi, ' ')
+        .replace(/\bwww\.\S+/gi, ' ')
+        .replace(/\S*[\w-]\.[a-z]{2,}\/\S*/gi, ' ')
+        .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, ' ');
 }
 
 /** A box or oval's bounds, kept only when it marks a part a learner can find. */
@@ -135,21 +162,23 @@ function crosses(a, b) {
 
 /**
  * Where an arrow pointing at `tip` starts, in fractions. It comes from the
- * side of the part away from the photo's middle, where the background usually
- * is, as long as the photo's shorter side's ARROW_LENGTH fits; near an edge it
+ * side of the part away from `middle` (the subject's, when it is known; else
+ * the photo's), where the background usually is, as long as the photo's shorter side's ARROW_LENGTH fits; near an edge it
  * turns along a diagonal, then inwards. `aspect` is width over height, so the
  * arrow is as long across as down. A direction whose tail, rounded to the
  * stored thousandths, lands on the tip is passed over (on a photo hundreds of
  * times wider than tall, the way across is shorter than a thousandth of its
  * width); null when every direction does.
+ * `around`, a small subject's bounds: the arrow starts outside them, on the
+ * side it crosses least of the subject from, and is as long as that takes.
  */
-export function arrowTail(tip, aspect = 1) {
+export function arrowTail(tip, aspect = 1, { middle = [0.5, 0.5], around = null } = {}) {
     const a = finite(aspect) && aspect > 0 ? aspect : 1;
     // Units of the shorter side: the photo is sx wide and sy tall.
     const sx = a >= 1 ? a : 1;
     const sy = a >= 1 ? 1 : 1 / a;
     const [tx, ty] = [tip[0] * sx, tip[1] * sy];
-    const dx = tx - sx / 2, dy = ty - sy / 2;
+    const dx = tx - middle[0] * sx, dy = ty - middle[1] * sy;
     const len = Math.hypot(dx, dy);
     const d = Math.SQRT1_2;
     const out = len > 0.05 ? [dx / len, dy / len] : null;
@@ -159,8 +188,8 @@ export function arrowTail(tip, aspect = 1) {
         ...(out ? [[-out[0], -out[1]]] : []),
     ];
     // How far along a direction the tail may go and stay EDGE inside the photo.
-    const room = ([ux, uy]) => {
-        let t = ARROW_LENGTH;
+    const room = ([ux, uy], most = ARROW_LENGTH) => {
+        let t = most;
         const lo = [EDGE * sx, EDGE * sy], hi = [(1 - EDGE) * sx, (1 - EDGE) * sy];
         for (const [p, u, l, h] of [[tx, ux, lo[0], hi[0]], [ty, uy, lo[1], hi[1]]]) {
             if (u > 1e-9) t = Math.min(t, (h - p) / u);
@@ -169,6 +198,21 @@ export function arrowTail(tip, aspect = 1) {
         return Math.max(0, t);
     };
     const tipAt = [round(tip[0]), round(tip[1])];
+    if (around) {
+        // How far along a direction the subject goes on.
+        const inside = tip[0] >= around[0] && tip[0] <= around[2] && tip[1] >= around[1] && tip[1] <= around[3];
+        const exit = ([ux, uy]) => (!inside ? 0 : Math.min(
+            Math.abs(ux) > 1e-9 ? ((ux > 0 ? around[2] : around[0]) * sx - tx) / ux : Infinity,
+            Math.abs(uy) > 1e-9 ? ((uy > 0 ? around[3] : around[1]) * sy - ty) / uy : Infinity));
+        const ways = [...dirs, [0, -1], [-1, 0], [1, 0], [0, 1]]
+            .map(u => ({ u, out: exit(u) })).sort((p, q) => p.out - q.out);
+        for (const { u, out: past } of ways) {
+            const long = Math.max(ARROW_LENGTH, past + CLEAR);
+            if (long > ARROW_LONGEST || room(u, long) < long - 1e-9) continue;
+            const tail = [round((tx + u[0] * long) / sx), round((ty + u[1] * long) / sy)];
+            if (tail[0] !== tipAt[0] || tail[1] !== tipAt[1]) return tail;
+        }
+    }
     let best = null, bestRoom = -1;
     for (const u of dirs) {
         const r = room(u);
@@ -178,6 +222,69 @@ export function arrowTail(tip, aspect = 1) {
         if (r > bestRoom) { best = tail; bestRoom = r; }
     }
     return best;
+}
+
+// A number, or a numeral in a string; an empty, null or true/false
+// coordinate is missing (Number() would read it as 0, an edge).
+const num = (n) => (typeof n === 'number' ? n : typeof n === 'string' && n.trim() !== '' ? Number(n) : NaN);
+const numbersOf = (m) => (m?.kind === 'arrow' ? [m.x, m.y] : [m?.left, m?.top, m?.right, m?.bottom]).map(num);
+/** What an answer's numbers count in: 1 for fractions, 1000 for thousandths. */
+const scaleOf = (list) => unitOf(list.flatMap(numbersOf));
+function unitOf(nums) {
+    const all = nums.filter(Number.isFinite);
+    return all.length && all.every(n => Math.abs(n) <= 1) ? 1 : 1000;
+}
+/** All numbers there and on the photo. A point a little past the edge is the edge; one far off it is not on the photo. */
+const onPhoto = (nums, scale) => nums.every(n => Number.isFinite(n) && n / scale >= -0.02 && n / scale <= 1.02);
+
+/**
+ * True when an answer's list holds at least one mark in the form asked for (a
+ * known kind, its numbers on the photo, a name), is empty, or says of every part that it needs none. A list with none
+ * (another key for the box, pixels) was not understood: that is no answer,
+ * where marks understood and turned down by `cleanMarks` are "nothing to mark".
+ */
+export function readableMarks(list) {
+    const scale = scaleOf(list);
+    return !list.length || list.every(m => m?.needed === false) || list.some(m => MARK_KINDS.includes(m?.kind) && typeof m.label === 'string' && onPhoto(numbersOf(m), scale));
+}
+
+/** The part's bounds or point in fractions, or null when a number is missing or off the photo. */
+function fractionsOf(nums, scale) {
+    return onPhoto(nums, scale) ? nums.map(n => clamp01(n / scale)) : null;
+}
+
+/**
+ * An answer's marks held to "only where the learner needs one", as a list for
+ * `cleanMarks`, with where the subject is (`middle`, `around`) and `max` for it.
+ * A mark goes when the model did not say plainly that it is needed, or when
+ * its part is large in the photo (PLAIN_AREA); a part too small for an outline
+ * gets an arrow. On a small subject, or one
+ * whose place the answer does not give, a box or oval becomes an arrow at its
+ * middle, and one mark is all there is room for.
+ */
+export function neededMarks(reply) {
+    const list = Array.isArray(reply?.marks) ? reply.marks : [];
+    const scale = scaleOf(list);
+    const s = reply?.subject;
+    const sides = s && typeof s === 'object' ? [s.left, s.top, s.right, s.bottom].map(num) : [];
+    const bounds = sides.length ? fractionsOf(sides, unitOf(sides)) : null;
+    const known = !!bounds && bounds[2] > bounds[0] && bounds[3] > bounds[1];
+    const small = !known || (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) < SMALL_SUBJECT;
+    const marks = [];
+    for (const m of list) {
+        if (m?.needed !== true && m?.needed !== 'true') continue;
+        if (m.kind === 'arrow') { marks.push(m); continue; }
+        const at = fractionsOf(numbersOf(m), scale);
+        if (!at || !(at[2] > at[0] && at[3] > at[1]) || (at[2] - at[0]) * (at[3] - at[1]) > PLAIN_AREA) continue;
+        marks.push((small || !boundsOk(at)) && MARK_KINDS.includes(m.kind)
+            ? { kind: 'arrow', x: (at[0] + at[2]) / 2 * scale, y: (at[1] + at[3]) / 2 * scale, label: m.label }
+            : m);
+    }
+    return {
+        marks, scale, max: small ? 1 : MAX_MARKS,
+        middle: known ? [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2] : undefined,
+        around: known && small ? bounds : null,
+    };
 }
 
 /**
@@ -190,33 +297,28 @@ export function arrowTail(tip, aspect = 1) {
  * usable name is dropped; a second mark with the same name too.
  * `width`/`height`: the photo's, for the arrow's tail. A mark named after
  * `subject`, the photo's whole subject, points at no part of it and goes too.
+ * `middle`, `around`: the subject's middle and bounds, for `arrowTail`; `max`: how many to keep;
+ * `scale`: what the numbers count in, when the whole answer already told.
  * Of two outlines that cross, the larger goes: the smaller names the more
  * exact part, and the larger's lines would run through it.
  */
-export function cleanMarks(reply, { width = null, height = null, subject = null } = {}) {
+export function cleanMarks(reply, { width = null, height = null, subject = null, middle, around = null, max = MAX_MARKS, scale: known = null } = {}) {
     const list = Array.isArray(reply?.marks) ? reply.marks : Array.isArray(reply) ? reply : [];
-    // A number, or a numeral in a string; an empty, null or true/false
-    // coordinate is missing (Number() would read it as 0, an edge).
-    const num = (n) => (typeof n === 'number' ? n : typeof n === 'string' && n.trim() !== '' ? Number(n) : NaN);
-    const numbersOf = (m) => (m?.kind === 'arrow' ? [m.x, m.y] : [m?.left, m?.top, m?.right, m?.bottom]).map(num);
-    const all = list.flatMap(numbersOf).filter(Number.isFinite);
-    const scale = all.length && all.every(n => Math.abs(n) <= 1) ? 1 : 1000;
+    const scale = known ?? scaleOf(list);
     const aspect = width > 0 && height > 0 ? width / height : 1;
     const out = [];
     const names = new Set(typeof subject === 'string' && nameKey(subject) ? [nameKey(subject)] : []);
     for (const m of list) {
-        if (out.length >= MAX_MARKS) break;
+        if (out.length >= max) break;
         if (!m || typeof m !== 'object' || !MARK_KINDS.includes(m.kind)) continue;
         const label = markLabel(m.label);
         if (!label || names.has(nameKey(label))) continue;
         const nums = numbersOf(m);
-        if (!nums.every(Number.isFinite)) continue;
-        // A point a little past the edge is the edge; one far off it is not on the photo.
-        if (nums.some(n => n / scale < -0.02 || n / scale > 1.02)) continue;
+        if (!onPhoto(nums, scale)) continue;
         const f = nums.map(n => round(clamp01(n / scale)));
         let at;
         if (m.kind === 'arrow') {
-            const tail = arrowTail(f, aspect);
+            const tail = arrowTail(f, aspect, { middle, around });
             if (!tail) continue;
             at = [...tail, f[0], f[1]];
         } else {
@@ -270,5 +372,5 @@ export function storedMarks(raw) {
  *  two builds that hold marks to different rules speak different declarations. */
 export const STORED_MARK_RULES = Object.freeze({
     kinds: MARK_KINDS, max: MAX_MARKS, labelMax: LABEL_MAX, minSide: MIN_SIDE, maxArea: MAX_AREA,
-    read: storedMarks, label: markLabel, bounds: boundsOk, name: nameKey,
+    read: storedMarks, label: markLabel, words: plainWords, links: withoutLinks, bounds: boundsOk, name: nameKey,
 });

@@ -21,7 +21,7 @@ import { AI_PROMPTS, aiProvenance, transcribeImageToText, visionAvailability } f
 import { firstChoice } from './aiJobs.js';
 import { parseCreationJson, parseObjectOrNull } from './agentic.js';
 import { mediaStorage } from './vaultStorage.js';
-import { cleanMarks } from './photoMarkShapes.js';
+import { cleanMarks, neededMarks, readableMarks } from './photoMarkShapes.js';
 import { imageSize } from './imageHeader.js';
 import { sniffMediaType } from './fileKinds.js';
 import { FONT_FAMILY, registerFont } from './instruments/font.js';
@@ -160,6 +160,9 @@ export async function drawMarked(buf, marks) {
     return canvas.toBuffer('image/jpeg', 88);
 }
 
+/** The model answered, in words the app cannot use: a failed look, but no sign that it is down. */
+class UnreadableReply extends Error { }
+
 /** The `marks` list of a reply, or a throw when the reply has none: an answer
  *  that cannot be read is a failed call (the photo is asked about again by a
  *  later run), never "nothing to mark". */
@@ -170,7 +173,7 @@ function markList(text) {
     let bare = null;
     try { bare = parseCreationJson(text); } catch { /* not JSON at all */ }
     if (Array.isArray(bare) && bare.every(m => m && typeof m === 'object' && !Array.isArray(m))) return bare;
-    throw new Error('the reply held no marks list');
+    throw new UnreadableReply('the reply held no marks list');
 }
 
 /** The marks a model places on one photo, cleaned; `{ marks, by }`. Throws when the call fails.
@@ -180,7 +183,10 @@ async function placeMarks(buf, mime, row, size, lang, signal, wanted) {
     const answered = {};
     const prompt = AI_PROMPTS.photo_marks(row.subject, row.shows, lang);
     const text = await transcribeImageToText(buf, { prompt, mime, timeout: 90_000, signal, wanted, answered, seenOnly: 'listed', callId: 'photos.mark' });
-    return { marks: cleanMarks({ marks: markList(text) }, { width: size.width, height: size.height, subject: row.subject }), by: aiProvenance({ job: 'vision', answered }) };
+    const list = markList(text);
+    if (!readableMarks(list)) throw new UnreadableReply('the reply held no mark in the form asked for');
+    const { marks, ...held } = neededMarks({ marks: list, subject: parseObjectOrNull(text, 'marks')?.subject });
+    return { marks: cleanMarks({ marks }, { ...held, width: size.width, height: size.height, subject: row.subject }), by: aiProvenance({ job: 'vision', answered }) };
 }
 
 /** Which of `marks` the second look passes, as booleans in their order; `{ ok, by }`. Throws when the call fails. */
@@ -198,14 +204,20 @@ async function checkMarks(marked, row, marks, signal, wanted) {
     }
     // Not one verdict on a mark it was shown (an empty list, the marks echoed
     // back without their numbers): an answer that cannot be read, not a no.
-    if (!verdicts.size) throw new Error('the reply judged none of the marks');
+    if (!verdicts.size) throw new UnreadableReply('the reply judged none of the marks');
     return { ok: marks.map((_, i) => verdicts.get(i + 1) === true), by: aiProvenance({ job: 'vision', answered }) };
 }
+
+/** What an endpoint that works answers to a request it will not take (its
+ *  size, its type, its picture): the next photo may still pass. */
+const REFUSED_PHOTO = new Set([400, 413, 415, 422]);
 
 /**
  * Mark one stored photo: place, draw, check. Resolves `{ marks, refused, by }`
  * with the marks kept (possibly none) and how many the second look turned
- * down, or null when a call failed (the photo stays unmarked, for a later run).
+ * down. When a look failed `marks` is null (the photo stays unmarked, for a
+ * later run), and `down` says whether the model gave no answer at all, rather
+ * than one that cannot be read or a refusal of this one photo.
  * A file that is no photo the looks are sent, too large to decode, or whose
  * bytes no decoder can draw, is marked with none at once, with no call: no
  * later run could do better.
@@ -235,7 +247,8 @@ export async function markPhoto(row, { lang = null, signal, live = null } = {}) 
         return { marks: kept, refused: placed.marks.length - kept.length, by: { placed: parse(placed.by), checked: parse(check.by) } };
     } catch (err) {
         if (err?.name === 'AbortError' || signal?.aborted) throw err;
-        return null;
+        if (err?.name === 'UnwantedError') return null;
+        return { marks: null, down: !(err instanceof UnreadableReply || REFUSED_PHOTO.has(Number(err?.httpStatus ?? err?.status_code))) };
     }
 }
 
