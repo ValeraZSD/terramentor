@@ -376,8 +376,10 @@ const SPARE_SPACE = [/(?<=\n)[ \t]+(?=\n)/g, /(?<![ \t])[ \t]+(?=\n\n)/g, /(?<=\
  * into a heading. A longer number (`1945.`) is the text's own.
  */
 const LINE_PREFIX = /^[ \t]*(?:(?:>|[-*+](?=\s|$)|\d{1,2}[.)](?=\s|$)|#{1,6}(?=\s|$)|\[[ xX]\])[ \t]*)+/;
-/** A citation the answer stopped inside. It is only dropped at the very end, so it is never moved. */
-const CUT_OFF_CITATION = /\s*\[\[[^\]]*$/;
+/** A citation the answer stopped inside: resolving drops it only at the very end, where a photo may come to stand. */
+const CUT_OFF_CITATION = /\s*\[\[\s*src(?![a-z])[^\]\n]*$/i;
+/** A line longer than this in front of a photo is no list item (and is not searched for each photo on it). */
+const LONGEST_PREFIX = 400;
 /**
  * Citations right after a photo. Resolving one takes the whitespace before it
  * too (server/citations.js), which would pull the text behind it up onto the
@@ -385,6 +387,8 @@ const CUT_OFF_CITATION = /\s*\[\[[^\]]*$/;
  * front of the photo, behind the words they cite.
  */
 const PHOTOS_THEN_CITED = new RegExp(`((?:\\[\\[photo:[0-9a-f-]{36}\\]\\]\\s*)+)((?:${CITATION_MARKER.source})+)[ \\t]*`, 'gi');
+/** The lines right under a photo, indented as code is: group 1 the photo, group 2 the first one's indent. */
+const INDENTED_UNDER_PHOTO = /\[\[photo:([0-9a-f-]{36})\]\]\n\n([ \t]{4,}|\t+)[^\s][^\n]*(?:\n[ \t]{4,}[^\s][^\n]*)*/g;
 /** Either marker, the copied one first, with emphasis put right around it: group 2 is a numbered one's number. */
 const MARKER = new RegExp(`([*_]{0,3})(?:${COPIED.source}|${NUMBERED.source})\\1`, 'gi');
 /** A line that ends a table without a blank one: a heading, a list item, a quote. */
@@ -480,8 +484,9 @@ function splice(s, edits) {
  */
 export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
     // A stopped answer can end inside a marker ("[[photo:1"): that half goes.
-    const src = String(text ?? '').replace(CUT_OFF, '');
+    let src = String(text ?? '').replace(CUT_OFF, '');
     if (!/\[\[\s*photo\s*:/i.test(src)) return { text: src, placed: [], mapOffset: (o) => Math.min(o, src.length) };
+    src = src.replace(CUT_OFF_CITATION, '');
     const placed = [];
     const used = new Set();
     // Decided once, in order, for every numbered marker: its id or nothing.
@@ -498,6 +503,9 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
     const blocks = [...fences, ...tableBlocks(src, fences)];
     // Each marker's edit: in place, or after its code block or table.
     const edits = [];
+    // Photos that led a list item: the item's further lines, indented under it,
+    // would read as code once the photo stands between them and the item.
+    const led = new Set();
     let i = 0;
     for (const m of src.matchAll(MARKER)) {
         const from = m.index, to = from + m[0].length;
@@ -510,15 +518,22 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
             const end = next < 0 ? src.length : next;
             const words = (t) => t.replace(MARKER, '').replace(CITATION_MARKER, '');
             const head = src.slice(start, from);
-            const prefix = LINE_PREFIX.exec(words(head))?.[0].trimEnd() ?? '';
+            const prefix = (from - start <= LONGEST_PREFIX && LINE_PREFIX.exec(words(head))?.[0].trimEnd()) || '';
+            if (prefix && id) led.add(id);
             const leads = prefix && words(head).trimEnd() === prefix;
             if (leads && !words(src.slice(to, end)).trim()) {
                 // Nothing but photos behind it: it goes too, once.
                 if (head.search(MARKER) < 0) edits.push([start, start + LINE_PREFIX.exec(head)[0].length, '']);
                 edits.push([from, to, put]);
             } else if (leads && put) {
-                // Its caption keeps the line, the photo comes under it.
-                edits.push([from, to + /^[ \t]*/.exec(src.slice(to))[0].length, ''], [end, end, put]);
+                // Its caption keeps the line, the photo comes under the item:
+                // after the lines indented deeper than it, and never inside a
+                // code block or table among them.
+                const deeper = new RegExp(`^\\n[ \\t]{${/^[ \t]*/.exec(head)[0].length + 1},}[^\\s][^\\n]*`);
+                let under = end;
+                for (let more; (more = deeper.exec(src.slice(under, under + 5000)));) under += more[0].length;
+                under = blocks.find(([a, b]) => under > a && under < b)?.[1] ?? under;
+                edits.push([from, to + /^[ \t]*/.exec(src.slice(to))[0].length, ''], [under, under, put]);
             } else edits.push([from, to, put]);
         } else if (!put) edits.push([from, to, '']);
         else {
@@ -546,8 +561,9 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
             .map(m => [m.index, m.index + m[0].length, put(m)]));
     };
     step(src, edits);
-    rewrite(PHOTOS_THEN_CITED, m => `${m[2].replace(CUT_OFF_CITATION, '').trim()}\n\n${m[1].trim()}\n\n`);
+    rewrite(PHOTOS_THEN_CITED, m => `${m[2].trim()}\n\n${m[1].trim()}\n\n`);
     for (const spare of SPARE_SPACE) rewrite(spare, () => '');
+    if (led.size) rewrite(INDENTED_UNDER_PHOTO, m => (led.has(m[1]) ? m[0].replaceAll(`\n${m[2]}`, '\n') : m[0]));
     const out = steps.at(-1).text;
     const mapOffset = (o) => steps.reduce((at, step) => step.map(at), Math.min(Math.max(0, o), src.length));
     return { text: out, placed, mapOffset };

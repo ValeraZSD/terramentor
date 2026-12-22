@@ -571,7 +571,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // a lookup row sent live is placed that much further on.
     let streamedMore = 0;
     const emitTurn = (frame) => emit(streamedMore && Array.isArray(frame?.actions)
-        ? { ...frame, actions: frame.actions.map(a => (Number.isFinite(a?.at?.content) ? { ...a, at: { ...a.at, content: a.at.content + streamedMore } } : a)) }
+        ? { ...frame, actions: frame.actions.map(a => (a?.at?.content >= said.content.length ? { ...a, at: { ...a.at, content: a.at.content + streamedMore } } : a)) }
         : frame);
 
     // One pass over a model stream, through the lookup-tail guard: a reply
@@ -796,7 +796,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             // What was written before the lookup stays, less its markers: the
             // retry numbers its sources and photos afresh.
             // A lookup line held back from the screen is no part of it.
-            const streamed = extractToolTail(fullResponse, ragTools).head;
+            const guarded = !tryNativeTools || nativeRefusedNow || !ragTools.length;
+            const streamed = guarded ? extractToolTail(fullResponse, ragTools).head : fullResponse;
             fullResponse = streamed.trim() ? resolveCitations(placeChatPhotos(streamed, []).text, []).text : '';
             streamedMore = streamed.length - fullResponse.length;
             thinkingChars = thinkingText.length;
