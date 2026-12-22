@@ -489,7 +489,7 @@ section('settings and search links the server changed or prepared');
     check('one that was made says so, with Undo', row(p, 'Google').says === 'Applied' && row(p, 'Google').label === 'Undo' && /On.*Off/.test(row(p, 'Google').text), JSON.stringify(row(p, 'Google')));
     check('one that waits says so, with what it is and what it would be', row(p, 'Flashcard reviews').says === 'Not changed yet' && row(p, 'Flashcard reviews').label === 'Apply' && /60.*40/.test(row(p, 'Flashcard reviews').text), JSON.stringify(row(p, 'Flashcard reviews')));
     check('a removal waits and shows the whole address', row(p, 'PubChem').says === 'Not removed yet' && row(p, 'PubChem').label === 'Remove' && row(p, 'PubChem').text.includes('https://pubchem.ncbi.nlm.nih.gov/#query={query}'), JSON.stringify(row(p, 'PubChem')));
-    check('the row above says it waits, and claims no tick', /Removing the search link “x” · waiting for you/.test(p.text()) && /Search link “x” · saved/.test(p.text()), p.text().slice(0, 400));
+    check('the row above says it waits, and claims no tick', /Removing the search link “x” · prepared/.test(p.text()) && /Search link “x” · saved/.test(p.text()), p.text().slice(0, 400));
     check('drawing them writes nothing', asked(p, APPLY, 'POST') === 0);
     check('the links are read again for the one that was made, the settings are not', asked(p, /\/search-providers$/) === 1 && asked(p, /\/api\/settings$/) === 1, `${asked(p, /\/search-providers$/)}, ${asked(p, /\/api\/settings$/)}`);
 

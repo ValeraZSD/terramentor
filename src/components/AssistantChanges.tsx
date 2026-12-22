@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useSyncExternalStore } from 'react';
 import { ArrowRight, Check, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
@@ -110,12 +110,15 @@ function Value({ of: said }: { of: SaidValue }) {
     );
 }
 
+/** An address broken over lines at its own joints: a site cut inside a word reads as another site. */
+const atJoints = (text: string) => text.split(/(?=[./?&#])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>);
+
 /** The address a link opens, whole, with the site it belongs to standing out from the rest. */
 function Address({ url }: { url: string }) {
     const [, scheme = '', host = '', rest = url] = url.match(/^(https?:\/\/)([^/?#]*)(.*)$/i) ?? [];
     return (
         <p className="text-help text-muted">
-            <bdi dir="ltr" className="break-all">{scheme}<span className="text-normal">{host}</span>{rest}</bdi>
+            <bdi dir="ltr" className="[overflow-wrap:anywhere]">{scheme}<span className="text-normal">{atJoints(host)}</span><wbr />{atJoints(rest)}</bdi>
         </p>
     );
 }

@@ -112,7 +112,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 const waiting = changing && (a.change?.state === 'waiting' || a.summary === 'already prepared');
                 const outcome = running ? ''
                     : failed ? tr("failed")
-                    : waiting ? tr("waiting for you")
+                    : waiting ? tr("prepared")
                     : changing ? (a.change ? tr("saved") : a.count === 0 ? tr("not changed") : tr("already so"))
                     : typeof a.count !== 'number' ? ''
                     : a.count === 0 ? tr("nothing")
