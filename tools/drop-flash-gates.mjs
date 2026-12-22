@@ -72,6 +72,7 @@ const { createDropFlash, DROP_FLASH_MS } = await bundle('src/utils/dropFlash.ts'
 const { moveChangesPlace, createNodeWriter } = await bundle('src/utils/dragOrder.ts', 'dragOrder.mjs');
 const { accentVars, accentTextSurface } = await bundle('src/utils/accentVars.ts', 'accentVars.mjs');
 const { themeRamp } = await bundle('src/utils/themeRamp.ts', 'themeRamp.mjs');
+const { BG_TOKENS } = await bundle('src/utils/designTokens.ts', 'designTokens.mjs');
 
 // ── The flash's clock ─────────────────────────────────────────────────────────
 console.log('\nthe flash: one start per drop, kept across a remount');
@@ -565,8 +566,11 @@ const ROW_FILLS = [
 ];
 // A category card a row goes into is outlined OUTSIDE its edge, on the board's
 // page (`Workspace.tsx`).
-const boardPage = src('src/components/Workspace.tsx').match(/overflow-hidden bg-slate-(\d+) dark:bg-slate-(\d+) min-w-0/);
-check('the board\'s page is where the contrast model reads it', !!boardPage);
+// The page is a token: its shades come from the same table the class does.
+const boardPage = /overflow-hidden bg-canvas min-w-0/.test(src('src/components/Workspace.tsx'))
+    ? ['bg-canvas', ...BG_TOKENS.canvas] : null;
+check('the board\'s page is where the contrast model reads it',
+    !!boardPage && ['light', 'dark'].every((mode) => themeRamp(mode, null)[boardPage[mode === 'dark' ? 2 : 1]] !== undefined));
 // A finished or archived project's card sat in a section dimmed as a whole
 // (`ProjectsGrid.tsx`), so card and ring both reached the eye mixed with the
 // page under it. Those courses now have their own Finished and Archived views,

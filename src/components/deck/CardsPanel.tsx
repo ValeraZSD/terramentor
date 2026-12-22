@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    Play, Loader2, CheckCircle2, Settings2, CalendarClock, FastForward, Layers, ListOrdered, BookOpen,
+    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen,
 } from 'lucide-react';
 import { api } from '../../api';
 import { DashboardSection } from '../dashboard/DashboardSection';
@@ -376,7 +376,7 @@ export default function CardsPanel({
             </DashboardSection>
 
             {/* ---- forecast ----------------------------------------- */}
-            <DashboardSection icon={CalendarClock} title={t("Coming up")}>
+            <DashboardSection icon={CalendarDays} title={t("Coming up")}>
                 <DeckForecast forecast={deck.forecast} />
             </DashboardSection>
 

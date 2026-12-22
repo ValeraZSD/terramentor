@@ -23,7 +23,7 @@ import { moveChangesPlace } from '../utils/dragOrder';
 import { useCanHover } from '../utils/platform';
 import { fromInlineStart, inlineArrow, inlineDelta } from '../utils/direction';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
-import { ChevronRight, ChevronDown, Circle, Clock, CheckCircle, FileText, ChevronsUpDown, GripVertical, FolderOpen, AlertTriangle, MinusCircle, CornerDownRight, ShieldCheck } from 'lucide-react';
+import { ChevronRight, ChevronDown, Circle, CircleDot, CheckCircle, FileText, ChevronsUpDown, GripVertical, FolderOpen, AlertTriangle, MinusCircle, CornerDownRight, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import HeadStartMark from './HeadStartMark';
 import { IconButton } from './ui/Button';
@@ -118,7 +118,7 @@ function SidebarRow({ item, projectColor, shape, isActive, projectedDepth, isDro
         switch (effectiveNodeStatus) {
             case 'completed': return <CheckCircle className="w-4 h-4 text-green-500" />;
             case 'skipped': return <MinusCircle className="w-4 h-4 text-slate-500 dark:text-slate-400" />;
-            case 'in_progress': return <Clock className="w-4 h-4 text-blue-500" />;
+            case 'in_progress': return <CircleDot className="w-4 h-4 text-blue-500" />;
             default: return <Circle className="w-4 h-4 text-slate-400 dark:text-slate-500" />;
         }
     };
