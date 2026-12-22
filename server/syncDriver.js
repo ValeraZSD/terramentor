@@ -44,6 +44,13 @@ import { HANDOVER_TTL_MS, RETURN_PATH, cleanName, newHandover, sameSecret } from
 // (`TERRAMENTOR_SYNC_MASTER`: https, or http on this machine); nothing else changes.
 export const DEFAULT_MASTER = masterOrigin(process.env.TERRAMENTOR_SYNC_MASTER) ?? 'https://learn.terramentor.com';
 export const CONNECTION_SECRET = 'sync_connection';
+/**
+ * What an account's library was when this computer last asked about it, or
+ * stopped trading with it: `{ url, label, master, open, replaced, arriving,
+ * sent }`. `open`: the question has no answer yet. Beside the connection, not
+ * in the sync tables: turning sync off and on again must not forget it.
+ */
+export const ASKED_SECRET = 'sync_asked';
 export const LOCAL_CHANGE_WAIT_MS = 30_000;
 export const NEWS_EVERY_MS = 60_000;
 export const TICK_MS = 5_000;
@@ -294,7 +301,7 @@ export function createSyncDriver(deps) {
             met = await askMaster(db, master, { now: now() });
             s.paused = met.paused ?? null;
             // The pause is what the screen has to say; the question is asked
-            // again once it is over (`asked`).
+            // again once it is over (`askedOf`).
             if (met.paused) { s.choice = null; return; }
             there = await master.summary();
         } finally { s.checking = false; }
@@ -306,16 +313,21 @@ export function createSyncDriver(deps) {
         s.choiceMaster = typeof there.master === 'string' ? there.master : null;
         // Replaced from elsewhere and empty now: the other computer's library
         // may be on its way there, so this one never goes up unasked. A
-        // question opened and not answered is written down (`asked`, until
+        // question opened and not answered is written down (until
         // `startCopy`), or a restart would forget there was one.
         const before = askedOf();
-        if (holdsLibrary(here) && (holdsLibrary(there) || replaced || before)) {
-            replaced = replaced || !!before?.replaced || !holdsLibrary(there) || (!!before?.master && !!s.choiceMaster && before.master !== s.choiceMaster);
-            setMeta(db, 'asked', JSON.stringify({ master: s.choiceMaster, replaced }));
+        const another = !!before?.master && !!s.choiceMaster && before.master !== s.choiceMaster;
+        if (holdsLibrary(here) && (holdsLibrary(there) || replaced || another || before?.open)) {
+            // `replaced`: from another computer. An account emptied on the
+            // site was not, nor one this computer emptied itself when the
+            // answer to its replace was lost.
+            replaced = !(before?.sent && another) && (replaced || another || !!before?.replaced);
+            // `arriving`: what the account holds may be part of a library.
+            const arriving = replaced || !holdsLibrary(there) || !!before?.arriving;
+            remember({ master: s.choiceMaster, open: true, replaced, arriving });
             // `question`: a press names the one it answers, so a click on a
             // screen not yet redrawn never replaces a library it did not show.
-            // `arriving`: what the account holds may be part of a library.
-            s.choice = { question: nextQuestion(), here, there: countsOf(there), replaced, arriving: replaced };
+            s.choice = { question: nextQuestion(), here, there: countsOf(there), replaced, arriving };
             s.lastNewsAt = now();
             return;
         }
@@ -329,7 +341,18 @@ export function createSyncDriver(deps) {
         return keepAccount(master, { empty: false });
     }
 
-    const askedOf = () => { try { return JSON.parse(metaOf(db, 'asked') ?? 'null'); } catch { return null; } };
+    /** What was written down about this account; another address, or another account there, is not it. */
+    function askedOf() {
+        let a = null;
+        try { a = JSON.parse(readSecret(ASKED_SECRET) || 'null'); } catch { return null; }
+        const conn = s.connection;
+        if (!a || !conn || a.url !== conn.url) return null;
+        return a.label && conn.label && a.label !== conn.label ? null : a;
+    }
+
+    const remember = (asked) => writeSecret(ASKED_SECRET, JSON.stringify({ url: s.connection.url, label: s.connection.label ?? null, ...asked }));
+    /** The same, with `more` changed. */
+    const amend = (more) => { const a = askedOf(); if (a) remember({ ...a, ...more }); };
 
     const nextQuestion = () => (s.question = Math.max(s.question + 1, now()));
 
@@ -351,15 +374,20 @@ export function createSyncDriver(deps) {
             if (typeof s.choiceMaster !== 'string') return survey(master, { replaced: false });
             const backup = backupHere();
             try {
+                // Until it answers, an emptied account may be this computer's own doing.
+                amend({ sent: true });
                 const done = await master.replace(deviceId(db), s.choiceMaster);
-                if (done?.refused) { backup.drop(); s.paused = done; return; }
+                if (done?.refused) { backup.drop(); amend({ sent: false }); s.paused = done; return; }
                 backup.keep();
                 s.choiceMaster = typeof done?.master === 'string' ? done.master : null;
             } catch (err) {
                 backup.drop();
                 // Another computer replaced the account's library since the
                 // person saw its counts: they are asked again over the new ones.
-                if (err instanceof SyncHttpError && err.refused === 'master_changed') return survey(master, { replaced: true });
+                if (err instanceof SyncHttpError && err.refused === 'master_changed') {
+                    amend({ sent: false });
+                    return survey(master, { replaced: true });
+                }
                 throw err;
             }
         }
@@ -386,6 +414,8 @@ export function createSyncDriver(deps) {
             setMeta(db, 'first_total', String(step === 'up' ? waitingLines(db) : 0));
             if (s.choiceMaster) setMeta(db, 'master', s.choiceMaster);
         })();
+        // Answered. Left behind, it only asks once more than it had to.
+        try { if (readSecret(ASKED_SECRET)) writeSecret(ASKED_SECRET, ''); } catch { /* the credentials file could not be written */ }
     }
 
     /** What the first copy still does, for the screen; null once it is done. */
@@ -575,6 +605,10 @@ export function createSyncDriver(deps) {
             if (conn && !s.removed) await httpMaster({ url: conn.url, key: conn.key, fetch: fetchImpl, timeoutMs: 8000 }).disconnect();
         } catch { /* offline: the key stays listed on the master until it is removed there */ }
         try {
+            // The library it traded with, for the next connection: another one
+            // there by then is asked about, also while it is still empty.
+            const met = metaOf(db, 'master');
+            if (conn && met && !askedOf()?.open) remember({ master: met, open: false });
             writeSecret(CONNECTION_SECRET, '');
             if (syncIsOn(db) && !isMaster(db)) disableSync(db);
         } catch (err) {
@@ -640,10 +674,12 @@ export function createSyncDriver(deps) {
             const counts = countsOf(there);
             // Reviews move with every card studied on a phone: no sign of a library on its way.
             const held = ['courses', 'topics', 'cards', 'files'];
-            const moved = held.some(k => counts[k] !== asked.there[k]);
-            const grew = held.some(k => counts[k] > (asked.there[k] ?? 0));
+            const here = librarySummary(db);
+            const moved = held.some(k => counts[k] !== asked.there[k] || here[k] !== asked.here[k]);
+            const arriving = asked.arriving || held.some(k => counts[k] > (asked.there[k] ?? 0));
             // Other numbers than the ones on the screen: another question, for a click on its way.
-            s.choice = { ...asked, question: moved ? nextQuestion() : asked.question, here: librarySummary(db), there: counts, arriving: asked.arriving || grew };
+            s.choice = { ...asked, question: moved ? nextQuestion() : asked.question, here, there: counts, arriving };
+            if (arriving && !asked.arriving) amend({ arriving });
         } catch (err) {
             // Removed in the account: neither press could work. Anything else
             // leaves the counts as they are, and a press says what is wrong.

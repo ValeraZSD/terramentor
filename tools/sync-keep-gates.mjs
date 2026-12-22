@@ -77,17 +77,17 @@ function master() {
 
 let serial = 0;
 /** A computer already holding a key to master `m`; nothing has been traded yet. */
-function computer(m, db = open()) {
+function computer(m, db = open(), { secrets = new Map(), url = 'https://master.test', label = null } = {}) {
     const dir = join(scratch, `computer-${++serial}`);
     mkdirSync(dir);
     if (!syncIsOn(db)) enableSync(db);
-    const secrets = new Map([[CONNECTION_SECRET, JSON.stringify({ url: 'https://master.test', key: 'k'.repeat(43), label: null, name: 'pc', connectedAt: iso() })]]);
+    secrets.set(CONNECTION_SECRET, JSON.stringify({ url, key: 'k'.repeat(43), label, name: 'pc', connectedAt: iso() }));
     const make = () => createSyncDriver({
         db, stores: { vault: new S.MemoryStore(), media: new S.MemoryStore() }, appBase: 'http://127.0.0.1:47001',
         readSecret: (k) => secrets.get(k) ?? '', writeSecret: (k, v) => (v ? secrets.set(k, v) : secrets.delete(k)),
         openBrowser: () => true, fetch: (u, o) => m.fetch(u, o), now: () => clock, backupDir: dir, computerName: 'pc',
     });
-    const c = { db, dir, driver: make() };
+    const c = { db, dir, secrets, driver: make() };
     c.restart = () => { c.driver = make(); };
     c.sync = async () => { c.driver.syncNow(); await c.driver._idle(); };
     c.choose = async (keep) => { const r = c.driver.choose(keep, c.driver.status().choice?.question); await c.driver._idle(); return r; };
@@ -299,6 +299,86 @@ console.log('--- this computer\'s library goes up, cut short ---');
     await c.sync();
     check('the account replaced from elsewhere and still empty: asked, nothing sent',
         [c.status().phase, c.status().choice?.replaced, c.status().choice?.there.courses, names(m.db)], ['choose', true, 0, []]);
+}
+
+// ============================================================================
+console.log('--- turned off with the question open, then on again ---');
+{
+    const replaceElsewhere = (m) => m.db.transaction(() => { emptyLibrary(m.db); restartMaster(m.db); })();
+    const askedState = (c) => [c.status().phase, c.status().choice?.replaced, c.status().choice?.arriving, c.status().choice?.there.courses];
+    /** Off, then on: the credentials file stays, the sync tables do not. */
+    const again = async (m, c, opts = {}) => {
+        await c.driver.disconnect();
+        const next = computer(m, c.db, { secrets: c.secrets, ...opts });
+        await next.sync();
+        return next;
+    };
+    {
+        const m = master(), c = computer(m);
+        course(c.db, 'Mine');
+        await c.sync();
+        replaceElsewhere(m);
+        await c.sync();
+        const on = await again(m, c);
+        check('replaced from elsewhere and still empty, off and on: asked again, nothing sent', [...askedState(on), names(m.db)], ['choose', true, true, 0, []]);
+        const twice = await again(m, on);
+        check('…and once more', [...askedState(twice), names(m.db)], ['choose', true, true, 0, []]);
+        await twice.choose('computer');
+        check('…answered: this library goes up', [twice.status().phase, same(m.db, twice.db)], ['idle', []]);
+        emptyLibrary(m.db);
+        const after = await again(m, twice);
+        check('…and the answer closed the question: the same account, empty, is not asked about', [after.status().phase, names(m.db)], ['idle', ['Mine']]);
+    }
+    {
+        // Turned off before this computer heard of the replacement.
+        const m = master(), c = computer(m);
+        course(c.db, 'Mine');
+        await c.sync();
+        await c.driver.disconnect();
+        replaceElsewhere(m);
+        const on = computer(m, c.db, { secrets: c.secrets });
+        await on.sync();
+        check('replaced while sync was off, and still empty: asked, nothing sent', [...askedState(on), names(m.db)], ['choose', true, true, 0, []]);
+    }
+    {
+        // Another account at the same address, or another server: no question of theirs.
+        for (const [why, opts] of [['another account', { label: 'b@example.org' }], ['another server', { url: 'https://other.test', label: 'a@example.org' }]]) {
+            const m = master(), c = computer(m, open(), { label: 'a@example.org' });
+            course(c.db, 'Mine');
+            await c.sync();
+            replaceElsewhere(m);
+            await c.sync();
+            const on = await again(m, c, opts);
+            check(`${why}, new and empty: this library goes up, nothing asked`, [on.status().phase, names(m.db)], ['idle', ['Mine']]);
+        }
+    }
+    {
+        // Emptied on the site while the question was open: nobody replaced it.
+        const m = master(), c = computer(m);
+        course(m.db, 'Account course');
+        course(c.db, 'Mine');
+        await c.sync();
+        const first = askedState(c);
+        emptyLibrary(m.db);
+        c.restart();
+        await c.sync();
+        check('the account emptied while it asks: asked again, not said to be replaced', [first, askedState(c), names(m.db)],
+            [['choose', false, false, 1], ['choose', false, true, 0], []]);
+    }
+    {
+        // This computer's own replace, its answer lost on the way back.
+        const m = master(), c = computer(m);
+        course(m.db, 'Account course');
+        course(c.db, 'Mine');
+        await c.sync();
+        m.hook = (path) => (path === '/api/sync/replace' ? (replaceElsewhere(m), lost()) : null);
+        await c.choose('computer');
+        m.hook = null;
+        await c.sync();
+        check('this computer\'s own replace, the answer lost: asked again, not blamed on another computer', askedState(c), ['choose', false, true, 0]);
+        await c.choose('computer');
+        check('…and the same answer goes through', [c.status().phase, same(m.db, c.db)], ['idle', []]);
+    }
 }
 
 // ============================================================================

@@ -706,6 +706,20 @@ const C = desktop('C');
     check('…with what each side holds', [st.choice.here.courses, st.choice.here.cards, st.choice.there.courses, st.choice.there.cards],
         [1, 2, masterSummary().courses, masterSummary().cards]);
     check('…and no round runs meanwhile', [C.driver.syncNow().ok, C.status().phase], [true, 'choose']);
+    // A card studied elsewhere moves the reviews alone: the same question, no library on its way.
+    const oneMoreReview = async (url, o) => {
+        if (!url.endsWith('/api/sync/summary')) return null;
+        const r = await fetch(url, o);
+        const body = await r.json();
+        return new Response(JSON.stringify({ ...body, reviews: body.reviews + 1 }), { status: r.status, headers: { 'content-type': 'application/json' } });
+    };
+    C.net.hook = oneMoreReview;
+    clock += NEWS_EVERY_MS + 1000;
+    C.driver._tick();
+    await C.idle();
+    C.net.hook = null;
+    check('…a review alone leaves the question as it is, with nothing on its way',
+        [C.status().choice.there.reviews - st.choice.there.reviews, C.status().choice.question === st.choice.question, C.status().choice.arriving], [1, true, false]);
     // The other computer may still be sending: an open question shows what is there now.
     const there = st.choice.there.courses;
     Bd.run("INSERT INTO projects (name) VALUES ('Sent while asked')");
@@ -724,19 +738,18 @@ const C = desktop('C');
         ['choose', there + 1, 2, ['GET /api/sync/summary']]);
     check('…an account that grew meanwhile may still be filling', [st.choice.arriving, C.status().choice.arriving], [false, true]);
     check('…and an answer to the counts from before is refused', [C.driver.choose('computer', st.choice.question), C.status().phase], [{ refused: 'nothing_to_choose' }, 'choose']);
-    // A card studied elsewhere moves the reviews alone: the same question, no library on its way.
+    // Closed and opened again: what was seen arriving may still be.
+    C.restart();
+    C.driver.syncNow();
+    await C.idle();
+    check('…the app restarted: asked again, and still said to be filling', [C.status().phase, C.status().choice?.arriving, C.status().choice?.replaced], ['choose', true, false]);
+    // A course made here moves this side of the question: a new one too.
     const asked = C.status().choice.question;
-    C.net.hook = async (url, o) => {
-        if (!url.endsWith('/api/sync/summary')) return null;
-        const r = await fetch(url, o);
-        const body = await r.json();
-        return new Response(JSON.stringify({ ...body, reviews: body.reviews + 1 }), { status: r.status, headers: { 'content-type': 'application/json' } });
-    };
+    course(C.db, 'Made here while asked', 1, 1);
     clock += NEWS_EVERY_MS + 1000;
     C.driver._tick();
     await C.idle();
-    C.net.hook = null;
-    check('…a review alone leaves the question as it is', C.status().choice.question, asked);
+    check('…other counts on this computer make another question too', [C.status().choice.here.courses, C.status().choice.question > asked], [3, true]);
     check('an answer that is no answer is refused', C.driver.choose('both', C.status().choice?.question), { refused: 'nothing_to_choose' });
     // Answered while the count is under way: the late counts do not ask again.
     clock += NEWS_EVERY_MS + 1000;
@@ -886,6 +899,19 @@ const E = desktop('E');
     H.driver._tick();
     await H.idle();
     check('…removed from the account meanwhile: the screen says so', H.status().phase, 'removed');
+    H.net.hook = null;
+    await H.driver.disconnect();
+    await H.idle();
+    // The same, noticed by the greeting while a new library is being asked about.
+    await browserConnect(H);
+    H.net.hook = async (url, o) => url.endsWith('/api/sync/hello')
+        ? new Response(JSON.stringify({ error: 'no' }), { status: 401, headers: { 'content-type': 'application/json' } })
+        : summaryOf({ master: 'a-fourth-library' })(url, o);
+    const open = H.status().phase;
+    clock += NEWS_EVERY_MS + 1000;
+    H.driver._tick();
+    await H.idle();
+    check('…removed while another library is met: said so, no question left behind', [open, H.status().phase, H.status().choice], ['choose', 'removed', null]);
     H.net.hook = null;
     await H.driver.disconnect();
     await H.idle();

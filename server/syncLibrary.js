@@ -187,7 +187,7 @@ export function forgetMaster(db) {
         // Two fixed names: each statement is made once, where its table exists.
         if (hasTable.get('sync_inbox')) db.prepare('DELETE FROM sync_inbox').run();
         if (hasTable.get('sync_counts')) db.prepare('DELETE FROM sync_counts').run();
-        db.prepare("DELETE FROM sync_meta WHERE name IN ('known', 'master', 'pulled', 'last_round_at', 'first_copy', 'first_total', 'asked')").run();
+        db.prepare("DELETE FROM sync_meta WHERE name IN ('known', 'master', 'pulled', 'last_round_at', 'first_copy', 'first_total')").run();
         forgetFileMarks(db);
     })();
 }
