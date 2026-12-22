@@ -316,15 +316,15 @@ export function PageBackground() {
                     void takePhoto(file, back);
                 }}
             />
-            {photoError && <p role="alert" className="px-0.5 text-sm text-red-700 dark:text-red-400">{photoError}</p>}
+            {photoError && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{photoError}</p>}
             {chosen !== 'none' && contrastMore && (
-                <SettingNote className="px-0.5">{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
+                <SettingNote>{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
             )}
             {chosen !== 'none' && !contrastMore && (
                 // One label column for the lines, so their controls start at one
                 // edge; on a narrow container each label sits above its control
                 // instead, which then has the whole width.
-                <div className={stacked ? 'space-y-3 px-0.5' : 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 px-0.5'}>
+                <div className={stacked ? 'space-y-3' : 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3'}>
                     {isPhoto && !noPhoto && (
                         <div className={stacked ? 'space-y-1' : 'contents'}>
                             <span aria-hidden="true" className={LABEL}>{tr("Look")}</span>

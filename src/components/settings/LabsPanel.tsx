@@ -5,6 +5,7 @@ import { api } from '../../api';
 import Modal from '../Modal';
 import Checkbox from '../Checkbox';
 import Switch from '../ui/Switch';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { SettingRow } from '../ui/SettingRow';
 import { SectionHeader } from './SettingsParts';
@@ -88,9 +89,9 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     hint={<span id={hintId}>{t("Share one window and a teacher on Gemini Live talks you through it, marking the copy of the window shown in Terramentor.")}</span>}
                     control={<Switch checked={on} disabled={!snapshot?.ok} onChange={(next) => { if (next) setAsking(true); else void write(false); }} label={t("Screen teacher")} describedBy={hintId} />}
                     more={on ? (
-                        <div className="flex justify-end">
+                        <ActionLine>
                             <Button size="sm" variant="neutral" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/teacher')}>{t("Open the screen teacher")}</Button>
-                        </div>
+                        </ActionLine>
                     ) : null}
                 />
                 {failed && <p role="alert" className="px-4 pb-3 text-sm text-red-700 dark:text-red-300">{t("That was not saved. Try again.")}</p>}

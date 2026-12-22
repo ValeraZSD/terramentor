@@ -221,7 +221,7 @@ export default function AtlasSettingsModal({
                             control={
                                 <div className="flex items-center gap-3">
                                     <Slider
-                                        className="w-40 sm:w-52"
+                                        className="w-40 grow sm:w-52"
                                         min={SPEED_MIN}
                                         max={SPEED_MAX}
                                         step={SPEED_STEP}
@@ -242,7 +242,7 @@ export default function AtlasSettingsModal({
                             control={
                                 <div className="flex items-center gap-3">
                                     <Slider
-                                        className="w-40 sm:w-52"
+                                        className="w-40 grow sm:w-52"
                                         min={0}
                                         max={Math.min(HOLD_SLIDER_MAX, HOLD_MAX_MS)}
                                         step={HOLD_STEP}

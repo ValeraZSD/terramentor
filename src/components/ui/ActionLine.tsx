@@ -13,7 +13,7 @@ import { cx } from './vocabulary';
  * stretched one would be a bar across a desktop card.
  *
  * It reads its own width, never the window's: `max-width` is a huge number
- * under 30rem and a negative one (so, none) over it, where `min-w-fit` holds
+ * under 30rem and a negative one (read as 0) over it, where `min-w-fit` holds
  * the button at its words.
  *
  * Beside a text in a wrapping row, give the text `ACTION_LINE_TEXT`: beside it
