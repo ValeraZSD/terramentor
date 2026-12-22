@@ -35,7 +35,7 @@ import {
 } from './lib/tsxAst.mjs';
 
 // `new URL(import.meta.url).pathname` leaves the drive letter behind a slash and
-// the spaces in "3 - work" percent-encoded, so the glob silently matched nothing
+// the spaces in a folder's name percent-encoded, so the glob silently matched nothing
 // and the gate reported a clean run over zero files.
 // `--root DIR` reads another checkout (the pre-fix tree, to show the gate fails there).
 const rootArg = process.argv.indexOf('--root');

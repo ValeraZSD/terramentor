@@ -569,7 +569,7 @@ const failing = task({
     failure: {
         id: 'f1', kind: 'feed', label: 'Doppler exercise', at: Date.now() - 5000,
         message: 'The model did not answer.', phase: 'generating', lastMessage: '',
-        model: 'qwen3.6-35b', provider: 'ollama', endpoint: 'http://127.0.0.1:8888/v1/chat/completions',
+        model: 'example-model', provider: 'ollama', endpoint: 'http://127.0.0.1:11434/v1/chat/completions',
         httpStatus: 500, code: 'ECONNRESET', elapsedMs: 4200,
         produced: { contentChars: 137, thinkingChars: 0 },
         causes: ['socket hang up'], stack: 'Error: socket hang up\n    at x',
