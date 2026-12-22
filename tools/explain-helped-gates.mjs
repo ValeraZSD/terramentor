@@ -168,14 +168,15 @@ console.log('--- a feed question ---');
     const again = { ...COMMON, key: 'reask-40', kind: 'reask', feedItemId: 40, question: MCQ(3) };
     const second2 = p.mount(p.h(p.g.M.QuestionCard, { card: again, done: true, onDone() { } }));
     await p.wait();
-    check('a missed question asked again says so', second2.host.textContent.includes('You got this wrong earlier. Here it is, asked another way.')
+    check('a missed question asked again says so', second2.host.textContent.includes('You didn\'t get this right earlier. Here it is, asked another way.')
         && second2.host.textContent.includes('Second try'), second2.host.textContent.slice(0, 200));
-    check('...with no tick of its own, which would read as "passed" over a second miss', !second2.host.querySelector('[aria-label="Done"]'));
+    check('...answered before this mount, with no verdict to show, it is ticked', !!second2.host.querySelector('[aria-label="Done"]'));
     const ticked = p.mount(p.h(p.g.M.QuestionCard, { card: { ...QCARD(4), key: 'q-ticked' }, done: true, onDone() { } }));
     await p.wait();
     check('control: an ordinary answered card has its tick', !!ticked.host.querySelector('[aria-label="Done"]'), ticked.host.innerHTML.slice(0, 300));
     await p.click(p.buttons(second2.host, '4')[0]);
     await p.wait(300);
+    check('...answered here, the verdict speaks alone: a tick would read as "passed" over a second miss', !second2.host.querySelector('[aria-label="Done"]'));
     const third = p.sent(CONSUME)[2]?.body;
     check('...and its answer names its row, which the server needs', third?.kind === 'reask' && third.feedItemId === 40 && third.result?.correct === true, JSON.stringify(third));
     p.close();

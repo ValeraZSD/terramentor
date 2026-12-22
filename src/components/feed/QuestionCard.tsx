@@ -177,7 +177,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                     {isRecall
                         ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
                             : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))
-                        : isSecondTry ? t("You got this wrong earlier. Here it is, asked another way.")
+                        : isSecondTry ? t("You didn't get this right earlier. Here it is, asked another way.")
                             : t("Check your understanding")}
                 </>
             )}
@@ -190,8 +190,8 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                 </span>
             ) : undefined}
             // A second try can end wrong, and a green tick over a second miss
-            // says it is fixed: the verdict under the question speaks alone.
-            done={done && !kept && !isSecondTry}
+            // says it is fixed: while the verdict is on screen it speaks alone.
+            done={done && !kept && !(isSecondTry && graded)}
             onOpenNode={() => openProjectNode(card.projectId, card.nodeId)}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
