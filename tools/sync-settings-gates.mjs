@@ -26,6 +26,7 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
+import { Script } from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -51,6 +52,7 @@ try {
                 import DetailPanel from './src/components/DetailPanel';
                 import { sectionShown } from './src/components/settings/sections';
                 import { useStore } from './src/store';
+                import { setReauthHandler } from './src/api';
                 import { go } from './src/utils/syncConnectPage';
                 import { MemoryRouter } from 'react-router-dom';
                 import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
@@ -61,7 +63,7 @@ try {
                     act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : what === 'topic' ? h(DetailPanel) : h(SyncSettings, { active: true }))));
                     return r;
                 };
-                window.__gate = { mount, act, sectionShown, useStore, toasts: () => useStore.getState().toasts.map(t => t.message) };`,
+                window.__gate = { setReauthHandler, mount, act, sectionShown, useStore, toasts: () => useStore.getState().toasts.map(t => t.message) };`,
             resolveDir: root, loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -71,6 +73,9 @@ try {
 } catch (e) {
     check('the Sync section and the connect page bundle', false, (e.errors || []).map(x => x.text).join('; ') || String(e.message || e));
 }
+
+// Read once, run in each page: parsing the whole app again for every one of them took most of this suite's time.
+const page = bundle ? new Script(bundle, { filename: 'bundle.js' }) : null;
 
 const settle = async (w) => { for (let i = 0; i < 8; i++) await new Promise(r => w.setTimeout(r, 0)); };
 
@@ -125,7 +130,7 @@ async function show(what, routes, url = 'http://localhost/settings#sync', layout
     };
     w.console.warn = () => { }; w.console.error = () => { };
     w.Date.now = () => NOW;
-    w.eval(bundle);
+    page.runInContext(dom.getInternalVMContext());
     const { mount, act } = w.__gate;
     const r = mount(w.document.getElementById('root'), what);
     await act(async () => { await settle(w); });
@@ -268,15 +273,26 @@ if (bundle) {
         check('…and Connect again is still there', s.button('Connect again')?.disabled === false);
         s.close();
         const late = await show('sync', { [STATE]: on({ phase: 'removed', connectError: 'expired' }) });
-        check('the browser came back too late: said', late.text().includes('Connecting took too long, so it stopped.'), late.text());
+        // The switch there is still on: "turn sync on" led to "Turn off sync?".
+        check('the browser came back too late: said, naming the button that is there', late.text().includes('Connecting took too long, so it stopped. Nothing was changed. Press Connect again to start over.')
+            && !late.text().includes('Turn sync on'), late.text());
         late.close();
+        for (const [why, words] of [['offline', 'This computer lost its connection before it could finish. Press Connect again.'], ['refused', 'The server did not accept this computer. Press Connect again.']]) {
+            const x = await show('sync', { [STATE]: on({ phase: 'removed', connectError: why }) });
+            check(`…${why}: the same button`, x.text().includes(words) && !x.text().includes('Turn sync on'), x.text());
+            x.close();
+        }
+        const own = await show('sync', { [STATE]: on({ phase: 'removed', connection: { ...connection, url: 'https://learn.example.org/', host: 'learn.example.org' } }), 'POST /api/sync-client/connect': { refused: 'unreachable' } });
+        await own.press(own.button('Connect again'));
+        check('a server of one\'s own that does not answer is named, not the account\'s', own.text().includes('learn.example.org cannot be reached right now') && !own.text().includes(`${HOST} cannot be reached`), own.text());
+        own.close();
     }
 
     section('read away from the computer while its browser is open: no page to open');
     {
         // The server leaves the address out for every reader but the computer.
         const s = await show('sync', { [STATE]: { ...base, onComputer: false, phase: 'waiting', handover: { page: null, host: HOST, startedAt: NOW, expiresAt: NOW + 1_800_000 } } });
-        check('it says where it is finished', s.text().includes('Finish in your browser') && s.text().includes('Turn sync on at the computer itself: its browser opens for the sign-in.'), s.text());
+        check('it says where it is finished', s.text().includes('Finish in your browser') && s.text().includes('Finish at the computer itself: its browser is open for the sign-in.'), s.text());
         check('…with no "Open the page", which could not work here', !s.button('Open the page') && !s.text().includes('Press Open the page'), s.text());
         s.close();
     }
@@ -394,6 +410,30 @@ if (bundle) {
         const says = r.dialog()?.textContent ?? '';
         check('…turning it off then: this library is as it was, not half a copy', says.includes("The library from your account is not here yet. This computer's library is as it was.") && !says.includes('holds only part of it'), says);
         r.close();
+        // Cut short, no change made here "goes up": it is in the backup, and the screen goes on saying so.
+        const FALSE = /go up|they go up|Your changes are kept|your changes wait|waiting to go up|They wait here/;
+        for (const [name, more, says] of [
+            ['offline', { phase: 'offline', offline: 'offline' }, ['The first copy goes on from where it stopped.', KEEP]],
+            ['the server busy', { phase: 'offline', offline: 'later' }, ['The first copy goes on from where it stopped.', KEEP]],
+            ['failed', { phase: 'error', error: { kind: 'failed', status: 500 } }, ['The first copy goes on from where it stopped.', KEEP]],
+            ['this app older', { phase: 'paused', paused: { refused: 'update_needed', side: 'sender' } }, [`${HOST} runs a newer version. Update this app and the copy goes on.`, KEEP]],
+            ['the server older', { phase: 'paused', paused: { refused: 'update_needed', side: 'receiver' } }, [`${HOST} runs an older version. The copy goes on once it is updated.`, KEEP]],
+            ['refused', { phase: 'paused', paused: { refused: 'bad_value', side: null } }, [`${HOST} did not answer as expected.`, KEEP]],
+            ['removed', { phase: 'removed' }, ["The library from your account is not here yet, and this computer's library is as it was. Connect again and the copy goes on."]],
+        ]) {
+            const s = await show('sync', { [STATE]: copy({ replacing: true }, { ...more, waiting: { lines: 6, inbox: 0 } }) });
+            const t = s.text();
+            check(`replacing, ${name}: what happens to this library is still said`, says.every(x => t.includes(x)), t);
+            check(`…and nothing here is said to go up`, !FALSE.test(t), t);
+            s.close();
+        }
+        // Just started again: the round that goes on with the copy has not begun.
+        const again = await show('sync', { [STATE]: copy({ way: 'down', files: true }, { phase: 'idle' }) });
+        check('started again with a copy not done: never "Up to date"', !again.text().includes('Up to date') && again.q('.bg-emerald-500').length === 0, again.text());
+        again.close();
+        const full = await show('sync', { [STATE]: copy({ way: 'up' }, { phase: 'idle', notices: ['library_full'], waiting: { lines: 6, inbox: 0 } }) });
+        check('the library online full during the first copy: it can be opened to make room', full.text().includes('Your library online') && !!full.button('Open'), full.text());
+        full.close();
         const plain = await show('sync', { [STATE]: copy({}) });
         check('a computer that held nothing: no such note', !plain.text().includes(KEEP), plain.text());
         plain.close();
@@ -768,7 +808,8 @@ if (bundle) {
         const topic = (title) => ({ id: 7, project_id: 1, parent_id: null, title, status: 'not_started', is_note: 0, position: 0, children: [], cards: 0 });
         const put = async (title) => { await act(async () => { useStore.setState({ tree: [topic(title)], selectedNodeId: 7, currentProjectId: 1 }); }); await s.flush(); };
         const writes = [];
-        useStore.setState({ updateNode: async (id, u) => { writes.push(u); } });
+        let saves = true;
+        useStore.setState({ updateNode: async (id, u) => { writes.push(u); return saves; } });
         const name = () => s.q('button[data-row="title"]')[0];
         const field = () => s.q('input[aria-label="Topic title"]')[0];
         const leave = async () => { await act(async () => { field().dispatchEvent(new s.w.FocusEvent('focusout', { bubbles: true })); }); await s.flush(); };
@@ -786,7 +827,32 @@ if (bundle) {
         await s.type(field(), 'Oscillations');
         await leave();
         check('a name typed here is written', writes.length === 1 && writes[0].title === 'Oscillations', JSON.stringify(writes));
+        await put('Oscillations');
+        saves = false;
+        await s.press(name());
+        await s.type(field(), 'Damped oscillations');
+        await leave();
+        await s.press(name());
+        check('one that could not be saved is still in the field when it opens again', field()?.value === 'Damped oscillations', field()?.value);
+        saves = true;
+        await leave();
+        check('…and leaving it then saves it', writes.length === 3 && writes[2].title === 'Damped oscillations', JSON.stringify(writes));
         s.close();
+    }
+
+    section('Cancel at the password question is no failure');
+    {
+        const refused = { status: 403, body: { error: 'Type your password again', reauthRequired: true } };
+        const s = await show('sync', { [STATE]: { ...base }, 'POST /api/sync-client/connect': refused });
+        s.w.__gate.setReauthHandler(async () => 'cancelled');
+        await s.press(s.sw());
+        check('in Settings: nothing is said to have gone wrong', s.sent('POST', '/api/sync-client/connect').length === 1 && s.w.__gate.toasts().length === 0, s.w.__gate.toasts().join('|'));
+        check('…and the switch is off again', s.sw()?.getAttribute('aria-checked') === 'false');
+        s.close();
+        const f = await show('sync', { [STATE]: { ...base }, 'POST /api/sync-client/connect': { status: 500, body: { error: 'no' } } });
+        await f.press(f.sw());
+        check('…a press that did fail says so', f.w.__gate.toasts().includes('That did not go through. Try again.'), f.w.__gate.toasts().join('|'));
+        f.close();
     }
 
     section('a phone reading without the password: the state, no presses');

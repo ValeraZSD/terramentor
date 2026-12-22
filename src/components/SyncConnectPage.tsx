@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Laptop, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
+import { isCancelledRefusal } from '../cancelledRefusal';
 import { cancelAddress, go, readConnectAsk } from '../utils/syncConnectPage';
 import { Button } from './ui/Button';
 
@@ -59,7 +60,7 @@ export default function SyncConnectPage() {
             const refused = e?.data?.refused;
             if (refused === 'owner_only') setNotOwner(true);
             else if (refused === 'is_desktop') setInfo({ available: false, name: info && info !== 'failed' ? info.name : '' });
-            else setProblem(t("That did not go through. Try again."));
+            else if (!isCancelledRefusal(e?.message)) setProblem(t("That did not go through. Try again."));
             setPending(null);
         }
     };

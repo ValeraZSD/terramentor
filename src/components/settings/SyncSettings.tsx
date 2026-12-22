@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, FolderOpen, Loader2 } from 'lucide-react';
 import { api } from '../../api';
+import { isCancelledRefusal } from '../../cancelledRefusal';
 import { desktopApi } from '../../desktopApi';
 import { k } from '../../i18n';
 import { useStore } from '../../store';
@@ -67,7 +68,10 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     // went off for a moment on the way to "Finish in your browser").
     const run = async (what: Exclude<Pending, null>, job: () => Promise<unknown>) => {
         setPending(what);
-        try { await job(); } catch { addToast('error', t("That did not go through. Try again.")); } finally {
+        try { await job(); } catch (e: any) {
+            // Cancel at the password question is their own answer, not a failure.
+            if (!isCancelledRefusal(e?.message)) addToast('error', t("That did not go through. Try again."));
+        } finally {
             await refreshSyncState(true);
             setPending(null);
         }
@@ -76,7 +80,8 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     const connect = () => run('connect', async () => {
         setRefusal(null);
         const r = await api.syncConnect(address.trim() || undefined);
-        if ('refused' in r) setRefusal({ why: r.refused, host: typedHost ?? defaultHost });
+        // "Connect again" goes to the server this computer was connected to.
+        if ('refused' in r) setRefusal({ why: r.refused, host: typedHost ?? state.connection?.host ?? defaultHost });
     });
     const cancel = () => run('cancel', async () => takeSyncState(await api.syncCancel()));
     const disconnect = () => run('off', async () => { setAsking(false); takeSyncState(await api.syncDisconnect()); });
@@ -184,7 +189,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                         detail={<p>{state.handover.page
                             ? t("Sign in or create an account at {{host}}, then press Connect this computer. Your browser did not open? Press Open the page.", { host: state.handover.host })
                             // Read on a phone: the page is open on the computer, and only its browser can end this.
-                            : t("Turn sync on at the computer itself: its browser opens for the sign-in.")}</p>}
+                            : t("Finish at the computer itself: its browser is open for the sign-in.")}</p>}
                         alignTop
                         control={state.handover.page
                             ? <ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>
@@ -205,11 +210,13 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                         onNow={() => void syncNow()} onConnect={() => void connect()} canConnect={canConnect}
                         onUpdates={() => navigate('/settings#library')}
                         problem={phase === 'removed' && pending !== 'connect'
-                            ? <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} /> : null} />
+                            ? <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} again /> : null} />
                 )}
 
-                {/* Not while the first copy runs (half a library), nor offline (a press that can only fail). */}
-                {connected && state.connection && !state.firstCopy && !['choose', 'copying', 'offline'].includes(phase) && (
+                {/* Not while the first copy runs (half a library), nor offline (a press that can only
+                    fail). A library online with no room left stays in its first copy until there is
+                    some, and room is made there. */}
+                {connected && state.connection && (!state.firstCopy || !!state.notices?.includes('library_full')) && !['choose', 'copying', 'offline'].includes(phase) && (
                     <SettingRow
                         label={t("Your library online")}
                         // What a person came for: the cards on the phone. Nothing said how.
@@ -363,10 +370,18 @@ const RETURN_TEXT: Record<string, string | null> = {
     cancelled: null,
 };
 
+// The same, said to a removed computer: it has a button to press, and its
+// switch, still on, would turn sync off.
+const RETURN_AGAIN_TEXT: Record<string, string> = {
+    expired: k("Connecting took too long, so it stopped. Nothing was changed. Press Connect again to start over."),
+    'offline': k("This computer lost its connection before it could finish. Press Connect again."),
+    'refused': k("The server did not accept this computer. Press Connect again."),
+};
+
 /** Why turning it on did not get as far as the browser, or why the browser came back without a connection. */
-function ConnectProblem({ refusal, error, host }: { refusal: { why: SyncBeginRefusal | 'failed' } | null; error: string | null; host: string }) {
+function ConnectProblem({ refusal, error, host, again = false }: { refusal: { why: SyncBeginRefusal | 'failed' } | null; error: string | null; host: string; again?: boolean }) {
     const { t } = useTranslation();
-    const text = refusal ? BEGIN_TEXT[refusal.why] : error ? RETURN_TEXT[error] : null;
+    const text = refusal ? BEGIN_TEXT[refusal.why] : error ? (again && RETURN_AGAIN_TEXT[error]) || RETURN_TEXT[error] : null;
     if (!text) return null;
     return <p role="status" className="mb-2 font-medium text-amber-800 dark:text-amber-200">{t(text, { host })}</p>;
 }
@@ -427,6 +442,8 @@ function Counts({ counts }: { counts: SyncLibraryCounts }) {
     return <>{parts.map((p, i) => <span key={i}>{i > 0 && ' · '}<span className="whitespace-nowrap">{p}</span></span>)}</>;
 }
 
+const REPLACED_AT_THE_END = k("This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.");
+
 function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; locale: string }) {
     const { t } = useTranslation();
     const up = copy.way === 'up';
@@ -437,14 +454,17 @@ function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; 
     // down, so it never reads 100% while the last rows still go.
     const percent = total > 0 ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(Math.floor((done / total) * 100) / 100) : null;
     return (
-        <div className="px-4 py-3" role="status">
+        <div className="px-4 py-3">
+            <div role="status">
             <p className="font-medium text-slate-900 dark:text-white">{label}</p>
             <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0 || !!copy.files} minVisible={3} label={label} />
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
                 {copy.files ? t("Copying the files…") : percent ? t("{{percent}} done", { percent }) : t("Starting…")}
                 {!copy.replacing && <>{' · '}{t("You can keep using Terramentor meanwhile.")}</>}
             </p>
-            {copy.replacing && <SettingNote className="mt-1">{t("This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.")}</SettingNote>}
+            </div>
+            {/* Outside the live part: read out again at every percent otherwise. */}
+            {copy.replacing && <SettingNote className="mt-1">{t(REPLACED_AT_THE_END)}</SettingNote>}
         </div>
     );
 }
@@ -463,6 +483,9 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
 
     // Cut short, a first copy is what the person waits for, not their changes.
     const resumes = state.firstCopy ? t("The first copy goes on from where it stopped.") : null;
+    // While the account's library is on its way to take the place of this one,
+    // a change made here is in the backup only: nothing "goes up".
+    const replacing = !!state.firstCopy?.replacing;
 
     if (phase === 'removed') {
         // Connecting again to the same account goes on where it stopped: the
@@ -471,7 +494,9 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
         return (
             <SettingRow
                 label={<Status tone="bad">{t("This computer was removed from your account")}</Status>}
-                detail={<>{problem}<p>{t("It was removed in your account, on the website or on another of your devices. Nothing here was deleted, and changes made here since are kept. Connect again and they go up.")}</p></>}
+                detail={<>{problem}<p>{replacing
+                    ? t("It was removed in your account, on the website or on another of your devices. The library from your account is not here yet, and this computer's library is as it was. Connect again and the copy goes on.")
+                    : t("It was removed in your account, on the website or on another of your devices. Nothing here was deleted, and changes made here since are kept. Connect again and they go up.")}</p></>}
                 alignTop
                 control={canConnect ? <Button variant="primary" busy={pending === 'connect'} onClick={onConnect}>{t("Connect again")}</Button> : null}
             />
@@ -484,7 +509,7 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
                 label={<Status tone="idle">{later ? t("{{host}} is busy", { host }) : t("Offline")}</Status>}
                 detail={<p>{[resumes ?? (later
                     ? t("Your changes are kept on this computer and go up when it answers again.")
-                    : t("Your changes are kept on this computer and go up when the connection is back.")), next].filter(Boolean).join(' ')}</p>}
+                    : t("Your changes are kept on this computer and go up when the connection is back.")), replacing ? t(REPLACED_AT_THE_END) : null, next].filter(Boolean).join(' ')}</p>}
                 alignTop
                 control={tryNow}
             />
@@ -501,7 +526,13 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
                 // A refusal is not retried on a clock (a paused round ends
                 // without one): the next change, focus or Try now asks again,
                 // so no time is promised for a try that would fail the same way.
-                detail={<p>{update
+                detail={<p>{replacing
+                    ? `${update
+                        ? (siteOlder
+                            ? t("{{host}} runs an older version. The copy goes on once it is updated.", { host })
+                            : t("{{host}} runs a newer version. Update this app and the copy goes on.", { host }))
+                        : t("{{host}} did not answer as expected. If this keeps happening, update Terramentor.", { host })} ${t(REPLACED_AT_THE_END)}`
+                    : update
                     ? (siteOlder
                         ? t("{{host}} runs an older version. Your changes wait on this computer until it is updated.", { host })
                         : t("{{host}} runs a newer version. Update this app; your changes wait on this computer meanwhile.", { host }))
@@ -517,9 +548,9 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
         return (
             <SettingRow
                 label={<Status tone="bad">{t("Sync did not finish")}</Status>}
-                detail={<p>{[theirs
+                detail={<p>{[replacing ? null : theirs
                     ? t("{{host}} answered with an error. Your changes are kept on this computer.", { host })
-                    : t("Something went wrong on the way to {{host}}. Your changes are kept on this computer.", { host }), resumes, next].filter(Boolean).join(' ')}</p>}
+                    : t("Something went wrong on the way to {{host}}. Your changes are kept on this computer.", { host }), resumes, replacing ? t(REPLACED_AT_THE_END) : null, next].filter(Boolean).join(' ')}</p>}
                 alignTop
                 control={tryNow}
             />
@@ -538,14 +569,15 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
     const downloads = state.files?.waiting ?? 0;
     const label = syncing ? <Status tone="sync">{t("Syncing…")}</Status>
         : stayed ? <Status tone="warn">{t("Not everything could sync")}</Status>
-        : lines > 0 || downloads > 0 ? <Status tone="idle">{t("Some changes are not synced yet")}</Status>
+        // Started again with a first copy not done: the round that goes on with it comes in a moment.
+        : lines > 0 || downloads > 0 || state.firstCopy ? <Status tone="idle">{t("Some changes are not synced yet")}</Status>
         : <Status tone="ok">{t("Up to date")}</Status>;
     // Changes that simply wait for the next round are said here, once
     // (`soonLines`); a row of their own read as a second problem. Only the
     // kept list is a list: "listed below" over no list sent readers looking.
     const hint = syncing ? last : [
         last,
-        soonLines(state) ? t("{{count}} changes go up with the next sync.", { count: lines }) : null,
+        soonLines(state) && !replacing ? t("{{count}} changes go up with the next sync.", { count: lines }) : null,
         kept ? t("What stayed on this computer is listed below.") : null,
     ].filter(Boolean).join(' ') || null;
     return (
@@ -640,7 +672,8 @@ function WaitingRows({ state }: { state: SyncState }) {
     const lines = state.waiting?.lines ?? 0;
     // Removed: the state above says they are kept and go up on connecting
     // again. Offline, paused or failed, it says when the next try is.
-    if (lines > 0 && ['idle', 'offline', 'paused', 'error'].includes(state.phase ?? '') && !soonLines(state)) {
+    // While this library waits to be replaced they never go up.
+    if (lines > 0 && !state.firstCopy?.replacing && ['idle', 'offline', 'paused', 'error'].includes(state.phase ?? '') && !soonLines(state)) {
         const full = state.notices?.includes('library_full');
         rows.push(
             <SettingRow
