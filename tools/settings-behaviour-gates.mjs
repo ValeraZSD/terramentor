@@ -86,7 +86,7 @@ const scratch = mkdtempSync(join(root, 'node_modules', '.cache', 'settings-behav
 const out = join(scratch, 'bundle.cjs');
 const baseDir = join(scratch, 'base');
 const FILES = ['ui/SettingRow', 'ui/Switch', 'OtherDevices', 'settings/FeedSettingsPanel', 'settings/LearningSettings',
-    'settings/ModelJobsSection', 'SecuritySettings', 'settings/WebAnswersSection', 'welcome/ConnectModel'];
+    'settings/ModelJobsSection', 'SecuritySettings', 'settings/WebAnswersSection', 'welcome/ConnectModel', 'ui/ColorField'];
 if (BASE) {
     for (const f of FILES) {
         mkdirSync(dirname(join(baseDir, `${f}.tsx`)), { recursive: true });
@@ -142,7 +142,8 @@ await esbuild.build({
             export { default as ModelJobsSection } from '${from('settings/ModelJobsSection')}';
             export { default as SecuritySettings } from '${from('SecuritySettings')}';
             export { default as WebAnswersSection } from '${from('settings/WebAnswersSection')}';
-            export { default as ConnectModel } from '${from('welcome/ConnectModel')}';`,
+            export { default as ConnectModel } from '${from('welcome/ConnectModel')}';
+            export { default as ColorField } from '${from('ui/ColorField')}';`,
         resolveDir: root,
         loader: 'tsx',
     },
@@ -156,7 +157,7 @@ await esbuild.build({
 const React = require('react');
 const { createRoot } = require('react-dom/client');
 const { SettingRow, Switch, OtherDevices, FeedSettingsPanel, LearningSettings,
-    ModelJobsSection, SecuritySettings, WebAnswersSection, ConnectModel } = require(out);
+    ModelJobsSection, SecuritySettings, WebAnswersSection, ConnectModel, ColorField } = require(out);
 rmSync(scratch, { recursive: true, force: true });
 const h = React.createElement;
 const act = (fn) => React.act(fn);
@@ -950,6 +951,22 @@ section('welcome: an OpenRouter address saved with no key says the key is missin
     });
     globalThis.__api = undefined;
 }
+
+// ---------------------------------------------------------------------------
+section('the colour that adds nothing is named, and typing over it replaces it');
+await mounted('ColorField', () => h(ColorField, { value: '#ffffff', onChange() { }, colors: ['#cae5f2', '#ffffff'], names: ['Sky', 'Paper'], label: 'Background', none: '#ffffff' }), async (el, rerender) => {
+    const field = () => el.querySelector('input[type="text"], input:not([type])');
+    const shown = () => field()?.value || field()?.placeholder;
+    check('at rest it reads "No tint", not a code', shown() === 'No tint', shown());
+    await act(async () => { field().focus(); });
+    await flush(); await flush();
+    check('focused, it holds the code', field().value === '#ffffff', field().value);
+    check('…all of it selected, so a typed colour replaces it', field().selectionStart === 0 && field().selectionEnd === 7, `${field().selectionStart}-${field().selectionEnd}`);
+    await act(async () => { field().blur(); });
+    check('left again, it reads "No tint"', shown() === 'No tint', shown());
+    await rerender(() => h(ColorField, { value: '#cae5f2', onChange() { }, colors: ['#cae5f2', '#ffffff'], names: ['Sky', 'Paper'], label: 'Background', none: '#ffffff' }));
+    check('a colour that does tint shows its code', field().value === '#cae5f2', field().value);
+});
 
 // ---------------------------------------------------------------------------
 section('welcome: an address is OpenRouter by its host name, not by text inside it');

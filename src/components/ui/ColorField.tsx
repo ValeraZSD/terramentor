@@ -511,7 +511,13 @@ export default function ColorField({
             dir="ltr"
             value={resting ? '' : typed}
             onChange={e => { setTyped(e.target.value); commit(e.target.value); }}
-            onFocus={() => setEditing(true)}
+            onFocus={e => {
+                setEditing(true);
+                // The code arrives after the focus, so it is selected then:
+                // typing replaces it, as in a field that held it all along.
+                const field = e.currentTarget;
+                if (resting) requestAnimationFrame(() => field.select());
+            }}
             onBlur={() => { setEditing(false); if (!parseCssColor(typed)) setTyped(value); }}
             spellCheck={false}
             autoCapitalize="off"
