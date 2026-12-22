@@ -28,7 +28,8 @@ export const SCENE3D_KIT_JS = String.raw`
 (function () {
     var CFG = window.__s3 || {};
     var T = window.THREE;
-    var P = CFG.palette || { bg: '#ffffff', fg: '#111111', muted: '#64748b', accent: '#2563eb', hues: {} };
+    // The page's own colours (renderScene3d.ts buildSceneDoc): the frame is only ever built with them.
+    var P = CFG.palette;
     var WORDS = CFG.text || {};
     var problems = [];
     var report = function (msg) { if (problems.indexOf(msg) === -1) problems.push(msg); };
@@ -81,7 +82,7 @@ export const SCENE3D_KIT_JS = String.raw`
             if (Object.prototype.hasOwnProperty.call(T.Color.NAMES, key)) {
                 try { var c = new T.Color(key), s = { r: 0, g: 0, b: 0 }; c.getRGB(s, T.SRGBColorSpace); rgb = s; } catch (e) { rgb = null; }
             }
-            if (!rgb) { report('the colour "' + name + '" is not a colour: use a name (blue, red, green, orange, purple, teal, pink, yellow, brown, grey, ink, night) or a #rrggbb value.'); rgb = hexRgb(P.hues.blue || '#2563eb'); }
+            if (!rgb) { report('the colour "' + name + '" is not a colour: use a name (blue, red, green, orange, purple, teal, pink, yellow, brown, grey, ink, night) or a #rrggbb value.'); rgb = hexRgb(P.hues.blue); }
         }
         return toHex(readable(rgb, min == null ? 3 : min));
     }
