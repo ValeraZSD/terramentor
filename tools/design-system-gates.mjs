@@ -71,11 +71,13 @@ const KINDS = { raw: NEUTRAL, dark: DARK, hex: HEX, tiny: TINY };
 // A comment is not drawn: "no `dark:` twin" in a note must not count. The
 // parser finds them, so `accept="image/*"` or a URL in a string or in JSX text
 // is code, not the start of a comment. Comments become spaces. Text that does
-// not parse is counted whole: more, never less.
-function uncommented(text) {
+// not parse is counted whole: more, never less. A `.ts` file is parsed without
+// JSX, where `<Foo>bar` is a type assertion.
+function uncommented(text, file = 'x.tsx') {
     let comments;
     try {
-        comments = parse(text, { sourceType: 'module', plugins: ['typescript', 'jsx'], errorRecovery: true }).comments;
+        const plugins = file.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript'];
+        comments = parse(text, { sourceType: 'module', plugins, errorRecovery: true }).comments;
     } catch {
         return text;
     }
@@ -89,9 +91,9 @@ function uncommented(text) {
     return out + text.slice(at);
 }
 
-export function countDebt(text) {
+export function countDebt(text, file) {
     const out = {};
-    const code = uncommented(text);
+    const code = uncommented(text, file);
     for (const [kind, re] of Object.entries(KINDS)) {
         const n = (code.match(re) ?? []).length;
         if (n) out[kind] = n;
@@ -131,7 +133,7 @@ function scanFiles() {
     return out.sort();
 }
 
-const counts = Object.fromEntries(scanFiles().map((f) => [f, countDebt(read(f))]).filter(([, c]) => Object.keys(c).length));
+const counts = Object.fromEntries(scanFiles().map((f) => [f, countDebt(read(f), f)]).filter(([, c]) => Object.keys(c).length));
 
 // The counter must count, or the ratchet holds nothing.
 {
@@ -150,6 +152,10 @@ const counts = Object.fromEntries(scanFiles().map((f) => [f, countDebt(read(f))]
         + '<p className="dark:text-slate-400 text-2xs">x</p>{/* bg-white */}</div>;\nconst s = "a // b"; const k = "bg-white";');
     ok('a comment opener inside a string or JSX text hides nothing',
         JSON.stringify(strings) === '{"raw":3,"dark":1,"tiny":1}', `counted ${JSON.stringify(strings)}, expected {"raw":3,"dark":1,"tiny":1}`);
+    // A .ts type assertion `<Foo>bar` is not JSX: the file still parses and its comments still drop.
+    const assertion = countDebt('const x = <string>y; // text-slate-500\n/* bg-white */ const c = "bg-white";', 'src/x.ts');
+    ok('a .ts file with a type assertion parses, so its comments are not counted',
+        JSON.stringify(assertion) === '{"raw":1}', `counted ${JSON.stringify(assertion)}, expected {"raw":1}`);
     ok('the ratchet names the token a raw class meant',
         suggest('text-slate-500') === 'text-muted' && suggest('dark:bg-white')?.startsWith('bg-surface'),
         `text-slate-500 -> ${suggest('text-slate-500')}, bg-white -> ${suggest('dark:bg-white')}`);
@@ -194,7 +200,7 @@ for (const file of Object.keys(baseline)) if (!(file in counts)) falls.push(`${f
 const fell = falls.length;
 const WHAT = { raw: 'raw neutral colour classes', dark: '`dark:` variants', hex: 'hex colours', tiny: 'text classes under 12px' };
 const examples = (file, kind) => {
-    const found = [...new Set(uncommented(read(file)).match(KINDS[kind]) ?? [])].slice(0, 4);
+    const found = [...new Set(uncommented(read(file), file).match(KINDS[kind]) ?? [])].slice(0, 4);
     return found.map((cls) => {
         const s = kind === 'raw' ? suggest(cls) : null;
         return s ? `${cls} (-> ${s})` : cls;
@@ -315,6 +321,9 @@ const PAIRS = [
 const STATUS_WORDS = ['danger', 'warning', 'success', 'info'];
 const SOFT = { danger: 'danger-soft', warning: 'warning-soft', success: 'success-soft' };
 const EDGES = ['strong', 'selected'];
+// The backgrounds status words and the edges are measured on.
+const STATUS_ON = ['canvas', 'surface', 'field'];
+const EDGE_ON = ['surface', 'field'];
 
 // Every token is measured below or named here with the reason it is not, so a
 // new token cannot ship believed-checked: add its pairs, or a line here.
@@ -331,7 +340,9 @@ const NOT_MEASURED = {
 };
 {
     const measured = {
-        bg: new Set([...Object.keys(ON), ...Object.values(SOFT)]),
+        // A background counts only when a pair is measured ON it: being listed
+        // in ON (what it is composited over) measures nothing.
+        bg: new Set([...PAIRS.map(([, , b]) => b), ...STATUS_ON, ...EDGE_ON]),
         text: new Set(PAIRS.map(([, t]) => t)),
         border: new Set(EDGES),
         status: new Set([...STATUS_WORDS, ...Object.values(SOFT)]),
@@ -363,7 +374,7 @@ function measureTheme(mode, tint, more, tokens = { BG_TOKENS, TEXT_TOKENS, BORDE
     for (const [, t, b] of PAIRS) need(`text-${t} on bg-${b}`, over(rgba(tokens.TEXT_TOKENS[t][i], vars), bg(b)), bg(b), 4.5);
     for (const s of STATUS_WORDS) {
         const fg = (back) => over(rgba(tokens.STATUS_TOKENS[s][i], vars), back);
-        for (const b of ['canvas', 'surface', 'field']) need(`text-${s} on bg-${b}`, fg(bg(b)), bg(b), 4.5);
+        for (const b of STATUS_ON) need(`text-${s} on bg-${b}`, fg(bg(b)), bg(b), 4.5);
         // Its own fill, on a card; danger also in a menu (a Delete row under
         // the pointer), the one status a menu row has.
         for (const under of SOFT[s] ? (s === 'danger' ? ['surface', 'popover'] : ['surface']) : []) {
@@ -372,7 +383,7 @@ function measureTheme(mode, tint, more, tokens = { BG_TOKENS, TEXT_TOKENS, BORDE
         }
     }
     for (const e of EDGES) {
-        for (const b of ['surface', 'field']) need(`border-${e} on bg-${b}`, over(rgba(tokens.BORDER_TOKENS[e][i], vars), bg(b)), bg(b), 3);
+        for (const b of EDGE_ON) need(`border-${e} on bg-${b}`, over(rgba(tokens.BORDER_TOKENS[e][i], vars), bg(b)), bg(b), 3);
     }
     return fails;
 }
