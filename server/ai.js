@@ -31,6 +31,7 @@ import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody 
 import { offersRemembering } from './rememberOffers.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
+import { keywordPassages } from './passageSearch.js';
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
 // The OpenAI-compatible provider with no address saved talks to OpenAI, the
@@ -2440,37 +2441,6 @@ const itemSourceRule = (n, subjectRule) => `\n${n}. SOURCE TEXT: the material th
 
 // Document Search
 
-// Keyword (lexical) retrieval — FTS5 BM25 with a LIKE fallback. Returns chunk
-// rows including `chunk_id` so results can be fused with the semantic side.
-function keywordSearch(query, { nodeId = null, projectId = null } = {}, limit = 5) {
-    // Scope: when BOTH a node and its project are given, retrieve docs attached
-    // to this node OR to the whole project — project-vault files carry
-    // node_id=NULL, so a node-only filter would hide them. Falls back to
-    // whichever single scope is provided.
-    let scope = '';
-    const scopeParams = [];
-    if (nodeId && projectId) { scope = ' AND (d.node_id = ? OR d.project_id = ?)'; scopeParams.push(nodeId, projectId); }
-    else if (nodeId) { scope = ' AND d.node_id = ?'; scopeParams.push(nodeId); }
-    else if (projectId) { scope = ' AND d.project_id = ?'; scopeParams.push(projectId); }
-
-    try {
-        const ftsSql = `SELECT dc.id AS chunk_id, dc.content, d.title as doc_title, dc.chunk_index, dc.document_id
-            FROM documents_fts fts
-            JOIN document_chunks dc ON dc.id = fts.rowid
-            JOIN live_documents d ON d.id = dc.document_id
-            WHERE documents_fts MATCH ?${scope}
-            ORDER BY rank LIMIT ?`;
-        return db.prepare(ftsSql).all(query, ...scopeParams, limit);
-    } catch {
-        const sql = `SELECT dc.id AS chunk_id, dc.content, d.title as doc_title, dc.chunk_index, dc.document_id
-            FROM document_chunks dc
-            JOIN live_documents d ON d.id = dc.document_id
-            WHERE dc.content LIKE ?${scope}
-            LIMIT ?`;
-        return db.prepare(sql).all(`%${query}%`, ...scopeParams, limit);
-    }
-}
-
 // Hybrid RAG retrieval: fuse FTS5 keyword ranking with sqlite-vec semantic
 // (KNN) ranking via Reciprocal Rank Fusion. Keyword search nails exact tokens
 // (acronyms, identifiers); vector search nails paraphrase/concept matches. RRF
@@ -2485,7 +2455,7 @@ const RRF_K = 60;
 export async function searchDocuments(query, nodeId = null, projectId = null, limit = 5) {
     const scope = { nodeId, projectId };
     // Over-fetch each list a bit so fusion has material to work with.
-    const keyword = keywordSearch(query, scope, Math.max(limit * 2, 10));
+    const keyword = keywordPassages(query, scope, Math.max(limit * 2, 10));
 
     let semantic = [];
     try {
