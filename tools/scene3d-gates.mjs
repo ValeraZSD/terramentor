@@ -1014,16 +1014,17 @@ async function inBrowser(browserPath, threeCode) {
             crossed.length === 0 && withLines === SEASONS_AT.length && juneShown === SEASONS_AT.length);
         // A name moved off its point never stands against another name's dot
         // (within 12 px of it, and nearer than to its own): it reads as that
-        // part's name. In every view, in the order a reader presses them.
+        // part's name. In every view, in the order a reader presses them;
+        // with less motion a view lands at once, whatever the machine's speed.
         const misread = [];
         let platesDrawn = 0, moved = 0;
         for (const width of [300, 640]) {
-            await open();
+            await open({ reduce: true });
             if (await draw(PLATES, { width, dark: true, still: true }) === 'ok') platesDrawn++;
             const run = await frame();
             for (const v of [0, 1, 2, 1, 0]) {
                 await run(`document.querySelectorAll('#s3-views button')[${v}].click()`);
-                await sleep(900);
+                await sleep(200);
                 const names = await run(`[...document.querySelectorAll('.s3-label')].filter((l) => l.style.display !== 'none').map((l) => {
                     const d = l.querySelector('i').getBoundingClientRect(), s = l.querySelector('span').getBoundingClientRect();
                     return { text: l.textContent, x: (d.left + d.right) / 2, y: (d.top + d.bottom) / 2, l: s.left, r: s.right, t: s.top, b: s.bottom, line: l.querySelector('b').style.display === 'block' };

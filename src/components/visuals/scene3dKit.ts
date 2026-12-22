@@ -873,7 +873,8 @@ export const SCENE3D_KIT_JS = String.raw`
         // Whether words with a line back stand against another label's dot,
         // nearer to it than to their own: "Plate boundary" beside the dot of
         // the oceanic plate read as that plate's name. A new place keeps 20 px
-        // off; words already in one stay until 12, or they hop as a part passes.
+        // off; the first pass keeps a place already held until 12, or words hop
+        // as a part passes.
         function misread(bx, by, w, h, seg, ox, oy, near) {
             if (!seg) return false;
             var d = Math.hypot(Math.max(bx - ox, 0, ox - bx - w), Math.max(by - oy, 0, oy - by - h));
@@ -892,7 +893,10 @@ export const SCENE3D_KIT_JS = String.raw`
             if (c.seg && overPart(c.seg, it)) s += 1500;
             var near = c.key === it.l.place ? 12 : 20;
             if (items.some(function (o) { return o !== it && !o.rect && misread(c.bx, c.by, w, h, c.seg, o.x, o.y, near); })
-                || boxes.some(function (o) { return misread(c.bx, c.by, w, h, c.seg, o.ax, o.ay, near) || misread(o.x, o.y, o.l.w, o.l.h, o.seg, c.ax, c.ay, near); })) s += 1500;
+                || boxes.some(function (o) { return misread(c.bx, c.by, w, h, c.seg, o.ax, o.ay, near); })) s += 1500;
+            // Its dot against words already placed is a charge of its own: a
+            // point's dot is the same for every place its words could take.
+            if (boxes.some(function (o) { return misread(o.x, o.y, o.l.w, o.l.h, o.seg, c.ax, c.ay, it.rect ? near : 20); })) s += 1500;
             return s;
         }
         var RING = [[1, 0], [-1, 0], [0, -1], [0, 1], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7], [-0.7, 0.7]];
