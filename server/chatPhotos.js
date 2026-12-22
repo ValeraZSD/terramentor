@@ -250,6 +250,8 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             let archiveDown = web && archiveBusy;
             // Web search was turned off after a first request had gone out.
             let cutShort = false;
+            // Then what it found is not all of it: the same search may be run again.
+            let turnedOff = false;
             if (before) {
                 // Answered from what this search already found: nothing is sent.
                 archiveDown = before.archiveDown;
@@ -266,7 +268,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                     candidates = await searchCommons(query, { signal: archiveSignal, stats, mayAsk: webSearchEnabled });
                 } catch (err) {
                     if (err?.name === 'AbortError' || signal?.aborted) throw err;
-                    if (err?.name === 'ArchiveOff') { web = false; cutShort = stats.requests > 0; }
+                    if (err?.name === 'ArchiveOff') { web = false; turnedOff = true; cutShort = stats.requests > 0; if (!cutShort) lookups--; }
                     else {
                         if (err?.name === 'ArchiveBusy') markBusy(err);
                         record.archiveDown = true;
@@ -294,7 +296,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                     } catch (err) {
                         if (err?.name === 'AbortError' || signal?.aborted) throw err;
                         // Turned off between two photos: what is here stays, nothing more is asked.
-                        if (err?.name === 'ArchiveOff') { web = false; cutShort = true; tries--; break; }
+                        if (err?.name === 'ArchiveOff') { web = false; turnedOff = cutShort = true; tries--; break; }
                         if (err?.name === 'ArchiveBusy' || busyStop.signal.aborted) { archiveDown = true; markBusy(err); break; }
                         continue;
                     }
@@ -315,11 +317,11 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 // Every download failing is the archive not answering, not "no such photo".
                 if (tries > 0 && !got) archiveDown = true;
                 record.archiveDown = archiveDown;
-                fetched.set(query, record);
+                if (!turnedOff) fetched.set(query, record);
             }
             // A search that asked the archive nothing (the library filled it, web
             // search off, the archive busy) is remembered too, so it is not spent twice.
-            if (!fetched.has(query)) fetched.set(query, { found: [], archiveDown, error: null });
+            if (!turnedOff && !fetched.has(query)) fetched.set(query, { found: [], archiveDown, error: null });
             // Nothing at all, and the archive did not answer: the lookup failed
             // (the row says so, the model is told it could not check), never
             // "no photo exists".

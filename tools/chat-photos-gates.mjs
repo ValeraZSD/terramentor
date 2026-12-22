@@ -642,6 +642,10 @@ turn = chatPhotos.createPhotoTurn(noSight);
     await other;
     const told = await waits;
     ok('web search turned off while a search is queued: it is never sent', archive.requests.length === 1 && /^Web search is off/.test(told.context), JSON.stringify({ sent: archive.requests.length, told: told.context }));
+    setSetting.run('ai_web_search', 'on');
+    topicPhotos.setPhotoFetchForTest(fakeArchive);
+    const later = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    ok('…and switched on again, the same search is run, not answered as one that found nothing', /Photo 1:/.test(later.context), later.context.slice(0, 200));
     // Off once the search has answered: none of its photos is fetched.
     setSetting.run('ai_web_search', 'on');
     topicPhotos.setPhotoFetchForTest(async (url, init) => { const res = await fakeArchive(url, init); setSetting.run('ai_web_search', 'off'); return res; });
