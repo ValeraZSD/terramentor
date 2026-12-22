@@ -252,7 +252,7 @@ export function keywordPassages(question, { nodeId = null, projectId = null } = 
     if (!words.length) return [];
     // A deleted course's files count for nothing, in the weights as in the answer.
     const dead = stmt(`
-        SELECT dc.id FROM documents d JOIN document_chunks dc ON dc.document_id = d.id
+        SELECT dc.id FROM documents /* with deleted */ d JOIN document_chunks dc ON dc.document_id = d.id
         WHERE d.id NOT IN (SELECT id FROM live_documents)
     `).all();
     const total = stmt('SELECT COUNT(*) AS n FROM document_chunks').get().n - dead.length;
