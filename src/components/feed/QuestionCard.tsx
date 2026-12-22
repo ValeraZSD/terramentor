@@ -165,7 +165,8 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     // Said once per run: a recall in the round that opens the stream sits
     // under the round's own header, which already names it.
-    const pill = isSecondTry ? t("Second try") : isRecall && !card.review ? t("Recall") : null;
+    // A reported question is no longer asked, so it is no try either.
+    const pill = standing ? null : isSecondTry ? t("Second try") : isRecall && !card.review ? t("Recall") : null;
 
     return (
         <ReportScope>

@@ -95,7 +95,9 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
                         )}
                     </div>
                 )}
-                {wideSubtitle && <div className="mb-3">{line}</div>}
+                {/* Above the badge where a control floated in the line reaches
+                    up into its row: under it, that part took no press. */}
+                {wideSubtitle && <div className="relative mb-3">{line}</div>}
                 {children}
             </div>
         </article>
