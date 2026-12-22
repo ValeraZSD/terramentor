@@ -38,7 +38,7 @@ export default function Switch({ checked, onChange, label, disabled, id, describ
             className={cx(
                 'relative shrink-0 w-11 h-6 rounded-full transition-colors [touch-action:manipulation]',
                 'disabled:opacity-45 disabled:cursor-default', FOCUS_RING,
-                checked ? 'bg-accent' : 'bg-slate-300 dark:bg-slate-600',
+                checked ? 'bg-accent' : 'bg-control',
                 className,
             )}
         >
@@ -49,7 +49,7 @@ export default function Switch({ checked, onChange, label, disabled, id, describ
             <span
                 aria-hidden="true"
                 className={cx(
-                    'absolute top-1 start-1 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ease-out',
+                    'absolute top-1 start-1 w-4 h-4 rounded-full bg-on-accent shadow-sm transition-transform duration-200 ease-out',
                     checked && 'translate-x-5 rtl:-translate-x-5',
                 )}
             />

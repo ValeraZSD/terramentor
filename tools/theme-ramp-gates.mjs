@@ -35,7 +35,7 @@ const findings = [];
 let checked = 0;
 const ok = (name, cond, detail) => { checked++; if (!cond) findings.push({ name, detail }); };
 
-const { themeRamp, themeVars, themeColorFor, readTint, tintSwatch, RUNGS, varName } =
+const { themeRamp, themeVars, themeColorFor, readTint, tintSwatch, RUNGS, varName, baseVarName } =
     await import('../src/utils/themeRamp.ts');
 
 // ---------------------------------------------------------------------------
@@ -412,11 +412,17 @@ ok('every coloured tint asks for the same depth in dark mode too',
 // ---------------------------------------------------------------------------
 // 4. What is written to the document, and what reads it before there is one.
 // ---------------------------------------------------------------------------
+// Each rung twice: as drawn, and as before More contrast moved it (the fills
+// words sit on read that one). Without More contrast the two are the same.
 const vars = themeVars('dark', '#caf2ee');
-ok('themeVars writes one variable per rung and nothing else',
-    Object.keys(vars).length === RUNGS.length
-    && RUNGS.every((r) => typeof vars[varName(r)] === 'string'),
+ok('themeVars writes two variables per rung (drawn, and before More contrast) and nothing else',
+    Object.keys(vars).length === 2 * RUNGS.length
+    && RUNGS.every((r) => typeof vars[varName(r)] === 'string' && vars[baseVarName(r)] === vars[varName(r)]),
     `wrote ${Object.keys(vars).join(' ')}`);
+const moreVars = themeVars('dark', '#caf2ee', true);
+ok('…and under More contrast the base keeps the rung More contrast moved',
+    moreVars[varName('700')] !== moreVars[baseVarName('700')] && moreVars[baseVarName('700')] === vars[varName('700')],
+    `700 drawn ${moreVars[varName('700')]}, base ${moreVars[baseVarName('700')]}, plain ${vars[varName('700')]}`);
 ok('…as space-separated RGB triplets, which is what Tailwind\'s config expects',
     Object.values(vars).every((v) => /^\d{1,3} \d{1,3} \d{1,3}$/.test(v)),
     Object.entries(vars).filter(([, v]) => !/^\d{1,3} \d{1,3} \d{1,3}$/.test(v)).join(', '));
