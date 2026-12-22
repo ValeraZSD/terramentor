@@ -555,7 +555,12 @@ export default function Workspace() {
                     doesn't spend 3rem of screen repeating the title. */}
                 {selectedNodeId && !examFocus && (
                     isMobile ? (
-                        <div className="fixed inset-0 z-40 safe-p-0 flex flex-col bg-surface">
+                        // It ends above the task bar, which then has the
+                        // home indicator's strip under it (`TaskDock`).
+                        <div
+                            className="fixed inset-0 z-40 safe-p-0 flex flex-col bg-surface"
+                            style={{ bottom: 'var(--phone-task-h, 0px)', '--safe-bottom': 'max(0px, env(safe-area-inset-bottom, 0px) - var(--phone-task-h, 0px))' } as React.CSSProperties}
+                        >
                             <DetailPanel />
                         </div>
                     ) : (

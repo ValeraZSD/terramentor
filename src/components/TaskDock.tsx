@@ -416,6 +416,10 @@ export default function TaskDock() {
     const showConfirm = useStore(s => s.showConfirm);
     const hideConfirm = useStore(s => s.hideConfirm);
     const phone = usePhoneNav();
+    // A topic opened on a phone fills the screen (`Workspace`), this bar's
+    // place in the page included, and work is started from it: the bar then
+    // stands at the foot of the screen and the topic ends above it.
+    const overTopic = useStore(s => s.view === 'workspace' && s.selectedNodeId != null) && phone;
     const typing = useTyping();
     const isHere = usePlaceIsHere();
     const barRef = useRef<HTMLDivElement | null>(null);
@@ -684,8 +688,8 @@ export default function TaskDock() {
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}
                 onPointerLeave={() => { pointerRef.current = false; }}
                 className={phone
-                    // In the page flow above the places, never `fixed`.
-                    ? cx('relative shrink-0 bg-surface safe-px-0', expanded && 'z-40')
+                    // In the page flow above the places, `fixed` only over a topic.
+                    ? cx('shrink-0 bg-surface safe-px-0', overTopic ? 'fixed inset-x-0 bottom-0 z-40 safe-pb-0' : 'relative', expanded && 'z-40')
                     : 'fixed left-1/2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]'}
                 // Centred on the *app column*, not the viewport: `--assistant-w`
                 // is the width of the docked assistant (0 when closed), and a

@@ -462,6 +462,13 @@ console.log('\n--- on a phone the bar is a row of the page ---------------------
     check('a finger down on the dimmed page leaves it there', !!scrim(), true);
     await click(scrim());
     check('...and the tap closes the list', [chips().length, !!scrim()], [0, false]);
+    // A topic opened on a phone fills the screen, the page's foot included:
+    // work started there has to be seen there.
+    const nav = { view: store.getState().view, selectedNodeId: store.getState().selectedNodeId };
+    await act(async () => { store.setState({ view: 'workspace', selectedNodeId: 9 }); });
+    check('over an open topic it stands at the foot of the screen', /\bfixed\b.*\bbottom-0\b/.test(bar().className), true);
+    await act(async () => { store.setState(nav); });
+    check('...and goes back into the page with the topic closed', /\bfixed\b/.test(bar().className), false);
     await setPhone(false);
     delete window.HTMLElement.prototype.offsetHeight;
     globalThis.__pushTasks([]);
