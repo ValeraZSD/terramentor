@@ -114,6 +114,29 @@ test('a phone in the middle of the last build still finds its files; older ones 
     assert.ok(has('two') && has('three'));
 });
 
+test('one at a time, and never back to an older list', async () => {
+    const out = folder();
+    const older = client({ time: '2026-12-01T10:00:00Z' });
+    const newer = client({ time: '2026-12-02T10:00:00Z', files: { 'assets/b-1.js': 'two' } });
+    const first = publish({ dist: older, out, ...ours });
+    await assert.rejects(publish({ dist: newer, out, ...ours }), /\.lock/);
+    await first;
+    assert.equal(read(out).list.number, at('2026-12-01T10:00:00Z'));
+
+    // One that failed leaves the way free.
+    await assert.rejects(publish({ dist: older, out, ...ours }), /--as-new/);
+    await publish({ dist: newer, out, ...ours });
+    assert.deepEqual(readdirSync(out).sort(), ['build.json', 'files']);
+
+    // A list that came into the folder by another way, while this one was at work.
+    const other = folder();
+    await publish({ dist: client({ time: '2026-12-09T10:00:00Z' }), out: other, ...ours });
+    const late = publish({ dist: client({ time: '2026-12-08T10:00:00Z' }), out, ...ours });
+    cpSync(join(other, 'build.json'), join(out, 'build.json'));
+    await assert.rejects(late, /newer/);
+    assert.equal(read(out).list.number, at('2026-12-09T10:00:00Z'));
+});
+
 test('only a key the app knows signs', async () => {
     const other = keyPair();
     const rsa = keyPair('rsa', { modulusLength: 2048 });

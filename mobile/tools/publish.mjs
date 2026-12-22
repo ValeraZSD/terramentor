@@ -58,7 +58,27 @@ export async function publish({ dist, out, key, appKeys = APP_KEYS, asNew = fals
     const own = derOf(createPublicKey(secret));
     if (!known.some((k) => derOf(k).equals(own))) throw new Error(`no app would take this: the public half of ${key} is not in ${appKeys.join(' or ') || APP}`);
 
+    // Two at once would clear away each other's files. A run that was ended from outside leaves it behind.
+    const lock = join(out, '.lock');
+    mkdirSync(out, { recursive: true });
+    try {
+        mkdirSync(lock);
+    } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        throw new Error(`Another publish is at work in this folder. If none is, delete ${lock}`);
+    }
+    try {
+        return await publishLocked({ dist, out, secret, known, asNew });
+    } finally {
+        rmSync(lock, { recursive: true, force: true });
+    }
+}
+
+async function publishLocked({ dist, out, secret, known, asNew }) {
     const last = readPublished(out, known);
+    const checkNewer = (number, before) => {
+        if (before && number <= before.number) throw new Error('This client is not newer than the published one, so no app would take it. To go back to it on purpose, add --as-new');
+    };
     const now = Math.floor(Date.now() / 1000);
     const work = join(out, 'work');
     rmSync(work, { recursive: true, force: true });
@@ -66,7 +86,7 @@ export async function publish({ dist, out, key, appKeys = APP_KEYS, asNew = fals
         const { buildId } = await prepare({ dist, out: work, ...(asNew && { number: now }) });
         const list = JSON.parse(readFileSync(join(work, 'app-shell.json'), 'utf8'));
         if (list.number > now + 60) throw new Error('index.html is from the future: set the clock, then build again');
-        if (last && list.number <= last.number) throw new Error('This client is not newer than the published one, so no app would take it. To go back to it on purpose, add --as-new');
+        checkNewer(list.number, last);
 
         const files = join(out, 'files');
         mkdirSync(files, { recursive: true });
@@ -80,6 +100,8 @@ export async function publish({ dist, out, key, appKeys = APP_KEYS, asNew = fals
             if (smaller) put(join(files, `${file.sha256}.gz`), packed);
         }
         const bytes = Buffer.from(JSON.stringify(list));
+        // The folder may have been written to from elsewhere meanwhile, by a copy for example.
+        checkNewer(list.number, readPublished(out, known));
         // Last, so that the folder never names a file it does not have.
         put(join(out, 'build.json'), Buffer.concat([Buffer.from(`${sign('sha256', bytes, secret).toString('base64')}\n`), bytes]));
 
