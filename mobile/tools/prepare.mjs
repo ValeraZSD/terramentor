@@ -47,6 +47,23 @@ export const TYPES = {
     '.wav': 'audio/wav',
 };
 
+/** Also as in BuildList.java: the app refuses a list that breaks one of these, its own at every start. */
+export const LIMITS = { files: 5000, bytes: 200_000_000 };
+export const HEADERS = new Set(['Content-Security-Policy', 'Content-Security-Policy-Report-Only', 'X-Content-Type-Options', 'Referrer-Policy', 'Cache-Control']);
+
+export function checkList({ files, headers }, limits = LIMITS) {
+    const count = Object.keys(files).length;
+    if (count > limits.files) throw new Error(`The client has ${count} files, and the app takes no more than ${limits.files}`);
+    const bytes = Object.values(files).reduce((sum, f) => sum + f.size, 0);
+    if (bytes > limits.bytes) throw new Error(`The client has ${(bytes / 1e6).toFixed(1)} MB, and the app takes no more than ${limits.bytes / 1e6}`);
+    for (const [place, set] of Object.entries(headers)) {
+        if (!set['Content-Security-Policy']) throw new Error(`The headers of ${place} have no policy`);
+        for (const [name, value] of Object.entries(set)) {
+            if (!HEADERS.has(name) || !/^[ -~]+$/.test(value)) throw new Error(`The app does not take the header ${name} of ${place}: ${value}`);
+        }
+    }
+}
+
 /** Not for the app: it has no service worker, reads no compressed twin and shows no source. */
 const left = (path) => path === '/sw.js' || /\.(?:map|br|gz)$/.test(path);
 
@@ -87,7 +104,7 @@ function versionCode(version) {
 }
 
 /** @param number which build is newer; by itself the second the client was built */
-export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(readFileSync(join(HERE, '../../src/appRoutes.json'), 'utf8')), number }) {
+export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(readFileSync(join(HERE, '../../src/appRoutes.json'), 'utf8')), number, limits }) {
     checkScreens(screens);
     const page = join(dist, 'index.html');
     if (!existsSync(page)) throw new Error(`No index.html in ${dist}: build the client first`);
@@ -126,6 +143,7 @@ export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(re
         for (const [, path] of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) {
             if (!files[path]) throw new Error(`index.html names ${path}, which is not in the build`);
         }
+        checkList({ files, headers }, limits);
         const shell = join(out, 'app-shell.json');
         rmSync(join(out, 'client'), { recursive: true, force: true });
         renameSync(work, join(out, 'client'));
