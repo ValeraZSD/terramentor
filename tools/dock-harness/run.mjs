@@ -354,6 +354,26 @@ check('one left over from the last run does not take that place', summary()?.tex
 globalThis.__pushTasks([leftBehind]);
 check('alone, it says why it stopped, once, and never "Failed"',
     [chips()[0].split('The app stopped before this finished.').length - 1, chips()[0].includes('Failed')], [1, false]);
+check('...and its button does not call it a failure either', (n => [n.includes('failed'), n.includes('The app stopped before this finished.')])(
+    $$('[data-task-open]')[0].getAttribute('aria-label')), [false, true]);
+// A failure is not hidden by a result that lands after it, nor what is still
+// running by either: the row says how far that has got.
+{
+    const also = () => $$('[data-task-also]')[0]?.textContent ?? null;
+    const failed = task({ id: 'f9', label: 'Broken one', status: 'error', error: 'x', finishedAt: ago(5000) });
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([...queue, failed, done('d9', 'Fresh result', 500)]);
+    check('a failure is what the closed row says, whatever landed after it', summary()?.textContent.includes('Failed · Broken one'), true);
+    check('...with how far the running one has got beside it', [also(), $$('[data-task-progress]').length], ['Running40%', 1]);
+    globalThis.__pushTasks(queue);
+    check('...and not twice when the running one is what the row says', also(), null);
+    globalThis.__pushTasks([failed, done('d9', 'Fresh result', 500)]);
+    check('...nor when nothing runs', [also(), $$('[data-task-progress]').length], [null, 0]);
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([failed]);
+    check('why it failed is read whole, never cut to one line', $$('[data-task-open] .line-clamp-3').some(e => e.textContent.includes('Failed')), true);
+    globalThis.__pushTasks([]);
+}
 // Two tasks become one: the bar is that task's row again, not an open list of one.
 globalThis.__pushTasks(queue.slice(0, 2));
 await click(summary());
@@ -467,13 +487,59 @@ console.log('\n--- the open list: its order, the way out of it, and the keyboard
     act(() => $$('[data-task-open]')[0].focus());
     globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(0) }), run('o6', 'Another')]);
     check('a second task takes the row: the keyboard is on the summary', !!summary() && document.activeElement === summary(), true);
-    globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(11000) }), run('o6', 'Another')]);
-    await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
-    check('...and the row it left no longer holds that task', store.getState().aiTasks.map(t => t.id), ['o6']);
+    globalThis.__pushTasks([run('o6', 'Another')]);
     check('...and it is on the last row once one is left', !!document.activeElement?.hasAttribute('data-task-open'), true);
+    globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(11000) }), run('o6', 'Another')]);
     act(() => document.activeElement.blur());
+    await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+    check('...and a row it was on, taken away, no longer holds that task', store.getState().aiTasks.map(t => t.id), ['o6']);
     globalThis.__pushTasks([run('o6', 'Another'), run('o7', 'Third')]);
     check('a keyboard that was elsewhere is not pulled in', document.activeElement === document.body, true);
+    globalThis.__pushTasks([]);
+
+    // Clearing a row by keyboard: the next Tab starts from the row beside it.
+    const on = () => document.activeElement?.closest('[data-task-row]')?.querySelector('[data-task-open]')?.textContent.slice(0, 3) ?? document.activeElement?.tagName;
+    const clear = async (name) => {
+        const x = $$('[data-task-row]').find(r => r.textContent.includes(name)).querySelector('button[aria-label^="Dismiss"]');
+        act(() => x.focus());
+        await click(x);
+    };
+    globalThis.__pushTasks([done('x1', 'One', 100), done('x2', 'Two', 200), done('x3', 'Six', 300)]);
+    await click(summary());
+    await clear('Two');
+    check('a row cleared by keyboard hands it to the row below', on(), 'Six');
+    await afterExit();
+    await clear('Six');
+    check('...the last one to the row above', on(), 'One');
+    await afterExit();
+    check('...and with one task left it is on that task\'s own row', [on(), !!summary()], ['One', false]);
+    act(() => document.activeElement.blur());
+    globalThis.__pushTasks([]);
+
+    // A record or a question outlives its row; the keyboard comes back to the bar.
+    for (const [what, open] of [['record', () => $$('[data-task-open]')[0]], ['Stop question', () => $$('button[aria-label^="Stop "]')[0]]]) {
+        globalThis.__pushTasks([run('y1', 'First')]);
+        const b = open();
+        act(() => b.focus());
+        await click(b);
+        await settle();
+        globalThis.__pushTasks([run('y1', 'First'), run('y2', 'Second')]);
+        await settle();
+        await act(() => document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        await settle();
+        check(`closing a ${what} whose row is gone puts the keyboard on the summary`, [$$('[role=dialog]').length, !!summary() && document.activeElement === summary()], [0, true]);
+        act(() => document.activeElement.blur());
+        globalThis.__pushTasks([]);
+    }
+
+    // The summary under the keyboard holds the countdown, as a row does.
+    globalThis.__pushTasks([done('z1', 'Old', 11000), run('z2', 'Going')]);
+    act(() => summary().focus());
+    await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+    check('the summary under the keyboard keeps what it speaks for', store.getState().aiTasks.length, 2);
+    act(() => document.activeElement.blur());
+    await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+    check('...and lets it go after', store.getState().aiTasks.length, 1);
     globalThis.__pushTasks([]);
 }
 

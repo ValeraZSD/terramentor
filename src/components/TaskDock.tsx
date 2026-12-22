@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
-import { X, Check, AlertTriangle, ChevronUp, CircleStop, Clock, Loader2 } from 'lucide-react';
+import { X, Check, AlertTriangle, ChevronUp, CircleStop, Clock, Loader2, Square } from 'lucide-react';
 import TaskFailureModal from './TaskFailureModal';
 import TaskDetailModal from './TaskDetailModal';
 import { useTyping } from './PhoneNavBar';
@@ -18,7 +18,7 @@ import { announce } from '../utils/a11y';
 import { Button, IconButton } from './ui/Button';
 import OwnLine from './ui/OwnLine';
 import ProgressBar from './ui/ProgressBar';
-import { cx, FOCUS_RING } from './ui/vocabulary';
+import { CONTROL_SIZE_ICON, cx, FOCUS_RING } from './ui/vocabulary';
 
 /**
  * A ROW IS COLOURED BY ITS OWN PROJECT, never by the page it is drawn on.
@@ -130,11 +130,13 @@ function sortTasks(tasks: AITaskSummary[]): AITaskSummary[] {
     });
 }
 
-/** The one task the closed row of several speaks for: what just landed (it is
- *  news for the few seconds it stays), else what is running, else what is next.
- *  One the last run of the app left behind is not news; it waits for its ✕. */
+/** The one task the closed row of several speaks for: a failure (a result that
+ *  landed after it must not hide it), else what just landed (news for the few
+ *  seconds it stays), else what is running, else what is next. One the last run
+ *  of the app left behind is not news; it waits for its ✕. */
 function leadOf(sorted: AITaskSummary[]): AITaskSummary {
-    return sorted.find(t => (t.status === 'done' || t.status === 'error') && !t.failure?.interrupted)
+    return sorted.find(t => t.status === 'error' && !t.failure?.interrupted)
+        ?? sorted.find(t => t.status === 'done')
         ?? sorted[0];
 }
 
@@ -157,11 +159,22 @@ function RowExit({ leaving, children }: { leaving: boolean; children: React.Reac
     const ref = useRef<HTMLDivElement | null>(null);
     // A row on its way out is hidden from the accessibility tree and takes no
     // more presses, but it is still in the DOM for a third of a second, and
-    // leaving the keyboard inside an `aria-hidden` subtree is its own fault.
+    // leaving the keyboard inside an `aria-hidden` subtree is its own fault. It
+    // goes on to the row below, else the one above, else the summary: dropped,
+    // the next Tab would start from the top of the page.
     useEffect(() => {
         if (!leaving) return;
+        const el = ref.current;
         const active = document.activeElement as HTMLElement | null;
-        if (active && ref.current?.contains(active)) active.blur();
+        if (!el || !active || !el.contains(active)) return;
+        const bar = el.closest('[data-task-bar]');
+        const rows = Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-open]') ?? [])
+            .filter(r => !r.closest('[aria-hidden="true"]'));
+        const next = rows.find(r => el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)
+            ?? rows[rows.length - 1]
+            ?? bar?.querySelector<HTMLElement>('[data-task-summary]');
+        if (next) next.focus();
+        else active.blur();
     }, [leaving]);
     return (
         <div
@@ -214,22 +227,27 @@ function useRowWords(task: AITaskSummary) {
 }
 
 /** The two lines, in both kinds of row. */
-function RowText({ phone, title, ownTitle, state, about, own }: {
+function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
     phone: boolean; title: string; ownTitle: boolean; state: string; about: string; own: boolean;
+    /** The second line is why it failed: what to do about it is at its end, so
+     *  it is read whole (up to three lines), never cut. */
+    wraps?: boolean;
 }) {
     return (
         <span className="flex min-w-0 flex-1 flex-col items-stretch py-1.5 text-start">
             <span className={cx('truncate font-medium text-strong', phone ? 'text-body' : 'text-help')}>
                 {ownTitle ? <OwnLine>{title}</OwnLine> : title}
             </span>
-            <span className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
+            {wraps ? (
+                <span className={cx('line-clamp-3 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
+            ) : <span className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
                 {/* The state keeps its whole width; what gives is what follows it. */}
                 <span className={cx(about ? 'max-w-[60%] shrink-0 truncate' : 'min-w-0 truncate')}>{state}</span>
                 {about && <>
                     <span className="shrink-0 whitespace-pre" aria-hidden="true">{' · '}</span>
                     <span className="min-w-0 truncate">{own ? <OwnLine>{about}</OwnLine> : about}</span>
                 </>}
-            </span>
+            </span>}
         </span>
     );
 }
@@ -277,7 +295,9 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
     useEffect(() => () => holdRef.current(false), []);
     // A failure WITH its report opens the report: "why" is the only question
     // left. One without opens the record, which carries the error text.
-    const diagnosed = task.status === 'error' && !!task.failure;
+    // One the app's own stop cut short did not fail, and is not called that.
+    const interrupted = !!task.failure?.interrupted;
+    const diagnosed = task.status === 'error' && !!task.failure && !interrupted;
     const place = taskPlace(task);
     const size = phone ? 'md' : 'sm';
     // The live detail line (which topic, which part of the batch) has no room
@@ -310,10 +330,10 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
                 className={PRESS}
                 aria-label={diagnosed
                     ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
-                    : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: progressText(task) })}
+                    : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
             >
                 <StateIcon task={task} />
-                <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={state} about={about} own={own} />
+                <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={state} about={about} own={own} wraps={task.status === 'error'} />
             </button>
             {canOpen && place && (
                 <Button size={size} variant="neutral" className="me-1 shrink-0" onClick={onOpen} aria-label={tr(place.openKey)} title={tr(place.openKey)}>
@@ -326,36 +346,62 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
                 label={active ? tr("Stop {{label}}", { label: title }) : tr("Dismiss {{label}}", { label: title })}
                 tooltip={false}
                 title={active ? tr("Stop") : tr("Dismiss")}
-                icon={<X className={phone ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />}
+                // Two acts, two shapes: a square stops the work, as in the
+                // assistant; ✕ only puts a finished row away. Solid: a column of
+                // empty squares read as boxes to tick.
+                icon={active
+                    ? <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    : <X className={phone ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />}
             />
         </div>
     );
 }
 
-/** Several tasks, as one row: how many, and how the first of them is going. */
-function SummaryRow({ lead, count, phone, expanded, onToggle }: {
-    lead: AITaskSummary; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
+/** Several tasks, as one row: how many, how the first of them is going, and,
+ *  when that one is over, how far the work that is still going has got. */
+function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }: {
+    lead: AITaskSummary; running: AITaskSummary | undefined; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
+    /** The keyboard is on this row, or has left it. */
+    onHold: (held: boolean) => void;
 }) {
     const { t: tr } = useTranslation();
-    const accentVars = useTaskAccent(lead.projectColor);
+    const accentVars = useTaskAccent((running ?? lead).projectColor);
     const { title, state } = useRowWords(lead);
+    const holdRef = useRef(onHold);
+    holdRef.current = onHold;
+    useEffect(() => () => holdRef.current(false), []);
+    const size = phone ? 'md' : 'sm';
     return (
-        <div className={rowBox(phone, !phone && !expanded)} style={accentVars}>
-            {!expanded && <RowProgress task={lead} />}
+        <div className={rowBox(phone, !phone && !expanded)} style={accentVars}
+            onFocusCapture={e => onHold(keyboardFocus(e.target))}
+            onBlurCapture={() => onHold(false)}
+        >
+            {!expanded && running && <RowProgress task={running} />}
             <button data-dock
                 type="button"
                 data-task-summary=""
                 onClick={onToggle}
                 aria-expanded={expanded}
-                className={`${PRESS} pe-4`}
+                className={PRESS}
             >
-                {!expanded && <StateIcon task={lead} />}
+                {/* Open, its words stay where they were, over the rows' own. */}
+                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : <StateIcon task={lead} />}
                 {expanded
                     // Open, the list right above says the rest.
                     ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
                     : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
                         state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
-                <ChevronUp className={cx('h-5 w-5 shrink-0 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />
+                {!expanded && running && running !== lead && (
+                    <span className={cx('flex shrink-0 items-center gap-1.5 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')} data-task-also="">
+                        <Loader2 className="h-4 w-4 animate-spin text-accent-fg" aria-hidden="true" />
+                        <span className="sr-only">{tr("Running")}</span>
+                        {running.progress.percent != null && <span>{running.progress.percent}%</span>}
+                    </span>
+                )}
+                {/* In a box of the rows' own button, so it stands in their column. */}
+                <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
+                    <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />
+                </span>
             </button>
         </div>
     );
@@ -392,6 +438,8 @@ export default function TaskDock() {
     // under it). Refs: nothing on screen changes when a hold starts.
     const heldRef = useRef<Set<string>>(new Set());
     const pointerRef = useRef(false);
+    // The keyboard is on the row that stands for all of them.
+    const summaryRef = useRef(false);
     const busyRef = useRef<string[]>([]);
     busyRef.current = [reading?.id, asking].filter((id): id is string => !!id);
     // Every id whose dismissal has been asked for. The sweep below runs every
@@ -429,7 +477,7 @@ export default function TaskDock() {
     useEffect(() => {
         if (!anySettled) return;
         const sweep = () => {
-            if (pointerRef.current) return;
+            if (pointerRef.current || summaryRef.current) return;
             const now = Date.now();
             for (const task of useStore.getState().aiTasks) {
                 if (isActive(task) || !task.finishedAt) continue;
@@ -559,9 +607,16 @@ export default function TaskDock() {
     // A row and the summary take each other's place as tasks come and go. The
     // keyboard that was on the one taken away goes on from the one now there,
     // not from the top of the page.
+    // The same for a record or a question opened from a row that is gone by the
+    // time it closes: the dialog has nothing to give the keyboard back to.
     const focusInRef = useRef(false);
+    const lentRef = useRef(false);
     useEffect(() => {
-        if (!focusInRef.current || (document.activeElement && document.activeElement !== document.body)) return;
+        if (covered) { lentRef.current = true; return; }
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (lentRef.current && lost) focusInRef.current = true;
+        lentRef.current = false;
+        if (!focusInRef.current || !lost) return;
         const next = barRef.current?.querySelector<HTMLElement>('[data-task-summary], [data-task-open]');
         if (next) next.focus();
         else focusInRef.current = false;
@@ -603,14 +658,14 @@ export default function TaskDock() {
         <div
             data-task-list=""
             className={phone
-                ? 'absolute inset-x-0 bottom-full -z-10 max-h-[50vh] overflow-y-auto overscroll-contain border-t border-popover bg-surface shadow-xl'
+                ? 'absolute inset-x-0 bottom-full -z-10 max-h-[50vh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-popover bg-surface'
                 : 'max-h-[50vh] overflow-y-auto overscroll-contain'}
         >
             {tasks.map((task, i) => row(task, i === 0))}
         </div>
     );
     const foot = tasks.length > 1
-        ? <SummaryRow lead={leadOf(tasks)} count={tasks.length} phone={phone} expanded={expanded} onToggle={() => setExpanded(v => !v)} />
+        ? <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onToggle={() => setExpanded(v => !v)} />
         : row(tasks[0], !phone);
 
     return (
@@ -647,10 +702,13 @@ export default function TaskDock() {
                 }}
             >
                 {/* The list is drawn over its button and comes after it in the
-                    page, so Tab goes from the button into what it opened. On a
-                    phone it is under it in depth: its shadow is for the page. */}
+                    page, so Tab goes from the button into what it opened. */}
                 {phone
-                    ? <>{foot}{list}</>
+                    // The page under the open list is dimmed, as under any
+                    // sheet: undimmed, the list's edge cut a field in half and
+                    // nothing said it lay over it. The press that closes it
+                    // lands here, never on the page's own controls.
+                    ? <>{foot}{list}{list && <div data-task-scrim="" className="absolute inset-x-0 bottom-full -z-20 h-screen bg-scrim" aria-hidden="true" />}</>
                     // Opaque: this floats over lesson prose. Clipped, so the
                     // rows and their progress lines take the card's corners.
                     : <div className="flex flex-col-reverse overflow-hidden rounded-xl border border-popover bg-surface shadow-lg">{foot}{list}</div>}
