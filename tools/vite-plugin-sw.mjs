@@ -45,9 +45,9 @@ export const ON_DEMAND = [
     'src/components/SelectionExplain.tsx',
     'src/components/feed/TodayActivityModal.tsx',
 ];
-/** The two faces nearly every formula is set in (`src/utils/mathFonts.ts`); the
+/** The faces nearly every formula is set in (`src/utils/mathFonts.ts`); the
  *  rest are kept the first time a page draws them. */
-const MATH_FONTS = /KaTeX_(Main-Regular|Math-Italic)[^/]*\.woff2$/;
+const MATH_FONTS = /KaTeX_(Main-Regular|Math-Italic|Size[1-4]-Regular)[^/]*\.woff2$/;
 
 /** The entry chunk and everything it imports up front, plus the stylesheets:
  *  what the browser must already have to paint offline, and the on-demand code

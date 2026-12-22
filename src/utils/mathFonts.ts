@@ -1,6 +1,9 @@
-/** The faces nearly every formula is set in: letters, digits and signs. */
-const FACES = ['1em KaTeX_Main', 'italic 1em KaTeX_Math'];
-/** Text is worth more than its last two fonts on a slow connection. */
+/** The faces nearly every formula is set in: letters, digits and signs, and the
+ *  large sizes. An integral sign or a tall bracket has no other face to be
+ *  drawn in meanwhile: it is a gap in the formula until its own arrives.
+ *  `tools/vite-plugin-sw.mjs` keeps the same ones for offline. */
+const FACES = ['1em KaTeX_Main', 'italic 1em KaTeX_Math', '1em KaTeX_Size1', '1em KaTeX_Size2', '1em KaTeX_Size3', '1em KaTeX_Size4'];
+/** Text is worth more than its last fonts on a slow connection. */
 const PATIENCE_MS = 1500;
 
 /**

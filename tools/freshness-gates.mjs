@@ -21,7 +21,7 @@
  * No model, no network, no database.
  */
 
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -201,17 +201,19 @@ console.log('\n--- the service worker is a build artefact ----------------------
             'assets/index-9.js': { type: 'chunk', isEntry: true, imports: [], moduleIds: ['Z:/app/src/main.tsx'], viteMetadata: css() },
             'assets/vendor-katex-9.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ['Z:/app/node_modules/katex/k.js'], viteMetadata: css('assets/vendor-katex-9.css') },
             'assets/lazy-route-9.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ['Z:/app/src/views/X.tsx'], viteMetadata: css() },
-            'assets/KaTeX_Main-Regular-9.woff2': { type: 'asset' },
             'assets/KaTeX_Main-Regular-9.ttf': { type: 'asset' },
-            'assets/KaTeX_Fraktur-Bold-9.woff2': { type: 'asset' },
         };
+        for (const font of readdirSync(join(repoRoot, 'node_modules/katex/dist/fonts')).filter(n => n.endsWith('.woff2'))) real[`assets/${font.replace('.woff2', '-9.woff2')}`] = { type: 'asset' };
+        // The faces a page waits for before it draws a formula: offline has the same ones.
+        const waited = [...readFileSync(join(repoRoot, 'src/utils/mathFonts.ts'), 'utf8').matchAll(/'(italic )?1em (KaTeX_\w+)'/g)].map(m => `/assets/${m[2]}-${m[1] ? 'Italic' : 'Regular'}-9.woff2`);
+        ok('a formula waits for the faces of its large signs too', ['Main', 'Math', 'Size1', 'Size2', 'Size3', 'Size4'].every(n => waited.some(w => w.includes(`KaTeX_${n}-`))), waited.join(' '));
         ON_DEMAND.forEach((f, i) => {
             real[`assets/od-${i}.js`] = { type: 'chunk', isEntry: false, imports: ['assets/vendor-katex-9.js'], facadeModuleId: `Z:\\app\\${f.replaceAll('/', '\\')}`, moduleIds: [], viteMetadata: css(`assets/od-${i}.css`) };
         });
         const listed = JSON.parse(emit(real).source.match(/const PRECACHE = (\[.*?\]);/s)[1]);
         ok('the on-demand code is precached with its stylesheet', ON_DEMAND.every((_, i) => listed.includes(`/assets/od-${i}.js`) && listed.includes(`/assets/od-${i}.css`)));
         ok('...and what it imports, KaTeX with its stylesheet', listed.includes('/assets/vendor-katex-9.js') && listed.includes('/assets/vendor-katex-9.css'));
-        check('...and the face formulas are set in, as woff2 only', listed.filter(f => f.includes('KaTeX_')), ['/assets/KaTeX_Main-Regular-9.woff2']);
+        check('...and the faces a page waits for, as woff2 only', listed.filter(f => f.includes('KaTeX_')).sort(), waited.sort());
         ok('a lazy route is still not precached', !listed.includes('/assets/lazy-route-9.js'));
         delete real['assets/od-0.js'];
         let refused = '';
