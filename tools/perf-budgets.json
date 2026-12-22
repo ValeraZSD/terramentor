@@ -14,8 +14,8 @@
         "searchAfterWrite": { "label": "Library search after a write, 3,000 topics", "unit": "ms", "budget": 75, "measured": { "value": 36, "on": "CI windows-latest (the slower runner), 2026-12-15 (the code before: 340 ms on a desktop)" } },
         "firstScreenWelcome-desktop": { "label": "Welcome screen, desktop", "unit": "ms", "budget": 1500, "measured": { "value": 743, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
         "firstScreenHome-desktop": { "label": "Home screen, desktop", "unit": "ms", "budget": 1000, "measured": { "value": 471, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
-        "firstScreenWelcome-phone": { "label": "Welcome screen, phone on slow 4G", "unit": "ms", "budget": 7000, "measured": { "value": 4747, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
-        "firstScreenHome-phone": { "label": "Home screen, phone on slow 4G", "unit": "ms", "budget": 7000, "measured": { "value": 4700, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
+        "firstScreenWelcome-phone": { "label": "Welcome screen, phone on slow 4G", "unit": "ms", "budget": 5000, "measured": { "value": 3346, "on": "CI windows-latest (the slower runner), 2026-12-22, Markdown and KaTeX out of the first load" } },
+        "firstScreenHome-phone": { "label": "Home screen, phone on slow 4G", "unit": "ms", "budget": 5700, "measured": { "value": 3790, "on": "CI windows-latest (the slower runner), 2026-12-22, Markdown and KaTeX out of the first load" } },
         "package-win32-x64": { "label": "Windows package", "unit": "bytes", "budget": 153000000, "measured": { "value": 139029045, "on": "release workflow, nightly 1.6.0-nightly.20261118.2" } },
         "package-linux-x64": { "label": "Linux package", "unit": "bytes", "budget": 178000000, "measured": { "value": 161516934, "on": "release workflow, nightly 1.6.0-nightly.20261118.2" } },
         "package-darwin-arm64": { "label": "macOS package", "unit": "bytes", "budget": 156000000, "measured": { "value": 141631132, "on": "release workflow, nightly 1.6.0-nightly.20261118.2" } }
