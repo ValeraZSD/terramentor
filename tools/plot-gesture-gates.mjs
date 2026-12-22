@@ -580,6 +580,7 @@ async function heldWideDrawing(browserPath) {
                 export const isDarkTheme = () => false;
                 export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
         api: `const none = async () => ({});
+              export const newAttemptId = () => 'attempt';
               export const api = { authorVisual: async () => ({ spec: '', cached: false }), compileWidget: async () => ({ html: '', cached: false }),
                 reportVisualBuildFailure: none, repairVisual: async () => ({ code: '' }), reportRepairUnusable: none, reportVisual: async () => ({ id: null }), cancelTask: none };`,
         i18n: `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
