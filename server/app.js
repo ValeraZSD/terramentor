@@ -33,6 +33,7 @@ import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
 import { ANSWER_OUTCOME_HEADER, LATE_ANSWERS_VERSION, answerClock } from './answerTime.js';
 import { learnerClock } from './studyDay.js';
+import { isOtherRow } from './rowIdentity.js';
 import { currentAppIcon, currentManifestColors } from './appIconSettings.js';
 import { assertEveryBlockMounted, mountRoutes, routeTable } from './routes/routeTable.js';
 import * as authApi from './routes/auth.js';
@@ -61,6 +62,7 @@ import * as documentsApi from './routes/documents.js';
 import * as embeddingsApi from './routes/embeddings.js';
 import * as atlasApi from './routes/atlas.js';
 import * as studyTimeApi from './routes/studyTime.js';
+import * as offlineApi from './routes/offline.js';
 import * as importExportApi from './routes/importExport.js';
 import * as authoringApi from './routes/authoring.js';
 import * as mediaApi from './routes/media.js';
@@ -229,17 +231,6 @@ const headMiddleware = app.takeRoutes();
 // server/index.js).
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '..', 'dist');
-// Does the row number an answer names belong to another row by now
-// (server/answerTime.js)? A row in the bin keeps its number. A number no row has
-// is not another's: the route decides what a missing topic means.
-const ROW_UUID = {
-    nodes: 'SELECT uuid FROM nodes WHERE id = ? /* with deleted */',
-    flashcards: 'SELECT uuid FROM flashcards WHERE id = ? /* with deleted */',
-};
-const isOtherRow = (table, id, uuid) => {
-    const row = db.prepare(ROW_UUID[table]).get(id);
-    return !!row?.uuid && row.uuid !== uuid;
-};
 const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.join(distDir, 'index.html'));
 
 // Which build is on disk. The page polls this and reloads when the answer changes
@@ -516,6 +507,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(embeddingsApi.routes);
     mount(atlasApi.routes);
     mount(studyTimeApi.routes);
+    mount(offlineApi.routes);
     mount(importExportApi.routes);
     mount(authoringApi.routes);
     mount(mediaApi.routes);

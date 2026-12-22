@@ -1,0 +1,466 @@
+#!/usr/bin/env node
+/**
+ * tools/study-engine-gates.mjs — a downloaded course answers as the computer would.
+ *
+ * Run:  node tools/study-engine-gates.mjs
+ *
+ * A phone without a connection studies a course it took along: the rows of
+ * `GET /api/projects/:id/offline` (server/offlineCopy.js) under the server's
+ * own study code, built into one worker file (tools/lib/studyEngine.mjs). Here
+ * a library is studied on the real server, downloaded, and asked the same
+ * questions on both sides; then the same answers are given on both sides and it
+ * is asked everything again.
+ *
+ *    1  every table and every setting goes along, or stays for a stated reason
+ *    2  a download holds its own course and nothing of another, and changes nothing
+ *    3  the engine's file: what is in it and what is not
+ *    4  every read the phone answers is the server's reply
+ *    5  the same answers on both sides, then every read again
+ *    6  what only the computer can do is said, never answered wrongly
+ *
+ * Scratch library, no model, nothing leaves loopback. DB_PATH and VAULT_ROOT
+ * are set here, before any server module is imported.
+ */
+
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+const scratch = mkdtempSync(join(tmpdir(), 'study-engine-gates-'));
+for (const k of Object.keys(process.env)) {
+    if (k === 'DATA_DIR' || k === 'SECRETS_PATH' || /^(AI|OPENAI|OLLAMA|OPENROUTER|ANTHROPIC)_/i.test(k)) delete process.env[k];
+}
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.HOST = '127.0.0.1';
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const section = (s) => console.log(`\n--- ${s} ---`);
+
+const B = new URL('../server/', import.meta.url).href;
+const { default: db } = await import(B + 'database.js');
+const { createApp } = await import(B + 'app.js');
+const { COPIED, LEFT, LEFT_SETTINGS, copiesSetting } = await import(B + 'offlineCopy.js');
+const { SYNC_TABLES } = await import(B + 'syncTables.js');
+const { PROJECT_SETTING_PREFIXES, SETTINGS } = await import(B + 'settingsSchema.js');
+const { buildStudyEngine } = await import('./lib/studyEngine.mjs');
+
+const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+setSetting('ai_enabled', 'false');
+db.pragma('synchronous = OFF'); // a scratch library, thrown away
+
+const server = createServer(createApp());
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+// The zone where it is about midday, so no midnight falls inside the run. POSIX
+// signs: Etc/GMT-3 is three hours AHEAD of UTC.
+const ahead = 12 - new Date().getUTCHours();
+const ZONE = ahead === 0 ? 'Etc/GMT' : `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`;
+
+// Which question comes when is drawn with Math.random: the same draw on both
+// sides, from the start of every request.
+const DRAWS = `let drawn = 0; Math.random = () => { drawn = (drawn * 1103515245 + 12345) % 2147483648; return drawn / 2147483648; };`;
+const redraw = (0, eval)(`(() => { ${DRAWS} return () => { drawn = 7; }; })()`);
+
+const readReply = ({ status, text, headers }) => {
+    let body = null; try { body = JSON.parse(text); } catch { /* not JSON */ }
+    return { status, body, text, outcome: headers['x-answer-outcome'] ?? null };
+};
+const onServer = async (method, path, body, headers = {}) => {
+    redraw();
+    const res = await fetch(base + path, {
+        method, headers: { 'x-time-zone': ZONE, 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { ...readReply({ status: res.status, text: await res.text(), headers: Object.fromEntries(res.headers) }), headers: res.headers };
+};
+
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const isoAgo = (ms) => new Date(Date.now() - ms).toISOString();
+/** The header of an answer given `ago` earlier. */
+const late = (ago, id = randomUUID()) => { const now = Date.now(); return { 'x-answer': JSON.stringify({ id, at: now - ago, sent: now }) }; };
+
+// ---- a library that has been studied ---------------------------------------------
+// The sample course as a new learner has it, a course full of what studying
+// leaves behind, a finished one, and one that must not leave with the others.
+const PRIVATE = 'zqprivate';
+const insert = (table, row) => Number(db.prepare(`INSERT INTO ${table} (${Object.keys(row).join()}) VALUES (${Object.keys(row).map(() => '?').join()})`)
+    .run(...Object.values(row).map(v => (v !== null && typeof v === 'object' ? JSON.stringify(v) : v))).lastInsertRowid);
+const mcQ = (stem, word = '') => ({ uuid: randomUUID(), question: `${stem}?`, type: 'multiple_choice', options: ['de', 'het', 'een', 'den'].map(o => o + word), correct_answer: `de${word}`, explanation: `It is "de${word}".` });
+
+const sample = JSON.parse(readFileSync(join(repoRoot, 'src/samples/how-memory-works.json'), 'utf8'));
+const sampleId = (await onServer('POST', '/api/import', sample)).body.id;
+
+/** A course with one section of topics, each with a lesson, questions, cards, a bank and written work. */
+function course(name, word, titles) {
+    const id = insert('projects', { name: `${name}${word}`, description: `About ${name}${word}.`, summary: `In short${word}.`, content_language: 'en', start_date: isoAgo(20 * DAY).slice(0, 10), deadline: isoAgo(-40 * DAY).slice(0, 10), study_days: [1, 2, 3, 4, 5, 6, 7] });
+    const part = insert('nodes', { project_id: id, title: `Section${word}`, position: 0 });
+    const topics = titles.map((title, i) => {
+        const node = insert('nodes', { project_id: id, parent_id: part, title: `${title}${word}`, description: `What ${title}${word} is.`, position: i, estimated_weight: 1 + i, chat_draft: `half a question ${PRIVATE}` });
+        insert('nodes', { project_id: id, parent_id: node, title: `Reading${word}`, description: `## Reading\n\nThe article of ${title}${word} is "de".`, is_note: 1, position: 0 });
+        insert('resources', { node_id: node, title: `Page about ${title}${word}`, url: 'https://example.org/de', type: 'link', position: 0 });
+        const parts = [1, 2].map(n => insert('feed_items', { node_id: node, kind: 'lesson', seq: n * 10, content: `Part ${n} of ${title}${word}: the article is "de".`, meta: { partIndex: n, partCount: 2, partTitle: `Part ${n}${word}` } }));
+        const asks = [1, 2, 3].map(n => insert('feed_items', { node_id: node, kind: 'question', seq: n * 10 + 2, content: mcQ(`${title}${word} question ${n}`, word), meta: { questionType: 'multiple_choice', partIndex: Math.min(n, 2) } }));
+        const paper = insert('feed_items', {
+            node_id: node, kind: 'practice', seq: 40, meta: {},
+            content: { mode: 'document', brief: `Write about ${title}${word} by hand.`, rubric: ['r1', 'r2', 'r3', 'r4'].map((r, k) => ({ id: r, point: `step ${k + 1} is shown`, weight: 1 })), reference_solution: `It is "de"${word}.` },
+        });
+        const cards = [1, 2, 3, 4].map(n => insert('flashcards', { node_id: node, front: `${title}${word} front ${n}`, back: `back ${n}${word}` }));
+        const questions = Array.from({ length: 8 }, (_, n) => mcQ(`${title}${word} bank ${n}`, word));
+        const quiz = insert('quizzes', { node_id: node, title: `Bank${word}`, questions });
+        return { id: node, parts, asks, paper, cards, quiz, questions };
+    });
+    return { id, part, topics };
+}
+const consume = (topic, kind, feedItemId, result, ago) => {
+    const attemptId = randomUUID();
+    return onServer('POST', '/api/feed/consume', { key: `fi-${feedItemId}`, kind, feedItemId, nodeId: topic.id, attemptId, result }, late(ago, attemptId));
+};
+const rate = (card, rating, ago) => { const attemptId = randomUUID(); return onServer('PUT', `/api/ai/flashcards/${card}`, { rating, attemptId }, late(ago, attemptId)); };
+const checkOf = (topic, right, n = topic.questions.length) => {
+    const attemptId = randomUUID();
+    const qs = topic.questions.slice(0, n);
+    return {
+        attemptId, nodeId: topic.id, score: right, total: n, questions: qs.map(q => q.question),
+        asked: qs.map((q, index) => ({ quizId: topic.quiz, index, uuid: q.uuid, stem: q.question, correct: index < right })),
+        review: qs.map((q, index) => ({ question: q, userAnswer: index < right ? q.correct_answer : q.options[1], correct: index < right })),
+    };
+};
+
+const studied = course('Dutch articles', '', ['Chairs', 'Tables', 'Lamps', 'Windows', 'Doors']);
+const other = course('Secret plans', ` ${PRIVATE}`, ['Alpha', 'Beta']);
+const shelved = course('Old French', '', ['Le', 'La']);
+const setUp = [];
+{
+    const said = async (p) => { const r = await p; if (r.status !== 200 && r.status !== 201) setUp.push(`${r.status} ${r.text.slice(0, 160)}`); return r; };
+    for (const c of [studied, other, shelved]) {
+        const [a, b, d, e] = c.topics;
+        await said(consume(a, 'lesson', a.parts[0], { read: true }, 9 * DAY));
+        for (const [i, ask] of a.asks.entries()) await said(consume(a, 'question', ask, { correct: i !== 1, answer: i !== 1 ? 'de' : 'het', gradedBy: 'local' }, 9 * DAY - i * MIN));
+        await said(consume(b, 'lesson', b.parts[0], { read: true }, 3 * DAY));
+        await said(consume(b, 'question', b.asks[0], { correct: true, answer: 'de', gradedBy: 'local' }, 3 * DAY));
+        for (const [i, card] of a.cards.entries()) {
+            await said(rate(card, [3, 1, 4, 2][i], 8 * DAY - i * MIN));
+            if (i < 3) await said(rate(card, 3, 5 * DAY - i * MIN));
+        }
+        await said(rate(b.cards[0], 3, 2 * HOUR));
+        await said(onServer('POST', `/api/projects/${c.id}/mastery/mastery-check`, checkOf(b, 5), late(2 * DAY)));
+        await said(onServer('POST', `/api/projects/${c.id}/mastery/mastery-check`, checkOf(a, 8), late(DAY)));
+        await said(onServer('POST', '/api/study-time', { flushId: randomUUID(), entries: [{ nodeId: a.id, activity: 'reading', hour: isoAgo(DAY).slice(0, 13), ms: 4 * MIN }, { nodeId: a.id, activity: 'cards', hour: isoAgo(DAY).slice(0, 13), ms: 2 * MIN }] }, late(DAY)));
+        await said(onServer('POST', '/api/item-reports', { ref: `card:${b.cards[3]}`, reason: 'wrong', note: 'The back is not right.', surface: 'review' }));
+        if (!d) continue;
+        await said(onServer('POST', `/api/paper/${d.paper}/self-grade`, { metCount: 3 }));
+        await said(onServer('POST', `/api/feed/nodes/${d.id}/pre-questions`, { outcome: 'answered', items: d.asks.slice(0, 2).map((id, i) => ({ ref: `fi:${id}`, correct: i === 0 })) }));
+        insert('explain_backs', { node_id: a.id, part_index: 1, explanation: 'It is de because it is.', verdict: 'weak', reason: 'No reason given.', created_at: isoAgo(6 * DAY), uuid: randomUUID() });
+        insert('mastery_claims', { node_id: d.id, source: 'chat', correct: 1, mastery_before: 0.2, mastery_after: 0.3, created_at: isoAgo(4 * DAY), uuid: randomUUID() });
+        insert('topic_comparisons', { node_id: e.id, compared_id: d.id, position: 0 });
+        insert('node_photos', { uuid: randomUUID(), node_id: d.id, subject: 'A lamp', shows: 'a lamp on a desk', status: 'found', hash: 'a'.repeat(64), width: 800, height: 600, file_title: 'Lamp.jpg', author: 'A. Maker', licence: 'CC0', source_url: 'https://example.org/lamp', answer: 'lamp' });
+        await said(onServer('PUT', `/api/nodes/${e.id}`, { status: 'in_progress' }));
+    }
+    await said(onServer('POST', '/api/study-time', { flushId: randomUUID(), entries: [{ nodeId: studied.topics[4].id, activity: 'cards', hour: isoAgo(DAY).slice(0, 13), ms: MIN }] }, late(DAY)));
+    // What was thrown away goes with nobody, and what it had been still counts where it did.
+    const last = studied.topics[4];
+    await said(rate(last.cards[0], 3, 4 * DAY));
+    await said(rate(studied.topics[1].cards[1], 3, 4 * DAY));
+    await said(onServer('DELETE', `/api/ai/flashcards/${studied.topics[1].cards[1]}`));
+    await said(onServer('DELETE', `/api/nodes/${last.id}`));
+    await said(onServer('PUT', `/api/projects/${shelved.id}`, { status: 'archived' }));
+    for (const [k, v] of Object.entries({ user_profile: `I am ${PRIVATE}`, ai_api_key: `key-${PRIVATE}`, search_tavily_key: `key-${PRIVATE}` })) setSetting(k, v);
+    const chat = insert('chat_conversations', { node_id: studied.topics[0].id, title: `Talk ${PRIVATE}`, created_at: isoAgo(DAY), updated_at: isoAgo(DAY) });
+    insert('chat_messages', { conversation_id: chat, node_id: studied.topics[0].id, role: 'user', content: `Tell me ${PRIVATE}` });
+}
+
+// ---- both sides --------------------------------------------------------------------
+console.log(`        ${Math.round(performance.now() / 1000)} s to study it`);
+const built = await buildStudyEngine();
+console.log(`        ${Math.round(performance.now() / 1000)} s with the engine built`);
+
+/** The built file as text in a worker that looks like a browser's: what Node has and a browser has not is not reachable by name. */
+async function phoneWith(copies) {
+    const shim = `
+const { parentPort } = require('node:worker_threads');
+globalThis.self = globalThis; globalThis.WorkerGlobalScope = function () {}; globalThis.location = new URL('http://phone/engine.js');
+self.postMessage = (m) => parentPort.postMessage(m);
+${DRAWS}
+parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
+`;
+    const worker = new Worker(`${shim}\n(0, eval)(${JSON.stringify(built.code)});`, { eval: true });
+    const waits = new Map();
+    let n = 0;
+    await new Promise((up, failed) => {
+        worker.on('error', failed);
+        worker.on('message', (m) => {
+            if (m.ready) return up();
+            if (m.failed) return failed(new Error(m.failed));
+            const [done, no] = waits.get(m.id);
+            waits.delete(m.id);
+            if (m.error) no(new Error(m.error)); else done(m.reply && readReply(m.reply));
+        });
+        worker.postMessage({ wasm: built.wasm, copies });
+    });
+    const ask = (method, url, body, headers = {}) => new Promise((done, no) => {
+        const id = ++n;
+        waits.set(id, [done, no]);
+        worker.postMessage({ id, method, url, body, headers: { 'X-Time-Zone': ZONE, ...headers } });
+    });
+    return { ask, close: () => worker.terminate() };
+}
+
+const TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?Z?$/;
+const msOf = (t) => Date.parse(/Z$/.test(t) ? t : `${t.replace(' ', 'T')}Z`);
+/** Rows made on both sides since the download have numbers of their own on each: the same pair wherever they are named. */
+const numbers = new Map();
+let downloaded = '';
+const NUMBER = /(^|\.|_)(id|evidence_id|evidenceId|from|through)$/;
+const NAME = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+function sameRow(place, a, b) {
+    const made = typeof a === 'string' ? NAME.test(a) && NAME.test(b) && !downloaded.includes(a) : NUMBER.test(place) && a > b;
+    if (!made) return false;
+    const key = `${place.replace(/\.\d+/g, '')} ${a}`;
+    if (!numbers.has(key)) numbers.set(key, b);
+    return numbers.get(key) === b;
+}
+/** Where two replies differ, by path: exact, but for a clock that ran on between them. */
+function differences(a, b, at = '', out = []) {
+    if (Object.is(a, b) || out.length > 40) return out;
+    if (typeof a === typeof b && ['number', 'string'].includes(typeof a) && sameRow(at, a, b)) return out;
+    if (typeof a === 'string' && typeof b === 'string' && a[0] === '{' && b[0] === '{') return differences(JSON.parse(a), JSON.parse(b), at, out);
+    if (typeof a === 'number' && typeof b === 'number' && !(Number.isInteger(a) && Number.isInteger(b)) && Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(a))) return out;
+    if (typeof a === 'string' && typeof b === 'string' && TIME.test(a) && TIME.test(b) && a.length === b.length && Math.abs(msOf(a) - msOf(b)) < 20_000) return out;
+    if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
+        if (Array.isArray(a) && a.length !== b.length) out.push(`${at}: ${a.length} entries, the phone ${b.length}`);
+        for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!(Array.isArray(a) && (k >= a.length || k >= b.length))) differences(a[k], b[k], `${at}.${k}`, out);
+        return out;
+    }
+    out.push(`${at}: ${JSON.stringify(a)?.slice(0, 90)}, the phone ${JSON.stringify(b)?.slice(0, 90)}`);
+    return out;
+}
+
+// ============================================================================
+section('the library to compare on');
+check('everything that was studied in it went through', setUp.length === 0, setUp.join('\n        '));
+
+// ============================================================================
+section('1. every table and every setting is decided on');
+const download = async (id, headers) => onServer('GET', `/api/projects/${id}/offline`, undefined, headers);
+{
+    const tables = Object.keys(SYNC_TABLES);
+    // Settings go row by row (copiesSetting), read below.
+    const named = (t) => t in COPIED || t in LEFT || t === 'settings';
+    const quiet = (t) => ['index', 'device'].includes(SYNC_TABLES[t].class);
+    check('every table goes along or stays with a reason', tables.every(t => named(t) || quiet(t)), tables.filter(t => !named(t) && !quiet(t)).join(', '));
+    check('none does both, and none is made up', !Object.keys(COPIED).some(t => t in LEFT) && [...Object.keys(COPIED), ...Object.keys(LEFT)].every(t => tables.includes(t)),
+        [...Object.keys(COPIED), ...Object.keys(LEFT)].filter(t => !tables.includes(t) || (t in COPIED && t in LEFT)).join(', '));
+    // Settings by the keys the phone's own modules write out in full.
+    const texts = built.modules.filter(m => m !== 'server/settingsSchema.js').map(m => readFileSync(join(repoRoot, m), 'utf8'));
+    const reads = [...Object.keys(SETTINGS), ...PROJECT_SETTING_PREFIXES, 'word_list_pending_'].filter(key => texts.some(t => ["'", '"', '`'].some(q => t.includes(q + key))));
+    const goes = (key) => copiesSetting(key) || (PROJECT_SETTING_PREFIXES.includes(key) && copiesSetting(key + 'a-course', 'a-course') && !copiesSetting(key + 'a-course', 'another'));
+    check('every setting its study code reads goes along or stays with a reason', reads.length > 25 && reads.every(key => goes(key) !== key in LEFT_SETTINGS),
+        `${reads.length} read; ${reads.filter(key => goes(key) === key in LEFT_SETTINGS).join(', ')}`);
+    // The fixture must put something in each, or a table nobody filled would pass everything below.
+    const rows = new Set([sampleId, studied.id, other.id].map(String));
+    const filled = Object.keys((await download(studied.id)).body?.tables ?? {});
+    const EMPTY_HERE = new Set(['lessons', 'placement_probes', 'schedule_events', 'question_log']);
+    check('the studied course has rows in every table that goes along', Object.keys(COPIED).every(t => filled.includes(t) || EMPTY_HERE.has(t)) && rows.size === 3,
+        Object.keys(COPIED).filter(t => !filled.includes(t)).join(', '));
+}
+
+// ============================================================================
+section('2. what a download holds');
+const copies = new Map();
+{
+    const there = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all());
+    const tablesThere = Object.keys(SYNC_TABLES).filter(t => there.has(t) && SYNC_TABLES[t].class !== 'index');
+    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"`).all()));
+    const before = everything();
+    for (const id of [sampleId, studied.id, other.id]) copies.set(id, await download(id));
+    check('each course downloads', [...copies.values()].every(c => c.status === 200), [...copies.values()].map(c => `${c.status} ${c.text.slice(0, 120)}`).join(' | '));
+    check('a download changes no row', everything() === before);
+    downloaded = [...copies.values()].map(c => c.text).join();
+    const mine = copies.get(studied.id);
+    check('nothing of another course, no chat, no key, no half-typed question', !mine.text.includes(PRIVATE), mine.text.slice(Math.max(0, mine.text.indexOf(PRIVATE) - 160), mine.text.indexOf(PRIVATE) + 20));
+    check('...though the other course holds that word, and the library its keys', copies.get(other.id).text.includes(PRIVATE) && !!db.prepare("SELECT 1 FROM settings WHERE value LIKE '%' || ? || '%'").get(PRIVATE));
+    check('it names the courses there are, so the phone knows whether it has them all', JSON.stringify(mine.body.courses) === JSON.stringify([sampleId, studied.id, other.id].sort((a, b) => a - b)), JSON.stringify(mine.body.courses));
+    const tag = mine.headers.get('etag');
+    const same = await download(studied.id, { 'if-none-match': tag });
+    check('asked again with its tag: unchanged, and no body', same.status === 304 && same.text === '', `${same.status} ${same.text.length}`);
+    const gone = await download(999_999);
+    check('a course that is not there is said', gone.status === 404, String(gone.status));
+}
+
+// ============================================================================
+section('3. the file');
+{
+    const kb = (bytes) => Math.round(gzipSync(bytes).length / 1000);
+    const [code, sqlite] = [kb(built.code), kb(built.wasm)];
+    console.log(`        ${built.modules.length} server modules, ${code} kB compressed, and SQLite's file, ${sqlite} kB`);
+    check('the phone fetches no more than 750 kB for it', code + sqlite <= 750, `${code} + ${sqlite} kB`);
+    const never = ['ai', 'aiConnections', 'auth', 'embeddings', 'httpBody', 'netSafety', 'secrets', 'syncChanges', 'tasks', 'vaultStorage'];
+    const inside = never.filter(m => built.modules.includes(`server/${m}.js`));
+    check('no sign-in, key, model, file or network code is in it', inside.length === 0 && built.modules.includes('server/feed.js'), inside.join(', '));
+}
+
+// ============================================================================
+section('4. the same replies');
+/** Every read of the phone about these courses, and those about no course. */
+function reads(courses) {
+    const out = ['/api/settings', '/api/projects', '/api/feed?limit=15', '/api/feed?limit=50', '/api/feed/header', '/api/flashcards/due', '/api/paper/capability', '/api/today/activity', '/api/schedule/overview'];
+    out.push(`/api/today/activity?date=${isoAgo(9 * DAY).slice(0, 10)}`, `/api/today/activity?date=${isoAgo(DAY).slice(0, 10)}`, '/api/schedule/overview?series=1');
+    for (const id of courses) {
+        out.push(`/api/projects/${id}`, `/api/projects/${id}/nodes`, `/api/projects/${id}/nodes?shape=titles`, `/api/feed?projectId=${id}&limit=20`, `/api/feed?projectId=${id}&limit=20&updates=1`,
+            ...['flashcards', 'flashcards/due', 'deck', 'deck/queue', 'deck/queue?newLimit=5&ahead=1', 'deck/retention-forecast', 'mastery', 'daily-plan', 'ghost-questions', 'quizzes', 'study-dashboard', 'pace', 'photo-practice', 'photo-practice/round']
+                .map(p => `/api/projects/${id}/${p}`), `/api/study-time/projects/${id}`, `/api/item-reports?projectId=${id}`);
+        for (const { id: node } of db.prepare('SELECT id FROM live_nodes nodes WHERE project_id = ?').all(id)) {
+            out.push(...['text', 'resources', 'mastery', 'evidence', 'drill-scores', 'mastery-check/draw', 'photos'].map(p => `/api/nodes/${node}/${p}`),
+                `/api/feed?nodeId=${node}&limit=20`, `/api/feed?nodeId=${node}&limit=20&practice=${node}&rounds=1`, `/api/feed/nodes/${node}/lesson`, `/api/feed/nodes/${node}/read-parts?before=2`, `/api/feed/nodes/${node}/checkpoint`,
+                `/api/ai/flashcards/${node}`, `/api/ai/flashcards/${node}/from-lesson`, `/api/ai/quizzes/${node}`, `/api/study-time/nodes/${node}`, `/api/item-reports?nodeId=${node}`);
+        }
+        for (const { id: quiz } of db.prepare('SELECT id FROM live_quizzes quizzes WHERE node_id IN (SELECT id FROM live_nodes WHERE project_id = ?)').all(id)) out.push(`/api/ai/quizzes/${quiz}/draw`);
+        for (const { id: card } of db.prepare('SELECT id FROM live_flashcards flashcards WHERE node_id IN (SELECT id FROM live_nodes WHERE project_id = ?)').all(id)) out.push(`/api/item-reports/target?ref=card:${card}`, `/api/item-reports?refs=card:${card}`);
+        for (const { id: item, kind } of db.prepare('SELECT id, kind FROM feed_items WHERE node_id IN (SELECT id FROM live_nodes WHERE project_id = ?)').all(id)) {
+            out.push(`/api/item-reports/target?ref=fi:${item}`);
+            if (kind === 'practice') out.push(`/api/paper/${item}/solution`);
+        }
+        for (const { id: report } of db.prepare('SELECT id, uuid FROM item_reports WHERE project_id = ?').all(id).filter(r => downloaded.includes(r.uuid))) out.push(`/api/item-reports/${report}`);
+    }
+    return out;
+}
+const ONLY_THERE = Symbol('only the computer knows'), SKIP = Symbol('not compared');
+/** What differs on every phone (across.js), written out here. */
+const AWAY = 'Without your computer, the feed shows lessons already written, your notes, saved questions and reviews.';
+const inTheStream = (i) => (i.key === 'notice-ai' ? { ...i, message: AWAY } : i.kind === 'revisit' ? { ...i, needsComputer: true } : i);
+const hereOnly = (body, url) => (url.startsWith('/api/today/activity') ? { ...body, time: null }
+    : /^\/api\/feed\?/.test(url) ? { ...body, items: body.items.map(inTheStream) } : body);
+/** The preferences of the page and of these courses; the zone is the one both sides were asked in. */
+const settingsOf = (all, courses) => Object.fromEntries(Object.entries(all).filter(([key]) => key === 'time_zone'
+    || [null, ...courses.map(id => db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(id))].some(uuid => copiesSetting(key, uuid ?? undefined))));
+async function compare(phone, what, { courses = [sampleId, studied.id, other.id], least = 300, expected = hereOnly } = {}) {
+    const bad = new Map();
+    let same = 0, notHere = 0;
+    for (const url of reads(courses)) {
+        const [a, b] = await Promise.all([onServer('GET', url), phone.ask('GET', url).catch(err => ({ status: 0, body: err.message }))]);
+        // A course put away is not among those a phone takes along.
+        if (url === '/api/projects') a.body = a.body.filter(p => courses.includes(p.id));
+        if (url === '/api/settings') a.body = settingsOf(a.body, courses);
+        a.body = expected(a.body, url);
+        if (a.body === SKIP) continue;
+        if (a.body === ONLY_THERE) { if (b) bad.set(url, ['the phone answers, and cannot know']); else same++; continue; }
+        if (!b) {
+            if (a.status === 404) notHere++; else bad.set(url, ['the phone says it needs the computer']);
+            continue;
+        }
+        const d = differences({ status: a.status, body: a.body }, { status: b.status, body: b.body });
+        if (d.length) bad.set(url, d); else same++;
+    }
+    const lines = [...bad].map(([url, d]) => `${url}\n            ${d.slice(0, process.env.ALL ? 40 : 6).join('\n            ')}`);
+    check(`${what}: ${same + bad.size} replies, each the server's`, bad.size === 0 && same >= least, `${same} the same, ${notHere} not found on either; ${bad.size} not:\n        ${lines.slice(0, process.env.ALL ? 999 : 15).join('\n        ')}`);
+}
+const phone = await phoneWith([...copies.values()].map(c => c.text));
+await compare(phone, 'after the download');
+console.log(`        ${Math.round(performance.now() / 1000)} s so far`);
+
+// ============================================================================
+section('5. the same answers, then every read again');
+{
+    const [, , c, d] = studied.topics;
+    const both = async (label, method, path, body, headers) => {
+        const [a, b] = await Promise.all([onServer(method, path, body, headers), phone.ask(method, path, body, headers)]);
+        if (path === '/api/study-time') delete a.body.todayMs;
+        const diff = b ? differences({ status: a.status, outcome: a.outcome, body: a.body }, { status: b.status, outcome: b.outcome, body: b.body }) : ['the phone says it needs the computer'];
+        check(label, diff.length === 0, `\n            ${a.status} ${a.text.slice(0, 200)}\n            ${diff.slice(0, 8).join('\n            ')}`);
+        return a;
+    };
+    const as = (ago) => { const id = randomUUID(); return { id, headers: late(ago, id) }; };
+    const rating = (card, n, { id, headers }) => ['PUT', `/api/ai/flashcards/${card}`, { rating: n, attemptId: id }, headers];
+    const one = as(9 * MIN), two = as(8 * MIN), three = as(7 * MIN), undo = as(6 * MIN);
+    const first = await both('a new card rated', ...rating(c.cards[0], 3, one));
+    check('...and it is a review: the card is due later', first.outcome === 'recorded' && first.body?.review_count === 1, first.text.slice(0, 200));
+    await both('the same rating sent again', ...rating(c.cards[0], 3, one));
+    await both('a card known for days, forgotten', ...rating(studied.topics[0].cards[3], 1, two));
+    await both('a third card, by mistake', ...rating(c.cards[1], 4, three));
+    const back = await both('...and taken back', 'PUT', `/api/ai/flashcards/${c.cards[1]}`, { undo_answer: three.id }, undo.headers);
+    check('...so it is new again', back.outcome === 'recorded' && back.body?.review_count === 0, back.text.slice(0, 200));
+    const feed = (topic, kind, id, result) => { const a = as(5 * MIN); return ['POST', '/api/feed/consume', { key: `fi-${id}`, kind, feedItemId: id, nodeId: topic.id, attemptId: a.id, result }, a.headers]; };
+    await both('a lesson part read', ...feed(c, 'lesson', c.parts[0], { read: true }));
+    await both('a question of it, right', ...feed(c, 'question', c.asks[0], { correct: true, answer: 'de', gradedBy: 'local' }));
+    await both('a question of it, wrong', ...feed(c, 'question', c.asks[1], { correct: false, answer: 'het', gradedBy: 'local' }));
+    await both('its opening questions, skipped', 'POST', `/api/feed/nodes/${c.id}/pre-questions`, { outcome: 'skipped', items: [] }, as(5 * MIN).headers);
+    const drill = as(4 * MIN);
+    await both('a drill', 'POST', `/api/nodes/${c.id}/mastery/drill`, { score: 2, total: 3, attemptId: drill.id, drillKey: 'f0000abcd', items: [1, 2, 3].map(n => ({ k: `i0000000${n}`, c: n < 3 })) }, drill.headers);
+    const failed = as(3 * MIN), passed = as(2 * MIN);
+    const no = await both('a check, not passed', 'POST', `/api/projects/${studied.id}/mastery/mastery-check`, { ...checkOf(d, 3), attemptId: failed.id }, failed.headers);
+    const yes = await both('a check, passed', 'POST', `/api/projects/${studied.id}/mastery/mastery-check`, { ...checkOf(c, 8), attemptId: passed.id }, passed.headers);
+    check('...the one closes its topic, the other does not', no.body?.passed === false && yes.body?.passed === true, `${no.text.slice(0, 120)} | ${yes.text.slice(0, 120)}`);
+    await both('written work marked by the learner', 'POST', `/api/paper/${c.paper}/self-grade`, { metCount: 2 }, as(2 * MIN).headers);
+    await both('a topic marked done', 'PUT', `/api/nodes/${other.topics[1].id}`, { status: 'completed' }, as(MIN).headers);
+    await both('a card reported', 'POST', '/api/item-reports', { ref: `card:${c.cards[3]}`, reason: 'wrong', surface: 'review' }, as(MIN).headers);
+    await both('time studied', 'POST', '/api/study-time', { flushId: randomUUID(), entries: [{ nodeId: c.id, activity: 'cards', hour: isoAgo(0).slice(0, 13), ms: 3 * MIN }] }, as(MIN).headers);
+    // Gone there, or of a course that is not here: the phone cannot tell, so the answer waits for the computer.
+    const gone = await phone.ask('POST', '/api/feed/consume', { key: 'fi-1', kind: 'question', feedItemId: 999_999, nodeId: 999_999, attemptId: 'gone-1', result: { correct: true } }, late(MIN, 'gone-1'));
+    check('an answer to a topic the phone has not is the computer\'s to take or refuse', gone === null, JSON.stringify(gone)?.slice(0, 200));
+}
+await compare(phone, 'after the answers');
+{
+    const notices = (await phone.ask('GET', '/api/feed?limit=50')).body.items.filter(i => i.kind === 'notice');
+    check('the stream says what it is made of here, and sends nobody to the settings of a model', notices.length === 1 && notices[0].message === AWAY, JSON.stringify(notices));
+    const done = (await phone.ask('GET', `/api/feed?nodeId=${studied.topics[2].id}&limit=20`)).body.items.find(i => i.kind === 'revisit');
+    check('a finished topic says that its lesson is written on the computer', done?.needsComputer === true && done.canWrite === false, JSON.stringify(done));
+}
+
+// ============================================================================
+section('6. what only the computer can do');
+{
+    const only = await phoneWith([(await download(studied.id)).text]);
+    // Written out here, not taken from the engine's own list (across.js).
+    await compare(only, 'one course of three, without what counts them all', {
+        courses: [studied.id], least: 100,
+        expected: (body, url) => {
+            const path = url.split('?')[0];
+            const header = (h) => ({ date: h.date, stats: null, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null });
+            if (/^\/api\/feed\?limit=/.test(url)) return SKIP; // read below
+            if (path === '/api/feed') return { ...hereOnly(body, url), header: header(body.header) };
+            if (path === '/api/feed/header') return header(body);
+            if (path === '/api/today/activity') return ONLY_THERE;
+            if (path === '/api/flashcards/due') return body.filter(c => studied.topics.some(t => t.cards.includes(c.id)));
+            if (path === '/api/schedule/overview') return { ...body, projects: body.projects.filter(p => p.id === studied.id).map(p => ({ ...p, verdict: null })) };
+            if (path.endsWith('/pace')) return { ...body, verdict: null, learnerPace: null, weekSoFar: null, workSoFar: null };
+            return body;
+        },
+    });
+    const silent = async (label, ...request) => { const r = await only.ask(...request); check(label, r === null, JSON.stringify(r)?.slice(0, 200)); };
+    const stream = (await only.ask('GET', '/api/feed?limit=50')).body;
+    // A flashcard names its course inside the card; a notice is of no course.
+    const courses = stream.items.filter(i => i.kind !== 'notice').map(i => i.projectId ?? i.card?.project_id);
+    check('...and its stream is of that course alone', courses.length > 10 && courses.every(id => id === studied.id) && stream.header.stats === null,
+        `${courses.length} ${JSON.stringify([...new Set(courses)])} ${JSON.stringify(stream.header)}`);
+    await silent('a course that was not downloaded is not "gone"', 'GET', `/api/projects/${other.id}/nodes`);
+    await silent('...nor empty', 'GET', `/api/feed?projectId=${other.id}`);
+    await silent('...nor are the cards of its topics', 'GET', `/api/ai/flashcards/${other.topics[0].id}`);
+    await silent('...nor is a topic of it', 'GET', `/api/nodes/${other.topics[0].id}/mastery`);
+    await silent('...and its cards take no rating here', 'PUT', `/api/ai/flashcards/${other.topics[0].cards[0]}`, { rating: 3 }, late(0));
+    await silent('a model is asked on the computer', 'POST', '/api/ai/flashcards', { nodeId: studied.topics[0].id });
+    await silent('a course is changed there', 'PUT', `/api/projects/${studied.id}`, { name: 'Another name' });
+    await silent('...and deleted there', 'DELETE', `/api/projects/${studied.id}`);
+    await silent('an address nobody has', 'GET', '/api/nothing-here');
+    const still = await only.ask('GET', `/api/projects/${studied.id}`);
+    check('none of that changed the copy', still?.body?.name === 'Dutch articles', JSON.stringify(still)?.slice(0, 200));
+    await only.close();
+}
+
+await phone.close();
+server.close();
+server.closeAllConnections();
+db.close();
+rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

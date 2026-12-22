@@ -1,0 +1,56 @@
+// The phone's study engine: the server's study code over the rows of the
+// downloaded courses, in memory. It starts from the copies as they came and
+// is given again what was answered since, in order (src/offline/courses.ts), so
+// nothing here has to last.
+import startSqlite from '@sqlite.org/sqlite-wasm';
+import schema from 'engine:schema';
+import { driverOf } from './driver.js';
+import { use } from './database.js';
+
+/** SQLite's own ways to keep a file in the browser: not used, and some ask for a worker of their own. */
+const NO_FILES = { vfs: { opfs: true, 'opfs-sahpool': true, 'opfs-wl': true, kvvfs: true } };
+
+/** The package would fetch its file by address; the page has handed the bytes over already. */
+const from = (wasm) => (imports, done) => {
+    WebAssembly.instantiate(wasm, imports).then(({ instance, module }) => done(instance, module));
+    return {};
+};
+
+const quoted = (name) => `"${name.replace(/"/g, '""')}"`;
+
+/** Put the copies' rows in. A column this build does not know is left out; one the copy lacks takes its default. */
+function fill(db, copies) {
+    const known = new Map();
+    const columnsOf = (table) => known.get(table) ?? known.set(table, new Set(db.pragma(`table_info(${quoted(table)})`).map(c => c.name))).get(table);
+    for (const { tables } of copies) {
+        for (const [table, { columns, rows }] of Object.entries(tables)) {
+            const has = columnsOf(table);
+            const at = columns.map((c, i) => (has.has(c) ? i : -1)).filter(i => i >= 0);
+            if (!rows.length || !at.length) continue;
+            // Two courses can bring the same row: a setting, a comparison between their topics.
+            const insert = db.prepare(`INSERT OR IGNORE INTO ${quoted(table)} (${at.map(i => quoted(columns[i])).join()}) VALUES (${at.map(() => '?').join()})`);
+            for (const row of rows) insert.run(at.map(i => row[i]));
+        }
+    }
+}
+
+/**
+ * Start: `wasm` is SQLite's file, `copies` the downloads as the server sent
+ * them. Resolves with the function that answers a request (dispatch.js).
+ */
+export async function startEngine({ wasm, copies }) {
+    globalThis.sqlite3ApiConfig = { disable: NO_FILES };
+    const Database = driverOf(await startSqlite({ instantiateWasm: from(wasm) }));
+    const db = new Database();
+    db.pragma('foreign_keys = OFF');
+    db.transaction(() => {
+        for (const sql of schema.tables) db.exec(sql);
+        fill(db, copies);
+        for (const sql of schema.rest) db.exec(sql);
+    })();
+    db.pragma('foreign_keys = ON');
+    use(db);
+    const { dispatcher } = await import('./dispatch.js');
+    const here = new Set(copies.map(c => c.course.id));
+    return dispatcher({ whole: copies.every(c => c.courses.every(id => here.has(id))) });
+}

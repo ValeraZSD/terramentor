@@ -1,0 +1,28 @@
+// Where the phone's reply is not the server's. What counts more than the phone
+// has is left out: it would be a smaller number in the same words. A date
+// judged by the learner's pace over every course is not judged. And what the
+// server says about its model is not true here: the engine has none, whatever
+// the computer has.
+
+/** In place of "AI is off" and "choose a model": what the stream is made of here. */
+const AWAY = 'Without your computer, the feed shows lessons already written, your notes, saved questions and reviews.';
+const spoken = (item) => (item.key === 'notice-ai' ? { ...item, message: AWAY }
+    : item.kind === 'revisit' ? { ...item, needsComputer: true } : item);
+
+/** On every phone: study time is counted on topics since deleted too, and those stay on the computer. By route, the reply without it. */
+export const NEVER_HERE = {
+    '/api/feed': reply => ({ ...reply, items: reply.items.map(spoken) }),
+    '/api/study-time': ({ todayMs: _, ...reply }) => reply,
+    '/api/today/activity': reply => ({ ...reply, time: null }),
+};
+
+const header = ({ date }) => ({ date, stats: null, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null });
+/** On a phone that holds only some of the courses the learner studies. Null when nothing would be left. */
+export const WITHOUT_THE_REST = {
+    '/api/feed': reply => ({ ...reply, header: header(reply.header) }),
+    '/api/feed/header': header,
+    '/api/feed/consume': ({ stats: _, ...reply }) => reply,
+    '/api/projects/:id/pace': ({ workOverTime: _, ...pace }) => ({ ...pace, verdict: null, learnerPace: null, weekSoFar: null, workSoFar: null }),
+    '/api/schedule/overview': reply => ({ ...reply, projects: reply.projects.map(p => ({ ...p, verdict: null })) }),
+    '/api/today/activity': () => null,
+};
