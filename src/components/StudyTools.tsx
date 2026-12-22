@@ -10,6 +10,7 @@ import { parseCardMedia } from './CardMedia';
 import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
 import { Button, IconButton } from './ui/Button';
+import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } from './QuestionsProgress';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { Field, TextInput, Select } from './ui/Field';
 import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye } from 'lucide-react';
@@ -103,6 +104,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     // which step the line under the section names.
     const [thinkingChars, setThinkingChars] = useState(0);
     const [progressChars, setProgressChars] = useState(0);
+    const [step, setStep] = useState<QuestionsStep | null>(null);
+    const stepTitle = useStepTitle();
     const [practising, setPractising] = useState(false);
 
     // Question generation options
@@ -193,6 +196,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         setGenerating('questions');
         setThinkingChars(0);
         setProgressChars(0);
+        setStep(null);
         try {
             // No review questions from other, fading topics (includeGhosts):
             // they were there to be credited by a quiz sitting, which is gone,
@@ -203,6 +207,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 (chars) => setProgressChars(chars),
                 controller.signal,
                 (chars) => setThinkingChars(chars),
+                (phase, _waited, detail) => { const now = questionsStep(phase, detail); if (now && !controller.signal.aborted) setStep(now); },
             );
             await loadData('questions');
             addToast('success', t("Questions generated"));
@@ -242,9 +247,15 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     };
 
     // Under the section being written to: "Thinking…" until the first words
-    // arrive, then "Writing…".
+    // arrive, then "Writing…", for questions with how many are written and ready.
     const generationStep = (section: 'questions' | 'cards') => {
         if (generating !== section || (thinkingChars === 0 && progressChars === 0)) return null;
+        if (section === 'questions' && step) return (
+            <div className="space-y-2">
+                <p className="text-xs text-accent-fg">{stepTitle(step)}</p>
+                <QuestionsProgress step={step} />
+            </div>
+        );
         return (
             <p className="text-xs text-accent-fg">
                 {progressChars > 0 ? t("Writing…") : t("Thinking…")}

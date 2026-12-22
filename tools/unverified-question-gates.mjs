@@ -214,7 +214,7 @@ if (argv[0] === '--client') {
         };
         const m = await mount(h(MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 3, nodeTitle: 'Adding', projectId: 1, onPassed() { } }));
         const text = m.host.textContent;
-        check('reopened while its questions are being checked, the dialog rejoins that work', joined === 1 && /Checking the questions…/.test(text) && /3 of 10 checked/.test(text), text.slice(0, 240));
+        check('reopened while its questions are being checked, the dialog rejoins that work', joined === 1 && /Checking the questions…/.test(text) && /Written: 10 of 10 · Ready: 3 of 10/.test(text), text.slice(0, 240));
         check('...says it can be closed, and does not say none could be checked', /You can close this and come back/.test(text) && !/could be checked yet/.test(text), text.slice(0, 300));
         m.done();
     }
@@ -339,7 +339,7 @@ if (argv[0] === '--client') {
         act(() => { buttons(m.host, 'Retry the mastery check')[0]?.click(); });
         await settle();
         const text = m.host.textContent;
-        check('a redraw after Retry is loading, not still "checking the questions"', /Loading questions\.\.\./.test(text) && !/Checking the questions/.test(text) && !/of 4 checked/.test(text), text.slice(0, 240));
+        check('a redraw after Retry is loading, not still "checking the questions"', /Loading questions\.\.\./.test(text) && !/Checking the questions/.test(text) && !/Ready: /.test(text), text.slice(0, 240));
         m.done();
     }
 
@@ -568,14 +568,14 @@ check('...and that nothing is being written for it', drawn.body?.writing === fal
     const { task } = tasks.createTask({
         kind: 'mastery_check', label: 'All stamped', nodeId: allStamped, dedupeKey: `quiz:${allStamped}`,
         origin: { surface: 'app' },
-        run: ({ emit }) => { emit({ phase: 'verifying', verified: 1, verifyTotal: 2 }); return new Promise(res => { finish = res; }); },
+        run: ({ emit }) => { emit({ phase: 'verifying', verified: 1, verifyTotal: 2, written: 2, replacing: 1 }); return new Promise(res => { finish = res; }); },
     });
     for (let i = 0; i < 50 && !finish; i++) await new Promise(res => setTimeout(res, 20));
     const during = await api(`/api/nodes/${allStamped}/mastery-check/draw`);
     check('while a generation for the topic runs, the draw says so', during.body?.writing === true && during.body?.unverified === 2, JSON.stringify(during.body));
     const seen = [];
     tasks.subscribe(task.id, evt => seen.push(evt))?.();
-    check('...and a screen that joins it hears how far the checking is', seen.some(e => e.phase === 'verifying' && e.verified === 1 && e.verifyTotal === 2), JSON.stringify(seen));
+    check('...and a screen that joins it hears how far the checking is', seen.some(e => e.phase === 'verifying' && e.verified === 1 && e.verifyTotal === 2 && e.written === 2 && e.replacing === 1), JSON.stringify(seen));
     finish?.({});
     for (let i = 0; i < 50 && tasks.findByDedupeKey(`quiz:${allStamped}`); i++) await new Promise(res => setTimeout(res, 20));
     check('...and once it is over the draw says so again', (await api(`/api/nodes/${allStamped}/mastery-check/draw`)).body?.writing === false);
