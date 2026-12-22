@@ -677,7 +677,7 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
 
 /** The topics from the model's answer: titles clean of § marks, cut to `most`,
  *  each citing parts of the source (in order, when the model cited none). A part
- *  only a cut topic cited goes to the last kept one, so it is still taught.
+ *  only a cut topic cited goes to the last kept one, so no part is left without a topic.
  *  A topic that compares others comes last and carries `compares`
  *  (comparisonTopics.js `placeComparison`).
  *  `shown`: the § ids the model was shown, when the source was cut short. */

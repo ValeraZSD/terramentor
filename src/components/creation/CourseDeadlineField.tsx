@@ -22,7 +22,7 @@ const LENGTHS: { key: string; label: string; from: (today: string) => string }[]
  * Why a course cannot have this date, as a key, or null. `said` is false while
  * a year is still being typed digit by digit (0002, 0020, 0202): the button
  * waits, but no sentence flickers through on every key. `byDate`: "On a date…"
- * was picked, so an empty date is one still to come, never quietly no deadline.
+ * was picked, so an empty date is one still to come, and the form says so.
  */
 export function deadlineProblem(deadline: string, today: string, byDate = false): { said: boolean; text: string } | null {
     if (!deadline) return byDate ? { said: true, text: k("Choose a date, or pick “No deadline”.") } : null;
