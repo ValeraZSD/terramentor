@@ -215,7 +215,7 @@ await key('ArrowDown');
 check('↓ lights the next row, focus still on the box',
     box().getAttribute('aria-activedescendant') === rows()[2].id && doc.activeElement === box());
 check('the chosen row keeps the chosen tint and the lit one gets the grey, so the two never look alike',
-    /\bbg-accent\/10\b/.test(rows()[1].className) && /\bbg-slate-100\b/.test(rows()[2].className) && !/bg-accent/.test(rows()[2].className),
+    /\bbg-accent\/10\b/.test(rows()[1].className) && /\bbg-highlight\b/.test(rows()[2].className) && !/bg-accent/.test(rows()[2].className),
     `${rows()[1].className} | ${rows()[2].className}`);
 await key('ArrowDown'); await key('ArrowDown');
 check('↓ steps over the disabled row', box().getAttribute('aria-activedescendant') === rows()[5].id);
@@ -401,8 +401,10 @@ await flush();
     check('nor marked selected for a screen reader', first.getAttribute('aria-selected') === 'false');
     check('nor lit: no row carries a fill when the list opens on it', !rows().some(r => r.dataset.active) && !/\bbg-/.test(first.className),
         first.className);
-    check('its text is muted, in the list and in the box',
-        /text-slate-500/.test(first.className) && /text-slate-500/.test(box().querySelector('span').className),
+    // Muted in the box, as a field's placeholder; a step stronger in the list,
+    // whose popover is lighter than a card in dark (ui/Select.tsx, PLACEHOLDER_OPTION).
+    check('its text is the instruction colour, in the list and in the box',
+        /\btext-secondary\b/.test(first.className) && /\btext-muted\b/.test(box().querySelector('span').className),
         `${first.className} | ${box().querySelector('span').className}`);
 }
 await act(() => { rows()[2].click(); });

@@ -59,7 +59,7 @@ export default function FillInInput({ value, onChange, disabled, result, autoFoc
             className={cx(
                 FIELD_BASE,
                 'w-full h-11 px-3.5 text-base',
-                result && 'bg-slate-50 dark:bg-slate-800 cursor-default',
+                result && 'cursor-default',
             )}
         />
     );
