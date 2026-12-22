@@ -181,6 +181,7 @@ for (const [label, lang, want] of [
     ['Схема', 'ru', 'Схема'],
     ['다이어그램', 'ko', '다이어그램'],
     ['Diagram', undefined, 'diagram'],
+    ['3D model', 'en', '3D model'],
 ]) check(`kindInSentence(${label}, ${lang}) is ${want}`, kindInSentence(label, lang) === want, kindInSentence(label, lang));
 
 // Importing ai.js opens the database, and better-sqlite3 still holds the file
