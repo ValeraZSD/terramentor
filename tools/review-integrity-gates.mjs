@@ -413,6 +413,23 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
 }
 {
     reset();
+    const m = globalThis.__mount('global', mkCards().slice(0, 1));
+    await flush();
+    const doc = window.document;
+    const { useItemReports, cardRef } = globalThis.__reports;
+    const ref = cardRef(1);
+    await key(' ');
+    await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    await click(button(doc.body, 'Next card'));
+    const undo = $$(doc, 'button').find(b => text(b).trim() === 'Undo');
+    check('with no answer to change, the finish screen says Undo', !!undo && !button(doc.body, 'Change the last answer'), text(doc.body).slice(0, 160));
+    if (undo) await click(undo);
+    check('and it opens the reported card again', undoCalls().length === 0 && text(doc.body).includes('Question 1'), text(doc.body).slice(0, 160));
+    await act(async () => { useItemReports.getState().setReport(ref, null); });
+    m.unmount();
+}
+{
+    reset();
     // Its own history work runs on a timer, and jsdom answers back() a task later.
     const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(r => setTimeout(r, 15)); }); };
     const m = globalThis.__mount('global', mkCards());
