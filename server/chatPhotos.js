@@ -349,7 +349,8 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             // On again by now: "turn it on" would be no advice.
             const backOn = (cutShort || turnedOff) && webSearchEnabled();
-            const head = cutShort ? 'Web search was turned off while the archive was being asked, so it was not searched in full.\n'
+            // A search begun afresh and turned off again stands where its first run left it.
+            const head = cutShort || (turnedOff && cutBefore) ? 'Web search was turned off while the archive was being asked, so it was not searched in full.\n'
                 : turnedOff && backOn ? 'Web search was turned off for a moment before the archive was asked, so it was not searched this time.\n'
                 : web || before?.found.length
                 ? (archiveDown ? 'Wikimedia Commons did not answer in full just now, so these are the photos that could be listed.\n' : '')
@@ -362,7 +363,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             if (!found.length) {
                 return {
-                    context: `${head}No photo was found for “${query}”. Say so plainly${backOn ? ', and that asking again may find one' : web ? '' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
+                    context: `${head}No photo was found for “${query}”. Say so plainly${backOn && lookups < PHOTO_LOOKUPS_PER_TURN ? ', and that asking again may find one' : web || backOn ? '' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
                     count: 0, summary: 'no results', label: query,
                 };
             }
