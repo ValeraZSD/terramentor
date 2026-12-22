@@ -377,12 +377,17 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
 }
 
 /**
- * What a marker says after its number, each piece behind a `|`. A model may
- * break it over lines anywhere (never at a blank one), and a label may end in
- * a bracket (`red [top]`): the marker ends at the last two of the brackets
- * there. One left open never reaches into the next marker.
+ * What a marker says after its number, each piece behind a `|`. A label may
+ * end in a bracket (`red [top]`): the marker ends at the last two of the
+ * brackets there. A model may break it over lines, once in a piece; never at a
+ * blank line, before a list item, heading, quote or fence, or behind a single
+ * `]` that ends its line (a marker closed by half). So one left open never
+ * takes the answer's own lines with it, nor reaches into the next marker. A
+ * citation inside a piece is part of it.
  */
-const PIECE = /\|(?:(?!\]\](?!\])|\[\[)(?:[^|\r\n]|\r?\n(?![ \t]*\r?\n)))*/.source;
+const PIECE_LINE = /(?:(?!\]\](?!\])|\[\[|\][ \t]*\r?\n(?![ \t]*\|))[^|\r\n]|\[\[[ \t]*src[^[\]\r\n]{0,80}\]\])*/.source;
+const PIECE_BREAK = /\r?\n(?![ \t]*(?:\r?\n|[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]|>|`{3}|~{3}))/.source;
+const PIECE = `\\|${PIECE_LINE}(?:${PIECE_BREAK}${PIECE_LINE})?`;
 /** A numbered marker: group 1 the number, group 2 its pieces, if any. */
 const NUMBERED = new RegExp(`\\[\\[\\s*photo\\s*:\\s*(\\d+)\\s*((?:${PIECE})*)\\]\\]`, 'gi');
 /** An id-shaped marker the model wrote itself (copied from an earlier answer): only the server places those. */
@@ -391,8 +396,11 @@ const COPIED = new RegExp(`\\[\\[\\s*photo\\s*:\\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a
  * The start of a marker the answer stopped inside, at the very end of the
  * trimmed text. No two of its runs of whitespace ever meet: where they did, a
  * marker followed by thousands of spaces held the server for half a minute.
+ * It breaks its line only right behind a `|`, and holds no `]` but a last one:
+ * a piece of marker left standing is better than the answer's words gone.
  */
-const CUT_OFF = new RegExp(`\\[\\[\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*[0-9a-f-]{1,36})?)?)?)?)?)?\\s*(?:\\]|(?:${PIECE})+)?$`, 'i');
+const CUT_PIECE = /\|(?:[ \t]*\r?\n(?![ \t]*[|\r\n]))?[^|\]\r\n]*/.source;
+const CUT_OFF = new RegExp(`\\[\\[\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*[0-9a-f-]{1,36})?)?)?)?)?)?\\s*(?:${CUT_PIECE})*\\]?$`, 'i');
 const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
 /**
  * Whitespace a placed photo's own lines leave behind, dropped in this order,
@@ -424,9 +432,11 @@ const boxOf = (s) => {
     const scale = Math.max(...n) <= 1 ? 1 : 1000;
     return n.map(v => Math.min(1, Math.max(0, v / scale)));
 };
+/** A piece's own words, for `plainText`: no citation, and no more than a name could use (stripping markup from thousands of `<` takes seconds). */
+const pieceWords = (s) => s.slice(0, 400).replace(CITATION_MARKER, '');
 /** What the answer calls the photo: the marker's first piece, where that is words and not a box. */
 export function photoName(raw) {
-    const first = String(raw ?? '').replace(/^\s*\|/, '').split('|')[0];
+    const first = pieceWords(String(raw ?? '').replace(/^\s*\|/, '').split('|')[0]);
     return boxOf(first) || !/\p{L}/u.test(first) ? '' : plainText(first, PHOTO_NAME_MAX);
 }
 /**
@@ -441,7 +451,7 @@ export function photoMarks(raw) {
         const box = boxOf(parts[i]);
         if (!box) continue;
         const next = parts[i + 1];
-        const label = next !== undefined && !boxOf(next) ? plainText(next, MARK_LABEL_MAX) : '';
+        const label = next !== undefined && !boxOf(next) ? plainText(pieceWords(next), MARK_LABEL_MAX) : '';
         if (box[2] > box[0] && box[3] > box[1]) marks.push({ box, label: label || null });
     }
     return marks;
@@ -677,7 +687,7 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
         else {
             // The spaces around it go too when nothing else follows on its line.
             const after = /^[ \t]*(?=\n|$)/.exec(src.slice(to));
-            const before = after ? /[ \t]*$/.exec(src.slice(block[0], from))[0].length : 0;
+            const before = after ? /(?<![ \t])[ \t]*$/.exec(src.slice(block[0], from))[0].length : 0;
             edits.push([from - before, to + (after?.[0].length ?? 0), ''], [below(block[1]), lowest, put]);
         }
     }

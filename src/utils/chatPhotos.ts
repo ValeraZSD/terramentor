@@ -10,11 +10,13 @@
  */
 
 /** What a marker says after its number, piece by piece, as the server reads it (`PIECE` there). */
-const PIECE = /\|(?:(?!\]\](?!\])|\[\[)(?:[^|\r\n]|\r?\n(?![ \t]*\r?\n)))*/.source;
+const PIECE_LINE = /(?:(?!\]\](?!\])|\[\[|\][ \t]*\r?\n(?![ \t]*\|))[^|\r\n]|\[\[[ \t]*src[^[\]\r\n]{0,80}\]\])*/.source;
+const PIECE_BREAK = /\r?\n(?![ \t]*(?:\r?\n|[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]|>|`{3}|~{3}))/.source;
+const PIECE = `\\|${PIECE_LINE}(?:${PIECE_BREAK}${PIECE_LINE})?`;
 /** A number the model wrote, not yet a stored photo: any digits, as the server reads them (`[[photo:0001]]` is photo 1), with or without its name and the parts it boxes. The spaces before it are read once, from the first: a long run of them held the page. */
-const NUMBERED = new RegExp(`(?<![ \\t])[ \\t]*\\[\\[\\s*photo\\s*:\\s*\\d+\\s*(?:${PIECE})*\\]\\][ \\t]*`, 'gi');
+const NUMBERED = new RegExp(`(?:(?<![ \\t])[ \\t]+)?\\[\\[\\s*photo\\s*:\\s*\\d+\\s*(?:${PIECE})*\\]\\][ \\t]*`, 'gi');
 /** The start of one still arriving at the very end: `[[`, `[[pho`, `[[photo:1`. */
-const ARRIVING = new RegExp(`\\[\\[(?:\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*\\d+)?)?)?)?)?)?\\s*(?:\\]|(?:${PIECE})+)?)?$`, 'i');
+const ARRIVING = new RegExp(`\\[\\[(?:\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*\\d+)?)?)?)?)?)?\\s*(?:\\]|(?:${PIECE})+(?:\\[\\[[^[\\]\\r\\n]*\\]?)?)?)?$`, 'i');
 
 /** The text with every numbered photo marker taken out (and, `streaming`, a half-written one at its end). */
 export function withoutPhotoDrafts(text: string, streaming = false): string {

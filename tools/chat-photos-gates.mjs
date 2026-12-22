@@ -493,6 +493,14 @@ ok('one word of two, or a word inside another, does not match', chatPhotos.keptP
     ok('…in any language', named('Улица со знаком').title === 'Улица со знаком' && named('道路標識').title === '道路標識');
     ok('no name, or numbers for one: it keeps the archive\'s', ['10,20,300,400|sign', '', '1,2,3|a', ' | '].every(t => named(t).title === 'x') && place('[[photo:1]]').placed[0].title === 'x');
     ok('a long name is cut, markup in it taken out', named('w '.repeat(90)).title.length <= 81 && named('A <b>street</b>').title === 'A street', named('w '.repeat(90)).title);
+    // A marker closed by half, or never, takes none of the answer's own words with it.
+    const half = ['Look:\n\n- [[photo:1|A sign]\n- It means give way.\n- Slow down.', '[[photo:1|A sign|10,20,300,400|sign]\nSecond sentence.\nThird.', '| a | b |\n|---|---|\n| [[photo:1|x] | c |\n| d | e |', '[[photo:1|A sign|\n| d | e |', 'See [[photo:1|A sign\nSlow down here.\nThe index is a[b[0]] always.', '- [[photo:1|A sign\n- Slow down here ]]', 'See [[photo:1|A sign\n\nSlow [[x]].'];
+    ok('a marker left open takes no words of the answer with it', half.every(t => place(t).text === t && place(t).placed.length === 0), JSON.stringify(half.map(t => place(t).text)));
+    const cited = place('See:\n\n[[photo:1|Street sign [[src:3]]|10,20,300,400|red [[src:2]]]]\n\nEnd.');
+    ok('a citation inside a name or a label goes, and the photo stands', cited.placed[0]?.title === 'Street sign' && cited.placed[0].marks[0]?.label === 'red' && /^See:\n\n\[\[photo:[0-9a-f-]{36}\]\]\n\nEnd\.$/.test(cited.text), JSON.stringify(cited));
+    const held = performance.now();
+    for (const t of [`[[photo:1|${'<'.repeat(80000)}x]]`, `[[photo:1|1,2,30,40|${'<'.repeat(80000)}x]]`, `\`\`\`\n${' '.repeat(80000)}x [[photo:1]]\n\`\`\``]) place(t);
+    ok('nor does a name of markup or a wide code block hold the server', performance.now() - held < 1000, `${Math.round(performance.now() - held)} ms`);
     // The server is one thread: a marker with a long run of spaces behind it must not hold it.
     const slow = ['[[photo:', '[[photo:1', '[[photo:1|', '[[photo:1|a', '[[photo'].flatMap(m => [' ', '\n', ' \n'].map(w => m + w.repeat(20000) + 'x'));
     const t0 = performance.now();
@@ -882,6 +890,9 @@ if (client) {
     const tail = performance.now();
     for (const w of [' ', '\n']) for (const m of ['[[photo:', '[[photo:1', '[[photo:1|a']) client.withoutPhotoDrafts(m + w.repeat(20000) + 'x', true);
     ok('nor do thousands of spaces in one hold the page', performance.now() - tail < 500, `${Math.round(performance.now() - tail)} ms`);
+    const side = client.withoutPhotoDrafts('Two: [[photo:1|Sign]] [[photo:2|Street [[src:1]]]] [[photo:3]] end');
+    ok('markers side by side all go, one with a citation in its name too', !/photo|\[\[/.test(side) && /^Two: ?end$/.test(side), JSON.stringify(side));
+    ok('nor does one whose citation is still arriving show', client.withoutPhotoDrafts('Two:\n\n[[photo:1|Street [[src:', true) === 'Two:\n\n');
     ok('a marker broken over lines never shows while the answer arrives', breaks.every(b => client.withoutPhotoDrafts(`See:\n\n[[photo:1|${b}]]\n\nIt drums.`) === 'See:\n\nIt drums.'), JSON.stringify(breaks.map(b => client.withoutPhotoDrafts(`See:\n\n[[photo:1|${b}]]\n\nIt drums.`))));
     ok('a finished stored marker is not a draft', client.withoutPhotoDrafts(storedText, false) === storedText);
     // The server reads any digits ("0001" is photo 1): so does the screen while the answer arrives.
