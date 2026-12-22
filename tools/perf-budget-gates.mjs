@@ -168,6 +168,7 @@ export function measureDist(dist) {
         firstLoadCssRaw: sum(styles, (b) => b.length),
         firstLoadCssBrotli: sum(styles, brotli),
         firstLoadFiles: scripts.length + styles.length,
+        firstLoadNames: [...scripts, ...styles].map((u) => basename(u)),
         largestJsChunk: largest.bytes,
         largestJsChunkName: largest.file ? basename(largest.file) : null,
         allJsRaw: js.reduce((n, f) => n + size(f), 0),
@@ -179,6 +180,9 @@ function checkBytes(dist) {
     console.log(`\nBytes, from ${dist}`);
     const m = measureDist(dist);
     console.log(`  (first load: ${m.firstLoadFiles} files; largest chunk ${m.largestJsChunkName})`);
+    // One helper bundled into either of these is enough to bring all of it back.
+    const early = m.firstLoadNames.filter((n) => /^vendor-(katex|markdown)-/.test(n));
+    check('Maths and Markdown are not in the first load', early.length === 0, early.join(', '));
     for (const id of ['firstLoadJsBrotli', 'firstLoadJsRaw', 'firstLoadCssBrotli', 'firstLoadCssRaw', 'largestJsChunk', 'allJsRaw', 'distRaw']) against(id, m[id]);
     return m;
 }

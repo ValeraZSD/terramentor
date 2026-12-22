@@ -16,8 +16,6 @@
     try {
         var root = document.documentElement;
         var mq = function (q) { return !!(window.matchMedia && window.matchMedia(q).matches); };
-        // The phone's status bar / URL bar is painted from this.
-        var strip = document.querySelector('meta[name="theme-color"]');
         var still = mq('(prefers-reduced-motion: reduce)');
         // Settings → Accessibility: motion and text spacing, as attributes
         // the stylesheet reads (`src/utils/accessibility.ts` writes this
@@ -44,19 +42,16 @@
         if (!still && nav && nav.type === 'navigate' && document.referrer.indexOf(location.origin + '/') !== 0) {
             root.setAttribute('data-opening', '');
         }
-        var cached = localStorage.getItem('terramentor-theme');
-        if (!cached) {
-            // A first visit follows the system, as the app does until a theme
-            // is chosen: light until the app had loaded, then dark, was
-            // seconds of a white page on a dark phone. The strip is the
-            // untinted dark header (server/appIcon.js DEFAULT_SURFACES).
-            if (mq('(prefers-color-scheme: dark)')) {
-                root.classList.add('dark');
-                if (strip) strip.setAttribute('content', '#292929');
-            }
-            return;
+        var t = null;
+        try { t = JSON.parse(localStorage.getItem('terramentor-theme')); } catch (e) { /* no storage, or a damaged cache */ }
+        t = t || {};
+        // A device's first visit: no mode is cached, and an app with no theme
+        // chosen follows the system (store.ts), so a dark phone starts dark.
+        // The surface is the untinted dark header.
+        if (t.theme !== 'light' && t.theme !== 'dark') {
+            var dark = mq('(prefers-color-scheme: dark)');
+            t = { theme: dark ? 'dark' : 'light', themeSurface: dark ? '#292929' : '#ffffff', uiScale: t.uiScale, iconHref: t.iconHref };
         }
-        var t = JSON.parse(cached);
         // A theme that follows the system paints the mode the system asks
         // for on THIS load; the store cached both modes for that reason.
         if (t.themeChoice === 'system' && t.otherVars) {
@@ -130,14 +125,16 @@
         }
         if (t.accentRgb) root.style.setProperty('--accent-rgb', t.accentRgb);
         if (t.accentFgRgb) root.style.setProperty('--accent-fg-rgb', t.accentFgRgb);
-        // The strip was a fixed teal — so on three of the four themes the strip
+        // The phone's status bar / URL bar is painted from this, and it
+        // was a fixed teal — so on three of the four themes the strip
         // above the app was a colour the app does not use anywhere. It
         // has to match the HEADER (the surface directly under it), not
         // the accent and not the canvas. Cached beside the variables
         // now, rather than looked up in a table of theme names that a
         // tint would have made wrong.
         var surface = t.themeSurface;
-        if (surface && strip) strip.setAttribute('content', surface);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (surface && meta) meta.setAttribute('content', surface);
         // The icon is a setting too (Settings → General → Appearance → Colours → Icon), and
         // the tab paints long before the store has read it: without this
         // line every load shows the shipped mark and then swaps to the

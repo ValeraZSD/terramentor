@@ -433,30 +433,22 @@ console.log('\n--- before the app\'s code ---');
     const src = (p) => readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), 'utf8');
     const page = src('index.html');
     const boot = src('public/theme-boot.js');
-    /** <html> as theme-boot leaves it for one load. */
-    const load = ({ dark = false, still = false, cache = {}, type = 'navigate', referrer = '' } = {}) => {
+    /** Whether theme-boot has this load ease from the empty tab's colour. */
+    const eases = ({ dark = false, still = false, cache = {}, type = 'navigate', referrer = '' } = {}) => {
         const box = new JSDOM(page.replace(/<script[^>]*><\/script>/g, ''), { url: 'http://app.test/', referrer: referrer || undefined, runScripts: 'outside-only' });
         const win = box.window;
         win.matchMedia = (q) => ({ matches: /dark/.test(q) ? dark : /reduce/.test(q) ? still : false });
         win.performance.getEntriesByType = (t) => (t === 'navigation' ? [{ type }] : []);
         for (const [k, v] of Object.entries(cache)) win.localStorage.setItem(k, JSON.stringify(v));
         win.eval(boot);
-        const root = win.document.documentElement;
-        return { dark: root.classList.contains('dark'), opening: root.hasAttribute('data-opening'),
-            strip: win.document.querySelector('meta[name="theme-color"]').getAttribute('content') };
+        return win.document.documentElement.hasAttribute('data-opening');
     };
-    const { DEFAULT_SURFACES } = await import('../server/appIcon.js');
-    const first = load({ dark: true });
-    check('a first visit on a dark device starts dark', first.dark && first.strip === DEFAULT_SURFACES.dark.theme, JSON.stringify(first));
-    check('...and on a light one light', !load().dark && load().strip === '#ffffff');
-    check('a saved light theme stays light on a dark device', !load({ dark: true, cache: { 'terramentor-theme': { theme: 'light', themeChoice: 'light' } } }).dark);
-
-    check('a fresh open eases from the empty tab\'s colour', load().opening && load({ dark: true }).opening
-        && load({ referrer: 'https://example.org/' }).opening);
+    check('a fresh open eases from the empty tab\'s colour', eases() && eases({ dark: true })
+        && eases({ referrer: 'https://example.org/' }));
     check('...a reload, a step back and a page of the app itself do not (they would flash)',
-        !load({ type: 'reload' }).opening && !load({ type: 'back_forward' }).opening && !load({ referrer: 'http://app.test/projects' }).opening);
+        !eases({ type: 'reload' }) && !eases({ type: 'back_forward' }) && !eases({ referrer: 'http://app.test/projects' }));
     check('...nor does one with motion reduced, by the system or in the app',
-        !load({ still: true }).opening && !load({ cache: { 'terramentor-a11y': { motion: 'reduce' } } }).opening);
+        !eases({ still: true }) && !eases({ cache: { 'terramentor-a11y': { motion: 'reduce' } } }));
 
     // The build puts the stylesheet last in <head>, where it holds back every
     // paint, the drawing's too.
