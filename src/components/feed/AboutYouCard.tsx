@@ -5,12 +5,11 @@ import { create } from 'zustand';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { isAIUsable } from '../../utils/aiStatus';
-import { noteAboutYou, useAboutYou } from '../../utils/aboutYou';
+import { PROFILE_MAX, saveAboutYou, useAboutYou } from '../../utils/aboutYou';
 import { Button, IconButton } from '../ui/Button';
 import { Field, TextArea } from '../ui/Field';
 
 const ASK_KEY = 'about_you_ask';
-const PROFILE_MAX = 3000;     // Settings' own cap on the learner profile
 const LATE_MS = 3000;         // a card later than this would push down a lesson being read
 
 // The words typed and the save under way, outside the card: Today goes away when
@@ -20,19 +19,10 @@ const useDraft = create<{ text: string; saving: boolean; saves: number }>(() => 
 const write = (text: string) => useDraft.setState({ text });
 const setSaving = (saving: boolean) => useDraft.setState({ saving });
 
-/** Are these words whole lines of the text already? Compared as the server
- *  compares a remembered line (server/rememberLine.js): no edge spaces, any case. */
-const holds = (text: string, words: string) => {
-    const lines = (s: string) => `\n${s.split('\n').map(l => l.trim().toLowerCase()).join('\n')}\n`;
-    return lines(text).includes(lines(words));
-};
-
 /**
- * About you, asked on Today once a first lesson has been read.
- *
- * It was three fields in the welcome, before the learner had seen a lesson, so
- * nobody could say what they were for. Here it is one line that opens in place
- * to one field, and "Not now" puts it away for good on this library (Settings →
+ * About you, asked again on Today for whoever skipped it in the welcome, once a
+ * first lesson has shown what it is for. One line that opens in place to one
+ * field, and "Not now" puts it away for good on this library (Settings →
  * Learning keeps the same text).
  *
  * Shown only where all of it holds: this library came through the welcome with
@@ -116,20 +106,13 @@ export default function AboutYouCard() {
         if (!mine) return;
         setSaving(true);
         try {
-            // Another tab or a chat may have written it since Today opened.
-            const before = String((await api.getSettings()).user_profile ?? '').trim();
-            // The same words saved there already (this draft, typed again in
-            // Settings) are not added twice.
-            const next = !before ? mine : holds(before, mine) ? before : `${before}\n${mine}`;
             // Never cut and never reported saved: the words stay in the field,
             // and are still there after the trip to Settings the message asks for.
-            if (next !== before && next.length > PROFILE_MAX) {
+            if (!await saveAboutYou(mine)) {
                 addToast('error', t("About you is full. Remove a line in Settings, Learning, then add this one."));
                 setSaving(false);
                 return;
             }
-            if (next !== before) await api.setSetting('user_profile', next);
-            noteAboutYou(next);
         } catch (e) {
             addToast('error', t("Failed to save learner profile"), e instanceof Error ? e.message : undefined);
             setSaving(false);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -6,24 +6,24 @@ import { api } from '../../api';
 import type { AIStatus } from '../../types';
 import { useStore } from '../../store';
 import { useStartAtLogin } from '../../hooks/useStartAtLogin';
+import { PROFILE_MAX, saveAboutYou } from '../../utils/aboutYou';
 import { BrandMark } from '../BrandMark';
 import Checkbox from '../Checkbox';
 import { Button } from '../ui/Button';
-import { Field } from '../ui/Field';
+import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
 
 /**
  * The first screen of a new library, before the app itself.
  *
- * It asks only what the first lesson cannot do without: the language and theme
- * to read it in, and, where the library has no model yet, a model. Both go
- * straight on to the New course form, so a server that sets the model itself
- * (the status says `modelFixed`) has one step here and the next screen is the
- * course. A summary of two answers just given was one more press and said
- * nothing new. About you is asked on Today, once a first lesson has been read
- * (`feed/AboutYouCard`): three empty fields before it stood between a new
- * person and the lesson, and nobody yet knew what they were for.
+ * The language and theme, then About you, then a model where the library has
+ * none, and on to the New course dialog, whose first page also shows that a
+ * course can be imported. A server that sets the model itself (the status says
+ * `modelFixed`) has no model step. A summary of the answers just given was one
+ * more press and said nothing new. About you is one optional field, asked here
+ * so the first course can start at the learner's level; skipped, Today asks
+ * once more after a first lesson (`feed/AboutYouCard`).
  *
  * Every step can be passed without answering, and "Set up later" leaves for
  * Today, because a learner who wants to look around first must be able to.
@@ -35,11 +35,15 @@ import ConnectModel from './ConnectModel';
  * resumes on the model step after "Connect OpenRouter" comes back.
  */
 const STEP_KEY = 'terramentor-welcome-step';
-const MODEL_STEP = 1;
-const STATUS_WAIT_MS = 3000; // how long Continue waits to learn whether the server sets the model
+const ABOUT_STEP = 1;
+const MODEL_STEP = 2;
+const STATUS_WAIT_MS = 3000; // how long About you waits to learn whether the server sets the model
 
 function readStep(): number {
-    try { return Number(sessionStorage.getItem(STEP_KEY)) === MODEL_STEP ? MODEL_STEP : 0; } catch { return 0; }
+    try {
+        const n = Number(sessionStorage.getItem(STEP_KEY));
+        return n === ABOUT_STEP || n === MODEL_STEP ? n : 0;
+    } catch { return 0; }
 }
 
 export default function WelcomeFlow() {
@@ -56,8 +60,8 @@ export default function WelcomeFlow() {
     };
 
     // Whether the server sets the model itself, asked once. The status probes
-    // the model, so it can take seconds: Continue waits for it, bounded, and
-    // one slower than that, or a failed one, is the usual two steps. If it then
+    // the model, so it can take seconds: About you waits for it, bounded, and
+    // one slower than that, or a failed one, is the usual three steps. If it then
     // says the server sets the model, the model step gives way to the course
     // (the effect below).
     const [fixed, setFixed] = useState(false);
@@ -76,23 +80,52 @@ export default function WelcomeFlow() {
 
     // The page first, then the welcome's end: the other way round Today was
     // drawn for as long as the save took, then replaced.
-    // Once: "Set up later" pressed while Continue waits must not be followed
-    // by the course form.
+    // Once: two ways out can meet (a press and the late status below).
     const finished = useRef(false);
-    const finish = async (to: string, state?: { create: boolean; form: boolean }) => {
+    const finish = async (to: string, state?: { create: boolean }) => {
         if (finished.current) return;
         finished.current = true;
         try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
         navigate(to, state ? { state } : undefined);
-        await finishWelcome();
+        await finishWelcome(!!savedAbout.current);
         // The store mirrors the provider and model for the rest of the app.
         void useStore.getState().loadSettings();
     };
-    const createCourse = () => finish('/projects', { create: true, form: true });
+    const createCourse = () => finish('/projects', { create: true });
+
+    // About you: what is saved already comes back into the field, so a Back or
+    // a reload shows it, and what is changed then replaces it.
+    const aboutId = useId();
+    const [about, setAbout] = useState('');
+    const [aboutError, setAboutError] = useState('');
+    const savedAbout = useRef('');
+    useEffect(() => {
+        let live = true;
+        api.getSettings().then(s => {
+            const text = String(s.user_profile ?? '').trim();
+            if (!live || !text) return;
+            savedAbout.current = text;
+            setAbout(now => now || text);
+        }).catch(() => { /* an empty field; Save reads the text again */ });
+        return () => { live = false; };
+    }, []);
 
     const [waiting, setWaiting] = useState(false);
-    const goOn = async () => {
+    const leaveAbout = async () => {
         setWaiting(true);
+        setAboutError('');
+        const mine = about.trim();
+        if (mine !== savedAbout.current) {
+            const error = await saveAboutYou(mine, savedAbout.current)
+                .then(ok => ok ? '' : t("About you is full. Remove a line in Settings, Learning, then add this one."))
+                .catch(() => t("Failed to save learner profile"));
+            if (error) {
+                setAboutError(error);
+                setWaiting(false);
+                return;
+            }
+            savedAbout.current = mine;
+        }
         const status = await statusAsk.current;
         if (finished.current) return;
         setWaiting(false);
@@ -126,16 +159,16 @@ export default function WelcomeFlow() {
                             header does; the default is the detailed one. */}
                         <BrandMark grid={iconDetailed} className="w-6 h-6" /> Terramentor
                     </span>
-                    {/* min-h: the model step has no "Set up later" (its own
+                    {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
                         and pull the card up when it goes. */}
                     <span className="flex items-center gap-3 min-h-8 touch:min-h-11">
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. Not drawn
-                            before the server says whether there are two. */}
-                        {asked && !fixed && (
-                            <span role="img" className="text-sm tabular-nums text-slate-500 dark:text-slate-400" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: 2 })}>
-                                <span dir="ltr">{step + 1} / 2</span>
+                            before the server says whether there is a model step. */}
+                        {asked && (
+                            <span role="img" className="text-sm tabular-nums text-slate-500 dark:text-slate-400" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
+                                <span dir="ltr">{step + 1} / {fixed ? 2 : 3}</span>
                             </span>
                         )}
                         {step === 0 && (
@@ -191,7 +224,39 @@ export default function WelcomeFlow() {
                             )}
                             <p className="text-sm text-slate-500 dark:text-slate-400">{t("Everything here can be changed later in Settings.")}</p>
                             <StepActions>
-                                <Button variant="primary" onClick={() => void goOn()} busy={waiting}>{t("Continue")}</Button>
+                                <Button variant="primary" onClick={() => setStep(ABOUT_STEP)}>{t("Continue")}</Button>
+                            </StepActions>
+                        </div>
+                    )}
+
+                    {step === ABOUT_STEP && (
+                        <div className="space-y-5">
+                            <div>
+                                <h1 className="text-2xl font-semibold text-strong">{t("About you")}</h1>
+                                <p className="mt-2 text-base text-secondary">{t("A few lines let new lessons start at your level.")}</p>
+                            </div>
+                            <Field label={t("What do you do, and what do you already know?")}>
+                                {id => (
+                                    <TextArea
+                                        id={id}
+                                        rows={4}
+                                        maxLength={PROFILE_MAX}
+                                        value={about}
+                                        readOnly={waiting}
+                                        onChange={e => setAbout(e.target.value)}
+                                        aria-describedby={`${aboutId}-note`}
+                                        placeholder={t("e.g. second-year nursing student; comfortable with algebra, rusty on statistics")}
+                                    />
+                                )}
+                            </Field>
+                            <p id={`${aboutId}-note`} className="text-sm text-muted">
+                                {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
+                            </p>
+                            {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
+                            <StepActions onBack={() => setStep(0)}>
+                                <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={() => void leaveAbout()} busy={waiting}>
+                                    {about.trim() ? t("Continue") : t("Skip for now")}
+                                </Button>
                             </StepActions>
                         </div>
                     )}
@@ -207,7 +272,7 @@ export default function WelcomeFlow() {
                             <ConnectModel onStatus={onAiStatus} />
                             {/* Skipping lands on Today, whose Start here card
                                 offers the sample course: it needs no model. */}
-                            <StepActions onBack={() => setStep(0)}>
+                            <StepActions onBack={() => setStep(ABOUT_STEP)}>
                                 {ready
                                     ? <Button variant="primary" onClick={() => void createCourse()}>{t("Create your first course")}</Button>
                                     : <Button variant="neutral" onClick={() => void finish('/')}>{t("Skip for now")}</Button>}

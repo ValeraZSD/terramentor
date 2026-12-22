@@ -26,8 +26,7 @@ lessons, more slowly. For most people a hosted model is the quicker start.
 
 ## The welcome screen
 
-A new library opens on one or two short steps, with nothing to type, and then on the New course
-form:
+A new library opens on two or three short steps, and then on **New course**:
 
 1. **Language and theme.** Later, Settings → General → Appearance → *Background* puts a pattern
    behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
@@ -36,7 +35,11 @@ form:
    can reach it; on macOS and Linux it opens its window, and stays reachable after you close it
    only with **Keep running in the background** on as well. It is the same switch as Settings →
    Library & about → *This computer*.
-2. **A model.** The model writes every lesson, diagram and question, so this is the step that
+2. **About you**: what you do and what you already know, in one optional field. It is sent with
+   each request to the model, so your first course starts at your level. Skip it, and Today asks
+   once more after your first lesson, on a card you can close for good. Write or change the text
+   at any time in Settings → Learning → *Learner profile*.
+3. **A model.** The model writes every lesson, diagram and question, so this is the step that
    matters. **Connect OpenRouter** signs you in at openrouter.ai and brings back a key you own
    (you can cap or revoke it there); or paste a key for OpenAI or another OpenAI-compatible
    service; or point it at a server on your own computer (Ollama, LM Studio, llama.cpp), which
@@ -44,11 +47,9 @@ form:
    a major lab, and a fast, low-cost one is enough for most subjects. On a server whose owner
    has already chosen the model, this step is left out.
 
-On the New course form, name what you want to learn and press **Create with AI**; a goal is
-optional. Once you have read your first lesson, Today asks for a few lines **about you**: what you
-do and what you already know. They are sent with each request to the model, so new lessons start
-at your level. It is one optional card: press ✕ to put it away, and write or change the text at
-any time in Settings → Learning → *Learner profile*.
+**New course** offers two ways: **Create a course**, where you name what you want to learn and
+press **Create with AI** (a goal is optional), or **Import a course** from a course file, an Anki
+deck or a word list.
 
 Every step can be skipped, and Settings changes any of it later. Skipping the model step means
 the app opens your courses, lessons and flashcards but writes nothing new until a model is

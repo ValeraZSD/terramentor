@@ -16,13 +16,13 @@
 //   2. A failed update check beside a good version answer keeps the version.
 //   3-6. An update read older than a toggle or a Download press, pressed before the
 //      load or during it, does not undo what the press wrote.
-//   7. The welcome asks nothing typed and leads to the New course form: one step
-//      where the server sets the model (the status says `modelFixed`: every button
-//      of a model step would be refused), two where the learner connects one. It was
-//      four, with three text fields and a summary, before a course could be named.
-//   8. About you is one card on Today with one field, only after a first lesson,
-//      only in a library that came through this welcome, and only until it is
-//      answered or put away.
+//   7. The welcome leads to the New course dialog: the language, one optional About
+//      you field, and a model step only where the learner connects one (a status
+//      with `modelFixed` means every button of it would be refused). What is typed
+//      there is saved, and a failed save never loses it.
+//   8. About you, skipped there, is one card on Today with one field, only after a
+//      first lesson, only in a library that came through this welcome, and only
+//      until it is answered or put away.
 // Red on the pre-fix code: 1 (step 1) and 2; 5 and 6 on 88ee6ffa; 7 on d9e6bd68.
 // No model, no network.
 import { createRequire } from 'node:module';
@@ -130,10 +130,10 @@ async function render(step) {
     return text;
 }
 
-const NAMES = ['Welcome', 'Connect an AI model'];
+const NAMES = ['Welcome', 'About you', 'Connect an AI model'];
 section('1. no welcome sentence frames memory as loss (every step)');
 const screens = [];
-for (const step of [0, 1]) {
+for (const step of [0, 1, 2]) {
     const text = await render(step);
     screens.push(text);
     const m = text.match(LOSS);
@@ -249,22 +249,29 @@ section('6. a download already on the wire when the load starts keeps its answer
     v.close();
 }
 
-section('7. from the language straight to the New course form');
+section('7. language, About you, a model where one is missing, then New course');
 // What each status says about the model: set by the server (an extension's
 // settingRefusal refuses every write to the provider, so a model step would be
 // a form whose every button is turned down), the learner's own and working, or none.
 const FIXED = { provider: 'openai', model: 'fixed-model-1', enabled: true, available: true, hasApiKey: true, baseUrl: 'https://models.example/v1', modelFixed: true };
 const OWN = { ...FIXED, modelFixed: false };
 const NONE = reply('/api/ai/status');
-const FORM = { path: '/projects', state: { create: true, form: true } };
+// The New course dialog on its first page: create a course, or import one.
+const NEW_COURSE = { path: '/projects', state: { create: true } };
 /** The welcome at `step`; `status`: the body, or a function giving
  *  `{ status, body }`, a promise of one (answered later), or null (pending).
- *  `wrote` keeps every setting the page saves. */
-const welcomeAt = async (step, status) => {
-    const wrote = {};
+ *  `store` holds the library's settings, with every one the page saves. */
+const welcomeAt = async (step, status, rows = {}) => {
+    const store = { ...rows };
+    let failWrites = false;
     const w = page((url, init) => {
         if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
-        if (init?.method === 'PUT') { wrote[url.split('/').pop()] = JSON.parse(init.body).value; return { status: 200, body: {} }; }
+        if (init?.method === 'PUT') {
+            if (failWrites) return { status: 500, body: { error: 'boom' } };
+            store[url.split('/').pop()] = JSON.parse(init.body).value;
+            return { status: 200, body: {} };
+        }
+        if (url.includes('/api/settings')) return { status: 200, body: { ...store } };
         const b = reply(url);
         return b === null ? null : { status: 200, body: b };
     });
@@ -281,87 +288,137 @@ const welcomeAt = async (step, status) => {
         await act(async () => { b.click(); await settle(); });
         return true;
     };
+    const field = () => w.document.querySelector('textarea');
+    const type = async (value) => act(async () => {
+        Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, 'value').set.call(field(), value);
+        field().dispatchEvent(new w.Event('input', { bubbles: true }));
+        await settle();
+    });
     const at = () => ({ path: w.__at?.pathname, state: w.__at?.state ?? null });
     const close = () => { act(() => r.unmount()); w.close(); };
-    return { w, act, text, button, press, at, wrote, close };
+    return { w, act, text, button, press, field, type, at, store, failWrites: (on) => { failWrites = on; }, close };
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:not([type]), textarea').length;
 {
     const p = await welcomeAt(0, FIXED);
-    check('a server that sets the model: one step, so no step count', !/\d \/ \d/.test(p.text()), p.text().slice(0, 120));
-    check('...asking for nothing typed', p.w.document.querySelectorAll('input[type="text"], input:not([type]), textarea').length === 0);
+    check('a server that sets the model: two steps, nothing to type on the first', p.text().includes('1 / 2') && boxes(p) === 0, p.text().slice(0, 120));
     await p.press('Continue');
-    check('...and Continue opens the New course form itself', same(p.at(), FORM), JSON.stringify(p.at()));
-    check('...with the welcome ended and About you left for Today to ask', p.wrote.welcome_done === 'true' && p.wrote.about_you_ask === 'true', JSON.stringify(p.wrote));
-    p.close();
-}
-{
-    const p = await welcomeAt(0, NONE);
-    check('a library that chooses its own model has two steps', p.text().includes('1 / 2'), p.text().slice(0, 120));
-    await p.press('Continue');
-    check('...Continue goes to the model step', p.text().includes('Connect an AI model') && p.text().includes('2 / 2') && p.at().path === '/', p.text().slice(0, 200));
-    check('...which with no model offers Skip for now, never the course form', !!p.button('Skip for now') && !p.button('Create your first course'));
-    await p.press('Back');
-    check('...Back returns to the language', p.text().includes('Welcome to Terramentor') && p.text().includes('1 / 2'));
-    await p.press('Continue');
+    check('...the second is About you: one field under its question', p.text().includes('2 / 2') && boxes(p) === 1 && /What do you do/.test(p.field()?.labels?.[0]?.textContent ?? ''), p.text().slice(0, 200));
+    check('...which can be skipped, and has no second way past it', !!p.button('Skip for now') && !p.button('Continue') && !p.button('Set up later'));
     await p.press('Skip for now');
-    check('...and Skip for now lands on Today', same(p.at(), { path: '/', state: null }) && p.wrote.welcome_done === 'true', JSON.stringify([p.at(), p.wrote]));
-    p.close();
-}
-{
-    const p = await welcomeAt(1, OWN);
-    await p.press('Create your first course');
-    check('with a model that answers, the model step opens the New course form', same(p.at(), FORM), JSON.stringify(p.at()));
+    check('...and Skip opens New course, to create or import', same(p.at(), NEW_COURSE), JSON.stringify(p.at()));
+    check('...with the welcome ended and Today left to ask once more', p.store.welcome_done === 'true' && p.store.about_you_ask === 'true' && !('user_profile' in p.store), JSON.stringify(p.store));
     p.close();
 }
 {
     const p = await welcomeAt(1, FIXED);
-    check('reloaded on the model step where the server sets the model: on to the form', same(p.at(), FORM) && !p.text().includes('Connect an AI model'), JSON.stringify(p.at()));
+    await p.type('  A nurse.  ');
+    check('words typed turn Skip into Continue', !!p.button('Continue') && !p.button('Skip for now'));
+    p.failWrites(true);
+    await p.press('Continue');
+    check('a save that failed stays on the step, keeps the words and says so', p.at().path === '/' && p.field()?.value === '  A nurse.  ' && !!p.w.document.querySelector('[role="alert"]') && p.field().readOnly === false);
+    p.failWrites(false);
+    await p.press('Continue');
+    check('saved, it goes on to New course, and Today has nothing left to ask', same(p.at(), NEW_COURSE) && p.store.user_profile === 'A nurse.' && p.store.about_you_ask === 'false', JSON.stringify([p.at(), p.store]));
     p.close();
 }
 {
-    // The status probes the model, so it can take seconds; the next step is
-    // not known before it answers.
+    const p = await welcomeAt(1, NONE);
+    await p.type('A nurse.');
+    await p.press('Continue');
+    await p.press('Back');
+    check('Back from the model step shows what was typed', p.field()?.value === 'A nurse.' && p.store.user_profile === 'A nurse.');
+    await p.type('A night nurse.');
+    await p.press('Continue');
+    check('...and changed, it replaces the first words', p.store.user_profile === 'A night nurse.', JSON.stringify(p.store.user_profile));
+    await p.press('Back');
+    await p.type('');
+    await p.press('Skip for now');
+    await p.press('Skip for now');
+    check('...and emptied, nothing stays behind and Today asks', p.store.user_profile === '' && p.store.about_you_ask === 'true' && p.at().path === '/', JSON.stringify(p.store));
+    p.close();
+}
+{
+    // "Connect OpenRouter" leaves the page and comes back to the model step.
+    const p = await welcomeAt(2, NONE, { user_profile: 'A nurse.' });
+    await p.press('Back');
+    check('after a reload the field still shows what was saved', p.field()?.value === 'A nurse.');
+    // Written from another tab since: added to, never replaced.
+    p.store.user_profile = 'I study in the evenings.';
+    await p.type('A night nurse.');
+    await p.press('Continue');
+    check('...and words another tab wrote meanwhile are kept', p.store.user_profile === 'I study in the evenings.\nA night nurse.', JSON.stringify(p.store.user_profile));
+    p.close();
+}
+{
+    const p = await welcomeAt(0, NONE);
+    check('a library that chooses its own model has three steps', p.text().includes('1 / 3'), p.text().slice(0, 120));
+    await p.press('Continue');
+    await p.press('Skip for now');
+    check('...About you goes on to the model step', p.text().includes('Connect an AI model') && p.text().includes('3 / 3') && p.at().path === '/', p.text().slice(0, 200));
+    check('...which with no model offers Skip for now, never New course', !!p.button('Skip for now') && !p.button('Create your first course'));
+    await p.press('Back');
+    await p.press('Back');
+    check('...Back returns through About you to the language', p.text().includes('Welcome to Terramentor') && p.text().includes('1 / 3'));
+    await p.press('Continue');
+    await p.press('Skip for now');
+    await p.press('Skip for now');
+    check('...and skipping the model lands on Today', same(p.at(), { path: '/', state: null }) && p.store.welcome_done === 'true', JSON.stringify([p.at(), p.store]));
+    p.close();
+}
+{
+    const p = await welcomeAt(0, FIXED);
+    await p.press('Set up later');
+    check('Set up later lands on Today, which asks for About you later', same(p.at(), { path: '/', state: null }) && p.store.welcome_done === 'true' && p.store.about_you_ask === 'true', JSON.stringify([p.at(), p.store]));
+    p.close();
+}
+{
+    const p = await welcomeAt(2, OWN);
+    await p.press('Create your first course');
+    check('with a model that answers, the model step opens New course', same(p.at(), NEW_COURSE), JSON.stringify(p.at()));
+    p.close();
+}
+{
+    const p = await welcomeAt(2, FIXED);
+    check('reloaded on the model step where the server sets the model: on to New course', same(p.at(), NEW_COURSE) && !p.text().includes('Connect an AI model'), JSON.stringify(p.at()));
+    p.close();
+}
+{
+    // The status probes the model, so it can take seconds; the step after
+    // About you is not known before it answers.
     let answer = () => { };
     const p = await welcomeAt(0, () => new Promise(r => { answer = () => r({ status: 200, body: FIXED }); }));
     check('before the status answers, no step count is drawn', !/\d \/ \d/.test(p.text()));
     await p.press('Continue');
-    check('Continue pressed before the status answers waits on the first step', p.at().path === '/' && p.text().includes('Welcome to Terramentor'));
+    await p.press('Skip for now');
+    check('About you left before the status answers waits there', p.at().path === '/' && !!p.field() && p.field().readOnly);
     await p.act(async () => { answer(); await settle(); });
-    check('...then opens the form once the server is known to set the model', same(p.at(), FORM), JSON.stringify(p.at()));
+    check('...then opens New course once the server is known to set the model', same(p.at(), NEW_COURSE), JSON.stringify(p.at()));
     p.close();
 }
 {
-    let answer = () => { };
-    const p = await welcomeAt(0, () => new Promise(r => { answer = () => r({ status: 200, body: FIXED }); }));
-    await p.press('Continue');
-    await p.press('Set up later');
-    await p.act(async () => { answer(); await settle(); });
-    check('Set up later pressed while Continue waits stays on Today', same(p.at(), { path: '/', state: null }) && p.wrote.welcome_done === 'true', JSON.stringify(p.at()));
-    p.close();
-}
-{
-    // Slower than the welcome waits (3 s): the usual two steps. The model step
+    // Slower than the welcome waits (3 s): the usual three steps. The model step
     // asks for the status too, so every ask still open is answered.
     const asks = [];
-    const p = await welcomeAt(0, () => new Promise(r => { asks.push(r); }));
+    const p = await welcomeAt(1, () => new Promise(r => { asks.push(r); }));
     await p.act(async () => {
-        p.button('Continue').click();
+        p.button('Skip for now').click();
         await new Promise(r => setTimeout(r, 3300));
         await settle();
     });
-    check('a status slower than 3 s: Continue goes on to the model step', p.text().includes('Connect an AI model') && p.text().includes('2 / 2'), p.text().slice(0, 200));
+    check('a status slower than 3 s: About you goes on to the model step', p.text().includes('Connect an AI model') && p.text().includes('3 / 3'), p.text().slice(0, 200));
     await p.act(async () => { asks.splice(0).forEach(r => r({ status: 200, body: FIXED })); await settle(); });
-    check('...and when it then says the server sets the model, the form opens', same(p.at(), FORM), JSON.stringify(p.at()));
+    check('...and when it then says the server sets the model, New course opens', same(p.at(), NEW_COURSE), JSON.stringify(p.at()));
     p.close();
 }
 {
     const p = await welcomeAt(0, () => ({ status: 500, body: { error: 'boom' } }));
-    check('a failed status ask is the usual two steps', p.text().includes('1 / 2'));
+    check('a failed status ask is the usual three steps', p.text().includes('1 / 3'));
     p.close();
 }
 
-section('8. About you is one card on Today, after a first lesson');
+section('8. About you, skipped in the welcome, is one card on Today after a first lesson');
 /** The card in a library whose settings are `rows`, with every write kept. */
 const cardWith = async (rows, status = FIXED) => {
     const store = { ...rows };

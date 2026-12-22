@@ -1,8 +1,8 @@
 # Install, update and reach your library
 
-The first time Terramentor opens, a short welcome screen asks for your language and theme, and
-for a model, then opens the New course form. After that, [First steps](GETTING_STARTED.md) is the
-five-minute tour of the app.
+The first time Terramentor opens, a short welcome screen asks for your language and theme, a
+few lines about you, and a model, then opens New course. After that,
+[First steps](GETTING_STARTED.md) is the five-minute tour of the app.
 
 ## Desktop app
 

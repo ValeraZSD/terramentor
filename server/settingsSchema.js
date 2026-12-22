@@ -274,8 +274,8 @@ export const SETTINGS = {
     phone_nav_icons_only: client('ui', bool),
     atlas_viewer: client('ui', json(4096, isPlainObject)),
     welcome_done: client('ui', bool),
-    // Today still has About you to ask for: written 'true' as the welcome ends, 'false' once
-    // answered or put away. A library from before the question moved to Today has no row.
+    // Today still has About you to ask for: written as the welcome ends ('true' when it was
+    // skipped there), then 'false' once answered or put away. An older library has no row.
     about_you_ask: client('ui', bool),
     ai_setup_dismissed: client('ui', bool),
     // The library folder the notice was dismissed for, or '' to show it again.

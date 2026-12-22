@@ -1374,7 +1374,8 @@ interface AppState {
     removeSearchProvider: (id: string) => Promise<void>;
     loadSettings: () => Promise<void>;
     /** Leave the welcome screen for good on this library, finished or skipped. */
-    finishWelcome: () => Promise<void>;
+    /** `aboutYou`: About you was answered there, so Today does not ask. */
+    finishWelcome: (aboutYou?: boolean) => Promise<void>;
     openProject: (id: number) => Promise<void>;
     closeProject: () => void;
     selectNode: (id: number | null) => Promise<void>;
@@ -2313,13 +2314,13 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
 
-    finishWelcome: async () => {
+    finishWelcome: async (aboutYou = false) => {
         set({ welcome: 'done' });
         writeWelcomeCache(true);
         await Promise.all([
             api.setSetting('welcome_done', 'true').catch(() => { /* shown again next start; harmless */ }),
-            // Today asks for About you once a first lesson is read (feed/AboutYouCard).
-            api.setSetting('about_you_ask', 'true').catch(() => { /* never asked; Settings has it */ }),
+            // Skipped, Today asks for it once a first lesson is read (feed/AboutYouCard).
+            api.setSetting('about_you_ask', String(!aboutYou)).catch(() => { /* never asked; Settings has it */ }),
         ]);
     },
 
