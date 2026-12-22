@@ -1271,7 +1271,7 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   `labs-off`), never the audio, the pictures, the words or the notes.
 - **The record, when you ask for one.** With "Keep a record of each session" on (Settings → AI &
   Models → Labs, off by default), and only for a session started from a page that said so, the
-  server writes a record when the session ends, under the library's data folder
+  server writes a record when the session ends, beside the library's database file
   (`live-records/<library>/<session>/`): what you and the teacher said, as text, the teacher's marks and
   notes, pauses and level changes, and the picture of the window the teacher had as each of its
   replies began. Never the audio. The switch is read when the session ends: off at that moment, and no record of

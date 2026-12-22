@@ -1560,17 +1560,17 @@ section('9. the page: what it shares and sends');
 }
 
 {
-    // Two libraries in one folder number their sessions alike: each keeps its records apart.
+    // Every library numbers its sessions from 1: each keeps its records apart, also with one data
+    // folder for all of them, one file name in two folders, or names that differ only by `.db`.
     const { spawnSync } = await import('node:child_process');
-    const folder = (name) => {
-        const env = { ...process.env, DB_PATH: join(scratch, 'pair', name), VAULT_ROOT: join(scratch, 'pair', 'vault') };
-        delete env.DATA_DIR;
+    const folder = (...name) => {
+        const env = { ...process.env, DATA_DIR: join(scratch, 'shared'), DB_PATH: join(scratch, ...name), VAULT_ROOT: join(scratch, 'shared', 'vault') };
         const code = `const m = await import(${JSON.stringify(new URL('../server/live/record.js', import.meta.url).href)}); console.log(m.recordsDir());`;
         return spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env }).stdout.trim();
     };
-    const [one, other] = [folder('one.db'), folder('other.db')];
-    ok('two libraries in one folder keep their session records apart', !!one && !!other && one !== other, `${one} ${other}`);
-    ok('and both under live-records, which no build or image takes', [one, other].every(d => /[\\/]live-records[\\/]/.test(d)), `${one} ${other}`);
+    const folders = [folder('a', 'one.db'), folder('a', 'other.db'), folder('b', 'one.db'), folder('a', 'one')];
+    ok('no two libraries share a folder of session records', folders.every(Boolean) && new Set(folders.map(d => d.toLowerCase())).size === folders.length, folders.join(' '));
+    ok('and all are under live-records, which no build or image takes', folders.every(d => /[\\/]live-records[\\/]/.test(d)), folders.join(' '));
 }
 
 {
