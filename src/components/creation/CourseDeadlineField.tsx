@@ -56,15 +56,19 @@ export default function CourseDeadlineField({ deadline, setDeadline, today, fit 
     return (
         <Field label={t("Deadline")} hint={said ? <span id={problemId} role="alert">{t(problem.text)}</span> : undefined}>
             {id => (
-                // The date shares the select's row, so picking one moves nothing below.
-                <div className={fit ? 'flex gap-3' : value ? 'grid grid-cols-2 gap-3' : ''}>
-                    <Select id={id} fit={fit} value={value} onChange={pick}>
-                        <option value="">{t("No deadline")}</option>
-                        {LENGTHS.map(l => <option key={l.key} value={l.key}>{t(l.label)}</option>)}
-                        <option value="date">{t("On a date…")}</option>
-                    </Select>
+                // The date shares the select's row, so picking one moves nothing
+                // below; with large text on a phone it takes a row of its own,
+                // where both still read whole.
+                <div className={fit ? 'flex gap-3' : 'flex flex-wrap gap-3'}>
+                    <div className={fit ? 'min-w-0' : 'min-w-0 grow basis-32'}>
+                        <Select id={id} fit={fit} value={value} onChange={pick}>
+                            <option value="">{t("No deadline")}</option>
+                            {LENGTHS.map(l => <option key={l.key} value={l.key}>{t(l.label)}</option>)}
+                            <option value="date">{t("On a date…")}</option>
+                        </Select>
+                    </div>
                     {value && (
-                        <div className={fit ? 'w-44' : 'min-w-0'}>
+                        <div className={fit ? 'w-44' : 'min-w-0 grow basis-32'}>
                             <TextInput
                                 type="date"
                                 aria-label={t("Choose a date")}
