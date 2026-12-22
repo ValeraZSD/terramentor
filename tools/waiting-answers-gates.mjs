@@ -1175,8 +1175,28 @@ scenario('a refused answer, and a page started with no connection', async (c) =>
     g.rule = GONE;
     await tab.go(g.url + '/');
     c.check('the page finds no connection', await until(() => tab.run(() => t.serverDown())));
+    // Past the retry its first look had set: from here on only the connection can bring it.
+    await sleep(7_000);
     await c.back(g, tab);
     c.check('its card is back, and so is the connection: it is asked about again', await until(() => a.held() === 1, 15_000), g.sendsOf(a.id));
+});
+
+scenario('the connection comes back while a try is failing', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const a = feed();
+    c.expect(a);
+    const tries = () => g.sendsOf(a.id).length;
+    const nudge = () => tab.run(() => { dispatchEvent(new Event('online')); });
+    g.rule = onAnswers({ status: 500 });
+    await c.give(tab, a);
+    // By now the pause after a failure is longer than the check below waits.
+    await until(async () => { await nudge(); return tries() >= 5; });
+    g.rule = onAnswers({ status: 500, after: 1_500 });
+    const before = tries();
+    await until(async () => { await nudge(); return tries() > before; });
+    await c.back(g, tab);
+    c.check('it is tried again at once, not after the pause of the one that failed', await until(() => a.held() === 1, 8_000), tries());
 });
 
 scenario('an answer that is dropped while others are being sent', async (c) => {
@@ -1384,7 +1404,8 @@ scenario('minutes studied', async (c) => {
     const [node, other] = [topic(), topic()];
     // To the minute: the suite's own running time is counted too.
     const held = (id) => Math.round(count('SELECT COALESCE(SUM(active_ms), 0) AS n FROM study_time WHERE node_id = ?', id) / MIN);
-    let ahead = 0;
+    // The minutes below are to be one day's: shortly before midnight the page's clock starts two hours back.
+    let ahead = new Date().setHours(24, 0, 0, 0) - Date.now() < 2 * HOUR ? -2 * HOUR : 0;
     // The browser of this suite is on nobody's screen.
     const here = () => { for (const [name, value] of [['hasFocus', () => true], ['visibilityState', 'visible']]) Object.defineProperty(document, name, { value, configurable: true }); };
     /** The course page, which says which topics these are. It is all that comes through where the rest does not. */
