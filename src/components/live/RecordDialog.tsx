@@ -59,6 +59,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
     }, [id]);
 
     const levelName = (l: LiveHelpLevel) => (l === 'ask' ? t("Only when I ask") : l === 'coach' ? t("Coach me") : t("When I'm stuck"));
+    const markName = (k: string) => (k === 'point' ? t("a dot") : k === 'ring' ? t("a ring") : k === 'arrow' ? t("an arrow") : k === 'label' ? t("a caption") : k);
 
     const remove = async () => {
         setDeleting(true);
@@ -75,7 +76,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
                 <img src={api.liveRecordPicture(id, e.n)} alt={t("The window as the teacher saw it")} loading="lazy" decoding="async"
                     className="w-full rounded-lg border border-slate-200 dark:border-slate-700" />
             );
-            case 'mark': return <p className="text-slate-700 dark:text-slate-300">{t("Marked: {{what}}", { what: e.mark.why || e.mark.text || e.mark.kind })}</p>;
+            case 'mark': return <p className="text-slate-700 dark:text-slate-300">{t("Marked: {{what}}", { what: e.mark.why || e.mark.text || markName(e.mark.kind) })}</p>;
             case 'clear': return <p className="text-slate-600 dark:text-slate-400">{t("Cleared its marks")}</p>;
             case 'note': return <p className="text-slate-700 dark:text-slate-300">{t("Noted: {{text}}", { text: e.text })}</p>;
             case 'look': return <p className="text-slate-600 dark:text-slate-400">{t("Looked closer at part of the window")}</p>;
