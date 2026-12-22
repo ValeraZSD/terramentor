@@ -12,14 +12,19 @@
  * checking the sender. Present means page visible AND window focused; focus inside our own
  * frames still counts (`document.hasFocus()`).
  *
- * Counted time goes to `POST /api/study-time` every half minute and when the window is left
- * (with `keepalive`). One request at a time; a failed one is resent under the SAME flush id,
- * which the server writes once. Nothing is kept across page loads, so a library swapped under
- * the same origin never receives another library's topics.
+ * Counted time goes to `POST /api/study-time` every half minute and when the window is left.
+ * It is an answer like any other (`src/offline/answerSender.ts`): on this device first, sent
+ * under its own name, which the server writes once, and kept until it has it. Each entry says
+ * which topic it means by `uuid` too, so a library swapped under the same origin never counts
+ * another library's minutes. A flush that only asks for today's total is not kept.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { api, newAttemptId } from '../api';
+import { api, newAttemptId, type StudyTimeFlushResult } from '../api';
+import { giveAnswer, onAnswerSettled } from '../offline/answerSender';
+import { allAnswers, onAnswersChange } from '../offline/answerStore';
+import { topicName } from '../offline/topicNames';
 import { onFrameActivity } from '../utils/frameActivity';
+import { serverDown } from '../utils/serverReach';
 import { todayStr } from '../utils/tree';
 import {
     createStudyClock, sumForDay,
@@ -30,21 +35,22 @@ const clock = createStudyClock();
 
 /** How often counted time is sent while the learner studies. */
 const FLUSH_EVERY_MS = 30_000;
+/** The same while the server is gone: each flush is one more entry to keep. */
+const KEEP_EVERY_MS = 5 * 60_000;
 /** Activity events closer together than this are one action. */
 const ACT_EVERY_MS = 1_000;
-
-type Batch = { flushId: string; entries: StudyEntry[] };
 
 let installed = false;
 let nextClaimId = 1;
 let lastActAt = 0;
 
-/** In flight right now; its entries are not in the server's `today` yet. */
-let sending: { batch: Batch; done: Promise<void> } | null = null;
-/** A send that failed, resent as it is before anything newer. */
-let unsent: Batch | null = null;
-/** The server's own total for the learner's day, as of the last answer. */
+/** The flush on its way now. */
+let flushing: Promise<void> | null = null;
+let lastFlushAt = 0;
+/** The server's own total for the learner's day, as of its last reply. */
 let today: { date: string; ms: number } | null = null;
+/** A screen shows today's total. */
+let shown = false;
 /** The device date an empty flush last asked for a new day on. */
 let askedOn: string | null = null;
 
@@ -68,51 +74,66 @@ function onActivity() {
 function leave() {
     clock.leave(Date.now());
     changed();
-    void flush({ keepalive: true });
+    void flush({ leaving: true });
 }
 
 function arrive() {
     if (here()) clock.arrive(Date.now());
 }
 
-/**
- * Send what has been counted. `ask` sends even an empty flush, which is how a
- * page learns today's total before it has counted anything.
- */
-function flush({ keepalive = false, ask = false } = {}): Promise<void> {
-    if (sending) return sending.done;
-    // A page left open past midnight with nothing counted would keep showing
-    // yesterday's total; ask, and the answer names the new day.
-    // Once per device date: a server whose day stays different (another time zone,
-    // a wrong clock) would otherwise be asked on every flush. A failed ask stays
-    // in `unsent`.
-    const deviceDay = todayStr();
-    if (today && today.date !== deviceDay && askedOn !== deviceDay) {
-        ask = true;
-        askedOn = deviceDay;
-    }
-    let batch = unsent;
-    if (!batch) {
-        const entries = clock.take();
-        if (entries.length || ask) batch = { flushId: newAttemptId(), entries };
-    }
-    if (!batch) return Promise.resolve();
-    unsent = null;
-    const current = batch;
-    const done = api.sendStudyTime(current, keepalive)
-        .then(r => {
-            today = { date: r.date, ms: r.todayMs };
-        })
-        .catch(() => {
-            unsent = current;
-        })
-        .finally(() => {
-            sending = null;
-            changed();
-        });
-    sending = { batch: current, done };
-    return done;
+/** Minutes as an answer: kept on this device, sent now or later. What becomes of them is heard below, whoever sends them. */
+async function give(entries: StudyEntry[], keepalive: boolean): Promise<void> {
+    const flushId = newAttemptId();
+    const named = entries.map((e) => ({ ...e, uuid: topicName(e.nodeId)?.[1] }));
+    try {
+        await giveAnswer({ kind: 'study-time', id: flushId, method: 'POST', path: '/study-time', body: { flushId, entries: named }, subject: `study-time:${flushId}` }, { keepalive });
+    } catch { /* refused: their topics are gone, and the minutes with them */ }
 }
+
+/** How a page learns today's total when it has counted nothing. */
+async function ask(): Promise<void> {
+    const deviceDay = todayStr();
+    try {
+        const r = await api.sendStudyTime({ flushId: newAttemptId(), entries: [] });
+        today = { date: r.date, ms: r.todayMs };
+        askedOn = deviceDay;
+        changed();
+    } catch { /* asked again by the next flush */ }
+}
+
+/** Hand over what has been counted. `leaving`: this page may not come back, so nothing is waited for. */
+function flush({ leaving = false } = {}): Promise<void> {
+    if (flushing && !leaving) return flushing;
+    const down = serverDown();
+    const since = Date.now() - lastFlushAt;
+    // Below zero: the clock was put back.
+    if (down && !leaving && since >= 0 && since < KEEP_EVERY_MS) return Promise.resolve();
+    const entries = clock.take();
+    // Nothing counted, and today's total is not known, or is of the day before:
+    // a page left open past midnight. Once per device date, for a server whose
+    // day stays different (another time zone, a wrong clock).
+    const unknown = today ? today.date !== todayStr() && askedOn !== todayStr() : shown;
+    if (!entries.length && (down || leaving || !unknown)) return Promise.resolve();
+    lastFlushAt = Date.now();
+    const mine: Promise<void> = (entries.length ? give(entries, leaving) : ask()).finally(() => { if (flushing === mine) flushing = null; });
+    flushing = mine;
+    return mine;
+}
+
+onAnswerSettled(({ answer, outcome, reply }) => {
+    if (answer.kind !== 'study-time' || outcome !== 'recorded') return;
+    const r = reply as StudyTimeFlushResult | undefined;
+    if (!r) {
+        // Counted there, and its reply came apart on the way.
+        if (today) today = { ...today, ms: today.ms + sumForDay(entriesOf(answer), today.date) };
+    } else if (!today || r.date !== today.date) {
+        today = { date: r.date, ms: r.todayMs };
+    } else {
+        // Two may be on their way at once, and the replies cross.
+        today = { ...today, ms: Math.max(today.ms, r.todayMs) };
+    }
+    changed();
+});
 
 function install() {
     if (installed || typeof window === 'undefined') return;
@@ -171,16 +192,19 @@ export function useStudyClock(
     }, [enabled, nodeId, activity, layer]);
 }
 
-/** Today's total with what is counted but not yet sent, or null until the server has answered once. */
+const entriesOf = (a: { body: Record<string, unknown> }) => (Array.isArray(a.body.entries) ? a.body.entries as StudyEntry[] : []);
+
+/** Today's total with what the server does not have yet, or null until it has answered once. */
 function liveToday(): number | null {
     if (!today) return null;
-    const unanswered = [...clock.pending(), ...(sending?.batch.entries ?? []), ...(unsent?.entries ?? [])];
-    return today.ms + sumForDay(unanswered, today.date);
+    const unanswered = allAnswers().filter(a => a.kind === 'study-time').flatMap(entriesOf);
+    return today.ms + sumForDay([...clock.pending(), ...unanswered], today.date);
 }
 
 const subscribe = (l: () => void) => {
     listeners.add(l);
-    return () => { listeners.delete(l); };
+    const kept = onAnswersChange(l);
+    return () => { listeners.delete(l); kept(); };
 };
 
 /**
@@ -191,7 +215,8 @@ const subscribe = (l: () => void) => {
 export function useStudyTimeToday(): number | null {
     useEffect(() => {
         install();
-        if (!today) void flush({ ask: true });
+        shown = true;
+        if (!today) void flush();
     }, []);
     return useSyncExternalStore(subscribe, () => {
         const ms = liveToday();

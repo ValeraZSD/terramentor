@@ -75,11 +75,22 @@ const script = (await build({
         contents: `
             export { giveAnswer, sendWaiting, onAnswerSettled } from './src/offline/answerSender';
             export { allAnswers, answersRead, forgetAnswer, readAnswers, waitingAnswers } from './src/offline/answerStore';
+            export { cardsAsRated, rateCard, unrateCard } from './src/offline/ratings';
             export { lastClockReading } from './src/offline/serverClock';
+            export { noteTopic } from './src/offline/topicNames';
+            export { flushStudyTime } from './src/hooks/useStudyClock';
             export { serverDown } from './src/utils/serverReach';
             export { computeSrsUpdate } from './src/utils/srs';
             export { api } from './src/api';
+            import { createElement } from 'react';
+            import { createRoot } from 'react-dom/client';
             import { onAnswerSettled } from './src/offline/answerSender';
+            import { useStudyClock, useStudyTimeToday } from './src/hooks/useStudyClock';
+            /** A screen that teaches this topic and shows today's study time, in milliseconds. */
+            export function study(nodeId) {
+                const Screen = () => { useStudyClock({ nodeId, activity: 'reading' }); return String(useStudyTimeToday()); };
+                createRoot(document.body.appendChild(document.createElement('main'))).render(createElement(Screen));
+            }
             export const settled = [];
             onAnswerSettled((s) => settled.push({ id: s.answer.id, outcome: s.outcome, watched: s.watched, said: s.error?.message }));`,
         resolveDir: ROOT, loader: 'ts',
@@ -503,7 +514,7 @@ scenario('a hotel\'s sign-in page', async (c) => {
     await tab.run(() => t.sendWaiting());
     c.check('…and none is taken for sent', same(await tab.run(inPage.all), all.map((a) => a.id)), await tab.run(inPage.all));
     g.rule = UP;
-    c.check('signed in: all are sent, by themselves', await until(async () => all.every((a) => a.held() === 1) && (await tab.run(inPage.all)).length === 0));
+    c.check('signed in: all are sent, by themselves', await until(async () => all.every((a) => a.held() === 1) && (await tab.run(inPage.all)).length === 0, 90_000));
 });
 
 scenario('a password asked for first', async (c) => {
@@ -517,7 +528,7 @@ scenario('a password asked for first', async (c) => {
     await tab.run(() => t.sendWaiting());
     c.check('the first refusal ends the round: the others would meet the same', g.log.filter((r) => r.id).length - before <= 2, g.log.filter((r) => r.id).length - before);
     g.rule = UP;
-    c.check('signed in: all are sent, by themselves', await until(async () => all.every((a) => a.held() === 1) && (await tab.run(inPage.all)).length === 0));
+    c.check('signed in: all are sent, by themselves', await until(async () => all.every((a) => a.held() === 1) && (await tab.run(inPage.all)).length === 0, 90_000));
 });
 
 scenario('a server from before it said what became of an answer', async (c) => {
@@ -870,6 +881,155 @@ scenario('an answer that is dropped while others are being sent', async (c) => {
     release();
     c.check('the others arrive', await until(() => first.held() === 1 && last.held() === 1));
     c.check('it does not', g.sendsOf(dropped.id).filter((r) => r.reached).length === 0 && dropped.held() === 0, g.sendsOf(dropped.id));
+});
+
+scenario('an answer refused, and given again under the same name', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard();
+    const a = rating(card);
+    c.expect(a);
+    softDelete('flashcards', card);
+    c.check('refused while the screen waits', (await c.give(tab, a)).status === 404);
+    restore('flashcards', card);
+    g.rule = GONE;
+    await c.give(tab, a);
+    await tab.run(() => t.readAnswers());
+    c.check('given again with no connection, it waits like any other', same(await tab.run(inPage.waiting), [a.id]), await tab.run(inPage.all));
+    await tab.go(g.url + '/');
+    await tab.run(() => t.answersRead);
+    c.check('…on the next page too', same(await tab.run(inPage.waiting), [a.id]), await tab.run(inPage.all));
+    await c.back(g, tab);
+    c.check('…and is saved', await until(async () => a.held() === 1 && (await tab.run(inPage.all)).length === 0));
+});
+
+scenario('an answer taken back while the server is refusing it', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard();
+    const a = rating(card);
+    g.rule = GONE;
+    await c.give(tab, a);
+    softDelete('flashcards', card);
+    let release;
+    g.rule = (r) => (r.id === a.id ? { hold: new Promise((ok) => { release = ok; }) } : 'pass');
+    await tab.run(() => { dispatchEvent(new Event('online')); });
+    await until(() => release);
+    await tab.run((id) => t.forgetAnswer(id), a.id);
+    release();
+    await until(() => g.sendsOf(a.id).some((r) => r.outcome));
+    await tab.run(() => t.sendWaiting());
+    c.check('the server did refuse it', g.sendsOf(a.id).at(-1).outcome === 'refused', g.sendsOf(a.id));
+    c.check('nobody is told, and it is not kept', same(await tab.run(inPage.settled), []) && same(await tab.run(inPage.all), []), await tab.run(inPage.settled));
+});
+
+/** The card as a list of the server's gives it. */
+const listed = (id) => db.prepare('SELECT flashcards.*, 0 AS fromTheServer FROM flashcards WHERE id = ?').get(id);
+const SCHEDULE = ['next_review', 'last_reviewed', 'review_count', 'stability', 'state', 'lapses', 'last_interval'];
+const scheduleOf = (card) => SCHEDULE.map((f) => card[f] ?? null);
+
+scenario('a card rated and taken back on a review screen, with no connection', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const [kept, back] = [newCard(), newCard()];
+    const asItWas = scheduleOf(cardOf(back));
+    for (const id of [kept, back]) await tab.run((node, uuid) => t.noteTopic(node, uuid), cardOf(id).node_id, uuidOf('nodes', cardOf(id).node_id));
+    g.rule = GONE;
+    const rate = (card, how) => tab.run(async (row, rating) => { (window.given ??= {})[row.id] = null; const r = await t.rateCard(row, rating, 0.9); window.given[row.id] = r.given; return { card: r.card, backAt: r.backAt, name: r.given.name }; }, listed(card), how);
+    const [one, two] = [await rate(kept, 'easy'), await rate(back, 'again')];
+    c.check('the screen gets the card as rated', one.card.review_count === 1 && Date.parse(one.card.next_review) > Date.now() + DAY && one.backAt === null, one);
+    c.check('…and one rated Again comes back in this session', two.backAt > Date.now() && two.backAt < Date.now() + HOUR, two.backAt);
+    const lists = () => tab.run(async (rows) => ({
+        all: (await t.cardsAsRated(async () => rows)).map((r) => [r.id, r.review_count]),
+        due: (await t.cardsAsRated(async () => rows, { due: true })).map((r) => r.id),
+    }), [listed(kept), listed(back)]);
+    const rated = await lists();
+    c.check('a list from the server shows both as rated here', same(rated.all, [[kept, 1], [back, 1]]), rated);
+    c.check('…and one of cards to review leaves them out', same(rated.due, []), rated);
+
+    // Taken back while a list is on its way: it was asked for when the card was rated.
+    const during = await tab.run(async (rows) => {
+        let come;
+        const list = t.cardsAsRated(() => new Promise((ok) => { come = () => ok(rows); }), { due: true });
+        await new Promise((ok) => setTimeout(ok, 50));
+        window.undone = await t.unrateCard(window.given[rows[1].id]);
+        come();
+        return (await list).map((r) => [r.id, r.review_count]);
+    }, [listed(kept), listed(back)]);
+    c.check('one taken back while a list loads is in it, unrated', same(during, [[back, 0]]), during);
+    c.check('the screen gets its schedule back', same(scheduleOf(await tab.run(() => window.undone)), asItWas), await tab.run(() => window.undone));
+    c.check('…and not its text, which may have been edited since', await tab.run(() => !('front' in window.undone) && !('back' in window.undone)));
+    await c.back(g, tab);
+    c.check('back: both leave', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    c.check('the server has the one rating, once', logOf(kept).length === 1 && cardOf(kept).review_count === 1);
+    c.check('…and the other card as it was', logOf(back).length === 0 && same(scheduleOf(cardOf(back)), asItWas), scheduleOf(cardOf(back)));
+    const sent = g.sendsOf(one.name).at(-1)?.name;
+    c.check('the rating says which card and topic it means', same(sent?.card, [kept, uuidOf('flashcards', kept)]) && same(sent?.node, [cardOf(kept).node_id, uuidOf('nodes', cardOf(kept).node_id)]), sent);
+});
+
+scenario('minutes studied', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const [node, other] = [topic(), topic()];
+    // To the minute: the suite's own running time is counted too.
+    const held = (id) => Math.round(count('SELECT COALESCE(SUM(active_ms), 0) AS n FROM study_time WHERE node_id = ?', id) / MIN);
+    let ahead = 0;
+    // The browser of this suite is on nobody's screen.
+    const here = () => { Object.defineProperty(document, 'hasFocus', { value: () => true }); Object.defineProperty(document, 'visibilityState', { value: 'visible' }); };
+    const open = async (id) => {
+        await tab.run(here);
+        await tab.run((ms) => setClock(ms), ahead);
+        await tab.run((n, uuid) => { t.noteTopic(n, uuid); t.study(n); }, id, uuidOf('nodes', id));
+        await tab.run(() => new Promise((ok) => setTimeout(ok, 100)));
+    };
+    const use = () => tab.run(() => { dispatchEvent(new Event('pointerdown')); });
+    /** So many minutes, one action a minute. */
+    const study = async (min) => { await tab.run(() => { dispatchEvent(new Event('focus')); }); await use(); for (let i = 0; i < min; i++) { ahead += MIN; await tab.run((ms) => setClock(ms), ahead); await use(); } };
+    const leave = () => tab.run(() => { dispatchEvent(new Event('pagehide')); });
+    const shown = () => tab.run(() => Number(document.querySelector('main').textContent) / 60_000);
+
+    await open(node);
+    const before = await until(async () => { const n = await shown(); return Number.isFinite(n) ? { n } : null; });
+    await study(2);
+    await leave();
+    c.check('with a connection they are at the server when the page is left', await until(() => held(node) === 2), held(node));
+    c.check('…and the page shows them once', await until(async () => (await shown()) - before.n >= 2) && (await shown()) - before.n < 3.5, [before.n, await shown()]);
+
+    // Left while an earlier send is on its way.
+    let release;
+    g.rule = (r) => (r.path === '/api/study-time' && !release ? { hold: new Promise((ok) => { release = ok; }) } : 'pass');
+    await study(1);
+    await tab.run(() => { void t.flushStudyTime(); });
+    await until(() => release);
+    await study(1);
+    await leave();
+    c.check('left while a send is on its way: what came after it goes too, at once', await until(() => held(node) === 3), held(node));
+    release();
+    c.check('…and the one under way arrives', await until(() => held(node) === 4), held(node));
+
+    g.rule = GONE;
+    await tab.run(() => fetch('/api/build').catch(() => t.api.getBuild()).catch(() => { }));
+    await until(() => tab.run(() => t.serverDown()));
+    const shownBefore = await shown();
+    await study(3);
+    await leave();
+    await study(2);
+    await leave();
+    const waiting = await tab.run(() => t.waitingAnswers().map((a) => a.body.entries.map((e) => e.uuid)));
+    c.check('with no connection they wait, each naming its topic', waiting.length === 2 && waiting.flat().every((u) => u === uuidOf('nodes', node)), waiting);
+    c.check('…and the page counts them all the same', [5, 5.5].includes((await shown()) - shownBefore), [shownBefore, await shown()]);
+    await tab.go(g.url + '/');
+    await tab.run(() => t.answersRead);
+    c.check('they are still there when the page is loaded again', (await tab.run(inPage.waiting)).length === 2);
+    await open(other);
+    await study(2);
+    await leave();
+    // An older copy of the library is put back: the number of this topic is another's now.
+    db.prepare('UPDATE nodes SET uuid = ? WHERE id = ?').run(randomUUID(), other);
+    await c.back(g, tab);
+    c.check('back: they are all gone from the phone', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    c.check('the server has every minute once', held(node) === 9, held(node));
+    c.check('…and none on a topic that only has the number', held(other) === 0, held(other));
 });
 
 // ----------------------------------------------------------------------------

@@ -59,6 +59,8 @@ export interface StudyTarget {
 /** Time on one topic, doing one thing, inside one UTC hour. */
 export interface StudyEntry {
     nodeId: number;
+    /** The topic's own identity, put on when the entry is handed over. */
+    uuid?: string;
     activity: StudyActivity;
     /** `YYYY-MM-DDTHH`, UTC. */
     hour: string;
