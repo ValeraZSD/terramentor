@@ -472,7 +472,7 @@ section('7. every write into a store goes through storageRoom.js');
     const screen = (f) => readFileSync(join(ROOT, 'src', f), 'utf8');
     ok('the screens a course file or material comes in by put the refusal on the notice itself',
         ['hooks/useCourseFileImport.ts', 'components/settings/LibrarySettings.tsx'].every(f => /addToast\('error', \.\.\.fileNotice\(/.test(screen(f)) && /if \(noRoom\) addToast\('error', \.\.\.noRoom\)/.test(screen(f)))
-        && screen('components/VaultPanel.tsx').includes("const [message, names] = noRoomNotice(noRoom) ?? [tr(\"Upload failed\")]"));
+        && screen('components/VaultPanel.tsx').replace(/\s+/g, ' ').includes("const [message, names] = noRoomNotice(noRoom) ?? [tr(\"Upload failed\")]; addToast('error', message, names && "));
     ok('…and the import request hands them its reason to go by', /throw Object\.assign\(new Error\(msg\), \{ data \}\)/.test(screen('api.ts').split('/import/bundle`')[1]?.slice(0, 700) ?? ''));
     const { fileNotice, noRoomNotice } = await import('../src/utils/serverText.ts');
     ok('…and any other failure keeps its title, its reason behind the press', fileNotice('Import failed', Object.assign(new Error('Full.'), { data: { reason: 'no_room' } })).join('|') === 'Full.'
