@@ -82,12 +82,14 @@ function clientTimeZone(): string | undefined {
  */
 interface AskFirst { unasked?: boolean; clock?: { stop: () => void; start: () => void } }
 async function apiFetch(url: string, init: RequestInit = {}, background = false, { unasked = false, clock }: AskFirst = {}): Promise<Response> {
+    const sentAt = performance.now();
     const res = await sendOnce(url, init, background);
     if (!needsModelPermission(res) || unasked || background) return res;
     clock?.stop();
-    const answer = await askForModel();
-    // A caller that gave up while the question was open does not get its request sent.
-    if (answer === 'allowed' && !init.signal?.aborted) {
+    const answer = await askForModel(sentAt);
+    // A caller that gave up while the question was open gets its cancel: nothing is sent, and nothing was refused.
+    if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (answer === 'allowed') {
         clock?.start();
         return sendOnce(url, init, background);
     }

@@ -9,9 +9,11 @@
 // server/modelPermission.js does until it has the yes.
 //
 //   1. A yes sends the refused request once more, and its caller sees only the
-//      answer. "Not now" gives the caller the refusal and sends nothing.
+//      answer. "Not now" gives the caller the refusal and sends nothing. One who
+//      gave up while the question was open gets its own cancel, not the refusal.
 //   2. One press, one question: requests refused together share it, and after
 //      "Not now" the rest of the same press is not asked again; the next press is.
+//      A refusal that arrives after the yes is sent again without a second one.
 //   3. A request nobody pressed for never opens it.
 //   4. A press that changes the screen first (`withModel`) starts after the
 //      yes, once, and not at all after "Not now".
@@ -50,7 +52,7 @@ for (const [k, value] of Object.entries({
 })) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
 
 // The server: `allowed` is the learner's saved yes.
-const server = { allowed: false, sent: [] };
+const server = { allowed: false, sent: [], slow: null };
 const SENTENCE = 'A yes is needed first.';
 const reply = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 globalThis.fetch = window.fetch = async (url, init = {}) => {
@@ -60,7 +62,9 @@ globalThis.fetch = window.fetch = async (url, init = {}) => {
     if (path.endsWith('/draw')) return reply(200, { size: 10, bankSize: 0, unverified: 0, minQuestions: 4, status: 'in_progress', questions: [] });
     if (!path.startsWith('/ai/')) return reply(200, {});
     server.sent.push(path);
-    if (!server.allowed) return reply(403, { error: SENTENCE, modelPermission: true }, { 'X-Model-Permission': 'needed' });
+    const allowed = server.allowed;
+    if (server.slow) await new Promise(r => { server.slow.push(r); });
+    if (!allowed) return reply(403, { error: SENTENCE, modelPermission: true }, { 'X-Model-Permission': 'needed' });
     return reply(200, { correct: true, explanation: 'marked' });
 };
 
@@ -147,6 +151,26 @@ try {
     await answer(true);
     const all = await Promise.all(together);
     check('three requests at once share one question', question.shown === 1 && all.every(r => r.value), `${question.shown} shown`);
+
+    fresh(); await press();
+    const gaveUp = new AbortController();
+    one = settled(api.repairVisual('chart', 'x', 'broken', gaveUp.signal));
+    for (let i = 0; i < 40 && !question.answer; i++) await pause(5);
+    gaveUp.abort();
+    await answer(true);
+    got = await one;
+    check('a caller that gave up meanwhile gets a cancel, and nothing is sent', got.error?.name === 'AbortError' && server.sent.length === 1, `${got.error?.name}: ${got.error?.message}`);
+    fresh(); await press();
+    const late = server.slow = [];
+    one = grade();
+    await pause(5);
+    server.slow = null;
+    const quick = grade();
+    await answer(true);
+    await quick;
+    late.forEach(go => go());
+    got = await Promise.race([one, pause(300).then(() => ({ error: 'still waiting' }))]);
+    check('a refusal that arrives after the yes opens no second question', question.shown === 1 && got.value?.correct === true, `${question.shown} shown, ${got.error}`);
 
     console.log('\n3. a request nobody pressed for');
     fresh(); await press();

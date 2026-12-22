@@ -27,6 +27,7 @@ export const needsModelPermission = (res: Response): boolean =>
 // and the next press on anything that needs the model asks again.
 let pressedAt = 0;
 let declinedAt = -1;
+let allowedAt = -1;
 if (typeof window !== 'undefined') {
     const pressed = () => { pressedAt = performance.now(); };
     window.addEventListener('pointerdown', pressed, true);
@@ -35,12 +36,14 @@ if (typeof window !== 'undefined') {
     window.addEventListener('click', pressed, true);
 }
 
-/** Ask, unless "Not now" was the answer to this same press. */
-export async function askForModel(): Promise<PermissionAnswer> {
+/** Ask, unless "Not now" was the answer to this same press, or the yes came after `sentAt`, when the refused request left. */
+export async function askForModel(sentAt = Infinity): Promise<PermissionAnswer> {
     if (!ask) return 'gone';
+    if (allowedAt >= sentAt) return 'allowed';
     if (declinedAt >= pressedAt) return 'declined';
     const answer = await ask();
     if (answer === 'declined') declinedAt = performance.now();
+    if (answer === 'allowed') allowedAt = performance.now();
     return answer;
 }
 
