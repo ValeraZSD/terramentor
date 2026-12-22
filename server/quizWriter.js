@@ -7,8 +7,9 @@
  * out of the reply as it streams, and each finished question starts its check
  * at once. The questions that fail are then asked for again, only as many as
  * are missing, in at most `MAX_EXTRA_ROUNDS` rounds and never past
- * `mostWritten` in all. A first round in which every question fails ends the
- * run: the same model on the same material would most likely fail again.
+ * `mostWritten` in all. A first round of at least `TELLING_FAILURES` questions
+ * that all fail ends the run: the same model on the same material would most
+ * likely fail again.
  *
  * What is stored, and when, is `finalizeQuiz`'s and `writeVetVerdicts`'s rule:
  * a round is saved when its reply is complete, stamped pending, and the

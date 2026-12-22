@@ -467,6 +467,8 @@ for (const together of [true, false, undefined]) {
         capped.counts === '10,5' && capped.good === 4 && capped.bank.length === 4 && !capped.error && !capped.back, said(capped));
     const split = await writeRun([[...ten.slice(0, 4), 'CONFIRM e', 'CONFIRM f', 'CONFIRM g', ...ten.slice(7)], ['DISPUTE k', 'DISPUTE l', 'DISPUTE m'], ['CONFIRM n', 'CONFIRM o']], { target: 10 });
     check('...over both rounds together: three and then two', split.counts === '10,3,2' && split.good === 9 && split.bank.length === 9 && split.steps.at(-1).ready === 9, said(split));
+    const drip = await writeRun([[...'abcdefghi'].map(c => `CONFIRM ${c}`).concat('DISPUTE j'), ['DISPUTE k'], ['DISPUTE l'], ['CONFIRM m']], { target: 10 });
+    check('...and never a third round, however few were added', drip.counts === '10,1,1' && drip.good === 9 && !drip.error, said(drip));
     const silent = await writeRun([['SILENT a', 'SILENT b', 'SILENT c', 'SILENT d'], ['CONFIRM e']]);
     check('a verifier that answers about none is asked about no more: all kept, all stamped', silent.asks.length === 1 && silent.bank?.length === 4 && silent.good === 0 && silent.steps.at(-1).ready === 0, said(silent));
     const flaky = await writeRun([['SILENT a', 'DISPUTE b', 'CONFIRM c', 'CONFIRM d'], ['CONFIRM e']]);
