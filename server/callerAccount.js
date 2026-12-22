@@ -25,8 +25,10 @@ const LSOF = '/usr/sbin/lsof';
 
 /** What lsof said. Nothing found ends with 1, which is an answer; one stopped by the time limit is not. */
 export const lsofAnswer = (err, out) => (err && typeof err.code !== 'number' ? noAnswer(err) : String(out ?? ''));
-const lsofHere = (port) => new Promise((resolve) => {
-    execFile(LSOF, ['-nP', `-iTCP:${port}`, '-Fn'], { timeout: 5000 }, (err, out) => resolve(lsofAnswer(err, out)));
+/** One account's sockets on a port: `-a` asks for both, and root would be told of every account's. */
+export const lsofArgs = (port, uid) => ['-nP', '-a', '-u', String(uid), `-iTCP:${port}`, '-Fn'];
+const lsofHere = (port, uid) => new Promise((resolve) => {
+    execFile(LSOF, lsofArgs(port, uid), { timeout: 5000 }, (err, out) => resolve(lsofAnswer(err, out)));
 });
 
 const ESTABLISHED = '01';
@@ -41,7 +43,7 @@ function procNames(address) {
 
 /**
  * @param {{ remoteAddress?: string, remotePort?: number, localPort?: number } | null | undefined} socket the server's end
- * @param {{ platform?: string, uid?: number, readProc?: (file: string) => Promise<string | null>, lsof?: (port: number) => Promise<string | null> }} [system]
+ * @param {{ platform?: string, uid?: number, readProc?: (file: string) => Promise<string | null>, lsof?: (port: number, uid?: number) => Promise<string | null> }} [system]
  */
 export async function sameAccount(socket, { platform = process.platform, uid = process.getuid?.(), readProc = read, lsof = lsofHere } = {}) {
     const { remoteAddress = '', remotePort = 0, localPort = 0 } = socket ?? {};
@@ -59,9 +61,9 @@ export async function sameAccount(socket, { platform = process.platform, uid = p
                 && (Number(f[7]) === uid || (wsl && Number(f[7]) === 0)));
     }
     if (platform === 'darwin') {
-        // Without root it lists this account's sockets only. This server's own
-        // end is one of them, so the browser's end is told by its direction.
-        const list = await lsof(remotePort);
+        // This server's own end is one of the account's sockets too, so the
+        // browser's end is told by its direction.
+        const list = await lsof(remotePort, uid);
         if (list === null) return true;
         return list.split('\n').some(l => l.startsWith('n') && l.includes(`:${remotePort}->`) && l.trimEnd().endsWith(`:${localPort}`));
     }

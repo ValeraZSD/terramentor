@@ -28,7 +28,7 @@ const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
 const { createSyncDriver, CONNECTION_SECRET } = await import(B + 'syncDriver.js');
 const { deviceId, enableSync, syncIsOn } = await import(B + 'syncChanges.js');
 const { enableMaster, isMaster, masterHello, masterPull, masterPush, restartMaster } = await import(B + 'syncMaster.js');
-const { lsofAnswer, sameAccount } = await import(B + 'callerAccount.js');
+const { lsofAnswer, lsofArgs, sameAccount } = await import(B + 'callerAccount.js');
 const { masterFiles } = await import(B + 'syncFiles.js');
 const { backupName, emptyLibrary, libraryBytes, librarySummary, takeBackup } = await import(B + 'syncLibrary.js');
 
@@ -423,6 +423,9 @@ console.log('--- whose program came back from the browser ---');
     const mine = 'p10\nf20\nn127.0.0.1:3001->127.0.0.1:50000\n';
     check('macOS: this account\'s browser', await mac(`${mine}p11\nf30\nn127.0.0.1:50000->127.0.0.1:3001\n`), true);
     check('…another account\'s: only this server\'s end is listed', await mac(mine), false);
+    let askedFor = null;
+    await sameAccount({ remoteAddress: '127.0.0.1', remotePort: 50000, localPort: 3001 }, { platform: 'darwin', uid: 0, lsof: async (...a) => { askedFor = lsofArgs(...a); return ''; } });
+    check('…a server run as root asks for its own account\'s sockets, not everyone\'s', askedFor, ['-nP', '-a', '-u', '0', '-iTCP:50000', '-Fn']);
     check('…lsof: nothing found is an answer, not installed is none, stopped by the time limit lets nobody in',
         [lsofAnswer({ code: 1 }, ''), lsofAnswer({ code: 'ENOENT' }, ''), lsofAnswer({ code: null, killed: true }, ''), lsofAnswer(null, mine)], ['', null, '', mine]);
     check('Windows does not show a command line to other accounts', await sameAccount({}, { platform: 'win32' }), true);
