@@ -53,13 +53,15 @@ const LAYER_RANK: Record<StudyLayer, number> = { page: 0, dialog: 1, session: 2 
 
 export interface StudyTarget {
     nodeId: number;
+    /** The topic's own identity, as known when the screen claimed the clock (or first learned since): its number may be another topic's later. */
+    uuid?: string;
     activity: StudyActivity;
 }
 
 /** Time on one topic, doing one thing, inside one UTC hour. */
 export interface StudyEntry {
     nodeId: number;
-    /** The topic's own identity, put on when the entry is handed over. */
+    /** The topic's own identity, from the claim the time was counted under. */
     uuid?: string;
     activity: StudyActivity;
     /** `YYYY-MM-DDTHH`, UTC. */
@@ -144,12 +146,17 @@ export function feedCardActivity(kind: string): StudyActivity | null {
 }
 
 const sameTarget = (a: StudyTarget | null, b: StudyTarget | null) =>
-    a === b || (!!a && !!b && a.nodeId === b.nodeId && a.activity === b.activity);
+    a === b || (!!a && !!b && a.nodeId === b.nodeId && a.uuid === b.uuid && a.activity === b.activity);
+
+const entryKey = (e: { nodeId: number; uuid?: string; activity: StudyActivity; hour: string }) =>
+    `${e.nodeId}|${e.uuid ?? ''}|${e.activity}|${e.hour}`;
 
 export interface StudyClock {
     /** Add or update a claim. A claim keeps its place in the stack when updated. */
     claim(id: number, target: StudyTarget | null, layer: StudyLayer, now: number): void;
     release(id: number, now: number): void;
+    /** Give every claim and entry that has no identity yet the one `of` knows. One it has is kept. */
+    name(of: (nodeId: number) => string | undefined): void;
     /** The learner did something: a key, a tap, a scroll, a playing video. */
     act(now: number): void;
     /** The window stopped being in front of them. Counts up to now, then stops. */
@@ -184,13 +191,14 @@ export function createStudyClock(): StudyClock {
         return top ? top.target : null;
     };
 
-    const credit = (target: StudyTarget, from: number, to: number) => {
-        for (const { hour, ms } of splitByHour(from, to)) {
-            const key = `${target.nodeId}|${target.activity}|${hour}`;
-            const prev = counted.get(key);
-            if (prev) prev.ms += ms;
-            else counted.set(key, { nodeId: target.nodeId, activity: target.activity, hour, ms });
-        }
+    const add = (entry: StudyEntry) => {
+        const prev = counted.get(entryKey(entry));
+        if (prev) prev.ms += entry.ms;
+        else counted.set(entryKey(entry), entry);
+    };
+
+    const credit = ({ nodeId, uuid, activity }: StudyTarget, from: number, to: number) => {
+        for (const { hour, ms } of splitByHour(from, to)) add({ nodeId, ...(uuid ? { uuid } : {}), activity, hour, ms });
     };
 
     const restart = (now: number) => {
@@ -227,7 +235,9 @@ export function createStudyClock(): StudyClock {
     };
 
     return {
-        claim(id, target, layer, now) {
+        claim(id, wanted, layer, now) {
+            // A copy of its own: `name` writes on it.
+            const target = wanted && { ...wanted };
             const existing = claims.find(c => c.id === id);
             if (existing) {
                 existing.target = target;
@@ -242,6 +252,16 @@ export function createStudyClock(): StudyClock {
             if (i < 0) return;
             claims.splice(i, 1);
             retarget(now);
+        },
+        name(of) {
+            // A claim's target is the one its segments hold, so both have it.
+            for (const { target } of claims) if (target && !target.uuid) target.uuid = of(target.nodeId);
+            for (const [key, e] of [...counted]) {
+                const uuid = e.uuid ? undefined : of(e.nodeId);
+                if (!uuid) continue;
+                counted.delete(key);
+                add({ ...e, uuid });
+            }
         },
         act,
         leave(now) {
@@ -265,12 +285,7 @@ export function createStudyClock(): StudyClock {
             return out;
         },
         restore(entries) {
-            for (const e of entries) {
-                const key = `${e.nodeId}|${e.activity}|${e.hour}`;
-                const prev = counted.get(key);
-                if (prev) prev.ms += e.ms;
-                else counted.set(key, { ...e });
-            }
+            for (const e of entries) add({ ...e });
         },
     };
 }

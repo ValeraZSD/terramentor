@@ -38,7 +38,7 @@ export interface Settled { answer: WaitingAnswer; outcome: 'recorded' | 'refused
 const PATIENCE_MS = 2_500;
 /** Longest pause between two tries, for one answer or for all. */
 const LONGEST_PAUSE_MS = 10 * 60_000;
-/** After so many tries the learner is told that a server which is there does not write: about half a minute. */
+/** After so many tries the learner is told that a server which is there does not write: half a minute of pauses, less where a sign of a better connection cuts them short. */
 const STUCK_AFTER = 4;
 /** How long a refused answer is asked about again. */
 const REFUSED_FOR_MS = 30 * 24 * 60 * 60_000;
@@ -57,7 +57,7 @@ export function onAnswerSettled(fn: (s: Settled) => void): () => void {
 }
 
 const unkept = new Set<(answer: WaitingAnswer) => void>();
-/** Told of an answer that waits and that this device would not store: it lasts as long as the page. */
+/** Told of an answer that waits and that this device has refused to store: it lasts as long as the page. */
 export function onAnswerUnkept(fn: (answer: WaitingAnswer) => void): () => void {
     unkept.add(fn);
     return () => { unkept.delete(fn); };
@@ -125,6 +125,7 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome !== 'recorded' && sent.outcome !== 'refused') return;
     // Taken back while it was on its way: its refusal is nobody's business now.
     if (sent.outcome === 'refused' && !isHeld(answer.id)) return;
+    if (sent.outcome === 'refused') askedAgain.add(answer.id);
     if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
     else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedAt: Date.now() });
     for (const l of listeners) try { l({ answer, watched, ...sent }); } catch (e) { console.error('[answers] a listener failed:', e); }
@@ -157,12 +158,13 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
     };
     const down = serverDown();
     if (!down) onFirstSend(answer.id, true);
+    const written = writeAnswer(answer);
     // A disk that is slow to say so does not keep the learner: the first copy is there.
-    const stored = inTime(writeAnswer(answer), () => hasFirstCopy(answer.id));
+    const stored = inTime(written, () => hasFirstCopy(answer.id));
     const waits = async (): Promise<Given<T>> => {
-        const kept = await stored;
-        if (!kept && !QUIET.has(answer.kind)) for (const l of unkept) l(answer);
-        return { saved: false, stored: kept };
+        // Said once the device has refused it. One that is slow may store it yet.
+        if (!QUIET.has(answer.kind)) void written.then(() => { if (isOnlyHere(answer.id)) for (const l of unkept) l(answer); });
+        return { saved: false, stored: await stored };
     };
     if (down) return waits();
     sending.add(answer.id);
@@ -187,7 +189,7 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
 
 const failures = new Map<string, number>();
 const notBefore = new Map<string, number>();
-/** Refused answers sent once more by this page: a topic may have come back out of the bin. */
+/** Answers refused since this page opened: it asks no more about them. The next start does, for a topic may have come back out of the bin. */
 const askedAgain = new Set<string>();
 let stops = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -241,7 +243,7 @@ async function pass(): Promise<void> {
     else if (next < Infinity) again(next);
 }
 
-/** Run `work` while no other tab does the same. A tab that keeps the others waiting this long is asleep. */
+/** Run `work` while no other tab does the same. One that keeps the others waiting this long is asleep, or has much to send: then both send, and the server counts once. */
 async function alone(work: () => Promise<void>): Promise<void> {
     const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
     if (!locks) return work();

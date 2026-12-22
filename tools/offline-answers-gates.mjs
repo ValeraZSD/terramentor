@@ -97,19 +97,33 @@ const bundle = (await esbuild.build({
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const gone = () => { throw new TypeError('Failed to fetch'); };
 
+/** An IndexedDB that holds these answers and takes so many ms to open: what src/offline/answerDisk.ts uses of one. */
+function diskOf(answers, ms) {
+    const rows = new Map(answers.map((a) => [a.id, a]));
+    const store = {
+        getAll: () => ({ result: [...rows.values()] }),
+        put: (a) => { rows.set(a.id, a); return {}; },
+        delete: (id) => { rows.delete(id); return {}; },
+    };
+    const db = { close() { }, transaction: () => { const tx = { objectStore: () => store }; setTimeout(() => tx.oncomplete?.(), 0); return tx; } };
+    return { open: () => { const asked = { result: db }; setTimeout(() => asked.onsuccess?.(), ms); return asked; } };
+}
+
 /**
  * A fresh page. `net.mode`: 'up' (the server answers: `net.routes[path]`, else
  * {}) or 'gone' (every request rejects as Chrome does). `net.log` holds every
  * request with its method and parsed body. `storage` seeds localStorage, as a
- * reload of the same browser would find it.
+ * reload of the same browser would find it, and `disk` the IndexedDB of
+ * `diskOf`, which jsdom does not have.
  */
-function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
+function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
     const d = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = d.window;
     for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, v);
     w.matchMedia = (q) => ({ matches: q === '(pointer: fine)', media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } takeRecords() { return []; } };
+    if (disk) w.indexedDB = disk;
     w.scrollTo = () => { };
     w.HTMLElement.prototype.scrollIntoView = function () { };
     w.HTMLElement.prototype.scrollBy = function () { };
@@ -421,17 +435,19 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     p.close();
 }
 {
-    // The start's send of a kept answer and a feed load run at once. The
-    // stream was composed before the send landed, so it serves the card again.
-    const race = async (status) => {
+    // The send of an answer, one kept from before or one given now, and a feed
+    // load run at once. The stream was composed before the send landed, so it
+    // serves the card again.
+    const race = async (status, now = false) => {
         let answerSend, answerFeed;
         const routes = {
             [CONSUME]: () => new Promise(r => { answerSend = () => r(status === 200 ? json({ ok: true, stats: STATS }) : json({ error: 'Card not found' }, status)); }),
             '/api/feed': () => new Promise(r => { answerFeed = () => r(json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true })); }),
         };
-        const p = page({ storage: { [KEPT_KEY]: JSON.stringify([keptFeed('race1', QCARD.key)]) }, routes });
+        const p = page({ storage: now ? {} : { [KEPT_KEY]: JSON.stringify([keptFeed('race1', QCARD.key)]) }, routes });
         await p.wait(50);
         let loading;
+        if (now) await p.g.act(async () => { void p.g.useStore.getState().consumeFeedCard(QCARD.key, keptFeed('race2', QCARD.key).payload); });
         await p.g.act(async () => { loading = p.g.useStore.getState().loadFeed(); });
         await p.wait(30);
         await p.g.act(async () => { answerSend?.(); });
@@ -446,9 +462,78 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     const refused = await race(404);
     check('a kept answer refused while the feed loads leaves its card open, not done',
         refused.fired && !refused.done, JSON.stringify(refused));
+    const gone = await race(404, true);
+    check('...and so does one given now, which is not kept after its refusal', gone.fired && !gone.done, JSON.stringify(gone));
     const saved = await race(200);
     check('control: one saved while the feed loads is done on the stream composed before it landed',
         saved.fired && saved.done, JSON.stringify(saved));
+}
+{
+    // What is on the disk when the page opens, and the stream that serves its card.
+    const waits = { id: 'disk1', seq: 1, kind: 'feed', method: 'POST', path: '/feed/consume', body: { ...keptFeed('disk1', QCARD.key).payload }, subject: `feed:${QCARD.key}`, shown: { correct: true, answer: '4' } };
+    const routes = { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true }), [CONSUME]: () => json({ error: 'busy' }, 500) };
+    const load = async (disk) => {
+        const p = page({ disk, routes });
+        await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+        const done = !!p.g.useStore.getState().feedDone[QCARD.key];
+        p.close();
+        return done;
+    };
+    check('an answer that is on the disk alone: a feed loaded before the disk was read shows its card done', await load(diskOf([waits], 300)));
+    check('...and one the computer has refused leaves its card open after a reload', !await load(diskOf([{ ...waits, refused: 'Card not found', refusedAt: Date.now() }], 0)));
+    check('control: with nothing on the disk the card is open', !await load(diskOf([], 300)));
+}
+{
+    // Refused, then given once more on the same card, and kept this time.
+    const p = page({ routes: { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true }), [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
+    const give = () => p.g.act(async () => { await p.g.useStore.getState().consumeFeedCard(QCARD.key, keptFeed('twice1', QCARD.key).payload); });
+    await give();
+    check('refused while the learner is there: nothing is kept', p.kept().length === 0 && !p.g.useStore.getState().feedDone[QCARD.key]);
+    p.net.routes[CONSUME] = () => json({ error: 'busy' }, 500);
+    await give();
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    check('...given again under the same name and kept: a stream loaded since shows the card done', p.kept().length === 1 && !!p.g.useStore.getState().feedDone[QCARD.key], `${p.kept().length} kept`);
+    p.close();
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- a feed composed before the answers that wait here ---');
+{
+    // The computer answers, and cannot write just now: what was given stays here
+    // while the stream comes in as it was without it.
+    const busy = () => json({ error: 'database is locked' }, 500);
+    const HOUR = 3600e3;
+    const iso = (t) => new Date(t).toISOString();
+    const flash = (id) => ({ key: `flashcard:${id}`, kind: 'flashcard', isNew: false, card: { id, front: 'f', back: 'b', project_id: 1, node_id: 5, state: 2, review_count: 2, stability: 3, next_review: iso(Date.now() - 48 * HOUR), last_reviewed: iso(Date.now() - 96 * HOUR) } });
+    const rated = (id, seq, next) => ({ id: `rating${id}`, seq, kind: 'rating', method: 'PUT', path: `/ai/flashcards/${id}`, subject: `card:${id}`, at: Date.now() - HOUR, body: { rating: 3 },
+        shown: { state: 2, stability: 9, review_count: 3, last_reviewed: iso(Date.now() - HOUR), next_review: next } });
+    const later = iso(Date.now() + 72 * HOUR), sooner = iso(Date.now() - 50 * 60e3);
+    const waiting = [
+        { id: 'asked1', seq: 1, kind: 'pre-questions', method: 'POST', path: '/feed/nodes/5/pre-questions', subject: 'pre-questions:5', body: { outcome: 'answered', items: [] } },
+        rated(31, 2, later), rated(32, 3, sooner),
+    ];
+    const preQuestions = [{ question: MCQ(0), ref: null }];
+    const items = [{ ...LCARD, preQuestions }, { ...LCARD, key: 'lesson:13', feedItemId: 13, nodeId: 6, preQuestions }, flash(31), flash(32), flash(33)];
+    const p = page({
+        storage: Object.fromEntries(waiting.map(a => [`terramentor.answer.${a.id}`, JSON.stringify(a)])),
+        routes: {
+            '/api/feed/nodes/5/pre-questions': busy, '/api/ai/flashcards/31': busy, '/api/ai/flashcards/32': busy,
+            '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items, exhausted: true }),
+        },
+    });
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    await p.wait(30);
+    const { feedCards, feedDone } = p.g.useStore.getState();
+    const of = (key) => feedCards.find(c => c.key === key);
+    check('fixture: the answers wait and the whole stream is in', p.kept().length === 3 && feedCards.length === items.length, `${p.kept().length} kept, ${feedCards.length} cards`);
+    check('opening questions answered here are not asked again', of('lesson:12') && !of('lesson:12').preQuestions, JSON.stringify(of('lesson:12')?.preQuestions));
+    check('control: another topic still asks its own', of('lesson:13')?.preQuestions?.length === 1, JSON.stringify(of('lesson:13')?.preQuestions));
+    check('a card rated here onto a later day is done, with the date of its rating', feedDone['flashcard:31'] && of('flashcard:31')?.card.next_review === later && of('flashcard:31').card.review_count === 3,
+        `${!!feedDone['flashcard:31']} ${of('flashcard:31')?.card.next_review}`);
+    check('a card rated here that is due again is asked again, from where its rating left it', !feedDone['flashcard:32'] && of('flashcard:32')?.card.next_review === sooner && of('flashcard:32').card.stability === 9,
+        `${!!feedDone['flashcard:32']} ${of('flashcard:32')?.card.next_review}`);
+    check('control: a card not rated here is as the computer sent it', !feedDone['flashcard:33'] && of('flashcard:33')?.card.review_count === 2, JSON.stringify(of('flashcard:33')?.card));
+    p.close();
 }
 
 // ---------------------------------------------------------------------------

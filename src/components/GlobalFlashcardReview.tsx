@@ -35,6 +35,7 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { RATING_ORDER, RATING_STYLES as DIFFICULTY_CONFIG } from './flashcards/ratingStyles';
 import { ContentLang } from '../utils/contentLang';
+import { uiLocale } from '../utils/locale';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
@@ -206,16 +207,18 @@ function CardChip({ tone, children }: { tone: ChipTone; children: React.ReactNod
 }
 
 /**
- * "in about 4 minutes" — the only place in this app that counts DOWN.
+ * "in 4 minutes" — the only place in this app that counts DOWN.
  *
- * Rounded up and hedged on purpose: the exact second is not information the
- * learner can act on, and a countdown ticking through 0:03, 0:02 invites them to
- * sit and watch it, which is precisely the behaviour the learn-ahead limit
- * exists to avoid.
+ * Rounded up to whole minutes on purpose: the exact second is not information
+ * the learner can act on, and a countdown ticking through 0:03, 0:02 invites
+ * them to sit and watch it, which is precisely the behaviour the learn-ahead
+ * limit exists to avoid. Intl writes the whole phrase in the interface
+ * language ("in 4 Minuten", "4분 후", "через 4 минуты"), so every translation
+ * of the sentence places it as a time adverb, never next to its own "in".
  */
 function readyIn(at: number, now: number): string {
     const mins = Math.max(1, Math.ceil((at - now) / 60_000));
-    return mins === 1 ? 'in about a minute' : `in about ${mins} minutes`;
+    return new Intl.RelativeTimeFormat(uiLocale(), { numeric: 'always' }).format(mins, 'minute');
 }
 
 /** Higher difficulty = harder card (the app's 0-5 display value, derived from
