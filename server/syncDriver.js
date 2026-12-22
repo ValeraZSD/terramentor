@@ -33,7 +33,7 @@ import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { askMaster, firstCopyOf, queueUnknownRows, queueWholeLibrary, replaceRound, roundState, setFirstCopy, syncRound } from './syncDevice.js';
-import { fileRound, fileState } from './syncFiles.js';
+import { HELD_FILE_REASONS, fileRound, fileState } from './syncFiles.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
 import { isMaster } from './syncMaster.js';
@@ -118,8 +118,8 @@ export function createSyncDriver(deps) {
         error: null,
         failures: 0,
         retryAt: null,
-        // Lines a full library held: tried again on this clock, since no edit
-        // or news may come to start a round when room is made.
+        // Lines or files the account had no room for: tried again on this
+        // clock, since no edit or news may come to start a round when room is made.
         heldRetryAt: null,
         lastAttemptAt: null,
         lastRound: null,
@@ -182,7 +182,7 @@ export function createSyncDriver(deps) {
                 s.retryAt = null;
                 s.offline = null;
                 s.error = null;
-                s.heldRetryAt = s.notices.has('library_full') ? now() + HELD_RETRY_MS : null;
+                s.heldRetryAt = s.notices.has('library_full') || s.lastRound?.held || s.files?.local.some(f => HELD_FILE_REASONS.includes(f.reason)) ? now() + HELD_RETRY_MS : null;
             } catch (err) {
                 const f = failureOf(err);
                 if (f.kind === 'stopped') return;
@@ -235,7 +235,8 @@ export function createSyncDriver(deps) {
             : await syncRound(db, master, { now: now(), askOnNewMaster: true });
         // Counted before the file step: rows already applied stay applied
         // when the files fail, and the screens must still reload.
-        if (rows.applied > 0) s.changes++;
+        // A replace changes this library also when the account's is empty.
+        if (rows.applied > 0 || rows.swapped) s.changes++;
         if (rows.paused) {
             if (rows.paused.refused === 'master_changed') return survey(master, { replaced: true });
             s.paused = rows.paused;
@@ -403,11 +404,18 @@ export function createSyncDriver(deps) {
         return { keep: taken.keep, drop() { taken.drop(); s.backup = before; } };
     }
 
-    async function keepComputer(master, { replace }) {
+    async function keepComputer(master, { replace, asked = null }) {
         if (replace) {
             // A summary that named no library cannot show which one the
             // person chose to replace: nothing is sent, they are asked again.
             if (typeof s.choiceMaster !== 'string') return survey(master, { replaced: false });
+            // The counts on the screen can be a minute old. A library that
+            // grew or shrank since is not the one the person agreed to replace.
+            const there = await master.summary();
+            if (asked && there?.master === s.choiceMaster && movedFrom(asked.there, there)) {
+                askAgain(asked, there);
+                return;
+            }
             const backup = backupHere();
             try {
                 // Until it answers, an emptied account may be this computer's own doing.
@@ -432,7 +440,12 @@ export function createSyncDriver(deps) {
     }
 
     /** `empty`: this computer holds a library, and the account's takes its place. */
-    async function keepAccount(master, { empty }) {
+    async function keepAccount(master, { empty, asked = null }) {
+        if (asked && holdsLibrary(asked.there)) {
+            // Emptied since the counts on the screen: nobody chose nothing over this library.
+            const there = await master.summary();
+            if (there?.master === s.choiceMaster && !holdsLibrary(there)) { askAgain(asked, there); return; }
+        }
         startCopy(empty ? 'replace' : 'down');
         await round(master);
     }
@@ -607,12 +620,13 @@ export function createSyncDriver(deps) {
     /** "Keep this computer's library" or "Keep my account's library". */
     function choose(keep, question) {
         if (!s.choice || !['computer', 'account'].includes(keep) || question !== s.choice.question || s.running) return { refused: 'nothing_to_choose' };
+        const asked = s.choice;
         s.choice = null;
         // The client is made inside the job: run() makes the abort signal a
         // Turn off cuts the request under way with.
         run('choose', () => {
             const master = client();
-            return keep === 'computer' ? keepComputer(master, { replace: true }) : keepAccount(master, { empty: true });
+            return keep === 'computer' ? keepComputer(master, { replace: true, asked }) : keepAccount(master, { empty: true, asked });
         });
         return { ok: true };
     }
@@ -706,17 +720,7 @@ export function createSyncDriver(deps) {
                 await run('recount', () => survey(client(), { replaced: true }));
                 return;
             }
-            const counts = countsOf(there);
-            // Reviews move with every card studied on a phone: no sign of a library on its way.
-            const held = ['courses', 'topics', 'cards', 'files'];
-            const here = librarySummary(db);
-            const moved = held.some(k => counts[k] !== asked.there[k] || here[k] !== asked.here[k]);
-            const arriving = asked.arriving || held.some(k => counts[k] > (asked.there[k] ?? 0));
-            // Other numbers than the ones on the screen: another question, for a click on its way.
-            s.choice = { ...asked, question: moved ? nextQuestion() : asked.question, here, there: counts, arriving };
-            const kept = askedOf();
-            const empty = !holdsLibrary(there);
-            if (kept && (!!kept.arriving !== arriving || !!kept.empty !== empty)) amend({ arriving, empty });
+            askAgain(asked, there);
         } catch (err) {
             // Removed in the account: neither press could work. Anything else
             // leaves the counts as they are, and a press says what is wrong.
@@ -724,11 +728,32 @@ export function createSyncDriver(deps) {
         }
     }
 
+    // Reviews move with every card studied on a phone: no sign of a library on its way.
+    const HELD_COUNTS = ['courses', 'topics', 'cards', 'files'];
+    const movedFrom = (was, is) => HELD_COUNTS.some(k => is[k] !== was[k]);
+
+    /** The open question over what both sides hold now. */
+    function askAgain(asked, there) {
+        const counts = countsOf(there);
+        const here = librarySummary(db);
+        const moved = movedFrom(asked.there, counts) || movedFrom(asked.here, here);
+        const arriving = asked.arriving || HELD_COUNTS.some(k => counts[k] > (asked.there[k] ?? 0));
+        // Other numbers than the ones on the screen: another question, for a click on its way.
+        s.choice = { ...asked, question: moved ? nextQuestion() : asked.question, here, there: counts, arriving };
+        const kept = askedOf();
+        const empty = !holdsLibrary(there);
+        if (kept && (!!kept.arriving !== arriving || !!kept.empty !== empty)) amend({ arriving, empty });
+    }
+
     async function checkNews() {
+        // An answer that comes after Turn off and a new connection is about the old key.
+        const conn = s.connection;
         try {
-            const m = await client().news(deviceId(db));
+            const m = await client(conn).news(deviceId(db));
+            if (s.connection !== conn) return;
             if (m?.mark != null && m.mark !== s.mark) kick('news');
         } catch (err) {
+            if (s.connection !== conn) return;
             const f = failureOf(err);
             if (f.kind === 'not_connected') s.removed = true;
             else if (f.kind === 'offline' || f.kind === 'later') {

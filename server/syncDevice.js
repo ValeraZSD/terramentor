@@ -561,8 +561,8 @@ export function queueUnknownRows(db, { at = isoOf(Date.now()) } = {}) {
 function removeAllButInbox(db) {
     for (const t of [...WIRE_TABLES].reverse()) {
         const wanted = `SELECT row_key FROM sync_inbox WHERE tbl = '${t}' AND body IS NOT NULL`;
-        if (t !== 'settings') { db.prepare(`DELETE FROM "${t}" WHERE uuid IS NULL OR uuid NOT IN (${wanted})`).run(); continue; }
-        for (const k of db.prepare(`SELECT key FROM settings WHERE key NOT IN (${wanted})`).pluck().all()) {
+        if (t !== 'settings') { cached(db, `DELETE FROM "${t}" WHERE uuid IS NULL OR uuid NOT IN (${wanted})`).run(); continue; }
+        for (const { key: k } of cached(db, `SELECT key FROM settings WHERE key NOT IN (${wanted})`).all()) {
             if (settingScope(k) === 'library') removeHere(db, 'settings', k);
         }
     }
@@ -613,7 +613,7 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
         throw err;
     }
     backup?.keep();
-    return { ...tally, ...out, restored: false, clockWarning: clockIsOff(hello) };
+    return { ...tally, ...out, swapped: true, restored: false, clockWarning: clockIsOff(hello) };
 }
 
 // ---- the round --------------------------------------------------------------------------------

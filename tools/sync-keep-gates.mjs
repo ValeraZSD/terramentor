@@ -444,6 +444,32 @@ console.log('--- turned off with the question open, then on again ---');
         check('what was asked cannot be read: nothing sent, and asked again once it can', [during, askedState(c)], [['error', []], ['choose', true, true, 0]]);
     }
     {
+        // The account keeps filling between the counts on the screen and the press.
+        const m = master(), c = computer(m);
+        course(m.db, 'Account course');
+        course(c.db, 'Mine');
+        await c.sync();
+        course(m.db, 'Came since');
+        await c.choose('computer');
+        check('pressed on counts that moved since: nothing replaced, asked again over the new ones', [askedState(c), names(m.db), names(c.db), c.backups()],
+            [['choose', false, true, 2], ['Account course', 'Came since'], ['Mine'], []]);
+        await c.choose('computer');
+        check('…and that answer stands', [c.status().phase, names(m.db)], ['idle', ['Mine']]);
+    }
+    {
+        // An empty account takes this library's place: no row comes, yet every course goes.
+        const m = master(), c = computer(m);
+        course(m.db, 'Account course');
+        course(c.db, 'Mine');
+        await c.sync();
+        emptyLibrary(m.db);
+        const before = c.status().changes;
+        await c.choose('account');
+        check('the account emptied since the counts on the screen: this library stays, asked again', [askedState(c), names(c.db)], [['choose', false, false, 0], ['Mine']]);
+        await c.choose('account');
+        check('an empty library kept from the account: the screens are told to read again', [names(c.db), c.status().changes - before], [[], 1]);
+    }
+    {
         // Emptied on the site while the question was open: nobody replaced it.
         const m = master(), c = computer(m);
         course(m.db, 'Account course');

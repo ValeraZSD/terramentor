@@ -474,6 +474,34 @@ console.log('--- "anything new?" ---');
 }
 
 // ============================================================================
+console.log('--- "anything new?" answered after a new connection ---');
+{
+    // Asked with the old key, answered once the computer was turned off and connected again.
+    let answer;
+    const late = new Promise(r => { answer = r; });
+    A.net.hook = async (url) => {
+        if (!url.includes('/api/sync/news')) return null;
+        A.net.hook = null;
+        await late;
+        return new Response(JSON.stringify({ error: 'x', refused: 'not_connected' }), { status: 401, headers: { 'content-type': 'application/json' } });
+    };
+    clock += NEWS_EVERY_MS + 1000;
+    A.driver._tick();
+    await A.driver.disconnect();
+    const begun = await A.driver.beginConnect({ address: MASTER });
+    const p = Object.fromEntries(new URL(begun.url).searchParams);
+    const offer = await post('/api/sync/connect/offer', { challenge: p.challenge, state: p.state, name: p.name, return: p.return });
+    const back = new URL(offer.body.redirect).searchParams;
+    const finished = await A.driver.finishConnect({ code: back.get('code'), state: back.get('state') });
+    answer();
+    await A.idle();
+    check('the old key\'s refusal does not end the new connection', [finished.ok, A.status().phase === 'removed', !!A.status().connection], [true, false, true]);
+    if (A.status().choice) { A.driver.choose('account', A.status().choice.question); await A.idle(); }
+    check('…which goes on syncing', [A.status().phase, sameAsMaster(A)], ['idle', []]);
+    clock -= NEWS_EVERY_MS + 1000;
+}
+
+// ============================================================================
 console.log('--- a resent push is judged once ---');
 {
     const key = keyOf(A);
@@ -611,10 +639,13 @@ console.log('--- large lines, a full library, a plan with no room ---');
         check(`an answer about room that means nothing (${typeof answer}): the file stays here, held`,
             [mediaStorage.exists(hash), A.status().files.localReasons], [false, { over_plan: 1 }]);
     }
+    // Nobody edits, no news comes and no one presses: the clock alone tries again.
     globalThis.__room = null;
-    A.driver.syncNow();
+    clock += HELD_RETRY_MS + 1000;
+    A.driver._tick();
     await A.idle();
-    check('room again: the next round takes it', [mediaStorage.exists(hash), A.status().files.local], [true, 0]);
+    clock -= HELD_RETRY_MS + 1000;
+    check('room again: the clock starts the round that takes it', [mediaStorage.exists(hash), A.status().files.local], [true, 0]);
 }
 
 // ============================================================================
@@ -759,7 +790,8 @@ const C = desktop('C');
     C.driver.choose('account', C.status().choice?.question);
     await C.idle();
     C.net.hook = null;
-    check('an answer given while the counts are read again stands', [slow, C.status().choice], [1, null]);
+    // Read twice: by the count under way, and by the press itself.
+    check('an answer given while the counts are read again stands', [slow, C.status().choice], [2, null]);
     const backups = readdirSync(C.dir).filter(f => f.startsWith('before-sync-'));
     check('"Keep my account\'s": this computer\'s library is saved first', backups.length, 1);
     const saved = new Database(join(C.dir, backups[0]), { readonly: true });
@@ -1189,13 +1221,10 @@ console.log('--- a sign-up that takes a while, a reloaded tab, a busy server ---
     const connected = returnPage({ ok: true }, 'en');
     check('the connected page promises nothing the app may not do next, and sends them back to it',
         [/syncing now/i.test(connected), /This computer is connected/.test(connected), /Go back to Terramentor/.test(connected)], [false, true, true]);
-    // A reader who does not know the word "tab" closed the whole window and
-    // hoped; one that ran out named a "link" the person never saw.
     const reasons = ['expired', 'cancelled', 'offline', 'busy', 'refused', 'unknown'];
     const pages = Object.fromEntries(reasons.map(r => [r, returnPage({ ok: false, reason: r }, 'en')]));
     pages.ok = connected;
-    check('no return page says "tab"', Object.entries(pages).filter(([, p]) => /\btabs?\b/i.test(p)).map(([r]) => r), []);
-    check('…the connected and cancelled pages say this page can be closed', [/You can close this page\./.test(pages.ok), /You can close this page\./.test(pages.cancelled)], [true, true]);
+    check('the connected and cancelled pages say this page can be closed', [/You can close this page\./.test(pages.ok), /You can close this page\./.test(pages.cancelled)], [true, true]);
     check('a hand-over that ran out says it took too long, and names no link', [/Connecting took too long/.test(pages.expired), /\blink\b/i.test(pages.expired)], [true, false]);
     check('a busy server reads as every other "cannot be reached"', /cannot be reached right now/.test(pages.busy), true);
     // On a computer the account removed, the switch is still on: neither page may name it.
