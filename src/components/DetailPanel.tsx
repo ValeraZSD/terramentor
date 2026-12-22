@@ -16,7 +16,7 @@ import TopicEvidence from './evidence/TopicEvidence';
 import TopicLesson from './TopicLesson';
 import StatusBadge from './StatusBadge';
 import ExternalSearchButton from './ExternalSearchButton';
-import { FileText, Circle, Clock, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck, Loader2 } from 'lucide-react';
+import { FileText, Circle, CircleDot, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { uiLocale } from '../utils/locale';
@@ -430,7 +430,7 @@ export default function DetailPanel() {
                                     <div className="flex gap-1">
                                         {[
                                             { value: 'not_started', icon: Circle, color: 'text-slate-400', title: hasOwnWork ? t("Not started — not while it has your answers or cards met") : t("Not started") },
-                                            { value: 'in_progress', icon: Clock, color: 'text-blue-500', title: t("In progress") },
+                                            { value: 'in_progress', icon: CircleDot, color: 'text-blue-500', title: t("In progress") },
                                             { value: 'completed', icon: CheckCircle, color: 'text-green-500', title: t("Completed") },
                                             { value: 'skipped', icon: MinusCircle, color: 'text-slate-500 dark:text-slate-400', title: t("Skipped — moved on without proving it") }
                                         ].map(({ value, icon: Icon, color, title }) => (
@@ -512,7 +512,6 @@ export default function DetailPanel() {
                                     </div>
 
                                     <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                                        <Clock className="w-3.5 h-3.5 shrink-0" />
                                         <span>{formatDateShort(node.scheduled_start!)} &mdash; {formatDateShort(node.scheduled_end!)}</span>
                                     </div>
 

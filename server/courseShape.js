@@ -24,6 +24,7 @@ import { generateResponse } from './ai.js';
 import { promptTitle } from './citations.js';
 import { shapeBlock } from './sourceMaterial.js';
 import { SHORT } from './shortCourses.js';
+import { onlyShortFits } from './courseTime.js';
 
 export const COURSE_SHAPES = Object.freeze(['short', 'phased']);
 
@@ -44,6 +45,18 @@ export function shapeByChoice(choice, words = []) {
     return shapeByBounds({ words: total })
         ? { shape: 'phased', by: 'bounds', words: total }
         : { shape: 'short', by: 'learner', words: total };
+}
+
+/**
+ * The judged shape by the course's date (courseTime.js): on Auto, a date with
+ * room for less than the smallest course in phases makes it a short one that
+ * uses that room (`by: 'date'`; `fill` only when the model judged the subject
+ * bigger than it, not when nothing was judged). A size the learner picked stands, and so does
+ * material too long for one level.
+ */
+export function shapeByDate(choice, judged, time) {
+    if (choice !== 'auto' || judged.shape !== 'phased' || judged.by === 'bounds' || !onlyShortFits(time)) return judged;
+    return { ...judged, shape: 'short', by: 'date', fill: judged.by === 'model' };
 }
 
 /** The shape a reply names, or null: `{"shape": "short"}`, in a fence or not. */

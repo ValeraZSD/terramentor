@@ -146,13 +146,12 @@ if (typeof fitTitle === 'function') {
     check('a short name never costs more than a long one',
         widths.every(w => FORMS.indexOf(form(title(w, 60))) <= FORMS.indexOf(form(title(w, 502)))));
 }
-// The project name is cut inside its own line (ui/OwnLine), so the h1's own
-// scrollWidth is only the cut width: read there, every long name "fitted",
-// the search was centred and a phone showed "Astronomy…".
-const h1Title = /<h1[^>]*>\s*\{[^}]*<OwnLine>/.test(layout);
-const measuresLine = /\(h1\.querySelector\('\[data-own-line\]'\) \?\? h1\)\.scrollWidth/.test(layout);
-check('the title is measured at its full length inside its own line', !h1Title || measuresLine,
-    h1Title ? 'the h1 holds an OwnLine but the bar reads the h1\'s own scrollWidth' : '');
+// The course name wraps onto a second line, so its scrollWidth as drawn is only
+// the room it was given: read there, every long name "fitted", the search was
+// centred and the name was squeezed beside empty space.
+check('the title is measured at its full length, on one line',
+    /whiteSpace = 'nowrap';\s*const w = el\.scrollWidth;\s*el\.style\.whiteSpace = was;/.test(layout) && /h1 \? oneLine\(h1\) : 0/.test(layout),
+    'Layout.tsx reads the h1 as it is wrapped');
 
 console.log('\n--- how the bar is drawn ---');
 const wide = layout.slice(layout.indexOf(') : (<>'), layout.indexOf('</header>'));
