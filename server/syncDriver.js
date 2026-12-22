@@ -176,7 +176,7 @@ export function createSyncDriver(deps) {
             } catch (err) {
                 const f = failureOf(err);
                 if (f.kind === 'stopped') return;
-                if (f.kind === 'not_connected') { s.removed = true; s.offline = null; return; }
+                if (f.kind === 'not_connected') { s.removed = true; s.choice = null; s.offline = null; return; }
                 s.failures++;
                 const wait = Math.max(BACKOFF_MS[Math.min(s.failures, BACKOFF_MS.length) - 1], err?.retryAfterMs ?? 0);
                 s.retryAt = now() + wait;
@@ -293,7 +293,9 @@ export function createSyncDriver(deps) {
             // question and before either library is touched.
             met = await askMaster(db, master, { now: now() });
             s.paused = met.paused ?? null;
-            if (met.paused) return;
+            // The pause is what the screen has to say; the question is asked
+            // again once it is over (`asked`).
+            if (met.paused) { s.choice = null; return; }
             there = await master.summary();
         } finally { s.checking = false; }
         if (!there || typeof there !== 'object') throw new SyncHttpError('failed', 'the master did not say what it holds');
@@ -303,13 +305,17 @@ export function createSyncDriver(deps) {
         // The master's id, which a replace names back (routes/sync.js).
         s.choiceMaster = typeof there.master === 'string' ? there.master : null;
         // Replaced from elsewhere and empty now: the other computer's library
-        // may be on its way there, so this one never goes up unasked.
-        if (holdsLibrary(here) && (holdsLibrary(there) || replaced)) {
+        // may be on its way there, so this one never goes up unasked. A
+        // question opened and not answered is written down (`asked`, until
+        // `startCopy`), or a restart would forget there was one.
+        const before = askedOf();
+        if (holdsLibrary(here) && (holdsLibrary(there) || replaced || before)) {
+            replaced = replaced || !!before?.replaced || !holdsLibrary(there) || (!!before?.master && !!s.choiceMaster && before.master !== s.choiceMaster);
+            setMeta(db, 'asked', JSON.stringify({ master: s.choiceMaster, replaced }));
             // `question`: a press names the one it answers, so a click on a
             // screen not yet redrawn never replaces a library it did not show.
             // `arriving`: what the account holds may be part of a library.
-            s.question = Math.max(s.question + 1, now());
-            s.choice = { question: s.question, here, there: countsOf(there), replaced, arriving: replaced };
+            s.choice = { question: nextQuestion(), here, there: countsOf(there), replaced, arriving: replaced };
             s.lastNewsAt = now();
             return;
         }
@@ -322,6 +328,10 @@ export function createSyncDriver(deps) {
         }
         return keepAccount(master, { empty: false });
     }
+
+    const askedOf = () => { try { return JSON.parse(metaOf(db, 'asked') ?? 'null'); } catch { return null; } };
+
+    const nextQuestion = () => (s.question = Math.max(s.question + 1, now()));
 
     function backupHere() {
         // A second backup within the same millisecond (a replace refused, then
@@ -527,7 +537,7 @@ export function createSyncDriver(deps) {
     }
 
     /** "Keep this computer's library" or "Keep my account's library". */
-    function choose(keep, question = s.choice?.question) {
+    function choose(keep, question) {
         if (!s.choice || !['computer', 'account'].includes(keep) || question !== s.choice.question || s.running) return { refused: 'nothing_to_choose' };
         s.choice = null;
         // The client is made inside the job: run() makes the abort signal a
@@ -622,13 +632,18 @@ export function createSyncDriver(deps) {
         try {
             const there = await client().summary();
             if (s.choice !== asked || s.running) return;
-            if (typeof there?.master === 'string' && there.master !== s.choiceMaster) {
+            if (typeof there?.master !== 'string') return;
+            if (there.master !== s.choiceMaster) {
                 await run('recount', () => survey(client(), { replaced: true }));
                 return;
             }
             const counts = countsOf(there);
-            const grew = Object.keys(counts).some(k => counts[k] > (asked.there[k] ?? 0));
-            s.choice = { ...asked, here: librarySummary(db), there: counts, arriving: asked.arriving || grew };
+            // Reviews move with every card studied on a phone: no sign of a library on its way.
+            const held = ['courses', 'topics', 'cards', 'files'];
+            const moved = held.some(k => counts[k] !== asked.there[k]);
+            const grew = held.some(k => counts[k] > (asked.there[k] ?? 0));
+            // Other numbers than the ones on the screen: another question, for a click on its way.
+            s.choice = { ...asked, question: moved ? nextQuestion() : asked.question, here: librarySummary(db), there: counts, arriving: asked.arriving || grew };
         } catch (err) {
             // Removed in the account: neither press could work. Anything else
             // leaves the counts as they are, and a press says what is wrong.

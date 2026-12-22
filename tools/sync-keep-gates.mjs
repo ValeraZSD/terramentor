@@ -90,7 +90,7 @@ function computer(m, db = open()) {
     const c = { db, dir, driver: make() };
     c.restart = () => { c.driver = make(); };
     c.sync = async () => { c.driver.syncNow(); await c.driver._idle(); };
-    c.choose = async (keep) => { const r = c.driver.choose(keep); await c.driver._idle(); return r; };
+    c.choose = async (keep) => { const r = c.driver.choose(keep, c.driver.status().choice?.question); await c.driver._idle(); return r; };
     c.status = () => c.driver.status();
     c.backups = () => readdirSync(dir).filter(f => f.startsWith('before-sync-')).sort();
     return c;

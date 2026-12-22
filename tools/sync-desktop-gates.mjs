@@ -723,14 +723,27 @@ const C = desktop('C');
         [C.status().phase, C.status().choice.there.courses, C.status().choice.here.courses, C.net.requests.slice(asks)],
         ['choose', there + 1, 2, ['GET /api/sync/summary']]);
     check('…an account that grew meanwhile may still be filling', [st.choice.arriving, C.status().choice.arriving], [false, true]);
-    check('…and it is the same question: an answer to it counts', C.status().choice.question, st.choice.question);
-    check('an answer that is no answer is refused', C.driver.choose('both'), { refused: 'nothing_to_choose' });
+    check('…and an answer to the counts from before is refused', [C.driver.choose('computer', st.choice.question), C.status().phase], [{ refused: 'nothing_to_choose' }, 'choose']);
+    // A card studied elsewhere moves the reviews alone: the same question, no library on its way.
+    const asked = C.status().choice.question;
+    C.net.hook = async (url, o) => {
+        if (!url.endsWith('/api/sync/summary')) return null;
+        const r = await fetch(url, o);
+        const body = await r.json();
+        return new Response(JSON.stringify({ ...body, reviews: body.reviews + 1 }), { status: r.status, headers: { 'content-type': 'application/json' } });
+    };
+    clock += NEWS_EVERY_MS + 1000;
+    C.driver._tick();
+    await C.idle();
+    C.net.hook = null;
+    check('…a review alone leaves the question as it is', C.status().choice.question, asked);
+    check('an answer that is no answer is refused', C.driver.choose('both', C.status().choice?.question), { refused: 'nothing_to_choose' });
     // Answered while the count is under way: the late counts do not ask again.
     clock += NEWS_EVERY_MS + 1000;
     let slow = 0;
     C.net.hook = async (url) => { if (url.includes('/api/sync/summary')) { slow++; await new Promise(r => setTimeout(r, 100)); } return null; };
     C.driver._tick();
-    C.driver.choose('account');
+    C.driver.choose('account', C.status().choice?.question);
     await C.idle();
     C.net.hook = null;
     check('an answer given while the counts are read again stands', [slow, C.status().choice], [1, null]);
@@ -757,7 +770,7 @@ const C = desktop('C');
     F.net.hook = null;
     check('a course made while the account was asked: the question, not a quiet download', [F.status().phase, F.status().choice?.here.courses], ['choose', 1]);
     check('…the counts shown carry no server id', Object.keys(F.status().choice?.there ?? {}).includes('master'), false);
-    F.driver.choose('account');
+    F.driver.choose('account', F.status().choice?.question);
     await F.idle();
     check('…kept the account\'s: the course made meanwhile is in the backup', readdirSync(F.dir).filter(f => f.startsWith('before-sync-')).length, 1);
 }
@@ -773,15 +786,15 @@ const E = desktop('E');
     await browserConnect(E);
     check('…and a third', E.status().phase, 'choose');
     const masterBefore = masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get();
-    D.driver.choose('computer');
+    D.driver.choose('computer', D.status().choice?.question);
     await D.idle();
     const masterAfter = masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get();
     const masterBackups = () => readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-')).length;
-    E.driver.choose('computer');
+    E.driver.choose('computer', E.status().choice?.question);
     await E.idle();
     check('"Keep this computer\'s" over counts another computer replaced since: nothing replaced, asked again',
         [E.status().phase, E.status().choice?.replaced, E.status().choice?.there.courses, sameAsMaster(D), masterBackups()], ['choose', true, 1, [], 1]);
-    E.driver.choose('account');
+    E.driver.choose('account', E.status().choice?.question);
     await E.idle();
     check('…then keeping the account\'s takes D\'s library', sameAsMaster(E), []);
     // A round that met the old master in its hello: its pushes and pulls are refused, not taken into the new library.
@@ -812,7 +825,7 @@ const E = desktop('E');
     };
     await browserConnect(G);
     const sentBefore = G.net.requests.length;
-    G.driver.choose('computer');
+    G.driver.choose('computer', G.status().choice?.question);
     await G.idle();
     G.net.hook = null;
     check('a summary naming no account library: no replace is sent, the question stays',
@@ -839,6 +852,33 @@ const E = desktop('E');
     check('…an answer to the old one is refused, and nothing is replaced',
         [H.driver.choose('computer', first.question), H.driver.choose('account', NaN), H.status().phase, H.net.requests.length],
         [{ refused: 'nothing_to_choose' }, { refused: 'nothing_to_choose' }, 'choose', pressesBefore]);
+    // Closed and opened again with the question unanswered, and the account
+    // still empty: asked again, never sent up as if the account were new.
+    const summaryOf = (more) => async (url, o) => {
+        if (!url.endsWith('/api/sync/summary')) return null;
+        const r = await fetch(url, o);
+        return new Response(JSON.stringify({ ...await r.json(), master: 'someone-elses-library', ...more }), { status: r.status, headers: { 'content-type': 'application/json' } });
+    };
+    const empty = { courses: 0, topics: 0, cards: 0, reviews: 0, files: 0 };
+    H.net.hook = summaryOf(empty);
+    H.restart();
+    const restarted = H.net.requests.length;
+    H.driver.syncNow();
+    await H.idle();
+    check('…the app restarted before an answer, the account empty: asked again, nothing sent',
+        [H.status().phase, H.status().choice?.replaced, H.status().choice?.there.courses, H.net.requests.slice(restarted).includes('POST /api/sync/push')], ['choose', true, 0, false]);
+    // The account's side moves to another version while it asks.
+    H.net.hook = async (url, o) => url.endsWith('/api/sync/hello')
+        ? new Response(JSON.stringify({ refused: 'update_needed', side: 'sender' }), { headers: { 'content-type': 'application/json' } })
+        : summaryOf({ ...empty, master: 'a-third-library' })(url, o);
+    clock += NEWS_EVERY_MS + 1000;
+    H.driver._tick();
+    await H.idle();
+    check('…paused for an update: the screen says that, not a question that cannot be answered', [H.status().phase, H.status().choice], ['paused', null]);
+    H.net.hook = summaryOf({ ...empty, master: 'a-third-library' });
+    H.driver.syncNow();
+    await H.idle();
+    check('…and the question is back once the pause is over', H.status().phase, 'choose');
     // Removed in the account while it asks: neither press could work.
     H.net.hook = async (url) => url.endsWith('/api/sync/summary') ? new Response(JSON.stringify({ error: 'no' }), { status: 401, headers: { 'content-type': 'application/json' } }) : null;
     clock += NEWS_EVERY_MS + 1000;
@@ -860,7 +900,7 @@ const E = desktop('E');
     await A.idle();
     check('every other computer is asked again before it sends anything', [A.status().phase, A.status().choice?.replaced, A.status().choice?.there.courses], ['choose', true, 1]);
     check('…and sent nothing meanwhile', masterSummary().courses, 1);
-    A.driver.choose('account');
+    A.driver.choose('account', A.status().choice?.question);
     await A.idle();
     check('it took the account\'s library', sameAsMaster(A), []);
     check('one replace, one backup on the master', readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-')).length, 1);
@@ -1027,7 +1067,7 @@ console.log('--- a sign-up that takes a while, a reloaded tab, a busy server ---
         const cut = () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }));
         if (o.signal?.aborted) cut(); else o.signal?.addEventListener('abort', cut);
     }));
-    W.driver.choose('computer');
+    W.driver.choose('computer', W.status().choice?.question);
     while (!held) await new Promise(r => setTimeout(r, 5));
     const off = W.driver.disconnect();
     const how = await Promise.race([off.then(() => 'cut'), new Promise(r => setTimeout(() => r('waited'), 2000))]);
