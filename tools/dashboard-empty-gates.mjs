@@ -91,7 +91,7 @@ const PIN_CLOCK = `(() => {
     window.Date = Pinned;
 })()`;
 
-async function show(dashboard, extra = {}) {
+async function show(dashboard, extra = {}, verdict = null) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -105,6 +105,7 @@ async function show(dashboard, extra = {}) {
     useStore.setState({
         currentProjectId: 1, projects: [{ ...project, ...extra }], dashboardData: { ...base, ...dashboard }, dashboardLoading: false,
         loadDashboard: async () => ({ success: true }),
+        ...(verdict ? { paceData: { verdict } } : {}),
         _navigate: (to) => { went.push(to); },
     });
     const root = mount(w.document.getElementById('root'));
@@ -167,6 +168,28 @@ section('the states that were already right stay as they were');
     const s = await show({ stats: { ...base.stats, totalNodes: 4, completedNodes: 4, progressPercent: 100 } }, { topic_count: 4 });
     check('every topic closed: "All caught up!" is still the message', s.text().includes('All caught up!'));
     check('…and the no-topics message is not shown', !s.text().includes('No topics yet.'));
+    s.close();
+}
+
+// ---------------------------------------------------------------------------
+// The share is rounded, so 199 topics of 200 read 100%: whether the course is
+// finished is the verdict's word, and only without one the share's.
+section('the finish date agrees with whether the course is finished');
+{
+    const past = day(-3);
+    const verdict = (band) => ({ band, deadline: past, daysLeft: -3, open: band === 'done' ? 0 : 1 });
+    const stats = { ...base.stats, totalNodes: 200, completedNodes: 199, progressPercent: 100 };
+    const course = { topic_count: 200, deadline: past };
+    const row = (s) => s.doc.querySelector('[data-pace-here]')?.textContent ?? null;
+
+    let s = await show({ stats: { ...stats, completedNodes: 200 } }, course, verdict('done'));
+    check('finished, its date gone by: no row asks to finish by it', row(s) === null, String(row(s)));
+    s.close();
+    s = await show({ stats }, course, verdict('passed'));
+    check('one topic open at a rounded 100%: its date is said to have passed', /has passed/.test(row(s) ?? ''), String(row(s)));
+    s.close();
+    s = await show({ stats: { ...stats, completedNodes: 100, progressPercent: 50 } }, course, verdict('passed'));
+    check('half finished: its date is said to have passed', /has passed/.test(row(s) ?? ''), String(row(s)));
     s.close();
 }
 

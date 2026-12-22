@@ -39,10 +39,10 @@ export function CourseStanding({ projectId, done, percent, verdict, deadline, on
         : verdictLine(judged, t, num));
 
     const today = todayStr();
+    // The share is rounded, so the verdict says whether every topic is done.
+    const finished = judged ? judged.band === 'done' : percent === 100;
     // "Finish by" a day already gone is no plan: the date is said as passed, once.
-    const passed = !!deadline && deadline < today && percent < 100;
-    // A finished course has no date left to pick.
-    const showDate = !!deadline || percent < 100;
+    const passed = !!deadline && deadline < today && !finished;
 
     return (
         <DashboardSection
@@ -60,8 +60,8 @@ export function CourseStanding({ projectId, done, percent, verdict, deadline, on
             ) : (
                 <p className="text-body text-secondary">{t("Nothing finished yet. Your progress shows here after your first finished topic.")}</p>
             )}
-            {/* The row's own padding stands on the card's, so its words start where the bar does. */}
-            {showDate && <div data-pace-here="" className="-mx-gutter">
+            {/* A finished course has no date left to meet. The row's own padding stands on the card's, so its words start where the bar does. */}
+            {!finished && <div data-pace-here="" className="-mx-gutter">
                 <ListRow
                     data-row="finish-date"
                     icon={deadline ? <CalendarDays aria-hidden="true" /> : <CalendarPlus aria-hidden="true" />}
