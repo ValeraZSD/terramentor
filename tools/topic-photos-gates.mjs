@@ -171,14 +171,14 @@ let markDown = 0;
 /** A marking answer that says nothing of the photo's subject or of whether a
  *  mark is needed gets both here: a subject that fills the photo, marks that are. */
 const withSubject = (text, user) => {
-    const line = /^LOOK AT: (.*)$/m.exec(user)?.[1];
+    const line = /^LOOK AT: (.*)$/m.exec(user)?.[1]?.slice(0, 60).replace(/\S+$/, '').trim();
     let reply;
     try { reply = JSON.parse(text); } catch { return text; }
     if (!Array.isArray(reply?.marks) || !reply.marks.length) return text;
     const unit = reply.marks.every(m => [m.right, m.bottom, m.x, m.y].every(n => n == null || n <= 1)) ? 1 : 1000;
     return JSON.stringify({
         subject: { left: 0.05 * unit, top: 0.05 * unit, right: 0.95 * unit, bottom: 0.95 * unit }, ...reply,
-        // ...and that the lesson's line names each part, in words it copied from there.
+        // ...and that the lesson's line names each part, in the first words of it.
         marks: reply.marks.map(m => ({ needed: true, words: line, ...m })),
     });
 };
@@ -1875,6 +1875,13 @@ ok('a photo whose marking call keeps failing is sent three times at most while t
     const wholeBird = await answerTo([{ kind: 'box', left: 200, top: 200, right: 440, bottom: 440, label: 'Great tit' }]);
     ok('marks in a form the app cannot read leave the photo for a later run; readable ones it turns down mark it with none',
         otherKeys === null && inPixels === null && same(wholeBird, []), JSON.stringify({ otherKeys, inPixels, wholeBird }));
+    // The lesson's line says "The cap.": a mark on another part goes, and an
+    // answer that leaves the words out of every mark was not understood.
+    const tail = (words) => ({ kind: 'arrow', x: 640, y: 520, label: 'Tail', words });
+    const words = { other: await answerTo([tail('long tail')]), named: (await answerTo([tail('cap')]))?.length,
+        none: await answerTo([tail(null)]), dots: await answerTo([tail('...')]), one: (await answerTo([tail(null), { ...tail('cap'), label: 'Cap' }]))?.map?.(m => m.label) };
+    ok('a mark on a part the lesson does not name is dropped; an answer that names no part in the lesson\'s words leaves the photo for a later run',
+        same(words, { other: [], named: 1, none: null, dots: null, one: ['Cap'] }), JSON.stringify(words));
     // A part the model calls plain to see gets no mark, and no second look is paid for.
     calls = [];
     const plain = await answerTo([{ kind: 'arrow', x: 640, y: 520, label: 'Breast', needed: false }]);
@@ -2014,6 +2021,11 @@ choiceReply = undefined;
     const named = ['dougong bracket-sets', 'Bracket sets', 'the roof', '\u98fe\u308a', 'green window panel', 'roof gate', '', '...', undefined, 7].map(w => said(w));
     ok('a part the lesson\'s line does not name gets no mark; one it names keeps it, in any language',
         same(named, [1, 1, 1, 1, 0, 0, 0, 0, 0, 0]) && said(undefined, '') === 1, JSON.stringify(named));
+    const jaLine = '\u53cd\u308a\u8fd4\u3063\u305f\u5c4b\u6839\u3068\u8ed2\u4e0b\u306e\u7d44\u7269\u3001\u77f3\u306e\u57fa\u58c7\u3001\u6731\u8272\u306e\u67f1\u306b\u6ce8\u76ee\u3057\u307e\u3057\u3087\u3046\u3002';
+    const wholeWords = [said('ear', 'The crest appears dark.'), said('ear', 'The dark ear.'), said('mass'), said(line), said('\u7d44\u7269', jaLine), said(jaLine, jaLine),
+        said('\uc9c0\ubd95', '\uc9c0\ubd95\uc758 \uace1\uc120\uc744 \ubcf4\uc138\uc694.')];
+    ok('...a word is matched whole where the script sets spaces, and the whole line names no one part',
+        same(wholeWords, [0, 1, 0, 0, 1, 0, 1]), JSON.stringify(wholeWords));
     const far = need(tiny, [part('Spots', 450, 480, 100), part('Throat', 460, 410, 50)]);
     const [tailX, tailY, tipX, tipY] = far?.[0]?.at ?? [];
     ok('on a small subject nothing is drawn over it: one arrow, from outside it, to the part\'s middle',

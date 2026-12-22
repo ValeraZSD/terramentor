@@ -39,6 +39,13 @@ const EDGE = 0.04;
 /** How far outside a small subject an arrow starts, and the longest arrow drawn to get there. */
 const CLEAR = 0.06;
 const ARROW_LONGEST = 0.5;
+/** The longest a part's name may be in the lesson's own words. Longer is a
+ *  sentence (the whole line, copied), which names no one part. */
+const NAMED_MAX = 64;
+/** Scripts that set no space between words, or join endings to them (Korean),
+ *  say as much in fewer characters. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const NAMED_MAX_UNSPACED = 24;
 /** The way from a part to each side an arrow may come from. */
 const SIDES = Object.freeze({ left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] });
 
@@ -278,8 +285,12 @@ const onPhoto = (nums, scale) => nums.every(n => Number.isFinite(n) && n / scale
  * known kind, its numbers on the photo, a name), is empty, or says of every part that it needs none. A list with none
  * (another key for the box, pixels) was not understood: that is no answer,
  * where marks understood and turned down by `cleanMarks` are "nothing to mark".
+ * Nor was one asked for the words of `shows` whose needed marks carry none:
+ * `neededMarks` would drop them all, and the photo would stay unmarked for good.
  */
-export function readableMarks(list) {
+export function readableMarks(list, { shows = '' } = {}) {
+    const needed = list.filter(saysNeeded);
+    if (shows && needed.length && !needed.some(m => wordsOf(m.words).length)) return false;
     const scale = scaleOf(list);
     return !list.length || list.every(m => m?.needed === false) || list.some(m => MARK_KINDS.includes(m?.kind) && typeof m.label === 'string' && onPhoto(numbersOf(m), scale));
 }
@@ -289,13 +300,22 @@ function fractionsOf(nums, scale) {
     return onPhoto(nums, scale) ? nums.map(n => clamp01(n / scale)) : null;
 }
 
+/** True when the model said plainly that a mark is needed. */
+const saysNeeded = (m) => m?.needed === true || m?.needed === 'true';
+/** The words of a text, each as `nameKey` compares it. */
+const wordsOf = (text) => (typeof text === 'string' ? text.split(/[^\p{L}\p{M}\p{N}]+/u).map(nameKey).filter(Boolean) : []);
+
 /** True when a mark's `words`, the lesson's own for its part, stand in `shows`,
  *  the line that says what to look at: each of them, in any order. A model asked
- *  for the parts named there may still mark another (a door, a window). */
+ *  for the parts named there may still mark another (a door, a window).
+ *  A word is matched whole ("ear" does not stand in "appears"); in a script
+ *  that sets no spaces, anywhere in the line. Another form of a word does not
+ *  count: the model is asked to copy, and a part it misnames goes unmarked. */
 function namedIn(shows, words) {
-    const line = nameKey(shows);
-    const keys = typeof words === 'string' ? words.slice(0, RAW_LABEL_MAX).split(/\s+/).map(nameKey).filter(Boolean) : [];
-    return keys.length > 0 && keys.every(k => line.includes(k));
+    const keys = wordsOf(words);
+    if (!keys.length || words.trim().length > (UNSPACED.test(words) ? NAMED_MAX_UNSPACED : NAMED_MAX)) return false;
+    const line = nameKey(shows), there = new Set(wordsOf(shows));
+    return keys.every(k => there.has(k) || (UNSPACED.test(k) && line.includes(k)));
 }
 
 /**
@@ -318,7 +338,7 @@ export function neededMarks(reply, { shows = '' } = {}) {
     const small = !known || (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) < SMALL_SUBJECT;
     const marks = [];
     for (const m of list) {
-        if (m?.needed !== true && m?.needed !== 'true') continue;
+        if (!saysNeeded(m)) continue;
         if (shows && !namedIn(shows, m.words)) continue;
         if (m.kind === 'arrow') { marks.push(m); continue; }
         const at = fractionsOf(numbersOf(m), scale);
