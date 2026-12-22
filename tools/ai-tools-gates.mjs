@@ -1126,7 +1126,13 @@ const setList = plannerWeb.slice(plannerWeb.indexOf('The keys you may set'), pla
 check('theme offers the two modes and nothing else', /- theme — light \| dark/.test(setList));
 check('the tint is offered as its own key', /- theme_tint —/.test(setList));
 check('warm and black are named as tints, not as themes',
-    /"Warm"\/"sepia" is a cream page/.test(setList) && !/light \| warm \| dark \| black/.test(setList));
+    /"cream" and "sepia" are warm, "OLED" is black/.test(setList) && !/light \| warm \| dark \| black/.test(setList));
+// The chip shows the word in the marker, so an answer that said "cream" over a
+// marker that said "warm" named two colours. One name per page colour.
+const tintLine = setList.split('\n').find(l => l.startsWith('- theme_tint')) || '';
+const tintNames = (tintLine.match(/a colour name \(([^)]*)\)/)?.[1] || '').split(', ');
+check('each page colour is offered under one name', tintNames.includes('warm') && tintNames.includes('black') && !['cream', 'sepia', 'oled'].some(w => tintNames.includes(w)), tintNames.join());
+check('…and the answer calls it by the name it set', /call the colour by the name you set/.test(tintLine), tintLine);
 
 section('a query that is the schema\'s own word is not a search');
 // A model asked for "dark mode, OLED tint" can call search_web with
