@@ -63,8 +63,8 @@ export function PhaseProgress({ milestones }: { milestones: DashboardMilestone[]
                     const isActive = idx === activeIndex;
                     const title = (
                         <span className={`min-w-0 text-sm ${oneRow ? 'max-w-[22rem] truncate' : 'block break-words'} ${isActive
-                            ? 'font-semibold text-slate-900 dark:text-white'
-                            : 'font-medium text-slate-700 dark:text-slate-200'}`}
+                            ? 'font-semibold text-strong'
+                            : 'font-medium text-normal'}`}
                             title={milestone.title}
                         >
                             {milestone.title}
@@ -72,8 +72,8 @@ export function PhaseProgress({ milestones }: { milestones: DashboardMilestone[]
                     );
                     const count = (
                         <span className={`shrink-0 text-xs font-medium tabular-nums ${isActive
-                            ? 'text-slate-700 dark:text-slate-200'
-                            : 'text-slate-500 dark:text-slate-400'}`}
+                            ? 'text-normal'
+                            : 'text-muted'}`}
                         >
                             {t("{{completed}} of {{count}} topics finished", {
                                 completed: milestone.completed,
@@ -88,7 +88,7 @@ export function PhaseProgress({ milestones }: { milestones: DashboardMilestone[]
                             className={`relative rounded-xl px-3 ${oneRow
                                 ? 'col-span-3 grid grid-cols-subgrid items-center py-2'
                                 : 'py-2.5'} ${isActive
-                                ? 'bg-accent/10 dark:bg-accent/20 ring-1 ring-accent/50'
+                                ? 'bg-accent/10 ring-1 ring-accent/50'
                                 : ''}`}
                         >
                             {isActive && (
@@ -161,12 +161,12 @@ const PhaseBar = memo(function PhaseBar({ milestone, isActive, selectedNodeId, o
                                 /* Skipped is CLOSED, so it must out-ink an
                                    unfinished tick while staying out of the
                                    emerald that means proven. */
-                                ? 'bg-slate-600 dark:bg-slate-300'
-                                : 'bg-emerald-500 dark:bg-emerald-500')
+                                ? 'bg-mark'
+                                : 'bg-emerald-500')
                             : PROGRESS_TRACK
                         } ${segment.id === selectedNodeId
-                            ? 'ring-2 ring-inset ring-slate-700 dark:ring-white'
-                            : 'hover:ring-2 hover:ring-inset hover:ring-slate-700 dark:hover:ring-white'
+                            ? 'ring-2 ring-inset ring-selected'
+                            : 'hover:ring-2 hover:ring-inset hover:ring-selected'
                         }`}
                     >
                         {/* With larger buttons a tick is a 44px block, wide
@@ -178,7 +178,7 @@ const PhaseBar = memo(function PhaseBar({ milestone, isActive, selectedNodeId, o
                         {largerUi && (
                             <span data-tick-name aria-hidden="true" className={`truncate px-1.5 text-xs font-medium ${segment.completed
                                 ? (segment.skipped ? 'text-white dark:text-slate-900' : 'text-slate-900')
-                                : 'text-slate-900 dark:text-white'}`}
+                                : 'text-strong'}`}
                             >
                                 {segment.title}
                             </span>

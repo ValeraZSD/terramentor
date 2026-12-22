@@ -472,8 +472,8 @@ export interface LiveTreeNode {
 }
 
 /** What decided a new course's size (server/courseShape.js); 'learner' = the
- *  New course form's Size row. */
-export type ShapeBy = 'bounds' | 'model' | 'fallback' | 'learner';
+ *  New course form's Size row, 'date' = its deadline is too near for phases. */
+export type ShapeBy = 'bounds' | 'model' | 'fallback' | 'learner' | 'date';
 
 /** The New course form's Size row (server/courseSize.js SIZE_CHOICES). */
 export type SizeChoice = 'auto' | 'short' | 'medium' | 'full';
@@ -1164,6 +1164,8 @@ export const api = {
     // Authoring with an external chat model. Nothing here calls a model: the
     // server only assembles the prompt text and, later, merges the reply the
     // learner brings back.
+    /** The study week and pace a new course with a deadline is sized with. */
+    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null }>('/pace/new-course'),
     outlineBrief: (fields: OutlineBriefFields) =>
         request<{ prompt: string }>('/authoring/outline-brief', { method: 'POST', body: JSON.stringify(fields) }),
     authoringPhases: (projectId: number) =>
@@ -2368,9 +2370,11 @@ export const api = {
         /** Staged files the course is built from (stageDocumentFiles). */
         documentIds: string[] = [],
         /** The form's Size row; 'auto' leaves it to the model. */
-        size: SizeChoice = 'auto'
+        size: SizeChoice = 'auto',
+        /** YYYY-MM-DD: becomes the course's deadline and bounds its size; '' for none. */
+        deadline = ''
     ): AsyncGenerator<AIProjectProgress> =>
-        streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size }, signal),
+        streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size, deadline: deadline || null }, signal),
 
     /** Carry on a creation that stopped: the server writes only what is missing
      *  from the project (a phase's sections, a section's topics, a topic's link
@@ -2492,6 +2496,9 @@ export const api = {
         }
         return request<FeedResponse>(`/feed?${params.toString()}`);
     },
+
+    // The day's header without its stream: a plan changed from Today redraws its deadline.
+    getFeedHeader: () => request<FeedResponse['header']>('/feed/header'),
 
     // A finished or skipped topic's lesson written again (or, with none kept,
     // for the first time), from its page's "Write a new version".

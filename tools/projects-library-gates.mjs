@@ -349,12 +349,12 @@ section('the courses behind schedule are named once, above the cards');
     const named = rows.map(r => r.textContent);
     check('it names the course under pace and the one with topics outside its dates, and no other',
         rows.length === 2 && /Organic chemistry/.test(named[0]) && /Linear algebra/.test(named[1]), named.join(' | '));
-    check('…the one under pace with its pill', /Under pace/.test(named[0]), named[0] ?? '');
+    check('…the one under pace with its pill', /Behind schedule/.test(named[0]), named[0] ?? '');
     // The label replaces the button's content, so the pill and its sentence must be its description.
     const described = (rows[0]?.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)
         .map(id => pg.doc.getElementById(id)?.textContent ?? '').join(' ');
     check('…and a screen reader hears that pill and its sentence, not only the name',
-        /Under pace/.test(described) && described.length > 'Under pace'.length + 10, described || 'no description');
+        /Behind schedule/.test(described) && described.length > 'Behind schedule'.length + 10, described || 'no description');
     // The list's job is to name them: cut to one line on a phone, every long name lost its end.
     check('…each name may wrap to two lines rather than being cut to one', rows.length > 0 && rows.every(r => !r.querySelector('.truncate') && r.querySelector('.line-clamp-2')),
         rows.map(r => r.querySelector('[title]')?.className ?? 'no name').join(' | '));
