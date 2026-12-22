@@ -119,10 +119,11 @@ export function shortcutLetter(e: { key: string; code?: string }): string | null
  * "Save page as" an HTML file, which nobody in the app means: the app's window
  * is a browser window, and people press the key out of habit when they finish
  * typing. Alt is left alone: AltGr arrives as Ctrl+Alt, and AltGr+S types a
- * letter on a Polish keyboard.
+ * letter on a Polish keyboard. Shift too: Ctrl+Shift+S is the browser's
+ * screenshot (Firefox) or web capture (Edge).
  */
-export function isSaveShortcut(e: { key: string; code?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): boolean {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
+export function isSaveShortcut(e: { key: string; code?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): boolean {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return false;
     return shortcutLetter(e) === 's';
 }
 

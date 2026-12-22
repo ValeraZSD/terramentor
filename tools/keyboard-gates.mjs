@@ -451,6 +451,9 @@ section('Ctrl/⌘+S: which presses are it, and the field saves as if left');
             isSaveShortcut(s({ key: 'S', ctrlKey: true })) && isSaveShortcut(s({ key: 'ы', ctrlKey: true })));
         // AltGr is reported as Ctrl+Alt, and AltGr+S types "ś" on a Polish keyboard.
         check('NOT AltGr+S (a letter on Polish and other layouts)', !isSaveShortcut(s({ ctrlKey: true, altKey: true })));
+        // Ctrl+Shift+S is the browser's screenshot (Firefox) or web capture (Edge).
+        check('NOT Ctrl+Shift+S nor ⌘+Shift+S', !isSaveShortcut(s({ key: 'S', ctrlKey: true, shiftKey: true }))
+            && !isSaveShortcut(s({ key: 'S', metaKey: true, shiftKey: true })));
         check('NOT a plain s, nor Ctrl with another key',
             !isSaveShortcut(s({})) && !isSaveShortcut({ key: 'd', code: 'KeyD', ctrlKey: true }));
 
