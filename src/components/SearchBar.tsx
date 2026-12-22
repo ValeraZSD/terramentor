@@ -238,8 +238,10 @@ function ResultItem({
 
 /** `iconOnly` is the top bar's call, made on its own width (`fitHeader`);
  *  left out, the words show from `sm` up. `bare` is the phone's top bar, where
- *  the magnifier is one icon among icons and rests unfilled like them. */
-export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare?: boolean } = {}) {
+ *  the magnifier is one icon among icons and rests unfilled like them. `field`
+ *  fills its place and reads from the start, like the box it opens
+ *  (`PhoneSearch`); a phone has no keys, so it draws no keycap. */
+export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolean; bare?: boolean; field?: boolean } = {}) {
     const { t: tr } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [query, setQuery] = useState('');
@@ -251,6 +253,7 @@ export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare
     // landscape clears `sm:` but still has no keys to press.
     const hasKeyboard = usePhysicalKeyboard();
     const phoneNav = usePhoneNav();
+    const keycap = hasKeyboard && !iconOnly && !field;
 
     const navigate = useAppNavigate();
     const projects = useStore(s => s.projects);
@@ -501,19 +504,20 @@ export default function SearchBar({ iconOnly, bare }: { iconOnly?: boolean; bare
             {/* The top bar's size (md), like every control in it. */}
             <Button
                 variant={bare ? 'quiet' : 'subtle'}
+                block={field}
                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); setIsOpen(true); }}
                 // The name is the visible words ("Search…" and, where it is
                 // drawn, the keycap), so a voice user can say what they see;
                 // the label stays for the icon-only button, which has none.
-                aria-label={hasKeyboard && !iconOnly ? `${tr("Search…")} ${modShortcut('K')}` : tr("Search…")}
+                aria-label={keycap ? `${tr("Search…")} ${modShortcut('K')}` : tr("Search…")}
                 aria-keyshortcuts={hasKeyboard ? (isAppleOS() ? 'Meta+K' : 'Control+K') : undefined}
                 icon={<Search className="w-4 h-4" aria-hidden="true" />}
-                trailing={hasKeyboard && !iconOnly
+                trailing={keycap
                     ? <kbd aria-hidden="true" className="px-1.5 py-0.5 text-xs bg-slate-200 dark:bg-slate-600 rounded">{modShortcut('K')}</kbd>
                     : undefined}
                 className="touch:min-w-11"
             >
-                <span className={iconOnly === undefined ? 'hidden sm:inline' : iconOnly ? 'hidden' : 'inline'}>{tr("Search…")}</span>
+                <span className={field ? 'min-w-0 flex-1 truncate text-start' : iconOnly === undefined ? 'hidden sm:inline' : iconOnly ? 'hidden' : 'inline'}>{tr("Search…")}</span>
             </Button>
 
             {isOpen && createPortal(
