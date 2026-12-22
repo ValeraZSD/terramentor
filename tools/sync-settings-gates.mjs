@@ -823,7 +823,7 @@ if (bundle) {
         // Two rounds while the window read nothing: the one that brought rows,
         // then an empty one. `lastRound` names only the empty one; the
         // computer's count of rounds with changes moved.
-        const routes = { [STATE]: on({ changes: 1 }), 'POST /api/sync-client/now': { ok: true }, 'GET /api/projects': [] };
+        const routes = { [STATE]: on({ changes: 1 }), 'POST /api/sync-client/now': { ok: true }, 'GET /api/projects': [], 'GET /api/settings': {} };
         const s = await show('sync', routes);
         check('the first read reloads nothing: the screens show it already', s.sent('GET', '/api/projects').length === 0);
         routes[STATE] = on({ changes: 3, lastRound: { at: NOW - 5_000, sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, pulled: 0, applied: 0, waiting: 0, filesUp: 0, filesDown: 0 } });
@@ -845,7 +845,7 @@ if (bundle) {
     section('…the open course: its new dates, and a read that failed');
     {
         const dated = { id: 1, name: 'Physics', start_date: '2026-12-01', deadline: '2027-02-01' };
-        const routes = { [STATE]: on({ changes: 1 }), 'POST /api/sync-client/now': { ok: true }, 'GET /api/projects': [dated], 'GET /api/projects/1/nodes': [], 'GET /api/projects/1/pace': {} };
+        const routes = { [STATE]: on({ changes: 1 }), 'POST /api/sync-client/now': { ok: true }, 'GET /api/projects': [dated], 'GET /api/projects/1/nodes': [], 'GET /api/projects/1/pace': {}, 'GET /api/settings': {} };
         const s = await show('sync', routes);
         const { useStore, act } = s.w.__gate;
         await act(async () => { useStore.setState({ currentProjectId: 1, projects: [{ ...dated, start_date: null, deadline: null }] }); });
@@ -865,6 +865,36 @@ if (bundle) {
         await s.press(s.button('Sync now'));
         await s.flush();
         check('…and once it is there, not again', s.sent('GET', '/api/projects/1/nodes').length === failed + 1);
+
+        // The settings alone: shown stale, the next save here would send the old value back.
+        const reads = (path) => s.sent('GET', path).length;
+        const look = async () => { await s.press(s.button('Sync now')); await s.flush(); };
+        routes['GET /api/settings'] = { status: 500, body: { error: 'busy' } };
+        routes[STATE] = on({ changes: 4 });
+        await look();
+        let had = reads('/api/settings');
+        await look();
+        check('settings that could not be read are read again, though all else was', reads('/api/settings') === had + 1, `${had} -> ${reads('/api/settings')}`);
+        for (let i = 0; i < 4; i++) await look();
+        had = reads('/api/settings');
+        await look();
+        check('…after a few tries, not with every look', reads('/api/settings') === had, `${had} -> ${reads('/api/settings')}`);
+        const clock = s.w.Date.now;
+        s.w.Date.now = () => clock() + 61_000;
+        routes['GET /api/settings'] = {};
+        await look();
+        check('…but a minute later again', reads('/api/settings') === had + 1, `${had} -> ${reads('/api/settings')}`);
+        s.w.Date.now = () => clock() + 200_000;
+        await look();
+        check('…and once they are in, no more', reads('/api/settings') === had + 1, `${had} -> ${reads('/api/settings')}`);
+
+        useStore.setState({ selectedNodeId: 9 });
+        routes['GET /api/nodes/9/resources'] = { status: 404, body: { error: 'gone' } };
+        routes[STATE] = on({ changes: 5 });
+        await look();
+        had = reads('/api/nodes/9/resources');
+        await look();
+        check('a topic that is gone is not asked for again', had === 1 && reads('/api/nodes/9/resources') === 1, `${had}`);
         s.close();
     }
 

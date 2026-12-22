@@ -33,9 +33,12 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let reading: Promise<void> | null = null;
 let started = false;
 let seenChanges: number | null = null;
-// A reload that failed is tried again with the next reads, a few times.
+// A reload that failed is tried again with the next reads: at once a few
+// times, then once a minute, until it is through.
 const RELOAD_TRIES = 4;
+const RELOAD_LATER_MS = 60_000;
 let triesLeft = 0;
+let reloadedAt = 0;
 let reloadOwed = false;
 let reloadSeq = 0;
 // Reads that went unanswered in a row while the state is still unknown.
@@ -78,7 +81,7 @@ function noticeRound(s: SyncState) {
     const before = seenChanges;
     seenChanges = n;
     if (before != null && n !== before) triesLeft = RELOAD_TRIES;
-    else if (!reloadOwed) return;
+    else if (!reloadOwed || (triesLeft <= 0 && Date.now() - reloadedAt < RELOAD_LATER_MS)) return;
     void reloadScreens();
 }
 
@@ -86,8 +89,9 @@ async function reloadScreens() {
     const seq = ++reloadSeq;
     reloadOwed = false;
     triesLeft--;
+    reloadedAt = Date.now();
     const { currentProjectId, selectedNodeId, loadSettings, loadResources, loadProjects } = useStore.getState();
-    void loadSettings();
+    const settings = loadSettings().then(read => { if (!read) throw new Error('the settings did not load'); });
     // The course list first: the open course's pace is read only when the
     // list says it has dates, and those may be what just arrived.
     const course = loadProjects({ silent: true }).then(async () => {
@@ -96,8 +100,9 @@ async function reloadScreens() {
     });
     const resources = selectedNodeId != null ? loadResources(selectedNodeId) : null;
     window.dispatchEvent(new Event(EVIDENCE_CHANGED));
-    const done = await Promise.allSettled([course, resources]);
-    if (seq === reloadSeq && triesLeft > 0) reloadOwed = done.some(d => d.status === 'rejected');
+    const done = await Promise.allSettled([settings, course, resources]);
+    // A course or topic that is gone (404) does not come back by asking again.
+    if (seq === reloadSeq) reloadOwed = done.some(d => d.status === 'rejected' && d.reason?.status !== 404);
 }
 
 /**

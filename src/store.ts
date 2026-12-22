@@ -1393,7 +1393,8 @@ interface AppState {
     setSearchProviderEnabled: (id: string, enabled: boolean) => Promise<void>;
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
     removeSearchProvider: (id: string) => Promise<void>;
-    loadSettings: () => Promise<void>;
+    /** Whether the settings were read; what is shown stays when they were not. */
+    loadSettings: () => Promise<boolean>;
     /** Leave the welcome screen for good on this library, finished or skipped. */
     finishWelcome: () => Promise<void>;
     openProject: (id: number) => Promise<void>;
@@ -2327,10 +2328,12 @@ export const useStore = create<AppState>((set, get) => ({
             // The server's choice wins over this device's cache — a language picked
             // on the desktop reaches the phone on its next load.
             void applyUiLanguage(resolveLanguagePreference(uiLanguage));
+            return true;
         } catch {
             // No settings, no verdict — and the welcome must never be the
             // reason the app does not open, so an unanswered question is "done".
             if (get().welcome === 'unknown') set({ welcome: 'done' });
+            return false;
         }
     },
 
