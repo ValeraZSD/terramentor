@@ -5361,6 +5361,7 @@
   "This deck": "هذه الرزمة",
   "This deck is empty — it contains no notes.": "هذه الرزمة فارغة — لا تحتوي على أي ملاحظات.",
   "This device is connected. It stays connected unless it is removed on the computer or goes unused for six months.": "هذا الجهاز متصل، ويبقى متصلا ما لم تتم إزالته على الحاسوب أو يبق دون استخدام ستة أشهر.",
+  "This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.": "لا يستطيع هذا الجهاز أو المتصفح رسم المجسمات ثلاثية الأبعاد (WebGL 2 معطّل أو غير متوفر). قد يساعد تشغيل تسريع الأجهزة في إعدادات المتصفح، أو استخدام متصفح آخر.",
   "This device reached the computer through Tailscale, but signed in to a different account. Sign in to Tailscale here with the computer's account, and this screen opens by itself.": "وصل هذا الجهاز إلى الحاسوب عبر Tailscale، لكن الدخول تم بحساب مختلف. يرجى تسجيل الدخول إلى Tailscale هنا بحساب الحاسوب، وستفتح هذه الشاشة تلقائيا.",
   "This device's clock is ahead of the app's, so the review was not saved. Set the right date and time, then try again.": "ساعة هذا الجهاز متقدمة على ساعة التطبيق، لذلك لم تُحفظ المراجعة. اضبط التاريخ والوقت الصحيحين ثم حاول مرة أخرى.",
   "This endpoint does not publish a list of the machines behind it, so there is nothing to choose between. The setting above is all that applies.": "لا تنشر نقطة الاتصال هذه قائمة بالأجهزة التي خلفها، لذا لا شيء للاختيار بينه. الإعداد أعلاه هو كل ما ينطبق.",

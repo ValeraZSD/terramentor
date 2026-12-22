@@ -4096,6 +4096,7 @@
   "This deck": "このデッキ",
   "This deck is empty — it contains no notes.": "このデッキは空です。ノートが含まれていません。",
   "This device is connected. It stays connected unless it is removed on the computer or goes unused for six months.": "このデバイスは接続されました。コンピューターで削除されるか、6か月使われないかぎり接続されたままです。",
+  "This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.": "このデバイスまたはブラウザーでは 3D を描画できません（WebGL 2 がオフか、利用できません）。ブラウザーの設定でハードウェア アクセラレーションをオンにするか、別のブラウザーを使うと解決する場合があります。",
   "This device reached the computer through Tailscale, but signed in to a different account. Sign in to Tailscale here with the computer's account, and this screen opens by itself.": "このデバイスは Tailscale 経由でコンピューターに接続しましたが、別のアカウントでサインインしています。ここでコンピューターと同じアカウントで Tailscale にサインインすると、この画面は自動的に開きます。",
   "This device's clock is ahead of the app's, so the review was not saved. Set the right date and time, then try again.": "このデバイスの時計がアプリの時計より進んでいるため、復習は保存されませんでした。日付と時刻を正しく設定してから、もう一度お試しください。",
   "This endpoint does not publish a list of the machines behind it, so there is nothing to choose between. The setting above is all that applies.": "このエンドポイントは背後のマシンのリストを公開していないため、選ぶ対象がありません。適用されるのは上の設定だけです。",

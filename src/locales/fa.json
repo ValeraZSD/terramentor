@@ -4349,6 +4349,7 @@
   "This deck": "این دسته",
   "This deck is empty — it contains no notes.": "این دسته خالی است — هیچ یادداشتی ندارد.",
   "This device is connected. It stays connected unless it is removed on the computer or goes unused for six months.": "این دستگاه متصل است. تا زمانی که روی رایانه حذف نشود یا شش ماه بدون استفاده نماند، متصل می‌ماند.",
+  "This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.": "این دستگاه یا مرورگر نمی‌تواند سه‌بعدی رسم کند (WebGL 2 خاموش است یا وجود ندارد). روشن کردن شتاب‌دهی سخت‌افزاری در تنظیمات مرورگر، یا مرورگری دیگر، ممکن است کمک کند.",
   "This device reached the computer through Tailscale, but signed in to a different account. Sign in to Tailscale here with the computer's account, and this screen opens by itself.": "این دستگاه از طریق Tailscale به رایانه رسید، اما با حساب دیگری وارد شده است. در اینجا با حساب رایانه وارد Tailscale شوید تا این صفحه خودش باز شود.",
   "This device's clock is ahead of the app's, so the review was not saved. Set the right date and time, then try again.": "ساعت این دستگاه از ساعت برنامه جلوتر است، بنابراین مرور ذخیره نشد. تاریخ و زمان درست را تنظیم کنید، سپس دوباره تلاش کنید.",
   "This endpoint does not publish a list of the machines behind it, so there is nothing to choose between. The setting above is all that applies.": "این نقطه پایانی فهرست ماشین‌های پشت خود را منتشر نمی‌کند، بنابراین چیزی برای انتخاب نیست. فقط تنظیم بالا اعمال می‌شود.",

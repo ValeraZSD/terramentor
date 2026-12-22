@@ -4096,6 +4096,7 @@
   "This deck": "이 덱",
   "This deck is empty — it contains no notes.": "이 덱은 비어 있어요. 메모가 하나도 없어요.",
   "This device is connected. It stays connected unless it is removed on the computer or goes unused for six months.": "이 기기는 연결되어 있어요. 컴퓨터에서 제거하거나 6개월 동안 사용하지 않으면 연결이 해제돼요.",
+  "This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.": "이 기기나 브라우저에서는 3D를 그릴 수 없습니다(WebGL 2가 꺼져 있거나 없습니다). 브라우저 설정에서 하드웨어 가속을 켜거나 다른 브라우저를 사용하면 도움이 될 수 있습니다.",
   "This device reached the computer through Tailscale, but signed in to a different account. Sign in to Tailscale here with the computer's account, and this screen opens by itself.": "이 기기는 Tailscale로 컴퓨터에 접속했지만 다른 계정으로 로그인되어 있어요. 여기서 컴퓨터와 같은 계정으로 Tailscale에 로그인하면 이 화면이 저절로 열려요.",
   "This device's clock is ahead of the app's, so the review was not saved. Set the right date and time, then try again.": "이 기기의 시계가 앱의 시계보다 앞서 있어서 복습이 저장되지 않았어요. 날짜와 시간을 올바르게 설정한 뒤 다시 시도해 주세요.",
   "This endpoint does not publish a list of the machines behind it, so there is nothing to choose between. The setting above is all that applies.": "이 엔드포인트는 뒤에 있는 머신 목록을 공개하지 않아서 선택할 것이 없어요. 위의 설정만 적용돼요.",

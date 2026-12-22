@@ -4096,6 +4096,7 @@
   "This deck": "此牌组",
   "This deck is empty — it contains no notes.": "此牌组是空的，其中没有笔记。",
   "This device is connected. It stays connected unless it is removed on the computer or goes unused for six months.": "此设备已连接。除非在电脑上将其移除，或连续六个月未使用，否则会一直保持连接。",
+  "This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.": "此设备或浏览器无法绘制 3D 图形（WebGL 2 已关闭或不可用）。在浏览器设置中开启硬件加速，或换用其他浏览器，可能会有帮助。",
   "This device reached the computer through Tailscale, but signed in to a different account. Sign in to Tailscale here with the computer's account, and this screen opens by itself.": "此设备通过 Tailscale 访问了电脑，但登录的是另一个账号。请在这里用电脑的账号登录 Tailscale，此界面会自动打开。",
   "This device's clock is ahead of the app's, so the review was not saved. Set the right date and time, then try again.": "此设备的时钟比应用的时钟快，因此本次复习未保存。请设置正确的日期和时间，然后重试。",
   "This endpoint does not publish a list of the machines behind it, so there is nothing to choose between. The setting above is all that applies.": "此端点未公布其背后的机器列表，因此无从选择。只有上面的设置适用。",

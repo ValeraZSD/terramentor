@@ -4096,6 +4096,7 @@
   "This deck": "ชุดการ์ดนี้",
   "This deck is empty — it contains no notes.": "ชุดการ์ดนี้ว่างเปล่า — ไม่มีโน้ตเลย",
   "This device is connected. It stays connected unless it is removed on the computer or goes unused for six months.": "อุปกรณ์นี้เชื่อมต่อแล้ว จะเชื่อมต่อค้างไว้จนกว่าจะลบบนคอมพิวเตอร์หรือไม่ได้ใช้งานเป็นเวลาหกเดือน",
+  "This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.": "อุปกรณ์หรือเบราว์เซอร์นี้วาดภาพ 3 มิติไม่ได้ (WebGL 2 ปิดอยู่หรือไม่มี) การเปิดการเร่งด้วยฮาร์ดแวร์ในการตั้งค่าเบราว์เซอร์ หรือใช้เบราว์เซอร์อื่น อาจช่วยได้",
   "This device reached the computer through Tailscale, but signed in to a different account. Sign in to Tailscale here with the computer's account, and this screen opens by itself.": "อุปกรณ์นี้เข้าถึงคอมพิวเตอร์ผ่าน Tailscale แต่ลงชื่อเข้าใช้ด้วยคนละบัญชี ลงชื่อเข้าใช้ Tailscale ที่นี่ด้วยบัญชีของคอมพิวเตอร์ แล้วหน้าจอนี้จะเปิดเอง",
   "This device's clock is ahead of the app's, so the review was not saved. Set the right date and time, then try again.": "นาฬิกาของอุปกรณ์นี้เร็วกว่าของแอป จึงไม่ได้บันทึกการทบทวน ตั้งวันที่และเวลาให้ถูกต้อง แล้วลองอีกครั้ง",
   "This endpoint does not publish a list of the machines behind it, so there is nothing to choose between. The setting above is all that applies.": "ปลายทางนี้ไม่เผยแพร่รายการเครื่องที่อยู่เบื้องหลัง จึงไม่มีอะไรให้เลือก ใช้เฉพาะการตั้งค่าด้านบน",

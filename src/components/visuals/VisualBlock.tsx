@@ -374,6 +374,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      * model call can fix that, so none is made or offered.
      */
     const [appFault, setAppFault] = useState(false);
+    /** The fault is the device's: it cannot draw 3D at all, and a reload will not change that. */
+    const [noWebgl, setNoWebgl] = useState(false);
     /** The last repair's answer did not draw either, so the original stayed. */
     const [fixFailed, setFixFailed] = useState(false);
     const [repairing, setRepairing] = useState(false);
@@ -1085,6 +1087,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 setStatus('ok');
                 setError('');
                 setAppFault(false);
+                setNoWebgl(false);
                 setFixFailed(false);
                 setProgressMsg(null);
             })
@@ -1096,6 +1099,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 setProgressMsg(null);
                 // Only the verdict below may call this failure the app's.
                 setAppFault(false);
+                setNoWebgl(false);
                 if (isUndrawnError(e)) {
                     // Nothing failed: the build is waiting for consent (or
                     // was declined unasked, and says why). No repair either —
@@ -1111,6 +1115,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     // The device cannot draw 3D at all (renderScene3d.ts): no
                     // drawing can fix that, so no repair and no model call.
                     setAppFault(true);
+                    setNoWebgl(true);
                     setStatus('error');
                     setError(message.replace(/^NOWEBGL:\s*/, ''));
                     return;
@@ -1355,7 +1360,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             {status === 'error' && (
                 <div className="flex items-start gap-2 px-4 py-2 text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200/60 dark:border-amber-800/40">
                     <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-                    {appFault ? (
+                    {noWebgl ? (
+                        // Not the app's fault and not the drawing's: a reload
+                        // would not help, the browser's own settings might.
+                        <span className="break-words flex-1">
+                            {tr("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.")}
+                        </span>
+                    ) : appFault ? (
                         // The renderer's words stay on screen: they are what a
                         // bug report needs, and the only clue to WHICH fault.
                         <span className="break-words flex-1">

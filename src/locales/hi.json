@@ -4349,6 +4349,7 @@
   "This deck": "यह डेक",
   "This deck is empty — it contains no notes.": "यह डेक खाली है — इसमें कोई नोट नहीं है।",
   "This device is connected. It stays connected unless it is removed on the computer or goes unused for six months.": "यह डिवाइस जुड़ा हुआ है। यह तब तक जुड़ा रहता है जब तक इसे कंप्यूटर पर हटाया न जाए या यह छह महीने इस्तेमाल न हो।",
+  "This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.": "यह डिवाइस या ब्राउज़र 3D नहीं बना सकता (WebGL 2 बंद है या उपलब्ध नहीं है)। ब्राउज़र की सेटिंग में हार्डवेयर एक्सेलेरेशन चालू करने से, या कोई दूसरा ब्राउज़र इस्तेमाल करने से मदद मिल सकती है।",
   "This device reached the computer through Tailscale, but signed in to a different account. Sign in to Tailscale here with the computer's account, and this screen opens by itself.": "यह डिवाइस Tailscale के ज़रिए कंप्यूटर तक पहुँचा, पर किसी दूसरे खाते से साइन इन है। यहाँ Tailscale में कंप्यूटर वाले खाते से साइन इन करें, और यह स्क्रीन अपने आप खुल जाएगी।",
   "This device's clock is ahead of the app's, so the review was not saved. Set the right date and time, then try again.": "इस डिवाइस की घड़ी ऐप की घड़ी से आगे है, इसलिए दोहराव सहेजा नहीं गया। सही तारीख और समय सेट करें, फिर कोशिश करें।",
   "This endpoint does not publish a list of the machines behind it, so there is nothing to choose between. The setting above is all that applies.": "यह एंडपॉइंट अपने पीछे की मशीनों की सूची प्रकाशित नहीं करता, इसलिए चुनने को कुछ नहीं है। ऊपर की सेटिंग ही लागू होती है।",
