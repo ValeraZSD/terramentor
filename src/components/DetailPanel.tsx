@@ -74,6 +74,16 @@ export default function DetailPanel() {
             setEditingTitle(false);
         }
     }, [node?.id]);
+    // Renamed elsewhere (another computer, the assistant) while the topic is
+    // open: the field starts from the title as it is now, or leaving it
+    // untouched would write the old name back.
+    const titleAtEdit = useRef<string | null>(null);
+    useEffect(() => {
+        if (editingTitle) { titleAtEdit.current ??= title; return; }
+        titleAtEdit.current = null;
+        if (node) setTitle(node.title);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- only when editing starts or ends, or the title moved
+    }, [editingTitle, node?.title]);
 
     // The Overview and notes are not in the outline: they are read when the
     // topic opens (utils/nodeText.ts). The editors open only on the text read
@@ -112,7 +122,7 @@ export default function DetailPanel() {
     const commitTitle = async () => {
         setEditingTitle(false);
         const next = title.trim();
-        if (!selectedNodeId || !node || !next || next === node.title) {
+        if (!selectedNodeId || !node || !next || next === node.title || next === titleAtEdit.current) {
             setTitle(node?.title ?? '');
             return;
         }
