@@ -402,7 +402,7 @@ console.log('--- turned off with the question open, then on again ---');
         const second = askedState(c);
         c.restart();
         await c.sync();
-        check('…on a computer that synced before, also after a restart: not blamed on another computer',
+        check('this computer\'s own replace, the answer lost, on a computer that synced before, also after a restart: not blamed on another computer',
             [first, second, askedState(c)], [['choose', true, true, 1], ['choose', false, false, 0], ['choose', false, false, 0]]);
     }
     {
@@ -419,6 +419,13 @@ console.log('--- turned off with the question open, then on again ---');
         await c.sync();
         check('an answer whose note could not be cleared: it holds, and the next round clears the note',
             [left, c.status().phase, c.secrets.has('sync_asked')], [['idle', true], 'idle', false]);
+        // An ordinary round does not hang on that note being readable.
+        course(c.db, 'Made later');
+        const get = c.secrets.get.bind(c.secrets);
+        c.secrets.get = (k) => { if (k === 'sync_asked') throw new Error('held open'); return get(k); };
+        await c.sync();
+        c.secrets.get = get;
+        check('…and a round goes through while the note cannot be read', [c.status().phase, same(m.db, c.db)], ['idle', []]);
     }
     {
         // The credentials file cannot be read for a moment: no reason to send.

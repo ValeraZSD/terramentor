@@ -243,7 +243,7 @@ export function createSyncDriver(deps) {
         }
         // It trades with this library, so no question about it is open: one
         // whose answer could not be written down ends here.
-        if (askedOf()?.open) answered();
+        try { if (askedOf()?.open) answered(); } catch { /* not readable just now: the next round */ }
         // Rows the master never took go up whole, in a round of their own.
         if (rows.requeued) s.again = true;
         // The first copy's rows are done, files follow. A full library online
