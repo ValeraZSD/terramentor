@@ -388,7 +388,7 @@ const t3 = mkNode(P, 'Waves');
         { nodeId: t3, activity: 'reading', hour: '2026-13-01T00', ms: M },            // no such month
         { nodeId: t3, activity: 'reading', hour: '2026-10-04 10', ms: M },            // not the shape
         { nodeId: t3, activity: 'reading', hour: '2026-10-04T14', ms: M },            // later than the next hour
-        { nodeId: t3, activity: 'reading', hour: '2026-09-20T10', ms: M },            // older than a week
+        { nodeId: t3, activity: 'reading', hour: '2026-08-01T10', ms: M },            // older than sixty days
         { nodeId: t3, activity: 'reading', hour: '2026-10-04T10', ms: 0 },            // nothing
         { nodeId: t3, activity: 'reading', hour: '2026-10-04T10', ms: 1.5 },          // not whole ms
         { nodeId: t3, activity: 'reading', hour: '2026-10-04T10', ms: H + 1 },        // more than an hour
@@ -416,10 +416,13 @@ const t3 = mkNode(P, 'Waves');
 }
 {
     const fresh = Date.parse('2026-10-08T12:00:00Z');
-    db.prepare('INSERT INTO study_time_flushes (id, at) VALUES (?, ?)').run('old-flush-0001', '2026-10-01T00:00:00.000Z');
+    const remember = db.prepare('INSERT INTO study_time_flushes (id, at) VALUES (?, ?)');
+    remember.run('old-flush-0001', '2026-08-01T00:00:00.000Z');
+    remember.run('kept-flush-0001', '2026-08-20T00:00:00.000Z');
     recordStudyTime({ flushId: 'new-flush-0001', entries: [] }, { now: fresh });
-    check('remembered flush ids are forgotten after a few days',
-        !db.prepare("SELECT 1 FROM study_time_flushes WHERE id = 'old-flush-0001'").get());
+    const known = (id) => !!db.prepare('SELECT 1 FROM study_time_flushes WHERE id = ?').get(id);
+    check('a remembered flush id is forgotten once its hours are too old to be taken', !known('old-flush-0001'));
+    check('…and not before: sent again it would count twice', known('kept-flush-0001'));
 }
 
 // ============================================================================
