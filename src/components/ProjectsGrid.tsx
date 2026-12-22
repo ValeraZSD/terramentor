@@ -87,8 +87,6 @@ function laneStyle(cards: number): CSSProperties {
 /** Which of the page's three views is open: `?show=` in the URL, Active by default. */
 type Show = 'active' | 'finished' | 'archived';
 const VIEWS = ['active', 'finished', 'archived'] as const;
-/** On a phone New course keeps a word beside its plus up to this many courses. */
-const SMALL_LIBRARY = 5;
 const showFrom = (search: string): Show => {
     const v = new URLSearchParams(search).get('show');
     return v === 'finished' || v === 'archived' ? v : 'active';
@@ -395,22 +393,21 @@ export default function ProjectsGrid() {
     // ------
 
     // On a phone the top bar names the page, so New course has no heading to
-    // stand beside and left half a row empty. It gets smaller as the library
-    // grows: the button in words, as wide as the page, while there is only
-    // Active; "New" at the end of the row of views once something is finished
-    // or archived; a plus alone in a larger library, whose learner has pressed
-    // it before. With no room for the views on one line beside it, or the
-    // page's own words sending the reader to "New course", it is in words.
+    // stand beside and left half a row empty. While there
+    // is only Active it is the button in words, as wide as the page; once
+    // something is finished or archived it is "New" at the end of the row of
+    // views, and a plus alone where the word has no room. With no room for the
+    // views on one line beside even that, or the page's own words sending the
+    // reader to "New course", it is in words again.
     const viewName: Record<Show, string> = { active: t("Active"), finished: t("Finished"), archived: t("Archived") };
     const inRowMay = phoneNav && hasRecords && counts.active > 0;
-    const newMay = inRowMay && projects.length <= SMALL_LIBRARY;
     const newWord = t("New", { context: 'course' });
     const plusGhost = useRef<HTMLDivElement | null>(null);
     const newGhost = useRef<HTMLDivElement | null>(null);
     const viewWords = VIEWS.map(v => `${viewName[v]} ${counts[v]}`).join('|');
     const plusFits = useWordsFit(plusGhost, `${inRowMay}|${viewWords}`);
-    const newFits = useWordsFit(newGhost, `${newMay}|${newWord}|${viewWords}`);
-    const newCourse = !inRowMay || !plusFits ? 'words' : newMay && newFits ? 'new' : 'plus';
+    const newFits = useWordsFit(newGhost, `${inRowMay}|${newWord}|${viewWords}`);
+    const newCourse = !inRowMay || !plusFits ? 'words' : newFits ? 'new' : 'plus';
     // The views on one line with the button after them, at their natural
     // widths and a hair of room for rounding: measured, never drawn.
     const viewsGhost = (ref: RefObject<HTMLDivElement | null>, end: ReactNode) => (
@@ -468,7 +465,7 @@ export default function ProjectsGrid() {
                     {hasRecords && (
                         <div className="relative flex items-start gap-2 mb-6">
                             {inRowMay && viewsGhost(plusGhost, <span className="w-11" />)}
-                            {newMay && viewsGhost(newGhost, <span className="flex gap-1.5 px-3.5"><span className="w-4" />{newWord}</span>)}
+                            {inRowMay && viewsGhost(newGhost, <span className="flex gap-1.5 px-3.5"><span className="w-4" />{newWord}</span>)}
                             {/* Its own block: the switch fills the line it stands in. */}
                             <div className="min-w-0 flex-1">
                                 <SegmentedControl<Show>

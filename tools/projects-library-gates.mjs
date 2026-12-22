@@ -571,16 +571,16 @@ section('New course: beside the heading on a PC, in the row of views on a phone'
         news(pc).length === 1 && inWords(news(pc)[0]) && !wide(news(pc)[0]) && !!news(pc)[0].parentElement.querySelector('h2'), say(pc));
     pc.close();
 
-    const ph = await page('/projects', LIB, [], { viewsFit: true });
+    const ph = await page('/projects', LIB, [], { viewsFit: true, newFits: false });
     const plus = news(ph);
-    check('phone: one New course, a plus that ends the row of views', plus.length === 1 && !inWords(plus[0]) && besideViews(ph, plus[0]), say(ph));
+    check('phone: one New course; where only a plus fits, a plus that ends the row of views', plus.length === 1 && !inWords(plus[0]) && besideViews(ph, plus[0]), say(ph));
     check('…with the views before it', !!plus[0] && ph.radios().length === 3
         && ph.radios().every(b => b.compareDocumentPosition(plus[0]) & 4), say(ph));
     await ph.press(plus[0]);
     check('…and it opens the way to a new course', ph.doc.querySelectorAll('[role="dialog"]').length > 0 || !ph.grid(), ph.text().slice(0, 160));
     ph.close();
 
-    // It gets smaller as the library grows, under the open page.
+    // It gives its words up as the views arrive, under the open page.
     const size = (pg) => {
         const b = news(pg);
         return b.length !== 1 ? `${b.length} of them` : inWords(b[0]) && wide(b[0]) && !besideViews(pg, b[0]) ? 'words'
@@ -591,7 +591,7 @@ section('New course: beside the heading on a PC, in the row of views on a phone'
     const stages = [
         ['no course', [], 'words'], ['one active course', active.slice(0, 1), 'words'], ['ten active, none ended', active, 'words'],
         ['one active, one finished', [active[0], record], 'New'], ['five courses', [...active.slice(0, 4), record], 'New'],
-        ['six courses', [...active.slice(0, 5), record], 'plus'], ['back to five', [...active.slice(0, 4), record], 'New'], ['the last record gone', active.slice(0, 4), 'words'],
+        ['a large library', LIB, 'New'], ['the last record gone', active.slice(0, 4), 'words'],
     ];
     const live = await page('/projects', [], [], { viewsFit: true });
     // Before the list has come its size is unknown: its place waits unseen.
@@ -607,7 +607,7 @@ section('New course: beside the heading on a PC, in the row of views on a phone'
     }
     live.close();
     const tight = await page('/projects', [active[0], record], [], { viewsFit: true, newFits: false });
-    check('phone, a small library with no room for "New" beside the views: the plus', size(tight) === 'plus', say(tight));
+    check('phone, no room for "New" beside the views: the plus', size(tight) === 'plus', say(tight));
     tight.close();
 
     for (const [why, lib, fit] of [
