@@ -2943,7 +2943,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     if (docked) return panel;
 
     return (
-        <div ref={overlayRef} tabIndex={-1} className="fixed inset-0 z-50 flex justify-end safe-ps-0 outline-none" role="dialog" aria-modal="true" aria-label={tr("Assistant")}>
+        <div ref={overlayRef} data-assistant-overlay="" tabIndex={-1} className="fixed inset-0 z-50 flex justify-end safe-ps-0 outline-none" role="dialog" aria-modal="true" aria-label={tr("Assistant")}>
             <div className="absolute inset-0 bg-black/50" {...backdrop} aria-hidden="true" />
             {panel}
         </div>
