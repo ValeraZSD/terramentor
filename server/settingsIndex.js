@@ -101,7 +101,7 @@ export const SETTINGS_INDEX = [
     { id: 'larger-ui', page: 'general', group: k("Appearance"), label: k("Larger text and buttons"),
         words: k("bigger buttons, touch targets, large print, easier to tap"), keys: ['larger_ui'] },
     { id: 'colours', page: 'general', sub: 'colours', group: k("Colours and background"), label: k("Colours"),
-        words: k("accent colour, page colour, tint, color, highlight colour"), keys: ['accent_color', 'theme_tint'] },
+        words: k("accent colour, background colour, page colour, tint, color, highlight colour"), keys: ['accent_color', 'theme_tint'] },
     { id: 'app-icon', page: 'general', sub: 'colours', group: k("Colours and background"), label: k("App icon"), within: 'colours',
         words: k("icon, logo, home screen icon, taskbar icon"), keys: ['app_icon_style', 'app_icon_bg', 'app_icon_radius'] },
     { id: 'background', page: 'general', sub: 'colours', group: k("Colours and background"), label: k("Background pattern or photo"),

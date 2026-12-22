@@ -20,7 +20,8 @@ export function SliderLine({ stacked, name, label, min, max, step, value, fallba
     return (
         <div className={stacked ? 'space-y-1' : 'contents'}>
             <span aria-hidden="true" className={LABEL}>{name}</span>
-            <div className="flex items-center gap-3 min-w-0">
+            {/* With large text the number and the reset go under the track. */}
+            <div className="flex flex-wrap items-center gap-3 min-w-0">
                 <Slider
                     min={min} max={max} step={step} value={value}
                     // The thumb and the page behind slide with the hand; the
@@ -31,14 +32,16 @@ export function SliderLine({ stacked, name, label, min, max, step, value, fallba
                     valueText={said}
                     className="flex-1 min-w-[6rem]"
                 />
-                <span aria-hidden="true" className="shrink-0 w-[3.25rem] text-end text-sm tabular-nums text-normal">{said}</span>
-                <IconButton
-                    variant="neutral"
-                    onClick={() => onChange(fallback)}
-                    disabled={value === fallback}
-                    label={resetLabel}
-                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                />
+                <span className="ms-auto flex shrink-0 items-center gap-3">
+                    <span aria-hidden="true" className="shrink-0 w-[3.25rem] text-end text-sm tabular-nums text-normal">{said}</span>
+                    <IconButton
+                        variant="neutral"
+                        onClick={() => onChange(fallback)}
+                        disabled={value === fallback}
+                        label={resetLabel}
+                        icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                    />
+                </span>
             </div>
         </div>
     );

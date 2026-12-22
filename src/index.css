@@ -390,7 +390,7 @@ html:not(.dark) body::after {
 }
 
 /* No weight of its own, so a line that names the least width its track may
-   have (`min-w-[8rem]`) wins: without it large text squeezed the track to a dot
+   have (`min-w-[6rem]`) wins: without it large text squeezed the track to a dot
    instead of moving the stepper to the next line. */
 :where(.app-slider) { min-width: 0; }
 

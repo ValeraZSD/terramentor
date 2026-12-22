@@ -143,6 +143,13 @@ const SCREENS = {
     'new-course': STATES['new-course'],
     // The form behind "Create a course": name field, material list, the foot.
     'new-course-form': STATES['new-course-form'],
+    // A pattern chosen, for its slider rows. Last: the pattern stays on.
+    'settings-pattern': async (page, ctx) => {
+        await go('/settings#colours', 'Colours')(page, ctx);
+        await page.press(byText('button', '/^Dots$/'), 'Dots');
+        await page.waitFor(`document.querySelectorAll('.app-slider').length >= 3`, 'the pattern sliders');
+        await sleep(500);
+    },
 };
 
 // Two sizes at the ends of the interface-size range, on the screens they can
@@ -156,7 +163,7 @@ const SIZES = {
     'narrow-160%': { width: 800, height: 800, scale: 1, uiScale: 160, screens: ['topic', 'outline'] },
     // A phone at the largest text: the detail header cannot fit one line
     // even with Close as the X, so Close keeps its word on the second line.
-    'phone-160%': { width: 390, height: 844, scale: 1, uiScale: 160, screens: ['topic'] },
+    'phone-160%': { width: 390, height: 844, scale: 1, uiScale: 160, screens: ['topic', 'settings-pattern'] },
     // 130% is where the three words of the colours switch stop fitting a line.
     'phone-130%': { width: 390, height: 844, scale: 1, uiScale: 130, screens: ['settings-colours'] },
 };
@@ -484,7 +491,12 @@ const MEASURE = `(() => {
         const i = range.getBoundingClientRect();
         return { name: name(b), over: Math.round(Math.max(o.left - i.left, i.right - o.right)) };
     });
-    return { segments, attr: document.documentElement.hasAttribute('data-larger-ui'), rem, targets, text, mins, probe, cut, titles, centre, ticks, header, examined: { controls, text: textRuns } };
+    // A slider's row: the track, its number and the way back.
+    const sliders = [...document.querySelectorAll('.app-slider')].filter((x) => shown(x)).map((x) => {
+        const row = x.parentElement, end = row.getBoundingClientRect().right;
+        return { name: x.getAttribute('aria-label') || '', track: x.getBoundingClientRect().width, over: Math.round(Math.max(...[...row.querySelectorAll('*')].map((c) => c.getBoundingClientRect().right)) - end) };
+    });
+    return { segments, sliders, attr: document.documentElement.hasAttribute('data-larger-ui'), rem, targets, text, mins, probe, cut, titles, centre, ticks, header, examined: { controls, text: textRuns } };
 })()`;
 
 // Three known controls put on every page, so the counts cannot pass by
@@ -720,6 +732,8 @@ for (const [state, m] of Object.entries(seen)) {
     // A screen that never rendered would pass every count below with nothing in it.
     if (state.startsWith('settings-colours ')) check(`${state}: the colours switch was measured (${m.segments.length} segments)`, m.segments.length >= 3);
     check(`${state}: every segment holds its label`, m.segments.every((x) => x.over <= 0), list(m.segments.filter((x) => x.over > 0), (x) => `${x.over}px over  "${x.name}"`));
+    if (state.startsWith('settings-pattern ')) check(`${state}: the pattern's sliders were measured (${m.sliders.length})`, m.sliders.length >= 3);
+    check(`${state}: every slider row holds its number and its reset`, m.sliders.every((x) => x.over <= 1 && x.track >= 60), list(m.sliders.filter((x) => x.over > 1 || x.track < 60), (x) => `${x.over}px over, track ${Math.round(x.track)}px  "${x.name}"`));
     if (state.includes(' contrast ')) check(`${state}: every control's high-contrast frame is whole`, m.cut.length === 0, list(m.cut, (x) => `${x.sides} cut  "${x.name}"  ${x.where}  (by ${x.by})`));
     // The topic screen holds tree, outline and card titles, so it cannot pass with none.
     if (state.includes(' contrast ')) check(`${state}: only the open title wears a high-contrast frame (${m.titles.all} titles)`,

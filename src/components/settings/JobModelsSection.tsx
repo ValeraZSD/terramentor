@@ -14,6 +14,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import { ExpandableSection } from '../ui/Disclosure';
 import ModelPicker from '../ModelPicker';
 import { SectionHeader, Panel } from './SettingsParts';
+import { focusPageTitle } from './SubPage';
 import { EFFORT_LABEL, providerOf, sentLevel } from './connections/providers';
 import {
     JOB_IDS, listProblem, freshEntry, sameList, mergeLoaded, acceptSaved, savedAfter, notesAfter, fallbackCause, cannotSee, priceDecimals,
@@ -66,6 +67,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     const [drafts, setDrafts] = useState<Record<string, AIJobEntry[]>>({});
     const [loaded, setLoaded] = useState(false);
     const [failed, setFailed] = useState(false);
+    const [retrying, setRetrying] = useState(false);
     // The server sets the model itself: no per-job choice to offer.
     const [fixed, setFixed] = useState(false);
     const [opened, setOpened] = useState(false);
@@ -113,6 +115,8 @@ export default function JobModelsSection({ active }: { active: boolean }) {
             setFailed(false);
         } catch {
             if (seq === loadSeq.current) setFailed(true);
+        } finally {
+            if (seq === loadSeq.current) setRetrying(false);
         }
     }, []);
     useEffect(() => {
@@ -183,8 +187,9 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     if (active && failed && !loaded) {
         return (
             <Panel>
-                <p role="alert" className="mb-3 text-body text-normal">{tr("Could not load this view")}</p>
-                <Button onClick={() => void load()}>{tr("Try again")}</Button>
+                {/* Taken out while it tries again, so a second failure is said too. */}
+                {!retrying && <p role="alert" className="mb-3 text-body text-normal">{tr("Could not load this view")}</p>}
+                <Button busy={retrying} onClick={() => { setRetrying(true); focusPageTitle(); void load(); }}>{tr("Try again")}</Button>
             </Panel>
         );
     }

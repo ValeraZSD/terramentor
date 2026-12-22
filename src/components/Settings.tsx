@@ -185,7 +185,7 @@ export default function Settings() {
                 ("contrast.", "minutes."). */}
             <div className={`max-w-4xl mx-auto pb-12 text-pretty ${narrow ? 'p-4' : 'p-6'}`}>
                 <div className={narrow ? 'mb-4' : 'mb-6'}>
-                    <h1 ref={headingRef} tabIndex={-1} className="text-title text-strong focus:outline-none">
+                    <h1 ref={headingRef} tabIndex={-1} data-settings-title className="text-title text-strong focus:outline-none">
                         {onSectionPage ? subLabel ?? tr(current.label) : tr("Settings")}
                     </h1>
                 </div>

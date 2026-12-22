@@ -15,7 +15,7 @@ import ConnectionsPanel from './connections/ConnectionsPanel';
 import { providerOf } from './connections/providers';
 import VisualKindsPanel from './VisualKindsPanel';
 import { Collapse, Panel, StatusDot } from './SettingsParts';
-import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
+import { MainPage, SubPage, SubPageRow, focusPageTitle, useSubPage } from './SubPage';
 import { ListSection } from '../ui/List';
 import { SettingRow } from '../ui/SettingRow';
 import ThinkingSlider from './ThinkingSlider';
@@ -447,6 +447,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     const aiEnabledSaver = useRef(switchSaver()).current;
     const handleToggleAI = () => {
         const next = !aiEnabledRef.current;
+        // On an inner page the switch leaves as soon as it is on.
+        if (next && sub) focusPageTitle();
         aiEnabledSaver(next, on => { aiEnabledRef.current = on; setAiEnabled(on); }, () => writeSetting('ai_enabled', String(next)))
             .then(() => announceAI())
             .catch((e: any) => addToast('error', tr("Failed to save"), e?.message));

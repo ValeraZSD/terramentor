@@ -33,6 +33,13 @@ export const SubPageContext = createContext<{
  *  while it is on screen. */
 export const useSubPage = () => useContext(SubPageContext).sub;
 
+/** Puts the keyboard on the open page's title: for a control that is about to
+ *  leave the page it was pressed on, which would drop the focus to the body. */
+export function focusPageTitle() {
+    [...document.querySelectorAll<HTMLElement>('[data-subpage-title], [data-settings-title]')]
+        .reverse().find(el => el.getClientRects().length > 0)?.focus({ preventScroll: true });
+}
+
 export function MainPage({ active, children }: { active: boolean; children: ReactNode }) {
     const { sub } = useContext(SubPageContext);
     return <div hidden={!active || sub !== null}>{children}</div>;

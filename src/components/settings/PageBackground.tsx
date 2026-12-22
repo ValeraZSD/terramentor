@@ -388,7 +388,7 @@ export function PageBackground() {
                             value={colour.mode}
                             onChange={mode => void setPatternColour({ ...colour, mode })}
                             options={[
-                                { value: 'page', title: tr("A deeper shade of the page colour"), label: <Chip label={tr("Page")} paint={patternInk(theme, tint, strength).ink} /> },
+                                { value: 'page', title: tr("A deeper shade of the background colour"), label: <Chip label={tr("Background")} paint={patternInk(theme, tint, strength).ink} /> },
                                 { value: 'solid', label: <Chip label={tr("One colour")} paint={colour.solid} /> },
                                 { value: 'gradient', label: <Chip label={tr("Gradient")} paint={cornerLayers(colour.corners)} /> },
                             ]}
