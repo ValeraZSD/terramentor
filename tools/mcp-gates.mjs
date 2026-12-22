@@ -1565,7 +1565,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
 
     // The sentence is written around a whole phrase ("in 9 minutes", "9분 후"),
     // so the view says the wait in the learner's language, never as "<9m".
-    for (const [language, expected] of [['en', /2 cards are still being learned and come back in 9 minutes\./], ['ko', /9분 후 다시 나와요/]]) {
+    for (const [language, expected] of [['en', /2 cards are still being learned and come back in 9 minutes\./], ['ko', /9분 후에 다시 나와요/]]) {
         const opened = { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': language } } };
         const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyIn: { unit: 'minutes', n: 9 } } }));
         try {
