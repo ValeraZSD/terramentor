@@ -246,7 +246,7 @@ function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
                 <span className={cx('line-clamp-3 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
             ) : <span className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
                 {/* The state keeps its whole width; what gives is what follows it. */}
-                <span className={cx(about ? 'max-w-[60%] shrink-0 truncate' : 'min-w-0 truncate')}>{state}</span>
+                <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{state}</span>
                 {about && <>
                     <span className="shrink-0 whitespace-pre" aria-hidden="true">{' · '}</span>
                     <span className="min-w-0 truncate">{own ? <OwnLine>{about}</OwnLine> : about}</span>
