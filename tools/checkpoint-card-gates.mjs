@@ -239,6 +239,39 @@ if (CheckpointCard) {
     ok('a report made in the evidence view and undone after it closed: the card says what is true again',
         reported === 'To finish this topic, pass its mastery check, a short test.' && back === 'You have not passed the mastery check yet: try again when you are ready.', `${reported} / ${back}`);
 
+    // Closed here, then another screen before the server answers: it must not offer to close it again.
+    {
+        const click = async (label) => {
+            const b = [...document.body.querySelectorAll('button')].find(x => x.textContent.trim() === label);
+            await act(() => { b.click(); });
+            await settle();
+        };
+        const closing = { ...composed, key: 'checkpoint-69', nodeId: 69, eligible: true };
+        const quiet = () => { globalThis.__api = { getCheckpointFacts: () => new Promise(() => { }), updateNode: () => Promise.resolve({}) }; };
+        facts(true);
+        await visit(closing);
+        await visit(closing);
+        quiet();
+        await visit(closing, () => click('Complete topic'));
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const r = createRoot(host);
+        await act(() => r.render(h(CheckpointCard, { card: closing, done: true, onDone() { } })));
+        await settle();
+        ok('closed, then drawn again before the server answers: closed, with no button',
+            said(host) === 'This topic is closed.' && !host.querySelector('button'), host.textContent.slice(0, 160));
+        await act(() => r.unmount());
+        host.remove();
+
+        const denied = { ...composed, key: 'checkpoint-70', nodeId: 70, eligible: true };
+        globalThis.__api = { getCheckpointFacts: () => Promise.reject(new Error('offline')),
+            updateNode: () => Promise.reject(Object.assign(new Error('gate'), { data: { mastery_gate: true, advisory: false } })) };
+        await visit(denied, () => click('Complete topic'));
+        const again = await visit(denied);
+        ok('refused, then drawn again with no answer: the denied proof is not claimed',
+            again === 'To finish this topic, pass its mastery check, a short test.', again);
+    }
+
     // A rebuilt feed hands the same place a newly composed card.
     {
         const host = document.createElement('div');

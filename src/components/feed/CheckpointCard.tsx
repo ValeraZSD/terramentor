@@ -18,7 +18,7 @@ import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
  */
 const STACK_BELOW_REM = 28;
 
-type Facts = Awaited<ReturnType<typeof api.getCheckpointFacts>>;
+type Facts = Partial<Awaited<ReturnType<typeof api.getCheckpointFacts>>>;
 
 /**
  * Cards this page has already drawn once, with the last facts each heard. The
@@ -69,7 +69,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const savedHere = useStore(s => s.feedSavedByNode[composed.nodeId] ?? 0);
     // Kept with the card they are about: a rebuilt feed can hand this place a
     // newly composed card, whose own facts are the newer ones.
-    const [heard, setHeard] = useState(() => ({ card: composed, facts: DRAWN.get(composed)?.facts ?? null }));
+    const [heard, setHeard] = useState<{ card: FeedCheckpointCard; facts: Facts | null }>(() => ({ card: composed, facts: DRAWN.get(composed)?.facts ?? null }));
     const live = heard.card === composed ? heard.facts : null;
     // The check modal closing on THIS topic asks again too: a pass, or a
     // retake of a topic marked done without it, is closed with the modal's own
@@ -96,7 +96,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     // How this card closed the topic. It stands until facts asked for after it
     // land: the ones it was composed with predate it.
     const [closedHere, setClosedHere] = useState<'skipped' | 'unproven' | 'completed' | 'proven' | null>(null);
-    const [refused, setRefused] = useState<{ advisory: boolean } | null>(null);
+    const [refusal, setRefused] = useState<{ card: FeedCheckpointCard; advisory: boolean } | null>(null);
+    const refused = refusal?.card === composed ? refusal : null;
     // Refusals so far: facts asked for before a refusal must not clear it.
     const refusals = useRef(0);
     useEffect(() => {
@@ -202,7 +203,10 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
             const data = e?.data;
             if (data?.mastery_gate) {
                 refusals.current += 1;
-                setRefused({ advisory: !!data.advisory });
+                setRefused({ card: composed, advisory: !!data.advisory });
+                // Drawn again, it must not claim the proof the server just denied.
+                const drawn = DRAWN.get(composed);
+                if (drawn) drawn.facts = { ...live, eligible: false };
             } else {
                 addToast('error', t("Failed to complete topic"), e.message);
             }
