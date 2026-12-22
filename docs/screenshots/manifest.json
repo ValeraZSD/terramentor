@@ -542,6 +542,14 @@
         "{{proven}} of {{count}} topics proven · middle-left",
         "{{proven}} proven · {{learning}} in progress · {{untouched}} not started · top-left"
       ]
+    },
+    {
+      "file": "atlas-replay.avif",
+      "clip": true,
+      "scenes": {
+        "atlas-terra": [],
+        "atlas-course": []
+      }
     }
   ]
 }

@@ -42,7 +42,7 @@ A new library opens on four short steps before anything else:
    teaches well with 24 GB of video memory or more. Then pick a model from the list: a recent one from
    a major lab, and a fast, low-cost one is enough for most subjects. On a server whose owner
    has already chosen the model, this step is left out.
-4. **You're set up**, and on to your first project. In the desktop app this step also offers **Start when I
+4. **You're set up**, and on to your first course. In the desktop app this step also offers **Start when I
    sign in**, off unless you tick it. On Windows the app then runs in the background from sign-in,
    so your phone can reach it; on macOS and Linux it opens its window, and stays reachable after
    you close it only with **Keep running in the background** on as well. It is the same switch as
@@ -118,7 +118,7 @@ topics you have finished:
 - A finished or skipped topic counts in full.
 - An open topic counts by the share of its flashcards you have reviewed at least once. Without
   flashcards it counts once you finish it.
-- A topic with something to read or questions to answer weighs one. A topic that is only flashcards
+- A topic with a full overview, a note or questions weighs one. A topic that is only flashcards
   weighs as many as it has cards, so 50 cards weigh as much as 50 other topics.
 
 For example, 6 of 41 topics finished is about 15%. The card can say 13% when one of the open topics

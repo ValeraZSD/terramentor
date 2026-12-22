@@ -127,6 +127,9 @@ async function serveChild({ mode, dir, port }) {
         put.run('update_check', 'off');
         // Answered, or the app asks about it in a strip over every screen.
         put.run('update_check_asked', '1');
+        // The pictures show the app as it arrives, whatever icon the copied library was given.
+        put.run('app_icon_style', 'full');
+        db.prepare(`DELETE FROM settings WHERE key IN ('app_icon_bg', 'app_icon_radius')`).run();
         cast = JSON.parse(readFileSync(join(dir, 'docs-shots.json'), 'utf8'));
         cast.ids = resolveCast(db, cast);
         if (cast.prove?.seed !== undefined) {
@@ -497,6 +500,18 @@ export const STATES = {
         const stop = `document.querySelector('[aria-label="Stop turning"]')`;
         if (await page.evaluate(`!!${stop}`)) await page.press(stop, 'Stop turning');
         await sleep(3000);
+    },
+
+    // The clip's second half: a colour per course, and one course's path with its player.
+    async 'atlas-course'(page, ctx) {
+        const inIndex = (re) => byText('aside[aria-label="Atlas index"] button', re);
+        await STATES['atlas-terra'](page, ctx);
+        await page.press(inIndex('/^Course colour$/'), 'Course colour');
+        await page.press(inIndex('/^Courses$/'), 'the Courses list');
+        await page.waitFor(`document.querySelector('aside [role="option"]')`, 'the courses');
+        await page.press(`document.querySelector('aside [role="option"]')`, 'the first course');
+        await page.waitFor(`document.querySelector('[aria-label="Course player"]')`, "the course's player");
+        await sleep(2500);
     },
 
     async projects(page) {

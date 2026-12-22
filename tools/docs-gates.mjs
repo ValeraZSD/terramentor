@@ -257,7 +257,7 @@ ok('a square white picture passes', strayCorners(made((g) => { g.fillStyle = '#f
 ok('a picture whose edges differ from each other at a corner (a sidebar beside a header) passes',
     strayCorners(made((g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 300); g.fillStyle = '#223'; g.fillRect(0, 0, 60, 300); })).length === 0);
 ok('a crop cut to the box itself clears the corners (docs-shots.mjs)', /margin > 0 \? png : roundCorners\(png,/.test(shotsSource));
-const RASTER = /\.(png|webp|jpe?g|gif)$/i;
+const RASTER = /\.(png|webp|avif|jpe?g|gif)$/i;
 const shown = new Set(files.filter((f) => RASTER.test(f)).map((f) => `docs/screenshots/${f}`));
 for (const rel of DOCS) {
     for (const m of read(rel).matchAll(/(?:\]\(|src(?:set)?=")([^)"\s]+)/g)) {

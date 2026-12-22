@@ -54,7 +54,7 @@ flashcards, but their own pages describe no reviews timed so you remember what y
 check you must pass before a topic counts. Anki times the reviews, once you have written the
 cards or found a deck. Terramentor runs the whole loop. Each step below says what it does and,
 where there is research behind it, what that research found. The pictures come from one physics
-course; the Atlas shows the whole library it sits in.
+course; the Atlas shows a library of nine.
 
 ### Discover
 
@@ -142,7 +142,10 @@ each close in meaning to one you have finished. Drawing it takes an embedding mo
 small model that groups topics by meaning ([where to get one](#the-model-is-the-teacher));
 everything else works without it.
 
-![The course's topics as named territories on a planet, darker where more is proven, beside a list of regions that opens with three topics to study next.](docs/screenshots/atlas.webp)
+<picture>
+  <source type="image/avif" srcset="docs/screenshots/atlas-replay.avif">
+  <img src="docs/screenshots/atlas.webp" alt="A library of nine courses as named territories on a planet. The animation turns it, gives each course its own colour, then replays the physics course topic by topic in the order they were finished.">
+</picture>
 
 ### Built like a course, not a chatbot
 
