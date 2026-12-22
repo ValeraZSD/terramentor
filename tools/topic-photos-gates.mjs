@@ -170,14 +170,16 @@ let markHold = null;
 let markDown = 0;
 /** A marking answer that says nothing of the photo's subject or of whether a
  *  mark is needed gets both here: a subject that fills the photo, marks that are. */
-const withSubject = (text) => {
+const withSubject = (text, user) => {
+    const line = /^LOOK AT: (.*)$/m.exec(user)?.[1];
     let reply;
     try { reply = JSON.parse(text); } catch { return text; }
     if (!Array.isArray(reply?.marks) || !reply.marks.length) return text;
     const unit = reply.marks.every(m => [m.right, m.bottom, m.x, m.y].every(n => n == null || n <= 1)) ? 1 : 1000;
     return JSON.stringify({
         subject: { left: 0.05 * unit, top: 0.05 * unit, right: 0.95 * unit, bottom: 0.95 * unit }, ...reply,
-        marks: reply.marks.map(m => ({ needed: true, ...m })),
+        // ...and that the lesson's line names each part, in words it copied from there.
+        marks: reply.marks.map(m => ({ needed: true, words: line, ...m })),
     });
 };
 const stub = createServer((req, res) => {
@@ -231,7 +233,7 @@ const stub = createServer((req, res) => {
             return res.end('{"error":{"message":"refused"}}');
         }
         if (kind === 'photo_look') content = '{"ok": true}';
-        if (kind === 'photo_marks') content = markReply ? withSubject(markReply(user)) : '{"marks": []}';
+        if (kind === 'photo_marks') content = markReply ? withSubject(markReply(user), user) : '{"marks": []}';
         else if (kind === 'photo_mark_check') content = checkReply ? checkReply(user) : '{"marks": []}';
         else if (kind === 'shape') content = '{"shape": "short"}';
         else if (kind === 'short') {
@@ -1627,7 +1629,7 @@ markReply = (user) => {
     }
     // Fractions instead of thousandths: read as fractions.
     if (s === 'Blue tit') return JSON.stringify({ marks: [{ kind: 'box', left: 0.2, top: 0.25, right: 0.4, bottom: 0.5, label: 'Blue cap' }] });
-    if (s === 'Coal tit') return '```json\n{"marks": [{"kind": "box", "left": 300, "top": 300, "right": 500, "bottom": 600, "label": "White nape", "needed": true}, {"kind": "circle", "left": 620, "top": 200, "right": 760, "bottom": 380, "label": "Black cap", "needed": true}], "subject": {"left": 50, "top": 50, "right": 950, "bottom": 950}}\n```';
+    if (s === 'Coal tit') return '```json\n{"marks": [{"kind": "box", "left": 300, "top": 300, "right": 500, "bottom": 600, "label": "White nape", "words": "head and breast", "needed": true}, {"kind": "circle", "left": 620, "top": 200, "right": 760, "bottom": 380, "label": "Black cap", "words": "head and breast", "needed": true}], "subject": {"left": 50, "top": 50, "right": 950, "bottom": 950}}\n```';
     return '{"marks": []}';
 };
 checkReply = (user) => {
@@ -1749,7 +1751,7 @@ markReply = (user) => {
     // The list on its own, without the object around it: first a box named
     // after the whole bird (small enough to pass the size rule), then the
     // part. Only the part is a mark, so the check's "1" is it.
-    if (s === 'Crested tit') return `Here: ${JSON.stringify([{ kind: 'box', left: 600, top: 600, right: 800, bottom: 800, label: 'Crested  Tit', needed: true }, BOX(crestLabel)])}`;
+    if (s === 'Crested tit') return `Here: ${JSON.stringify([{ kind: 'box', left: 600, top: 600, right: 800, bottom: 800, label: 'Crested  Tit', needed: true, words: 'head and breast' }, { ...BOX(crestLabel), words: 'head and breast' }])}`;
     if (s === 'Long-tailed tit') return BIB('Long tail');
     return birdMark(user);
 };
@@ -2006,6 +2008,12 @@ choiceReply = undefined;
     const near = need(whole, [part('Head', 200, 200, 300), part('Eye ring', 300, 300, 60), part('Leg', 400, 700, 100, { needed: undefined })]);
     ok('on a subject that fills the photo a large part gets no mark, nor one not said to be needed; a small one keeps its box',
         same(near, [{ kind: 'box', at: [0.3, 0.3, 0.36, 0.36], label: 'Eye ring' }]), JSON.stringify(near));
+    // Only the parts the lesson's line names, whatever the label calls them.
+    const line = 'Look for the massive roof with intricate dougong bracket-sets, and \u5c4b\u6839\u306e\u98fe\u308a.';
+    const said = (words, shows = line) => neededMarks?.({ subject: whole, marks: [part('Soporte', 300, 300, 60, { words })] }, { shows }).marks.length;
+    const named = ['dougong bracket-sets', 'Bracket sets', 'the roof', '\u98fe\u308a', 'green window panel', 'roof gate', '', '...', undefined, 7].map(w => said(w));
+    ok('a part the lesson\'s line does not name gets no mark; one it names keeps it, in any language',
+        same(named, [1, 1, 1, 1, 0, 0, 0, 0, 0, 0]) && said(undefined, '') === 1, JSON.stringify(named));
     const far = need(tiny, [part('Spots', 450, 480, 100), part('Throat', 460, 410, 50)]);
     const [tailX, tailY, tipX, tipY] = far?.[0]?.at ?? [];
     ok('on a small subject nothing is drawn over it: one arrow, from outside it, to the part\'s middle',

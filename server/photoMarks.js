@@ -185,7 +185,7 @@ async function placeMarks(buf, mime, row, size, lang, signal, wanted) {
     const text = await transcribeImageToText(buf, { prompt, mime, timeout: 90_000, signal, wanted, answered, seenOnly: 'listed', callId: 'photos.mark' });
     const list = markList(text);
     if (!readableMarks(list)) throw new UnreadableReply('the reply held no mark in the form asked for');
-    const { marks, ...held } = neededMarks({ marks: list, subject: parseObjectOrNull(text, 'marks')?.subject });
+    const { marks, ...held } = neededMarks({ marks: list, subject: parseObjectOrNull(text, 'marks')?.subject }, { shows: row.shows });
     return { marks: cleanMarks({ marks }, { ...held, width: size.width, height: size.height, subject: row.subject }), by: aiProvenance({ job: 'vision', answered }) };
 }
 

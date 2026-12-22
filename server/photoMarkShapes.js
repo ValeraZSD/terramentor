@@ -289,16 +289,26 @@ function fractionsOf(nums, scale) {
     return onPhoto(nums, scale) ? nums.map(n => clamp01(n / scale)) : null;
 }
 
+/** True when a mark's `words`, the lesson's own for its part, stand in `shows`,
+ *  the line that says what to look at: each of them, in any order. A model asked
+ *  for the parts named there may still mark another (a door, a window). */
+function namedIn(shows, words) {
+    const line = nameKey(shows);
+    const keys = typeof words === 'string' ? words.slice(0, RAW_LABEL_MAX).split(/\s+/).map(nameKey).filter(Boolean) : [];
+    return keys.length > 0 && keys.every(k => line.includes(k));
+}
+
 /**
  * An answer's marks held to "only where the learner needs one", as a list for
  * `cleanMarks`, with where the subject is (`middle`, `around`) and `max` for it.
- * A mark goes when the model did not say plainly that it is needed, or when
+ * A mark goes when the model did not say plainly that it is needed, when its
+ * part is not one that `shows` (the lesson's line on what to look at) names, or when
  * its part is large in the photo (PLAIN_AREA); a part too small for an outline
  * gets an arrow. On a small subject, or one
  * whose place the answer does not give, a box or oval becomes an arrow at its
  * middle, and one mark is all there is room for.
  */
-export function neededMarks(reply) {
+export function neededMarks(reply, { shows = '' } = {}) {
     const list = Array.isArray(reply?.marks) ? reply.marks : [];
     const scale = scaleOf(list);
     const s = reply?.subject;
@@ -309,6 +319,7 @@ export function neededMarks(reply) {
     const marks = [];
     for (const m of list) {
         if (m?.needed !== true && m?.needed !== 'true') continue;
+        if (shows && !namedIn(shows, m.words)) continue;
         if (m.kind === 'arrow') { marks.push(m); continue; }
         const at = fractionsOf(numbersOf(m), scale);
         if (!at || !(at[2] > at[0] && at[3] > at[1]) || (at[2] - at[0]) * (at[3] - at[1]) > PLAIN_AREA) continue;
