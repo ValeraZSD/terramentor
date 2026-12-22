@@ -453,6 +453,15 @@ console.log('\n--- on a phone the bar is a row of the page ---------------------
     check('the list opens over the page', [chips().length, !!$$('[data-task-list]')[0]?.className.includes('absolute')], [4, true]);
     await act(() => window.document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true })));
     check('...and a press outside closes it', chips().length, 0);
+    // The dimmed page is part of the bar, so it is not "outside" to that
+    // listener. It goes on the click, not on the press: gone by then, the
+    // click would land on whatever the page has under it.
+    await click(summary());
+    const scrim = () => $$('[data-task-scrim]')[0];
+    await act(() => scrim().dispatchEvent(new window.Event('pointerdown', { bubbles: true })));
+    check('a finger down on the dimmed page leaves it there', !!scrim(), true);
+    await click(scrim());
+    check('...and the tap closes the list', [chips().length, !!scrim()], [0, false]);
     await setPhone(false);
     delete window.HTMLElement.prototype.offsetHeight;
     globalThis.__pushTasks([]);

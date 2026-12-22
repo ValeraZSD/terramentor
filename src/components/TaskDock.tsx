@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
-import { X, Check, AlertTriangle, ChevronUp, CircleStop, Clock, Loader2, Square } from 'lucide-react';
+import { X, Check, AlertTriangle, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
 import TaskFailureModal from './TaskFailureModal';
 import TaskDetailModal from './TaskDetailModal';
 import { useTyping } from './PhoneNavBar';
@@ -204,7 +204,7 @@ function RowExit({ leaving, children }: { leaving: boolean; children: React.Reac
 function StateIcon({ task }: { task: AITaskSummary }) {
     const shape = 'h-5 w-5 shrink-0';
     if (task.status === 'running') return <Loader2 className={`${shape} animate-spin text-accent-fg`} aria-hidden="true" />;
-    if (task.status === 'queued') return <Clock className={`${shape} text-secondary`} aria-hidden="true" />;
+    if (task.status === 'queued') return <Hourglass className={`${shape} text-secondary`} aria-hidden="true" />;
     if (task.status === 'done') return <Check className={`${shape} text-success`} aria-hidden="true" />;
     if (task.status === 'error' && !task.failure?.interrupted) return <AlertTriangle className={`${shape} text-danger`} aria-hidden="true" />;
     return <CircleStop className={`${shape} text-secondary`} aria-hidden="true" />;
@@ -708,7 +708,7 @@ export default function TaskDock() {
                     // sheet: undimmed, the list's edge cut a field in half and
                     // nothing said it lay over it. The press that closes it
                     // lands here, never on the page's own controls.
-                    ? <>{foot}{list}{list && <div data-task-scrim="" className="absolute inset-x-0 bottom-full -z-20 h-screen bg-scrim" aria-hidden="true" />}</>
+                    ? <>{foot}{list}{list && <div data-task-scrim="" onClick={() => setExpanded(false)} className="absolute inset-x-0 bottom-full -z-20 h-screen bg-scrim" aria-hidden="true" />}</>
                     // Opaque: this floats over lesson prose. Clipped, so the
                     // rows and their progress lines take the card's corners.
                     : <div className="flex flex-col-reverse overflow-hidden rounded-xl border border-popover bg-surface shadow-lg">{foot}{list}</div>}
