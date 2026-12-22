@@ -876,7 +876,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The model a message sent now goes to, for async code that must read it late. */
     const chatModelRef = useRef<ModelIdentity | null>(null);
     chatModelRef.current = status?.chatModel ?? null;
-    const [statusLoading, setStatusLoading] = useState(false);
+    const [statusLoading, setStatusLoading] = useState(true);
 
     const abortRef = useRef<AbortController | null>(null);
     /** The task the panel is showing live, sent or followed — what Stop cancels. */
