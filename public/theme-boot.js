@@ -16,6 +16,9 @@
     try {
         var root = document.documentElement;
         var mq = function (q) { return !!(window.matchMedia && window.matchMedia(q).matches); };
+        // The phone's status bar / URL bar is painted from this.
+        var strip = document.querySelector('meta[name="theme-color"]');
+        var still = mq('(prefers-reduced-motion: reduce)');
         // Settings → Accessibility: motion and text spacing, as attributes
         // the stylesheet reads (`src/utils/accessibility.ts` writes this
         // cache and owns the attributes). Motion that follows the system is
@@ -24,15 +27,35 @@
         try {
             var a = JSON.parse(localStorage.getItem('terramentor-a11y') || '{}');
             var motion = a.motion === 'reduce' || a.motion === 'full' ? a.motion
-                : (mq('(prefers-reduced-motion: reduce)') ? 'reduce' : 'full');
+                : (still ? 'reduce' : 'full');
+            still = motion === 'reduce';
             root.setAttribute('data-motion', motion);
             if (a.letterSpacing && a.letterSpacing !== 'normal') root.setAttribute('data-letter-spacing', a.letterSpacing);
             if (a.wordSpacing && a.wordSpacing !== 'normal') root.setAttribute('data-word-spacing', a.wordSpacing);
             if (a.lineSpacing && a.lineSpacing !== 'normal') root.setAttribute('data-line-spacing', a.lineSpacing);
             if (a.largerUi === true) root.setAttribute('data-larger-ui', '');
         } catch (e) { /* no cache: the stylesheet's defaults */ }
+        // A fresh open starts from an empty tab, white or near-black, and the
+        // page eases from that to its own colour (index.html's styles). A
+        // reload, a step back and a page opened from the app itself have the
+        // app on view already: starting those from the tab's colour would be
+        // a flash.
+        var nav = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+        if (!still && nav && nav.type === 'navigate' && document.referrer.indexOf(location.origin + '/') !== 0) {
+            root.setAttribute('data-opening', '');
+        }
         var cached = localStorage.getItem('terramentor-theme');
-        if (!cached) return;
+        if (!cached) {
+            // A first visit follows the system, as the app does until a theme
+            // is chosen: light until the app had loaded, then dark, was
+            // seconds of a white page on a dark phone. The strip is the
+            // untinted dark header (server/appIcon.js DEFAULT_SURFACES).
+            if (mq('(prefers-color-scheme: dark)')) {
+                root.classList.add('dark');
+                if (strip) strip.setAttribute('content', '#292929');
+            }
+            return;
+        }
         var t = JSON.parse(cached);
         // A theme that follows the system paints the mode the system asks
         // for on THIS load; the store cached both modes for that reason.
@@ -107,16 +130,14 @@
         }
         if (t.accentRgb) root.style.setProperty('--accent-rgb', t.accentRgb);
         if (t.accentFgRgb) root.style.setProperty('--accent-fg-rgb', t.accentFgRgb);
-        // The phone's status bar / URL bar is painted from this, and it
-        // was a fixed teal — so on three of the four themes the strip
+        // The strip was a fixed teal — so on three of the four themes the strip
         // above the app was a colour the app does not use anywhere. It
         // has to match the HEADER (the surface directly under it), not
         // the accent and not the canvas. Cached beside the variables
         // now, rather than looked up in a table of theme names that a
         // tint would have made wrong.
         var surface = t.themeSurface;
-        var meta = document.querySelector('meta[name="theme-color"]');
-        if (surface && meta) meta.setAttribute('content', surface);
+        if (surface && strip) strip.setAttribute('content', surface);
         // The icon is a setting too (Settings → General → Appearance → Colours → Icon), and
         // the tab paints long before the store has read it: without this
         // line every load shows the shipped mark and then swaps to the

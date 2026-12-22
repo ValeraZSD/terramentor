@@ -694,6 +694,21 @@ html[data-motion="reduce"]::view-transition-new(root) {
 html[data-first-screen="pending"] #root {
   opacity: 0;
 }
+/* Then index.html's start screen fades out, from the strength it had reached
+   (`--start-from`), while the app fades in: both lengths are screenSwap.ts's. */
+html[data-first-screen="leaving"] #root {
+  animation: first-screen-in var(--first-screen-ms) ease-out;
+}
+html[data-first-screen="leaving"] #start {
+  animation: start-out calc(var(--first-screen-ms) * 0.6) ease-out forwards;
+}
+@keyframes first-screen-in {
+  from { opacity: 0; }
+}
+@keyframes start-out {
+  from { opacity: var(--start-from); }
+  to { opacity: 0; }
+}
 
 /* Text spacing. The widest step is at least what WCAG 1.4.12 asks a page to
    survive (letters 0.12em, words 0.16em, lines 1.5, paragraphs 2em); no gate

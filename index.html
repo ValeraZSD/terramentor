@@ -28,6 +28,28 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16.png" />
 
+    <!-- The start screen: what is on view until the app has drawn its first
+         screen. Its rules are here, not in the app's stylesheet, which the build
+         puts below the drawing (tools/vite-plugin-start-screen.mjs) so that
+         neither waits for it. A fresh open eases from the empty tab's own
+         colour to the page's (`data-opening`, set by theme-boot.js); the mark
+         comes in after half a second, so a quick open shows none, and leaves as
+         the app comes in (src/utils/screenSwap.ts). -->
+    <style>
+        html { background-color: rgb(var(--c-slate-100, 244 244 244)); }
+        html.dark { background-color: rgb(var(--c-slate-900, 23 23 23)); }
+        html[data-opening] { --tab: #fff; animation: page-in .6s ease-in-out; }
+        @media (prefers-color-scheme: dark) { html[data-opening] { --tab: #121212; } }
+        @keyframes page-in { from { background-color: var(--tab); } }
+        #start { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; color: rgb(var(--c-slate-500, 115 115 115)); opacity: 0; animation: start-in .4s .5s ease-out forwards; }
+        .dark #start { color: rgb(var(--c-slate-400, 163 163 163)); }
+        #start svg { width: 3.5rem; height: 3.5rem; animation: start-wait 2.4s 2.5s ease-in-out infinite; }
+        @keyframes start-in { to { opacity: 1; } }
+        @keyframes start-wait { 50% { opacity: .45; } }
+        html[data-motion="reduce"] #start { animation-duration: 1ms; animation-delay: .5s !important; }
+        html[data-motion="reduce"] #start svg { animation: none; }
+    </style>
+
     <!-- Boot guard: FIRST, so it is watching before anything that could fail to
          load. A page whose app never comes up is reported, repaired once, then
          given a Reload button (see the file). -->
@@ -41,6 +63,16 @@
 
 <body>
     <div id="root"></div>
+    <!-- After #root, never in it: the app replaces what is in it, and the boot
+         guard takes anything there for a started app. No words: nothing here
+         knows the language yet. -->
+    <div id="start" aria-hidden="true">
+        <svg viewBox="-8 -4.91 389.02 389.02" fill="none" stroke="currentColor" stroke-width="20" stroke-linejoin="round" stroke-linecap="round">
+            <clipPath id="start-cull"><path clip-rule="evenodd" d="M-400 -400H800V800H-400ZM368.02 8.09L186.51 98.85V280.36L368.02 189.6ZM5 8.09L186.51 98.85V280.36L5 189.6Z" /></clipPath>
+            <g clip-path="url(#start-cull)"><circle cx="186.51" cy="189.6" r="181.51" /><ellipse cx="186.51" cy="189.6" rx="90.76" ry="181.51" /><path d="M334.58 86.59H38.44M335.38 292.61L38.72 294.33M368.02 189.6H5" /></g>
+            <path d="M368.02 8.09L186.51 98.85V280.36L368.02 189.6ZM5 8.09L186.51 98.85V280.36L5 189.6ZM186.51 8.09V371.11" />
+        </svg>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
 </body>
 

@@ -93,27 +93,64 @@ function whole(since: number, seq: number): Promise<void> {
     });
 }
 
-/** The longest the app is kept out of sight while it starts. Longer than a
- *  move's cap: the first screen also waits for the app's own code. */
-export const FIRST_SCREEN_CAP_MS = 1500;
+/** How long a first screen that is drawn waits for its reads: one that hangs
+ *  must not keep a usable screen from the learner. */
+export const FIRST_SCREEN_READS_MS = 1500;
+/** The longest the app is kept out of sight while nothing is drawn, or a part
+ *  of the screen is still downloading. The start screen (index.html) is on
+ *  view meanwhile, and leaving it for an empty page is worse than waiting. */
+export const FIRST_SCREEN_CAP_MS = 8000;
+/** The hand-over from the start screen to the app: when the drawing was on
+ *  view, and when the app was here before it began to show. */
+const LEAVE_MS = 350;
+const LEAVE_QUICK_MS = 160;
+/** Added to it when no animation ever reports its end (a hidden tab). */
+const LEAVE_SLACK_MS = 1000;
 
 /**
  * Show the app once its first screen is whole. Until then `#root` is hidden
  * (`html[data-first-screen]`, index.css) and the page shows only its
- * background, so opening the app is one step from the empty window to the
- * screen, not a header over an empty page, then cards, then each card's dates.
- * "Whole" is the move's test plus something drawn at all: before the app
- * knows whether a password or the welcome comes first it draws nothing.
+ * background and, on a slower start, the drawing in index.html, so opening the
+ * app is one step from that to the screen, not a header over an empty page,
+ * then cards, then each card's dates. "Whole" is the move's test plus
+ * something drawn at all: before the app knows whether a password or the
+ * welcome comes first it draws nothing. The two then cross-fade.
  */
 export function revealFirstScreen(): void {
     const root = document.documentElement;
-    const reveal = () => root.removeAttribute('data-first-screen');
+    let leaving = false;
+    const done = () => {
+        leaving = false;
+        document.getElementById('root')?.removeEventListener('animationend', ended);
+        document.getElementById('start')?.remove();
+        root.removeAttribute('data-first-screen');
+        root.style.removeProperty('--start-from');
+        root.style.removeProperty('--first-screen-ms');
+    };
+    // The fade's own end, not a timer of its length: a slow phone draws its
+    // first frame late, and a timer would cut the fade short there.
+    const ended = (e: Event) => { if (e.target === e.currentTarget) done(); };
+    const reveal = () => {
+        if (root.getAttribute('data-motion') === 'reduce') return done();
+        const start = document.getElementById('start');
+        // It may be part-way through its own fade in: it leaves from there.
+        const from = start ? getComputedStyle(start).opacity || '0' : '0';
+        const ms = Number(from) > 0 ? LEAVE_MS : LEAVE_QUICK_MS;
+        root.style.setProperty('--start-from', from);
+        root.style.setProperty('--first-screen-ms', `${ms}ms`);
+        root.setAttribute('data-first-screen', 'leaving');
+        leaving = true;
+        document.getElementById('root')?.addEventListener('animationend', ended);
+        setTimeout(() => { if (leaving) done(); }, ms + LEAVE_SLACK_MS);
+    };
     const started = performance.now();
     let quiet = 0;
     const check = () => {
-        if (performance.now() - started >= FIRST_SCREEN_CAP_MS) return reveal();
+        const waited = performance.now() - started;
+        if (waited >= FIRST_SCREEN_CAP_MS) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
-        quiet = !drawn || readsOpenSince(0) > 0 || screenBusy('#root') ? 0 : quiet + 1;
+        const reading = waited < FIRST_SCREEN_READS_MS && readsOpenSince(0) > 0;
+        quiet = !drawn || reading || screenBusy('#root') ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
         setTimeout(check, CHECK_MS);
     };
