@@ -65,10 +65,10 @@ const CONTROL_W = 300;
 let rowW = 340;
 const resize = (w) => { rowW = w; for (const o of [...observers]) o.cb([]); };
 const isRow = (el) => /\bjustify-between\b/.test(el.className) && /\bgap-4\b/.test(el.className);
-const isControl = (el) => /\bshrink-0\b|\bw-max\b/.test(el.className) && el.parentElement && (isRow(el.parentElement) || el.previousElementSibling && isRow(el.previousElementSibling));
-// A stacked control that fills its line (`fill`): a block box, as wide as the
-// row, unless it is being read at `max-content`.
-const isFilledControl = (el) => !el.className && el.previousElementSibling && isRow(el.previousElementSibling);
+const isControl = (el) => /\bshrink-0\b/.test(el.className) && el.parentElement && isRow(el.parentElement);
+// A control under the name fills its line: a box as wide as the row, unless it
+// is being read at `max-content`.
+const isFilledControl = (el) => el.hasAttribute('data-under-name') && isRow(el.previousElementSibling);
 Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return isRow(this) ? rowW : 0; } });
 Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
@@ -183,7 +183,7 @@ async function mounted(label, render, body) {
 section('a row whose control gives way to what it opened forgets that it was stacked');
 await mounted('SettingRow', () => h(SettingRow, { label: 'Connect a phone', control: h('button', null, 'Show code') }), async (el, rerender) => {
     const row = () => [...el.querySelectorAll('div')].find(isRow);
-    check('control: a 300px control in a 340px row goes under the name', row()?.classList.contains('mb-3') && /\bw-max\b/.test(el.innerHTML),
+    check('control: a 300px control in a 340px row goes under the name', row()?.classList.contains('mb-3') && !!el.querySelector('[data-under-name]'),
         row()?.className);
     await rerender(() => h(SettingRow, { label: 'Connect a phone', more: h('div', { id: 'opened' }, 'the code') }));
     check('with the control gone, the row keeps no stacked margin over the opened panel (12px, not 24)',
@@ -197,7 +197,7 @@ section('a row whose control fills its line under the name comes back beside it 
 await mounted('SettingRow fill', () => h(SettingRow, { label: 'Contrast', fill: true, control: h('div', null, 'Standard | More') }), async (el) => {
     const row = () => [...el.querySelectorAll('div')].find(isRow);
     check('fill: a 300px switch in a 340px row goes under the name and fills its line',
-        row()?.classList.contains('mb-3') && row()?.nextElementSibling?.className === '', row()?.nextElementSibling?.outerHTML.slice(0, 120));
+        row()?.classList.contains('mb-3') && !!row()?.nextElementSibling?.hasAttribute('data-under-name'), row()?.nextElementSibling?.outerHTML.slice(0, 120));
     // Filled, the switch is as wide as the row; read at that width it would
     // never fit beside the name again, however wide the row grew.
     // 540px: 224px left for the name, past the 192px floor but inside the 48px
@@ -616,7 +616,7 @@ section('a mastery number that was clamped or left empty goes back into its fiel
     };
     await mounted('LearningSettings', () => h(LearningSettings, { active: true, snapshot: { ok: true, values: {} } }), async (el) => {
         await flush();
-        const byLabel = (re) => [...el.querySelectorAll('label')].find((l) => re.test(l.textContent))?.querySelector('input');
+        const byLabel = (re) => [...el.querySelectorAll('label')].find((l) => re.test(l.textContent))?.control;
         const threshold = byLabel(/Mastery estimate to pass/);
         const pass = byLabel(/Mastery check score to pass/);
         const decay = byLabel(/Days before a proven topic fades/);

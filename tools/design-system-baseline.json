@@ -848,8 +848,8 @@
   "dark": 4
  },
  "src/components/settings/LearningSettings.tsx": {
-  "raw": 30,
-  "dark": 16
+  "raw": 18,
+  "dark": 10
  },
  "src/components/settings/LibrarySettings.tsx": {
   "raw": 22,
