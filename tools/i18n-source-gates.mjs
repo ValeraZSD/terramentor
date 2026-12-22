@@ -29,7 +29,7 @@
  *     projects', e.message)` is the shape 48 of the store's 50 toasts had: a
  *     bare literal, never a key, never in en.json, never translated.
  *
- * And two about the words themselves (.claude/docs/i18n-and-language.md, "Plain words"):
+ * And two about the words themselves, on every screen a learner sees:
  * a screen a learner meets says what they wait for, never how the model works;
  * and a job's step carries its key, or the dock says it in English.
  *
@@ -707,7 +707,7 @@ console.log('\n--- plain words: what a learner reads while something is made ---
     ];
     // One string each, for a reason of its own.
     const KEPT = new Map([
-        ['{{value}} chars', 'the length of a file the learner added, in its row'],
+        ['{{value}} chars', 'the length of a file the learner added, and how far a running job is, under its step on the chip'],
     ]);
     // A connection test's answer, shown in Settings under the address it tried.
     const connectionTest = (key) => /^The endpoint (?:timed out|answered HTTP|could not (?:connect|be reached))/.test(key);

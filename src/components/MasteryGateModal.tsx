@@ -277,6 +277,8 @@ export default function MasteryGateModal({
                     // AI server is up, so such a zero-token cancel means the model is
                     // now warming/warm — retry once automatically rather than failing.
                     const MAX_ATTEMPTS = 2;
+                    // Questions exist and are being checked: join that work only.
+                    const joinOnly = heldBack > 0 && !!drawn.writing;
                     let genErr: any = null;
                     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
                         let receivedChars = 0;
@@ -326,14 +328,15 @@ export default function MasteryGateModal({
                                         setVerifying({ done: detail?.verified ?? 0, total: detail?.verifyTotal ?? 0 });
                                     }
                                 },
-                                { masteryCheck: true },
+                                { masteryCheck: true, joinOnly },
                             );
                             if (cancelled) return;
                             if (generated && generated.questions) {
                                 // Each question keeps its place in the saved row, so
                                 // the submission names it and the server looks it up.
                                 const savedId = typeof generated.id === 'number' ? generated.id : undefined;
-                                allQuestions = generated.questions.map((q: QuizQuestion, index: number) => ({ ...q, index, quizId: savedId }));
+                                // Another topic's review questions, in a quiz this dialog joined, are not this check's.
+                                allQuestions = generated.questions.map((q: QuizQuestion, index: number) => ({ ...q, index, quizId: savedId })).filter(q => !q.isGhost);
                                 // The generation saved a quiz row; draw from it so
                                 // the check has the check's size and order.
                                 try {
@@ -346,6 +349,17 @@ export default function MasteryGateModal({
                             break;
                         } catch (err: any) {
                             if (abort.signal.aborted) return; // user closed the modal
+                            if (err?.code === 'not_writing') {
+                                // It ended between the draw and the request: what it left is the check.
+                                const again = await api.drawMasteryCheck(nodeId);
+                                if (cancelled) return;
+                                redrawHeldBack = again.unverified ?? 0;
+                                allQuestions = again.questions;
+                                fromDraw = true;
+                                setBankSize(again.bankSize);
+                                genErr = null;
+                                break;
+                            }
                             genErr = err;
                             const msg = err?.message || '';
                             // Retry only a zero-token drop (cold-swap casualty), not a

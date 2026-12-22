@@ -631,21 +631,6 @@ const press = async (over) => {
     return out;
 };
 
-// What it is doing, never how much the model has written: a count that climbs
-// tells a learner nothing they wait for (Settings → Activity log keeps it).
-{
-    const said = {};
-    for (const [name, progress] of Object.entries({
-        loading: { phase: 'loading_model' }, thinking: { thinking: 5120 }, writing: { thinking: 5120, content: 12400 }, checking: { phase: 'verifying', thinking: 5120, content: 12400 }, nothing: {},
-    })) {
-        const { text } = await press({ kind: 'quiz', progress: { percent: null, content: 0, thinking: 0, phase: null, message: null, ...progress } });
-        said[name] = [liveChips()[0]?.match(/(?:starting|thinking|writing|checking|up)…$/)?.[0] ?? liveChips()[0], text?.match(/Now([a-z]+…)/)?.[1] ?? 'no word', /\bchars\b|5\.1k|12\.4k|12400/.test(text + liveChips()[0])];
-    }
-    check('a task with no percentage says its step on the chip and in the record, with no count', said, {
-        loading: ['starting…', 'starting…', false], thinking: ['thinking…', 'thinking…', false], writing: ['writing…', 'writing…', false], checking: ['checking…', 'checking…', false], nothing: ['starting…', 'starting…', false],
-    });
-}
-
 const deadPresses = [];
 const jumps = [];
 for (const kind of [...serverKinds].sort()) {

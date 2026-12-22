@@ -123,10 +123,15 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
 }
 
 app.post('/api/ai/quiz/stream', (req, res) => {
-    const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false, masteryCheck = false } = req.body;
+    const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false, masteryCheck = false, joinOnly = false } = req.body;
     if (!nodeId) return res.status(400).json(apiError('Missing required field: nodeId'));
     const info = nodeTaskInfo(Number(nodeId));
     if (!info) return res.status(404).json(keyed('Node not found'));
+    // The draw said a generation was running and it has ended since: the caller
+    // draws again. Starting one here would write and bill a second bank.
+    if (joinOnly && !tasks.findByDedupeKey(`quiz:${nodeId}`)) {
+        return res.status(409).json({ ...apiError('No generation is running for this topic'), code: 'not_writing' });
+    }
 
     // Deduped on the node: reopening reattaches to the running generation,
     // replaying progress.

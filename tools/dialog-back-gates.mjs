@@ -147,6 +147,8 @@ const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => {
 const path = () => w.location.pathname;
 const back = async () => { w.history.back(); await settle(); };
 const body = () => w.document.body;
+// Both names, so an older tree given with --root is still judged.
+const replyBox = () => body().querySelector('textarea[aria-label="The chatbot\'s reply"], textarea[aria-label="The model\'s reply"]');
 const dialogs = () => [...body().querySelectorAll('[role="dialog"]')];
 const titled = (t) => dialogs().find(d => d.textContent.includes(t));
 const buttons = () => [...body().querySelectorAll('button')];
@@ -407,7 +409,7 @@ await block(async () => {
     await set({ nc: true, draft: null }); await settle();
     await click(buttons().find(b => b.textContent.includes('Import a course')));
     await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
-    const reply = body().querySelector('textarea[aria-label="The chatbot\'s reply"]');
+    const reply = replyBox();
     check('the chatbot path shows its reply box', !!reply);
     await fill(reply, '{ "project": { "name": "Knots" }, "nodes": [] }');
     await press('Close dialog', titled('New course'));
@@ -437,11 +439,11 @@ await block(async () => {
     await set({ nc: true, draft: null }); await settle();
     await click(buttons().find(b => b.textContent.includes('Import a course')));
     await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
-    await fill(body().querySelector('textarea[aria-label="The chatbot\'s reply"]'), '{ "nodes": [] }');
+    await fill(replyBox(), '{ "nodes": [] }');
     await back();
-    check('Back from the chatbot path steps back to the import view', !!titled('New course') && !body().querySelector('textarea[aria-label="The chatbot\'s reply"]') && !asking());
+    check('Back from the chatbot path steps back to the import view', !!titled('New course') && !replyBox() && !asking());
     await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
-    check('and the pasted reply is still there on the way in again', body().querySelector('textarea[aria-label="The chatbot\'s reply"]')?.value === '{ "nodes": [] }');
+    check('and the pasted reply is still there on the way in again', replyBox()?.value === '{ "nodes": [] }');
     await back(); await back();
     check('two more Backs reach the first choice, keeping the window', !!titled('New course') && !asking() && buttons().some(b => b.textContent.includes('Create a course')));
     await back();

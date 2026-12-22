@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { motionReduced } from '../utils/accessibility';
+import { uiLocale } from '../utils/locale';
 import { progressLine, progressWord, storedError } from '../utils/serverText';
 import { announce } from '../utils/a11y';
 
@@ -108,7 +109,7 @@ function reducedMotion(): boolean {
  *
  * Each chip: a breathing dot in the owning project's colour while running
  * (grey while queued), the task label, and live progress (percent where a
- * real total exists, what the model is doing otherwise). Clicking a chip opens the
+ * real total exists, else what the model is doing over how much it has written). Clicking a chip opens the
  * task's record, whose first button goes to the surface the task belongs to;
  * ✕ dismisses a finished task at once; on an active one it asks first, since
  * one slip on a small button threw away a long job. Navigating away never
@@ -117,8 +118,7 @@ function reducedMotion(): boolean {
  */
 
 /** The number or word on the chip. Module-level, so it reads the language from
- *  i18next directly — these words were the dock's other English half. How much
- *  the model has written so far is in Settings → Activity log, not here. */
+ *  i18next directly — these words were the dock's other English half. */
 function progressText(task: AITaskSummary): string {
     // Queue position, counting the running task as #1 (so the first queued
     // chip reads #2). Falls back to a plain "queued" if position is unknown.
@@ -130,6 +130,16 @@ function progressText(task: AITaskSummary): string {
     const p = task.progress;
     if (p.percent != null) return `${p.percent}%`;
     return progressWord(p);
+}
+
+/** How much the model has written so far, under that word: null with a percentage,
+ *  and in a step where it does not grow. Not in the chip's name or an announcement. */
+function progressSize(task: AITaskSummary): string | null {
+    const p = task.progress;
+    const n = p.content || p.thinking;
+    if (task.status !== 'running' || p.percent != null || !(n > 0) || p.phase === 'loading_model' || p.phase === 'verifying') return null;
+    // "12,4 тыс." takes the plural of a thousand, not of the digits it hides.
+    return i18n.t("{{value}} chars", { count: Math.min(n, 1000), value: new Intl.NumberFormat(uiLocale(), { notation: 'compact', maximumFractionDigits: 1 }).format(n) });
 }
 
 /**
@@ -273,6 +283,7 @@ const TaskChip = memo(function TaskChip({ task, onHold, onDismiss }: TaskChipPro
     }, [hovered, showFailure, showDetail, asking, task.id, onHold]);
 
     const detail = progressText(task);
+    const size = progressSize(task);
     const kindLabel = tr(KIND_LABEL[task.kind] ?? k("AI task"));
     const title = taskTitle(task, tr);
 
@@ -386,13 +397,14 @@ const TaskChip = memo(function TaskChip({ task, onHold, onDismiss }: TaskChipPro
                     tree because the button's own name already says it. */}
                 <span
                     aria-hidden="true"
-                    className={`shrink-0 px-1.5 py-0.5 rounded text-2xs font-medium tabular-nums ${
+                    className={`shrink-0 flex flex-col items-center px-1.5 py-0.5 rounded text-2xs leading-tight font-medium tabular-nums ${
                         task.status === 'running' ? 'bg-accent/15 text-accent-fg'
                             : task.status === 'done' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                 : failed ? 'bg-red-500/15 text-red-700 dark:text-red-300'
                                     : 'bg-slate-500/10 text-slate-600 dark:text-slate-300'}`}
                 >
-                    {detail}
+                    <span>{detail}</span>
+                    {size && <span className="font-normal">{size}</span>}
                 </span>
             </button>
 
@@ -445,9 +457,10 @@ const TaskChip = memo(function TaskChip({ task, onHold, onDismiss }: TaskChipPro
         // Decides what a press opens (report or record) and the chip's name.
         && !!x.failure === !!y.failure
         && x.progress.percent === y.progress.percent
-        // The chip says that the model thinks or writes, never how much.
         && x.progress.content > 0 === y.progress.content > 0
         && x.progress.thinking > 0 === y.progress.thinking > 0
+        // The count as it is written (12.4K), not every character.
+        && progressSize(x) === progressSize(y)
         && x.progress.phase === y.progress.phase
         && x.progress.message === y.progress.message
         && x.progress.messageKey === y.progress.messageKey

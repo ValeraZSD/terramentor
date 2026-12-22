@@ -219,6 +219,34 @@ if (argv[0] === '--client') {
         m.done();
     }
     {
+        // It ended between the draw and the request: the server refuses to
+        // start another, and the dialog draws what the finished one left.
+        const asked = [];
+        let draws = 0;
+        globalThis.__api = {
+            drawMasteryCheck: async () => (draws++
+                ? { size: 10, bankSize: 4, unverified: 0, writing: false, minQuestions: 4, status: 'in_progress', questions: [0, 1, 2, 3].map(i => mcq(`Late ${i}?`, i)) }
+                : { size: 10, bankSize: 0, unverified: 10, writing: true, minQuestions: 4, status: 'in_progress', questions: [] }),
+            streamGenerateQuiz: async (...args) => { asked.push(args[8]?.joinOnly); throw Object.assign(new Error('over'), { code: 'not_writing' }); },
+        };
+        const m = await mount(h(MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 3, nodeTitle: 'Adding', projectId: 1, onPassed() { } }));
+        const text = m.host.textContent;
+        check('a generation that ended in between is not started again: the check opens on what it wrote', JSON.stringify(asked) === '[true]' && draws === 2 && /Question 1 of 4/.test(text), `${JSON.stringify(asked)} ${draws} ${text.slice(0, 200)}`);
+        m.done();
+    }
+    {
+        // The joined quiz was asked for with review questions of other topics,
+        // and the draw after it failed: those are not this check's.
+        let draws = 0;
+        globalThis.__api = {
+            drawMasteryCheck: async () => { if (draws++) throw new Error('offline'); return { size: 10, bankSize: 0, unverified: 0, minQuestions: 4, status: 'in_progress', questions: [] }; },
+            streamGenerateQuiz: async () => ({ id: 9, questions: [...[0, 1, 2, 3].map(i => mcq(`Own ${i}?`, i)), { ...mcq('Other topic?', 4), isGhost: true }] }),
+        };
+        const m = await mount(h(MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 3, nodeTitle: 'Adding', projectId: 1, onPassed() { } }));
+        check("another topic's review questions stay out of the check", /Question 1 of 4/.test(m.host.textContent), m.host.textContent.slice(0, 200));
+        m.done();
+    }
+    {
         let sent = null;
         globalThis.__api = {
             drawMasteryCheck: async () => ({ size: 10, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions: [0, 1, 2, 3].map(i => mcq(`Question ${i}?`, i)) }),
@@ -551,6 +579,8 @@ check('...and that nothing is being written for it', drawn.body?.writing === fal
     finish?.({});
     for (let i = 0; i < 50 && tasks.findByDedupeKey(`quiz:${allStamped}`); i++) await new Promise(res => setTimeout(res, 20));
     check('...and once it is over the draw says so again', (await api(`/api/nodes/${allStamped}/mastery-check/draw`)).body?.writing === false);
+    const late = await api('/api/ai/quiz/stream', { method: 'POST', body: JSON.stringify({ nodeId: allStamped, masteryCheck: true, joinOnly: true }) });
+    check('...and a screen that only wanted to join it starts nothing', late.status === 409 && late.body?.code === 'not_writing' && !tasks.findByDedupeKey(`quiz:${allStamped}`), String(late.status));
 }
 r = await submit(allStamped, 2, 2, [0, 1].map(i => ({ quizId: stampedBank, index: i, correct: true })));
 check('nothing checked at all: the check says it did not happen', r.status === 200 && r.body?.unproven === true && r.body?.passed === false, JSON.stringify(r.body));
