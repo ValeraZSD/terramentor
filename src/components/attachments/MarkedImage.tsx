@@ -125,7 +125,7 @@ function Mark({ mark: { box, label }, spot, line, alone, words }: { mark: ImageM
         <span
             aria-hidden="true"
             {...(words ? {} : { 'data-marked-box': true })}
-            className={`absolute box-content rounded-md border-solid ${words ? 'border-transparent pointer-events-none' : 'border-accent'}`}
+            className={`absolute box-content rounded-md border-solid ${words ? 'invisible pointer-events-none' : 'border-accent'}`}
             style={{
                 borderWidth: line,
                 padding: air,
@@ -144,7 +144,7 @@ function Mark({ mark: { box, label }, spot, line, alone, words }: { mark: ImageM
             {words && label && (
                 <span
                     dir="auto"
-                    className="absolute truncate rounded-md bg-accent px-1.5 py-0.5 text-xs font-medium text-white"
+                    className="visible absolute truncate rounded-md bg-accent px-1.5 py-0.5 text-xs font-medium text-white"
                     style={{
                         maxWidth: spot.max,
                         // Flush with the line's outside; one slid along counts from the part itself.

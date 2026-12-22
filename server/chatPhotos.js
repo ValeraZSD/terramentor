@@ -327,7 +327,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 if (!prior) found.push(add(e));
                 else if (!already.includes(prior)) already.push(prior);
             }
-            const head = web
+            const head = web || before?.found.length
                 ? (archiveDown ? 'Wikimedia Commons did not answer in full just now, so these are the photos that could be listed.\n' : '')
                 : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
             const named = already.length

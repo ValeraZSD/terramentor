@@ -437,6 +437,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
             e.preventDefault();
             forgetTap();
             setHeld(false);
+            dropHold();
             setZoom(z => settleZoom({ ...z, x: z.x + px * KEY_PAN_PX, y: z.y + py * KEY_PAN_PX }, fitted(), screen()));
             return;
         }
@@ -454,10 +455,10 @@ function Viewer({ items, start, albumLabel, onClose }: {
         e.preventDefault();
         if (closing.current || press.current?.does) return;
         forgetTap();
-        dropHold();
         const px = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
         const place = fitted();
         const s = Math.min(most(), Math.max(1, zoom.s * Math.exp(-px * (e.ctrlKey ? 0.01 : 0.002))));
+        if (s !== zoom.s) dropHold();
         setHeld(true);
         setZoom(z => { const next = zoomAt(z, s, e.clientX, e.clientY, place); return s <= 1 ? FITTED : s < ZOOMED_FROM ? next : settleZoom(next, place, screen()); });
     };
