@@ -611,15 +611,17 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
     const cls = cx(
         'flex w-full items-center gap-2.5 min-h-10 touch:min-h-11 px-3 py-2 rounded-lg text-start text-sm',
         tone === 'danger'
-            ? 'text-red-700 dark:text-red-300 can-hover:hover:bg-red-50 dark:can-hover:hover:bg-red-950/40 focus-visible:bg-red-50 dark:focus-visible:bg-red-950/40'
-            : cx(current ? 'text-accent-fg font-medium' : 'text-slate-700 dark:text-slate-100',
-                'can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-600 focus-visible:bg-slate-100 dark:focus-visible:bg-slate-600'),
+            ? 'text-danger can-hover:hover:bg-danger-soft focus-visible:bg-danger-soft'
+            : cx(current ? 'text-accent-fg font-medium' : 'text-normal',
+                'can-hover:hover:bg-highlight focus-visible:bg-highlight'),
         'transition-colors',
         FOCUS_RING,
     );
     const body = (
         <>
-            {icon && <span className={cx('shrink-0', tone === 'danger' ? '' : 'text-slate-500 dark:text-slate-300')} aria-hidden="true">{icon}</span>}
+            {/* `text-secondary`, not `text-muted`: a menu is `bg-popover`,
+                a step lighter than a card in dark, where muted is too faint. */}
+            {icon && <span className={cx('shrink-0', tone === 'danger' ? '' : 'text-secondary')} aria-hidden="true">{icon}</span>}
             <span className="min-w-0 truncate">{children}</span>
             {current && <Check className="w-4 h-4 shrink-0 ms-auto" aria-hidden="true" />}
         </>
@@ -636,7 +638,7 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
  *  must look like one takes the same material and inset, so a menu is one shape
  *  wherever it opens. `MENU_SURFACE` is the material alone, for a panel that scrolls
  *  INSIDE its frame (`Select`'s list). */
-export const MENU_SURFACE = 'rounded-xl border border-slate-300 dark:border-slate-500 bg-white dark:bg-slate-700 shadow-lg';
+export const MENU_SURFACE = 'rounded-xl border border-popover bg-popover shadow-lg';
 export const MENU_PANEL = `p-1 ${MENU_SURFACE}`;
 
 /** The stacking layer of everything that floats from a button: `MenuPopover`,
