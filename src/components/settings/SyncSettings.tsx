@@ -277,9 +277,9 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     );
 }
 
-/** Both sides hold the same: the last round ended well, and it left no change and no file on one side. */
+/** Both sides hold the same: the last round ended well, and it left no change, no kept item and no file on one side. */
 const settled = (s: SyncState) => s.phase === 'idle' && !!s.files && s.files.here >= s.files.named && !s.files.local
-    && !s.waiting?.lines && !s.waiting?.inbox;
+    && !s.waiting?.lines && !s.waiting?.inbox && !s.kept;
 
 /**
  * A state's name with its dot, at the size of a setting's name: the dot says
