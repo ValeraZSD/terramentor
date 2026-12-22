@@ -86,6 +86,13 @@ async function apply(sent: AssistantChange, failTitle: string): Promise<void> {
             const done = now.what === 'setting' ? sameSaid(now.from, now.to) : now.what === 'link_add' ? data.same === true : (now.what === 'link_switch' && now.link?.url === at.change.link?.url);
             return put(sent.ref, done ? { change: now, state: 'same' } : { change: now, state: 'waiting', note: message });
         }
+        // No answer at all: it may have been made before the connection went. The record says.
+        const made = status === undefined ? await api.getAssistantEdit(sent.ref).then(r => r.edit, () => null) : null;
+        if (made && !made.undone) {
+            put(sent.ref, { change: { ...at.change, state: 'applied', edit: made.id }, state: 'applied', edit: made.id });
+            void useStore.getState().adoptAssistantChanges([at.change]);
+            return;
+        }
         put(sent.ref, { ...at, state: 'failed' });
         useStore.getState().addToast('error', failTitle, message);
     }

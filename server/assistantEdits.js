@@ -257,12 +257,16 @@ function publicSide(side) {
 /**
  * Undo an applied change: every field that still holds what Apply wrote goes
  * back; one changed since is KEPT and named. Returns `{ restored, kept, current }`,
- * `{ alreadyUndone: true }`, or `{ gone: true }` when the target was deleted.
+ * `{ alreadyUndone: true }` (with `kept` or `gone` where that is how it ended), or
+ * `{ gone: true }` when the target was deleted.
  */
 export function undoAssistantEdit(editId) {
     const rec = db.prepare('SELECT * FROM assistant_edits WHERE id = ?').get(Number(editId));
     if (!rec) throw new EditError(404, 'That change is not on record.');
-    if (rec.undone_at) return { alreadyUndone: true };
+    if (rec.undone_at) {
+        const { ended } = JSON.parse(rec.before) ?? {};
+        return { alreadyUndone: true, ...(ended?.kept ? { kept: ['value'] } : ended?.gone ? { gone: true } : {}) };
+    }
     if (rec.kind === 'link') return undoLink(rec);
     if (rec.kind === 'attachment') return undoAttachment(rec);
     if (rec.kind === 'outline') return undoOutline(rec);

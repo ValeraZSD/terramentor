@@ -1180,16 +1180,18 @@ you set it up and under every message box while it is on.
   and says whether you asked for exactly that (`server/askedFor.js`). An earlier message whose
   change was already made does not ask for another. No typed words, no clear
   yes, an error or a timeout: it waits for your press. An appearance setting named in an answer
-  that read any such text is held to the same check. The call is a model's verdict and not a
+  is held to the same check. The one case without it: you tapped an answer the assistant offered,
+  in a conversation with no such text on record. The call is a model's verdict and not a
   proof, which is why everything it opens can be undone and why no deletion and nothing that
-  schedules, measures or grades you is behind it. Two things it does not see: an answer you got earlier in the same
-  conversation may have been written from library excerpts that left no lookup on record, and the
-  names of your courses and topics are always in front of the model. Neither can stand in for
-  your typed words.
+  schedules, measures or grades you is behind it. Two things are never on that record: an answer
+  you got earlier in the same conversation may have been written from library excerpts, and the
+  names of your courses and topics are always in front of the model. After a tap they could name
+  an appearance setting, which is applied with its Undo beside it; everywhere else your typed
+  words are asked for.
 - **A search link sends what you look up to its site, so its address is held to more.** It must
   be https, may hold nothing that a browser reads as another site than the one shown (a
   backslash, a line break, an escaped host), and is shown whole in the box under the answer. It
-  is added at once only when you typed that whole address yourself, or named a site whose
+  is added at once only when you typed that whole address yourself, with nothing added or left out, or named a site whose
   search address the app knows and the address is exactly that one (the list is
   `server/knownSearchSites.js`, about thirty sites). A trusted site is not enough: a form or a
   redirect can stand on any of them. Every other address waits for your press.

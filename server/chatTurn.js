@@ -543,15 +543,17 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // shows both without reading the conversation back.
     let answeredBy = null;
     let before = null;
-    // Its set markers wait for a press: the turn read somebody else's words, and what
-    // the learner typed does not ask for the change (server/askedFor.js).
+    // Its set markers wait for a press: what the learner typed does not ask for the
+    // change (server/askedFor.js). Always asked, whatever the turn read: course names
+    // and an earlier answer's excerpts are in front of the model and on no list. Only
+    // an answer they tapped goes without, where nothing else was read.
     let settingsHeld = false;
     const answerText = () => stripSendStamp(resolveCitations(fullResponse, ragSources).text);
     const holdSettings = async () => {
         if (!settingKeysIn(answerText()).length) return;
         const others = ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null || page.quotes
-            || (!picked && untyped?.length !== 0) || readsOthersWords(historyRows);
-        if (!others) return;
+            || readsOthersWords(historyRows);
+        if (picked && !others) return;
         settingsHeld = true;
         if (signal.aborted) return;
         try { settingsHeld = !(await markersAskedFor({ content: answerText(), typed: typed(), signal })); } catch { /* stopped meanwhile: held */ }

@@ -115,24 +115,34 @@ const typedHost = (typed, host) => addressesIn(typed).some(a => bare(a.host) ===
 
 /** Every site and address in what they typed, a scheme or not: its host, as a browser reads it, and what follows. */
 function addressesIn(typed) {
-    return typed.flatMap(text => [...text.matchAll(/(?<![@\p{L}\p{N}_.-])([\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+(?::\d+)?)([/?#]\S*)?/gu)].map(([, host, rest = '']) => {
+    return typed.flatMap(text => [...text.matchAll(/(?<![@\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+(?::\d+)?)([/?#]\S*)?/gu)].map(([, host, rest = '']) => {
         try { return { host: new URL(`https://${host}`).host, rest }; } catch { return { host, rest }; }
     }));
 }
 
+/** What stands where the words go in an address they typed: a mark for them, an example, or nothing yet. */
+const WORDS_PLACE = /^(?:\{[^}]*\}|%s|[^&#/?]*)/;
+const PLACE_MARK = /\{[^}]*\}|%s/;
+/** What a sentence puts behind an address. */
+const SENTENCE_END = /[.,;:!?)\]>"'»”’]+$/;
+
 /**
  * Did they type this whole address: its site, everything up to where the words go,
- * and everything after? What stands in the words' own place may be anything.
+ * and everything after, nothing added and nothing left out? The words go where theirs
+ * did: at the mark they typed, or in place of one whole value.
  */
 function typedAddress(typed, url) {
     const m = url.match(/^https:\/\/([^/?#]+)([^]*?)\{query\}([^]*)$/i);
-    // No more than the site before the words: a site is not an address.
-    if (!m || m[2].length < 2) return false;
+    // No more than the site before the words: a site is not an address. In the middle
+    // of a value: not one they can have typed.
+    if (!m || m[2].length < 2 || !/[=/?#&:+]$/.test(m[2])) return false;
     return addressesIn(typed).some(a => {
         if (bare(a.host) !== bare(m[1]) || !a.rest.startsWith(m[2])) return false;
-        const words = a.rest.slice(m[2].length);
-        // Theirs may go on where the template stops, never the other way round.
-        return m[3] ? words.includes(m[3]) : true;
+        const rest = a.rest.slice(m[2].length);
+        const words = rest.match(WORDS_PLACE)?.[0] ?? '';
+        if (PLACE_MARK.test(a.rest) && !PLACE_MARK.test(words)) return false;
+        const after = rest.slice(words.length);
+        return after === m[3] || after.replace(SENTENCE_END, '') === m[3];
     });
 }
 

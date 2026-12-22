@@ -164,10 +164,20 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
     const made = [];
     let count = 0;
 
-    const target = (/** @type {SettingChange} */ c) => JSON.stringify([c.what, c.key, c.after, c.link?.id, c.link?.name, c.link?.url, c.enabled]);
+    // One address is one new link, whatever each call names it.
+    const target = (/** @type {SettingChange} */ c) => JSON.stringify([c.what, c.key, c.after, c.link?.id, c.link?.url, c.enabled]);
+
+    /** The change before this one. A round's calls run side by side, and each is judged against what the last one did. */
+    let last = Promise.resolve();
+    /** @type {typeof carryOutNow} */
+    const carryOut = (...what) => {
+        const mine = last.then(() => carryOutNow(...what));
+        last = mine.then(() => {}, () => {});
+        return mine;
+    };
 
     /** Make the change or leave it waiting, and say which. */
-    async function carryOut(/** @type {SettingChange} */ change, label, { atOnce, said = changeLine(change), link = null, why = '' }) {
+    async function carryOutNow(/** @type {SettingChange} */ change, label, { atOnce, said = changeLine(change), link = null, why = '' }) {
         const line = changeLine(change);
         if (made.some(c => c.state === 'waiting' && target(c) === target(change))) return answer(`ALREADY PREPARED: ${line}. It waits for their press under your answer.`, label, 'already prepared');
         if (count >= MAX_CHANGES_PER_TURN) return refuse(`one answer changes at most ${MAX_CHANGES_PER_TURN} things. Say what is done and what is left.`, label);
@@ -179,6 +189,8 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
             let done;
             try { done = applyChange(change); } catch (e) {
                 if (!(Number(/** @type {any} */ (e)?.status) < 500)) throw e;
+                // Asked for twice in one round: the first one made it.
+                if (made.some(c => c.state === 'applied' && target(c) === target(change))) return answer(`ALREADY SAVED: ${line}. It is done, with Undo under your answer.`, label, 'already saved');
                 return refuse(/** @type {Error} */ (e).message, label);
             }
             made.push(done);
