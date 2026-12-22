@@ -732,6 +732,12 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const sixUndo = await put(sixPlaces, srsSnapshot(exact, logged.body?.last_reviewed));
     const sixOff = offFrom(sixPlaces, expected(exact, []));
     check('the undo of a review an earlier version logged puts the card back to the letter', sixUndo.status === 200 && sixOff === null, `${sixUndo.status} ${sixOff}`);
+    const nearCopy = card(grown);
+    const asItWas = cardOf(nearCopy);
+    const ratedOnce = await rateLive(nearCopy, GOOD, now);
+    const nearUndo = await put(nearCopy, srsSnapshot({ ...asItWas, last_reviewed: iso(Date.parse(asItWas.last_reviewed) - 1000) }, ratedOnce.body?.last_reviewed));
+    const nearOff = offFrom(nearCopy, expected(asItWas, []));
+    check('a copy of the card from a second before the review its rating found is not put back', nearUndo.status === 200 && nearOff === null, `${nearUndo.status} ${nearOff}`);
 
     // A memory written by something that left no trace here stands, and so does the time of the card's newest review.
     const foreign = card(grown);
@@ -919,6 +925,32 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     await put(over2, early2, late(now, 'over-1'));
     await takeBack(over2, 'over-1');
     check('…and one once the older of two is', logOf(over2).length === 1 && cardOf(over2).review_count === 1, `${logOf(over2).length} ${cardOf(over2).review_count}`);
+
+    // A page from before the scheduler had a memory sends a rating without one, and it counts like any other.
+    const withoutMemory = (id, t) => {
+        const { stability: _s, stability_fast: _f, fsrs_difficulty: _d, ...rest } = computeSrsUpdate(cardOf(id), 'good', new Date(t));
+        return put(id, rest);
+    };
+    const over3 = card(grown);
+    await put(over3, startOver);
+    const first3 = await withoutMemory(over3, now - 30 * MIN);
+    const counted3 = cardOf(over3).review_count;
+    const back3 = await put(over3, { undo_review: true, undo_of: first3.body?.last_reviewed });
+    check('a rating without a memory, given to a card started over, leaves with its count', counted3 === 1 && back3.status === 200 && logOf(over3).length === 0 && cardOf(over3).review_count === 0, `${counted3} ${back3.status} ${logOf(over3).length} ${cardOf(over3).review_count}`);
+    const older3 = await withoutMemory(over3, now - 31 * MIN);
+    await rateLive(over3, GOOD, now - 30 * MIN);
+    await put(over3, { rating: 'good', last_reviewed: older3.body?.last_reviewed }, late(now - 31 * MIN, 'over-2'));
+    await takeBack(over3, 'over-2');
+    check('…and when the card has been rated again since', logOf(over3).length === 1 && cardOf(over3).review_count === 1, `${logOf(over3).length} ${cardOf(over3).review_count}`);
+
+    // A start-over an earlier version recorded, without the list of the reviews before it.
+    const over4 = card(grown);
+    await rateLive(over4, GOOD, now - 20 * MIN);
+    await put(over4, startOver);
+    db.prepare("UPDATE schedule_events SET schedule = json_remove(schedule, '$.uncounted') WHERE card_id = ?").run(over4);
+    const first4 = await rateLive(over4, GOOD, now - 30 * MIN);
+    const back4 = await put(over4, { undo_review: true, undo_of: first4.body?.last_reviewed });
+    check('a start-over with no list of the reviews before it takes nothing from the count', back4.status === 200 && logOf(over4).length === 1 && cardOf(over4).review_count === 0 && isNew(cardOf(over4)), `${back4.status} ${logOf(over4).length} ${cardOf(over4).review_count}`);
 
     // Which side of the start a review was given on, when the clock that dated it says the other.
     const sideA = card(grown);

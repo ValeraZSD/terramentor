@@ -70,7 +70,8 @@ function rate(id, body) {
             const { undo_review: _, ...before } = srsSnapshot(card);
             return { review: appReview(card.id, at).uuid, at, stamp, before };
         }
-        return { review: reviewUuidStmt.get(placeReview(card, rating, ms)).uuid, at, stamp };
+        const { id: row, counted } = placeReview(card, rating, ms);
+        return { review: reviewUuidStmt.get(row).uuid, at, stamp, ...(counted ? {} : { uncounted: true }) };
     }, subject);
     // Only now: the evidence asks the stored name whether a rating was dated here
     // (server/cardEvidence.js). As in cardWrite.js, a rating that was taken stands
