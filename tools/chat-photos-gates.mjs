@@ -654,6 +654,8 @@ setSetting.run('ai_web_search', 'off');
         '- [[photo:1]] The Nile\n\n    Para one.\n\n    Para two.\n\n- next': `- The Nile\n\n    Para one.\n\n    Para two.\n\n[[photo:${id}]]\n\n- next`,
         '*   **Stop sign**\n[[photo:1]]\n    *   Eight sides.\n    *   Red.': `*   **Stop sign**\n\n    *   Eight sides.\n    *   Red.\n\n[[photo:${id}]]`,
         '1. Stop\n2. [[photo:1]]\n   - Yield\n3. Go': `1. Stop\n2. - Yield\n\n[[photo:${id}]]\n\n3. Go`,
+        '1. [[photo:1]]\n   - Eight sides\n   - Red\n2. Yield': `   - Eight sides\n   - Red\n\n[[photo:${id}]]\n\n2. Yield`,
+        '## Signs\n\n- [[photo:1]]\n  - red': `## Signs\n\n  - red\n\n[[photo:${id}]]`,
         'Signs:\n- [[photo:1]]\n  - red\n  - white': `Signs:\n\n  - red\n  - white\n\n[[photo:${id}]]`,
         'Signs:\n- [[photo:1]] [[photo:9]]\n  [[photo:9]]\n  A red octagon.': `Signs:\n- A red octagon.\n\n[[photo:${id}]]`,
         '- Birds\n    - a tit [[photo:1]]\n    - a finch\n\nEnd.': `- Birds\n    - a tit\n    - a finch\n\n[[photo:${id}]]\n\nEnd.`,

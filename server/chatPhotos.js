@@ -369,7 +369,7 @@ const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
  * outside code blocks only. Two spaces before a single newline are a Markdown
  * line break and stay.
  */
-const SPARE_SPACE = [/(?<=\n)[ \t]+(?=\n)/g, /(?<![ \t])[ \t]+(?=\n\n)/g, /(?<=\n\n)\n+/g, /^\s+/g, /(?<!\s)\s+$/g];
+const SPARE_SPACE = [/(?<=\n)[ \t]+(?=\n)/g, /(?<![ \t])[ \t]+(?=\n\n)/g, /(?<=\n\n)\n+/g, /^(?:[ \t\r]*\n)+/g, /(?<!\s)\s+$/g];
 /**
  * What makes a line a list item, quote, task or heading, at its start. A photo
  * right behind it never leaves it bare: a lone `-` would turn the line above
@@ -450,6 +450,8 @@ function tableBlocks(s, fences) {
     return blocks;
 }
 
+/** A list item's own line. */
+const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,2}[.)])(?=\s|$)/;
 /** How far a line is indented, a tab counting as four. */
 const indentOf = (line) => /^[ \t]*/.exec(line)[0].replace(/\t/g, '    ').length;
 
@@ -467,7 +469,7 @@ function listItems(s, fences) {
     const fenceAt = (o) => fences.find(([a, b]) => o >= a && o < b);
     const items = [];
     lines.forEach(([start, line], i) => {
-        if (!/^[ \t]*(?:[-*+]|\d{1,2}[.)])(?=\s|$)/.test(line) || fenceAt(start)) return;
+        if (!LIST_ITEM.test(line) || fenceAt(start)) return;
         const depth = indentOf(line) + 2;
         const row = start + line.length;
         let end = row, next = 0;
@@ -578,7 +580,7 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
                 ? end + UP_TO_WORDS.exec(src.slice(end))[0].length : 0;
             const lead = more ? src.slice(src.lastIndexOf('\n', more - 1) + 1, own.end) : '';
             const above = more ? src.slice(0, start).trimEnd().split('\n').at(-1) : '';
-            if (more && !(indentOf(lead) < 4 && LINE_PREFIX.test(lead) && !indentOf(above) && !LINE_PREFIX.test(above))) {
+            if (more && !(indentOf(lead) < 4 && LINE_PREFIX.test(lead) && !indentOf(above) && !LIST_ITEM.test(above))) {
                 // They move up to where the photo stood.
                 edits.push([from, to + /^[ \t]*/.exec(src.slice(to, end))[0].length, '']);
                 if (head.search(MARKER) < 0) edits.push([src[end - 1] === '\r' ? end - 1 : end, more, CITATION_HINT.test(src.slice(start, end)) ? ' ' : '']);
