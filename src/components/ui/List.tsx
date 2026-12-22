@@ -59,6 +59,10 @@ const LIST_CARD = 'divide-y divide-hairline rounded-xl bg-surface shadow-sm';
 const ROW_CORNERS = 'first:rounded-t-xl last:rounded-b-xl';
 const ITEM_CORNERS = '[li:first-child>&]:rounded-t-xl [li:last-child>&]:rounded-b-xl';
 
+/** A row's hint and value. Muted on the card; on the hover or press fill muted
+ *  drops to 3.4:1 under a tint in dark, so there they step up a tier. */
+const ROW_NOTE = 'text-help text-muted can-hover:group-hover/row:text-secondary group-active/row:text-secondary';
+
 /** Inside a `list` section the rows are `<li>`s of a `<ul>`. */
 const InList = createContext(false);
 
@@ -131,10 +135,10 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
             )}
             <span className="min-w-0 flex-1">
                 <span className="block text-body font-medium text-strong">{label}</span>
-                {hint && <span className="block text-help text-muted">{hint}</span>}
+                {hint && <span className={cx('block', ROW_NOTE)}>{hint}</span>}
             </span>
             {value !== undefined && value !== null && (
-                <span className="shrink-0 text-help text-muted">{value}</span>
+                <span className={cx('shrink-0', ROW_NOTE)}>{value}</span>
             )}
             {/* Mirrored in right to left by index.css, with every chevron. */}
             {onOpen && <ChevronRight className="h-5 w-5 shrink-0 text-faint" aria-hidden="true" />}
@@ -146,7 +150,7 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
             type="button"
             id={id}
             onClick={onOpen}
-            className={cx(shape, inList ? ITEM_CORNERS : ROW_CORNERS, 'transition-colors can-hover:hover:bg-hover active:bg-fill',
+            className={cx(shape, inList ? ITEM_CORNERS : ROW_CORNERS, 'group/row transition-colors can-hover:hover:bg-hover active:bg-fill',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus')}
             {...data}
         >

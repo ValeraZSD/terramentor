@@ -61,9 +61,11 @@ const { themeVars, RUNGS, varName, baseVarName } = await import('../src/utils/th
 // like are the property with a side or a part in between.
 const PROP = '(?:bg|text|border|ring|divide|outline|from|via|to|fill|stroke|placeholder|decoration|caret|shadow|accent)(?:-[a-z]+)?';
 const NEUTRAL = new RegExp(`(?<![\\w-])${PROP}-(?:(?:slate|gray|zinc|neutral|stone)-(?:50|[1-9]00|950)|white|black)(?![\\w-])`, 'g');
-const DARK = /(?<![\w-])dark:/g;
+// The variant is glued to its class; `dark: boolean` and `{ dark: '#111' }`
+// are TypeScript.
+const DARK = /(?<![\w-])dark:(?=[^\s'"`,;)}])/g;
 // Six- or eight-digit hex anywhere (a style, a constant), three- or four-digit
-// only as an arbitrary class value, where it cannot be a `#add` route.
+// only as an arbitrary class value: in quotes it could be a `#add` route.
 const HEX = /#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?(?![\w-])|\[#[0-9a-fA-F]{3,4}\]/g;
 const TINY = /(?<![\w-])text-(?:2xs|3xs|\[(?:[0-9]|1[01])(?:\.\d+)?px\])(?![\w-])/g;
 const KINDS = { raw: NEUTRAL, dark: DARK, hex: HEX, tiny: TINY };
@@ -156,6 +158,9 @@ const counts = Object.fromEntries(scanFiles().map((f) => [f, countDebt(read(f), 
     const assertion = countDebt('const x = <string>y; // text-slate-500\n/* bg-white */ const c = "bg-white";', 'src/x.ts');
     ok('a .ts file with a type assertion parses, so its comments are not counted',
         JSON.stringify(assertion) === '{"raw":1}', `counted ${JSON.stringify(assertion)}, expected {"raw":1}`);
+    const typed = countDebt('function f(dark: boolean) { return { light: 1, dark: 2, "x": dark ? "dark:p-1" : "" }; }');
+    ok('a parameter or a key named dark is not a dark: variant',
+        JSON.stringify(typed) === '{"dark":1}', `counted ${JSON.stringify(typed)}, expected {"dark":1}`);
     ok('the ratchet names the token a raw class meant',
         suggest('text-slate-500') === 'text-muted' && suggest('dark:bg-white')?.startsWith('bg-surface'),
         `text-slate-500 -> ${suggest('text-slate-500')}, bg-white -> ${suggest('dark:bg-white')}`);
@@ -310,7 +315,8 @@ const ON = { canvas: null, surface: 'canvas', inset: 'surface', raised: 'surface
     highlight: 'popover', hover: 'surface', fill: 'surface', 'fill-strong': 'surface', 'fill-page': 'canvas' };
 const WORDS = ['strong', 'normal', 'secondary', 'muted'];
 // Where each kind of words is drawn. Muted is a hint, never on a menu or a
-// control's fill. Under the pointer or the keys (`highlight`, `fill-strong`)
+// control's fill; a row's hint steps up to secondary under the pointer or a
+// press (`hover`, `fill`: ui/List, ui/Disclosure). Under the pointer or the keys (`highlight`, `fill-strong`)
 // the words step up to normal or strong: a Select's instruction row, a
 // segmented button. The status words are on cards, fields and their own fill.
 const PAIRS = [
@@ -331,7 +337,7 @@ const NOT_MEASURED = {
     bg: { control: 'an off switch or empty box; its edge carries it', 'on-accent': 'a knob on the accent, which the learner picks',
         track: 'the empty part of a bar', mark: 'a dot or tick beside words', disabled: 'disabled, exempt in WCAG 1.4.3',
         scrim: 'behind a modal' },
-    text: { faint: 'never words: a chevron, a decorative icon', 'on-accent': 'words on the accent, which the learner picks',
+    text: { faint: 'a chevron, a decorative icon; as words only when disabled, exempt in WCAG 1.4.3', 'on-accent': 'words on the accent, which the learner picks',
         disabled: 'disabled, exempt in WCAG 1.4.3' },
     border: { hairline: 'between rows in one card', line: "a card's edge; the fill carries it", control: "a field's edge; its label and fill carry it",
         popover: "a menu's edge over its shadow", disabled: 'disabled, exempt in WCAG 1.4.3' },

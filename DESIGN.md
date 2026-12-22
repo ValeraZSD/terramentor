@@ -36,7 +36,8 @@ below gets all of that without writing any theme code itself.
   primitive.
 - **The gate counts the old way.** `tools/design-system-gates.mjs` counts raw
   greys (`slate-`, `gray-`, `zinc-`, `neutral-`, `stone-`, `white`, `black`),
-  `dark:` variants, hex colours and text under 12px in every `.ts` and `.tsx`
+  `dark:` variants, hex colours (six or eight digits, or in a class) and text
+  under 12px in every `.ts` and `.tsx`
   file under `src` (comments aside), against `tools/design-system-baseline.json`.
   A count may fall, never rise, and a fall is written down in the same change:
   after moving a file onto the tokens, `node tools/design-system-gates.mjs --update`.
@@ -72,9 +73,10 @@ Backgrounds, `bg-*`, from the page up:
 Words, `text-*`, strongest first: `text-strong` (headings, names, values),
 `text-normal` (body, labels in controls), `text-secondary` (a line that must
 still be read), `text-muted` (hints, counts, placeholders: the faintest words
-may take), `text-faint` (never words: a chevron, a decorative icon),
-`text-on-accent`, `text-disabled`. On a menu or a control's fill use
-`text-secondary` or stronger, never `text-muted`.
+may take), `text-faint` (a chevron, a decorative icon; words only when they are
+switched off: a disabled option, a disabled `quiet` button),
+`text-on-accent`, `text-disabled`. On a menu, a control's fill or a row under
+the pointer use `text-secondary` or stronger, never `text-muted`.
 
 Edges (`border-*`, also `ring-*`, `divide-*`, `outline-*`): `border-hairline`
 between rows in one card, `border-line` a card's or section's edge,
@@ -142,8 +144,10 @@ a card.
 ## Shapes
 
 Controls are `rounded-lg`, cards and panels `rounded-xl`, chips and bars
-`rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; every control
-is at least 44px on a touch screen (`touch:min-h-11`).
+`rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; a button or
+field is at least 44px on a touch screen (`touch:min-h-11`). Smaller by design:
+a `Chip` (one line of text in a strip), the segments of a compact
+`SegmentedControl` and half-height colour swatches (36px).
 
 ## Components
 
