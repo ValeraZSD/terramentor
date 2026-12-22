@@ -463,6 +463,26 @@ for (const [why, rows, status] of [
 {
     const c = await cardWith(ASKED);
     await c.press('Add');
+    await c.type('nurse');
+    c.store.user_profile = 'A nurse. \nI study in the evenings.';
+    await c.press('Save');
+    check('...but words that are only part of a saved line are', c.store.user_profile === 'A nurse. \nI study in the evenings.\nnurse', JSON.stringify(c.store.user_profile));
+    c.close();
+}
+{
+    // Saved already on a full profile, with other spaces and capitals: nothing to add, so no "full".
+    const full = `a NURSE. \n${'x'.repeat(3100)}`;
+    const c = await cardWith(ASKED);
+    await c.press('Add');
+    await c.type('A nurse.');
+    c.store.user_profile = full;
+    await c.press('Save');
+    check('words saved already never meet "About you is full"', c.store.user_profile === full && !c.shown() && !c.toasts().some(x => x.type === 'error'));
+    c.close();
+}
+{
+    const c = await cardWith(ASKED);
+    await c.press('Add');
     await c.type('Half a line');
     await c.press('Not now');
     check('Not now puts it away for good', !c.shown() && c.store.about_you_ask === 'false' && !c.store.user_profile);

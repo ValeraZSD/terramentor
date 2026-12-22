@@ -16,6 +16,13 @@ const LATE_MS = 3000;         // a card later than this would push down a lesson
 // a look-back, and the card that comes back after it picks them up.
 let draft = '';
 
+/** Are these words whole lines of the text already? Compared as the server
+ *  compares a remembered line (server/rememberLine.js): no edge spaces, any case. */
+const holds = (text: string, words: string) => {
+    const lines = (s: string) => `\n${s.split('\n').map(l => l.trim().toLowerCase()).join('\n')}\n`;
+    return lines(text).includes(lines(words));
+};
+
 /**
  * About you, asked on Today once a first lesson has been read.
  *
@@ -102,15 +109,15 @@ export default function AboutYouCard() {
             const before = String((await api.getSettings()).user_profile ?? '').trim();
             // The same words saved there already (this draft, typed again in
             // Settings or sent by a slow Save) are not added twice.
-            const next = !before ? mine : `\n${before}\n`.includes(`\n${mine}\n`) ? before : `${before}\n${mine}`;
+            const next = !before ? mine : holds(before, mine) ? before : `${before}\n${mine}`;
             // Never cut and never reported saved: the words stay in the field,
             // and are still there after the trip to Settings the message asks for.
-            if (next.length > PROFILE_MAX) {
+            if (next !== before && next.length > PROFILE_MAX) {
                 addToast('error', t("About you is full. Remove a line in Settings, Learning, then add this one."));
                 setSaving(false);
                 return;
             }
-            await api.setSetting('user_profile', next);
+            if (next !== before) await api.setSetting('user_profile', next);
             noteAboutYou(next);
             write('');
         } catch (e) {
@@ -156,6 +163,7 @@ export default function AboutYouCard() {
                         rows={4}
                         maxLength={PROFILE_MAX}
                         value={text}
+                        readOnly={saving}
                         onChange={e => write(e.target.value)}
                         aria-label={t("What do you do, and what do you already know?")}
                         aria-describedby={`${id}-note`}
