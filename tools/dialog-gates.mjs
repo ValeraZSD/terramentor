@@ -215,6 +215,7 @@ await esbuild.build({
             export { default as ModelPicker } from '${from('ModelPicker')}';
             export { default as AddConnectionDialog } from '${from('settings/connections/AddConnectionDialog')}';
             export { focusableIn } from './src/hooks/useDialogFocus';
+            export { PhoneError } from './src/phoneApp';
             export { setNumberPreference } from './src/utils/numberFormat';`,
         resolveDir: root,
         loader: 'tsx',
@@ -885,6 +886,14 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         const text = dlg()?.textContent ?? '';
         check('a failed encode says "The file could not be made.", not the encoder\'s own lower-case message',
             text.includes('The file could not be made.') && !text.includes('rasterized'), text.slice(-120));
+        draw(false);
+        // Made, then refused by the phone the app runs in: its reason, not the drawing's.
+        globalThis.__exp = { exportAnimationGif: async () => new window.Blob(['x']), saveBlob: async () => { throw new surfaces.PhoneError('too_big', 'Too large for the app.'); } };
+        draw(true);
+        act(() => { button('Save GIF')?.click(); });
+        await settle();
+        const reason = dlg()?.textContent ?? '';
+        check('a save the phone refused says why', reason.includes('Too large for the app.') && !reason.includes('could not be made'), reason.slice(-120));
         draw(false);
 
         // Escape while a PNG is being made: it cannot be interrupted part-way,

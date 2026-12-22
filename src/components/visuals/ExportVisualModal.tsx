@@ -12,6 +12,7 @@ import {
     captionFromBrief, DEFAULT_GIF_FPS, exportAnimationGif, gifDelayCs, gifFrameCount, exportStillPng, fileSlug, findExportable,
     previewFrame, type CardText,
 } from '../../utils/exportVisual';
+import { PhoneError } from '../../phoneApp';
 import { saveBlob } from '../../utils/openOrSave';
 import { animationLoopSeconds } from './svgLabelFit';
 import { useTranslation } from 'react-i18next';
@@ -184,10 +185,11 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
             }
         } catch (e) {
             // The encoder's own messages are English fragments for the
-            // console; the dialog says it in the reader's language.
+            // console; the dialog says it in the reader's language. A save the
+            // phone refused comes with its reason.
             if (!controller.signal.aborted) {
                 console.warn('Saving the picture failed:', e);
-                setNote(tr("The file could not be made."));
+                setNote(e instanceof PhoneError ? e.message : tr("The file could not be made."));
             }
         } finally {
             if (abortRef.current === controller) abortRef.current = null;
