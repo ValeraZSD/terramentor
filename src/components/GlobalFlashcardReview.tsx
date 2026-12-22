@@ -5,7 +5,7 @@ import { focusIsLost } from '../utils/a11y';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useInertPage } from '../hooks/useInertPage';
 import { useCanHover, usePhysicalKeyboard } from '../utils/platform';
-import { comesBackIn, longestComesBack } from '../utils/comesBack';
+import { comesBackIn, gapInWords } from '../utils/comesBack';
 import { usePhoneNav } from '../hooks/usePhoneNav';
 import { api } from '../api';
 import { Flashcard } from '../types';
@@ -1065,8 +1065,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 <RatingButton
                                     key={rating}
                                     rating={rating}
-                                    when={comesBackIn(days)}
-                                    reserve={longestComesBack()}
+                                    when={gapInWords(days)}
                                     onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                     armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                     disabled={!queue.flipped || saving || down}

@@ -13,7 +13,7 @@ import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, requeueAt, isStaleUndo, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
-import { comesBackIn, longestComesBack } from '../utils/comesBack';
+import { gapInWords } from '../utils/comesBack';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
@@ -341,8 +341,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                                     ? (rating === 'again'
                                         ? t("Back in this run")
                                         : t("Still due {{day}}", { day: dayLabel(currentCard.next_review ?? '') }))
-                                    : comesBackIn(days)}
-                                reserve={notDueYet ? undefined : longestComesBack()}
+                                    : gapInWords(days)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 // A rating that writes waits for the computer; a

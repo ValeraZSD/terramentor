@@ -1554,7 +1554,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         await until(() => calls('review_reveal').length > revealsBefore);
         ok('Space elsewhere still reveals the card', calls('review_reveal').length === revealsBefore + 1, `${calls('review_reveal').length - revealsBefore} reveal(s) from this key`);
         await until(() => doc.querySelector('[data-focus="rate-good"]'));
-        ok('a rating says when the card comes back in words', doc.querySelector('[data-focus="rate-easy"]')?.textContent === 'Easyin 2 months', doc.querySelector('[data-focus="rate-easy"]')?.textContent);
+        ok('a rating says when the card comes back in words', doc.querySelector('[data-focus="rate-easy"]')?.textContent === 'Easy2 months', doc.querySelector('[data-focus="rate-easy"]')?.textContent);
         doc.querySelector('[data-focus="rate-good"]').focus();
         doc.querySelector('[data-focus="rate-good"]').click();
         await until(() => doc.querySelector('.card-front')?.textContent === 'Second front');

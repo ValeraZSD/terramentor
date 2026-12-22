@@ -462,7 +462,7 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     check('before a rating the header holds the way out and More, nothing else', names().join('|') === 'Close review|More', names().join('|'));
     await key(' ');
     const tiles = $$(doc, 'button[data-rating]').map(b => text(b).replace(/\u00a0/g, ' '));
-    check('the ratings say when in plain words', tiles.length === 4 && tiles.every(x => / in \d+ (minutes?|hours?|days?|months?|years?)$/.test(x)), tiles.join(' | '));
+    check('the ratings say when in plain words', tiles.length === 4 && tiles.every(x => /\d+ (minutes?|hours?|days?|months?|years?)$/.test(x) && !/ in \d/.test(x)), tiles.join(' | '));
     await key('4');
     check('after one, Undo stands beside More with its word', names().join('|') === 'Close review|Undo the last rating|More' && text(undoButton(doc)).trim() === 'Undo', names().join('|'));
     await click(doc.querySelector('button[aria-label="More"]'));

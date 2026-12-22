@@ -9,10 +9,6 @@ interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'
     rating: ReviewRating;
     /** The second line: when the card comes back if this is pressed. */
     when: string;
-    /** The longest `when` this button can carry (`longestComesBack`): its height
-     *  is kept, so the ratings stay put from card to card in a language where
-     *  only some of the phrases take two lines. */
-    reserve?: string;
     /** The key that presses it, shown only where a keyboard exists. */
     keycap?: string;
     /** Selected, waiting for a second press to confirm (`useConfirmPress`).
@@ -33,7 +29,7 @@ interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'
  * the next; an icon on two of them; 44, 48 and 56px tall. The tile is one
  * shape now: icon, word, when it comes back, and the keycap where there are keys.
  */
-export function RatingButton({ rating, when, reserve, keycap, armed, label, className, type = 'button', ...rest }: Props) {
+export function RatingButton({ rating, when, keycap, armed, label, className, type = 'button', ...rest }: Props) {
     const { t } = useTranslation();
     const pointerVerb = usePointerVerb();
     const style = RATING_STYLES[rating];
@@ -65,14 +61,7 @@ export function RatingButton({ rating, when, reserve, keycap, armed, label, clas
             {armed ? (
                 <span className="text-xs">{t("{{pointerVerb}} again", { pointerVerb })}</span>
             ) : (
-                // The unseen copy is CSS content, hidden: never read out, never in the text.
-                <span
-                    data-reserve={reserve}
-                    className={cx('grid text-xs text-center text-balance',
-                        reserve && 'before:invisible before:[grid-area:1/1] before:content-[attr(data-reserve)]')}
-                >
-                    <span className="[grid-area:1/1]">{when}</span>
-                </span>
+                <span className="text-xs text-center text-balance">{when}</span>
             )}
         </button>
     );

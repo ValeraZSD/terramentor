@@ -293,7 +293,7 @@ check('the stored rung changes what Good does',
     rung0.state !== rung1.state || rung0.last_interval !== rung1.last_interval,
     `rung0 -> state ${rung0.state}/${rung0.last_interval}d, rung1 -> state ${rung1.state}/${rung1.last_interval}d`);
 // The model may NOT stretch a step: ts-fsrs's FSRS-7 default lets it, which
-// would make "in 10 minutes" under the button a promise the card does not keep.
+// would make "10 minutes" under the button a promise the card does not keep.
 // The new card's rung above happens to land on 10m either way; a mature card's
 // lapse is where the model's own preference differs (about 450 minutes).
 check('a ladder step is the configured step, whatever the model would prefer',

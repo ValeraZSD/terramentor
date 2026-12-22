@@ -895,7 +895,7 @@ html[data-larger-ui] [data-tick-bar] > [data-tick] {
   }
 }
 /* The four ratings lay out by the width of their own row: side by side while
-   the longest phrases ("11 месяцев", "11 miesięcy") fit a quarter of it, two by
+   the longest ("10 maanden", "10 месяцев") fits a quarter of it, two by
    two where a quarter would cut them: a 320px screen, a feed card on a narrow
    phone, a larger text size. */
 [data-rating-row] {
@@ -906,7 +906,7 @@ html[data-larger-ui] [data-tick-bar] > [data-tick] {
   gap: 0.5rem;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-@container (min-width: 20rem) {
+@container (min-width: 20.5rem) {
   [data-rating-grid] {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }

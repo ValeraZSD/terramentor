@@ -133,13 +133,16 @@
                     h('div', { class: 'ratings' }, RATINGS.map(([key, label], i) => h('button', {
                         type: 'button', class: `button rating rating-${key}`, 'data-focus': `rate-${key}`, disabled: state.busy,
                         title: `${t(label)} (${i + 1})`, onClick: () => rate(key),
-                    }, h('span', {}, t(label)), h('span', { class: 'hint' }, v.intervals && v.intervals[key] ? comesBackIn(v.intervals[key]) : '')))))
+                    }, h('span', {}, t(label)), h('span', { class: 'hint' }, v.intervals && v.intervals[key] ? gapInWords(v.intervals[key]) : '')))))
                 : h('footer', { class: 'actions single' },
                     h('button', { type: 'button', class: 'button primary wide', 'data-focus': 'reveal', disabled: state.busy, title: `${t('Reveal answer')} (Space)`, onClick: reveal }, t('Reveal answer'))),
         ];
     }
 
-    /** "in 9 minutes", "in 2 months": the app's own phrase (src/utils/comesBack.ts), in the view's language. */
+    /** "2 months" under a rating, "in 9 minutes" in a sentence: the app's own words (src/utils/comesBack.ts), in the view's language. */
+    function gapInWords({ n, unit }) {
+        return new Intl.NumberFormat(document.documentElement.lang || 'en', { style: 'unit', unit: unit.slice(0, -1), unitDisplay: 'long' }).format(n);
+    }
     function comesBackIn({ n, unit }) {
         return new Intl.RelativeTimeFormat(document.documentElement.lang || 'en', { numeric: 'always' }).format(n, unit);
     }

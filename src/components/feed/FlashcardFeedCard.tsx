@@ -13,7 +13,7 @@ import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
 import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, retryOrNew, isStaleUndo, ReviewRating, UnsentRating } from '../../utils/srs';
-import { comesBackIn } from '../../utils/comesBack';
+import { comesBackIn, gapInWords } from '../../utils/comesBack';
 import { useServerDown } from '../../hooks/useServerDown';
 import { RateLaterNote } from '../ConnectionLine';
 import { lostWithServer, serverDown } from '../../utils/serverReach';
@@ -305,7 +305,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                         1, 6 or 10 minutes out, but the feed doesn't run a clock:
                         `requeueFeedCard` appends the copy a few cards down and
                         it comes back when the reader scrolls to it. Printing
-                        "in 1 minute" against "in 10 minutes" offers a choice between two waits
+                        "1 minute" against "10 minutes" offers a choice between two waits
                         that will both be "however long the next three cards
                         take" — so the ladder rungs say "soon" and only a
                         day-scale interval, which really is a date, keeps its
@@ -319,7 +319,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             <RatingButton
                                 key={rating}
                                 rating={rating}
-                                when={next.learning ? t("soon") : comesBackIn(next.intervalDays)}
+                                when={next.learning ? t("soon") : gapInWords(next.intervalDays)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 disabled={!flipped || saving || down}

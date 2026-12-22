@@ -414,7 +414,7 @@ function review(card: CardSrsState, rating: ReviewRating, now: Date, retention: 
  * What a given rating would schedule, without applying it — the "next due in N"
  * hint under each rating button.
  *
- * `intervalDays` is fractional (10 minutes = 0.00694); pass it to `comesBackIn`.
+ * `intervalDays` is fractional (10 minutes = 0.00694); pass it to `gapInWords`.
  * `learning` says the card comes back within the session — a STATE, not an interval
  * threshold, since a Relearning card can be scheduled a day out.
  *
