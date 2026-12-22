@@ -31,7 +31,8 @@ import { readableAnswer } from '../utils/answerText';
 import { photoSegments } from '../utils/photoMarkers';
 import { withoutPhotoDrafts } from '../utils/chatPhotos';
 import { speakable } from '../utils/speakable';
-import { createPaintCoalescer } from '../utils/paintCoalescer';
+import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalescer';
+import { taskStateKey } from '../utils/taskList';
 import SettingChangeChips from './SettingChangeChips';
 import AiActions from './AiActions';
 import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto } from '../types';
@@ -52,6 +53,7 @@ import { useTapGuard } from '../hooks/useTapGuard';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { holdReload } from '../utils/freshness';
 import { AlertTriangle, ArrowDown, ArrowUpRight, History, Loader2, Paperclip, RefreshCw, RotateCcw, Search, Send, Square, SquarePen, Trash2, UserRound, X } from 'lucide-react';
+import { DEFAULT_WIDTH, MIN_WIDTH } from './assistantPanel';
 import { BrandMark } from './BrandMark';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
@@ -99,17 +101,6 @@ interface ResolvedTarget {
     projectStatus?: string;
     kind?: 'topic' | 'section' | 'note' | 'stage';
 }
-
-/**
- * Docked width, in px. The old panel was a phone-sized 26rem on every screen,
- * which on a desktop left a code block or a rendered chart in an answer wrapping
- * every few words. `DEFAULT_WIDTH` is the starting point; the learner drags the
- * edge from there and the choice is remembered.
- */
-export const DEFAULT_WIDTH = 520;
-export const MIN_WIDTH = 320;
-/** Below this there isn't room for a page AND a panel, so the panel overlays. */
-export const DOCK_QUERY = '(min-width: 1024px)';
 
 /**
  * The three openers offered on an empty conversation. `k()` so the extractor
@@ -665,7 +656,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const readAloudOn = useStore(s => s.a11y.readAloud) && speechAvailable();
     const consumeAssistantPrefill = useStore(s => s.consumeAssistantPrefill);
     // The live background-task list (the TaskDock's own feed).
-    const aiTasks = useStore(s => s.aiTasks);
+    // The steps of the assistant's own turns, not the list: that is a new array
+    // up to four times a second while any model writes.
+    const chatTasks = useStore(s => taskStateKey(s.aiTasks, 'today_chat'));
     // The header's mark is the app icon's CUT (Detailed/Simple), in the accent.
     const iconDetailed = useStore(s => s.appIcon.style === 'full');
 
@@ -837,6 +830,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // stream and rebuilt from the persisted traces on every history load, so a
     // past turn's panel survives a reload and reaches a second device.
     const [reasoningByMsg, setReasoningByMsg] = useState<Record<number, string>>({});
+    // The trace arrives a word at a time too, and is drawn at the answer's pace.
+    const [reasoningPaint] = useState(() => createDeltaBatcher(
+        (id, text) => setReasoningByMsg(prev => ({ ...prev, [id]: (prev[id] || '') + text })), STREAM_PAINT_MS));
+    useEffect(() => () => reasoningPaint.cancel(), [reasoningPaint]);
     // Explicit open/closed per message. Opens itself while a turn is reasoning
     // and closes itself once there is an answer to read — unless the learner
     // has touched it, in which case their choice stands.
@@ -889,6 +886,21 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const freshIdsRef = useRef<Set<number>>(new Set());
     /** Task ids this panel has already followed (or started itself). */
     const attachedRef = useRef<Set<string>>(new Set());
+    /** Turns whose conversation the reader left before following began: they
+     *  are followed when that conversation is opened, never by leaving
+     *  the one the reader chose. */
+    const leftRef = useRef<Set<string>>(new Set());
+    /** Counts released ids: the follow effect runs again on it, since a task
+     *  whose stream dropped may not change for a long time. */
+    const [released, setReleased] = useState(0);
+    const releaseTask = useCallback((id: string) => {
+        attachedRef.current.delete(id);
+        // Its stream dropped, and the reader opened another conversation in
+        // the pause: that one stays.
+        const home = useStore.getState().aiTasks.find(t => t.id === id)?.meta?.conversationId;
+        if (typeof home === 'number' && home !== conversationIdRef.current) leftRef.current.add(id);
+        setReleased(n => n + 1);
+    }, []);
     /** Re-follows after a dropped socket, per task id (bounded by MAX_REATTACH). */
     const reattachTriesRef = useRef<Map<string, number>>(new Map());
     /** `open` for async continuations, which must not see the value their effect captured. */
@@ -1355,7 +1367,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** Add a reasoning delta to a turn, opening its panel while it is thinking. */
     const appendReasoning = useCallback((id: number, delta: string) => {
         if (!delta) return;
-        setReasoningByMsg(prev => ({ ...prev, [id]: (prev[id] || '') + delta }));
+        reasoningPaint.push(id, delta);
         // Opens while the model thinks BEFORE answering. A later pass of
         // thinking (after a lookup, with the answer already on screen) leaves
         // it as it is: re-opening there pushed the answer the learner was
@@ -1363,7 +1375,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (!userToggledReasoningRef.current.has(id) && !contentStartedRef.current) {
             setReasoningOpen(prev => (prev[id] ? prev : { ...prev, [id]: true }));
         }
-    }, []);
+    }, [reasoningPaint]);
 
     /** First answer token: there is something to read now, so fold the trace away. */
     const noteContentStarted = useCallback((id: number) => {
@@ -1456,6 +1468,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // A bare throw here — the socket dying mid-stream, say — is not a
             // failed task. Only the error frame above counts as a failure.
         } finally {
+            // The last of the trace, before the turn becomes a message.
+            reasoningPaint.flush();
             if (abortRef.current === controller) abortRef.current = null;
             if (liveTaskRef.current === taskId) liveTaskRef.current = null;
             if (stopped && full.trim()) setStoppedPartial(true);
@@ -1466,7 +1480,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 const tries = (reattachTriesRef.current.get(taskId) ?? 0) + 1;
                 reattachTriesRef.current.set(taskId, tries);
                 if (tries <= MAX_REATTACH) {
-                    window.setTimeout(() => attachedRef.current.delete(taskId), REATTACH_DELAY_MS * tries);
+                    window.setTimeout(() => releaseTask(taskId), REATTACH_DELAY_MS * tries);
                 }
             }
             // A FINISHED answer goes into the list under the same id before the
@@ -1532,7 +1546,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 }
             }
         }
-    }, [appendReasoning, noteContentStarted, loadHistory, trackActions, say]);
+    }, [appendReasoning, noteContentStarted, loadHistory, trackActions, say, reasoningPaint, releaseTask]);
 
     // Pick up a global turn that is already in flight.
     //
@@ -1545,9 +1559,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // Skipped while this panel is the one generating, and each task is followed
     // at most once — a task stays in the list for a while after it finishes.
     //
-    // NO per-run cleanup: `aiTasks` is a new array on every dock snapshot,
-    // several a second while a turn thinks, so a cleanup would cancel the attach
-    // before the history request returned, every time. The continuation checks
+    // NO per-run cleanup: the turn moves on (queued, running) while the history
+    // request is out, so a cleanup would cancel the attach before it returned. The continuation checks
     // the refs instead: a panel closed meanwhile releases the id so reopening
     // follows, and a panel whose own Send started meanwhile (`abortRef` is set
     // synchronously there) does not attach on top of it.
@@ -1558,11 +1571,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // reload, and it is in the newest conversation anyway).
     useEffect(() => {
         if (!open || streaming) return;
-        const active = aiTasks.find(t => t.kind === 'today_chat'
+        const active = useStore.getState().aiTasks.find(t => t.kind === 'today_chat'
             && (t.status === 'running' || t.status === 'queued'));
         if (!active || attachedRef.current.has(active.id)) return;
-        attachedRef.current.add(active.id);
         const target = typeof active.meta?.conversationId === 'number' ? active.meta.conversationId : conversationIdRef.current;
+        if (leftRef.current.has(active.id) && target !== conversationIdRef.current) return;
+        attachedRef.current.add(active.id);
         if (target !== conversationIdRef.current) {
             switchTo(target);
             setShowList(false);
@@ -1577,9 +1591,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .catch(() => null)
             .then(() => {
                 if (openRef.current && !abortRef.current && conversationIdRef.current === target) attachToTask(active.id);
-                else attachedRef.current.delete(active.id);
+                else {
+                    attachedRef.current.delete(active.id);
+                    if (conversationIdRef.current !== target) leftRef.current.add(active.id);
+                }
             });
-    }, [open, streaming, aiTasks, loadHistory, attachToTask, switchTo]);
+        // The conversation is in the list for a turn left above: coming back
+        // to it is what follows it then.
+    }, [open, streaming, chatTasks, released, conversationId, loadHistory, attachToTask, switchTo]);
 
     // And a global turn that already FAILED while nobody was watching. The
     // question comes off the screen with the failure (the server drops an
@@ -1595,6 +1614,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (!open || streaming) return;
         // Only this conversation's: a card about a question asked in another
         // one would sit under an exchange it has nothing to do with.
+        const { aiTasks } = useStore.getState();
         const failures = aiTasks.filter(t => t.kind === 'today_chat'
             && t.status === 'error' && !attachedRef.current.has(t.id)
             && t.meta?.conversationId === conversationIdRef.current);
@@ -1658,7 +1678,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 }
                 setTurnError({ message: storedError(failed) || tr("The answer could not be written."), failure: failed.failure ?? null, text: question, keptIn: 'chat', picked: !!failed.meta?.picked, stopped: failed.failure?.interrupted === true, noModel: failed.failure?.noModel === true });
             });
-    }, [open, streaming, aiTasks, loadHistory, conversationId, tr]);
+    }, [open, streaming, chatTasks, released, loadHistory, conversationId, tr]);
 
     // A stopped turn's card holds only while the log still ends on its question:
     // history read since that shows an answer after it (the question asked again
@@ -1834,6 +1854,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 missing = Array.isArray(e?.data?.missing) ? e.data.missing.map(Number) : [];
             }
         } finally {
+            // The last of the trace, before the turn becomes a message or is dropped.
+            reasoningPaint.flush();
             abortRef.current = null;
             setStreaming(false);
             setStreamed('');
@@ -2353,7 +2375,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
                         </span>
                         <div className="min-w-0">
-                            <h2 className="font-semibold text-slate-800 dark:text-slate-100 truncate leading-tight">{tr("Assistant")}</h2>
+                            <h2 className="font-semibold text-strong truncate leading-tight">{tr("Assistant")}</h2>
                             <AiModelBadge status={status} loading={statusLoading && !status} fallbackLabel={tr("Assistant")} />
                         </div>
                     </div>

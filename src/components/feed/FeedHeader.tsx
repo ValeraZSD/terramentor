@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react';
 import { useStore } from '../../store';
 import { FeedHeaderData } from '../../types';
 import { parseDate } from '../../utils/tree';
-import TodayActivityModal from './TodayActivityModal';
+import { TodayActivityModal } from '../overlays';
 import { CalendarDays, CheckCircle2, Clock, RefreshCw, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { uiLocale } from '../../utils/locale';

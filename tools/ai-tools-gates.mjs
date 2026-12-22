@@ -819,6 +819,21 @@ streamReplies.push(
     check('the thinking channel still streamed', emitted.some(f => f.thinkingChunk === 'need to check the rate'));
 }
 
+// a1) a round's reasoning blocks leave the parser whole, beside its calls
+streamReplies.length = 0;
+streamReplies.push([
+    { choices: [{ delta: { reasoning: 'need ', reasoning_details: [{ type: 'reasoning.text', text: 'need ', index: 0 }] } }] },
+    { choices: [{ delta: { reasoning: 'the rate', reasoning_details: [{ type: 'reasoning.text', text: 'the rate', signature: 's1', index: 0 }] } }] },
+    toolCallFrame('call_d1', 'search_web', '{"query":"late vat rates"}'),
+    { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+]);
+{
+    let part = null;
+    for await (const p of streamResponse('q', '', [], { tools: wireTools([streamTool]) })) if (p.type === 'tool_calls') part = p;
+    check('the reasoning blocks a stream carried come with its calls, joined', JSON.stringify(part?.reasoningDetails) === JSON.stringify([{ type: 'reasoning.text', text: 'need the rate', index: 0, signature: 's1' }]), JSON.stringify(part));
+    check('…named by the model that wrote them', !!part?.model && part.model === requests.at(-1)?.model, JSON.stringify([part?.model, requests.at(-1)?.model]));
+}
+
 // b) a malformed call and an unknown name: recovery notes, nothing runs
 streamReplies.length = 0;
 streamReplies.push(
@@ -1111,7 +1126,13 @@ const setList = plannerWeb.slice(plannerWeb.indexOf('The keys you may set'), pla
 check('theme offers the two modes and nothing else', /- theme — light \| dark/.test(setList));
 check('the tint is offered as its own key', /- theme_tint —/.test(setList));
 check('warm and black are named as tints, not as themes',
-    /"Warm"\/"sepia" is a cream page/.test(setList) && !/light \| warm \| dark \| black/.test(setList));
+    /"cream" and "sepia" are warm, "OLED" is black/.test(setList) && !/light \| warm \| dark \| black/.test(setList));
+// The chip shows the word in the marker, so an answer that said "cream" over a
+// marker that said "warm" named two colours. One name per page colour.
+const tintLine = setList.split('\n').find(l => l.startsWith('- theme_tint')) || '';
+const tintNames = (tintLine.match(/a colour name \(([^)]*)\)/)?.[1] || '').split(', ');
+check('each page colour is offered under one name', tintNames.includes('warm') && tintNames.includes('black') && !['cream', 'sepia', 'oled'].some(w => tintNames.includes(w)), tintNames.join());
+check('…and the answer calls it by the name it set', /call the colour by the name you set/.test(tintLine), tintLine);
 
 section('a query that is the schema\'s own word is not a search');
 // A model asked for "dark mode, OLED tint" can call search_web with
