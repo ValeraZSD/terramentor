@@ -799,7 +799,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             const guarded = !tryNativeTools || nativeRefusedNow || !ragTools.length;
             const streamed = guarded ? extractToolTail(fullResponse, ragTools).head : fullResponse;
             fullResponse = streamed.trim() ? resolveCitations(placeChatPhotos(streamed, []).text, []).text : '';
-            streamedMore = streamed.length - fullResponse.length;
+            streamedMore = fullResponse ? streamed.length - fullResponse.length : 0;
             thinkingChars = thinkingText.length;
             said = { content: fullResponse, reasoning: thinkingText };
             if (said.content) user = `${user}\n\n${alreadySaidNote(said.content)}`;

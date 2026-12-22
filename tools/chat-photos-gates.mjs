@@ -649,7 +649,11 @@ setSetting.run('ai_web_search', 'off');
         'Signs:\n- **[[photo:1]]**\n\nEnd.': `Signs:\n\n[[photo:${id}]]\n\nEnd.`,
         '1. [[photo:1]] Eiffel Tower\n    - Built 1889\n2. Louvre': `1. Eiffel Tower\n    - Built 1889\n\n[[photo:${id}]]\n\n2. Louvre`,
         '- [[photo:1]] The Nile is\n  the longest river.': `- The Nile is\n  the longest river.\n\n[[photo:${id}]]`,
-        '- [[photo:1]]\n    The Nile is long.\n    It floods.': `[[photo:${id}]]\n\nThe Nile is long.\nIt floods.`,
+        '- [[photo:1]]\n    The Nile is long.\n    It floods.': `- The Nile is long.\n    It floods.\n\n[[photo:${id}]]`,
+        '- [[photo:1]] Example:\n\n    ```py\n    x = 1\n\n    y = 2\n    ```\n\nAfter.': `- Example:\n\n    \`\`\`py\n    x = 1\n\n    y = 2\n    \`\`\`\n\n[[photo:${id}]]\n\nAfter.`,
+        '- [[photo:1]] The Nile\n\n    Para one.\n\n    Para two.\n\n- next': `- The Nile\n\n    Para one.\n\n    Para two.\n\n[[photo:${id}]]\n\n- next`,
+        '- Birds\n    - a tit [[photo:1]]\n    - a finch\n\nEnd.': `- Birds\n    - a tit\n    - a finch\n\n[[photo:${id}]]\n\nEnd.`,
+        '- Birds\n  - a tit [[photo:1]]\n  - a finch': `- Birds\n  - a tit\n\n[[photo:${id}]]\n\n  - a finch`,
         '- [[photo:1]] Code\n  ```\nx = 1\n\ny = 2\n  ```\n- next': `- Code\n  \`\`\`\nx = 1\n\ny = 2\n  \`\`\`\n\n[[photo:${id}]]\n\n- next`,
         '- [[photo:1]] The Nile is long [[src:1': `- The Nile is long\n\n[[photo:${id}]]`,
         'It was finished in\n1889. [[photo:1]]': `It was finished in\n1889.\n\n[[photo:${id}]]`,
@@ -661,7 +665,7 @@ setSetting.run('ai_web_search', 'off');
     const under = ['| a |\n|---|\n| 1 |\n## Next\nText [[photo:1]]\n## Last\nmore', '| a |\n|---|\n| 1 |\n- [[photo:1]]\n- more'].map(t => put(t).text);
     ok('a heading or list right under a table is not part of it', under[0].includes(`Text\n\n[[photo:${id}]]\n\n## Last`) && under[1] === `| a |\n|---|\n| 1 |\n\n[[photo:${id}]]\n\n- more`, JSON.stringify(under));
     const slow = performance.now();
-    for (const t of ['#'.repeat(20000), '- '.repeat(20000), '> '.repeat(20000), '_'.repeat(20000), '|-'.repeat(20000), '[[photo:1]] '.repeat(2000)]) put(`${t}x [[photo:1]]`);
+    for (const t of ['#'.repeat(20000), '- '.repeat(20000), '> '.repeat(20000), '_'.repeat(20000), '|-'.repeat(20000), '[[photo:1]] '.repeat(2000), '- a\n'.repeat(4000), '\n'.repeat(20000)]) put(`${t}x [[photo:1]]`);
     ok('long runs of markup are placed quickly', performance.now() - slow < 5000, `${Math.round(performance.now() - slow)} ms`);
     const windows = put(table.replace('|  |', '| [[photo:1]] |').replace(/\n/g, '\r\n')).text;
     ok('and one with Windows line ends', /\| Stop \| none \|\s+\[\[photo:/.test(windows), JSON.stringify(windows));
