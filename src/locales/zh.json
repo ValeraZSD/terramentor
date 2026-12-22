@@ -4016,6 +4016,7 @@
   "This {{label}} couldn't be drawn because of a fault in the app, not in the {{label}} itself, so the AI can't fix it. Reloading the page may help.": "此{{label}}因应用自身的故障而无法绘制，并非{{label}}本身的问题，因此 AI 无法修复。重新加载页面或许有帮助。",
   "This {{type}} file could not be opened: it may be damaged. Open it in {{type}}, save it again and add that copy.": "无法打开此 {{type}} 文件：它可能已损坏。请在 {{type}} 中打开它，重新保存，然后添加该副本。",
   "This account is not allowed to change Terramentor where it is, so it cannot update itself. Download the new version and drag it over this one; your library stays where it is.": "此账户无权修改当前位置的 Terramentor，因此它无法自动更新。请下载新版本并拖过来覆盖当前这个；你的资料库保持不变。",
+  "This answer belongs to something that is no longer in this library.": "此回答对应的内容已不在这个资料库中。",
   "This app asks a model to write a curriculum, teach a topic across several parts and author questions whose answer key survives a second, independent check. That is a harder job than chatting. The easiest way to a model that does it well is a recent hosted one from a major lab: fast, capable, and cheap per lesson, because a lesson is written once and kept. No model is named here on purpose, because names change every few weeks.": "本应用要求模型编写课程大纲、分多部分讲授一个主题，并出题，且题目的答案要能通过第二次独立核查。这比聊天难。要找到能胜任的模型，最简单的办法是选用大型实验室新近的托管模型：速度快、能力强，按课程算也很便宜，因为每节课只写一次并保存。这里有意不列出任何模型名称，因为名称每隔几周就会变。",
   "This browser cannot open course links. Update it, or ask for the course file.": "此浏览器无法打开课程链接。请更新浏览器，或索要课程文件。",
   "This browser cannot read course files. Update it, then open the file again.": "此浏览器无法读取课程文件。请更新浏览器，然后重新打开文件。",
