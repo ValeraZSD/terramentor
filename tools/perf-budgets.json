@@ -3,8 +3,8 @@
     "budgets": {
         "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 383000, "measured": { "value": 333258, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
         "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 1300000, "measured": { "value": 1130864, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
-        "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 27700, "measured": { "value": 24054, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
-        "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 190000, "measured": { "value": 165178, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
+        "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 29200, "measured": { "value": 25356, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
+        "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 201500, "measured": { "value": 175198, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
         "largestJsChunk": { "label": "Largest JavaScript chunk, raw", "unit": "bytes", "budget": 1730000, "measured": { "value": 1498958, "on": "vite build, 2026-11-19" } },
         "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 26600000, "measured": { "value": 23114110, "on": "vite build in CI (ubuntu-latest), 2026-12-10, twenty interface languages" } },
         "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 42700000, "measured": { "value": 37090335, "on": "vite build in CI (ubuntu-latest), 2026-12-10, twenty interface languages" } },
