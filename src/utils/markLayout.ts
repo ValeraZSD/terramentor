@@ -84,6 +84,21 @@ export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outlin
             moved = true;
         }
     }
+    // A wall cut into the box a part lies in: the part ends there too, or
+    // begins there where most of it is on the far side.
+    for (const [i, a] of parts.entries()) for (const [j, b] of parts.entries()) {
+        if (!inside[i][j]) continue;
+        const stays = shared(a.px, b.px) >= area(a.px) / 2;
+        for (const k of [0, 1, 2, 3]) {
+            const past = k < 2 ? b.px[k] - a.px[k] : a.px[k] - b.px[k];
+            const side = stays ? k : (k + 2) % 4;
+            if (b.out[k] !== line / 2 || past <= (stays ? -NEAR : 0)) continue;
+            // Wholly on the far side already: nothing to end.
+            if (!stays && (k < 2 ? a.px[side] <= b.px[k] : a.px[side] >= b.px[k])) continue;
+            a.px[side] = b.px[k];
+            a.out[side] = line / 2;
+        }
+    }
     return parts.map(({ px, out }) => ({ box: px.map((v, k) => v / size[k]) as ImageBox, out }));
 }
 
@@ -105,9 +120,41 @@ const HOLDS = 8;
 /** What hiding a whole part costs a label's place, in px of picture covered. */
 const PART_HIDDEN = 1500;
 /** Touching another part's box, or another name, at all: worse than any place that does not. */
-const ON_BOX = 2000;
+const ON_BOX = 6000;
 const ON_WHOLE = 100;
-const ON_LABEL = 20000;
+/** Standing on what the picture shows at its own average detail; a plain wall or a blurred background costs near nothing. */
+const ON_DETAIL = 400;
+/** Looked at this share of the picture around the name too: the plain middle of a subject has its edges near. */
+const AROUND = 0.05;
+const ON_LABEL = 60000;
+
+/** How much a picture shows in a box of it, against its own average (1); at most 3. */
+export type Detail = (box: ImageBox) => number;
+/**
+ * The detail of a picture, from its pixels (`rgba`, `w` by `h`; a small copy
+ * is enough): how much neighbouring ones differ. The subject and its edges
+ * count high, a sky, a wall or a blurred background low.
+ */
+export function detailOf(rgba: ArrayLike<number>, w: number, h: number): Detail | null {
+    if (w < 2 || h < 2 || rgba.length < w * h * 4) return null;
+    const grey = (x: number, y: number) => { const i = (y * w + x) * 4; return 0.3 * rgba[i] + 0.59 * rgba[i + 1] + 0.11 * rgba[i + 2]; };
+    // Summed from the top left corner, so any box is four reads.
+    const sums = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) for (let x = 0, row = 0; x < w; x++) {
+        const here = grey(x, y);
+        row += Math.abs(here - grey(Math.min(w - 1, x + 1), y)) + Math.abs(here - grey(x, Math.min(h - 1, y + 1)));
+        sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row;
+    }
+    const mean = sums[sums.length - 1] / (w * h);
+    if (!(mean > 0)) return null;
+    const at = (v: number, most: number) => Math.max(0, Math.min(most, v));
+    return ([l, t, r, b]) => {
+        const x0 = at(Math.floor(l * w), w - 1), y0 = at(Math.floor(t * h), h - 1), x1 = at(Math.ceil(r * w), w), y1 = at(Math.ceil(b * h), h);
+        if (x1 <= x0 || y1 <= y0) return 0;
+        const sum = sums[y1 * (w + 1) + x1] - sums[y0 * (w + 1) + x1] - sums[y1 * (w + 1) + x0] + sums[y0 * (w + 1) + x0];
+        return Math.min(3, sum / ((x1 - x0) * (y1 - y0)) / mean);
+    };
+}
 
 /** A label's width in px at the usual text size, guessed from its letters: about 6 each, a CJK one the full 12. */
 export const guessedWidth = (label: string) => [...label].reduce((sum, c) => sum + (c > '\u2e7f' ? 12 : 6), 0);
@@ -118,10 +165,11 @@ export const guessedWidth = (label: string) => [...label].reduce((sum, c) => sum
  * together, so the first name does not take the only spot the next one has.
  * First, no name on another name; then none on another part's box; then the
  * one covering the least of its own part and of what lies between the parts
- * (the thing they belong to: a name on a bird's face hides the bird).
+ * (the thing they belong to: a name on a bird's face hides the bird), and
+ * standing where the picture shows the least (`detail`, see `detailOf`).
  * `rem` is the page's text size (16 px, times the interface scale): labels grow with it.
  */
-export function labelSpots(marks: ImageMark[], size: Drawn, { rem = 16, widthOf = guessedWidth, high = LABEL_PX, outs }: { rem?: number; widthOf?: (label: string) => number; high?: number; outs?: ImageBox[] } = {}): LabelSpot[] {
+export function labelSpots(marks: ImageMark[], size: Drawn, { rem = 16, widthOf = guessedWidth, high = LABEL_PX, outs, detail }: { rem?: number; widthOf?: (label: string) => number; high?: number; outs?: ImageBox[]; detail?: Detail | null } = {}): LabelSpot[] {
     // Measured in the label's own terms, so its numbers hold at every text size.
     const k = 16 / rem;
     const drawn = size && { w: size.w * k, h: size.h * k };
@@ -149,6 +197,7 @@ export function labelSpots(marks: ImageMark[], size: Drawn, { rem = 16, widthOf 
                 // On the box its part lies inside, a name may stand: better there than on the part itself.
                 + (j !== i && shared(place, lines[j]) > 0 ? (shared(boxes[i], b) >= 0.99 * area(boxes[i]) ? ON_WHOLE : ON_BOX) : 0), 0)
                 + shared(place, between) / 4
+                + (detail ? ON_DETAIL * detail([place[0] / drawn.w - AROUND, place[1] / drawn.h - AROUND, place[2] / drawn.w + AROUND, place[3] / drawn.h + AROUND]) : 0)
                 // Words cut short cost as much as what they would have covered.
                 + (wants - w) * room * 2 + less
                 // Inside is always a choice, so there is one on the smallest picture; off its edge only as the last.
@@ -169,7 +218,7 @@ export function labelSpots(marks: ImageMark[], size: Drawn, { rem = 16, widthOf 
             if (x < 2 || x + w > drawn.w - 2) continue;
             const most = Math.floor(h === 'before' ? o[0] : drawn.w - o[2]) - 2;
             for (const v of ['top', 'bottom'] as const) add(v, h, x, 0, most, 60);
-            for (const v of ['above', 'below'] as const) add(v, h, x, 0, most, 150);
+            for (const v of ['above', 'below'] as const) add(v, h, x, 0, most, 500);
         }
         // Still over the box, but moved along to end where another part's line begins.
         if (wider) for (const [j, l] of lines.entries()) for (const x of j === i ? [(o[0] + o[2] - w) / 2] : [l[0] - LABEL_GAP - w, l[2] + LABEL_GAP]) {

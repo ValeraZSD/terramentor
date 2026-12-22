@@ -1,5 +1,5 @@
 import { CSSProperties, useEffect, useRef, useState } from 'react';
-import { LABEL_PX, guessedWidth, joinMarks, labelSpots, markAir, markLine, type ImageMark, type LabelSpot, type Outline } from '../../utils/markLayout';
+import { LABEL_PX, detailOf, guessedWidth, joinMarks, labelSpots, markAir, markLine, type Detail, type ImageMark, type LabelSpot, type Outline } from '../../utils/markLayout';
 
 export type { ImageBox, ImageMark } from '../../utils/markLayout';
 
@@ -17,6 +17,22 @@ function measuredWidth(label: string): number {
     if (!pen) return guessedWidth(label) * size / 12 + air;
     pen.font = `500 ${size}px ${page.fontFamily}`;
     return Math.ceil(pen.measureText(label).width + air);
+}
+
+/** The detail of the pictures seen last, by address: the viewer opens one with its names where the page had them. */
+const details = new Map<string, Detail | null>();
+/** Read once from a small copy; a picture the page may not read (another site's) has none. */
+function readDetail(img: HTMLImageElement, src: string) {
+    if (details.has(src)) return;
+    let detail: Detail | null = null;
+    try {
+        const w = 96, h = Math.max(2, Math.min(384, Math.round(w * img.naturalHeight / img.naturalWidth)));
+        const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        const pen = canvas.getContext('2d', { willReadFrequently: true });
+        if (pen) { pen.drawImage(img, 0, 0, w, h); detail = detailOf(pen.getImageData(0, 0, w, h).data, w, h); }
+    } catch { /* placed without it */ }
+    if (details.size >= 60) details.delete(details.keys().next().value as string);
+    details.set(src, detail);
 }
 
 /**
@@ -44,7 +60,7 @@ function Mark({ label, outline: { box, out }, spot, line, alone, words }: { labe
     const along = `calc(${-line}px - ${spot.slid})`;
     const place: CSSProperties = {
         ...(apart ? { [spot.h === 'before' ? 'right' : 'left']: beside } : { [spot.h]: along }),
-        ...(level ? { [spot.v]: apart ? -line : 0 } : { [spot.v === 'above' ? 'bottom' : 'top']: beside }),
+        ...(level ? { [spot.v]: -line } : { [spot.v === 'above' ? 'bottom' : 'top']: beside }),
     };
     return (
         <span
@@ -138,7 +154,7 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
     const line = Math.min(...(marks ?? []).map(m => markLine(m.box, drawn)));
     const outlines = marks?.length ? joinMarks(marks.map(m => m.box), drawn, line) : [];
     const spots = marks?.length ? labelSpots(marks.map((m, i) => ({ ...m, box: outlines[i].box })), drawn, {
-        rem: drawn?.rem, widthOf: measuredWidth, high: drawn ? labelSize() * 4 / 3 + 4 : LABEL_PX, outs: outlines.map(o => o.out),
+        rem: drawn?.rem, widthOf: measuredWidth, high: drawn ? labelSize() * 4 / 3 + 4 : LABEL_PX, outs: outlines.map(o => o.out), detail: details.get(src),
     }) : [];
     return (
         // A picture is not mirrored in right to left, so the box's position is
@@ -149,7 +165,10 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
                 alt={alt}
                 draggable={false}
                 decoding={atOnce ? 'sync' : undefined}
-                onLoad={e => setLoaded({ src, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                onLoad={e => {
+                    if (marked) readDetail(e.currentTarget, src);
+                    setLoaded({ src, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight });
+                }}
                 onError={() => setFailed(src)}
                 className={w && h ? 'absolute inset-0 block w-full h-full' : 'block max-w-full h-auto'}
                 style={w && h ? undefined : { maxHeight }}

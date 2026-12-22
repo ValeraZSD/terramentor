@@ -515,12 +515,18 @@ section('6. the arithmetic of it');
     ok('…and where their lines would run side by side they run as one', close(flush.box[0], round.box[0]) && close(flush.box[2], 0.5), JSON.stringify([round, flush]));
     const nestedIn = laid([{ box: [0.36, 0.15, 0.62, 0.85], label: 'the whole bird' }, { box: [0.53, 0.185, 0.59, 0.31], label: 'black nape' }], 357, 238);
     ok('the name of a part of a part does not lie on that part', !meet(nestedIn.names[1], nestedIn.inner[1]) && !meet(nestedIn.names[1], nestedIn.names[0]), JSON.stringify(nestedIn));
+    // A picture plain but for its middle: the name stands on the plain part, not over what is shown.
+    const dots = Uint8ClampedArray.from({ length: 96 * 64 * 4 }, (_, i) => { const x = (i >> 2) % 96, y = Math.floor((i >> 2) / 96); return i % 4 === 3 ? 255 : x > 48 && y > 20 && y < 44 && (x + y) % 2 ? 0 : 200; });
+    const detail = P.detailOf(dots, 96, 64);
+    ok('the detail of a picture is where its pixels differ', detail([0.6, 0.4, 0.9, 0.6]) > 2 && detail([0, 0, 0.4, 1]) === 0 && P.detailOf(new Uint8ClampedArray(96 * 64 * 4), 96, 64) === null);
+    const sideOf = d => P.labelSpots([{ box: [0.48, 0.4, 0.56, 0.6], label: 'red crown' }], { w: 360, h: 240 }, { detail: d })[0];
+    ok('a name stands where the picture shows least', sideOf(detail).h === 'before' || sideOf(detail).h === 'right', JSON.stringify([sideOf(null), sideOf(detail)]));
     // Any three boxes on any picture: a fixed run of made-up ones.
     let at = 7;
     const chance = () => { at = at + 0x6D2B79F5 | 0; let t = Math.imul(at ^ at >>> 15, 1 | at); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
     const size = b => (b[2] - b[0]) * (b[3] - b[1]);
     const common = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
-    const bad = { boxes: [], names: [], off: [] };
+    const bad = { nested: [], boxes: [], names: [], off: [] };
     let crossing = 0;
     for (let n = 0; n < 3000; n++) {
         const w = 300 + chance() * 600, h = w * (0.55 + chance() * 0.8), rem = chance() < 0.25 ? 24 : 16, cx = 0.2 + chance() * 0.6, cy = 0.2 + chance() * 0.6;
@@ -537,7 +543,12 @@ section('6. the arithmetic of it');
                 // Beside a name over half as wide as the picture there may be no room for the rest.
                 if (meet(m, names[j]) && names.every(o => o[2] - o[0] < w / 2)) bad.names.push({ marks, w, h, rem });
                 const a = marks[i].box, b = marks[j].box, both = common(a, b);
-                if (both >= 0.85 * Math.min(size(a), size(b))) continue;
+                if (both >= 0.85 * Math.min(size(a), size(b))) {
+                    // A part of a part: inside its box, or beside it where a third one's wall runs between.
+                    const small = size(a) < size(b) ? i : j, large = small === i ? j : i, s = inner[small], l = inner[large];
+                    if (common(s, l) > 0.01 && common(s, l) < size(s) - 0.01) bad.nested.push({ marks, w, h });
+                    continue;
+                }
                 if (both > 0) crossing++;
                 const over = Math.min(Math.min(outer[i][2], outer[j][2]) - Math.max(outer[i][0], outer[j][0]), Math.min(outer[i][3], outer[j][3]) - Math.max(outer[i][1], outer[j][1]));
                 if (over > line + 0.01 || (common(inner[i], inner[j]) > 0.01)) bad.boxes.push({ marks, w, h });
@@ -545,6 +556,7 @@ section('6. the arithmetic of it');
         }
     }
     ok('of three thousand made-up pictures none has a box running into another', crossing > 500 && !bad.boxes.length, `${crossing} crossed as marked; ${bad.boxes.length} ${JSON.stringify(bad.boxes[0])}`);
+    ok('…none a part of a part sticking out of it', !bad.nested.length, `${bad.nested.length} ${JSON.stringify(bad.nested[0])}`);
     ok('…none a name on another name', !bad.names.length, `${bad.names.length} ${JSON.stringify(bad.names[0])}`);
     ok('…and none a name off the picture', !bad.off.length, `${bad.off.length} ${JSON.stringify(bad.off[0])}`);
     const fit = { left: 200, top: 200, width: 600, height: 400 };
