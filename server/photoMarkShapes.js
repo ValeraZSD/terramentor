@@ -36,6 +36,8 @@ const EDGE = 0.04;
 /** How far outside a small subject an arrow starts, and the longest arrow drawn to get there. */
 const CLEAR = 0.06;
 const ARROW_LONGEST = 0.5;
+/** The way from a part to each side an arrow may come from. */
+const SIDES = Object.freeze({ left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] });
 
 const round = (n) => Math.round(n * 1000) / 1000;
 /** The joiners Persian, Hindi and emoji spell with; every other format character
@@ -171,8 +173,12 @@ function crosses(a, b) {
  * width); null when every direction does.
  * `around`, a small subject's bounds: the arrow starts outside them, on the
  * side it crosses least of the subject from, and is as long as that takes.
+ * `from`, a side of SIDES the model chose because the way is clear there (no
+ * outline tells where a face is): tried before any other, unless it crosses
+ * far more of the subject than the shortest way that fits on the photo; not
+ * used when no arrow from outside the subject fits.
  */
-export function arrowTail(tip, aspect = 1, { middle = [0.5, 0.5], around = null } = {}) {
+export function arrowTail(tip, aspect = 1, { middle = [0.5, 0.5], around = null, from = null } = {}) {
     const a = finite(aspect) && aspect > 0 ? aspect : 1;
     // Units of the shorter side: the photo is sx wide and sy tall.
     const sx = a >= 1 ? a : 1;
@@ -182,7 +188,9 @@ export function arrowTail(tip, aspect = 1, { middle = [0.5, 0.5], around = null 
     const len = Math.hypot(dx, dy);
     const d = Math.SQRT1_2;
     const out = len > 0.05 ? [dx / len, dy / len] : null;
+    const side = typeof from === 'string' && Object.hasOwn(SIDES, from) ? SIDES[from] : null;
     const dirs = [
+        ...(side ? [side] : []),
         ...(out ? [out] : []),
         [-d, -d], [d, -d], [-d, d], [d, d],
         ...(out ? [[-out[0], -out[1]]] : []),
@@ -199,22 +207,33 @@ export function arrowTail(tip, aspect = 1, { middle = [0.5, 0.5], around = null 
     };
     const tipAt = [round(tip[0]), round(tip[1])];
     if (around) {
-        // How far along a direction the subject goes on.
-        const inside = tip[0] >= around[0] && tip[0] <= around[2] && tip[1] >= around[1] && tip[1] <= around[3];
-        const exit = ([ux, uy]) => (!inside ? 0 : Math.min(
-            Math.abs(ux) > 1e-9 ? ((ux > 0 ? around[2] : around[0]) * sx - tx) / ux : Infinity,
-            Math.abs(uy) > 1e-9 ? ((uy > 0 ? around[3] : around[1]) * sy - ty) / uy : Infinity));
+        // How far along a direction the subject's far side is; 0 when the way
+        // misses it. A tip beside the subject may still look across all of it.
+        const exit = ([ux, uy]) => {
+            let near = 0, far = Infinity;
+            for (const [p, u, l, h] of [[tx, ux, around[0] * sx, around[2] * sx], [ty, uy, around[1] * sy, around[3] * sy]]) {
+                if (Math.abs(u) > 1e-9) {
+                    near = Math.max(near, Math.min((l - p) / u, (h - p) / u));
+                    far = Math.min(far, Math.max((l - p) / u, (h - p) / u));
+                } else if (p < l || p > h) return 0;
+            }
+            return far > near ? far : 0;
+        };
+        // The ways that fit on the photo, the shortest across the subject first.
         const ways = [...dirs, [0, -1], [-1, 0], [1, 0], [0, 1]]
-            .map(u => ({ u, out: exit(u) })).sort((p, q) => p.out - q.out);
-        for (const { u, out: past } of ways) {
-            const long = Math.max(ARROW_LENGTH, past + CLEAR);
-            if (long > ARROW_LONGEST || room(u, long) < long - 1e-9) continue;
+            .map(u => { const out = exit(u); return { u, out, long: Math.max(ARROW_LENGTH, out + CLEAR) }; })
+            .filter(({ u, long }) => long <= ARROW_LONGEST && room(u, long) >= long - 1e-9)
+            .sort((p, q) => p.out - q.out);
+        const own = side ? ways.findIndex(w => w.u === side) : -1;
+        if (own > 0 && ways[own].out <= 2 * ways[0].out + CLEAR) ways.unshift(...ways.splice(own, 1));
+        for (const { u, long } of ways) {
             const tail = [round((tx + u[0] * long) / sx), round((ty + u[1] * long) / sy)];
             if (tail[0] !== tipAt[0] || tail[1] !== tipAt[1]) return tail;
         }
     }
     let best = null, bestRoom = -1;
     for (const u of dirs) {
+        if (around && u === side) continue;
         const r = room(u);
         const tail = [round(clamp01((tx + u[0] * r) / sx)), round(clamp01((ty + u[1] * r) / sy))];
         if (tail[0] === tipAt[0] && tail[1] === tipAt[1]) continue;
@@ -277,7 +296,7 @@ export function neededMarks(reply) {
         const at = fractionsOf(numbersOf(m), scale);
         if (!at || !(at[2] > at[0] && at[3] > at[1]) || (at[2] - at[0]) * (at[3] - at[1]) > PLAIN_AREA) continue;
         marks.push((small || !boundsOk(at)) && MARK_KINDS.includes(m.kind)
-            ? { kind: 'arrow', x: (at[0] + at[2]) / 2 * scale, y: (at[1] + at[3]) / 2 * scale, label: m.label }
+            ? { kind: 'arrow', x: (at[0] + at[2]) / 2 * scale, y: (at[1] + at[3]) / 2 * scale, label: m.label, from: m.from }
             : m);
     }
     return {
@@ -318,7 +337,7 @@ export function cleanMarks(reply, { width = null, height = null, subject = null,
         const f = nums.map(n => round(clamp01(n / scale)));
         let at;
         if (m.kind === 'arrow') {
-            const tail = arrowTail(f, aspect, { middle, around });
+            const tail = arrowTail(f, aspect, { middle, around, from: m.from });
             if (!tail) continue;
             at = [...tail, f[0], f[1]];
         } else {

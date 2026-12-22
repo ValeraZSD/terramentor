@@ -2017,6 +2017,19 @@ choiceReply = undefined;
     ];
     const tails = subjects.map(([s, m]) => { const a = need(s, [m])?.[0]; return [a?.kind, a?.at, !!a && outside(a.at, s)]; });
     ok('...also when the subject is long, central or in a corner: the arrow starts outside it', tails.every(t => t[0] === 'arrow' && t[2]), JSON.stringify(tails));
+    const chosen = ['left', 'right', 'sideways', 7, undefined].map(from => need(tiny, [part('Throat', 460, 410, 50, { from })])?.[0]?.at);
+    ok('...from the side the model says is clear, when it names one', chosen[0]?.[0] < 0.44 && chosen[0]?.[1] === chosen[0]?.[3]
+        && chosen[1]?.[0] > 0.56 && chosen[1]?.[1] === chosen[1]?.[3] && chosen[2]?.length === 4 && same(chosen[2], chosen[4]) && same(chosen[3], chosen[4]), JSON.stringify(chosen));
+    const across = need({ left: 100, top: 380, right: 900, bottom: 520 }, [part('Brackets', 470, 440, 40, { from: 'left' })])?.[0]?.at;
+    ok('...but not along a subject it would cross from end to end', across?.[0] === across?.[2] && across?.[1] > 0.52, JSON.stringify(across));
+    const point = (x, y, from) => ({ kind: 'arrow', x, y, from, label: 'Tip', needed: true });
+    const beside = [[610, 'left'], [400.4, 'right']].map(([x, from]) =>
+        need({ left: x === 610 ? 400 : 400.4, top: 400, right: 600, bottom: 600 }, [point(x, 500, from)])?.[0]?.at);
+    ok('...nor across the whole subject from a point just beside it or on its edge', beside[0]?.[0] > 0.61 && beside[1]?.[0] < 0.4, JSON.stringify(beside));
+    const corner = ['right', undefined].map(from => need({ left: 0, top: 0, right: 490, bottom: 490 }, [point(20, 20, from)])?.[0]?.at);
+    ok('...a side is not used where no arrow from outside the subject fits', corner[0]?.length === 4 && same(corner[0], corner[1]), JSON.stringify(corner));
+    const edge = ['top', 'bottom'].map(from => need({ left: 0, top: 300, right: 400, bottom: 700 }, [point(30, 500, from)])?.[0]?.at);
+    ok('...and it is measured against the ways that fit on the photo', edge[0]?.[1] < 0.3 && edge[1]?.[1] > 0.7, JSON.stringify(edge));
     const mixed = need({ left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 }, [part('Eye ring', 300, 300, 60)]);
     ok('a subject given in fractions beside marks in thousandths is read by its own numbers', mixed?.[0]?.kind === 'box', JSON.stringify(mixed));
     const dot = need(whole, [part('Eye', 300, 300, 12, { needed: 'true' })]);
