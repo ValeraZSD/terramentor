@@ -1,31 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The widget at the size it is placed in. -->
+<!-- The widget at the size it is placed in: the counts beside each other. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     style="@style/WidgetBox"
-    android:padding="12dp">
-
-    <ImageView
-        style="@style/WidgetMark"
-        android:contentDescription="@null" />
+    android:paddingVertical="4dp">
 
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:orientation="vertical">
+        android:id="@+id/widget_counts"
+        style="@style/WidgetBeside"
+        android:paddingBottom="5dp">
 
-        <TextView
-            android:id="@+id/widget_number"
-            style="@style/WidgetText.Number" />
+        <LinearLayout
+            android:id="@+id/widget_topics"
+            style="@style/WidgetColumn">
 
-        <TextView
-            android:id="@+id/widget_unit"
-            style="@style/WidgetText.Unit"
-            android:text="@string/due_unit" />
+            <TextView
+                android:id="@+id/widget_topics_number"
+                style="@style/WidgetText.Number" />
+
+            <TextView
+                android:id="@+id/widget_topics_unit"
+                style="@style/WidgetText.Unit" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_cards"
+            style="@style/WidgetColumn">
+
+            <TextView
+                android:id="@+id/widget_cards_number"
+                style="@style/WidgetText.Number" />
+
+            <TextView
+                android:id="@+id/widget_cards_unit"
+                style="@style/WidgetText.Unit" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_said"
+        style="@style/WidgetSaid"
+        android:paddingHorizontal="8dp">
+
+        <ImageView
+            style="@style/WidgetMark"
+            android:contentDescription="@null" />
 
         <TextView
             android:id="@+id/widget_words"
-            style="@style/WidgetText.Words" />
+            style="@style/WidgetText.Words"
+            android:maxLines="2" />
     </LinearLayout>
 </FrameLayout>

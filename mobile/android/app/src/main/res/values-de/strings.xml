@@ -1,21 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Zu Terramentor hinzufügen</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s Thema für heute</item>
+        <item quantity="other">%s Themen für heute</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="one">%s Karte zum Wiederholen</item>
         <item quantity="other">%s Karten zum Wiederholen</item>
     </plurals>
-    <string name="due_unit">zum Wiederholen</string>
-    <string name="due_nothing">Nichts zu wiederholen</string>
-    <string name="due_time">Zeit zum Wiederholen</string>
+    <plurals name="topics_unit">
+        <item quantity="one">Thema für heute</item>
+        <item quantity="other">Themen für heute</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">Karte zum Wiederholen</item>
+        <item quantity="other">Karten zum Wiederholen</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s Thema</item>
+        <item quantity="other">%s Themen</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s Karte</item>
+        <item quantity="other">%s Karten</item>
+    </plurals>
+    <string name="topics_sample">Themen für heute</string>
+    <string name="cards_sample">Karten zum Wiederholen</string>
+    <string name="today_done">Für heute erledigt</string>
+    <string name="today_time">Zeit zum Lernen</string>
     <string name="sign_in">Anmelden</string>
     <string name="sign_in_again">Erneut anmelden</string>
     <string name="signed_out">Du wurdest abgemeldet. Melde dich erneut an, um deine Kurse zu öffnen.</string>
-    <string name="widget_label">Karten zum Wiederholen</string>
-    <string name="widget_description">Wie viele Karten du jetzt wiederholen kannst.</string>
-    <string name="reminder_channel">Erinnerungen ans Wiederholen</string>
+    <string name="widget_label">Heute</string>
+    <string name="widget_description">Die Themen für heute und die Karten zum Wiederholen.</string>
+    <string name="reminder_channel">Tägliche Erinnerung</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">Angemeldet als %s</string>

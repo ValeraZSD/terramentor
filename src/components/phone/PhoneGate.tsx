@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
-import { onAccount, onReview, phoneApp } from '../../phoneApp';
+import { onAccount, onReview, onToday, phoneApp } from '../../phoneApp';
 import { askPhoneSession, phoneSignedOut, takeAccount, usePhoneSession } from '../../phoneSession';
 import { isDarkTheme, useStore } from '../../store';
 import { handOverDueTimes, watchReviews } from '../../utils/dueHandOver';
@@ -27,10 +28,14 @@ function InPhone({ children }: { children: ReactNode }) {
     const navigate = useAppNavigate();
     const addToast = useStore(s => s.addToast);
     const recheckAuth = useStore(s => s.recheckAuth);
+    const showTodayTopics = useStore(s => s.showTodayTopics);
     const dark = useStore(s => isDarkTheme(s.theme));
     const session = usePhoneSession();
     const asking = session === 'asking';
     const signedIn = session === 'in';
+    const { pathname, search } = useLocation();
+    // The address the app starts at for a tapped reminder that counts topics.
+    const startsWithTopics = signedIn && pathname === '/' && new URLSearchParams(search).has('topics');
 
     useEffect(() => { void askPhoneSession(); }, []);
     useEffect(() => onAccount(takeAccount), []);
@@ -50,6 +55,12 @@ function InPhone({ children }: { children: ReactNode }) {
 
     useEffect(() => (signedIn ? watchReviews() : undefined), [signedIn]);
     useEffect(() => (signedIn ? onReview(() => navigate('/review')) : undefined), [signedIn, navigate]);
+    useEffect(() => (signedIn ? onToday(() => { navigate('/'); void showTodayTopics(); }) : undefined), [signedIn, navigate, showTodayTopics]);
+    useEffect(() => {
+        if (!startsWithTopics) return;
+        navigate('/', { replace: true });
+        void showTodayTopics();
+    }, [startsWithTopics, navigate, showTodayTopics]);
     useEffect(() => watchFileLinks((error) => {
         const say = () => addToast('error', error.message);
         // The app's own fetch was refused: a session that is over leads to the start screen.

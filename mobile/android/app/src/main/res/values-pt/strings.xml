@@ -1,22 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Adicionar ao Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s tópico para hoje</item>
+        <item quantity="many">%s tópicos para hoje</item>
+        <item quantity="other">%s tópicos para hoje</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="one">%s cartão para rever</item>
         <item quantity="many">%s cartões para rever</item>
         <item quantity="other">%s cartões para rever</item>
     </plurals>
-    <string name="due_unit">para rever</string>
-    <string name="due_nothing">Nada para rever</string>
-    <string name="due_time">Hora de rever</string>
+    <plurals name="topics_unit">
+        <item quantity="one">tópico para hoje</item>
+        <item quantity="many">tópicos para hoje</item>
+        <item quantity="other">tópicos para hoje</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">cartão para rever</item>
+        <item quantity="many">cartões para rever</item>
+        <item quantity="other">cartões para rever</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s tópico</item>
+        <item quantity="many">%s tópicos</item>
+        <item quantity="other">%s tópicos</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s cartão</item>
+        <item quantity="many">%s cartões</item>
+        <item quantity="other">%s cartões</item>
+    </plurals>
+    <string name="topics_sample">tópicos para hoje</string>
+    <string name="cards_sample">cartões para rever</string>
+    <string name="today_done">Concluído para hoje</string>
+    <string name="today_time">Hora de estudar</string>
     <string name="sign_in">Iniciar sessão</string>
     <string name="sign_in_again">Iniciar sessão de novo</string>
     <string name="signed_out">A sua sessão foi terminada. Inicie sessão de novo para abrir os seus cursos.</string>
-    <string name="widget_label">Cartões para rever</string>
-    <string name="widget_description">Quantos cartões há para rever agora.</string>
-    <string name="reminder_channel">Lembretes de revisão</string>
+    <string name="widget_label">Hoje</string>
+    <string name="widget_description">Os tópicos de hoje e os cartões para rever.</string>
+    <string name="reminder_channel">Lembrete diário</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">Sessão iniciada como %s</string>

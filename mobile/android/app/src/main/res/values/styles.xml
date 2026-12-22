@@ -13,7 +13,7 @@
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 
-    <!-- The widget: a number with its unit under it, or words -->
+    <!-- The widget: one or two numbers, each with its unit under it, or words. Everything in the middle. -->
     <style name="WidgetBox">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">match_parent</item>
@@ -21,10 +21,58 @@
         <item name="android:clipToOutline" tools:targetApi="31">true</item>
     </style>
 
+    <!-- Beside each other the numbers stay on one line, also when the words under one of them need two.
+         A number has room above it that its unit does not have below: each look gives that room back at the bottom, so that what is seen is in the middle. -->
+    <style name="WidgetBeside">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">center_vertical</item>
+        <item name="android:baselineAligned">false</item>
+        <item name="android:divider">@drawable/widget_line_upright</item>
+        <item name="android:dividerPadding">4dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:showDividers">middle</item>
+    </style>
+
+    <style name="WidgetAbove">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:divider">@drawable/widget_line_flat</item>
+        <item name="android:dividerPadding">20dp</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:showDividers">middle</item>
+    </style>
+
+    <style name="WidgetColumn">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingHorizontal">7dp</item>
+    </style>
+
+    <style name="WidgetRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingBottom">7dp</item>
+    </style>
+
+    <style name="WidgetSaid">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">center_vertical</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:visibility">gone</item>
+    </style>
+
     <style name="WidgetMark">
         <item name="android:layout_width">20dp</item>
         <item name="android:layout_height">20dp</item>
-        <item name="android:layout_gravity">top|end</item>
+        <item name="android:layout_gravity">center_horizontal</item>
+        <item name="android:layout_marginBottom">6dp</item>
         <item name="android:importantForAccessibility">no</item>
         <item name="android:src">@drawable/ic_notification</item>
         <item name="android:tint">@color/ink_soft</item>
@@ -35,31 +83,43 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:ellipsize">end</item>
         <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center_horizontal</item>
         <item name="android:importantForAccessibility">no</item>
-        <item name="android:textAlignment">viewStart</item>
+        <item name="android:textAlignment">center</item>
         <item name="android:textColor">@color/ink</item>
     </style>
 
     <!-- It shrinks before it is cut: a count without its last digits is another count. The size needs a fixed height. -->
     <style name="WidgetText.Number">
-        <item name="android:layout_height">42sp</item>
+        <item name="android:layout_height">36sp</item>
         <item name="android:autoSizeTextType">uniform</item>
         <item name="android:autoSizeMinTextSize">10sp</item>
-        <item name="android:autoSizeMaxTextSize">34sp</item>
-        <item name="android:gravity">bottom</item>
+        <item name="android:autoSizeMaxTextSize">30sp</item>
+        <item name="android:gravity">bottom|center_horizontal</item>
         <item name="android:includeFontPadding">false</item>
         <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/count</item>
     </style>
 
     <style name="WidgetText.Unit">
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:maxLines">2</item>
         <item name="android:textColor">@color/ink_soft</item>
-        <item name="android:textSize">14sp</item>
+        <item name="android:textSize">12sp</item>
     </style>
 
     <style name="WidgetText.Words">
         <item name="android:maxLines">3</item>
         <item name="android:textSize">16sp</item>
+    </style>
+
+    <!-- Two lines, smaller before they become three. -->
+    <style name="WidgetText.Brief">
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">10sp</item>
+        <item name="android:autoSizeMaxTextSize">14sp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">2</item>
     </style>
 </resources>

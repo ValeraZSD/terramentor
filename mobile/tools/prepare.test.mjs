@@ -1,4 +1,4 @@
-// What the phone app carries of the web client: node --test mobile/tools/
+// What the phone app carries of the web client: node --test "mobile/tools/*.test.mjs"
 //
 // A small made-up client goes through prepare.mjs, and the result is compared
 // with what the server itself sends (server/app.js, sandboxFrame.js, runnerFrame.js).

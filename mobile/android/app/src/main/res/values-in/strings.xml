@@ -1,20 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Tambahkan ke Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="other">%s topik untuk hari ini</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="other">%s kartu perlu diulang</item>
     </plurals>
-    <string name="due_unit">perlu diulang</string>
-    <string name="due_nothing">Tidak ada yang perlu diulang</string>
-    <string name="due_time">Waktunya mengulang</string>
+    <plurals name="topics_unit">
+        <item quantity="other">topik untuk hari ini</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="other">kartu perlu diulang</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="other">%s topik</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="other">%s kartu</item>
+    </plurals>
+    <string name="topics_sample">topik untuk hari ini</string>
+    <string name="cards_sample">kartu perlu diulang</string>
+    <string name="today_done">Selesai untuk hari ini</string>
+    <string name="today_time">Waktunya belajar</string>
     <string name="sign_in">Masuk</string>
     <string name="sign_in_again">Masuk lagi</string>
     <string name="signed_out">Anda telah keluar. Masuk lagi untuk membuka kursus Anda.</string>
-    <string name="widget_label">Kartu yang perlu diulang</string>
-    <string name="widget_description">Jumlah kartu yang perlu diulang sekarang.</string>
-    <string name="reminder_channel">Pengingat pengulangan</string>
+    <string name="widget_label">Hari ini</string>
+    <string name="widget_description">Topik untuk hari ini dan kartu yang perlu diulang.</string>
+    <string name="reminder_channel">Pengingat harian</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">Masuk sebagai %s</string>

@@ -1,20 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">添加到 Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="other">今天有 %s 个主题</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="other">%s 张卡片待复习</item>
     </plurals>
-    <string name="due_unit">待复习</string>
-    <string name="due_nothing">没有需要复习的内容</string>
-    <string name="due_time">该复习了</string>
+    <plurals name="topics_unit">
+        <item quantity="other">今天的主题</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="other">待复习的卡片</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="other">%s 个主题</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="other">%s 张卡片</item>
+    </plurals>
+    <string name="topics_sample">今天的主题</string>
+    <string name="cards_sample">待复习的卡片</string>
+    <string name="today_done">今日完成</string>
+    <string name="today_time">该学习了</string>
     <string name="sign_in">登录</string>
     <string name="sign_in_again">重新登录</string>
     <string name="signed_out">你已退出登录。请重新登录以打开你的课程。</string>
-    <string name="widget_label">待复习的卡片</string>
-    <string name="widget_description">显示现在有多少张卡片待复习。</string>
-    <string name="reminder_channel">复习提醒</string>
+    <string name="widget_label">今天</string>
+    <string name="widget_description">显示今天的主题数和待复习的卡片数。</string>
+    <string name="reminder_channel">每日提醒</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">已登录为 %s</string>

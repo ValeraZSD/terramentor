@@ -68,10 +68,10 @@ const bundle = (await esbuild.build({
             import AddConnectionDialog from './src/components/settings/connections/AddConnectionDialog';
             import ChatTurnError from './src/components/ChatTurnError';
             import { ConnectionLine } from './src/components/ConnectionLine';
-            const Path = () => createElement('i', { id: 'path' }, useLocation().pathname);
+            const Path = () => { const { pathname, search } = useLocation(); return createElement('i', { id: 'path', 'data-search': search }, pathname); };
             const mount = async (...children) => {
                 const root = createRoot(document.getElementById('root'));
-                await act(async () => { root.render(createElement(MemoryRouter, null, createElement(Path), ...children)); });
+                await act(async () => { root.render(createElement(MemoryRouter, { initialEntries: [location.pathname + location.search] }, createElement(Path), ...children)); });
                 return () => act(async () => { root.unmount(); });
             };
             window.gate = { api, setAuthRequiredHandler, useStore, phone, session, files, registerSW, freshness, installNewBuild,
@@ -97,13 +97,13 @@ const SIGNED_OUT = { status: 401, body: { error: 'Sign in again', authRequired: 
  * `answer(url, init)` is the server: { status, body }. `extension`: a client
  * module of the site's own (src/clientExtension.ts).
  */
-function page({ native = null, extension = null, answer = () => ({ status: 200, body: {} }) } = {}) {
+function page({ native = null, extension = null, answer = () => ({ status: 200, body: {} }), at = '/' } = {}) {
     const p = {};
     // A reload is a navigation, which jsdom only reports.
     const reported = new VirtualConsole();
     reported.on('jsdomError', (e) => { if (/navigation/i.test(e.message)) p.reloads++; });
     const dom = new JSDOM('<!doctype html><html><head><meta name="build-id" content="own-build"></head><body><div id="root"></div></body></html>',
-        { url: 'https://learn.example/', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: reported });
+        { url: `https://learn.example${at}`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: reported });
     const w = dom.window;
     Object.assign(p, { w, calls: [], fetched: [], workers: { registered: 0, unregistered: 0 }, caches: new Set(['terramentor-old']), xhr: [], clicked: [], revoked: 0, reloads: 0 });
     if (extension) w.__glob = (files) => (files.startsWith('./extensions/') ? { './extensions/site.ts': { default: extension } } : {});
@@ -258,8 +258,8 @@ section('a missing part of the app is an error, not an old build');
 
 section('signed out');
 {
-    const gate = async (native, answer) => {
-        const p = page({ native, answer });
+    const gate = async (native, answer, at) => {
+        const p = page({ native, answer, at });
         const { mount, createElement, PhoneGate } = p.g;
         const App = () => createElement('p', null, 'THE APP');
         await mount(createElement(PhoneGate, null, createElement(App)));
@@ -345,7 +345,17 @@ section('signed out');
     await p.g.act(async () => { await p.g.useStore.getState().setTheme('dark'); });
     check('the app is told the theme on the screen, at start and when it changes', p.named('look'), [['look', { dark: false }], ['look', { dark: true }]]);
     await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('tm:review')); });
-    check('a tapped reminder opens /review', p.w.document.getElementById('path').textContent, '/review');
+    const place = () => p.w.document.getElementById('path').textContent;
+    const review = place(), listed = () => p.g.useStore.getState().todayTopicsOpen;
+    const unasked = listed();
+    await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('tm:today')); });
+    check('a tapped reminder opens /review, or Today with its topics when some are planned', [review, unasked, place(), listed()], ['/review', false, '/', true]);
+    const starts = async (at) => {
+        const { w, g } = await gate({}, undefined, at);
+        const path = w.document.getElementById('path');
+        return [path.textContent + path.dataset.search, g.useStore.getState().todayTopicsOpen];
+    };
+    check('...also when it starts the app, and the address is a plain one again', [await starts('/?topics'), await starts('/')], [['/', true], ['/', false]]);
     check('signing out goes through the app, or says it is a browser',
         [await p.g.session.signOutOfApp(), p.named('signOut').length, await browser.g.session.signOutOfApp()], [true, 1, false]);
 }
@@ -402,10 +412,11 @@ section('signed out in a browser');
     const rule = css.match(/html\[data-starting\]::after \{[^}]*\}/)?.[0] ?? '';
     check('  at the size of the phone\'s own, in the middle', [/width: 288px;\s+height: 288px;/.test(rule), /inset: 0;/.test(rule), /margin: auto;/.test(rule), /start-mark\.svg/.test(rule)], [true, true, true, true]);
     // The app's own colours are the client's tokens without a tint, by day and by night.
-    const { BG_TOKENS, TEXT_TOKENS } = await tokens();
+    const { BG_TOKENS, TEXT_TOKENS, BORDER_TOKENS } = await tokens();
     const ramp = Object.fromEntries([...css.matchAll(/--c-(?:slate-)?(white|\d+): (\d+) (\d+) (\d+);/g)].reverse()
         .map(([, name, ...rgb]) => [name, `#${rgb.map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`]));
-    const want = (mode) => ({ page: ramp[BG_TOKENS.canvas[mode]], card: ramp[BG_TOKENS.surface[mode]], ink: ramp[TEXT_TOKENS.strong[mode]], ink_soft: ramp[TEXT_TOKENS.secondary[mode]] });
+    const blue = [...css.matchAll(/--accent-fg-rgb: (\d+) (\d+) (\d+);/g)].map(([, ...rgb]) => `#${rgb.map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`);
+    const want = (mode) => ({ page: ramp[BG_TOKENS.canvas[mode]], card: ramp[BG_TOKENS.surface[mode]], ink: ramp[TEXT_TOKENS.strong[mode]], ink_soft: ramp[TEXT_TOKENS.secondary[mode]], count: blue[mode], line: ramp[BORDER_TOKENS.line[mode]] });
     const has = (folder) => Object.fromEntries([...read(`${res}/${folder}/colors.xml`).matchAll(/<color name="(\w+)">(#\w+)</g)].map(([, name, hex]) => [name, hex.toLowerCase()]));
     check('  the app around the page has the page\'s colours', [has('values'), has('values-night')], [want(0), want(1)]);
 }
@@ -754,7 +765,7 @@ section('this phone, in Settings');
 
 section('due times for the reminder');
 {
-    const DUE = { v: 1, at: '2026-12-22T10:00:00.000Z', owed: 3, due: [], until: 1 };
+    const DUE = { v: 1, at: '2026-12-22T10:00:00.000Z', owed: 3, due: [], until: 1, topics: { from: '2026-12-22', days: [2, 0, 1] } };
     let up = true, held = null;
     const start = async (native = {}, ...inside) => {
         const p = page({ native, answer: (url) => (/due-times/.test(url) ? (up ? { body: DUE } : { status: 503 }) : { body: { id: 1 } }) });
@@ -787,17 +798,19 @@ section('due times for the reminder');
     const answered = p.handed();
     await p.show(false);
     check('  to the background: again only after an answer, once', [idle, edited, shown, answered, p.handed()], [1, 1, 1, 2, 2]);
-    // Cards that leave or come back without a review; a topic renamed and a list of courses put in order move none.
+    // Cards that leave or come back without a review, and topics that leave today's plan or come into it; a topic renamed and a list of courses put in order move none.
     const { api } = p.g;
     const moved = [];
     for (const write of [() => api.updateProject(1, { status: 'archived' }), () => api.deleteFlashcard(1), () => api.deleteNode(4), () => api.restoreDeleted('nodes', 4), () => api.importProject({}),
-        () => api.importBundle(new p.w.Blob(['x'])), () => api.updateNode(4, { title: 'x' }), () => api.reorderProjects([1])]) {
+        () => api.importBundle(new p.w.Blob(['x'])), () => api.updateNode(4, { status: 'completed' }), () => api.updateNode(4, { is_note: 1 }), () => api.submitMasteryCheck(1, 4, 3, 3),
+        () => api.createNode({ title: 'x' }), () => api.moveNode(4, null, 0), () => api.reorderNodes([4], null), () => api.scheduleProject(1, {}), () => api.removeSchedule(1),
+        () => api.updateNode(4, { title: 'x' }), () => api.reorderProjects([1])]) {
         const before = p.handed();
         await write();
         await p.show(false);
         moved.push(p.handed() - before);
     }
-    check('  and after a write that moves what is due', moved, [1, 1, 1, 1, 1, 1, 0, 0]);
+    check('  and after a write that moves what is due', moved, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]);
     const before = p.handed();
     await p.g.api.updateFlashcard(1, { undo_review: true });
     up = false;

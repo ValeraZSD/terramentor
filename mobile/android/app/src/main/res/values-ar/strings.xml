@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">إضافة إلى Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="zero">%s موضوع لليوم</item>
+        <item quantity="one">%s موضوع لليوم</item>
+        <item quantity="two">%s موضوعان لليوم</item>
+        <item quantity="few">%s مواضيع لليوم</item>
+        <item quantity="many">%s موضوعًا لليوم</item>
+        <item quantity="other">%s موضوع لليوم</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="zero">%s بطاقة للمراجعة</item>
         <item quantity="one">%s بطاقة للمراجعة</item>
@@ -11,15 +18,48 @@
         <item quantity="many">%s بطاقة للمراجعة</item>
         <item quantity="other">%s بطاقة للمراجعة</item>
     </plurals>
-    <string name="due_unit">للمراجعة</string>
-    <string name="due_nothing">لا شيء للمراجعة</string>
-    <string name="due_time">حان وقت المراجعة</string>
+    <plurals name="topics_unit">
+        <item quantity="zero">موضوع لليوم</item>
+        <item quantity="one">موضوع لليوم</item>
+        <item quantity="two">موضوعان لليوم</item>
+        <item quantity="few">مواضيع لليوم</item>
+        <item quantity="many">موضوعًا لليوم</item>
+        <item quantity="other">موضوع لليوم</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="zero">بطاقة للمراجعة</item>
+        <item quantity="one">بطاقة للمراجعة</item>
+        <item quantity="two">بطاقتان للمراجعة</item>
+        <item quantity="few">بطاقات للمراجعة</item>
+        <item quantity="many">بطاقة للمراجعة</item>
+        <item quantity="other">بطاقة للمراجعة</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="zero">%s موضوع</item>
+        <item quantity="one">%s موضوع</item>
+        <item quantity="two">%s موضوعان</item>
+        <item quantity="few">%s مواضيع</item>
+        <item quantity="many">%s موضوعا</item>
+        <item quantity="other">%s موضوع</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="zero">%s بطاقة</item>
+        <item quantity="one">%s بطاقة</item>
+        <item quantity="two">%s بطاقتان</item>
+        <item quantity="few">%s بطاقات</item>
+        <item quantity="many">%s بطاقة</item>
+        <item quantity="other">%s بطاقة</item>
+    </plurals>
+    <string name="topics_sample">مواضيع لليوم</string>
+    <string name="cards_sample">بطاقة للمراجعة</string>
+    <string name="today_done">انتهت مهام اليوم</string>
+    <string name="today_time">حان وقت الدراسة</string>
     <string name="sign_in">تسجيل الدخول</string>
     <string name="sign_in_again">تسجيل الدخول مجددا</string>
     <string name="signed_out">تم تسجيل خروجك. يلزم تسجيل الدخول مجددا لفتح دوراتك.</string>
-    <string name="widget_label">بطاقات للمراجعة</string>
-    <string name="widget_description">عدد البطاقات التي حان وقت مراجعتها.</string>
-    <string name="reminder_channel">تذكيرات المراجعة</string>
+    <string name="widget_label">اليوم</string>
+    <string name="widget_description">مواضيع اليوم والبطاقات التي حان وقت مراجعتها.</string>
+    <string name="reminder_channel">تذكير يومي</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">تم تسجيل الدخول باسم %s</string>

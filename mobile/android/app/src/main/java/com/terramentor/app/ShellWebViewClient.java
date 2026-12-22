@@ -77,6 +77,18 @@ final class ShellWebViewClient extends BridgeWebViewClient {
         activity.pageStarted();
     }
 
+    /** Its first part is there now, and drawn when the callback comes. */
+    @Override
+    public void onPageCommitVisible(WebView view, String url) {
+        super.onPageCommitVisible(view, url);
+        view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete(long request) {
+                activity.pageDrawn();
+            }
+        });
+    }
+
     @Override
     public void onPageFinished(WebView view, String url) {
         super.onPageFinished(view, url);

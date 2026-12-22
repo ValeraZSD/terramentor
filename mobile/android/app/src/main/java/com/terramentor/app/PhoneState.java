@@ -7,6 +7,7 @@ import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -143,14 +144,25 @@ final class PhoneState {
             many[i] = due.getJSONArray(i).getLong(1);
         }
         try {
-            return DueTimes.of(Instant.parse(list.getString("at")).getEpochSecond(), list.getLong("owed"), when, many, list.getLong("until"));
+            DueTimes read = DueTimes.of(Instant.parse(list.getString("at")).getEpochSecond(), list.getLong("owed"), when, many, list.getLong("until"));
+            if (read == null || !list.has("topics")) return read;
+            JSONObject plan = list.getJSONObject("topics");
+            JSONArray days = plan.getJSONArray("days");
+            long[] topics = new long[Math.min(days.length(), DueTimes.MOST)];
+            for (int i = 0; i < topics.length; i++) topics[i] = days.getLong(i);
+            return read.withTopics(LocalDate.parse(plan.getString("from")), topics);
         } catch (DateTimeException e) {
             return null;
         }
     }
 
     DueCount count(long now) {
-        return DueCount.at(account(), due(), contact(), now);
+        return DueCount.at(account(), due(), contact(), now, ZoneId.systemDefault());
+    }
+
+    /** The next moment that can change by itself, or 0. */
+    long nextChange(long now) {
+        return DueCount.nextChange(account(), due(), contact(), now, ZoneId.systemDefault());
     }
 
     /** Milliseconds; when the app last asked the site by itself, as {@link Refresh} counts it. */

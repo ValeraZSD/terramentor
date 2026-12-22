@@ -93,7 +93,7 @@ In `chrome://inspect` pick the frame's context in the console: `typeof androidBr
 ## 7. The parts around the page
 
 ```sh
-# a shared PDF from another app: use the phone's Files app, Share, "Add to Terramentor"
+# a shared PDF from another app: use the phone's Files app, Share, "Terramentor dev": the name once, without words of its own
 in "(await Capacitor.Plugins.Phone.shared())"
 in "(async () => { const { file } = await Capacitor.Plugins.Phone.shared(); const one = await fetch(file.url); const two = await fetch(file.url); return [one.status, one.headers.get('content-type'), (await one.blob()).size === file.size, two.status]; })()"
 

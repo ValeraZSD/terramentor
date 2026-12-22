@@ -1,23 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Додати до Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s тема на сьогодні</item>
+        <item quantity="few">%s теми на сьогодні</item>
+        <item quantity="many">%s тем на сьогодні</item>
+        <item quantity="other">%s теми на сьогодні</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="one">%s картка до повторення</item>
         <item quantity="few">%s картки до повторення</item>
         <item quantity="many">%s карток до повторення</item>
         <item quantity="other">%s карток до повторення</item>
     </plurals>
-    <string name="due_unit">до повторення</string>
-    <string name="due_nothing">Немає чого повторювати</string>
-    <string name="due_time">Час повторювати</string>
+    <plurals name="topics_unit">
+        <item quantity="one">тема на сьогодні</item>
+        <item quantity="few">теми на сьогодні</item>
+        <item quantity="many">тем на сьогодні</item>
+        <item quantity="other">теми на сьогодні</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">картка до повторення</item>
+        <item quantity="few">картки до повторення</item>
+        <item quantity="many">карток до повторення</item>
+        <item quantity="other">карток до повторення</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s тема</item>
+        <item quantity="few">%s теми</item>
+        <item quantity="many">%s тем</item>
+        <item quantity="other">%s теми</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s картка</item>
+        <item quantity="few">%s картки</item>
+        <item quantity="many">%s карток</item>
+        <item quantity="other">%s карток</item>
+    </plurals>
+    <string name="topics_sample">теми на сьогодні</string>
+    <string name="cards_sample">карток до повторення</string>
+    <string name="today_done">На сьогодні все</string>
+    <string name="today_time">Час навчатися</string>
     <string name="sign_in">Увійти</string>
     <string name="sign_in_again">Увійти знову</string>
     <string name="signed_out">Ви вийшли з акаунта. Увійдіть знову, щоб відкрити свої курси.</string>
-    <string name="widget_label">Картки до повторення</string>
-    <string name="widget_description">Скільки карток час повторити.</string>
-    <string name="reminder_channel">Нагадування про повторення</string>
+    <string name="widget_label">Сьогодні</string>
+    <string name="widget_description">Теми на сьогодні та картки до повторення.</string>
+    <string name="reminder_channel">Щоденне нагадування</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">Вхід виконано як %s</string>

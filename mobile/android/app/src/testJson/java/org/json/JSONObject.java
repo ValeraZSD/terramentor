@@ -11,15 +11,25 @@ import java.util.Map;
 public class JSONObject {
 
     private final Map<String, Object> values;
+    /** Only what was read as a whole can be written again. */
+    private final String text;
 
     public JSONObject(String text) throws JSONException {
         Object value = JsonText.read(text);
         if (!(value instanceof JSONObject)) throw new JSONException("not an object");
         values = ((JSONObject) value).values;
+        this.text = text;
     }
 
     JSONObject(Map<String, Object> values) {
         this.values = new LinkedHashMap<>(values);
+        text = null;
+    }
+
+    @Override
+    public String toString() {
+        if (text == null) throw new UnsupportedOperationException();
+        return text;
     }
 
     public Iterator<String> keys() {

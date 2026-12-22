@@ -40,12 +40,18 @@ import org.json.JSONObject;
 public class MainActivity extends BridgeActivity {
 
     private static final String REVIEW = "com.terramentor.app.REVIEW";
+    private static final String TODAY = "com.terramentor.app.TODAY";
     private static final String PATH = "path";
+    /** Today with the list of its topics open (PhoneGate.tsx). */
+    private static final String TOPICS = "/?topics";
     private static final String SAVING = "saving";
     /** Behind the buttons of the navigation bar before Android 10, as the library has it when the phone decides. */
     private static final int LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff);
     private static final int DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b);
+    /** The start-up mark goes when the first screen is up, or after this when the page has its own mark to show. */
     private static final long SPLASH_MS = 4000;
+    /** Never longer, also when the page drew nothing yet. */
+    private static final long SPLASH_MOST_MS = 10_000;
     private static final long CRASH_AGAIN_MS = 30_000;
     /**
      * With the app on the screen, a page of a build that never started before has this long to say that it
@@ -72,6 +78,8 @@ public class MainActivity extends BridgeActivity {
     /** The page's address, for a start after the phone closed the app. */
     private String at;
     private boolean screenUp;
+    /** The page has something to show: at least its own start-up mark. */
+    private boolean pageDrawn;
     /** Counts the pages, so that a clock of an earlier one stops. */
     private int pages;
     private Runnable afterPage;
@@ -109,15 +117,18 @@ public class MainActivity extends BridgeActivity {
         }
     };
 
-    static PendingIntent reviewIntent(Context context) {
-        Intent intent = new Intent(REVIEW).setClass(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    /** To the review, or to Today's topics. */
+    static PendingIntent openIntent(Context context, boolean review) {
+        Intent intent = new Intent(review ? REVIEW : TODAY).setClass(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     @Override
     protected void onCreate(Bundle before) {
-        long until = SystemClock.uptimeMillis() + SPLASH_MS;
-        SplashScreen.installSplashScreen(this).setKeepOnScreenCondition(() -> web != null && !screenUp && SystemClock.uptimeMillis() < until);
+        long start = SystemClock.uptimeMillis();
+        SplashScreen.installSplashScreen(this).setKeepOnScreenCondition(
+            () -> web != null && !screenUp && SystemClock.uptimeMillis() - start < (pageDrawn ? SPLASH_MS : SPLASH_MOST_MS)
+        );
         drawBars();
         config = shellConfig();
         registerPlugin(NoServerPathPlugin.class);
@@ -201,6 +212,7 @@ public class MainActivity extends BridgeActivity {
         Intent intent = getIntent();
         boolean again = before != null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (!again && REVIEW.equals(intent.getAction())) path = "/review";
+        if (!again && TODAY.equals(intent.getAction())) path = TOPICS;
         // The rest of a sign-out that was cut off comes before any page.
         if (state.mustWipe()) wipe(() -> open("/"));
         else open(path == null ? "/" : path);
@@ -217,6 +229,9 @@ public class MainActivity extends BridgeActivity {
         if (REVIEW.equals(intent.getAction())) {
             if (screenUp) tell("tm:review");
             else open("/review");
+        } else if (TODAY.equals(intent.getAction())) {
+            if (screenUp) tell("tm:today");
+            else open(TOPICS);
         } else {
             take(intent);
         }
@@ -402,6 +417,10 @@ public class MainActivity extends BridgeActivity {
         if (web == null) return;
         back.setEnabled(web.canGoBack());
         if (url != null && builds.open().list.rule.mainFrameWay(url) == RequestRule.Way.STAY) at = url.substring(SiteClient.ORIGIN.length());
+    }
+
+    void pageDrawn() {
+        pageDrawn = true;
     }
 
     /** The phone took the page's process: a new one, where the learner was. */

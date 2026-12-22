@@ -56,8 +56,8 @@ final class Reminders {
         Notification notice = new NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(Words.of(context, count))
-            .setContentText(ended ? context.getString(R.string.signed_out) : null)
-            .setContentIntent(MainActivity.reviewIntent(context))
+            .setContentText(ended ? context.getString(R.string.signed_out) : Words.rest(context, count))
+            .setContentIntent(MainActivity.openIntent(context, count.reviewsOnly()))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .build();

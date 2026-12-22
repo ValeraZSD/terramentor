@@ -1,20 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Thêm vào Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="other">%s chủ đề cho hôm nay</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="other">%s thẻ cần ôn tập</item>
     </plurals>
-    <string name="due_unit">cần ôn tập</string>
-    <string name="due_nothing">Không có gì cần ôn tập</string>
-    <string name="due_time">Đến giờ ôn tập</string>
+    <plurals name="topics_unit">
+        <item quantity="other">chủ đề cho hôm nay</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="other">thẻ cần ôn tập</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="other">%s chủ đề</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="other">%s thẻ</item>
+    </plurals>
+    <string name="topics_sample">chủ đề cho hôm nay</string>
+    <string name="cards_sample">thẻ cần ôn tập</string>
+    <string name="today_done">Xong cho hôm nay</string>
+    <string name="today_time">Đến giờ học</string>
     <string name="sign_in">Đăng nhập</string>
     <string name="sign_in_again">Đăng nhập lại</string>
     <string name="signed_out">Bạn đã bị đăng xuất. Hãy đăng nhập lại để mở các khóa học của bạn.</string>
-    <string name="widget_label">Thẻ cần ôn tập</string>
-    <string name="widget_description">Số thẻ cần ôn tập lúc này.</string>
-    <string name="reminder_channel">Lời nhắc ôn tập</string>
+    <string name="widget_label">Hôm nay</string>
+    <string name="widget_description">Chủ đề của hôm nay và thẻ cần ôn tập.</string>
+    <string name="reminder_channel">Lời nhắc hằng ngày</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">Đã đăng nhập bằng %s</string>

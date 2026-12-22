@@ -136,7 +136,7 @@ public class RequestRuleTest {
 
     @Test
     public void aPageLeavesOnlyForTheRightPlace() {
-        for (String url : List.of(SITE + "/", SITE + "/review", SITE + "/project/1?x=/api")) assertEquals(url, RequestRule.Way.STAY, rule.mainFrameWay(url));
+        for (String url : List.of(SITE + "/", SITE + "/?topics", SITE + "/review", SITE + "/project/1?x=/api")) assertEquals(url, RequestRule.Way.STAY, rule.mainFrameWay(url));
         for (String url : List.of(SITE + "/site/sign-in", SITE + "/api/documents/1/original", SITE + "/sandbox.html", SITE + "/projects//", "http://learn.example/",
                 "https://en.wikipedia.org/wiki/X", "https://learn.example:8443/")) {
             assertEquals(url, RequestRule.Way.BROWSER, rule.mainFrameWay(url));

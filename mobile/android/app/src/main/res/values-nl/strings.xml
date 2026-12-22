@@ -1,21 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Toevoegen aan Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s onderwerp voor vandaag</item>
+        <item quantity="other">%s onderwerpen voor vandaag</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="one">%s kaart te herhalen</item>
         <item quantity="other">%s kaarten te herhalen</item>
     </plurals>
-    <string name="due_unit">te herhalen</string>
-    <string name="due_nothing">Niets te herhalen</string>
-    <string name="due_time">Tijd om te herhalen</string>
+    <plurals name="topics_unit">
+        <item quantity="one">onderwerp vandaag</item>
+        <item quantity="other">onderwerpen vandaag</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">kaart te herhalen</item>
+        <item quantity="other">kaarten te herhalen</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s onderwerp</item>
+        <item quantity="other">%s onderwerpen</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s kaart</item>
+        <item quantity="other">%s kaarten</item>
+    </plurals>
+    <string name="topics_sample">onderwerpen vandaag</string>
+    <string name="cards_sample">kaarten te herhalen</string>
+    <string name="today_done">Voor vandaag klaar</string>
+    <string name="today_time">Tijd om te leren</string>
     <string name="sign_in">Inloggen</string>
     <string name="sign_in_again">Opnieuw inloggen</string>
     <string name="signed_out">Je bent uitgelogd. Log opnieuw in om je cursussen te openen.</string>
-    <string name="widget_label">Kaarten te herhalen</string>
-    <string name="widget_description">Hoeveel kaarten je nu kunt herhalen.</string>
-    <string name="reminder_channel">Herinneringen om te herhalen</string>
+    <string name="widget_label">Vandaag</string>
+    <string name="widget_description">De onderwerpen voor vandaag en de kaarten om te herhalen.</string>
+    <string name="reminder_channel">Dagelijkse herinnering</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">Ingelogd als %s</string>

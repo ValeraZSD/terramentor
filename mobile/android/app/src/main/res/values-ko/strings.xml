@@ -1,20 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Terramentor에 추가</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="other">오늘의 주제 %s개</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="other">복습할 카드 %s장</item>
     </plurals>
-    <string name="due_unit">복습할 카드</string>
-    <string name="due_nothing">복습할 카드가 없어요</string>
-    <string name="due_time">복습할 시간이에요</string>
+    <plurals name="topics_unit">
+        <item quantity="other">오늘의 주제</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="other">복습할 카드</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="other">주제 %s개</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="other">카드 %s장</item>
+    </plurals>
+    <string name="topics_sample">오늘의 주제</string>
+    <string name="cards_sample">복습할 카드</string>
+    <string name="today_done">오늘 학습 완료</string>
+    <string name="today_time">공부할 시간이에요</string>
     <string name="sign_in">로그인</string>
     <string name="sign_in_again">다시 로그인</string>
     <string name="signed_out">로그아웃되었어요. 코스를 열려면 다시 로그인해 주세요.</string>
-    <string name="widget_label">복습할 카드</string>
-    <string name="widget_description">지금 복습할 카드 수를 보여 줘요.</string>
-    <string name="reminder_channel">복습 알림</string>
+    <string name="widget_label">오늘</string>
+    <string name="widget_description">오늘의 주제와 복습할 카드 수를 보여 줘요.</string>
+    <string name="reminder_channel">매일 알림</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">%s 계정으로 로그인됨</string>

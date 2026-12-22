@@ -1,21 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Terramentor में जोड़ें</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">आज के लिए %s विषय</item>
+        <item quantity="other">आज के लिए %s विषय</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="one">दोहराने के लिए %s कार्ड</item>
         <item quantity="other">दोहराने के लिए %s कार्ड</item>
     </plurals>
-    <string name="due_unit">दोहराने के लिए</string>
-    <string name="due_nothing">दोहराने के लिए कुछ नहीं</string>
-    <string name="due_time">दोहराने का समय</string>
+    <plurals name="topics_unit">
+        <item quantity="one">आज का विषय</item>
+        <item quantity="other">आज के विषय</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">दोहराने के लिए कार्ड</item>
+        <item quantity="other">दोहराने के लिए कार्ड</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s विषय</item>
+        <item quantity="other">%s विषय</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s कार्ड</item>
+        <item quantity="other">%s कार्ड</item>
+    </plurals>
+    <string name="topics_sample">आज के विषय</string>
+    <string name="cards_sample">दोहराने के लिए कार्ड</string>
+    <string name="today_done">आज के लिए पूरा हुआ</string>
+    <string name="today_time">पढ़ाई का समय</string>
     <string name="sign_in">साइन इन करें</string>
     <string name="sign_in_again">फिर से साइन इन करें</string>
     <string name="signed_out">आप साइन आउट हो गए हैं। अपने कोर्स खोलने के लिए फिर से साइन इन करें।</string>
-    <string name="widget_label">दोहराने के लिए कार्ड</string>
-    <string name="widget_description">अभी कितने कार्ड दोहराने हैं।</string>
-    <string name="reminder_channel">दोहराने के रिमाइंडर</string>
+    <string name="widget_label">आज</string>
+    <string name="widget_description">आज के विषय और दोहराने के लिए कार्ड।</string>
+    <string name="reminder_channel">रोज़ का रिमाइंडर</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">%s के रूप में साइन इन है</string>

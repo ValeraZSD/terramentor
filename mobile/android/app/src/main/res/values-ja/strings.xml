@@ -1,20 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Terramentor に追加</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="other">今日のトピックが%s件あります</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="other">復習するカードが%s枚あります</item>
     </plurals>
-    <string name="due_unit">復習待ち</string>
-    <string name="due_nothing">復習するものはありません</string>
-    <string name="due_time">復習の時間です</string>
+    <plurals name="topics_unit">
+        <item quantity="other">今日のトピック</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="other">復習するカード</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="other">トピック%s件</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="other">カード%s枚</item>
+    </plurals>
+    <string name="topics_sample">今日のトピック</string>
+    <string name="cards_sample">復習するカード</string>
+    <string name="today_done">今日のタスク完了</string>
+    <string name="today_time">学習の時間です</string>
     <string name="sign_in">サインイン</string>
     <string name="sign_in_again">もう一度サインイン</string>
     <string name="signed_out">サインアウトされました。コースを開くにはもう一度サインインしてください。</string>
-    <string name="widget_label">復習するカード</string>
-    <string name="widget_description">今復習するカードの枚数を表示します。</string>
-    <string name="reminder_channel">復習のリマインダー</string>
+    <string name="widget_label">今日</string>
+    <string name="widget_description">今日のトピックと復習するカードの数を表示します。</string>
+    <string name="reminder_channel">毎日のリマインダー</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">%s としてサインインしました</string>

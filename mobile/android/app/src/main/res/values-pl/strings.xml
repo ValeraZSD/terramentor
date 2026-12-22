@@ -1,23 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Dodaj do Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s temat na dziś</item>
+        <item quantity="few">%s tematy na dziś</item>
+        <item quantity="many">%s tematów na dziś</item>
+        <item quantity="other">%s tematu na dziś</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="one">%s karta do powtórki</item>
         <item quantity="few">%s karty do powtórki</item>
         <item quantity="many">%s kart do powtórki</item>
         <item quantity="other">%s kart do powtórki</item>
     </plurals>
-    <string name="due_unit">do powtórki</string>
-    <string name="due_nothing">Nic do powtórki</string>
-    <string name="due_time">Czas na powtórkę</string>
+    <plurals name="topics_unit">
+        <item quantity="one">temat na dziś</item>
+        <item quantity="few">tematy na dziś</item>
+        <item quantity="many">tematów na dziś</item>
+        <item quantity="other">tematu na dziś</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">karta do powtórki</item>
+        <item quantity="few">karty do powtórki</item>
+        <item quantity="many">kart do powtórki</item>
+        <item quantity="other">kart do powtórki</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s temat</item>
+        <item quantity="few">%s tematy</item>
+        <item quantity="many">%s tematów</item>
+        <item quantity="other">%s tematu</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s karta</item>
+        <item quantity="few">%s karty</item>
+        <item quantity="many">%s kart</item>
+        <item quantity="other">%s kart</item>
+    </plurals>
+    <string name="topics_sample">tematy na dziś</string>
+    <string name="cards_sample">kart do powtórki</string>
+    <string name="today_done">Na dziś gotowe</string>
+    <string name="today_time">Czas na naukę</string>
     <string name="sign_in">Zaloguj się</string>
     <string name="sign_in_again">Zaloguj się ponownie</string>
     <string name="signed_out">Nastąpiło wylogowanie. Zaloguj się ponownie, aby otworzyć swoje kursy.</string>
-    <string name="widget_label">Karty do powtórki</string>
-    <string name="widget_description">Liczba kart do powtórki w tej chwili.</string>
-    <string name="reminder_channel">Przypomnienia o powtórkach</string>
+    <string name="widget_label">Dziś</string>
+    <string name="widget_description">Tematy na dziś i karty do powtórki.</string>
+    <string name="reminder_channel">Codzienne przypomnienie</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">Zalogowano jako %s</string>

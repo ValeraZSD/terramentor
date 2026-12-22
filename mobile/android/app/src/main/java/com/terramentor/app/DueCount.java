@@ -1,6 +1,10 @@
 package com.terramentor.app;
 
-/** What the widget and the reminder may say about reviews now. */
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+
+/** What the widget and the reminder may say about today. */
 final class DueCount {
 
     enum Account { OUT, ENDED, IN }
@@ -10,10 +14,10 @@ final class DueCount {
         SIGN_IN,
         /** The site ended the session. */
         SIGN_IN_AGAIN,
-        /** {@link DueCount#count} reviews. */
+        /** {@link DueCount#topics} and {@link DueCount#cards}; one of them can be 0. */
         COUNT,
         NOTHING,
-        /** Reviews, without a number: the last contact is too old for one. */
+        /** Something, without a number: the last contact is too old for one. */
         TIME
     }
 
@@ -22,39 +26,57 @@ final class DueCount {
     private static final long CLOCK_SLACK_SECONDS = 600;
 
     final Words words;
-    final long count;
+    /** Planned for today. */
+    final long topics;
+    /** To review now. */
+    final long cards;
 
-    private DueCount(Words words, long count) {
+    private DueCount(Words words, long topics, long cards) {
         this.words = words;
-        this.count = count;
+        this.topics = topics;
+        this.cards = cards;
     }
 
     /**
-     * @param due     the stored review times, or null
+     * @param due     what the site told, or null
      * @param contact when the site last answered
+     * @param zone    the phone's: its day is the learner's
      */
-    static DueCount at(Account account, DueTimes due, long contact, long now) {
-        if (account == Account.OUT) return new DueCount(Words.SIGN_IN, 0);
-        if (account == Account.ENDED) return new DueCount(Words.SIGN_IN_AGAIN, 0);
-        if (due == null) return new DueCount(Words.TIME, 0);
-        long count = due.dueBy(now);
+    static DueCount at(Account account, DueTimes due, long contact, long now, ZoneId zone) {
+        if (account == Account.OUT) return new DueCount(Words.SIGN_IN, 0, 0);
+        if (account == Account.ENDED) return new DueCount(Words.SIGN_IN_AGAIN, 0, 0);
+        if (due == null) return new DueCount(Words.TIME, 0, 0);
+        long topics = due.topicsOn(dayOf(now, zone));
+        long cards = due.dueBy(now);
         boolean fresh = now - contact <= FRESH_SECONDS && contact - now <= CLOCK_SLACK_SECONDS && now <= due.until;
-        if (!fresh) return new DueCount(Words.TIME, count);
-        return count == 0 ? new DueCount(Words.NOTHING, 0) : new DueCount(Words.COUNT, count);
+        Words words = !fresh ? Words.TIME : topics == 0 && cards == 0 ? Words.NOTHING : Words.COUNT;
+        return new DueCount(words, topics, cards);
     }
 
-    /** Whether a reminder has something to say. A stored list that holds nothing due is no reason to ring, however old. */
+    private static LocalDate dayOf(long now, ZoneId zone) {
+        return Instant.ofEpochSecond(now).atZone(zone).toLocalDate();
+    }
+
+    /** Reviews are all there is: the learner is taken to them, and otherwise to Today. */
+    boolean reviewsOnly() {
+        return topics == 0 && cards > 0;
+    }
+
+    /** Whether a reminder has something to say. A stored list that holds nothing to do is no reason to ring, however old. */
     boolean worthAReminder() {
-        return words == Words.SIGN_IN_AGAIN || count > 0;
+        return words == Words.SIGN_IN_AGAIN || topics > 0 || cards > 0;
     }
 
     /** The next moment the words can change by themselves, or 0. */
-    static long nextChange(Account account, DueTimes due, long contact, long now) {
+    static long nextChange(Account account, DueTimes due, long contact, long now, ZoneId zone) {
         if (account != Account.IN || due == null) return 0;
         long next = due.nextAfter(now);
-        for (long end : new long[] { contact + FRESH_SECONDS + 1, due.until + 1 }) {
+        LocalDate today = dayOf(now, zone);
+        LocalDate tomorrow = today.plusDays(1);
+        long midnight = due.topicsOn(tomorrow) == due.topicsOn(today) ? 0 : tomorrow.atStartOfDay(zone).toEpochSecond();
+        for (long end : new long[] { midnight, contact + FRESH_SECONDS + 1, due.until + 1 }) {
             if (end > now && (next == 0 || end < next)) next = end;
         }
-        return at(account, due, contact, now).words == Words.TIME ? 0 : next;
+        return at(account, due, contact, now, zone).words == Words.TIME ? 0 : next;
     }
 }

@@ -52,7 +52,7 @@
                 <data android:scheme="terramentor-app" android:host="signed-in" />
             </intent-filter>
 
-            <intent-filter android:label="@string/share_label">
+            <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />

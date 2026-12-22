@@ -19,8 +19,8 @@ export type PhoneAccount = { email: string; accountId: string; state: 'in' | 'en
 export interface Reminder { on: boolean; time: string; permission: 'granted' | 'denied' | 'ask' }
 /** `url` is good for one read. */
 export interface SharedFile { id: string; name: string; size: number; url: string }
-/** GET /api/due-times: what is owed at `at`, then [epoch seconds, how many] up to `until`. */
-export interface DueTimes { v: 1; at: string; owed: number; due: [number, number][]; until: number }
+/** GET /api/due-times: what is owed at `at`, then [epoch seconds, how many] up to `until`; and how many topics the plan has on `from` ('YYYY-MM-DD') and each day after it. */
+export interface DueTimes { v: 1; at: string; owed: number; due: [number, number][]; until: number; topics?: { from: string; days: number[] } }
 
 export interface PhoneNative {
     info(): Promise<PhoneInfo>;
@@ -110,8 +110,10 @@ function on(event: string, cb: (detail: Record<string, unknown>) => void): () =>
 
 /** A file was shared with the app while the page was open. Returns the unsubscribe. */
 export const onShared = (cb: () => void) => on('tm:shared', cb);
-/** A reminder or the widget was tapped: the page goes to /review. Returns the unsubscribe. */
+/** A reminder or the widget was tapped, about cards: the page goes to /review. Returns the unsubscribe. */
 export const onReview = (cb: () => void) => on('tm:review', cb);
+/** The same about the day's topics: the page goes to Today and lists them. Returns the unsubscribe. */
+export const onToday = (cb: () => void) => on('tm:today', cb);
 /** Who is signed in, at start and on every change; null once signed out on purpose. Returns the unsubscribe. */
 export const onAccount = (cb: (accountId: string | null) => void) =>
     on('tm:account', ({ accountId }) => cb(typeof accountId === 'string' ? accountId : null));

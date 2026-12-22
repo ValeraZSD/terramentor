@@ -1,22 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="share_label">Aggiungi a Terramentor</string>
 
-    <!-- Cards due: the widget and the reminder -->
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s argomento per oggi</item>
+        <item quantity="many">%s argomenti per oggi</item>
+        <item quantity="other">%s argomenti per oggi</item>
+    </plurals>
     <plurals name="due_count">
         <item quantity="one">%s carta da ripassare</item>
         <item quantity="many">%s carte da ripassare</item>
         <item quantity="other">%s carte da ripassare</item>
     </plurals>
-    <string name="due_unit">da ripassare</string>
-    <string name="due_nothing">Niente da ripassare</string>
-    <string name="due_time">È ora di ripassare</string>
+    <plurals name="topics_unit">
+        <item quantity="one">argomento per oggi</item>
+        <item quantity="many">argomenti per oggi</item>
+        <item quantity="other">argomenti per oggi</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">carta da ripassare</item>
+        <item quantity="many">carte da ripassare</item>
+        <item quantity="other">carte da ripassare</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s argomento</item>
+        <item quantity="many">%s argomenti</item>
+        <item quantity="other">%s argomenti</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s carta</item>
+        <item quantity="many">%s carte</item>
+        <item quantity="other">%s carte</item>
+    </plurals>
+    <string name="topics_sample">argomenti per oggi</string>
+    <string name="cards_sample">carte da ripassare</string>
+    <string name="today_done">Finito per oggi</string>
+    <string name="today_time">È ora di studiare</string>
     <string name="sign_in">Accedi</string>
     <string name="sign_in_again">Accedi di nuovo</string>
     <string name="signed_out">Sei stato disconnesso. Accedi di nuovo per aprire i tuoi corsi.</string>
-    <string name="widget_label">Carte da ripassare</string>
-    <string name="widget_description">Quante carte hai da ripassare adesso.</string>
-    <string name="reminder_channel">Promemoria di ripasso</string>
+    <string name="widget_label">Oggi</string>
+    <string name="widget_description">Gli argomenti di oggi e le carte da ripassare.</string>
+    <string name="reminder_channel">Promemoria giornaliero</string>
 
     <!-- Signing in -->
     <string name="signed_in_as">Accesso eseguito come %s</string>

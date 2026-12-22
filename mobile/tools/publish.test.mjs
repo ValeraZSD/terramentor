@@ -1,4 +1,4 @@
-// The folder a site hands out newer clients from: node --test mobile/tools/
+// The folder a site hands out newer clients from: node --test "mobile/tools/*.test.mjs"
 //
 // A small made-up client goes through publish.mjs with a key made here. What the
 // app checks of the result is in android/app/src/test/.../BuildsTest.java, on the

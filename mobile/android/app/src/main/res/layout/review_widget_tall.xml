@@ -1,38 +1,60 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Made taller than it is placed. -->
+<!-- Made taller than it is placed: the counts above each other. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     style="@style/WidgetBox"
-    android:padding="16dp">
-
-    <ImageView
-        style="@style/WidgetMark"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:contentDescription="@null" />
+    android:paddingHorizontal="10dp">
 
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:orientation="vertical">
+        android:id="@+id/widget_counts"
+        style="@style/WidgetAbove">
 
-        <TextView
-            android:id="@+id/widget_number"
-            style="@style/WidgetText.Number"
-            android:layout_height="64sp"
-            android:autoSizeMaxTextSize="52sp" />
+        <LinearLayout
+            android:id="@+id/widget_topics"
+            style="@style/WidgetRow">
 
-        <TextView
-            android:id="@+id/widget_unit"
-            style="@style/WidgetText.Unit"
-            android:textSize="16sp"
-            android:text="@string/due_unit" />
+            <TextView
+                android:id="@+id/widget_topics_number"
+                style="@style/WidgetText.Number"
+                android:layout_height="47sp"
+                android:autoSizeMaxTextSize="40sp" />
+
+            <TextView
+                android:id="@+id/widget_topics_unit"
+                style="@style/WidgetText.Unit"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_cards"
+            style="@style/WidgetRow">
+
+            <TextView
+                android:id="@+id/widget_cards_number"
+                style="@style/WidgetText.Number"
+                android:layout_height="47sp"
+                android:autoSizeMaxTextSize="40sp" />
+
+            <TextView
+                android:id="@+id/widget_cards_unit"
+                style="@style/WidgetText.Unit"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_said"
+        style="@style/WidgetSaid">
+
+        <ImageView
+            style="@style/WidgetMark"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@null" />
 
         <TextView
             android:id="@+id/widget_words"
             style="@style/WidgetText.Words"
-            android:maxLines="5"
-            android:textSize="20sp" />
+            android:textSize="18sp" />
     </LinearLayout>
 </FrameLayout>

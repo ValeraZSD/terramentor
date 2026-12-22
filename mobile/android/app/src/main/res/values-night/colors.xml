@@ -4,4 +4,8 @@
     <color name="card">#292929</color>
     <color name="ink">#FFFFFF</color>
     <color name="ink_soft">#D4D4D4</color>
+    <!-- A count in the widget: the app's own blue. -->
+    <color name="count">#38BDF8</color>
+    <!-- Between two counts in the widget. -->
+    <color name="line">#404040</color>
 </resources>

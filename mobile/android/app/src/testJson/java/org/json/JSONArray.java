@@ -16,7 +16,19 @@ public class JSONArray {
     }
 
     public String getString(int index) throws JSONException {
+        return JsonText.as(String.class, get(index));
+    }
+
+    public long getLong(int index) throws JSONException {
+        return JsonText.as(Long.class, get(index));
+    }
+
+    public JSONArray getJSONArray(int index) throws JSONException {
+        return JsonText.as(JSONArray.class, get(index));
+    }
+
+    private Object get(int index) throws JSONException {
         if (index >= values.size()) throw new JSONException("no value at " + index);
-        return JsonText.as(String.class, values.get(index));
+        return values.get(index);
     }
 }
