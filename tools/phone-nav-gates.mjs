@@ -96,9 +96,10 @@ const bundle = (await esbuild.build({
         contents: `
             import { useStore } from './src/store';
             import PhoneNavBar from './src/components/PhoneNavBar';
+            ${BASE ? 'const PhoneSearch = () => null;' : "import PhoneSearch from './src/components/PhoneSearch';"}
             import { touchBottomKeep } from './src/components/ui/Popover';
-            import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
-            const mount = (el) => { const r = createRoot(el); act(() => r.render(createElement(PhoneNavBar))); return r; };
+            import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client'; import { MemoryRouter } from 'react-router-dom';
+            const mount = (el, search) => { const r = createRoot(el); act(() => r.render(search ? createElement(MemoryRouter, null, createElement(PhoneSearch)) : createElement(PhoneNavBar))); return r; };
             window.__gate = { useStore, mount, act, touchBottomKeep };`,
         resolveDir: root, loader: 'tsx',
     },
@@ -113,11 +114,11 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r =>
 /** A phone: no hover, so typing hides the bar. `hover` true is a tablet with a mouse.
  *  `keyboard` gives the window a visualViewport whose height says whether the
  *  on-screen keyboard is up (null: no visualViewport, a focused field is typing). */
-function page({ view = 'today', hover = false, updateStatus = null, keyboard = null, wordsFit = true, packedFits = false, iconsOnly = false } = {}) {
+function page({ view = 'today', hover = false, updateStatus = null, keyboard = null, wordsFit = true, packedFits = false, iconsOnly = false, search = false, pointer = false } = {}) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><input id="field"><button id="plain">x</button><div id="root"></div></body></html>',
         { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
-    w.matchMedia = (q) => ({ matches: /hover: hover/.test(q) ? hover : false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+    w.matchMedia = (q) => ({ matches: /hover: hover/.test(q) ? hover : /pointer: fine/.test(q) ? pointer : false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     // jsdom lays nothing out: the bar is 64px tall here.
     Object.defineProperty(w.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches?.('[data-phone-nav]') ? 64 : 0; } });
@@ -144,7 +145,7 @@ function page({ view = 'today', hover = false, updateStatus = null, keyboard = n
     const went = [];
     useStore.setState({ view, updateStatus, phoneNavIconsOnly: iconsOnly, _navigate: (to) => went.push(to) });
     const el = w.document.getElementById('root');
-    act(() => { mount(el); });
+    act(() => { mount(el, search); });
     const nav = () => w.document.querySelector('[data-phone-nav]');
     const places = () => [...(nav()?.querySelectorAll('button[data-place]') ?? [])];
     const assistant = () => nav()?.querySelector('button[data-place="assistant"]');
@@ -201,6 +202,23 @@ section('The places');
     check('one word too long for a fifth of the bar: cells as wide as their words, every name still shown',
         p.nav().dataset.cells === 'packed' && p.places().every(b => b.lastElementChild?.className !== 'sr-only' && /\bflex-auto\b/.test(b.className)),
         `${p.nav().dataset.cells} ${p.places()[0].className}`);
+}
+
+section('The search in the top bar');
+check('on the places it is the field, one level down (a course, a section of Settings) its icon',
+    /\{phoneField \? <PhoneSearch \/> : <SearchBar iconOnly bare \/>\}/.test(layout)
+    && /const phoneField = isGlobalView \|\| \(view === 'settings' && !settingsSection\);/.test(layout));
+for (const wordsFit of [true, false]) {
+    const p = page({ search: true, wordsFit, pointer: true });
+    const b = p.w.document.querySelector('[data-phone-search] button');
+    const words = b?.querySelector('span');
+    check(wordsFit ? 'its words show in a button as wide as its place, with no keycap'
+        : 'words that do not fit are never cut: the icon alone, still named',
+    b?.getAttribute('aria-label') === 'Search…' && !b.querySelector('kbd')
+        && (wordsFit ? /\bw-full\b/.test(b.className) && !/\bhidden\b/.test(words.className) : words?.className === 'hidden'),
+    `${b?.getAttribute('aria-label')} ${b?.className} / ${words?.className}`);
+    await p.act(async () => { b?.click(); await settle(); });
+    check('...and a press opens the search', !!p.w.document.querySelector('[role="dialog"] input'));
 }
 
 section('The assistant');

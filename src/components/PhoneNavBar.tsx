@@ -11,7 +11,7 @@ import { useWordsFit } from '../hooks/useWordsFit';
 type Place = 'today' | 'projects' | 'atlas' | 'settings';
 
 /** A cell as wide as its word, never under a thumb's width. */
-const PACKED_CELL = 'flex-auto shrink-0 min-w-[44px] px-0.5';
+const PACKED_CELL = 'flex-auto shrink-0 min-w-[44px]';
 
 /** A field that brings up the on-screen keyboard (a date or a colour opens a
  *  picker instead, and a read-only field nothing). */
@@ -170,7 +170,7 @@ export default function PhoneNavBar() {
             </div>
             <div ref={packedRef} aria-hidden="true" className="absolute inset-x-0 top-0 safe-px-1 overflow-hidden invisible pointer-events-none">
                 <div data-word="" className="flex whitespace-nowrap">
-                    {cells.map(p => <span key={p.key} className={`${PACKED_CELL} text-center text-xs font-semibold leading-tight`}><span className="px-0.5">{p.label}</span></span>)}
+                    {cells.map(p => <span key={p.key} className={`${PACKED_CELL} text-center text-xs font-semibold leading-tight`}><span className="px-1">{p.label}</span></span>)}
                 </div>
             </div>
             {cells.map(({ key, label, icon: Icon }) => {
@@ -197,7 +197,7 @@ export default function PhoneNavBar() {
                         </span>
                         {/* Its name either way: under the icon, or for a screen reader. */}
                         <span className={words
-                            ? `max-w-full px-0.5 text-center text-xs leading-tight whitespace-nowrap ${on ? 'font-semibold text-accent-fg' : 'font-medium text-slate-600 dark:text-slate-300'}`
+                            ? `max-w-full ${packed ? 'px-1' : 'px-0.5'} text-center text-xs leading-tight whitespace-nowrap ${on ? 'font-semibold text-accent-fg' : 'font-medium text-slate-600 dark:text-slate-300'}`
                             : 'sr-only'}>
                             {label}
                         </span>

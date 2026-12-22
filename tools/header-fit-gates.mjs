@@ -8,7 +8,7 @@
 // beside it at a width the learner drags, so a 1280px window left a 760px
 // header whose scrolling tab rail drew "Schedul" and hid Atlas. `fitHeader`
 // (src/utils/headerFit.ts) gives things up in order — the logo's word, the
-// search's words, the mark, then tabs into a "More" menu — and this drives it with the
+// search's place at the true centre, its words, the mark, then tabs into a "More" menu — and this drives it with the
 // widths measured in Edge (English, 100% text, mouse) across every header
 // width from a phone to a wide screen, in both directions of the active tab.
 
@@ -70,13 +70,13 @@ console.log('\n--- the widths the review hit ---');
 let f = at(760);
 check(`1280px window, assistant open (760px header): ${all}, whole`, f.shown.length === ALL, JSON.stringify(f));
 const widths = Array.from({ length: (2200 - 320) / 2 + 1 }, (_, i) => 320 + 2 * i);
-const stepOf = (r) => (r.logo === 'full' ? 0 : r.logo === 'mark' ? (r.searchIcon ? 2 : 1) : r.shown.length === ALL ? 3 : 4);
+const stepOf = (r) => (r.logo === 'full' ? 0 : r.logo === 'mark' ? (r.searchIcon ? 3 : r.centred ? 1 : 2) : r.shown.length === ALL ? 4 : 5);
 const steps = widths.map(w => stepOf(at(w)));
-check('narrowing, in this order: the logo\'s word, the search\'s words, the mark, then a tab',
-    steps.every((s, i) => !i || s <= steps[i - 1]) && new Set(steps).size === 5, [...new Set(steps)].join());
+check('narrowing, in this order: the logo\'s word, the search\'s centre, its words, the mark, then a tab',
+    steps.every((s, i) => !i || s <= steps[i - 1]) && new Set(steps).size === 6, [...new Set(steps)].join());
 f = at(1280, 0, { right: 384 });
-check(`no assistant (1280px header, words beside the actions, an update waiting): the full logo, the search's words, ${all}`,
-    f.logo === 'full' && !f.searchIcon && f.shown.length === ALL, JSON.stringify(f));
+check(`no assistant (1280px header, words beside the actions, an update waiting): the full logo, the search centred with its words, ${all}`,
+    f.logo === 'full' && f.centred && !f.searchIcon && f.shown.length === ALL, JSON.stringify(f));
 f = at(410);
 check(`1024px window, assistant at its widest (410px): no logo, the search is its icon, ${all} still in the rail`,
     f.logo === 'none' && f.searchIcon && f.shown.length === ALL && !f.switcher, JSON.stringify(f));
@@ -99,16 +99,27 @@ f = at(760);
 check('a wide header never turns the tabs into a switcher', !f.switcher);
 
 console.log('\n--- every width, every tab ---');
-let overflow = [], lostActive = [], order = [];
+let offCentre = [], overflow = [], lostActive = [], order = [];
 for (let w = 320; w <= 2200; w += 2) {
     for (let a = 0; a < TABS.length; a++) {
         const r = at(w, a);
         if (railWidth(r, a) > roomFor(w, r) + 0.5) overflow.push(`${w}/${a}`);
+        // Centred: the left side, logo included, and the actions each fit in half the row.
+        const half = (w - 32 - base.search - 2 * base.gap) / 2;
+        if (r.centred && (r.searchIcon || brand(r) + railWidth(r, a) > half + 0.5 || base.right > half + 0.5)) offCentre.push(`${w}/${a}`);
         if (!showsActive(r, a)) lostActive.push(`${w}/${a}`);
         if (r.shown.some((x, i) => i && x < r.shown[i - 1])) order.push(`${w}/${a}`);
     }
 }
 check('the rail (with More) never needs more room than it is given', !overflow.length, overflow.slice(0, 5).join(', '));
+check('a centred search has both sides inside their half of the row', !offCentre.length, offCentre.slice(0, 5).join(', '));
+check('actions wider than half the row take the search off the centre, never over a tab', !at(900, 0, { right: 380 }).centred && at(1000, 0, { right: 380 }).centred);
+check('...and the logo keeps its word there, which would not bring the centre back', at(950, 0, { right: 384 }).logo === 'full' && !at(950, 0, { right: 384 }).searchIcon, JSON.stringify(at(950, 0, { right: 384 })));
+check('narrowing never brings the logo\'s word back, whatever the actions and the name take',
+    [124, 240, 384, 460].every(right => [0, 60, 330, 502, 900].every(name => {
+        const word = widths.map(w => [at(w, 0, { right }), fitTitle({ ...base, right, inner: w - 32 }, 52 + name, 52 + Math.min(name, 192))].map(r => r.logo === 'full'));
+        return word.every((r, i) => !i || r.every((on, j) => on || !word[i - 1][j]));
+    })));
 check('the tab you are on is always on screen, never only inside More', !lostActive.length, lostActive.slice(0, 5).join(', '));
 check('the rail keeps its order', !order.length, order.slice(0, 5).join(', '));
 let prev = null, monotone = true;
@@ -121,17 +132,19 @@ console.log('\n--- beside a back arrow and a name ---');
 check('headerFit.ts exports fitTitle', typeof fitTitle === 'function');
 if (typeof fitTitle === 'function') {
     const back = 40, gap = 12;
+    const FORMS = ['full+centred', 'mark+centred', 'mark', 'mark+icon', 'none+icon'];
     const title = (header, name, room = {}) => fitTitle({ ...base, inner: header - 32, ...room }, back + (name ? gap + name : 0), back + (name ? gap + 192 : 0));
-    const form = (r) => `${r.logo}${r.searchIcon ? '+icon' : ''}`;
-    check('Settings at 1280px (the arrow alone): the full logo', form(title(1280, 0)) === 'full');
-    check('a short name at 1024px: the full logo', form(title(1024, 60)) === 'full');
-    check('a name the logo\'s word would cut: the mark alone, the name whole', form(title(1000, 502)) === 'mark', form(title(1000, 502)));
+    const form = (r) => `${r.logo}${r.centred ? '+centred' : ''}${r.searchIcon ? '+icon' : ''}`;
+    check('Settings at 1280px (the arrow alone): the full logo, the search centred', form(title(1280, 0)) === 'full+centred');
+    check('a short name at 1024px: the full logo, the search centred', form(title(1024, 60)) === 'full+centred');
+    check('a name the logo\'s word would push past the middle: the mark alone, the search still centred', form(title(1100, 330)) === 'mark+centred', form(title(1100, 330)));
+    check('a name too long for its half and whole beside the search: the mark alone, the name whole', form(title(1000, 502)) === 'mark', form(title(1000, 502)));
     check('a name longer than any bar keeps the search\'s words and the mark (nothing given up would show it whole)',
         form(title(1280, 3000)) === 'mark', form(title(1280, 3000)));
     check('a narrow bar: the search is its icon before the name drops under 12rem', form(title(560, 502)) === 'mark+icon', form(title(560, 502)));
     check('the narrowest bar gives the mark\'s room to the name', form(title(410, 502)) === 'none+icon', form(title(410, 502)));
     check('a short name never costs more than a long one',
-        widths.every(w => ['full', 'mark', 'mark+icon', 'none+icon'].indexOf(form(title(w, 60))) <= ['full', 'mark', 'mark+icon', 'none+icon'].indexOf(form(title(w, 502)))));
+        widths.every(w => FORMS.indexOf(form(title(w, 60))) <= FORMS.indexOf(form(title(w, 502)))));
 }
 // The project name is cut inside its own line (ui/OwnLine), so the h1's own
 // scrollWidth is only the cut width: read there, every long name "fitted",
@@ -143,8 +156,10 @@ check('the title is measured at its full length inside its own line', !h1Title |
 
 console.log('\n--- how the bar is drawn ---');
 const wide = layout.slice(layout.indexOf(') : (<>'), layout.indexOf('</header>'));
-const wideOrder = ['<BrandLogo', 'ref={leftRef}', '<UpdateControl', '<SearchBar', 't("Assistant")', 't("Settings")'].map(s => wide.indexOf(s));
-check('wide: the logo, the places, then the update (it comes and goes, so before what must not move), the search, the assistant and Settings', wideOrder.every((n, i) => n >= 0 && (!i || n > wideOrder[i - 1])), wideOrder.join());
+const wideOrder = ['<BrandLogo', 'ref={leftRef}', '<SearchBar', 'ref={rightRef}', '<UpdateControl', 't("Assistant")', 't("Settings")'].map(s => wide.indexOf(s));
+check('wide: the logo, the places, the search, then the update (it comes and goes, so before what must not move), the assistant and Settings', wideOrder.every((n, i) => n >= 0 && (!i || n > wideOrder[i - 1])), wideOrder.join());
+check('the search is centred by both sides growing from nothing, and only while the bar says so',
+    /<div className="flex items-center gap-2 grow basis-0 min-w-0">\s*\{bar\?\.logo/.test(wide) && /bar\?\.centred \? 'grow basis-0' : ''/.test(wide));
 check('the logo keeps its word only while the buttons keep theirs', /logo: barLabels \? logo : Infinity/.test(layout) && fitHeader({ inner: 1400, gap: 8, logo: Infinity, mark: 48, search: 160, searchIcon: 40, right: 200, tabs: [60, 70, 50], tabGap: 4, more: 70 }, 0).logo === 'mark');
 check('what comes and goes loses its words with the bar, not only with the window, and an unseen note is not measured as an action',
     /updateIconOnly = headerWidth > 0 && headerWidth < 48 \* rootPx/.test(layout) && /updateIconOnly \? 'hidden' : 'hidden md:inline'/.test(layout) && /position !== 'absolute'/.test(layout));
