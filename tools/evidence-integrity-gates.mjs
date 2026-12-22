@@ -113,10 +113,12 @@ section('a failed evidence write leaves the answer unrecorded AND unconsumed');
 const { serverReady } = await import(B + 'index.js');
 const ready = await serverReady;
 const { request } = await import(ready.proto === 'https' ? 'node:https' : 'node:http');
+// `agent: false`: a connection of its own for each request. One kept open would be past its
+// time after a child process below that held this loop up.
 const post = (path, body) => new Promise((resolve, reject) => {
     const req = request({
         host: '127.0.0.1', port: ready.port, path, method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, rejectUnauthorized: false, timeout: 10_000,
+        headers: { 'Content-Type': 'application/json' }, rejectUnauthorized: false, timeout: 10_000, agent: false,
     }, (res) => {
         let text = '';
         res.setEncoding('utf8');
@@ -128,7 +130,7 @@ const post = (path, body) => new Promise((resolve, reject) => {
     req.end(JSON.stringify(body));
 });
 const get = (path) => new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port: ready.port, path, rejectUnauthorized: false }, (res) => {
+    const req = request({ host: '127.0.0.1', port: ready.port, path, rejectUnauthorized: false, agent: false }, (res) => {
         let text = ''; res.setEncoding('utf8'); res.on('data', c => { text += c; });
         res.on('end', () => { try { resolve(JSON.parse(text)); } catch { resolve(`${res.statusCode} ${text.slice(0, 200)}`); } });
     });
