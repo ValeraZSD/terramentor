@@ -3,16 +3,17 @@
  *
  * The shape every phone settings screen is built from (iOS's inset grouped
  * table, Android's preference category): a quiet caption, one surface, and rows
- * that are a name on the left and what it is or does on the right. Two kinds of
+ * that are a name on the left and what it is or does on the right. Three kinds of
  * row live in it:
  *
  *   ListRow     a row that OPENS something (a page, a section: it ends in a
  *               chevron) or SHOWS something (a value on the right). The whole
  *               row is the target.
+ *   AddRow      the last row of a list the reader can add to.
  *   SettingRow  a row with a CONTROL on the right (`ui/SettingRow.tsx`), which
  *               measures whether the control still fits beside its name.
  *
- * Both own their look: a caller passes words, an icon and a handler, never a
+ * All three own their look: a caller passes words, an icon and a handler, never a
  * colour, a padding or a class. A screen that needs a list that looks
  * different needs a new primitive here, not a `className`.
  *
@@ -22,7 +23,7 @@
  * phone's touch target, whatever the text inside it.
  */
 import React, { createContext, useContext } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Plus } from 'lucide-react';
 import { cx } from './vocabulary';
 
 /**
@@ -64,7 +65,7 @@ const ITEM_CORNERS = '[li:first-child>&]:rounded-t-xl [li:last-child>&]:rounded-
 const ROW_NOTE = 'text-help text-muted can-hover:group-hover/row:text-secondary group-active/row:text-secondary';
 
 /** Every row's box: at least a thumb tall, name first. */
-const ROW_SHAPE = 'flex w-full min-h-11 items-center gap-3.5 px-gutter py-row text-start';
+const ROW_SHAPE = 'flex w-full min-h-11 items-center px-gutter py-row text-start';
 
 /** A row that is one big button: its fill under the pointer, its focus ring. */
 const ROW_PRESS = 'group/row transition-colors can-hover:hover:bg-hover active:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus';
@@ -157,13 +158,33 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
             type="button"
             id={id}
             onClick={onOpen}
-            className={cx(ROW_SHAPE, inList ? ITEM_CORNERS : ROW_CORNERS, ROW_PRESS)}
+            className={cx(ROW_SHAPE, 'gap-3.5', inList ? ITEM_CORNERS : ROW_CORNERS, ROW_PRESS)}
             {...data}
         >
             {body}
         </button>
     ) : (
-        <div id={id} className={ROW_SHAPE} {...data}>{body}</div>
+        <div id={id} className={cx(ROW_SHAPE, 'gap-3.5')} {...data}>{body}</div>
+    );
+    return inList ? <li>{row}</li> : row;
+}
+
+/** The last row of a list the reader can add to: the whole row adds one, and
+ *  its plus stands where the rows above it have their icons. Its words name
+ *  what is added ("Add a search link"), since the row is read on its own. */
+export function AddRow({ label, onAdd, buttonRef }: {
+    label: React.ReactNode;
+    onAdd: () => void;
+    buttonRef?: React.Ref<HTMLButtonElement>;
+}) {
+    const inList = useContext(InList);
+    const row = (
+        <button ref={buttonRef} type="button" onClick={onAdd} className={cx(ROW_SHAPE, 'gap-3', inList ? ITEM_CORNERS : ROW_CORNERS, ROW_PRESS)}>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-fill text-accent-fg" aria-hidden="true">
+                <Plus className="h-5 w-5" />
+            </span>
+            <span className="min-w-0 flex-1 text-body font-medium text-accent-fg">{label}</span>
+        </button>
     );
     return inList ? <li>{row}</li> : row;
 }
