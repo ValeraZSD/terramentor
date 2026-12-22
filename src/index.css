@@ -1299,6 +1299,19 @@ body.assistant-overlay-open {
   @apply list-decimal list-outside;
 }
 
+/* An item that reads the other way than its list still begins beside its
+   marker, not across the page from it. Each list starts anew: a nested one may
+   read from another side than the item it is in. */
+.prose ul,
+.prose ol {
+  text-align: start;
+}
+
+.prose li {
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
 /* `accent-fg`, never `accent`: the solid is the colour darkened for WHITE label
    text, so on a dark page it is exactly the colour a link cannot be. And this
    rule outranks the `text-accent-fg` class `Markdown` puts on its own <a>
@@ -1468,6 +1481,13 @@ body.assistant-overlay-open {
 .details-block > :not(summary) {
   padding-left: 1rem;
   padding-right: 1rem;
+}
+/* A list keeps the indent its markers hang in: the box cuts what sticks out. */
+.details-block > ul {
+  padding-inline-start: 2.5rem;
+}
+.details-block > ol {
+  padding-inline-start: 3rem;
 }
 .details-block > :last-child {
   margin-bottom: 0.75rem;

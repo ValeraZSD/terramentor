@@ -38,7 +38,7 @@ import { Button } from './ui/Button';
 import { isInertOwnAddress, isSameOrigin, planLink } from '../utils/sameOrigin';
 import { splitSourcesTail } from '../utils/citations';
 import { stripPhotoMarkers } from '../utils/photoMarkers';
-import { listSide } from '../utils/listSide';
+import { listSide, numberRoom } from '../utils/listSide';
 import SourceList from './SourceList';
 
 /** Fence languages held back / labelled while streaming: visuals, the drill
@@ -384,9 +384,10 @@ const htmlComponents: Components = {
     // (`listSide`). An Arabic list under a line that opens in Latin letters
     // would otherwise have its bullets across the page from its words. A style,
     // not `dir`: the answer's own `dir="auto"` skips a child that has one.
-    // `start`: a list that goes on after a code block keeps its count.
+    // `start`: a list that goes on after a code block keeps its count, and one
+    // that starts at a year gets the room its longer numbers take.
     ul: ({ children, node }) => <ul style={{ direction: listSide(node) }} className="list-disc ps-6 mb-4 space-y-2">{children}</ul>,
-    ol: ({ children, node, start }) => <ol start={start} style={{ direction: listSide(node) }} className="list-decimal ps-8 mb-4 space-y-2">{children}</ol>,
+    ol: ({ children, node, start }) => <ol start={start} style={{ direction: listSide(node), paddingInlineStart: numberRoom(node, start) }} className="list-decimal ps-8 mb-4 space-y-2">{children}</ol>,
     // The `marker:` prefix must be repeated per variant — `dark:text-slate-400`
     // (without it) greyed the whole item's TEXT in dark mode, not just the
     // bullet, costing contrast on every list the tutor writes.

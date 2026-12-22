@@ -334,6 +334,11 @@ done.`);
         /\.prose ul\s*\{[^}]*list-outside/.test(css) && /\.prose ol\s*\{[^}]*list-outside/.test(css) && !/@apply[^;]*list-inside/.test(css));
     const indented = (md, tag) => /\bps-\d/.test(blocks(md).querySelector(tag)?.className ?? '');
     check('...in an indent both kinds of list have', indented('- a', 'ul') && indented('1. a', 'ol'));
+    const rule = (selector, what) => new RegExp(`(?:^|[}/,])\\s*${selector.replace(/[.>]/g, '\\$&')}(?:,[^{]*)?\\s*\\{[^}]*${what}`, 'm').test(css);
+    check('...also in a collapsible step, which cuts what sticks out of it', rule('.details-block > ul', 'padding-inline-start: 2\\.5rem') && rule('.details-block > ol', 'padding-inline-start: 3rem'));
+    check('an item that reads the other way begins beside its marker', rule('.prose li', 'text-align: match-parent') && rule('.prose ul', 'text-align: start'));
+    const indentOf = md => blocks(md).querySelector('ol').style.paddingInlineStart;
+    check('numbers of four digits get the room they take', indentOf('1945. The war ended.') === '6ch' && indentOf('999. a\n1000. b') === '6ch' && indentOf('99. a') === '');
     // Under an answer that opens in Latin letters, an Arabic list still has its
     // bullets beside its words; one that goes on after a break keeps its count.
     const own = (md, tag) => blocks(md).querySelector(tag);

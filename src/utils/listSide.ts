@@ -28,3 +28,10 @@ export function listSide(list: unknown): 'rtl' | 'ltr' | undefined {
     if (!letters.length) return undefined;
     return letters.filter(l => RTL_LETTER.test(l)).length * 2 >= letters.length ? 'rtl' : 'ltr';
 }
+
+/** The indent of a numbered list whose numbers reach four digits; undefined where the usual one holds them. */
+export function numberRoom(list: unknown, start = 1): string | undefined {
+    const items = ((list as TextNode | undefined)?.children ?? []).filter(c => c.tagName === 'li').length;
+    const digits = String(start + Math.max(0, items - 1)).length;
+    return digits > 3 ? `${digits + 2}ch` : undefined;
+}
