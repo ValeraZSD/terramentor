@@ -517,9 +517,10 @@ export function chatModelIdentity(fallback) {
     }
 }
 
-/** The model a settings object asks for, as `{ provider, model, host }`, or null when it names none. */
+/** The model a settings object asks for, as `{ provider, model, host }`, or null when it names none
+ *  or stands in for a job whose own connection was removed (aiJobs.js firstChoice). */
 export function settingsIdentity(s) {
-    return s?.model && !s.noModel ? { provider: s.provider, model: s.model, host: answeringHost(s) } : null;
+    return s?.model && !s.noModel && !s.routeGone ? { provider: s.provider, model: s.model, host: answeringHost(s) } : null;
 }
 
 /** A stored chat stamp as `{ provider, model, host }`, or null for one that names nothing. */

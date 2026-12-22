@@ -289,6 +289,7 @@ export default {
     },
     serverControls: false,
     modelChain(chain, job) {
+        if (globalThis.__chainBroken) throw new TypeError('chain hook broke');
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
         if (globalThis.__passThrough) return chain;
         if (job === 'conversation' && globalThis.__chainFinal) {
@@ -457,6 +458,15 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('...and a refusal hook that throws leaves the status answering, as not fixed', refusalThrew.status === 200 && refusalThrew.json?.modelFixed === false, `${refusalThrew.status} ${JSON.stringify(refusalThrew.json?.modelFixed)}`);
     ok('...the connections list says fixed too, so Settings offers no connection the server would refuse', fixedList.status === 200 && fixedList.json?.modelFixed === true, `${fixedList.status} ${JSON.stringify(fixedList.json?.modelFixed)}`);
     ok('...and lists them as not fixed when the hook throws', threwList.status === 200 && threwList.json?.modelFixed === false, `${threwList.status} ${JSON.stringify(threwList.json?.modelFixed)}`);
+
+    // The status names the assistant's model, which asks the chain hook.
+    globalThis.__chainBroken = true;
+    let chainThrew, probe = null;
+    try {
+        chainThrew = await call('/api/ai/status');
+        try { aiJobs.firstChoice('conversation'); } catch (e) { probe = e; }
+    } finally { globalThis.__chainBroken = false; }
+    ok('a chain hook that breaks costs the status only the name of the chat model', probe instanceof TypeError && chainThrew.status === 200 && chainThrew.json?.chatModel === null, `${probe} ${chainThrew.status} ${JSON.stringify(chainThrew.json?.chatModel)}`);
 
     const updates = await call('/api/updates');
     ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));

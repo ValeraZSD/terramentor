@@ -272,7 +272,8 @@ export function firstChoice(job, { model = null, quiet = false } = {}) {
     } catch (err) {
         // A list of removed connections: the call itself refuses with the
         // message; a capability check before it has nothing better to ask.
-        if (err?.jobRouteGone) return getAISettings();
+        // Marked, so nobody names it as the model that answers this job.
+        if (err?.jobRouteGone) return { ...getAISettings(), routeGone: true };
         // Nothing connected: the defaults, marked, never another model name.
         if (err?.noModel) return { ...getAISettings(), unavailable: true, noModel: true };
         // An extension refused every model for now (`unavailable`, or a

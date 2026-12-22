@@ -448,9 +448,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // then counts none of it as theirs).
     // `asked_with`: the model it goes to. The answer says who wrote it, which may
     // be a backup; both are needed to tell a switch from a backup taking over.
-    const askedWith = settingsIdentity(aiSettings);
+    // A call that will be refused before any model is asked goes to none: a
+    // question asked again then keeps the model it was really sent to.
+    const askedWith = aiSettings.unavailable ? null : settingsIdentity(aiSettings);
     const askedJson = askedWith ? JSON.stringify(askedWith) : null;
-    if (askedAgain) db.prepare('UPDATE chat_messages SET asked_with = ? WHERE id = ?').run(askedJson, askedAgain);
+    if (askedAgain && askedJson) db.prepare('UPDATE chat_messages SET asked_with = ? WHERE id = ?').run(askedJson, askedAgain);
     const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped, asked_with) VALUES (?, ?, ?, ?, ?)')
         .run(conversationId, 'user', message, Array.isArray(untyped) ? JSON.stringify(untyped) : null, askedJson).lastInsertRowid);
     touch();
