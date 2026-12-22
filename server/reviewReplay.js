@@ -43,6 +43,8 @@ const startedOverStmt = db.prepare(`SELECT 1 FROM schedule_events
       AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
 const uncountedStmt = db.prepare(`SELECT 1 FROM schedule_events, json_each(schedule_events.schedule, '$.uncounted') AS review
     WHERE card_id = ? AND kind = 'set' AND review.value = ?`);
+const cameUncountedStmt = db.prepare(`SELECT 1 FROM answer_attempts
+    WHERE surface = 'card_rating' AND subject = ? AND json_extract(outcome, '$.review') = ? AND json_extract(outcome, '$.uncounted')`);
 const rewriteStmt = db.prepare(`UPDATE review_log SET state_before = @state_before, elapsed_days = @elapsed_days,
     scheduled_days = @scheduled_days, stability_before = @stability_before, difficulty_before = @difficulty_before,
     stability_after = @stability_after, difficulty_after = @difficulty_after,
@@ -95,11 +97,12 @@ const startedOver = (card, at) => !!startedOverStmt.get(card.id, new Date(at).to
 /**
  * Is this review one the card's counters leave out? Either it was in the log when
  * the card was started over, which that event wrote down, or it came late from
- * before that (`placeReview` gave it no memory). A review given since counts,
- * whatever time its clock gave it.
+ * before that, which is written beside its name (server/lateRating.js). A review
+ * given since counts, whatever time its clock gave it. A count written back by
+ * hand afterwards does not take a review off that list.
  */
 const isUncounted = (card, review) => !!uncountedStmt.get(card.id, review.uuid)
-    || (review.stability_after == null && startedOver(card, review.t));
+    || !!cameUncountedStmt.get(`card|${card.uuid}|`, review.uuid);
 
 /** Is a rating given at `at` the newest thing that happened to this card's schedule? */
 export function isNewest(card, at) {
@@ -220,7 +223,7 @@ const scheduleOf = (at) => ({
 /**
  * Write a rating given at `at`, a moment before the card's newest review or
  * before its schedule was last set. Run inside a transaction. Returns the
- * review's number in the log.
+ * review's number in the log, and whether the card counts it.
  */
 export function placeReview(card, rating, at) {
     const rows = reviewsOf(card.id);
@@ -232,7 +235,7 @@ export function placeReview(card, rating, at) {
         const id = logReview({ before: { ...mine.before, id: card.id }, after: mine.after, rating, now: new Date(at) });
         for (const p of later) rewrite(p);
         setCard(card, { ...scheduleOf(plan.at), last_reviewed: undefined }, { reviews: 1, lapses: plan.lapses });
-        return id;
+        return { id, counted: true };
     }
     // It joins the log with the card as the next review found it, and no memory
     // of its own: whatever reads a chain stops here.
@@ -244,8 +247,9 @@ export function placeReview(card, rating, at) {
         state: found?.state_before ?? null, review_count: (found ? found.state_before !== CARD_STATE.new : reviewed) ? 1 : 0,
     };
     const id = logReview({ before, after: {}, rating, now: new Date(at) });
-    if (!startedOver(card, at)) setCard(card, {}, { reviews: 1, lapses: lapsed(rowById(id)) ? 1 : 0 });
-    return id;
+    const counted = !startedOver(card, at);
+    if (counted) setCard(card, {}, { reviews: 1, lapses: lapsed(rowById(id)) ? 1 : 0 });
+    return { id, counted };
 }
 const rowById = (id) => db.prepare('SELECT * FROM review_log WHERE id = ?').get(id);
 

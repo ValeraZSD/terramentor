@@ -42,6 +42,7 @@ import {
     type PagePhoto, clampPagePhoto, storedPagePhoto, pagePhotoUrl, photoHide, photoVeils, photoWidthFor,
 } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
+import { mergeTaskList } from './utils/taskList';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
 import { loadedRunner } from './runner/load';
@@ -254,10 +255,11 @@ const patchThemeCache = (patch: ThemeCache) => {
     } catch { /* private mode — the cache is an optimisation, never a requirement */ }
 };
 
-/** Theme to start with: the last one this device saw, else light. */
+/** Theme to start with: the last one this device saw, else the system's, as
+ *  `theme-boot.js` painted it. */
 const initialTheme = (): Theme => {
     const cached = readThemeCache().theme;
-    return cached && THEME_IDS.includes(cached) ? cached : 'light';
+    return cached && THEME_IDS.includes(cached) ? cached : resolveTheme('system');
 };
 
 const initialThemeChoice = (): ThemeChoice => {
@@ -3759,7 +3761,10 @@ export const useStore = create<AppState>((set, get) => ({
                         const prev = get().aiTasks;
                         const wordsLanded = tasks.some(t => t.kind === 'search_words' && t.status === 'done'
                             && !prev.some(p => p.id === t.id && p.status === 'done'));
-                        set({ aiTasks: dismissedTasks.size ? tasks.filter(t => !dismissedTasks.has(t.id)) : tasks });
+                        // Nothing moved since the last one: nothing to write,
+                        // and nobody who reads the list draws again.
+                        const list = mergeTaskList(prev, dismissedTasks.size ? tasks.filter(t => !dismissedTasks.has(t.id)) : tasks);
+                        if (list !== prev) set({ aiTasks: list });
                         if (wordsLanded) void get().loadProjects();
                     }, undefined, ({ conversationId }) => {
                         set(s => {

@@ -184,9 +184,10 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
             logScheduleEvent(before.id, 'undo', { schedule: stored(), reviewUuid: removed[0] ?? null });
         } else if (updates.length > 0 && writesSchedule(body)) {
             // No review explains a schedule set without a rating, so the event
-            // is its record. A card started over counts from here: which reviews
-            // came before is written down, for a clock may date a later one
-            // earlier than those (server/reviewReplay.js).
+            // is its record. One that leaves no reviews counted (a card started
+            // over) counts from here: which reviews came before is written down,
+            // for a clock may date a later one earlier than those
+            // (server/reviewReplay.js).
             const schedule = stored();
             logScheduleEvent(before.id, 'set', { schedule, uncounted: schedule.review_count === 0 ? appReviewsOf(before.id) : [] });
         }
