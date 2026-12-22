@@ -193,7 +193,8 @@ function EstimateSummary({ trail, full = false }: { trail: EvidenceTrail; full?:
                             {t("Your answers alone give {{pct}}%; practice lifted it.", { pct: pct(estimate.answersScore) })}
                         </p>
                     )}
-                    {full && lowered && lastStep != null && (
+                    {/* Without the level line below, this is the panel's only explanation. */}
+                    {lowered && (full || estimate.level === 'early') && lastStep != null && (
                         <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
                             {t("Your answers here reached {{pct}}%; missed practice lowered it.", { pct: pct(lastStep) })}
                         </p>
