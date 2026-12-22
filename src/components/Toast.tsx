@@ -8,9 +8,9 @@ import { Button, IconButton } from './ui/Button';
 
 const getIcon = (type: string) => {
     switch (type) {
-        case 'success': return <CheckCircle className="w-5 h-5 text-green-500" />;
-        case 'error': return <XCircle className="w-5 h-5 text-red-500" />;
-        default: return <Info className="w-5 h-5 text-blue-500" />;
+        case 'success': return <CheckCircle className="w-5 h-5 shrink-0 text-green-500" />;
+        case 'error': return <XCircle className="w-5 h-5 shrink-0 text-red-500" />;
+        default: return <Info className="w-5 h-5 shrink-0 text-blue-500" />;
     }
 };
 
