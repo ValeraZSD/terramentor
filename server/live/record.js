@@ -8,15 +8,17 @@
 //
 // Held in memory while the session runs and written when it ends, one folder
 // per session under the library's data folder:
-//   live-records/<live_sessions.id>/record.json   { version, entries: [...] }
-//   live-records/<live_sessions.id>/<n>.jpg       the pictures, from 1
+//   live-records/<library>/<live_sessions.id>/record.json   { version, entries: [...] }
+//   live-records/<library>/<live_sessions.id>/<n>.jpg       the pictures, from 1
+// <library> is the database's file name without `.db`: two libraries in one folder number their
+// sessions alike, and neither may show or remove the other's records.
 // Each entry has `t`, milliseconds since the session started, and a `kind`:
 // `you` / `teacher` (words; the engine's transcript pieces joined into lines),
 // `picture` (`n`), `mark` (`mark`), `clear` (`id`), `note` (`text`), `look`
 // (`box`), `state` (`state`, `why`, `level`).
 
 import fs from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { dataPaths } from '../paths.js';
 import { makePrivateDir } from '../privateFiles.js';
 
@@ -26,7 +28,10 @@ const MAX_PICTURES = 4_000;
 /** The pictures wait in memory until the end; past this many bytes a reply keeps no new one. */
 const MAX_PICTURE_BYTES = 256 * 1024 * 1024;
 
-export const recordsDir = () => join(dataPaths().dataDir, 'live-records');
+export const recordsDir = () => {
+    const { dataDir, dbPath } = dataPaths();
+    return join(dataDir, 'live-records', basename(dbPath).replace(/\.db$/i, ''));
+};
 
 /** The folder of one session's record; null for an id that is not a positive whole number. @param {unknown} id */
 function folderOf(id) {

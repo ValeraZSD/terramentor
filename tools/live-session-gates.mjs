@@ -1560,6 +1560,20 @@ section('9. the page: what it shares and sends');
 }
 
 {
+    // Two libraries in one folder number their sessions alike: each keeps its records apart.
+    const { spawnSync } = await import('node:child_process');
+    const folder = (name) => {
+        const env = { ...process.env, DB_PATH: join(scratch, 'pair', name), VAULT_ROOT: join(scratch, 'pair', 'vault') };
+        delete env.DATA_DIR;
+        const code = `const m = await import(${JSON.stringify(new URL('../server/live/record.js', import.meta.url).href)}); console.log(m.recordsDir());`;
+        return spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env }).stdout.trim();
+    };
+    const [one, other] = [folder('one.db'), folder('other.db')];
+    ok('two libraries in one folder keep their session records apart', !!one && !!other && one !== other, `${one} ${other}`);
+    ok('and both under live-records, which no build or image takes', [one, other].every(d => /[\\/]live-records[\\/]/.test(d)), `${one} ${other}`);
+}
+
+{
     // A checkout run without a data directory keeps its records in `server/live-records/`: what was
     // said and pictures of the learner's window never reach git, a Docker image or a desktop zip.
     const repo = fileURLToPath(new URL('..', import.meta.url));
