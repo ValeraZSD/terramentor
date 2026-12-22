@@ -10,7 +10,7 @@
 // are never drawn here.
 
 import db from './database.js';
-import { NOW_ISO } from './database.js';
+import { answerIso } from './answerTime.js';
 import { hasUsableKey, GUESS_BY_FORMAT } from './answerFormats.js';
 import { isUnverified, locateAsked } from './questionTrust.js';
 import { slipParams } from './fading.js';
@@ -344,11 +344,11 @@ export function askedCount(nodeId) {
 
 const insertStmt = () => db.prepare(`
     INSERT INTO question_log (quiz_id, question_index, question_uuid, node_id, surface, correct, asked_at)
-    VALUES (?, ?, ?, ?, ?, ?, ${NOW_ISO})
+    VALUES (?, ?, ?, ?, ?, ?, ?)
 `);
 
 /**
- * Record that questions were asked. `entries` carry `{quizId, index, uuid?,
+ * Record that questions were asked, when they were answered (server/answerTime.js). `entries` carry `{quizId, index, uuid?,
  * stem?, correct?}`; one that does not name a question a real quiz row holds is
  * ignored. `surface` is `feed` | `recall` | `mastery_check` | `quiz`; only the
  * recall pick reads it.
@@ -367,6 +367,7 @@ export function logAsked(entries, surface) {
         return rows.get(quizId);
     };
     const insert = insertStmt();
+    const askedAt = answerIso();
     let n = 0;
     const tx = db.transaction(() => {
         for (const e of entries) {
@@ -377,7 +378,7 @@ export function logAsked(entries, surface) {
             const at = locateAsked(row.qs, e);
             if (at < 0) continue;
             const correct = e.correct == null ? null : (e.correct ? 1 : 0);
-            insert.run(quizId, at, row.qs[at]?.uuid ?? null, row.nodeId, String(surface || 'unknown').slice(0, 32), correct);
+            insert.run(quizId, at, row.qs[at]?.uuid ?? null, row.nodeId, String(surface || 'unknown').slice(0, 32), correct, askedAt);
             n++;
         }
     });
