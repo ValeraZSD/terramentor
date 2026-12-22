@@ -217,7 +217,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
         async run(raw) {
             // The switch as it stands now: one turned off while the answer is
             // written stops the archive at once (SECURITY.md: "Only while").
-            const web = webAtStart && webSearchEnabled();
+            let web = webAtStart && webSearchEnabled();
             const query = searchWords(raw);
             if (!query) return { context: 'That photo lookup named nothing to search for.', count: 0, summary: 'nothing' };
             const before = fetched.get(query);
@@ -248,6 +248,8 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             // An archive that asked to slow down earlier this turn is not asked again.
             let archiveDown = web && archiveBusy;
+            // Web search was turned off after a first request had gone out.
+            let cutShort = false;
             if (before) {
                 // Answered from what this search already found: nothing is sent.
                 archiveDown = before.archiveDown;
@@ -261,16 +263,19 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 const record = { found: [], archiveDown: false, error: null };
                 let candidates = [];
                 try {
-                    candidates = await searchCommons(query, { signal: archiveSignal, stats });
+                    candidates = await searchCommons(query, { signal: archiveSignal, stats, mayAsk: webSearchEnabled });
                 } catch (err) {
                     if (err?.name === 'AbortError' || signal?.aborted) throw err;
-                    if (err?.name === 'ArchiveBusy') markBusy(err);
-                    record.archiveDown = true;
-                    record.error = err;
-                    fetched.set(query, record);
-                    // With nothing from the library either, the lookup failed.
-                    if (!staged.length && !already.length) throw err;
-                    archiveDown = true;
+                    if (err?.name === 'ArchiveOff') { web = false; cutShort = stats.requests > 0; }
+                    else {
+                        if (err?.name === 'ArchiveBusy') markBusy(err);
+                        record.archiveDown = true;
+                        record.error = err;
+                        fetched.set(query, record);
+                        // With nothing from the library either, the lookup failed.
+                        if (!staged.length && !already.length) throw err;
+                        archiveDown = true;
+                    }
                 }
                 // At most PHOTOS_PER_LOOKUP downloads, a failed one included (SECURITY.md).
                 let tries = 0, got = 0;
@@ -285,9 +290,11 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                     tries++;
                     let photo;
                     try {
-                        photo = await downloadPhoto(c, { signal: archiveSignal, stats });
+                        photo = await downloadPhoto(c, { signal: archiveSignal, stats, mayAsk: webSearchEnabled });
                     } catch (err) {
                         if (err?.name === 'AbortError' || signal?.aborted) throw err;
+                        // Turned off between two photos: what is here stays, nothing more is asked.
+                        if (err?.name === 'ArchiveOff') { web = false; cutShort = true; tries--; break; }
                         if (err?.name === 'ArchiveBusy' || busyStop.signal.aborted) { archiveDown = true; markBusy(err); break; }
                         continue;
                     }
@@ -329,6 +336,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             const head = web || before?.found.length
                 ? (archiveDown ? 'Wikimedia Commons did not answer in full just now, so these are the photos that could be listed.\n' : '')
+                : cutShort ? 'Web search was turned off while the archive was being asked, so these are the photos found until then.\n'
                 : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
             const named = already.length
                 ? `Already listed for this answer: ${already.map(e => `Photo ${e.n}`).join(', ')}; place one by that number.`
@@ -671,7 +679,9 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
                 if (put) { const o = below(under); edits.push([o, o, put]); }
             } else if (bare) {
                 // Nothing but photos behind it: it goes too, once.
-                if (head.search(MARKER) < 0) edits.push([start, start + LINE_PREFIX.exec(head)[0].length, '']);
+                // A citation before the photo is no prefix: `- ` may stand behind it.
+                const cut = head.search(MARKER) < 0 ? LINE_PREFIX.exec(head) : null;
+                if (cut) edits.push([start, start + cut[0].length, '']);
                 const o = put ? below(item ? under : to) : to;
                 edits.push([from, to, ''], [o, o, put]);
             } else if (put && (item || leads)) {

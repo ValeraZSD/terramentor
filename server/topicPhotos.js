@@ -272,6 +272,9 @@ export function setPhotoFetchForTest(fn, { gapMs = 0 } = {}) {
 class ArchiveBusy extends Error {
     constructor(msg) { super(msg); this.name = 'ArchiveBusy'; }
 }
+class ArchiveOff extends Error {
+    constructor() { super('web search was turned off'); this.name = 'ArchiveOff'; }
+}
 
 /**
  * A queued request's wait ends with its signal: a Stop never waits out the
@@ -297,14 +300,17 @@ const onArchive = (next) => next.protocol === 'https:' && !next.username && !nex
 /**
  * One request, in the queue. A 429, a 503 or a lag answer is waited out once
  * for its Retry-After; a second one stops the run (`ArchiveBusy`), so the app
- * never hammers a server that asked it to slow down.
+ * never hammers a server that asked it to slow down. `mayAsk()` is asked when
+ * the request's turn comes, not when it is queued: a permission taken back while
+ * it waited sends nothing (`ArchiveOff`).
  */
-async function archiveRequest(url, { signal, read, stats }) {
+async function archiveRequest(url, { signal, read, stats, mayAsk }) {
     for (let attempt = 0; attempt < 2; attempt++) {
         // Stopped already: take no place in the queue, which would hold the next job up.
         if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
         const out = await untilAborted(signal, queue(async () => {
             if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
+            if (mayAsk && !mayAsk()) throw new ArchiveOff();
             stats.requests++;
             const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
             const res = await fetchImpl(url, {
@@ -347,7 +353,7 @@ async function archiveRequest(url, { signal, read, stats }) {
 }
 
 /** The archive's photos for one search, filtered; best search match first. */
-export async function searchCommons(search, { signal, stats }) {
+export async function searchCommons(search, { signal, stats, mayAsk }) {
     const url = new URL(COMMONS_API);
     const params = {
         action: 'query', format: 'json', formatversion: '2', maxlag: '5',
@@ -357,7 +363,7 @@ export async function searchCommons(search, { signal, stats }) {
         iiextmetadatalanguage: 'en',
     };
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    const { json } = await archiveRequest(url.toString(), { signal, read: 'json', stats });
+    const { json } = await archiveRequest(url.toString(), { signal, read: 'json', stats, mayAsk });
     const pages = Array.isArray(json?.query?.pages) ? json.query.pages : [];
     return pages.map(candidateOf).filter(Boolean).sort((a, b) => a.order - b.order).slice(0, CANDIDATES_SHOWN);
 }
@@ -382,8 +388,8 @@ async function onWhite(buf) {
     return canvas.toBuffer('image/png');
 }
 
-export async function downloadPhoto(candidate, { signal, stats }) {
-    let { buf } = await archiveRequest(candidate.thumb, { signal, read: 'bytes', stats });
+export async function downloadPhoto(candidate, { signal, stats, mayAsk }) {
+    let { buf } = await archiveRequest(candidate.thumb, { signal, read: 'bytes', stats, mayAsk });
     let type = sniffMediaType(buf);
     if (!type || !PHOTO_MIMES.has(type.mime)) throw new Error('the archive sent something that is not a photo');
     if (candidate.drawing) {

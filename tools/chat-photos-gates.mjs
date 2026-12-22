@@ -627,6 +627,30 @@ turn = chatPhotos.createPhotoTurn(noSight);
     setSetting.run('ai_web_search', 'on');
     ok('web search turned off during the turn stops the archive at once, and the model is told', turn.web && archive.requests.length === 0 && /^Web search is off/.test(off.context), JSON.stringify({ sent: archive.requests.length, off: off.context }));
 }
+// Turned off while a request waits its turn behind another job's: that request never goes.
+{
+    let go;
+    const gate = new Promise(r => { go = r; });
+    topicPhotos.setPhotoFetchForTest(async (url, init) => { await gate; return fakeArchive(url, init); });
+    archive.requests.length = 0;
+    const other = topicPhotos.searchCommons('Dutch give way sign', { stats: { requests: 0, waited: 0 } });
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const waits = turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    await sleep(20);
+    setSetting.run('ai_web_search', 'off');
+    go();
+    await other;
+    const told = await waits;
+    ok('web search turned off while a search is queued: it is never sent', archive.requests.length === 1 && /^Web search is off/.test(told.context), JSON.stringify({ sent: archive.requests.length, told: told.context }));
+    // Off once the search has answered: none of its photos is fetched.
+    setSetting.run('ai_web_search', 'on');
+    topicPhotos.setPhotoFetchForTest(async (url, init) => { const res = await fakeArchive(url, init); setSetting.run('ai_web_search', 'off'); return res; });
+    archive.requests.length = 0;
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const late = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    ok('turned off after the search answered: no photo of it is fetched, and the model is told', archive.requests.length === 1 && turn.list.length === 0 && /^Web search was turned off/.test(late.context), JSON.stringify({ sent: archive.requests.length, late: late.context }));
+    topicPhotos.setPhotoFetchForTest(fakeArchive);
+}
 setSetting.run('ai_web_search', 'off');
 // A photo placed inside a code block goes after the block, which stays whole.
 {
@@ -738,6 +762,8 @@ setSetting.run('ai_web_search', 'off');
     ok('a citation in front of a photo in a list still counts', citedFirst.cited.length === 1 && alone(citedFirst.text), JSON.stringify(citedFirst));
     const citedAlone = resolveCitations(put('Signs:\n- [[photo:1]] [[src:1]]\n  A red octagon.').text, sources).text;
     ok('nor does a citation alone beside the photo leave a lone dash', citedAlone.startsWith('Signs:\n- A red octagon.\n\n[[photo:'), JSON.stringify(citedAlone));
+    const dashed = ['[[src:1]] - [[photo:1]]', 'Signs:\n[[src:1]] - [[photo:1]]\n\nNext.', '[[src:1]] 1. [[photo:1]]'].map(t => { try { return put(t).text; } catch (e) { return e.message; } });
+    ok('a citation, a dash and a photo on one line are stored, the citation kept', dashed.every(t => t.includes('[[src:1]]') && t.includes(`\n\n[[photo:${id}]]`)), JSON.stringify(dashed));
     const under = ['| a |\n|---|\n| 1 |\n## Next\nText [[photo:1]]\n## Last\nmore', '| a |\n|---|\n| 1 |\n- [[photo:1]]\n- more'].map(t => put(t).text);
     ok('a heading or list right under a table is not part of it', under[0].includes(`Text\n\n[[photo:${id}]]\n\n## Last`) && under[1] === `| a |\n|---|\n| 1 |\n\n[[photo:${id}]]\n\n- more`, JSON.stringify(under));
     const slow = performance.now();
