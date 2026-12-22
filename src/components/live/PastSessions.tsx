@@ -1,13 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ChevronRight } from 'lucide-react';
 import { api } from '../../api';
-import { Button } from '../ui/Button';
+import { Button, IconButton } from '../ui/Button';
 import RecordDialog from './RecordDialog';
+import { useElementWidth } from '../../hooks/useElementWidth';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { uiLocale } from '../../utils/locale';
 import type { LivePastSession } from './liveTypes';
 
 const NO_BREAK = String.fromCharCode(160);
+
+// From this width (rem, so larger text counts) the button's words fit beside the date and the
+// cost in every language (the French ones are the longest); below it the button is a chevron.
+const WORDS_REM = 28;
 
 /** "USD 0.12", in the reader's number style; the cost of a session is a few cents, so two decimals. */
 export function useUsd() {
@@ -41,7 +47,7 @@ export function usePastSessions(active: boolean) {
 /**
  * The screen teacher's past sessions, newest first: when, how long, how many replies and marks,
  * and what each cost on the learner's Gemini key at Google's prices (server/live/history.js).
- * Shown under the Labs switch once there is one.
+ * Shown under the Labs switch once there is one (mount it with at least one: the list is measured).
  */
 export default function PastSessions({ sessions, onRecordGone }: { sessions: LivePastSession[]; onRecordGone: (id: number) => void }) {
     const { t } = useTranslation();
@@ -49,28 +55,35 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
     const usd = useUsd();
     const [open, setOpen] = useState<LivePastSession | null>(null);
 
-    if (sessions.length === 0) return null;
+    const listRef = useRef<HTMLUListElement>(null);
+    const px = useElementWidth(listRef);
+    const words = px >= WORDS_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+
     return (
         <div>
             <h3 className="mb-1 text-sm font-semibold text-normal">{t("Past sessions")}</h3>
-            <ul className="max-h-72 divide-y divide-line overflow-y-auto">
+            <ul ref={listRef} className="grid max-h-72 grid-cols-[minmax(0,1fr)_auto_auto] divide-y divide-line overflow-y-auto">
                 {sessions.map((s) => {
                     const minutes = Math.round(s.liveMs / 60000);
                     const length = s.liveMs < 60000 ? t("under a minute") : t("{{n}} min", { n: fmt(minutes) });
                     const parts = [length, t("{{n}} replies", { count: s.replies, n: fmt(s.replies) })];
                     if (s.marks > 0) parts.push(t("{{n}} marks", { count: s.marks, n: fmt(s.marks) }));
-                    // The date and the cost on one line, the counts under it; the record's button
-                    // sits beside the counts, or under them where the panel is narrow.
+                    // The cost and the button beside the date and counts, each in a column every row
+                    // shares, so the costs line up whether or not a session kept a record.
                     return (
-                        <li key={s.id} className="py-2">
-                            <div className="flex items-baseline justify-between gap-3">
-                                <p className="min-w-0 text-sm text-strong">{when(s.startedAt)}</p>
-                                <p className="shrink-0 text-sm tabular-nums text-strong">{usd(s.usd)}</p>
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                        <li key={s.id} className="col-span-3 grid grid-cols-subgrid items-center py-2">
+                            <div className="min-w-0">
+                                <p className="text-sm text-strong">{when(s.startedAt)}</p>
                                 <p className="text-sm text-muted">{parts.join(' · ')}</p>
-                                {s.recorded && <Button size="sm" variant="neutral" onClick={() => setOpen(s)}>{t("Open record")}</Button>}
                             </div>
+                            <p className="ps-3 text-end text-sm tabular-nums text-strong">{usd(s.usd)}</p>
+                            {s.recorded && (
+                                <div className="flex justify-end ps-3">
+                                    {words
+                                        ? <Button size="sm" variant="neutral" onClick={() => setOpen(s)}>{t("Open record")}</Button>
+                                        : <IconButton size="sm" variant="neutral" label={t("Open record")} icon={<ChevronRight className="h-4 w-4" aria-hidden="true" />} onClick={() => setOpen(s)} />}
+                                </div>
+                            )}
                         </li>
                     );
                 })}
