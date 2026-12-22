@@ -5,7 +5,7 @@ import { ProjectIcon } from './ProjectIcon';
 export default function CourseTile({ icon, color, size = 'md' }: { icon: string | null | undefined; color: string | null | undefined; size?: 'sm' | 'md' }) {
     return (
         <span
-            className={`flex shrink-0 items-center justify-center rounded-lg text-white ${size === 'sm' ? 'h-7 w-7' : 'h-9 w-9'}`}
+            className={`flex shrink-0 items-center justify-center rounded-lg text-on-accent ${size === 'sm' ? 'h-7 w-7' : 'h-9 w-9'}`}
             style={{ backgroundColor: `rgb(${accentSolidTriplet(String(color || '#3B82F6'))})` }}
             aria-hidden="true"
         >

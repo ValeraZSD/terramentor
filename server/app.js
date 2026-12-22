@@ -32,6 +32,7 @@ import { createShellFallback } from './shellFallback.js';
 import { dataPaths } from './paths.js';
 import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
+import { ANSWER_OUTCOME_HEADER, LATE_ANSWERS_VERSION, answerClock } from './answerTime.js';
 import { learnerClock } from './studyDay.js';
 import { currentAppIcon, currentManifestColors } from './appIconSettings.js';
 import { assertEveryBlockMounted, mountRoutes, routeTable } from './routes/routeTable.js';
@@ -147,6 +148,7 @@ app.use('/api', originGuard);
 app.use(cors({
     origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
     credentials: true,
+    exposedHeaders: [ANSWER_OUTCOME_HEADER],
 }));
 // createApp mounts the JSON parser in two parts, so a body is parsed only after
 // the password check: an unauthenticated caller must not spend event-loop time
@@ -180,6 +182,17 @@ const headMiddleware = app.takeRoutes();
 // server/index.js).
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '..', 'dist');
+// Does the row number an answer names belong to another row by now
+// (server/answerTime.js)? A row in the bin keeps its number. A number no row has
+// is not another's: the route decides what a missing topic means.
+const ROW_UUID = {
+    nodes: 'SELECT uuid FROM nodes WHERE id = ? /* with deleted */',
+    flashcards: 'SELECT uuid FROM flashcards WHERE id = ? /* with deleted */',
+};
+const isOtherRow = (table, id, uuid) => {
+    const row = db.prepare(ROW_UUID[table]).get(id);
+    return !!row?.uuid && row.uuid !== uuid;
+};
 const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.join(distDir, 'index.html'));
 
 // Which build is on disk. The page polls this and reloads when the answer changes
@@ -187,9 +200,11 @@ const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.jo
 // string) because it is asked on every focus.
 //
 // `null` in a dev checkout: there is no dist and the client ignores null.
+// `answerTimes`: which answers this server can date when they are sent late
+// (server/answerTime.js). An older server says nothing and would date them now.
 app.get('/api/build', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ buildId: servingSPA ? buildId(path.join(distDir, 'index.html')) : null });
+    res.json({ buildId: servingSPA ? buildId(path.join(distDir, 'index.html')) : null, answerTimes: LATE_ANSWERS_VERSION });
 });
 
 if (servingSPA) {
@@ -340,6 +355,9 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     app.use('/api', requireAuth);
     // A body the public parser above already read is not read again.
     app.use(fullJson);
+    // An answer a page kept while it had no connection runs at the time it was
+    // given (server/answerTime.js). Before the learner's clock, which reads it.
+    app.use('/api', answerClock(isOtherRow));
     // "Today" is the learner's day: the request runs in the zone its page sent
     // (server/studyDay.js). After the password check, so only the learner's own
     // pages move the zone kept for work that has no request.

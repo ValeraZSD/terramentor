@@ -357,6 +357,13 @@ console.log('\n--- the service worker is a build artefact ----------------------
             (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
         check('offline, a navigation still gets the kept shell',
             (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+        // A real cache compares the headers a stored answer varies on. Install
+        // stores under a bare URL and the page asks with its own headers, so
+        // `Vary: Origin` made every kept /assets file a miss: the first start
+        // with no connection after one visit never opened the app.
+        const varying = runWorker({ open: async () => ({ match: async (_key, options) => options?.ignoreVary ? answer('kept') : undefined, put: async () => { } }), fetchImpl: offline });
+        check('offline, a script kept at install is found whatever headers it varies on',
+            (await within(varying('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
         // A proxy in front (tailscale serve) answering 502 for a server that
         // is not there: the copy, as when the network is down; the server's
         // own "not here" (404) stands.

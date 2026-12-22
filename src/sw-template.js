@@ -123,10 +123,13 @@ function isBypassed(url) {
 // blank page: the page was asked for only after the cache had opened. So no
 // answer waits on the cache for long, and storing is never awaited.
 // `undefined` means "no copy".
+// `ignoreVary`: the server's files say `Vary: Origin`, and what install stored
+// was asked for without the headers a page's own request carries. Compared, not
+// one kept file under /assets was found; a name here has one content either way.
 const CACHE_WAIT_MS = 2000;
 function fromCache(key) {
     return Promise.race([
-        caches.open(CACHE).then((cache) => cache.match(key)),
+        caches.open(CACHE).then((cache) => cache.match(key, { ignoreVary: true })),
         new Promise((resolve) => setTimeout(resolve, CACHE_WAIT_MS)),
     ]).catch(() => undefined);
 }

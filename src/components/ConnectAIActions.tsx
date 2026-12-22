@@ -88,7 +88,7 @@ export default function ConnectAIActions({ returnTo, onLeave, onChatbot, confirm
     if (!inPhone) return buttons;
     return (
         <div className="space-y-2">
-            <p className="text-sm text-slate-600 dark:text-slate-300">{t("OpenRouter is connected on the website, not in the app.")}</p>
+            <p className="text-sm text-secondary">{t("OpenRouter is connected on the website, not in the app.")}</p>
             {buttons}
         </div>
     );

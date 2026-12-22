@@ -107,17 +107,17 @@ export default function ReviewView() {
                     <>
                         <h1 ref={headingRef} tabIndex={-1} className="text-center outline-none">
                             <span className="block text-6xl font-bold tabular-nums text-accent-fg">{num(start.owed)}</span>{' '}
-                            <span className="mt-1 block text-lg text-slate-700 dark:text-slate-200">{t("to review")}</span>
+                            <span className="mt-1 block text-lg text-normal">{t("to review")}</span>
                         </h1>
                         <Button variant="primary" size="lg" block className="mt-6" disabled={down} onClick={() => setInSession(true)}>
                             {t("Start")}
                         </Button>
-                        <p className="mt-3 text-balance text-center text-sm text-slate-600 dark:text-slate-300">
+                        <p className="mt-3 text-balance text-center text-sm text-secondary">
                             {t("Reviews only. New cards stay in their courses.")}
                         </p>
                         <ul
                             aria-label={t("Courses")}
-                            className="mt-8 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white px-4 dark:divide-slate-700 dark:border-slate-700 dark:bg-slate-800"
+                            className="mt-8 divide-y divide-hairline rounded-2xl border border-line bg-surface px-4"
                         >
                             {start.courses.map((c) => (
                                 <CourseRow key={c.id} course={c} count={start.courses.length > 1 ? num(c.owed) : null} />
@@ -126,14 +126,14 @@ export default function ReviewView() {
                     </>
                 ) : (
                     <div className="text-center">
-                        <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                        <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-slate-900 outline-none dark:text-white">
+                        <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-success" aria-hidden="true" />
+                        <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-strong outline-none">
                             {t("Nothing to review")}
                         </h1>
                         {next && (
                             <p className="mt-4">
-                                <span className="block text-sm text-slate-600 dark:text-slate-300">{t("Next review")}</span>{' '}
-                                <time dateTime={next} className="mt-0.5 block text-lg font-semibold text-slate-900 dark:text-white">{momentLabel(next)}</time>
+                                <span className="block text-sm text-secondary">{t("Next review")}</span>{' '}
+                                <time dateTime={next} className="mt-0.5 block text-lg font-semibold text-strong">{momentLabel(next)}</time>
                             </p>
                         )}
                     </div>
@@ -151,11 +151,11 @@ function CourseRow({ course, count }: { course: ReviewStart['courses'][number]; 
     const accent = useAccentVars(course.color);
     return (
         <li style={accent as CSSProperties | undefined} className="flex items-center gap-3 py-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-white">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-on-accent">
                 <ProjectIcon icon={course.icon} className="h-4 w-4" />
             </span>
-            <span className="line-clamp-2 min-w-0 flex-1 break-words text-slate-900 dark:text-white"><bdi>{course.name}</bdi></span>
-            {count !== null && <span className="shrink-0 tabular-nums text-slate-600 dark:text-slate-300">{count}</span>}
+            <span className="line-clamp-2 min-w-0 flex-1 break-words text-strong"><bdi>{course.name}</bdi></span>
+            {count !== null && <span className="shrink-0 tabular-nums text-secondary">{count}</span>}
         </li>
     );
 }
@@ -168,7 +168,7 @@ function Loading() {
         return () => window.clearTimeout(timer);
     }, []);
     return (
-        <div role="status" aria-busy="true" className="page-canvas flex h-full items-center justify-center text-slate-600 dark:text-slate-300">
+        <div role="status" aria-busy="true" className="page-canvas flex h-full items-center justify-center text-secondary">
             {slow && <><Loader2 className="me-2 h-5 w-5 motion-on:animate-spin" aria-hidden="true" />{t("Loading…")}</>}
         </div>
     );

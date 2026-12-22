@@ -4,6 +4,7 @@ import { phoneApp, type Reminder } from '../../phoneApp';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { TextInput } from '../ui/Field';
+import { ListRow } from '../ui/List';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import Switch from '../ui/Switch';
 
@@ -82,7 +83,7 @@ export default function ThisPhoneSection({ active }: { active: boolean }) {
                 />
             )}
             {version && (
-                <SettingRow label={t("App version")} control={<span dir="ltr" className="tabular-nums text-slate-600 dark:text-slate-300">{version}</span>} />
+                <ListRow label={t("App version")} value={<span dir="ltr" className="tabular-nums">{version}</span>} />
             )}
         </SettingGroup>
     );

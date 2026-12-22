@@ -18,17 +18,17 @@ export default function ChoiceTile({ icon, title, line, disabled, onClick }: {
             disabled={disabled}
             onClick={onClick}
             className={cx(
-                'flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white px-4 py-4 text-start transition-colors',
-                'dark:border-slate-700 dark:bg-slate-800 can-hover:hover:border-accent disabled:opacity-45',
+                'flex w-full items-center gap-4 rounded-xl border border-line bg-surface px-4 py-4 text-start transition-colors',
+                'can-hover:hover:border-accent disabled:opacity-45',
                 FOCUS_RING,
             )}
         >
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200 [@container(max-width:14rem)]:hidden">{icon}</span>
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-fill text-normal [@container(max-width:14rem)]:hidden">{icon}</span>
             <span className="min-w-0 flex-1">
-                <span className="block text-base font-medium text-slate-900 dark:text-white">{title}</span>
-                <span className="block text-sm text-slate-500 dark:text-slate-400">{line}</span>
+                <span className="block text-base font-medium text-strong">{title}</span>
+                <span className="block text-sm text-muted">{line}</span>
             </span>
-            <ChevronRight className="h-5 w-5 shrink-0 text-slate-400 [@container(max-width:14rem)]:hidden" aria-hidden="true" />
+            <ChevronRight className="h-5 w-5 shrink-0 text-faint [@container(max-width:14rem)]:hidden" aria-hidden="true" />
         </button>
     );
 }

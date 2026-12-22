@@ -239,7 +239,7 @@ export default function SharedPdf() {
                             />
                             {courses.length > 0 && (
                                 <section aria-labelledby={listId}>
-                                    <h3 id={listId} className="mb-2 text-base font-medium text-slate-900 dark:text-white">{t("Add to a course")}</h3>
+                                    <h3 id={listId} className="mb-2 text-base font-medium text-strong">{t("Add to a course")}</h3>
                                     {courses.length >= SEARCH_FROM && (
                                         <div className="mb-2">
                                             <TextInput
@@ -253,7 +253,7 @@ export default function SharedPdf() {
                                         </div>
                                     )}
                                     {shown.length > 0 ? (
-                                        <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
+                                        <ul className="divide-y divide-hairline overflow-hidden rounded-xl border border-line">
                                             {shown.map(p => (
                                                 <li key={p.id}>
                                                     <button
@@ -261,27 +261,27 @@ export default function SharedPdf() {
                                                         data-row="course"
                                                         disabled={down}
                                                         onClick={() => choose(p)}
-                                                        className={cx('flex min-h-14 w-full items-center gap-4 px-4 py-2 text-start transition-colors can-hover:hover:bg-slate-50 dark:can-hover:hover:bg-slate-700/40 disabled:opacity-45', FOCUS_RING, 'focus-visible:ring-inset')}
+                                                        className={cx('flex min-h-14 w-full items-center gap-4 px-4 py-2 text-start transition-colors can-hover:hover:bg-hover disabled:opacity-45', FOCUS_RING, 'focus-visible:ring-inset')}
                                                     >
                                                         <CourseName course={p} />
-                                                        <ChevronRight className={cx('h-5 w-5 shrink-0 text-slate-400', WORDS_FIRST)} aria-hidden="true" />
+                                                        <ChevronRight className={cx('h-5 w-5 shrink-0 text-faint', WORDS_FIRST)} aria-hidden="true" />
                                                     </button>
                                                 </li>
                                             ))}
                                         </ul>
                                     ) : (
-                                        <p role="status" className="py-2 text-base text-slate-600 dark:text-slate-300">{t("No course matches “{{query}}”.", { query: query.trim() })}</p>
+                                        <p role="status" className="py-2 text-base text-secondary">{t("No course matches “{{query}}”.", { query: query.trim() })}</p>
                                     )}
                                 </section>
                             )}
                         </>
                     ) : (
                         <>
-                            <div className="flex min-h-14 items-center gap-4 rounded-xl border border-slate-200 px-4 py-2 dark:border-slate-700">
+                            <div className="flex min-h-14 items-center gap-4 rounded-xl border border-line px-4 py-2">
                                 <CourseName course={step.course} />
                             </div>
                             {step.at === 'failed' ? (
-                                <p role="alert" className="flex gap-2 text-base text-red-700 dark:text-red-300">
+                                <p role="alert" className="flex gap-2 text-base text-danger">
                                     <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
                                     <span className="min-w-0 break-words">{step.why}</span>
                                 </p>
@@ -301,10 +301,10 @@ function FileRow({ item }: { item: Item }) {
     const fmt = useNumberFormat();
     return (
         <li className="flex items-center gap-4 px-4">
-            <span className={cx('flex w-11 shrink-0 justify-center text-slate-500 dark:text-slate-400', WORDS_FIRST)}><FileText className="h-7 w-7" aria-hidden="true" /></span>
+            <span className={cx('flex w-11 shrink-0 justify-center text-muted', WORDS_FIRST)}><FileText className="h-7 w-7" aria-hidden="true" /></span>
             <span className="min-w-0 flex-1">
-                <span className="line-clamp-2 break-words text-base font-medium text-slate-900 dark:text-white"><bdi>{item.name}</bdi></span>
-                <span className="block text-sm text-slate-500 dark:text-slate-400">{humanSize(item.size, fmt)}</span>
+                <span className="line-clamp-2 break-words text-base font-medium text-strong"><bdi>{item.name}</bdi></span>
+                <span className="block text-sm text-muted">{humanSize(item.size, fmt)}</span>
             </span>
         </li>
     );
@@ -314,7 +314,7 @@ function CourseName({ course }: { course: Project }) {
     return (
         <>
             <span className={cx('flex w-11 shrink-0 justify-center', WORDS_FIRST)}><CourseTile icon={course.icon} color={course.color} /></span>
-            <span className="min-w-0 flex-1 line-clamp-2 break-words text-base text-slate-900 dark:text-white"><bdi>{course.name}</bdi></span>
+            <span className="min-w-0 flex-1 line-clamp-2 break-words text-base text-strong"><bdi>{course.name}</bdi></span>
         </>
     );
 }
@@ -327,7 +327,7 @@ function Sending({ sent }: { sent: number }) {
     return (
         <div>
             <ProgressBar decorative value={percent} minVisible={2} />
-            <p role="status" className="mt-2 flex items-center gap-2 text-base text-slate-600 dark:text-slate-300">
+            <p role="status" className="mt-2 flex items-center gap-2 text-base text-secondary">
                 {sent >= 1 && <Loader2 className="h-5 w-5 shrink-0 animate-spin text-accent-fg" aria-hidden="true" />}
                 {sent >= 1 ? t("Processing…") : t("Uploading {{percent}}%", { percent: fmt(percent) })}
             </p>
@@ -337,8 +337,8 @@ function Sending({ sent }: { sent: number }) {
 
 function Notice({ text }: { text: string }) {
     return (
-        <p role="status" className="flex gap-2 text-base text-slate-700 dark:text-slate-200">
-            <WifiOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+        <p role="status" className="flex gap-2 text-base text-normal">
+            <WifiOff className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
             <span className="min-w-0">{text}</span>
         </p>
     );

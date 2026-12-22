@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import db, { NOW_ISO } from './database.js';
+import { answerIso } from './answerTime.js';
 import { studyToday } from './studyDay.js';
 import { dataPaths } from './paths.js';
 
@@ -132,6 +133,10 @@ export class AnswerLogError extends Error {
 let insert = null;
 let nodeExists = null;
 
+let logged = null;
+/** Is this attempt in the log? For an answer sent again after its topic went. */
+export const isLogged = (surface, attemptId) => !!(logged ??= db.prepare('SELECT 1 FROM answer_log WHERE surface = ? AND attempt_id = ? LIMIT 1')).get(surface, attemptId);
+
 /**
  * Write the answers of one attempt. Call it inside the transaction that writes their
  * evidence: it opens none of its own beyond a savepoint, so a failure here fails that
@@ -148,11 +153,13 @@ export const logAnswers = db.transaction((surface, attemptId, rows) => {
         INSERT OR IGNORE INTO answer_log (surface, attempt_id, answer_index, node_id, item_ref, knobs, format, response, truncated,
             verdict, measures, latency_ms, shown_ms, confidence, help, instrument_id, facets, evidence_id, day, created_at)
         VALUES (@surface, @attempt, @index, @nodeId, @itemRef, @knobs, @format, @response, @truncated,
-            @verdict, @measures, @latencyMs, @shownMs, @confidence, @help, @instrumentId, @facets, @evidenceId, @day, ${NOW_ISO})
+            @verdict, @measures, @latencyMs, @shownMs, @confidence, @help, @instrumentId, @facets, @evidenceId, @day, @at)
     `);
     // Any row the foreign key accepts: a topic in the bin keeps its answers for a restore.
     nodeExists ??= db.prepare('SELECT 1 FROM nodes WHERE id = ? /* with deleted */');
-    const day = studyToday();
+    // When it was given (server/answerTime.js), and the learner's date then.
+    const at = answerIso();
+    const day = studyToday({ now: Date.parse(at) });
     let written = 0;
     (rows || []).forEach((r, i) => {
         if (!VERDICTS.includes(r.verdict)) throw new AnswerLogError(`Unknown verdict "${r.verdict}"`);
@@ -181,6 +188,7 @@ export const logAnswers = db.transaction((surface, attemptId, rows) => {
             facets: detailJson(r.facets, 'facets'),
             evidenceId: Number.isInteger(r.evidenceId) ? r.evidenceId : null,
             day,
+            at,
         }).changes;
     });
     return written;

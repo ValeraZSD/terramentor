@@ -40,21 +40,21 @@ export default function PhoneStart({ ended }: { ended: boolean }) {
     const waiting = step === 'waiting';
     return (
         // Japanese has no spaces to wrap at: a browser that knows its phrases splits no word.
-        <main className="h-dvh overflow-y-auto bg-slate-100 dark:bg-slate-900 [&:lang(ja)]:[word-break:auto-phrase]">
+        <main className="h-dvh overflow-y-auto bg-canvas [&:lang(ja)]:[word-break:auto-phrase]">
             <div className="mx-auto flex min-h-full max-w-sm flex-col text-center safe-px-6 safe-py-6">
                 <div className="my-auto py-6">
-                    <BrandMark grid={detailed} className="mx-auto h-[min(6rem,12dvh)] w-[min(6rem,12dvh)] text-slate-900 dark:text-white" />
-                    <h1 dir="ltr" translate="no" className="mt-6 text-3xl tracking-tight text-slate-900 dark:text-white">
+                    <BrandMark grid={detailed} className="mx-auto h-[min(6rem,12dvh)] w-[min(6rem,12dvh)] text-strong" />
+                    <h1 dir="ltr" translate="no" className="mt-6 text-3xl tracking-tight text-strong">
                         <span className="font-semibold">Terra</span>mentor
                     </h1>
-                    <p className="mt-2 text-balance text-lg text-slate-600 dark:text-slate-300">
+                    <p className="mt-2 text-balance text-lg text-secondary">
                         {ended ? t("You were signed out. Sign in again to open your courses.") : t("Learn anything, from scratch to proven mastery.")}
                     </p>
                 </div>
                 {/* Room for three lines, so what is said here never moves the screen. */}
-                <div className="flex min-h-[4.5rem] flex-col justify-end text-balance text-base text-slate-600 dark:text-slate-300">
+                <div className="flex min-h-[4.5rem] flex-col justify-end text-balance text-base text-secondary">
                     {error && (
-                        <p role="alert" className="text-red-700 dark:text-red-300">
+                        <p role="alert" className="text-danger">
                             {error === 'offline' ? t("The app could not reach the site. Check the connection and try again.")
                                 : error === 'no_app' ? t("Signing in needs a web browser on this phone.")
                                 : t("The sign-in did not finish. Try again.")}
