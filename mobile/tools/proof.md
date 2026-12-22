@@ -221,6 +221,8 @@ inside the app, and `dist-2`, built later. In a shell:
 state() { adb shell run-as com.terramentor.app.dev cat shared_prefs/builds.xml; adb shell run-as com.terramentor.app.dev ls no_backup/builds; }
 # closes the app, makes it forget when it last looked, and opens it: it looks five seconds later
 again() { adb shell am force-stop com.terramentor.app.dev; adb shell "run-as com.terramentor.app.dev sed -i 's/name=.asked. value=.[0-9]*/name=\"asked\" value=\"0/' shared_prefs/builds.xml"; adb shell am start -W -n com.terramentor.app.dev/com.terramentor.app.MainActivity; }
+# leaves the app and comes back to it: an open page hears of a newer build then, and not before
+away() { adb shell input keyevent HOME; sleep 2; adb shell am start -W -n com.terramentor.app.dev/com.terramentor.app.MainActivity; }
 publish() { node mobile/tools/publish.mjs --dist "$1" --key <debug private key> --out <the site's folder> $2; }
 ```
 
@@ -234,14 +236,15 @@ state
 ```
 
 Open a course before the five seconds are over. The site's log has one `GET /site/app/build.json` and one
-`GET` for each file the app does not have, all without a cookie. The page then loads itself again, still on
-the course, and `buildId` is the one of `dist-2`. `state` shows its number as `good` and `newest`, and no
+`GET` for each file the app does not have, all without a cookie; the list without gzip, the files with it.
+The page stays as it is. `away`: it loads itself again, still on the course, and `buildId` is the one of `dist-2`. `state` shows its number as `good` and `newest`, and no
 `next`. Back leads to the screen before.
 
 ## 19. An open page keeps its build
 
-Install the app anew with `dist-1` inside. `again`, and open a review within five seconds. The page stays
-and shows "Update available". Go to a screen that was not open yet, by the assistant or a link: it opens, and
+Install the app anew with `dist-1` inside. `again`, and open a review within five seconds. Once the files
+are there, `away`: the page stays and shows "Update available". Go to a screen that was not open yet, by the
+assistant or a link: it opens, and
 
 ```sh
 in "document.querySelector('meta[name=build-id]').content"
@@ -259,13 +262,16 @@ publish dist-3
 again
 ```
 
-The page loads again and does not come up. With the app left in front, the build before it is on the screen
-after about 30 seconds, at the same place. In `state`, `good` is the number of `dist-2`, `newest` that of
+`away` once the files are there: the page loads again and does not come up. With the app left in front, the
+build before it is on the screen after about 30 seconds, at the same place. In `state`, `good` is the number of `dist-2`, `newest` that of
 `dist-3`, and there is no `next`. `again`: the list is asked for, no file is, and the page does not load
-again. Then `publish dist-2 --as-new` and `again`: that one is taken.
+again. Then `publish dist-2 --as-new` and `again`: that one is taken, and `away` opens it.
 
 Once more, with `publish dist-3 --as-new`, but leave the app by the Home button for a minute while the page
-is empty: that time does not count. On an emulator, end the page's process twice within the 30 seconds:
+is empty: that time does not count. And once more, but close the app from the recent apps two seconds after
+each start, five times: `dist-3` still gets its 30 seconds the sixth time.
+
+On an emulator, end the page's process twice within the 30 seconds:
 
 ```sh
 adb root; adb shell "ps -A | grep sandboxed_process"; adb shell kill -9 <its number>
@@ -277,7 +283,7 @@ After the second time the build before it is there.
 
 Install the app anew and publish a build that shares few files with it. `again`, and turn on flight mode as
 soon as the log shows the first file. The app goes on working, and `state` has `coming`. Flight mode off,
-`again`: the log has only the files that were missing, and the build opens.
+`again`: the log has only the files that were missing, and `away` opens the build.
 
 ## 22. A network with a data limit
 

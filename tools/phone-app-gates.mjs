@@ -264,7 +264,7 @@ section('signed out');
     const p = await gate({});
     p.w.document.documentElement.removeAttribute('data-first-screen');
     await wait(150);
-    check('the first screen is reported once', p.named('ready').length, 1);
+    check('the first screen is reported once, with the build of the page', p.named('ready'), [['ready', { buildId: 'own-build' }]]);
     await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('tm:review')); });
     check('a tapped reminder opens /review', p.w.document.getElementById('path').textContent, '/review');
     check('signing out goes through the app, or says it is a browser',

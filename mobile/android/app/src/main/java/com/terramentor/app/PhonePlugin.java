@@ -65,10 +65,11 @@ public class PhonePlugin extends Plugin {
             .put("host", BuildConfig.TM_HOST)));
     }
 
-    /** The page says when, never what or where from. "tm:build" follows if there is a newer build. */
+    /** The page says when, never what or where from. "tm:build" follows if there is a newer build, without waiting for the app to come back. */
     @PluginMethod
     public void lookForBuild(PluginCall call) {
         answer(call, () -> {
+            Background.onScreen(() -> app().pageAsksForBuild());
             BuildDownload.ifDue(context(), true);
             call.resolve();
         });
@@ -76,7 +77,8 @@ public class PhonePlugin extends Plugin {
 
     @PluginMethod
     public void ready(PluginCall call) {
-        Background.onScreen(() -> app().firstScreenUp());
+        String buildId = call.getString("buildId");
+        Background.onScreen(() -> app().firstScreenUp(buildId));
         call.resolve();
     }
 

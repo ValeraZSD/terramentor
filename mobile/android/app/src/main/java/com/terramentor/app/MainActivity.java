@@ -52,6 +52,8 @@ public class MainActivity extends BridgeActivity {
      * is for a slow phone that reads the files.
      */
     private static final int TRIAL_SECONDS = 30;
+    /** A page that is left before this was not given a chance. */
+    private static final int TRIED_SECONDS = 10;
     /** After the first page, which has the phone to itself until then. */
     private static final long LOOK_AFTER_MS = 5000;
     private static long lastCrash;
@@ -59,6 +61,9 @@ public class MainActivity extends BridgeActivity {
     private static final AtomicInteger STARTED = new AtomicInteger();
 
     private Builds builds;
+    private final Runnable newerBuild = () -> Background.onScreen(this::buildArrived);
+    /** The page needs a newer build to go on. */
+    private boolean pageAsked;
     /** Null while there is no page: the phone's web view is missing or too old. */
     private ShellWebView web;
     /** The page's address, for a start after the phone closed the app. */
@@ -158,7 +163,7 @@ public class MainActivity extends BridgeActivity {
         if (view.bridgeRefused()) return;
 
         builds = Builds.of(this);
-        builds.onNewer(() -> Background.onScreen(this::tellNewer));
+        builds.onNewer(newerBuild);
         WebSettings settings = view.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -252,6 +257,7 @@ public class MainActivity extends BridgeActivity {
         Background.onScreenLater(() -> {
             if (inFront()) BuildDownload.ifDue(app, false);
         }, LOOK_AFTER_MS);
+        tellNewer();
         outsideChanged();
     }
 
@@ -264,6 +270,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         SignIn.ENDED.close(signInEnded);
+        if (builds != null) builds.forget(newerBuild);
         super.onDestroy();
     }
 
@@ -340,6 +347,7 @@ public class MainActivity extends BridgeActivity {
 
     void pageStarted() {
         screenUp = false;
+        pageAsked = false;
         pages++;
         // The empty page before a change of accounts says nothing, whatever its build.
         if (afterPage == null && builds.onTrial()) watch(pages, 0);
@@ -348,8 +356,13 @@ public class MainActivity extends BridgeActivity {
     private void watch(int page, int seconds) {
         Background.onScreenLater(() -> {
             if (page != pages || screenUp || isDestroyed()) return;
-            if (seconds < TRIAL_SECONDS) watch(page, inFront() ? seconds + 1 : seconds);
-            else if (builds.drop()) replacePage();
+            if (seconds == TRIAL_SECONDS) {
+                if (builds.drop()) replacePage();
+                return;
+            }
+            int seen = inFront() ? seconds + 1 : seconds;
+            if (seen != seconds && seen == TRIED_SECONDS) builds.pageTried();
+            watch(page, seen);
         }, 1000);
     }
 
@@ -394,18 +407,31 @@ public class MainActivity extends BridgeActivity {
     }
 
     /** Each page is told once whose it is. A session that ended by itself is not told: nothing of the account has to go. */
-    void firstScreenUp() {
-        if (web == null || screenUp) return;
+    void firstScreenUp(String buildId) {
+        // The page before may still say it while its successor loads.
+        if (web == null || screenUp || !builds.isOpen(buildId)) return;
         screenUp = true;
         builds.started();
         PhoneState state = PhoneState.of(this);
         DueCount.Account account = state.account();
         if (account != DueCount.Account.ENDED) tell("tm:account", "accountId", account == DueCount.Account.IN ? state.accountId() : null);
         tellSignInFailure();
+        buildArrived();
+    }
+
+    void pageAsksForBuild() {
+        pageAsked = true;
         tellNewer();
     }
 
-    /** The page loads itself again when nothing is lost by it, and gets the newer build then ({@link Builds#forPage}). */
+    private void buildArrived() {
+        if (pageAsked) tellNewer();
+    }
+
+    /**
+     * The page loads itself again when nothing is lost by it, and gets the newer build then ({@link Builds#forPage}).
+     * It is told when the app comes to the front: in the middle of reading, the place on the screen would be lost.
+     */
     private void tellNewer() {
         if (screenUp && builds.newer()) tell("tm:build");
     }

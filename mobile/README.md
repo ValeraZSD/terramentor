@@ -72,7 +72,8 @@ node mobile/tools/publish.mjs --dist dist --key ~/terramentor-build.key --out ~/
 The folder holds `build.json`, which is the signed list, and `files/`, each file under its SHA-256. The
 site hands them out at `/site/app/build.json` and `/site/app/files/<sha256>`. Copy `files/` there first
 and `build.json` last. Give the same folder the next time: a build must be newer than the one in it, and
-the files of that one stay for phones that are in the middle of it.
+the files of that one stay for phones that are in the middle of it. One run at a time works in the
+folder: a run that was ended from outside leaves `.lock` there, which you then delete.
 
 To go back to an older client, publish that one with `--as-new`. It must be able to read what the newer
 one stored on the phone.
@@ -86,8 +87,10 @@ an older one opens the published client instead.
 
 It looks at a start and when it comes to the front, at most every four hours, and fetches the files it
 does not have. More than 10 MB waits for a network without a data limit. An open page keeps its build:
-the next start opens the new one, or the page loads itself again when nothing is lost by it. A build whose
-page does not say within 30 seconds that it started is dropped for the last good one, for good.
+the next start opens the new one, or the page loads itself again when the app comes back to the front and
+nothing is lost by it. A build whose page does not say within 30 seconds on the screen that it started is
+dropped for the last good one, for good. So is one that people left three times after 10 seconds or more,
+and one whose page's process ended twice.
 `Builds` decides which build opens, `BuildDownload` fetches, `SignedList` and `BuildList` read the list.
 
 ### Replace the key

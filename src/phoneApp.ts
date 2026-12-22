@@ -45,8 +45,8 @@ export interface PhoneNative {
     saveFile(o: { name: string; type: string; base64: string }): Promise<{ saved: boolean }>;
     /** https only. */
     openOutside(o: { url: string }): Promise<void>;
-    /** The first screen is up. */
-    ready(): Promise<void>;
+    /** The first screen is up. `buildId` is the page's own: the one before it may still be on its way out. */
+    ready(page: { buildId?: string }): Promise<void>;
 }
 
 const CODES = ['offline', 'denied', 'too_big', 'not_pdf', 'no_app', 'busy', 'failed'] as const;
