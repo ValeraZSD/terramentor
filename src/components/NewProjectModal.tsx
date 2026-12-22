@@ -207,6 +207,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // read once a date is picked; until they arrive, a five-day week at a
     // topic a day, which is what they are before there is a record.
     const [deadline, setDeadline] = useState(draft?.deadline ?? '');
+    const [byDate, setByDate] = useState(false);
     const today = useToday();
     const [pace, setPace] = useState<{ studyDays?: number[]; perWeek?: number | null }>({});
     const dated = !!deadline;
@@ -216,7 +217,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         api.newCoursePace().then(p => { if (!gone) setPace({ studyDays: p.studyDays, perWeek: p.perWeek }); }, () => {});
         return () => { gone = true; };
     }, [dated]);
-    const badDate = deadlineProblem(deadline, today);
+    const badDate = deadlineProblem(deadline, today, byDate);
     const time = badDate ? null : courseTime({ from: today, deadline, ...pace });
     const [files, setFiles] = useState<SourceFile[]>(() => fromDraft(draft?.documents));
     // The name field has been typed in: a file's title never overwrites that.
@@ -585,7 +586,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                     />
                 )}
             </Field>
-            <CourseDeadlineField deadline={deadline} setDeadline={setDeadline} today={today} fit={wide} />
+            <CourseDeadlineField deadline={deadline} setDeadline={setDeadline} byDate={byDate} setByDate={setByDate} today={today} fit={wide} />
             <CourseSizeField size={newSize} setSize={setNewSize} time={time} />
             <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} fit={wide} />
             <SourceFiles files={files} onAdd={addFiles} onRemove={removeFile} onLinks={addLinks} fixes={linkFixes} draft={linkDraft} onDraft={setLinkDraft} />
@@ -633,7 +634,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                             setSubject={setNewName}
                             language={newLanguage}
                             deadline={badDate ? '' : deadline}
-                            deadlineField={<CourseDeadlineField deadline={deadline} setDeadline={setDeadline} today={today} fit={wide} explain />}
+                            deadlineField={<CourseDeadlineField deadline={deadline} setDeadline={setDeadline} byDate={byDate} setByDate={setByDate} today={today} fit={wide} explain />}
                             onImported={(id) => { onCancel(); openProject(id); }}
                             kept={brief}
                             onKeep={setBrief}

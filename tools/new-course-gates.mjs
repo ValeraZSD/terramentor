@@ -804,7 +804,7 @@ try {
     sent.length = 0;
     await act(async () => { r = mountModal(el, { name: 'Knots', description: '', color: '', icon: '', language: '', documents: [] }); });
     await settle();
-    const deadlineBox = () => { const l = [...all().querySelectorAll('label')].find(x => x.textContent.trim() === 'Deadline'); return l && w.document.getElementById(l.htmlFor); };
+    const deadlineBox = () => { const l = [...all().querySelectorAll('label')].find(x => /^Deadline\b/.test(x.textContent.trim())); return l && w.document.getElementById(l.htmlFor); };
     const dateField = () => all().querySelector('input[type="date"]');
     const choose = async (words) => {
         await click(deadlineBox());
@@ -822,6 +822,9 @@ try {
     ok('…and the size line says how many topics fit, on the learner\'s own study week', /^About 15 topics fit by /.test(sizeLine()), sizeLine());
     await fill(dateField(), localDay(-1));
     ok('a day that has passed is said and holds Create', /This date has passed/.test(all().textContent) && buttonNamed('Create with AI')?.disabled === true && dateField()?.getAttribute('aria-invalid') === 'true');
+    await choose('No deadline');
+    await choose('On a date…');
+    ok('"On a date…" with no date yet holds Create and says what is missing', /Choose a date, or pick/.test(all().textContent) && buttonNamed('Create with AI')?.disabled === true && dateField()?.value === '', buttonNamed('Create with AI')?.disabled);
     await choose('No deadline');
     ok('"No deadline" takes the date away again', !dateField() && buttonNamed('Create with AI')?.disabled === false);
     await choose('In 2 weeks');
