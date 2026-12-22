@@ -222,23 +222,21 @@ export const keepsReasoning = (wire) => wire === 'openrouter' || !!LAB_RULES[wir
 
 const assistantMessages = (body) => (Array.isArray(body.messages) ? body.messages : []).filter(m => m?.role === 'assistant');
 
-/** The same messages with no reasoning in them, or null when there was none. */
-export function withoutReasoning(messages) {
-    let found = false;
-    const plain = messages.map(m => {
-        if (!m?.reasoning_content && !m?.reasoning_details) return m;
-        found = true;
-        const { reasoning_content: _text, reasoning_details: _blocks, reasoning_model: _by, ...rest } = m;
-        return rest;
-    });
-    return found ? plain : null;
-}
+/** The same messages with a tool loop's reasoning, and the app's note of who wrote it, taken out. */
+export const withoutReasoning = (messages) => messages.map(m => {
+    if (m?.role !== 'assistant') return m;
+    const { reasoning_content: _text, reasoning_details: _blocks, reasoning_model: _by, ...rest } = m;
+    return rest;
+});
+
+/** Is this answer a refusal of reasoning that `messages` sent back on this wire? */
+export const refusesReasoning = (wire, messages, status, said) => status === 400 && keepsReasoning(wire)
+    && /reasoning|thinking|signature|encrypted/i.test(said) && messages.some(m => m?.reasoning_content || m?.reasoning_details);
 
 // An endpoint that never asked for a round's reasoning gets none: a strict one
 // refuses fields it does not know.
 function dropThinkingBack(body) {
-    if (Array.isArray(body.messages)) body.messages = withoutReasoning(body.messages) || body.messages;
-    for (const m of assistantMessages(body)) delete m.reasoning_model;
+    if (Array.isArray(body.messages)) body.messages = withoutReasoning(body.messages);
 }
 
 // Z.ai and OpenRouter ask for the reasoning back beside the tool results.

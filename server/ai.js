@@ -24,7 +24,7 @@ import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText } from './courseSize.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
-import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, keepsReasoning } from './aiWire.js';
+import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
@@ -914,6 +914,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         signal,
     }, { signal, label: `chat stream ${settings.model}`, fetchImpl: wireFetch(settings) });
     const attempts = priorAttempts + (res.attemptsUsed || 1);
+    // Reasoning sent back that this endpoint will not take (a signature or an
+    // encrypted block another host made): the turn goes on without it.
+    const withoutIt = (used) => {
+        console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
+        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens }, used);
+    };
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
         // A server that does not know the usage request refuses the whole
@@ -923,12 +929,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
             return;
         }
-        // Reasoning sent back that this endpoint will not take (a signature or
-        // an encrypted block another host made): the turn goes on without it.
-        const plain = res.status === 400 && keepsReasoning(wireOf(settings)) && /reasoning|thinking|signature|encrypted/i.test(body) ? withoutReasoning(messages) : null;
-        if (plain) {
-            console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
-            yield* openAIChatStreamOnce(settings, plain, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens }, attempts);
+        if (refusesReasoning(wireOf(settings), messages, res.status, body)) {
+            yield* withoutIt(attempts);
             return;
         }
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
@@ -1043,6 +1045,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (json.error) {
                     const code = Number(json.error?.code);
                     const httpStatus = Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
+                    if (!produced && !thinkingChars && !callFragments.size && refusesReasoning(wireOf(settings), messages, httpStatus, JSON.stringify(json.error))) {
+                        yield* withoutIt(attempts);
+                        return;
+                    }
                     throw tagAIError(
                         new Error(withoutKey(typeof json.error === 'string' ? json.error : json.error?.message || 'API error mid-stream', settings)),
                         { provider: 'openai', model: settings.model, endpoint: base, httpStatus, attempts, streamed: true,
@@ -2280,6 +2286,8 @@ async function* streamResponseRaw(
     // The Ollama provider keeps the text protocol — its OpenAI-compatible
     // tool surface differs enough that the native loop does not attempt it.
 
+    // A tool loop that fell over to Ollama mid-turn: another model's reasoning stays here.
+    messages = withoutReasoning(messages);
     const ollama = createOllamaClient(settings, signal);
 
     // Honor the caller's abort signal: ollama.abort() cancels the client's

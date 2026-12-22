@@ -130,6 +130,16 @@ section('every Ollama call sends it');
     }
     check('a stream sends the size its own messages need', streamed === 'streamed' && sent() === 16384, String(sent()));
 
+    // A tool loop that falls over to Ollama mid-turn brings another model's
+    // reasoning, and the app's own note of who wrote it, with its messages.
+    for await (const _ of ai.streamResponse([
+        { role: 'user', content: 'q' },
+        { role: 'assistant', content: null, tool_calls: [], reasoning_content: 'secret', reasoning_details: [{ type: 'reasoning.encrypted', data: 'x' }], reasoning_model: 'm' },
+        { role: 'assistant', content: 'no reasoning', reasoning_model: 'm' },
+    ], '', [], { job: 'conversation' })) { /* only the request matters */ }
+    const fell = [...O.bodies].reverse().find(b => b.url === '/api/chat')?.json?.messages;
+    check('...and none of another model\'s reasoning', fell?.length === 3 && !/reasoning_/.test(JSON.stringify(fell)), JSON.stringify(fell));
+
     // The page reading may write up to 8,192 tokens (its num_predict), so the
     // room after the prompt covers that, not the usual 4,096.
     const chat = () => [...O.bodies].reverse().find(b => b.url === '/api/chat')?.json;

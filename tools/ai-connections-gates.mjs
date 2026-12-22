@@ -918,6 +918,7 @@ const labStub = createServer(async (req, res) => {
     if (path === '/models') return json(200, { object: 'list', data: [{ id: `${name}-one`, object: 'model' }, { id: `${name}-two`, object: 'model' }] });
     if (path === '/chat/completions') {
         const f = L.failNext.shift();
+        if (f?.inStream) { res.writeHead(200, { 'content-type': 'text/event-stream' }); return res.end(`data: ${JSON.stringify(f.body)}\n\n`); }
         if (f) return json(f.status, f.body);
         return json(200, { choices: [{ index: 0, message: { role: 'assistant', content: 'ready' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 1 } });
     }
@@ -1081,16 +1082,20 @@ const keyBefore = ai.activeKey();
 put('ai_provider', 'openai'); put('ai_openai_base_url', LAB_BASE + LAB_PATHS.zai); put('ai_api_format', 'zai'); put('ai_openai_model', 'm');
 ai.saveActiveKey('good-zai', LAB_BASE);
 const refusal = { status: 400, body: { error: { message: 'Invalid signature in thinking block' } } };
-const askZai = async (...prompt) => {
+const askZai = async (prompt, refused = refusal) => {
     lab.zai.requests = [];
-    lab.zai.failNext = [refusal];
-    try { for await (const _ of ai.streamResponse(...prompt)) { /* the stub's one line is not a stream */ } } catch { /* counted below */ }
+    lab.zai.failNext = [refused];
+    try { for await (const _ of ai.streamResponse(prompt, '', [])) { /* the stub's one line is not a stream */ } } catch { /* counted below */ }
     lab.zai.failNext = [];
     return posts('zai').map(q => JSON.stringify(q.body.messages));
 };
-let tries = await askZai(toolTalk.messages, '', []);
+let tries = await askZai(toolTalk.messages);
 check('reasoning an endpoint refuses is left out and the round asked once more', tries.length === 2 && tries[0].includes('I should look') && !tries[1].includes('reasoning'), JSON.stringify(tries));
-tries = await askZai('Hi', '', []);
+// OpenRouter answers 200 first and names the refusal inside the stream.
+tries = await askZai(toolTalk.messages, { inStream: true, body: { error: { code: 400, message: 'Provider returned error', metadata: { raw: 'Invalid signature in thinking block' } } } });
+check('…also when the refusal arrives inside the stream', tries.length === 2 && tries[0].includes('I should look') && !tries[1].includes('reasoning'), JSON.stringify(tries));
+check('…on the two wires that send it and no other', eq(['openrouter', 'zai', 'deepseek', 'kimi', 'anthropic', 'openai', 'generic'].filter(w => wire.refusesReasoning(w, toolTalk.messages, 400, 'bad reasoning')), ['openrouter', 'zai']));
+tries = await askZai('Hi');
 check('…and a request that carried none is not asked again', tries.length === 1, String(tries.length));
 for (const { key } of db.prepare("SELECT key FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\'").all()) db.prepare('DELETE FROM settings WHERE key = ?').run(key);
 for (const { key, value } of aiRows) put(key, value);
