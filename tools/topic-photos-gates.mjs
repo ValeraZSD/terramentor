@@ -2529,6 +2529,15 @@ if (typeof marksLayer?.default === 'function') {
             };
             await React.act(async () => { root.unmount(); });
         }
+        // An arrow to the middle of the 320 x 200 photo, and one 6 px long: where each tip is drawn.
+        {
+            const host = dom.window.document.getElementById('ltr');
+            const root = createRoot(host);
+            const arrow = (x0) => ({ kind: 'arrow', at: [x0, 0.5, 0.5, 0.5], label: 'Throat' });
+            await React.act(async () => { root.render(React.createElement(marksLayer.default, { marks: [arrow(0.2), arrow(0.48)] })); });
+            drawn.tips = [...host.querySelectorAll('[data-mark-shape="arrow"]')].map(g => [...g.querySelectorAll('polygon')].map(p => p.getAttribute('points').split(' ')[0].split(',').map(Number)));
+            await React.act(async () => { root.unmount(); });
+        }
         // Larger text set while the photo is open: the labels grow, the layer does not.
         {
             const host = dom.window.document.getElementById('grow');
@@ -2558,6 +2567,10 @@ if (typeof marksLayer?.default === 'function') {
         globalThis.document = saved.document;
         try { if (marksDir) rmSync(marksDir, { recursive: true, force: true }); } catch { }
     }
+    const [longTips, shortTips] = drawn.tips ?? [];
+    ok('an arrow stops just before the middle of its part, so its head does not cover it; a very short one keeps most of its length',
+        longTips?.length === 2 && longTips.every(([px, py]) => px >= 150 && px <= 155 && py === 100)
+        && shortTips?.length === 2 && shortTips.every(([px]) => px > 157 && px < 160), JSON.stringify(drawn.tips));
     ok('one shape and one label for each mark, the layer hidden from a screen reader (the photo\'s text names the marks)', drawn.ltr.shapes === 3
         && drawn.ltr.labels.length === 3 && drawn.ltr.hidden === 'true', JSON.stringify(drawn.ltr));
     ok('in right to left the layer stays left to right: every shape and label where it is left to right, each label reading its own way',

@@ -132,6 +132,13 @@ export function layoutMarkLabels(marks: PhotoMark[], frame: Size, sizes: Size[])
     return out;
 }
 
+/** Where an arrow's tip is drawn: `gap` px before the point it is for, and never more than a quarter of the way back. */
+export function stopShort(x0: number, y0: number, x1: number, y1: number, gap: number): Point {
+    const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+    const back = Math.min(gap / len, 0.25);
+    return { x: x1 - (x1 - x0) * back, y: y1 - (y1 - y0) * back };
+}
+
 /** The arrow's head: the tip and the two back corners, `length` px long. */
 export function arrowHead(x0: number, y0: number, x1: number, y1: number, length: number): [Point, Point, Point] {
     const len = Math.hypot(x1 - x0, y1 - y0) || 1;

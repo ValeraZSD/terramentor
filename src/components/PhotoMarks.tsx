@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { arrowHead, layoutMarkLabels, type PhotoMark, type Point, type Size } from '../utils/photoMarks';
+import { arrowHead, layoutMarkLabels, stopShort, type PhotoMark, type Point, type Size } from '../utils/photoMarks';
 
 /**
  * The marks a model placed on a lesson photo, drawn over it: each box, circle
@@ -20,6 +20,8 @@ const RIM = 'rgb(var(--photo-mark-dark) / 0.8)';
 const TAG = { backgroundColor: 'rgb(var(--photo-mark-dark) / 0.9)', color: 'rgb(var(--photo-mark-text))' };
 const CORE_PX = 2.5;
 const RIM_PX = 6;
+/** How far before its point an arrow stops, in heads: the point is the middle of the part, and a head drawn up to it covers a small one. */
+const TIP_GAP = 0.7;
 
 /** A label as its tag shows it, standing alone: the first letter a capital (a
  *  model writes "pale throat"). Code, not CSS: the app keeps text-transform off
@@ -37,8 +39,9 @@ function Shape({ mark, frame }: { mark: PhotoMark; frame: Size }) {
     const y = (v: number) => Math.min(Math.max(v * frame.h, inset), frame.h - inset);
     const [a, b, c, d] = mark.at;
     if (mark.kind === 'arrow') {
-        const x0 = x(a), y0 = y(b), x1 = x(c), y1 = y(d);
+        const x0 = x(a), y0 = y(b);
         const head = Math.max(10, Math.min(16, Math.min(frame.w, frame.h) * 0.05));
+        const { x: x1, y: y1 } = stopShort(x0, y0, x(c), y(d), head * TIP_GAP);
         const tip = arrowHead(x0, y0, x1, y1, head);
         const points = tip.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
         // The shaft stops inside the head, so its round end does not poke out past the tip.
