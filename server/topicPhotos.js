@@ -807,6 +807,8 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
 export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
     projectId = Number(projectId);
     if (!getAISettings().enabled) return { started: false, reason: 'ai_off' };
+    // Asked again, so what the last search said is over, even if this one is stopped before it starts.
+    for (const id of nodeIds ?? []) noRoomFor.delete(Number(id));
     const current = running.get(projectId);
     if (current) {
         if (!nodeIds?.length) return { started: false, reason: 'running' };

@@ -349,9 +349,9 @@ ok('a check that could not run keeps the card; only a refusal takes it away', /w
     // "Already in About you" card ask again, and the card's Undo names its edit.
     const card = proposals.slice(proposals.indexOf('function RememberPreview'));
     const store = read('src/utils/aboutYou.ts');
-    ok('a save of About you makes the card ask again; Undo sends the card\'s own edit',
+    ok('a save of About you, or offers turned on again, makes the card ask again; Undo sends the card\'s own edit',
         /saves: s\.saves \+ 1/.test(store) && /useAboutYou\(s => s\.saves\)/.test(card)
-        && /\[key, conversationId, sentence, saves\]/.test(card) && /api\.undoRememberLine\(edit\)/.test(card));
+        && /\[key, conversationId, sentence, saves, offers\]/.test(card) && /api\.undoRememberLine\(edit\)/.test(card));
 }
 
 // ---- 4. About you never reaches a grader, a verifier or a question source ------------

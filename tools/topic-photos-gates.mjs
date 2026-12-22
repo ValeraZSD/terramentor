@@ -1064,6 +1064,21 @@ archive.later = {};
     ok('a photo with no room for it ends the search as failed, and the topic says why it has none', fullTask?.status === 'error'
         && full.state === 'none' && full.refusal?.messageKey === 'Gate: full.' && full.refusal?.reason === 'no_room', JSON.stringify({ status: fullTask?.status, full }));
     noRoom = false;
+    // Asked again behind another course's run, and stopped before it starts.
+    let freeFull = () => { };
+    archive.hold = new Promise(r => { freeFull = r; });
+    const askedFull = archive.requests.length;
+    reset20(keptTopic);
+    const ahead = await lookAgain(keptTopic);
+    await until(() => archive.requests.length > askedFull, ahead?.started ? 15_000 : 0);
+    await lookAgain(busyHalls);
+    const behind = photoTask();
+    const cut = behind?.origin?.nodeId === busyHalls?.id ? tasks.cancelTask(behind.id) : null;
+    freeFull();
+    archive.hold = null;
+    await until(() => tasks.listTasks().every(t => t.kind !== 'find_photos' || t.status !== 'running'));
+    const unsaid = await photosOf(busyHalls);
+    ok('...nor does it say so once it was asked again, even if that search was stopped before it started', ahead?.started === true && cut?.ok === true && unsaid.state === 'none' && !unsaid.refusal, JSON.stringify({ ahead, cut, unsaid }).slice(0, 300));
     await lookAgain(busyHalls);
     await settle();
     const again = await photosOf(busyHalls);
