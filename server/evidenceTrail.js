@@ -1,8 +1,8 @@
 // What the app thinks a learner knows about one topic, and the evidence that
 // says so (GET /api/nodes/:nodeId/evidence). The estimate is the one the gate
-// and the end card already read (checkMasteryEligibility); each proving row
+// reads (checkMasteryEligibility); each proving row
 // carries the step it gave that estimate by the gate's own replay
-// (evidenceMoves), so the trail adds up to the number on the card.
+// (evidenceMoves), so the trail adds up to the number shown.
 //
 // Reads only. GET /api/nodes/:nodeId/mastery creates the topic's mastery row
 // on the way; this one does not, so opening a topic never writes.
@@ -157,7 +157,7 @@ export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, de
         threshold,
         estimate: {
             level,
-            // What every learner-facing reader prints (the end card, the refusal).
+            // What every learner-facing reader prints (this view, the refusal).
             score: eligibility && level !== 'none' ? eligibility.shown_score : null,
             // What the proving answers alone give (the trail's steps end
             // here); under `score` when cards or drills lifted the number.
