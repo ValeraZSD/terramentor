@@ -1,0 +1,246 @@
+// Keyword search over the learner's documents, asked in the learner's own words.
+//
+// A question is not a query: "Why doesn't a plant cell burst?" is a syntax
+// error to FTS5 (`'`, `?`, `-`, `"`, a bare AND), and as a list of words that
+// must ALL match it finds nothing, because the book never says "why" or
+// "burst". So the question is read into the words that carry it, each asked on
+// its own and always quoted, and a passage is scored by how much of the
+// question it holds, a rare word counting for more than a common one.
+//
+// Three things the index (`documents_fts`, unicode61, no stemming) does not do:
+//   - endings: a word is also asked for by its beginning ("enzymes", "enzyme");
+//   - scripts written without spaces: the index holds a whole Chinese, Japanese
+//     or Thai clause as one word, so their words (Intl.Segmenter) are looked for
+//     inside the text itself, in one pass over the chunks;
+//   - relevance: a passage holding too small a share of the question is left
+//     out, so a question the documents do not answer finds nothing.
+
+import db from './database.js';
+import { statementCache } from './statements.js';
+
+/** A question is read up to this many characters, and this many words of it. */
+const QUESTION_CHARS = 1000;
+const MAX_WORDS = 16;
+/** A word met by its beginning only counts for this much of the word itself. */
+const BY_BEGINNING = 0.8;
+/** What a passage gains in order, never towards the floor, for holding the question's neighbouring words side by side. */
+const SIDE_BY_SIDE = 0.25;
+/** The share is measured against at most this many words, the most telling: a long message is mostly not its question. */
+const SHARE_WORDS = 6;
+/** The share of the question a passage must hold to be handed over. */
+const FLOOR = 0.35;
+/**
+ * ...and at least this much of what the library's best passage holds. A weak
+ * match in the open course gives way to the file elsewhere that answers, which
+ * the assistant asks for when the course finds nothing.
+ */
+const OF_THE_BEST = 0.5;
+
+// Words that ask, point or join and name nothing, by interface language. One
+// language's list is used per question (the one most of its words are in):
+// "war" is German for "was" and must not drop out of an English question.
+// Words of scripts without spaces are as Intl.Segmenter cuts them.
+const FILLER = {
+    en: 'the a an and or but if then than so of to in on at by for from with without into onto over under about as is are was were be been being am do does did done doing don doesn didn isn aren wasn weren won can cannot could would should will shall may might must have has had having not no nor what when where which who whom whose why how that this these those there here it its i me my mine we us our you your he him his she her they them their one some any all also just only very more most much many get gets got let ve re ll explain tell show give describe please help understand mean means again say says said know want think thing things happen happens happened called put too enough come comes take takes during between',
+    de: 'der die das den dem des ein eine einen einem einer eines und oder aber wenn dann als so von zu zum zur in im an am auf bei für mit ohne aus über unter um durch nach vor ist sind war waren sein bin bist wird werden wurde wurden kann können konnte soll sollte muss müssen hat haben hatte nicht kein keine was wann wo welche welcher welches wer wen wem warum wieso weshalb wie dass dieser diese dieses es ich mir mich mein wir uns du dein er ihn sie ihr ihre man auch nur noch mal mehr viel erkläre erklären bitte bedeutet heißt passiert',
+    nl: 'de het een en of maar als dan dus van te tot in op aan bij voor met zonder uit over onder om door naar na is zijn was waren ben bent wordt worden werd werden kan kunnen kon zou moet moeten heeft hebben had doet doen deed niet geen wat wanneer waar welke welk wie waarom hoe dat die dit deze er het ik mij me mijn wij we ons je jij jouw u hij hem zij ze hun men ook nog maar eens meer veel eigenlijk leg uit uitleggen alsjeblieft betekent gebeurt',
+    fr: 'le la les un une des du de d l et ou mais si alors que qu quoi qui quand où quel quelle quels quelles pourquoi comment dans en sur sous à au aux par pour avec sans vers chez est sont était étaient être suis es sera a ai as ont avait avoir fait faire font peut peuvent pouvoir doit ne n pas plus aucun ce c cet cette ces ça cela il elle ils elles on je j me m moi mon ma mes nous notre vous votre tu te ton se s son sa ses y lui leur aussi très explique expliquer signifie passe passé',
+    es: 'el la los las un una unos unas y o pero si entonces de del a al en con sin por para sobre entre hasta desde es son era eran ser fue fueron está están estar estoy hay ha han había haber hace hacer hacen puede pueden poder debe no ni que qué cuándo cuando dónde donde cuál cuáles quién quien quiénes por porqué cómo como ese esa eso este esta esto estos estas lo le les se me mi yo tú tu su sus nos nosotros usted también muy más mucho explica explicar significa pasa',
+    it: 'il lo la i gli le un uno una e o ma se allora di del della dei delle dello a al alla ai alle in nel nella nei nelle con senza per su sul sulla da dal dalla tra fra è sono era erano essere sia ha hanno ho aveva avere fa fare può possono deve non né che cosa cos quando dove quale quali qual chi perché come questo questa questi queste quello quella ci si mi io tu suo sua loro noi voi anche molto più c l d dell nell all spiega spiegare significa succede',
+    pt: 'o a os as um uma uns umas e ou mas se então de do da dos das em no na nos nas com sem por para pelo pela sobre entre até é são era eram ser foi foram está estão estar há tem têm tinha ter faz fazer pode podem deve não nem que quê quando onde qual quais quem porque porquê como esse essa isso este esta isto ele ela eles elas eu me meu minha nós você vocês seu sua lhe também muito mais explique explicar significa acontece',
+    id: 'yang dan atau tetapi tapi jika kalau maka dari ke di pada dengan tanpa untuk oleh dalam tentang adalah ialah itu ini apa apakah kapan mana dimana siapa mengapa kenapa bagaimana gimana berapa tidak bukan ada bisa dapat akan sudah telah harus saya aku kamu anda dia mereka kita kami nya juga saja lagi lebih sangat jelaskan tolong artinya terjadi',
+    pl: 'i a lub albo ale jeśli to z ze w we na do od po za przez przy dla o u pod nad bez jest są był była było były być będzie może mogą można musi ma mają nie ani co czego czym kiedy gdzie jaki jaka jakie jakiego który która które kto kogo dlaczego czemu jak czy ten ta te tego tej tym się ja mnie mi mój ty ty on ona ono oni ich jego jej my nas także też tylko bardzo więcej wyjaśnij proszę znaczy oznacza dzieje',
+    tr: 've veya ya da ama fakat eğer ise ile için gibi kadar göre bir bu şu o ne nedir neden niçin niye nasıl nasıldır nerede nereye hangi hangisi kim kimdir kimdi kimin zaman mi mı mu mü mıdır midir dir var yok değil olarak olan olur oldu olacak ben sen biz siz onlar benim çok daha en de ki açıkla lütfen demek anlat',
+    vi: 'là và hoặc hay nhưng nếu thì mà của ở trong trên dưới với không có cho từ đến về bởi được bị do gì nào khi đâu ai sao tại vì thế như các những một này đó kia tôi bạn nó họ chúng ta cũng rất hơn đã đang sẽ phải hãy giải thích',
+    ru: 'и а но или если то же ли бы не ни в во на с со к ко о об от до из за по под над при для без через между у как что чего чем чему кто кого кому когда где куда откуда почему зачем какой какая какое какие каких какую который которая которое которые сколько это этот эта эти этого тот та те я мне меня мы нас нам ты вы вас он его ему она её ее они их есть был была было были быть будет можно может могут нужно надо так там тут ещё еще уже очень более только также все всё объясни объясните расскажи пожалуйста значит означает такое такой происходит',
+    uk: 'і й та а але або чи якщо то ж би не ні в у на з із зі до від о об про за по під над при для без через між як що чого чим чому хто кого кому коли де куди звідки навіщо який яка яке які яких яку скільки це цей ця ці цього той я мені мене ми нас нам ти ви вас він його йому вона її вони їх є був була було були бути буде можна може можуть треба так там тут ще вже дуже більш тільки також все поясни поясніть розкажи будь ласка значить означає таке такий відбувається',
+    ar: 'في من إلى على عن مع بين بعد قبل عند هو هي هم أنا نحن أنت هذا هذه ذلك تلك الذي التي ما ماذا متى أين كيف لماذا لم لا لن من هل أي كم كان كانت يكون تكون أن إن أو و ثم قد كل اشرح معنى يعني',
+    fa: 'و یا اما اگر از به در با برای تا بر که را این آن چه چی چیست کی کجا کدام چرا چگونه چطور چند است هست هستند بود بودند باشد شود می‌شود شد نیست نه من ما تو شما او آنها هم نیز خیلی یک توضیح بده یعنی',
+    hi: 'और या लेकिन अगर तो का की के को में से पर ने है हैं था थी थे हो होता होती होते क्या कब कहाँ कहां कौन किस किसने क्यों कैसे कितना कितने यह ये वह वे मैं हम तुम आप मेरा उसका इस उस नहीं भी ही एक बहुत समझाओ बताओ मतलब',
+    ko: '은 는 이 가 을 를 의 에 에서 와 과 도 무엇 무엇인가요 뭐 뭐예요 뭐야 뭔가요 언제 어디 어디인가요 어디서 어디에 누구 누가 왜 어떻게 어떤 어때요 어느 몇 얼마나 그 이것 그것 저 나 내 제가 우리 있나요 있어요 인가요 하나요 되나요 설명해 설명해줘 알려줘 오늘 정말 다시',
+    ja: 'は が を に へ と で の も から まで より や か ね よ です ます でし だ た て し する さ れ れる られ い いる ある あり なる なり まし ません ない なぜ 何 なに 何で なんで どう どうして どの どれ どこ いつ 誰 だれ どんな いくつ いくら これ それ あれ この その あの こと もの とき 時 説明 教え ください 意味 違い',
+    zh: '的 了 是 在 有 和 与 或 而 但 如果 就 也 都 还 不 没 没有 吗 呢 吧 啊 什么 什麼 为什么 為什麼 怎么 怎麼 怎么样 怎样 如何 哪里 哪裡 哪 哪些 哪个 谁 誰 几 多少 时候 的时候 什么时候 这 那 这个 那个 我 我们 你 他 她 它 他们 会 會 能 可以 要 应该 被 把 对 从 到 里 请 解释 说明 一下 意思 做 是什么 再',
+    th: 'ที่ ซึ่ง และ หรือ แต่ ถ้า ก็ ของ ใน บน จาก กับ ให้ ได้ ไป มา เป็น คือ มี ไม่ อะไร เมื่อไร เมื่อไหร่ เมื่อใด ที่ไหน ไหน ใคร ทำไม อย่างไร ยังไง กี่ เท่าไร เท่าไหร่ ไร นี้ นั้น ผม ฉัน เรา คุณ เขา มัน จะ ต้อง ขึ้น ลง ด้วย อธิบาย หมายความ ว่า ครับ ค่ะ คะ ไหม เกิด ขึ้นได้',
+};
+const FILLER_SETS = Object.values(FILLER).map(list => new Set(list.split(' ')));
+
+const NO_SPACES = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}';
+/** A run of a script written without spaces, or a word of any other. */
+const RUN = new RegExp(`[${NO_SPACES}]+|(?:(?![${NO_SPACES}])[\\p{L}\\p{N}\\p{M}])+`, 'gu');
+const IS_UNSPACED = new RegExp(`^[${NO_SPACES}]`, 'u');
+const segmenter = new Intl.Segmenter('und', { granularity: 'word' });
+
+const stmt = statementCache();
+
+/** The beginning a word shares with its other endings, or null: too short to cut safely, or a number. */
+function beginning(word) {
+    if (!/^\p{L}/u.test(word)) return null;
+    const n = word.length;
+    if (/^\p{Script=Hangul}/u.test(word)) return n < 3 ? word : word.slice(0, -1);
+    // Two endings in the Cyrillic alphabets are as common on short words as on long ones.
+    if (/^\p{Script=Cyrillic}/u.test(word)) return n < 4 ? null : word.slice(0, n - (n < 6 ? 1 : n < 9 ? 2 : 3));
+    // Marks written after a letter are its ending there (Devanagari vowels).
+    if (/\p{Script=Devanagari}/u.test(word)) return word.replace(/\p{M}+$/u, '');
+    if (n < 4) return null;
+    // A short word loses only a letter that can be an ending: "gates" is "gate", "liver" is not "live".
+    if (n < 7) return n > 4 && /[aeinosuy]$/.test(word) ? word.slice(0, -1) : word;
+    return word.slice(0, n - (n < 9 ? 2 : 3));
+}
+
+/** The spellings one word is written in: Russian ё and е, Arabic with and without its article. */
+function spellings(word) {
+    const out = [word];
+    if (/[её]/.test(word)) {
+        const plain = word.replace(/ё/g, 'е');
+        out.push(plain);
+        [...plain].forEach((c, i) => { if (c === 'е') out.push(`${plain.slice(0, i)}ё${plain.slice(i + 1)}`); });
+    }
+    if (/^\p{Script=Arabic}/u.test(word)) out.push(word.startsWith('ال') && word.length > 4 ? word.slice(2) : `ال${word}`);
+    return [...new Set(out)];
+}
+
+/**
+ * The words of a question that say what it is about, each
+ * `{ text, exact, begins, pair, inside }`: the first three after `text` are FTS5
+ * expressions (every word quoted, so nothing in it is syntax), `inside` a piece
+ * of text to look for in a script written without spaces. [] for a question made of
+ * filler alone ("explain this again?").
+ */
+export function questionWords(question) {
+    const text = String(question ?? '').normalize('NFC').slice(0, QUESTION_CHARS);
+    const shouting = text === text.toUpperCase();
+    const found = [];
+    for (const [run] of text.matchAll(RUN)) {
+        if (IS_UNSPACED.test(run)) {
+            for (const s of segmenter.segment(run)) if (s.isWordLike) found.push({ raw: s.segment, text: s.segment, inside: s.segment });
+        } else found.push({ raw: run, text: run.toLowerCase() });
+    }
+    let filler = FILLER_SETS[0], most = 0;
+    for (const set of FILLER_SETS) {
+        const n = found.filter(w => set.has(w.text)).length;
+        if (n > most) { most = n; filler = set; }
+    }
+    const seen = new Set();
+    const words = [];
+    for (const [at, { raw, text: word, inside }] of found.entries()) {
+        if (seen.has(word) || words.length >= MAX_WORDS) continue;
+        // AND, IT, WHO in an ordinary sentence are names, not filler.
+        const named = !shouting && raw.length > 1 && raw !== word && raw === raw.toUpperCase();
+        if (!named && (filler.has(word) || (inside && [...word].every(c => filler.has(c))))) continue;
+        // One letter is a name only as a capital or a Chinese character ("vitamin C", 心); the "s" of "what's" is not.
+        if (word.length < 2 && raw === word && /^(?!\p{Script=Han})\p{L}/u.test(word)) continue;
+        seen.add(word);
+        if (inside) { words.push({ text: word, inside }); continue; }
+        const start = beginning(word);
+        words.push({
+            text: word,
+            // The pair with the word right before it in the question ("AND gate").
+            pair: words.length && words.at(-1).at === at - 1 && words.at(-1).exact ? `"${words.at(-1).text} ${start || word}"${start ? '*' : ''}` : null,
+            at,
+            exact: spellings(word).map(s => `"${s}"`).join(' OR '),
+            begins: start && spellings(start).map(s => `"${s}"*`).join(' OR '),
+        });
+    }
+    return words;
+}
+
+/**
+ * For each word, the chunks that hold it: Map(chunk id → 1, or BY_BEGINNING).
+ * The index answers for words it can hold; the rest are looked for in the text,
+ * all in one pass.
+ */
+function holders(words) {
+    const maps = words.map(() => new Map());
+    const scan = [];
+    words.forEach((w, i) => {
+        if (w.inside) return scan.push([i, w.inside]);
+        try {
+            const ids = stmt('SELECT rowid AS id FROM documents_fts WHERE documents_fts MATCH ?');
+            if (w.begins) for (const { id } of ids.all(w.begins)) maps[i].set(id, BY_BEGINNING);
+            for (const { id } of ids.all(w.exact)) maps[i].set(id, 1);
+        } catch {
+            // A SQLite without FTS5 has no index: the text itself still answers.
+            scan.push([i, w.text]);
+        }
+    });
+    if (scan.length) {
+        const cols = scan.map((_, k) => `instr(lower(content), ?) > 0 AS w${k}`).join(', ');
+        for (const row of stmt(`SELECT id, ${cols} FROM document_chunks`).iterate(...scan.map(([, t]) => t))) {
+            scan.forEach(([i], k) => { if (row[`w${k}`]) maps[i].set(row.id, 1); });
+        }
+    }
+    return maps;
+}
+
+/** Chunk id → how much of the question's neighbouring words it holds side by side, 0 to 1. */
+function sideBySide(words) {
+    const pairs = words.filter(w => w.pair);
+    const held = new Map();
+    try {
+        const ids = stmt('SELECT rowid AS id FROM documents_fts WHERE documents_fts MATCH ?');
+        for (const { pair } of pairs) for (const { id } of ids.all(pair)) held.set(id, (held.get(id) || 0) + 1 / pairs.length);
+    } catch { /* no index: the order is by the words alone */ }
+    return held;
+}
+
+/**
+ * The index's own rank (bm25, lower is better) of the chunks holding any of the
+ * words: which of two passages holding the same words says them more.
+ */
+function indexRanks(words) {
+    const asked = words.filter(w => w.exact).map(w => (w.begins ? `${w.exact} OR ${w.begins}` : w.exact)).join(' OR ');
+    if (!asked) return new Map();
+    try {
+        return new Map(stmt('SELECT rowid AS id, rank AS r FROM documents_fts WHERE documents_fts MATCH ?').all(asked).map(x => [x.id, x.r]));
+    } catch { return new Map(); }
+}
+
+/**
+ * The passages that answer a question best, by its words: rows
+ * `{ chunk_id, content, doc_title, chunk_index, document_id }`, best first,
+ * [] when none holds enough of it. With a topic AND its course given, documents
+ * filed on either are read: a course's own files carry no topic.
+ */
+export function keywordPassages(question, { nodeId = null, projectId = null } = {}, limit = 5) {
+    const words = questionWords(question);
+    if (!words.length) return [];
+    const total = stmt('SELECT COUNT(*) AS n FROM document_chunks').get().n;
+    if (!total) return [];
+
+    const maps = holders(words);
+    // How much a word tells: one no passage holds tells the most, one that
+    // every passage holds next to nothing.
+    const weights = maps.map(m => Math.log(1 + (total - m.size + 0.5) / (m.size + 0.5)));
+    const asked = [...weights].sort((a, b) => b - a).slice(0, SHARE_WORDS).reduce((a, b) => a + b, 0);
+    // Two sums: `held` meets the floor, where any ending of a word is the word
+    // (in Korean or Turkish it seldom stands bare); `score` sets the order.
+    const held = new Map(), score = new Map();
+    maps.forEach((m, i) => {
+        for (const [id, part] of m) {
+            held.set(id, (held.get(id) || 0) + weights[i] / asked);
+            score.set(id, (score.get(id) || 0) + part * weights[i] / asked);
+        }
+    });
+    const ids = [...held.keys()].filter(id => held.get(id) >= FLOOR);
+    if (!ids.length) return [];
+    for (const [id, part] of sideBySide(words)) if (score.has(id)) score.set(id, score.get(id) + SIDE_BY_SIDE * part);
+    const rank = indexRanks(words);
+
+    // Read across the library, then narrowed: a deleted course's files count for nothing.
+    const live = stmt(`
+        SELECT dc.id, d.node_id, d.project_id
+        FROM json_each(?) j JOIN document_chunks dc ON dc.id = j.value
+        JOIN live_documents d ON d.id = dc.document_id
+    `).all(JSON.stringify(ids));
+    const floor = OF_THE_BEST * live.reduce((best, r) => Math.max(best, held.get(r.id)), 0);
+    const inScope = (r) => (nodeId == null && projectId == null)
+        || (nodeId != null && r.node_id === Number(nodeId)) || (projectId != null && r.project_id === Number(projectId));
+    const passage = stmt(`
+        SELECT dc.id AS chunk_id, dc.content, d.title AS doc_title, dc.chunk_index, dc.document_id
+        FROM document_chunks dc JOIN live_documents d ON d.id = dc.document_id WHERE dc.id = ?
+    `);
+    return live.filter(r => inScope(r) && held.get(r.id) >= floor)
+        .sort((a, b) => score.get(b.id) - score.get(a.id) || (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0) || a.id - b.id)
+        .slice(0, limit)
+        .map(r => passage.get(r.id));
+}
