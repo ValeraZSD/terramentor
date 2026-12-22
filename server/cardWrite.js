@@ -4,7 +4,7 @@
 // against a double write and turned into evidence alike.
 import db from './database.js';
 import { logScheduleEvent, writesSchedule } from './softDelete.js';
-import { hasAppReview, logReview, normalizeRating, reviewSentAs, undoLastReview, undoReview } from './reviewLog.js';
+import { appReviewsOf, hasAppReview, logReview, normalizeRating, reviewBefore, reviewSentAs, undoLastReview, undoReview } from './reviewLog.js';
 import { cameSince, removeReview } from './reviewReplay.js';
 import { recordCardEvidence } from './cardEvidence.js';
 import { cardEdited, parkedByReport } from './itemReports.js';
@@ -73,14 +73,20 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
     if (writesReview && parkedByReport(before)) {
         return { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } };
     }
-    // An undo sends the card as it was before its rating. An earlier rating that
-    // arrived or was taken back since that copy was made, here or on another
-    // device, is not in it: one that arrived is in the log, and either way the
-    // card no longer counts one review more than the copy. Then the review is
-    // taken out of the log as it now is (server/reviewReplay.js), and the copy is
-    // used only if it is whole and its memory is still the one logged.
-    const outdated = !!taken && (cameSince(taken) || Number(review_count) !== (before.review_count ?? 0) - 1);
-    const rewritten = outdated && ((stability ?? null) !== (taken.stability_before ?? null) || SRS_STATE_FIELDS.some(f => body[f] === undefined));
+    // An undo sends the card as it was before its rating. That copy is out of
+    // date once other ratings have arrived or were taken back since it was made,
+    // here or on another device. Three things tell: the rating found the card
+    // with another stability than the copy's, or at another review; a review came
+    // in after that rating; or the card no longer counts one review more than the
+    // copy. Then the review is taken out of the log as it now is
+    // (server/reviewReplay.js), and the copy is used only if it is whole and of
+    // the card the rating found. A rating dated by a slow clock, before the review
+    // it followed, says nothing of which that was, and one an earlier version
+    // logged tells its time to 43 ms.
+    const strange = !!taken && ((stability ?? null) !== (taken.stability_before ?? null)
+        || (taken.elapsed_days > 0 && !(Math.abs(Date.parse(last_reviewed) - reviewBefore(taken)) <= 100)));
+    const outdated = !!taken && (strange || cameSince(taken) || Number(review_count) !== (before.review_count ?? 0) - 1);
+    const rewritten = strange || (outdated && SRS_STATE_FIELDS.some(f => body[f] === undefined));
     // The schedule is the client's arithmetic. One no scheduler could have set
     // is refused before anything is written (server/scheduleBounds.js), and the
     // memory fields must be finite numbers. This runs after the retry and
@@ -178,8 +184,11 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
             logScheduleEvent(before.id, 'undo', { schedule: stored(), reviewUuid: removed[0] ?? null });
         } else if (updates.length > 0 && writesSchedule(body)) {
             // No review explains a schedule set without a rating, so the event
-            // is its record.
-            logScheduleEvent(before.id, 'set', { schedule: stored() });
+            // is its record. A card started over counts from here: which reviews
+            // came before is written down, for a clock may date a later one
+            // earlier than those (server/reviewReplay.js).
+            const schedule = stored();
+            logScheduleEvent(before.id, 'set', { schedule, uncounted: schedule.review_count === 0 ? appReviewsOf(before.id) : [] });
         }
     })();
     if (isReview && evidence) {

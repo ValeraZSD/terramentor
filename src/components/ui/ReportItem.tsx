@@ -207,7 +207,7 @@ export function ReportedNote({ report, onUndone, onEdit, takeFocus, className }:
         }
     };
     return (
-        <span className={cx('inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300', className)} role="status">
+        <span className={cx('inline-flex items-center gap-1 text-caption text-secondary', className)} role="status">
             <Flag className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
             <span className="whitespace-nowrap">{t('Reported')}</span>
             {/* Worded, not bare icons: a pencil and a curved arrow beside
@@ -233,7 +233,7 @@ export function ReportLink({ className }: { className?: string }) {
     const flag = useContext(ScopeFlag);
     const report = useReportOn(flag?.ref ?? null);
     if (!flag) return null;
-    const line = cx('text-sm text-slate-600 dark:text-slate-400', className);
+    const line = cx('text-help text-secondary', className);
     // One live region for both lines, so a screen reader hears the line
     // change to what the report did once it is filed.
     if (report) return <p aria-live="polite" className={line}>{reportedLine(t, report)}</p>;
@@ -337,17 +337,17 @@ function ReportItemDialog({ itemRef, surface, writer, hideKey, onClose, onReport
                 {target?.item && <ItemQuote item={target.item} kind={target.kind} hideKey={hideKey} />}
                 {/* Who wrote it: said here, where a learner doubting the item looks. */}
                 {writer && (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-caption text-muted">
                         {writer.model ? t('Written by AI ({{model}})', { model: writer.model }) : t('Written by AI')}
                     </p>
                 )}
                 <fieldset>
-                    <legend className="mb-2 text-sm font-medium text-slate-900 dark:text-white">{t("What's wrong with it?")}</legend>
+                    <legend className="mb-2 text-help font-medium text-strong">{t("What's wrong with it?")}</legend>
                     <div className="space-y-1">
                         {REPORT_REASONS.map(r => (
-                            <label key={r} className="flex min-h-10 cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-slate-50 dark:hover:bg-slate-700/50">
+                            <label key={r} className="flex min-h-10 cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-hover">
                                 <Radio name={`report-reason-${group}`} value={r} checked={reason === r} onChange={() => setReason(r)} />
-                                <span className="text-sm text-slate-800 dark:text-slate-100">{reasonLabel(t, r)}</span>
+                                <span className="text-help text-normal">{reasonLabel(t, r)}</span>
                             </label>
                         ))}
                     </div>
@@ -364,14 +364,14 @@ function ReportItemDialog({ itemRef, surface, writer, hideKey, onClose, onReport
                     )}
                 </Field>
                 {target?.canRewrite && (
-                    <label className="flex cursor-pointer items-center gap-3 text-sm text-slate-800 dark:text-slate-100">
+                    <label className="flex cursor-pointer items-center gap-3 text-help text-normal">
                         <Checkbox checked={rewrite} onChange={setRewrite} />
                         {t('Write a new one to replace it')}
                     </label>
                 )}
-                <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, target)}</p>
+                <p className="text-help text-secondary">{reportedLine(t, target)}</p>
                 {failed && (
-                    <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+                    <p role="alert" className="text-help text-danger">
                         {failed === 'none'
                             ? t("Couldn't send the report. Nothing was changed.")
                             : t("Couldn't tell whether the report was sent. Sending it again will not file it twice.")}
@@ -394,7 +394,7 @@ export function ItemQuote({ item, kind, hideKey = false }: { item: Record<string
     const shown = lines.filter(Boolean).map(l => l.replace(/```[\s\S]*?```/g, '…').replace(/\s+/g, ' ').trim());
     if (!shown.length) return null;
     return (
-        <blockquote className="rounded-lg border-s-4 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-900/40 dark:text-slate-200">
+        <blockquote className="rounded-lg border-s-4 border-control bg-inset px-3 py-2 text-help text-normal">
             {shown.map((l, i) => <p key={i} className="line-clamp-3 break-words">{l}</p>)}
         </blockquote>
     );
@@ -405,7 +405,7 @@ function PhotoQuote({ hash, subject }: { hash: string; subject: string }) {
     const { t } = useTranslation();
     if (!/^[a-f0-9]{64}$/.test(hash)) return null;
     return (
-        <div className="flex items-center gap-3 rounded-lg border-s-4 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-900/40 dark:text-slate-200">
+        <div className="flex items-center gap-3 rounded-lg border-s-4 border-control bg-inset px-3 py-2 text-help text-normal">
             <img src={`/api/media/${hash}`} alt={subject || t("Photo to recognise")} className="h-16 w-auto max-w-[8rem] shrink-0 rounded object-cover" />
             {subject && <p className="min-w-0 line-clamp-3 break-words">{subject}</p>}
         </div>
