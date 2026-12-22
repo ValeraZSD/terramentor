@@ -534,6 +534,21 @@ section('9. what a rating of an old version of a card says about its topic');
     const [, newest] = logOf(odd);
     check('one given after it does', evidence().length === 2 && !covered.has(newest.uuid) && JSON.parse(later.metadata).reviews.includes(newest.uuid) && !JSON.parse(later.metadata).reviews.includes(logOf(odd)[0].uuid), JSON.stringify(later?.metadata));
 
+    // The same when the old rating is the one that fills the batch, on a card nothing has happened to since or in its place among newer ones.
+    for (const placed of [false, true]) {
+        const f = topic(`Edited, and an old rating comes last${placed ? ', before a newer one' : ''}`);
+        const batches = () => db.prepare("SELECT score, total, metadata FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard'").all(f);
+        const edited = card({}, f);
+        await call('POST', '/api/item-reports', { ref: `card:${edited}`, reason: 'wrong' });
+        await call('PUT', `/api/ai/flashcards/${edited}`, { front: 'Put right' });
+        for (const c of [placed ? edited : card({}, f), card({}, f), card({}, f)]) await rateLive(c, GOOD);
+        await rateLate(edited, AGAIN, Date.now() - DAY);
+        const early = batches().length;
+        await rateLive(card({}, f), GOOD);
+        const [whole] = batches();
+        check(`…nor does it fill a batch${placed ? ' from its place before a newer one' : ''}`, logOf(edited)[0]?.rating === AGAIN && early === 0 && whole?.total === 4 && whole.score === 4 && !JSON.parse(whole.metadata).reviews.includes(logOf(edited)[0].uuid), `${early} ${JSON.stringify(whole ?? null)}`);
+    }
+
     // The batch is as new as the newest rating in it, not as the one that filled it.
     const d = topic('Dated by the newest');
     const observed = () => db.prepare("SELECT total, created_at AS at FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard'").all(d);
@@ -615,6 +630,8 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const page = card();
     const start = cardOf(page);
     const now = Date.now();
+    const grown = { stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) };
+    const put = (id, body, headers) => call('PUT', `/api/ai/flashcards/${id}`, body, headers);
     const update = computeSrsUpdate(start, 'good', new Date(now));
     await call('PUT', `/api/ai/flashcards/${page}`, update);
     const snapshot = srsSnapshot(start, update.last_reviewed);
@@ -625,7 +642,7 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     check('…and the reply is that card', undo.body?.review_count === 1 && undo.body.last_reviewed === cardOf(page).last_reviewed, undo.text.slice(0, 160));
 
     // The same on a card with a history: the page's copy of it is above anything the log now says.
-    const long = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) });
+    const long = card(grown);
     const begun = cardOf(long);
     await rateLive(long, GOOD, now - 2 * DAY);
     const seen = cardOf(long);
@@ -646,8 +663,20 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const lessOff = offFrom(fewer, expected(none, []));
     check('an earlier rating taken back meanwhile stays taken back', lessUndo.status === 200 && lessOff === null, `${lessUndo.status} ${lessOff}`);
 
+    // One came and another left: the card counts as many as the page expects, and they are not the same ones.
+    const swapped = card(grown);
+    const bottom = cardOf(swapped);
+    await rateLate(swapped, AGAIN, now - 3 * DAY, 'open-8');
+    const swapCopy = cardOf(swapped);
+    const onTop = await rateLive(swapped, GOOD, now);
+    await rateLate(swapped, EASY, now - 2 * DAY, 'open-9');
+    await takeBack(swapped, 'open-8');
+    const swapUndo = await put(swapped, srsSnapshot(swapCopy, onTop.body?.last_reviewed));
+    const swapOff = offFrom(swapped, expected(bottom, [{ t: timeOf('open-9'), rating: EASY }]));
+    check('one that came while another left: the one that came stays', swapUndo.status === 200 && swapOff === null, `${swapUndo.status} ${swapOff}`);
+
     // The page's clock is half an hour ahead: by the times alone the older one left before the newer was given.
-    const fast = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) });
+    const fast = card(grown);
     const untouched = cardOf(fast);
     await rateLate(fast, AGAIN, now - 2 * HOUR, 'open-4');
     const fastCopy = cardOf(fast);
@@ -658,7 +687,7 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     check('…also when the page\'s clock is ahead', fastUndo.status === 200 && fastOff === null, `${fastUndo.status} ${fastOff}`);
 
     // The reply to an undo is lost, and the page sends it again.
-    const lost = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) });
+    const lost = card(grown);
     const lostCopy = cardOf(lost);
     const newest = await rateLive(lost, GOOD, now - HOUR);
     await rateLate(lost, AGAIN, now - 3 * DAY, 'open-5');
@@ -679,8 +708,68 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const bareOff = offFrom(bare, expected(clean, []));
     check('an undo without a copy of the card leaves no hole in it', bareUndo.status === 200 && bareOff === null, `${bareUndo.status} ${bareOff}`);
 
+    // The page rated from a copy made before another device's rating came, so its copy has no trace of that one.
+    const stale = card(grown);
+    const oldCopy = cardOf(stale);
+    await rateLate(stale, GOOD, now - HOUR, 'open-7');
+    const over = await put(stale, computeSrsUpdate(oldCopy, 'good', new Date(now)));
+    const staleUndo = await put(stale, srsSnapshot(oldCopy, over.body?.last_reviewed));
+    const staleOff = offFrom(stale, expected(oldCopy, [{ t: timeOf('open-7'), rating: GOOD }]));
+    check('a rating the page did not know of when it rated is not erased with it', staleUndo.status === 200 && staleOff === null, `${staleUndo.status} ${staleOff}`);
+
+    // Two ratings and both their undos, on a clock half an hour behind: by the times alone the due date set before them came after.
+    const hand = card(grown);
+    await put(hand, { next_review: iso(now + 5 * DAY) });
+    const asSet = cardOf(hand);
+    const undos = [];
+    for (const t of [now - 30 * MIN, now - 29 * MIN]) {
+        const copy = cardOf(hand);
+        undos.unshift(srsSnapshot(copy, (await rateLive(hand, GOOD, t)).body?.last_reviewed));
+    }
+    const undone = [];
+    for (const u of undos) undone.push((await put(hand, u)).status);
+    const handOff = offFrom(hand, expected(asSet, []));
+    check('two ratings taken back one after the other leave the card as it was', undone.join() === '200,200' && handOff === null, `${undone} ${handOff}`);
+
+    // The first send was lost, and it went again under a name, dated by the server. The page knows its own stamp only.
+    for (const [clock, skew] of [['ahead', 5000], ['behind', -5000]]) {
+        const id = card(grown);
+        const copy = cardOf(id);
+        const given = now - MIN + skew;
+        const kept = computeSrsUpdate(copy, 'good', new Date(given));
+        const name = `stamp-${clock}`;
+        await put(id, kept, late(given, name, { sent: Date.now() + skew }));
+        check(`(it is dated by the server, not by the clock that is ${clock})`, logOf(id).length === 1 && logOf(id)[0].reviewed_at !== kept.last_reviewed, logOf(id)[0]?.reviewed_at);
+        const back = await put(id, srsSnapshot(copy, kept.last_reviewed));
+        const backOff = offFrom(id, expected(copy, []));
+        check(`…and taken back by the page's own stamp, clock ${clock}`, back.status === 200 && backOff === null, `${back.status} ${backOff}`);
+        await put(id, kept, late(given, name, { sent: Date.now() + skew }));
+        check('…for good: sent once more, it stays taken back', logOf(id).length === 0, String(logOf(id).length));
+    }
+
+    // The rating itself never arrived; one of another card did, given at the same moment.
+    const [unsent, sent] = [card(grown), card(grown)];
+    await put(sent, computeSrsUpdate(cardOf(sent), 'good', new Date(now)), late(now - 5000, 'stamp-other'));
+    const asWas = JSON.stringify(cardOf(unsent));
+    const nothing = await put(unsent, srsSnapshot(cardOf(unsent), iso(now)));
+    check('an undo of a rating that never arrived finds the card as it should be', nothing.status === 200 && JSON.stringify(cardOf(unsent)) === asWas && eventsOf(unsent, 'undo').length === 0 && logOf(sent).length === 1, `${nothing.status} ${nothing.text.slice(0, 120)}`);
+
+    // The card was put back to an older schedule, and the rating is still in the log.
+    const older = card(grown);
+    const olderCopy = cardOf(older);
+    const kept = await rateLive(older, GOOD);
+    db.prepare('UPDATE flashcards SET last_reviewed = ? WHERE id = ?').run(olderCopy.last_reviewed, older);
+    const stands = await put(older, srsSnapshot(olderCopy, kept.body?.last_reviewed));
+    check('an undo that finds its rating in the log and the card elsewhere is not said to be done', stands.status === 409 && logOf(older).length === 1, `${stands.status} ${logOf(older).length}`);
+    await rateLive(unsent, GOOD);
+    const rated = JSON.stringify([cardOf(unsent), logOf(unsent)]);
+    for (const undo_of of ['garbage', '']) {
+        const vague = await put(unsent, { ...srsSnapshot(JSON.parse(asWas)), undo_of });
+        check(`an undo of ${undo_of ? 'an unreadable time' : 'no time at all'} is refused, not said to be done`, vague.status === 409 && JSON.stringify([cardOf(unsent), logOf(unsent)]) === rated, `${vague.status}`);
+    }
+
     const course = project('Reviewed by an agent');
-    const c = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) }, topic('Words', course));
+    const c = card(grown, topic('Words', course));
     const was = cardOf(c);
     await rateLive(c, GOOD, now - 2 * DAY);
     db.prepare('UPDATE flashcards SET next_review = ? WHERE id = ?').run(iso(now - HOUR), c);
@@ -760,6 +849,25 @@ section('7. the changed log travels to the other computers');
     await takeBack(id, 'sync-1');
     await settle();
     check('…and so is its undo', held(db) === was && held(master) === was && held(other) === was, `\n ${was}\n ${held(db)}\n ${held(master)}\n ${held(other)}`);
+
+    // Another computer takes an earlier rating back, while a page here has rated the card from a copy with that one in it.
+    const shared = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) });
+    const without = cardOf(shared);
+    await rateLate(shared, GOOD, now - 2 * DAY, 'sync-2');
+    await settle();
+    const withIt = cardOf(shared);
+    const here = await rateLive(shared, GOOD);
+    const there = other.prepare('SELECT id FROM flashcards WHERE uuid = ?').get(withIt.uuid).id;
+    other.transaction(() => {
+        const [gone] = other.prepare('DELETE FROM review_log WHERE card_id = ? RETURNING uuid').all(there);
+        other.prepare(`UPDATE flashcards SET ${FIELDS.map(f => `${f} = @${f}`).join(', ')} WHERE id = @id`).run({ ...Object.fromEntries(FIELDS.map(f => [f, without[f]])), id: there });
+        other.prepare("INSERT INTO schedule_events (card_id, kind, schedule, review_uuid, created_at) VALUES (?, 'undo', ?, ?, ?)")
+            .run(there, JSON.stringify(Object.fromEntries(FIELDS.map(f => [f, without[f]]))), gone.uuid, iso(Date.now()));
+    })();
+    await settle();
+    check('(the undo made there has arrived here, under the rating made here)', logOf(shared).length === 1 && cardOf(shared).last_reviewed === here.body?.last_reviewed && cardOf(shared).review_count === without.review_count + 1, `${logOf(shared).length} ${cardOf(shared).review_count}`);
+    const undoHere = await call('PUT', `/api/ai/flashcards/${shared}`, srsSnapshot(withIt, here.body?.last_reviewed));
+    check('an undo made on another computer is not counted back in by one made here', undoHere.status === 200 && logOf(shared).length === 0 && cardOf(shared).review_count === without.review_count, `${undoHere.status} ${logOf(shared).length} ${cardOf(shared).review_count}`);
     master.close(); other.close();
 }
 

@@ -148,9 +148,18 @@ const refused = async (label, body, id = reviewed) => {
     check('  ...with its own message about the clock', clock.body?.field === 'last_reviewed' && clock.body?.reason === 'clock_ahead'
         && clock.body?.messageKey !== ten.body?.messageKey, JSON.stringify(clock.body));
     await refused('a bare set (no rating) of a due date ten years out is refused', { next_review: iso(NOW + 3652 * DAY) });
+    // A page's copy is from before the rating it takes back, so it counts one review less than the card does now.
     const row = rowOf(reviewed);
+    const snap = { ...srs.srsSnapshot(row, row.last_reviewed), review_count: row.review_count - 1 };
     await refused('a restore that invents a memory the card never had is refused',
-        { ...srs.srsSnapshot(row, row.last_reviewed), stability: row.stability * 100, stability_fast: row.stability_fast * 100 });
+        { ...snap, stability: row.stability * 100, stability_fast: row.stability_fast * 100 });
+    const once = mkCard();
+    const untouched = scheduleOf(rowOf(once));
+    await put(once, srs.computeSrsUpdate(rowOf(once), 'good', at));
+    const now = rowOf(once);
+    const miscounted = await put(once, { ...srs.srsSnapshot(now, now.last_reviewed), stability: now.stability * 100, stability_fast: now.stability_fast * 100 });
+    check('one that also miscounts the reviews is not used: the rating goes, and the log says what the card was',
+        miscounted.status === 200 && scheduleOf(rowOf(once)) === untouched && logCount(once) === 0, show(miscounted));
     const fresh = mkCard();
     await refused('a never-reviewed card set due a year from now is refused', { next_review: iso(NOW + 365 * DAY) }, fresh);
     await refused('a never-reviewed card given a stability without a rating is refused', { stability: 30, stability_fast: 3 }, fresh);
@@ -161,7 +170,6 @@ const refused = async (label, body, id = reviewed) => {
         && ease.body?.messageKey !== ten.body?.messageKey && ease.body?.messageKey !== clock.body?.messageKey, JSON.stringify(ease.body));
 
     // Each history ceiling on its own: only the one field is above what the card has had.
-    const snap = srs.srsSnapshot(row, row.last_reviewed);
     let highestFast = 0;
     try {
         highestFast = db.prepare('SELECT MAX(stability_fast_after) AS f FROM review_log WHERE card_id = ?').get(reviewed).f ?? 0;
