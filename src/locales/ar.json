@@ -1439,7 +1439,6 @@
   "AI is off or no model is selected.": "الذكاء الاصطناعي متوقف أو لم يتم اختيار نموذج.",
   "AI is off, so a new one cannot be written now.": "الذكاء الاصطناعي متوقف، لذا لا يمكن كتابة واحد جديد الآن.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "الذكاء الاصطناعي متوقف: يعرض التدفق الدروس المكتوبة مسبقا وملاحظاتك والأسئلة المحفوظة والمراجعات. يمكن تشغيله من الإعدادات ← الذكاء الاصطناعي والنماذج للحصول على دروس جديدة.",
-  "AI model": "نموذج الذكاء الاصطناعي",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "فشل نموذج الذكاء الاصطناعي في توليد الأسئلة. يرجى التأكد من أن خادم النموذج يعمل وأن النموذج متاح. ({{reason}})",
   "AI provider is not available: {{reason}}": "مزوّد الذكاء الاصطناعي غير متاح: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "أعاد الذكاء الاصطناعي ردا مشوها. يرجى إعادة المحاولة، فربما ولد النموذج بيانات غير صالحة. ({{reason}})",

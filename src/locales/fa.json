@@ -767,7 +767,6 @@
   "AI is off or no model is selected.": "هوش مصنوعی خاموش است یا مدلی انتخاب نشده است.",
   "AI is off, so a new one cannot be written now.": "هوش مصنوعی خاموش است، بنابراین اکنون نمی‌توان مورد جدیدی نوشت.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "هوش مصنوعی خاموش است: فید درس‌های از قبل نوشته‌شده، یادداشت‌های شما، پرسش‌های ذخیره‌شده و مرورها را نشان می‌دهد. برای درس‌های جدید، آن را در تنظیمات ← هوش مصنوعی و مدل‌ها روشن کنید.",
-  "AI model": "مدل هوش مصنوعی",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "مدل هوش مصنوعی نتوانست پرسش‌ها را تولید کند. بررسی کنید که سرور مدل هوش مصنوعی شما در حال اجرا و مدل در دسترس باشد. ({{reason}})",
   "AI provider is not available: {{reason}}": "ارائه‌دهنده هوش مصنوعی در دسترس نیست: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "هوش مصنوعی پاسخ نامعتبر برگرداند. دوباره تلاش کنید — ممکن است مدل داده نادرستی تولید کرده باشد. ({{reason}})",

@@ -23,8 +23,8 @@ const STATUS_WAIT_MS = 2000;  // an answer later than this would push down a les
  * Shown only where all of it holds: this library came through the welcome with
  * the question still open (`about_you_ask`), nothing is written yet, a lesson
  * has been read, and a model answers, since the text is for the model alone.
- * All of it is read once, as Today opens, and a slow status leaves the card for
- * the next visit: nothing on the page moves while it is being read.
+ * All of it is read once, as Today opens; a status slower than two seconds
+ * leaves the card for the next visit, so it never arrives long into a lesson.
  */
 export default function AboutYouCard() {
     const { t } = useTranslation();
@@ -70,6 +70,14 @@ export default function AboutYouCard() {
 
     if (!show) return null;
 
+    const undo = async () => {
+        try { await api.setSetting(ASK_KEY, 'true'); } catch {
+            addToast('error', t("Couldn't undo that"));
+            return;
+        }
+        focusOnReturn.current = true;
+        setShow(true);
+    };
     const dismiss = async () => {
         setShow(false);
         try { await api.setSetting(ASK_KEY, 'false'); } catch {
@@ -78,17 +86,7 @@ export default function AboutYouCard() {
             addToast('error', t("Could not save"));
             return;
         }
-        addToast('info', t("You can write it any time in Settings → Learning."), undefined, {
-            label: t("Undo"),
-            run: async () => {
-                try { await api.setSetting(ASK_KEY, 'true'); } catch {
-                    addToast('error', t("Couldn't undo that"));
-                    return;
-                }
-                focusOnReturn.current = true;
-                setShow(true);
-            },
-        });
+        addToast('info', t("You can write it any time in Settings → Learning."), undefined, { label: t("Undo"), run: undo });
     };
 
     const save = async () => {
@@ -98,7 +96,13 @@ export default function AboutYouCard() {
         try {
             // Another tab or a chat may have written it since Today opened.
             const before = String((await api.getSettings()).user_profile ?? '').trim();
-            const next = (before ? `${before}\n${mine}` : mine).slice(0, PROFILE_MAX);
+            const next = before ? `${before}\n${mine}` : mine;
+            // Never cut: the words stay here, and the learner says what goes.
+            if (next.length > PROFILE_MAX) {
+                addToast('error', t("About you is full. Remove a line in Settings, Learning, then add this one."));
+                setSaving(false);
+                return;
+            }
             await api.setSetting('user_profile', next);
             noteAboutYou(next);
         } catch (e) {

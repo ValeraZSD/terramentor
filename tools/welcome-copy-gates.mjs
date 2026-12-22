@@ -418,6 +418,9 @@ for (const [why, rows, status] of [
     await c.press('Save');
     check('a save that failed keeps the words and says so', c.field()?.value.includes('nursing') && c.toasts().some(x => x.type === 'error') && !c.store.user_profile);
     c.failWrites(false);
+    c.store.user_profile = 'x'.repeat(2990);
+    await c.press('Save');
+    check('Save never cuts: with no room left the words stay and nothing is written', c.field()?.value.includes('nursing') && c.store.user_profile === 'x'.repeat(2990) && c.toasts().some(x => /About you is full/.test(x.title ?? x.message ?? JSON.stringify(x))));
     // Written from another tab since Today opened: added to, never replaced.
     c.store.user_profile = 'I study in the evenings.';
     await c.press('Save');

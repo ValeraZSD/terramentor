@@ -586,7 +586,7 @@ export default function ProjectsGrid() {
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
                                 {t("Create your first course to get started")}
                             </p>
-                            <Button variant="primary" size="lg" className="mt-5" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
                                 {t("New course")}
                             </Button>
                         </div>

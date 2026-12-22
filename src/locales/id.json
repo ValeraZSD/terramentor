@@ -599,7 +599,6 @@
   "AI is off or no model is selected.": "AI dimatikan atau belum ada model yang dipilih.",
   "AI is off, so a new one cannot be written now.": "AI dimatikan, jadi yang baru belum dapat dibuat sekarang.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "AI dimatikan: umpan menampilkan pelajaran yang sudah ditulis, catatan Anda, pertanyaan tersimpan, dan pengulangan. Aktifkan di Pengaturan → AI & Model untuk membuat pelajaran baru.",
-  "AI model": "Model AI",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "Model AI gagal membuat pertanyaan. Pastikan server model AI Anda berjalan dan modelnya tersedia. ({{reason}})",
   "AI provider is not available: {{reason}}": "Penyedia AI tidak tersedia: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "AI mengembalikan respons dengan format yang rusak. Coba lagi — model mungkin menghasilkan data tidak valid. ({{reason}})",

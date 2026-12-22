@@ -1103,7 +1103,6 @@
   "AI is off or no model is selected.": "ШІ вимкнено або модель не вибрано.",
   "AI is off, so a new one cannot be written now.": "ШІ вимкнено, тож новий зараз написати не можна.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "ШІ вимкнено: у стрічці — уже написані уроки, ваші нотатки, збережені запитання й повторення. Увімкніть його в Налаштуваннях → ШІ та моделі, щоб отримувати нові уроки.",
-  "AI model": "Модель ШІ",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "Не вдалося згенерувати запитання штучним інтелектом. Перевірте, чи працює ваш сервер AI-моделі та чи доступна модель. ({{reason}})",
   "AI provider is not available: {{reason}}": "Постачальник ШІ недоступний: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "Штучний інтелект повернув некоректну відповідь. Спробуйте ще раз — модель могла згенерувати невалідні дані. ({{reason}})",

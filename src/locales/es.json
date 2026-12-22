@@ -935,7 +935,6 @@
   "AI is off or no model is selected.": "La IA está desactivada o no hay ningún modelo seleccionado.",
   "AI is off, so a new one cannot be written now.": "La IA está desactivada, así que ahora no se puede escribir uno nuevo.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "La IA está desactivada: el feed muestra las lecciones ya escritas, tus notas, las preguntas guardadas y los repasos. Actívala en Ajustes → IA y Modelos para tener lecciones nuevas.",
-  "AI model": "Modelo de IA",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "El modelo de IA no pudo generar preguntas. Verifica que tu servidor de IA esté en ejecución y que el modelo esté disponible. ({{reason}})",
   "AI provider is not available: {{reason}}": "El proveedor de IA no está disponible: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "La IA devolvió una respuesta malformada. Inténtalo de nuevo: el modelo puede haber generado datos inválidos. ({{reason}})",

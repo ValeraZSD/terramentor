@@ -1103,7 +1103,6 @@
   "AI is off or no model is selected.": "ИИ отключён или модель не выбрана.",
   "AI is off, so a new one cannot be written now.": "ИИ выключен, поэтому новый сейчас не написать.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "ИИ выключен: в ленте — уже написанные уроки, ваши заметки, сохранённые вопросы и повторения. Включите его в разделе Настройки → ИИ и модели, чтобы получать новые уроки.",
-  "AI model": "Модель ИИ",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "Не удалось сгенерировать вопросы ИИ-моделью. Проверьте, запущен ли сервер ИИ-модели и доступна ли модель. ({{reason}})",
   "AI provider is not available: {{reason}}": "Провайдер ИИ недоступен: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "ИИ вернул некорректный ответ. Повторите попытку — модель могла сгенерировать недействительные данные. ({{reason}})",

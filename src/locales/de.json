@@ -767,7 +767,6 @@
   "AI is off or no model is selected.": "KI ist ausgeschaltet oder es ist kein Modell ausgewählt.",
   "AI is off, so a new one cannot be written now.": "KI ist aus, daher kann jetzt keine neue geschrieben werden.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "Die KI ist aus: Der Feed zeigt bereits geschriebene Lektionen, deine Notizen, gespeicherte Fragen und Wiederholungen. Schalte sie unter Einstellungen → KI & Modelle ein, um neue Lektionen zu bekommen.",
-  "AI model": "KI-Modell",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "Das KI-Modell konnte keine Fragen generieren. Prüfe, ob dein KI-Modellserver läuft und das Modell verfügbar ist. ({{reason}})",
   "AI provider is not available: {{reason}}": "Der KI-Anbieter ist nicht verfügbar: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "KI gab eine fehlerhafte Antwort zurück. Versuche es erneut — das Modell könnte ungültige Daten generiert haben. ({{reason}})",

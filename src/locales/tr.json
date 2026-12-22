@@ -767,7 +767,6 @@
   "AI is off or no model is selected.": "Yapay zekâ kapalı veya model seçilmedi.",
   "AI is off, so a new one cannot be written now.": "Yapay zekâ kapalı, bu yüzden şu anda yenisi yazılamıyor.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "Yapay zekâ kapalı: akış zaten yazılmış dersleri, notlarınızı, kayıtlı soruları ve tekrarları gösterir. Yeni dersler için Ayarlar → Yapay zekâ ve modeller bölümünden açın.",
-  "AI model": "Yapay zekâ modeli",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "Yapay zekâ modeli soru üretemedi. Model sunucunuzun çalıştığını ve modelin kullanılabilir olduğunu kontrol edin. ({{reason}})",
   "AI provider is not available: {{reason}}": "Yapay zekâ sağlayıcısı kullanılamıyor: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "Yapay zekâ bozuk bir cevap döndürdü. Tekrar deneyin; model geçersiz veri üretmiş olabilir. ({{reason}})",

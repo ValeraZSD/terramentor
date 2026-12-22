@@ -599,7 +599,6 @@
   "AI is off or no model is selected.": "AI가 꺼져 있거나 선택된 모델이 없어요.",
   "AI is off, so a new one cannot be written now.": "AI가 꺼져 있어서 지금은 새로 작성할 수 없어요.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "AI가 꺼져 있어요. 피드에는 이미 작성된 레슨, 메모, 저장된 문제, 복습만 표시돼요. 새 레슨을 만들려면 설정 → AI 및 모델에서 켜 주세요.",
-  "AI model": "AI 모델",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "AI 모델이 문제를 생성하지 못했어요. AI 모델 서버가 실행 중인지, 모델을 사용할 수 있는지 확인해 주세요. ({{reason}})",
   "AI provider is not available: {{reason}}": "AI 공급자를 사용할 수 없어요: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "AI가 잘못된 형식의 응답을 반환했어요. 다시 시도해 주세요 — 모델이 유효하지 않은 데이터를 생성했을 수 있어요. ({{reason}})",

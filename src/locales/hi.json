@@ -767,7 +767,6 @@
   "AI is off or no model is selected.": "AI बंद है या कोई मॉडल चुना नहीं गया है।",
   "AI is off, so a new one cannot be written now.": "AI बंद है, इसलिए अभी नया नहीं लिखा जा सकता।",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "AI बंद है: फ़ीड में पहले से लिखे गए पाठ, आपके नोट, सहेजे गए प्रश्न और दोहराव दिखते हैं। नए पाठों के लिए सेटिंग्स → AI और मॉडल में इसे चालू करें।",
-  "AI model": "AI मॉडल",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "AI मॉडल प्रश्न बनाने में विफल रहा। जाँचें कि आपका AI मॉडल सर्वर चल रहा है और मॉडल उपलब्ध है। ({{reason}})",
   "AI provider is not available: {{reason}}": "AI प्रदाता उपलब्ध नहीं है: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "AI ने गलत प्रारूप में उत्तर लौटाया। फिर प्रयास करें — संभव है मॉडल ने अमान्य डेटा बनाया हो। ({{reason}})",

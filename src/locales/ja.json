@@ -599,7 +599,6 @@
   "AI is off or no model is selected.": "AI がオフになっているか、モデルが選択されていません。",
   "AI is off, so a new one cannot be written now.": "AI がオフのため、今は新しく作成できません。",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "AI はオフです。フィードには作成済みのレッスン、メモ、保存した問題、復習が表示されます。新しいレッスンを作るには、設定 → AIとモデルでオンにしてください。",
-  "AI model": "AIモデル",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "AIモデルが質問を生成できませんでした。AIモデルサーバーが稼働しており、モデルが利用可能かご確認ください。（{{reason}}）",
   "AI provider is not available: {{reason}}": "AI プロバイダーが利用できません: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "AIから不正な形式のレスポンスが返されました。もう一度お試しください。モデルが無効なデータを生成した可能性があります。（{{reason}}）",

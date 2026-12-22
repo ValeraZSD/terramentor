@@ -767,7 +767,6 @@
   "AI is off or no model is selected.": "AI staat uit of er is geen model geselecteerd.",
   "AI is off, so a new one cannot be written now.": "AI staat uit, dus er kan nu geen nieuwe worden geschreven.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "AI staat uit: de feed toont lessen die al geschreven zijn, je notities, opgeslagen vragen en herhalingen. Zet het aan in Instellingen → AI & Modellen voor nieuwe lessen.",
-  "AI model": "AI-model",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "AI-model kon geen vragen genereren. Controleer of je AI-modelserver draait en het model beschikbaar is. ({{reason}})",
   "AI provider is not available: {{reason}}": "AI-aanbieder is niet beschikbaar: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "AI gaf een ongeldige respons terug. Probeer opnieuw — het model heeft mogelijk ongeldige data gegenereerd. ({{reason}})",

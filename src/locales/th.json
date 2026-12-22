@@ -599,7 +599,6 @@
   "AI is off or no model is selected.": "AI ปิดอยู่หรือยังไม่ได้เลือกโมเดล",
   "AI is off, so a new one cannot be written now.": "AI ปิดอยู่ จึงยังไม่สามารถสร้างรายการใหม่ได้ตอนนี้",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "AI ปิดอยู่: ฟีดจะแสดงเฉพาะบทเรียนที่เขียนไว้แล้ว โน้ตของคุณ คำถามที่บันทึกไว้ และการทบทวน เปิดใช้งานได้ใน การตั้งค่า → AI และโมเดล เพื่อสร้างบทเรียนใหม่",
-  "AI model": "โมเดล AI",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "โมเดล AI สร้างคำถามไม่สำเร็จ ตรวจสอบว่าเซิร์ฟเวอร์โมเดล AI กำลังทำงานอยู่และโมเดลพร้อมใช้งาน ({{reason}})",
   "AI provider is not available: {{reason}}": "ผู้ให้บริการ AI ไม่พร้อมใช้งาน: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "AI ส่งคำตอบกลับมาในรูปแบบไม่ถูกต้อง ลองใหม่อีกครั้ง — โมเดลอาจสร้างข้อมูลที่ไม่สมบูรณ์ ({{reason}})",

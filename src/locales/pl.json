@@ -1103,7 +1103,6 @@
   "AI is off or no model is selected.": "AI jest wyłączone albo nie wybrano modelu.",
   "AI is off, so a new one cannot be written now.": "AI jest wyłączona, więc nie można teraz napisać nowego.",
   "AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.": "SI jest wyłączona: feed pokazuje już napisane lekcje, twoje notatki, zapisane pytania i powtórki. Włącz ją w Ustawienia → AI i modele, aby dostawać nowe lekcje.",
-  "AI model": "Model AI",
   "AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})": "Model AI nie wygenerował pytań. Sprawdź, czy serwer modelu AI działa i czy model jest dostępny. ({{reason}})",
   "AI provider is not available: {{reason}}": "Dostawca AI jest niedostępny: {{reason}}",
   "AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})": "AI zwrócił niepoprawną odpowiedź. Spróbuj ponownie — model mógł wygenerować nieprawidłowe dane. ({{reason}})",
