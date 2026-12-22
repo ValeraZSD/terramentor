@@ -36,6 +36,7 @@
 //      question by uuid; a cancelled vetting leaves the rest stamped for the
 //      chain; an imported question is stamped only when its file says
 //      `unchecked`;
+//      a quiz somebody waits for replaces each question that fails (7b);
 //   8. capture's enrichment questions are stamped pending, due at once.
 //
 // `--server <dir>` runs the same assertions against another copy of server/
@@ -382,6 +383,82 @@ check('...where the background chain picks them up once the wait is over',
 check('a question a person wrote (an import) is stored unstamped; one a file marks unchecked is stamped pending',
     !!trust?.importedQuestion && !trust.importedQuestion(mc('Hand-written')).unverified && trust.importedQuestion({ ...mc('Marked'), unchecked: true }).unverified?.tries === 0
     && !('unchecked' in trust.importedQuestion({ ...mc('Marked'), unchecked: true })));
+
+// ---- 7b. a quiz somebody waits for replaces what fails ----------------------------------
+console.log('\n--- 7b. written question by question: a failed one is replaced, and nothing half checked is drawn ---');
+const { writeCheckedQuiz } = await import(B + 'quizWriter.js');
+let wseq = 0;
+/** One run against scripted replies: `rounds[i]` is the i-th reply's questions, or the error it ends in. */
+async function writeRun(rounds, { target = 4, together = true, signal, during } = {}) {
+    const nodeId = mkNode(bankProject, `Written ${++wseq}`, 20 + wseq);
+    const asks = [], steps = [];
+    let quiz = null, error = null, drawnEarly = 0;
+    try {
+        quiz = await writeCheckedQuiz({
+            nodeId, target, questionType: 'both', together, signal,
+            write: async (ask) => {
+                asks.push(ask);
+                during?.({ nodeId, round: asks.length });
+                const reply = rounds[asks.length - 1] ?? [];
+                if (reply instanceof Error) throw reply;
+                const text = JSON.stringify(reply.map(s => mc(`${s} [w${wseq}]: what is {2} + "2"?`)));
+                for (let i = 0; i < text.length; i += 37) { ask.onText(text.slice(i, i + 37)); await new Promise(r => setImmediate(r)); }
+                return text;
+            },
+            onStep: (s) => { steps.push(s); drawnEarly += drawFromNode(nodeId, 10).questions.length; during?.({ nodeId, step: s }); },
+        });
+    } catch (e) { error = e; }
+    const row = db.prepare('SELECT questions FROM live_quizzes WHERE node_id = ?').get(nodeId);
+    const bank = row ? JSON.parse(row.questions) : null;
+    const back = steps.some((s, i) => i && (s.written < steps[i - 1].written || s.ready < steps[i - 1].ready || s.total !== target || s.written > target || s.ready > target));
+    return { nodeId, asks, steps, quiz, error, bank, drawnEarly, back, counts: asks.map(a => a.count).join(), good: bank?.filter(q => !q.unverified).length ?? 0 };
+}
+const said = (w) => JSON.stringify({ counts: w.counts, bank: w.bank?.map(q => [q.question.slice(0, 12), !!q.unverified]), error: w.error?.message, last: w.steps.at(-1) });
+const GOOD3 = ['CONFIRM a', 'DISPUTE b', 'CONFIRM c', 'CONFIRM d'];
+
+for (const together of [true, false]) {
+    verifierCalls.clear();
+    const w = await writeRun([GOOD3, ['CONFIRM e']], { together });
+    const last = w.steps.at(-1);
+    check(`a failed question is replaced: only the missing one is asked for (checked ${together ? 'while' : 'after'} writing)`,
+        w.counts === '4,1' && w.good === 4 && w.bank.length === 4 && !w.bank.some(q => q.question.startsWith('DISPUTE')), said(w));
+    check('...the writer is told what the quiz has and what failed, each question is checked once, and the count never goes back',
+        w.asks[1].more.written.length === 4 && w.asks[1].more.failed.length === 1 && w.asks[1].more.failed[0].question.startsWith('DISPUTE b')
+        && [...verifierCalls.values()].reduce((a, b) => a + b, 0) === 5 && !w.back && last.written === 4 && last.ready === 4, said(w) + JSON.stringify([...verifierCalls]));
+    check('...and not one of them could be drawn before the end', w.drawnEarly === 0 && drawFromNode(w.nodeId, 10).questions.length === 4, String(w.drawnEarly));
+    check(together ? '...with the first ones ready before the last is written' : '...with none checked before all are written',
+        w.steps.some(s => s.ready > 0 && s.written < 4) === together, JSON.stringify(w.steps));
+}
+{
+    const w = await writeRun([GOOD3, ['DISPUTE e'], ['CONFIRM f']]);
+    check('a replacement that fails is replaced too', w.counts === '4,1,1' && w.good === 4 && w.bank.length === 4, said(w));
+    const short = await writeRun([GOOD3, ['DISPUTE e'], ['DISPUTE f'], ['CONFIRM g']]);
+    check('...but not for ever: two more rounds, then the questions that passed are the quiz', short.counts === '4,1,1' && short.good === 3 && short.bank.length === 3 && !short.error, said(short));
+    const broken = await writeRun([GOOD3, new Error('stub: the writer went away')]);
+    check('a replacement call that fails costs nothing that passed', !broken.error && broken.good === 3 && broken.bank.length === 3, said(broken));
+    const none = await writeRun([['DISPUTE a', 'DISPUTE b'], ['DISPUTE c', 'DISPUTE d'], ['DISPUTE e', 'DISPUTE f']], { target: 2 });
+    check('every question failing in every round says so and leaves no bank', none.asks.length === 3 && /failed the answer check/.test(none.error?.message) && none.bank === null, said(none));
+    const silent = await writeRun([['SILENT a', 'SILENT b', 'SILENT c', 'SILENT d'], ['CONFIRM e']]);
+    check('a verifier that answers about none is asked about no more: all kept, all stamped', silent.asks.length === 1 && silent.bank?.length === 4 && silent.good === 0 && silent.steps.at(-1).ready === 0, said(silent));
+    const flaky = await writeRun([['SILENT a', 'DISPUTE b', 'CONFIRM c', 'CONFIRM d'], ['CONFIRM e']]);
+    check('...while one missing verdict among others does not stop a replacement', flaky.counts === '4,1' && flaky.good === 3 && flaky.bank.length === 4, said(flaky));
+    const few = await writeRun([['CONFIRM a', 'CONFIRM b'], ['CONFIRM c', 'CONFIRM d', 'CONFIRM e']]);
+    check('a writer that stops short is asked for the rest, and one that writes more than the rest is cut', few.counts === '4,2' && few.good === 4 && few.bank.length === 4 && !few.back, said(few));
+    const many = await writeRun([['CONFIRM a', 'CONFIRM b', 'CONFIRM c', 'DISPUTE d', 'CONFIRM e', 'CONFIRM f']]);
+    check('one that wrote more at first needs no replacement', many.asks.length === 1 && many.good === 5 && !many.back, said(many));
+    const twin = await writeRun([['CONFIRM a', 'CONFIRM a', 'CONFIRM b', 'CONFIRM c'], ['CONFIRM b'], ['CONFIRM d']]);
+    check('a question written twice is kept once, and a replacement that repeats one is asked for again', twin.counts === '4,1,1' && twin.good === 4 && new Set(twin.bank.map(q => q.question)).size === 4, said(twin));
+}
+{
+    const mid = new AbortController();
+    const w = await writeRun([GOOD3, ['CONFIRM e']], { signal: mid.signal, during: ({ step }) => { if (step?.ready === 2) mid.abort(); } });
+    check('cancelled while checking: it throws, and what was not decided stays stamped', !!w.error && w.asks.length === 1 && w.bank?.some(q => q.unverified?.tries === 0), said(w));
+    const late = new AbortController();
+    const r = await writeRun([GOOD3, new Error('aborted')], { signal: late.signal, during: ({ round }) => { if (round === 2) late.abort(); } });
+    check('cancelled while a replacement is written: it throws, and the three that passed are kept', !!r.error && r.good === 3 && r.bank.length === 3, said(r));
+    const gone = await writeRun([GOOD3, ['CONFIRM e']], { during: ({ nodeId, round }) => { if (round === 2) db.prepare('DELETE FROM quizzes WHERE node_id = ?').run(nodeId); } });
+    check('a quiz deleted meanwhile is not written back', !!gone.error && gone.bank === null, said(gone));
+}
 
 // ---- 9. a verdict written after the working ---------------------------------------------
 // A lesson question was stamped "verifier
