@@ -26,11 +26,11 @@ import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
 import ScrollMeter from './ScrollMeter';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
-const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
+const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'scene3d', 'widget']);
 // Kinds whose stage holds controls (an animation's pause button, a sketch, a
 // widget): `role="img"` would make every control inside it presentational,
 // so these stages are a named group instead.
-const INTERACTIVE_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'widget']);
+const INTERACTIVE_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'scene3d', 'widget']);
 // A function graph holds its key's Values button and fields, except in a
 // question, where it is drawn without them (renderPlot).
 const stageHoldsControls = (kind: string, surface?: string) =>
@@ -40,7 +40,9 @@ const stageHoldsControls = (kind: string, surface?: string) =>
 // first loop to nobody when it was further down a lesson, and met a reader
 // who scrolled to it halfway through. A graph, a diagram or a widget never
 // moves on its own, so it is never held.
-const STILL_KINDS = new Set(['animation', 'p5']);
+// A 3D scene is held only when it moves (renderScene3d): one that stands still
+// is there to be turned at once.
+const STILL_KINDS = new Set(['animation', 'p5', 'scene3d']);
 
 /**
  * The text twin, for a screen reader and an agent reading the page: the
@@ -372,6 +374,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      * model call can fix that, so none is made or offered.
      */
     const [appFault, setAppFault] = useState(false);
+    /** The fault is the device's: it cannot draw 3D at all, and a reload will not change that. */
+    const [noWebgl, setNoWebgl] = useState(false);
     /** The last repair's answer did not draw either, so the original stayed. */
     const [fixFailed, setFixFailed] = useState(false);
     const [repairing, setRepairing] = useState(false);
@@ -1083,6 +1087,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 setStatus('ok');
                 setError('');
                 setAppFault(false);
+                setNoWebgl(false);
                 setFixFailed(false);
                 setProgressMsg(null);
             })
@@ -1094,6 +1099,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 setProgressMsg(null);
                 // Only the verdict below may call this failure the app's.
                 setAppFault(false);
+                setNoWebgl(false);
                 if (isUndrawnError(e)) {
                     // Nothing failed: the build is waiting for consent (or
                     // was declined unasked, and says why). No repair either —
@@ -1105,6 +1111,15 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 }
                 const message = e instanceof Error ? e.message : String(e);
                 const render = loadedRender as VisualRenderer | null;
+                if (/^NOWEBGL\b/.test(message)) {
+                    // The device cannot draw 3D at all (renderScene3d.ts): no
+                    // drawing can fix that, so no repair and no model call.
+                    setAppFault(true);
+                    setNoWebgl(true);
+                    setStatus('error');
+                    setError(message.replace(/^NOWEBGL:\s*/, ''));
+                    return;
+                }
                 if (!render) {
                     // The renderer's own module never loaded: nothing the
                     // spec holds can be at fault, so no repair. The next
@@ -1198,7 +1213,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const sourceIsBrief = isVisualBrief(kind, code) || (kind === 'widget' && !!drawnSpec);
     const drawnLabel = kind === 'p5' ? tr("Sketch (p5.js)")
         : kind === 'widget' ? tr("Built widget (HTML)")
-            : tr("Drawing (SVG)");
+            : kind === 'scene3d' ? tr("3D model (three.js)")
+                : tr("Drawing (SVG)");
 
     const label = tr(VISUAL_KIND_LABELS[kind] ?? kind);
     // `?.`: the suites' stand-in `useTranslation` returns `t` alone.
@@ -1344,7 +1360,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             {status === 'error' && (
                 <div className="flex items-start gap-2 px-4 py-2 text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200/60 dark:border-amber-800/40">
                     <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-                    {appFault ? (
+                    {noWebgl ? (
+                        // Not the app's fault and not the drawing's: a reload
+                        // would not help, the browser's own settings might.
+                        <span className="break-words flex-1">
+                            {tr("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.")}
+                        </span>
+                    ) : appFault ? (
                         // The renderer's words stay on screen: they are what a
                         // bug report needs, and the only clue to WHICH fault.
                         <span className="break-words flex-1">
