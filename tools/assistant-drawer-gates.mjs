@@ -855,6 +855,16 @@ section('a question the learner asked in search goes out by itself, once, when i
             s.p.close();
         }
         {
+            // Picked twice: the second read answers, then the first one fails.
+            const s = await start();
+            await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, list); await s.p.answer(/conversations\/7\/messages$/, json([]));
+            for (let i = 0; i < 2; i++) { await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list); await s.p.fire(s.p.button(/Waves/), 'click'); }
+            await s.p.answer(/conversations\/8\/messages$/, good, { last: true });
+            await s.p.answer(/conversations\/8\/messages$/, broken);
+            check('one picked twice stays on screen when only the first read fails', s.p.text().includes('the tide'));
+            s.p.close();
+        }
+        {
             // The first read fails late, after another conversation was picked and read.
             const s = await start();
             await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, list);

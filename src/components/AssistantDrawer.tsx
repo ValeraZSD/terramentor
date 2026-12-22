@@ -679,7 +679,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const conversationIdRef = useRef<number | null>(null);
     /** Set once anything has chosen a conversation, so the first-open load does not override it. */
     const chosenRef = useRef(false);
-    /** What a send would join has not been read: set while the panel's first conversation, or a picked one, is on its way, and left set when that first read fails. A read, a new chat or a send clears it. */
+    /** What a send would join has not been read: set while the panel's first conversation, or a picked one, is on its way, and left set when that first read fails. A read, a send or any switch of conversation clears it (a pick sets it again). */
     const unreadRef = useRef(false);
     const switchTo = useCallback((id: number | null) => {
         conversationIdRef.current = id;
@@ -1025,10 +1025,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         api.getConversations()
             .then(rows => {
                 setConversations(rows);
-                if (!chosenRef.current) { switchTo(rows[0]?.id ?? null); unreadRef.current = true; }
+                if (!chosenRef.current) switchTo(rows[0]?.id ?? null);
+                unreadRef.current = conversationIdRef.current != null;
                 return loadHistory();
             })
-            .then(rows => { if (rows) unreadRef.current = false; })
             // An empty assistant is a fine degraded state — but let a NEXT open
             // retry, so a transient network failure isn't permanent.
             .catch(() => { historyLoadedRef.current = false; })
@@ -1588,6 +1588,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const target = typeof active.meta?.conversationId === 'number' ? active.meta.conversationId : conversationIdRef.current;
         if (target !== conversationIdRef.current) {
             switchTo(target);
+            unreadRef.current = target != null;
             setShowList(false);
             setTurnError(null);
             setFoundWords(null);
@@ -2154,7 +2155,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         loadHistory(c.id)
             .catch(e => {
                 addToast('error', tr("Could not open the conversation"), e.message);
-                if (conversationIdRef.current !== c.id) return;
+                // Read meanwhile by a second pick of it: it stays.
+                if (conversationIdRef.current !== c.id || !unreadRef.current) return;
                 // One asked meanwhile was for the conversation that did not open.
                 setAsking(null);
                 switchTo(prevId);
