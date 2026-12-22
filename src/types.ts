@@ -765,6 +765,9 @@ export interface AITaskProgress {
     percent: number | null;
     phase: string | null;
     message: string | null;
+    /** The i18next key `message` was filled from, and its values: drawn with progressLine() (src/utils/serverText.ts). */
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
     /**
      * Milliseconds left, where the JOB itself can measure it (bulk generation
      * times its own calls on this machine's model). Null everywhere else — the
@@ -2100,6 +2103,8 @@ export interface EvidenceTrail {
     status: string;
     projectKind: 'curriculum' | 'deck';
     threshold: number;
+    /** Whether proof is asked for here (Settings → Learning). Absent from an older server. */
+    gateMode?: 'off' | 'advisory' | 'enforced';
     estimate: {
         level: EstimateLevel;
         /** 0..1, what every learner-facing reader prints; null with no estimate. */

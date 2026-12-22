@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Gauge, History, ListChecks, Repeat } from 'lucide-react';
 import { api, EVIDENCE_CHANGED } from '../../api';
+import { barLine } from './barLine';
 import type { EstimateLevel, EvidenceRow, EvidenceTrail, ShakyQuestion } from '../../types';
 import { uiLocale } from '../../utils/locale';
 import { k } from '../../i18n';
@@ -180,7 +181,7 @@ function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
                                 ? t("The app was {{pct}}% sure when you last answered it", { pct: pct(value) })
                                 : t("The app is {{pct}}% sure you know it", { pct: pct(value) })}
                         {/* The line goes with the bar: a fading topic has none and is already proven. */}
-                        {bar && !deck && <> · {t("{{bar}}% counts as proven", { bar: pct(trail.threshold) })}</>}
+                        {bar && !deck && <> · {barLine(t, trail)}</>}
                     </p>
                     {lifted && estimate.answersScore != null && (
                         <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">

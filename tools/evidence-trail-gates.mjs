@@ -204,6 +204,26 @@ try {
     check('six wrong, then 4 of 5 on a check: "proven", by the check, with its number under the bar', t.estimate.level === 'proven' && t.estimate.byCheck === true && t.estimate.score < t.threshold && t.threshold === 0.95, JSON.stringify(t));
     check('…and a topic proven by its estimate is not marked byCheck', (await trail(many)).estimate.byCheck !== true || (await trail(many)).estimate.score < 0.85);
 
+    console.log('\n--- 4b. what the line under the bar says, by whether proof is asked for ---');
+    const lines = {};
+    let barLine = null;
+    try {
+        const { build } = await import('esbuild');
+        const outfile = join(scratch, 'barLine.mjs');
+        await build({ entryPoints: [join(ROOT, 'src/components/evidence/barLine.ts')], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
+        ({ barLine } = await import(pathToFileURL(outfile).href));
+    } catch { /* every case below fails by itself */ }
+    for (const mode of ['off', 'advisory', 'enforced']) {
+        db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('mastery_gate_mode', ?)").run(mode);
+        const read = await trail(halfway);
+        lines[mode] = [read.gateMode, barLine?.((s) => s, read)];
+    }
+    db.prepare("DELETE FROM settings WHERE key = 'mastery_gate_mode'").run();
+    const free = '{{bar}}% counts as proven, but you can mark the topic done at any time';
+    check('off and advisory say the topic can be marked done anyway; only "require proof" says no more',
+        JSON.stringify(lines) === JSON.stringify({ off: ['off', free], advisory: ['advisory', free], enforced: ['enforced', '{{bar}}% counts as proven'] }), JSON.stringify(lines));
+    check('…and a topic already done is not told it can be marked done', barLine?.((s) => s, { gateMode: 'off', status: 'completed', threshold: 0.85 }) === '{{bar}}% counts as proven');
+
     console.log('\n--- 5. a head start, and practice ---');
     const seeded = addNode(course, 'Prisms');
     applySeededPrior(seeded, 'placement', 0.52, []);
