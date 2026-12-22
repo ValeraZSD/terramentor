@@ -18,6 +18,8 @@ import {
     useMemo,
     useRef,
     type CSSProperties,
+    type ReactNode,
+    type RefObject,
 } from 'react';
 import {
     DragEndEvent,
@@ -85,6 +87,8 @@ function laneStyle(cards: number): CSSProperties {
 /** Which of the page's three views is open: `?show=` in the URL, Active by default. */
 type Show = 'active' | 'finished' | 'archived';
 const VIEWS = ['active', 'finished', 'archived'] as const;
+/** On a phone New course keeps a word beside its plus up to this many courses. */
+const SMALL_LIBRARY = 5;
 const showFrom = (search: string): Show => {
     const v = new URLSearchParams(search).get('show');
     return v === 'finished' || v === 'archived' ? v : 'active';
@@ -391,15 +395,36 @@ export default function ProjectsGrid() {
     // ------
 
     // On a phone the top bar names the page, so New course has no heading to
-    // stand beside and left half a row empty. It ends the row of views as a
-    // plus; with no such row, no room in it for the views on one line, or the
-    // page's own words sending the reader to "New course", it is the button in
-    // words, as wide as the page.
+    // stand beside and left half a row empty. It gets smaller as the library
+    // grows: the button in words, as wide as the page, while there is only
+    // Active; "New" at the end of the row of views once something is finished
+    // or archived; a plus alone in a larger library, whose learner has pressed
+    // it before. With no room for the views on one line beside it, or the
+    // page's own words sending the reader to "New course", it is in words.
     const viewName: Record<Show, string> = { active: t("Active"), finished: t("Finished"), archived: t("Archived") };
-    const plusMay = phoneNav && hasRecords && counts.active > 0;
-    const viewsGhost = useRef<HTMLDivElement | null>(null);
-    const viewsFit = useWordsFit(viewsGhost, `${plusMay}|${VIEWS.map(v => `${viewName[v]} ${counts[v]}`).join('|')}`);
-    const plusInRow = plusMay && viewsFit;
+    const inRowMay = phoneNav && hasRecords && counts.active > 0;
+    const newMay = inRowMay && projects.length <= SMALL_LIBRARY;
+    const newWord = t("New", { context: 'course' });
+    const plusGhost = useRef<HTMLDivElement | null>(null);
+    const newGhost = useRef<HTMLDivElement | null>(null);
+    const viewWords = VIEWS.map(v => `${viewName[v]} ${counts[v]}`).join('|');
+    const plusFits = useWordsFit(plusGhost, `${inRowMay}|${viewWords}`);
+    const newFits = useWordsFit(newGhost, `${newMay}|${newWord}|${viewWords}`);
+    const newCourse = !inRowMay || !plusFits ? 'words' : newMay && newFits ? 'new' : 'plus';
+    // The views on one line with the button after them, at their natural
+    // widths and a hair of room for rounding: measured, never drawn.
+    const viewsGhost = (ref: RefObject<HTMLDivElement | null>, end: ReactNode) => (
+        <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 overflow-hidden invisible pointer-events-none">
+            <div data-word="">
+                <div className="flex w-max gap-2 text-sm font-medium whitespace-nowrap">
+                    <div className="flex gap-0.5 ps-1 pe-1.5">
+                        {VIEWS.map(v => <span key={v} className="flex gap-1.5 px-1.5">{viewName[v]}<span className="tabular-nums">{counts[v]}</span></span>)}
+                    </div>
+                    {end}
+                </div>
+            </div>
+        </div>
+    );
 
     // No list has come yet and the last load failed (or the computer is gone).
     // The list is unknown, not empty, so the page says what became of it (and
@@ -421,7 +446,7 @@ export default function ProjectsGrid() {
                         starts a course • Tap a card to manage it") told what
                         the labelled Study button and a pressable card already
                         say. */}
-                    <div className={cx('flex items-center justify-between gap-4', !plusInRow && 'mb-6')}>
+                    <div className={cx('flex items-center justify-between gap-4', newCourse === 'words' && 'mb-6')}>
                         {/* On a phone the top bar already names the page
                             (PhoneNavBar's places are at the bottom): the
                             heading stays for a screen reader only. */}
@@ -430,9 +455,11 @@ export default function ProjectsGrid() {
                         </h2>
                         {/* One line at every width: a button is a fixed height,
                             so a wrapped label is two lines pressed into 40px.
-                            The heading beside it wraps instead. */}
-                        {!plusInRow && (
-                            <Button variant="primary" block={phoneNav} className="shrink-0 whitespace-nowrap" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                            The heading beside it wraps instead. On a phone its
+                            place waits empty until the list says which size it
+                            is, so it never shrinks before the learner's eyes. */}
+                        {newCourse === 'words' && (
+                            <Button variant="primary" block={phoneNav} className={cx('shrink-0 whitespace-nowrap', phoneNav && !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
                                 {t("New course")}
                             </Button>
                         )}
@@ -440,17 +467,8 @@ export default function ProjectsGrid() {
 
                     {hasRecords && (
                         <div className="relative flex items-start gap-2 mb-6">
-                            {/* The views on one line with the plus after them, at
-                                their natural widths: never drawn. */}
-                            {plusMay && (
-                                <div ref={viewsGhost} aria-hidden="true" className="absolute inset-x-0 top-0 overflow-hidden invisible pointer-events-none">
-                                    <div data-word="">
-                                        <div className="flex w-max gap-0.5 ps-1 pe-14 text-sm font-medium whitespace-nowrap">
-                                            {VIEWS.map(v => <span key={v} className="flex gap-1.5 px-1.5">{viewName[v]}<span className="tabular-nums">{counts[v]}</span></span>)}
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
+                            {inRowMay && viewsGhost(plusGhost, <span className="w-11" />)}
+                            {newMay && viewsGhost(newGhost, <span className="flex gap-1.5 px-3.5"><span className="w-4" />{newWord}</span>)}
                             {/* Its own block: the switch fills the line it stands in. */}
                             <div className="min-w-0 flex-1">
                                 <SegmentedControl<Show>
@@ -470,7 +488,11 @@ export default function ProjectsGrid() {
                                     }))}
                                 />
                             </div>
-                            {plusInRow && (
+                            {newCourse === 'new' ? (
+                                <Button variant="primary" className="shrink-0 whitespace-nowrap" aria-label={t("New course")} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                    {newWord}
+                                </Button>
+                            ) : newCourse === 'plus' && (
                                 <IconButton variant="primary" label={t("New course")} icon={<Plus className="w-5 h-5" aria-hidden="true" />} onClick={() => setShowCreate(true)} />
                             )}
                         </div>

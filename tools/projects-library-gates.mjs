@@ -153,7 +153,7 @@ const settle = async (act) => { await act(async () => { for (let i = 0; i < 30; 
 /**
  * Mount the page on `path` over `lib`; returns what a case reads and presses.
  * `phone` is a window under 640px, and says whether the three views fit one
- * line beside a plus (jsdom lays nothing out).
+ * line beside a plus and beside "New" (jsdom lays nothing out).
  */
 async function page(path, lib = LIB, overview = [], phone = null) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -163,7 +163,7 @@ async function page(path, lib = LIB, overview = [], phone = null) {
     w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } };
     if (phone) {
         Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { get() { return 300; } });
-        Object.defineProperty(w.HTMLElement.prototype, 'scrollWidth', { get() { return this.matches('[data-word]') && !phone.viewsFit ? 400 : 300; } });
+        Object.defineProperty(w.HTMLElement.prototype, 'scrollWidth', { get() { return this.matches('[data-word]') && !(this.textContent.endsWith('New') ? phone.newFits ?? phone.viewsFit : phone.viewsFit) ? 400 : 300; } });
     }
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
@@ -203,6 +203,7 @@ async function page(path, lib = LIB, overview = [], phone = null) {
         text, radios, radio, find, fill, el, grid, card, press, asked, doc: w.document, where: () => w.__where, store: () => useStore.getState(),
         /** The library changes under the page (a course deleted, moved, finished). */
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
+        setLoaded: async (yes) => { await act(async () => { useStore.setState({ projectsLoaded: yes }); }); },
         /** Names from `names` on screen, in the order they are drawn. */
         order: (names) => names.filter(n => text().includes(n)).sort((a, b) => text().indexOf(a) - text().indexOf(b)),
         count: (word) => Number((radio(word)?.textContent ?? '').replace(/\D+/g, '') || NaN),
@@ -579,14 +580,35 @@ section('New course: beside the heading on a PC, in the row of views on a phone'
     check('…and it opens the way to a new course', ph.doc.querySelectorAll('[role="dialog"]').length > 0 || !ph.grid(), ph.text().slice(0, 160));
     ph.close();
 
-    const live = await page('/projects', LIB, [], { viewsFit: true });
-    await live.setLib(LIB.filter(p => p.status === 'active'));
-    const gone = news(live);
-    await live.setLib(LIB);
-    const back = news(live);
-    check('phone: the last record leaves and one comes back under the page: words, then the plus again',
-        gone.length === 1 && inWords(gone[0]) && wide(gone[0]) && back.length === 1 && !inWords(back[0]) && besideViews(live, back[0]), say(live));
+    // It gets smaller as the library grows, under the open page.
+    const size = (pg) => {
+        const b = news(pg);
+        return b.length !== 1 ? `${b.length} of them` : inWords(b[0]) && wide(b[0]) && !besideViews(pg, b[0]) ? 'words'
+            : !besideViews(pg, b[0]) ? 'loose' : b[0].textContent.trim() === 'New' ? 'New' : b[0].textContent.trim() === '' ? 'plus' : 'other';
+    };
+    const active = LIB.filter(p => p.status === 'active');
+    const record = LIB.find(p => p.status === 'completed');
+    const stages = [
+        ['no course', [], 'words'], ['one active course', active.slice(0, 1), 'words'], ['ten active, none ended', active, 'words'],
+        ['one active, one finished', [active[0], record], 'New'], ['five courses', [...active.slice(0, 4), record], 'New'],
+        ['six courses', [...active.slice(0, 5), record], 'plus'], ['back to five', [...active.slice(0, 4), record], 'New'], ['the last record gone', active.slice(0, 4), 'words'],
+    ];
+    const live = await page('/projects', [], [], { viewsFit: true });
+    // Before the list has come its size is unknown: its place waits unseen.
+    const unseen = () => /(^|\s)invisible(\s|$)/.test(news(live)[0]?.className ?? '');
+    await live.setLoaded(true);
+    const known = !unseen();
+    await live.setLoaded(false);
+    check('phone: New course is unseen until the list has come, then seen', known && unseen(), say(live));
+    await live.setLoaded(true);
+    for (const [why, lib, want] of stages) {
+        await live.setLib(lib);
+        check(`phone, ${why}: ${want}`, size(live) === want, `${size(live)}: ${say(live)}`);
+    }
     live.close();
+    const tight = await page('/projects', [active[0], record], [], { viewsFit: true, newFits: false });
+    check('phone, a small library with no room for "New" beside the views: the plus', size(tight) === 'plus', say(tight));
+    tight.close();
 
     for (const [why, lib, fit] of [
         ['the views do not fit beside a plus', LIB, false],

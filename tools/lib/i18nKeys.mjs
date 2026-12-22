@@ -55,6 +55,15 @@ export function collectKeys(srcDir) {
             entry.plural = entry.plural || plural;
             entry.files.add(file);
             keys.set(key, entry);
+            // `t("New", { context: 'course' })` reads `New_course`, and the
+            // plain key where a locale has none (i18next's own rule): for a
+            // word whose form follows the noun it stands for.
+            const context = plural ? null : /^\s*,\s*\{[^}]*\bcontext:\s*['"](\w+)['"]/.exec(after)?.[1];
+            if (context) {
+                const own = keys.get(`${key}_${context}`) || { plural: false, english: key, files: new Set() };
+                own.files.add(file);
+                keys.set(`${key}_${context}`, own);
+            }
         }
     }
     return keys;
@@ -128,8 +137,8 @@ export function pluralCategories(lang) {
     }
 }
 
-/** The entries `en.json` must hold for a key: itself, or its plural forms. */
-export function englishEntries(key, plural) {
-    if (!plural) return { [key]: key };
+/** The entries `en.json` must hold for a key: itself, or its plural forms. A context key's English is the plain key (`english`). */
+export function englishEntries(key, plural, english = key) {
+    if (!plural) return { [key]: english };
     return { [`${key}_one`]: key.replace(/\{\{count\}\}\s+(\w+?)s\b/, (m, w) => `{{count}} ${w}`), [`${key}_other`]: key };
 }
