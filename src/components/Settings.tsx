@@ -39,7 +39,8 @@ import { useAppBack } from '../utils/appBack';
  *    browser's back leaves Settings rather than replaying the rail.
  *
  * An inner page is a history entry in both shapes: it is somewhere the reader
- * went, and back returns to the row it was opened from, where it was.
+ * went, and back returns to the row it was opened from, where it was. Leaving
+ * one by the rail keeps the section it was opened from one step back.
  *
  * Each section is its own component in `settings/`; they stay MOUNTED and are
  * toggled with `hidden`, so an autosave in flight and a connection check
@@ -80,8 +81,9 @@ export default function Settings() {
     // Where the section was scrolled to when an inner page was opened from it.
     const leftAt = useRef(0);
     const openSub = (s: SettingsSubPage) => {
-        leftAt.current = scrollerRef.current?.scrollTop ?? 0;
-        navigate(`/settings#${s}`, { state: { fromUp: true } });
+        if (!sub) leftAt.current = scrollerRef.current?.scrollTop ?? 0;
+        // From another inner page the entry before is that page, not the section.
+        navigate(`/settings#${s}`, { state: { fromUp: sub === null } });
     };
     const openSubNow = useRef(openSub);
     openSubNow.current = openSub;
@@ -157,7 +159,9 @@ export default function Settings() {
         const focus = (el: HTMLElement | null | undefined) => el?.focus({ preventScroll: true });
         if (sub) focus(narrow ? headingRef.current : subHeadingRef.current);
         else if (prev.sub && prev.shown === shown) {
-            const opener = scrollerRef.current?.querySelector<HTMLElement>(`[data-opens="${prev.sub}"]`);
+            // The row on the page now showing: a hidden page may link there too.
+            const opener = [...(scrollerRef.current?.querySelectorAll<HTMLElement>(`[data-opens="${prev.sub}"]`) ?? [])]
+                .find(el => !el.closest('[hidden]'));
             focus(opener ?? (narrow ? headingRef.current : null));
         } else if (!narrow) return;
         else if (shown) focus(headingRef.current);

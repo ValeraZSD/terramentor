@@ -790,13 +790,6 @@ console.log('\n--- a switched-off animation stands still at the top of its arc -
     const reheld = panel.search(/if \(kind === 'animation' && \(mutedNow\.current \|\| reducedMotion\(\)\)\) \{\s*stopFinishing\(\);\s*holdSampleStill\(el, ANIMATION_STILL_S\);/);
     check('a redraw of a switched-off card, or any draw with less movement asked for, goes straight to the still (not the renderer\'s empty frame 0)',
         drawn > 0 && reheld > drawn);
-
-    // A kind is one row: its picture, its name and what it does, its switch. The
-    // picture is drawn at the size it is made for and shown small, so the words
-    // in it shrink with it instead of being cut.
-    check('a kind is one row, its picture drawn whole and shown small',
-        /<label[\s\S]{0,200}?className="flex [^"]*items-center[^"]*px-gutter/.test(panel)
-        && /w-64 origin-top-left rtl:origin-top-right" style=\{\{ transform: `scale\(\$\{THUMB_SCALE\}\)` \}\}/.test(panel));
 }
 
 console.log(`\narrival gates: ${pass} passed, ${fail} failed`);

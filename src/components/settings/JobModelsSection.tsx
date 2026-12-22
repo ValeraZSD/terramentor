@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SettingNote } from '../ui/SettingRow';
 import {
-    MessageSquare, BookOpen, ListChecks, ShieldCheck, Image as ImageIcon, Tag, Route, Plus,
+    MessageSquare, BookOpen, ListChecks, ShieldCheck, Image as ImageIcon, Tag, Plus,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../../store';
@@ -65,6 +65,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     const setSaved = (routes: Record<string, AIJobEntry[]>) => { savedRef.current = routes; setSavedState(routes); };
     const [drafts, setDrafts] = useState<Record<string, AIJobEntry[]>>({});
     const [loaded, setLoaded] = useState(false);
+    const [failed, setFailed] = useState(false);
     // The server sets the model itself: no per-job choice to offer.
     const [fixed, setFixed] = useState(false);
     const [opened, setOpened] = useState(false);
@@ -109,7 +110,10 @@ export default function JobModelsSection({ active }: { active: boolean }) {
             setDrafts(d => mergeLoaded(before, d, j.routes));
             setFallbacks(j.fallbacks ?? {});
             setLoaded(true);
-        } catch { /* the section stays hidden; the model section above says what is wrong */ }
+            setFailed(false);
+        } catch {
+            if (seq === loadSeq.current) setFailed(true);
+        }
     }, []);
     useEffect(() => {
         if (!active) return;
@@ -176,6 +180,14 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     };
 
     const anyChosen = Object.values(saved).some(l => l.length > 0);
+    if (active && failed && !loaded) {
+        return (
+            <Panel>
+                <p role="alert" className="mb-3 text-body text-normal">{tr("Could not load this view")}</p>
+                <Button onClick={() => void load()}>{tr("Try again")}</Button>
+            </Panel>
+        );
+    }
     if (!active || !loaded || conns.length === 0 || fixed) return null;
 
     const problemText = (p: ReturnType<typeof listProblem>) => (p === 'removed'

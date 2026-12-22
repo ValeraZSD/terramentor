@@ -115,6 +115,8 @@ const SCREENS = {
         await page.press(tab, 'Accessibility');
         await sleep(1000);
     },
+    // The palettes, the pattern grid and a switch of three long words.
+    'settings-colours': go('/settings#colours', 'Colours'),
     'card-front': cardFront,
     'card-answer': async (page, ctx) => {
         await cardFront(page, ctx);
@@ -155,6 +157,8 @@ const SIZES = {
     // A phone at the largest text: the detail header cannot fit one line
     // even with Close as the X, so Close keeps its word on the second line.
     'phone-160%': { width: 390, height: 844, scale: 1, uiScale: 160, screens: ['topic'] },
+    // 130% is where the three words of the colours switch stop fitting a line.
+    'phone-130%': { width: 390, height: 844, scale: 1, uiScale: 130, screens: ['settings-colours'] },
 };
 const LOOKS = ['light', 'dark', 'contrast'];
 // Without --looks: light everywhere, plus one dense screen in high contrast,
@@ -473,7 +477,14 @@ const MEASURE = `(() => {
     // (src/utils/workspaceFit.ts). A hidden page would measure 0 in both modes.
     const main = side && [...side.parentElement.children].find((c) => c !== side && /^(DIV|ASIDE)$/.test(c.tagName) && c.getClientRects().length);
     const centre = main ? { w: Math.round(main.getBoundingClientRect().width), row: side.parentElement.clientWidth } : null;
-    return { attr: document.documentElement.hasAttribute('data-larger-ui'), rem, targets, text, mins, probe, cut, titles, centre, ticks, header, examined: { controls, text: textRuns } };
+    // A segment's label is drawn inside its segment, not over the next one.
+    const segments = [...document.querySelectorAll('[data-segment]')].filter((b) => !b.closest('[data-gate-probe]') && shown(b)).map((b) => {
+        const o = b.getBoundingClientRect();
+        const range = document.createRange(); range.selectNodeContents(b);
+        const i = range.getBoundingClientRect();
+        return { name: name(b), over: Math.round(Math.max(o.left - i.left, i.right - o.right)) };
+    });
+    return { segments, attr: document.documentElement.hasAttribute('data-larger-ui'), rem, targets, text, mins, probe, cut, titles, centre, ticks, header, examined: { controls, text: textRuns } };
 })()`;
 
 // Three known controls put on every page, so the counts cannot pass by
@@ -707,6 +718,8 @@ for (const [state, m] of Object.entries(seen)) {
     const on = state.endsWith(' on');
     check(`${state}: the page ${on ? 'carries' : 'does not carry'} data-larger-ui`, m.attr === on);
     // A screen that never rendered would pass every count below with nothing in it.
+    if (state.startsWith('settings-colours ')) check(`${state}: the colours switch was measured (${m.segments.length} segments)`, m.segments.length >= 3);
+    check(`${state}: every segment holds its label`, m.segments.every((x) => x.over <= 0), list(m.segments.filter((x) => x.over > 0), (x) => `${x.over}px over  "${x.name}"`));
     if (state.includes(' contrast ')) check(`${state}: every control's high-contrast frame is whole`, m.cut.length === 0, list(m.cut, (x) => `${x.sides} cut  "${x.name}"  ${x.where}  (by ${x.by})`));
     // The topic screen holds tree, outline and card titles, so it cannot pass with none.
     if (state.includes(' contrast ')) check(`${state}: only the open title wears a high-contrast frame (${m.titles.all} titles)`,

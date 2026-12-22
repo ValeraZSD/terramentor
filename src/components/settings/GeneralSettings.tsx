@@ -80,24 +80,26 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                                     onChange={v => void setUiScale(v)}
                                     label={tr("Interface size")}
                                     valueText={`${uiScale}%`}
-                                    className="flex-1 min-w-[8rem]"
+                                    className="flex-1 min-w-[5.5rem]"
                                 />
-                                <Stepper
-                                    value={uiScale}
-                                    min={MIN_UI_SCALE}
-                                    max={MAX_UI_SCALE}
-                                    step={UI_SCALE_STEP}
-                                    onChange={v => void setUiScale(v)}
-                                    label={tr("Interface size")}
-                                    suffix="%"
-                                />
-                                <IconButton
-                                    variant="neutral"
-                                    onClick={() => void setUiScale(DEFAULT_UI_SCALE)}
-                                    disabled={uiScale === DEFAULT_UI_SCALE}
-                                    label={tr("Reset to {{DEFAULT_UI_SCALE}}%", { DEFAULT_UI_SCALE })}
-                                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                                />
+                                <span className="flex shrink-0 items-center gap-3">
+                                    <Stepper
+                                        value={uiScale}
+                                        min={MIN_UI_SCALE}
+                                        max={MAX_UI_SCALE}
+                                        step={UI_SCALE_STEP}
+                                        onChange={v => void setUiScale(v)}
+                                        label={tr("Interface size")}
+                                        suffix="%"
+                                    />
+                                    <IconButton
+                                        variant="neutral"
+                                        onClick={() => void setUiScale(DEFAULT_UI_SCALE)}
+                                        disabled={uiScale === DEFAULT_UI_SCALE}
+                                        label={tr("Reset to {{DEFAULT_UI_SCALE}}%", { DEFAULT_UI_SCALE })}
+                                        icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                                    />
+                                </span>
                             </div>
                         }
                     />
@@ -110,7 +112,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         hint={tr("Small text grows to normal size, and every button gets bigger so it is easier to press.")}
                         control={<Switch checked={largerUi} onChange={on => void setA11y('largerUi', on)} label={tr("Larger text and buttons")} />}
                     />
-                    <SubPageRow to="colours" hint={tr("Page colour, accent, app icon, pattern or photo")} />
+                    <SubPageRow to="colours" hint={tr("Background colour, accent, app icon, pattern or photo")} />
                     {/* Only where the bar is: a phone. A name that does not
                         fit drops all four to their icons anyway. */}
                     {phoneNav && (
@@ -170,7 +172,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
             <SubPage id="colours" active={active}>
                 <ListSection>
                     <SettingRow id={settingTargetId('colours')} label={tr("Colours")} block control={<ColourChooser />} />
-                    <SettingRow id={settingTargetId('background')} label={tr("Background")} block control={<PageBackground />} />
+                    <SettingRow id={settingTargetId('background')} label={tr("Background pattern or photo")} block control={<PageBackground />} />
                 </ListSection>
             </SubPage>
 

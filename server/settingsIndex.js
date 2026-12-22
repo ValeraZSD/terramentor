@@ -104,7 +104,7 @@ export const SETTINGS_INDEX = [
         words: k("accent colour, page colour, tint, color, highlight colour"), keys: ['accent_color', 'theme_tint'] },
     { id: 'app-icon', page: 'general', sub: 'colours', group: k("Colours and background"), label: k("App icon"), within: 'colours',
         words: k("icon, logo, home screen icon, taskbar icon"), keys: ['app_icon_style', 'app_icon_bg', 'app_icon_radius'] },
-    { id: 'background', page: 'general', sub: 'colours', group: k("Colours and background"), label: k("Background"),
+    { id: 'background', page: 'general', sub: 'colours', group: k("Colours and background"), label: k("Background pattern or photo"),
         words: k("pattern, wallpaper, backdrop, photo behind the page"), keys: ['page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing'] },
     { id: 'bottom-bar-names', page: 'general', group: k("Appearance"), label: k("Names in the bottom bar"), needs: 'bottom-bar', within: 'larger-ui',
         words: k("bottom bar, navigation bar, tab bar, icons only, labels, phone menu"), keys: ['phone_nav_icons_only'] },

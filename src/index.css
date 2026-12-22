@@ -378,7 +378,6 @@ html:not(.dark) body::after {
      three is one height. */
   height: 2.5rem;
   width: 100%;
-  min-width: 0;
   appearance: none;
   background: transparent;
   cursor: pointer;
@@ -389,6 +388,11 @@ html:not(.dark) body::after {
 @media (hover: none) {
   .app-slider { height: 2.75rem; }
 }
+
+/* No weight of its own, so a line that names the least width its track may
+   have (`min-w-[8rem]`) wins: without it large text squeezed the track to a dot
+   instead of moving the stepper to the next line. */
+:where(.app-slider) { min-width: 0; }
 
 .app-slider:disabled {
   opacity: 0.45;
@@ -729,7 +733,10 @@ html[data-line-spacing] .prose p { margin-bottom: 2em !important; }
      A textarea is left out: every one is taller than the floor already.
      Height and width are two rules so that a control which asks for MORE
      than the floor (a card plate, a settings row with its hint, a 10rem menu) keeps
-     its own size: the floor would otherwise replace it. */
+     its own size: the floor would otherwise replace it.
+     A segment sharing out a row keeps its own minimum, its label: with the
+     floor instead, labels that do not fit run over each other and the row
+     never wraps. */
 html[data-larger-ui] {
   --text-xs: 0.875rem;
   --text-xs-leading: 1.25rem;
@@ -756,8 +763,8 @@ html[data-larger-ui] :is(
   input:not([type="hidden"], [type="checkbox"], [type="radio"]),
   [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"],
   [role="menuitemcheckbox"], [role="option"], [role="radio"], [role="checkbox"]
-):not(.sr-only, [role="switch"], :is(p, blockquote, .prose) a:not(.not-prose *),
-  .min-w-64, [class*="min-w-[8rem]"], [class*="min-w-[9rem]"], [class*="min-w-[9.5rem]"], [class*="min-w-[10rem]"], [class*="min-w-[12rem]"],
+):not(.sr-only, [role="switch"], .flex-1[data-segment], :is(p, blockquote, .prose) a:not(.not-prose *),
+  .min-w-64, [class*="min-w-[5.5rem]"], [class*="min-w-[6rem]"], [class*="min-w-[8rem]"], [class*="min-w-[9rem]"], [class*="min-w-[9.5rem]"], [class*="min-w-[10rem]"], [class*="min-w-[12rem]"],
   [class*="min-w-[13rem]"], [class*="min-w-[14rem]"], [class*="min-w-[140px]"]) {
   min-width: var(--target-floor);
 }

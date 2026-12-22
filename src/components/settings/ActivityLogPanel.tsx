@@ -297,7 +297,7 @@ export default function ActivityLogPanel() {
                         // A failed read says so above; a "…" under it would wait forever.
                         : loadError != null ? '' : '…'}
                 </p>
-                <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
                     {/* A real link, not a fetch: the file goes straight from the
                         server to the browser's downloads, so a 20,000-line log
                         never passes through a string in this tab. */}

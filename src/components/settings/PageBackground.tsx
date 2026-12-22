@@ -279,7 +279,7 @@ export function PageBackground() {
             <div
                 ref={gridRef}
                 role="radiogroup"
-                aria-label={tr("Background")}
+                aria-label={tr("Background pattern or photo")}
                 className="grid"
                 style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: `${GAP_REM}rem` }}
             >

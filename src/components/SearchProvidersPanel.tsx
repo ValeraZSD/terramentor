@@ -172,7 +172,7 @@ export default function SearchProvidersPanel() {
                                                 obvious from the name, else the host: "where
                                                 does this send me" is the question. The
                                                 template is one hover away. */}
-                                            <span className="block text-help font-normal text-muted" title={provider.urlTemplate}>
+                                            <span id={`${id}-what`} className="block text-help font-normal text-muted" title={provider.urlTemplate}>
                                                 {provider.description ? providerDescription(provider) : host}
                                             </span>
                                         </span>
@@ -184,11 +184,11 @@ export default function SearchProvidersPanel() {
                                             <IconButton
                                                 size="sm"
                                                 onClick={() => handleRemove(provider)}
-                                                label={t("Remove search provider")}
+                                                label={t("Remove {{name}}", { name: providerName(provider) })}
                                                 icon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
                                             />
                                         )}
-                                        <Switch id={id} label={providerName(provider)} checked={provider.enabled} onChange={on => void setSearchProviderEnabled(provider.id, on)} />
+                                        <Switch id={id} label={providerName(provider)} describedBy={`${id}-what`} checked={provider.enabled} onChange={on => void setSearchProviderEnabled(provider.id, on)} />
                                     </span>
                                 }
                             />

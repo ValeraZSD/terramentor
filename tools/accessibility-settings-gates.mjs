@@ -413,7 +413,7 @@ section('8. larger text and buttons: one switch, two floors');
         && /html\[data-larger-ui\] \{\s*--row-tree-reserve: calc\([\d.]+rem \+ var\(--target-floor\)\);\s*--row-outline-reserve: calc\([\d.]+rem \+ var\(--target-floor\)\);/.test(css));
     check('the assistant may set it', /'larger_ui'/.test(read('server/assistantSettings.js')) && /larger_ui: k\(/.test(read('src/utils/assistantSettings.ts')));
     const general = read('src/components/settings/GeneralSettings.tsx') + read('src/components/settings/AppearanceControls.tsx');
-    check('the row is on General, beside the text size, and Accessibility leads there',
+    check('the row and the text size are both on General, and Accessibility leads there',
         /settingTargetId\('text-size'\)/.test(general) && /settingTargetId\('larger-ui'\)/.test(general)
         && /tr\("Text size"\)[\s\S]{0,300}navigate\('\/settings#general\/text-size'\)/.test(read('src/components/settings/AccessibilitySettings.tsx')));
 }

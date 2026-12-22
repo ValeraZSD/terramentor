@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { api, OllamaModel } from '../../api';
 import {
-    RefreshCw, Loader2, Search, Database, Workflow,
+    RefreshCw, Loader2, Search, Database,
     Image as ImageIcon, Map as MapIcon, FileText, Camera,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';

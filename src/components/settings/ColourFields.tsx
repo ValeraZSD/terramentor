@@ -52,7 +52,7 @@ function Dot({ hex, page = false }: { hex: string; page?: boolean }) {
  * them, so it is read before a colour is pressed rather than beside the value
  * field after.
  *
- * The segments say "Page" and "Accent"; their FULL names name the palette for
+ * The segments say "Background" and "Accent"; their FULL names name the palette for
  * a screen reader (the group round it) and are each segment's tooltip, since
  * the palette itself is called only "Colour" whichever target it serves.
  */
@@ -72,11 +72,11 @@ export function ColourChooser() {
     // One SHORT line per target, so the palette starts at the same height under
     // all three: a longer icon line ran to three lines at 390px and dropped its
     // palette 40px below the others.
-    const line = target === 'page' ? tr("White is no tint at all.")
+    const line = target === 'page' ? tr("The last one is plain.")
         : target === 'accent' ? tr("Courses keep their own colour.")
         : tr("The program file keeps its own icon.");
     const name: Record<Target, string> = {
-        page: tr("Page colour"),
+        page: tr("Background colour"),
         accent: tr("Accent colour"),
         icon: tr("App icon"),
     };
@@ -88,9 +88,9 @@ export function ColourChooser() {
                 onChange={setTarget}
                 block
                 options={[
-                    { value: 'page', title: name.page, label: <span className="inline-flex items-center gap-2"><Dot page hex={tintSwatch(theme, themeTint)} />{tr("Page")}</span> },
-                    { value: 'accent', title: name.accent, label: <span className="inline-flex items-center gap-2"><Dot hex={accentColor} />{tr("Accent")}</span> },
-                    { value: 'icon', title: name.icon, label: <span className="inline-flex items-center gap-2"><span className="inline-flex rounded ring-1 ring-strong"><IconPreview icon={appIcon} size={16} variant="tile" /></span>{tr("Icon")}</span> },
+                    { value: 'page', title: name.page, label: <span className="inline-flex items-center gap-2"><Dot page hex={tintSwatch(theme, themeTint)} /><span className="whitespace-nowrap">{tr("Background")}</span></span> },
+                    { value: 'accent', title: name.accent, label: <span className="inline-flex items-center gap-2"><Dot hex={accentColor} /><span className="whitespace-nowrap">{tr("Accent")}</span></span> },
+                    { value: 'icon', title: name.icon, label: <span className="inline-flex items-center gap-2"><span className="inline-flex rounded ring-1 ring-strong"><IconPreview icon={appIcon} size={16} variant="tile" /></span><span className="whitespace-nowrap">{tr("Icon")}</span></span> },
                 ]}
             />
             <p className="text-sm text-muted mt-2">{line}</p>

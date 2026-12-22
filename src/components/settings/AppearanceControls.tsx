@@ -72,7 +72,9 @@ export function ThemeCards() {
     const following = themeChoice === 'system';
     return (
         <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            {/* Side by side while each picture has room for its words; with
+                large text on a phone, one above the other. */}
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-3">
                 {THEME_META.map(({ id, label, icon: Icon }) => {
                     const p = themePreview(id, themeTint);
                     const selected = theme === id;
@@ -123,8 +125,8 @@ export function ThemeCards() {
                     );
                 })}
             </div>
-            <div className="flex items-center justify-between gap-3 px-0.5">
-                <span aria-hidden="true" className="text-sm text-normal">{tr("Match your system")}</span>
+            <div className="flex items-center justify-between gap-3">
+                <span aria-hidden="true" className="text-body font-medium text-strong">{tr("Match your system")}</span>
                 <Switch
                     checked={following}
                     onChange={on => void setTheme(on ? 'system' : theme)}

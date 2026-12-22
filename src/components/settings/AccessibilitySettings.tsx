@@ -265,24 +265,26 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                                         // voices: true of the row, not a
                                         // description of a speed slider.
                                         aria-describedby={undefined}
-                                        className="flex-1 min-w-[8rem]"
+                                        className="flex-1 min-w-[5.5rem]"
                                     />
-                                    <Stepper
-                                        value={a11y.speechRate}
-                                        min={MIN_SPEECH_RATE}
-                                        max={MAX_SPEECH_RATE}
-                                        step={SPEECH_RATE_STEP}
-                                        onChange={v => void setA11y('speechRate', v)}
-                                        label={tr("Reading speed")}
-                                        suffix="%"
-                                    />
-                                    <IconButton
-                                        variant="neutral"
-                                        onClick={() => void setA11y('speechRate', DEFAULT_A11Y.speechRate)}
-                                        disabled={a11y.speechRate === DEFAULT_A11Y.speechRate}
-                                        label={tr("Reset to {{DEFAULT_UI_SCALE}}%", { DEFAULT_UI_SCALE: DEFAULT_A11Y.speechRate })}
-                                        icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                                    />
+                                    <span className="flex shrink-0 items-center gap-3">
+                                        <Stepper
+                                            value={a11y.speechRate}
+                                            min={MIN_SPEECH_RATE}
+                                            max={MAX_SPEECH_RATE}
+                                            step={SPEECH_RATE_STEP}
+                                            onChange={v => void setA11y('speechRate', v)}
+                                            label={tr("Reading speed")}
+                                            suffix="%"
+                                        />
+                                        <IconButton
+                                            variant="neutral"
+                                            onClick={() => void setA11y('speechRate', DEFAULT_A11Y.speechRate)}
+                                            disabled={a11y.speechRate === DEFAULT_A11Y.speechRate}
+                                            label={tr("Reset to {{DEFAULT_UI_SCALE}}%", { DEFAULT_UI_SCALE: DEFAULT_A11Y.speechRate })}
+                                            icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                                        />
+                                    </span>
                                     <Button
                                         variant="neutral"
                                         onClick={() => void testVoice()}

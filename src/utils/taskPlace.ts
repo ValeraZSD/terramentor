@@ -175,6 +175,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
         case 'settings':
             if (origin.detail === 'learning') return { go: 'route', route: SETTINGS_LEARNING, openKey: k("Open Settings → Learning") };
             if (origin.detail === 'data') return { go: 'route', route: '/settings#library', openKey: k("Open Settings → Library & about") };
+            if (origin.detail === 'ai') return { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
             return { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
         case 'atlas':
             return { go: 'route', route: '/atlas', openKey: k("Open the atlas") };

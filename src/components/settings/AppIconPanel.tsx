@@ -178,24 +178,26 @@ export function AppIconShape() {
                         onChange={radius => void setAppIcon({ radius })}
                         label={tr("Corners")}
                         valueText={`${icon.radius}%`}
-                        className="flex-1 min-w-[8rem]"
+                        className="flex-1 min-w-[5.5rem]"
                     />
-                    <Stepper
-                        value={icon.radius}
-                        min={MIN_RADIUS}
-                        max={MAX_RADIUS}
-                        step={1}
-                        onChange={radius => void setAppIcon({ radius })}
-                        label={tr("Corners")}
-                        suffix="%"
-                    />
-                    <IconButton
-                        variant="neutral"
-                        onClick={() => void setAppIcon(DEFAULT_APP_ICON)}
-                        disabled={isDefault}
-                        label={tr("Restore the default icon")}
-                        icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                    />
+                    <span className="flex shrink-0 items-center gap-3">
+                        <Stepper
+                            value={icon.radius}
+                            min={MIN_RADIUS}
+                            max={MAX_RADIUS}
+                            step={1}
+                            onChange={radius => void setAppIcon({ radius })}
+                            label={tr("Corners")}
+                            suffix="%"
+                        />
+                        <IconButton
+                            variant="neutral"
+                            onClick={() => void setAppIcon(DEFAULT_APP_ICON)}
+                            disabled={isDefault}
+                            label={tr("Restore the default icon")}
+                            icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                        />
+                    </span>
                 </div>
             </div>
         </>

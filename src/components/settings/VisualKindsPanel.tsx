@@ -657,7 +657,7 @@ function WidgetMock({ muted, play, reveal }: { muted: boolean; play: boolean; re
 }
 
 /** A row shows its sample at this much of the size it is drawn at (16rem by 10rem). */
-const THUMB_SCALE = 0.4375;
+const THUMB_SCALE = 0.375;
 
 export default function VisualKindsPanel({ active }: { active: boolean }) {
     const { t: tr } = useTranslation();
@@ -795,11 +795,14 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
                         <label
                             key={spec.id}
                             htmlFor={`visual-kind-${spec.id}`}
-                            className="flex cursor-pointer select-none items-center gap-3.5 px-gutter py-row"
+                            className="flex cursor-pointer select-none items-center gap-3 px-gutter py-row"
                         >
+                            {/* With large text the name goes under its sample
+                                rather than being broken in the middle. */}
+                            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
                             {/* The sample at the size it is drawn for, shown small:
                                 the words in it are part of the picture. */}
-                            <span className={cx('pointer-events-none relative block h-[4.375rem] w-28 shrink-0 overflow-hidden rounded-lg border border-line', !enabled && 'border-dashed')}>
+                            <span className={cx('pointer-events-none relative block h-[3.75rem] w-24 shrink-0 overflow-hidden rounded-lg border border-line', !enabled && 'border-dashed')}>
                                 <span className="absolute start-0 top-0 block w-64 origin-top-left rtl:origin-top-right" style={{ transform: `scale(${THUMB_SCALE})` }}>
                                     {spec.sample == null
                                         ? <WidgetMock muted={!enabled} play={active && enabled && !reducedMotion()} reveal={reveal.widget ?? 0} />
@@ -808,13 +811,18 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
                                             : <Sample kind={spec.id} code={spec.sample} muted={!enabled} reveal={reveal[spec.id] ?? 0} />}
                                 </span>
                             </span>
-                            <span className="min-w-0 flex-1">
-                                <span className="block text-body font-medium text-strong">{name.title}</span>
-                                {name.blurb && <span className="block text-help text-muted">{name.blurb}</span>}
+                            <span className="min-w-[7.5rem] flex-1">
+                                <span className="block hyphens-auto break-words text-body font-medium text-strong">{name.title}</span>
+                                <span id={`visual-kind-${spec.id}-what`} className="block">
+                                    {name.blurb && <span className="block text-help text-muted">{name.blurb}</span>}
+                                    {spec.heavy && <span className="mt-1 inline-block rounded bg-fill px-1.5 py-0.5 text-xs font-medium text-secondary">{tr("needs a capable model")}</span>}
+                                </span>
+                            </span>
                             </span>
                             <Switch
                                 id={`visual-kind-${spec.id}`}
                                 label={name.title}
+                                describedBy={name.blurb || spec.heavy ? `visual-kind-${spec.id}-what` : undefined}
                                 checked={enabled}
                                 disabled={!loaded}
                                 onChange={() => toggle(spec.id)}

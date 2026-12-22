@@ -4,7 +4,6 @@ import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api, OllamaModel, PullProgress, SavedConnection, ServingEndpoint } from '../../api';
 import { AIProvider } from '../../types';
-import { Cpu } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Field, TextInput } from '../ui/Field';
 import ProgressBar from '../ui/ProgressBar';
