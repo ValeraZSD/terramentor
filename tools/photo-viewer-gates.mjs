@@ -469,7 +469,7 @@ section('6. the arithmetic of it');
     /** How deep a point lies inside a shape, in px: below 0 outside it. */
     const depth = ([x, y], shape) => Math.min(...shape.map(([ax, ay], i) => { const [bx, by] = shape[(i + 1) % shape.length]; return ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.max(1e-9, Math.hypot(bx - ax, by - ay)); }));
     /** The points of a grid over a box: looked at one by one, whatever the module's own sums say. */
-    const points = ([l, t, r, b], step) => { const all = []; for (let y = t; y <= b; y += Math.min(step, (b - t) / 3 || 1)) for (let x = l; x <= r; x += Math.min(step, (r - l) / 3 || 1)) all.push([x, y]); return all; };
+    const points = ([l, t, r, b], step) => { const along = (from, to) => { const n = Math.max(3, Math.ceil((to - from) / step)); return Array.from({ length: n + 1 }, (_, i) => from + (to - from) * i / n); }; return along(t, b).flatMap(y => along(l, r).map(x => [x, y])); };
     /** How far one shape reaches into the other at most, in px. */
     const into = (a, b, step = 4) => { const box = [0, 1].map(k => Math.min(...a.map(p => p[k]))).concat([0, 1].map(k => Math.max(...a.map(p => p[k])))); return Math.max(...[...points(box, step), ...a].map(p => Math.min(depth(p, a), depth(p, b)))); };
     /** A name lies on a part's line or in it. */
@@ -524,6 +524,15 @@ section('6. the arithmetic of it');
     ok('boxes that do not meet are drawn whole, around their parts', join(apart).every((o, i) => isBox(o, apart[i].map((v, k) => v * 400 + (k < 2 ? -1.5 : 1.5)))));
     const [near, next] = join([[0.1, 0.1, 0.3, 0.3], [0.305, 0.1, 0.5, 0.3]]);
     ok('two whose lines would touch share one midway', close(spans(near)[2], 121) && close(spans(next)[0], 121), JSON.stringify([near, next]));
+    // Parts that do not overlap lose nothing to each other, however thin and close.
+    const around = (marked, w, h) => { const line = Math.min(...marked.map(b => P.markLine(b, { w, h }))); const shapes = P.joinMarks(marked, { w, h }, line).map(o => o.map(([x, y]) => [x * w, y * h])); return { line, shapes, out: marked.map(([l, t, r, b], i) => Math.max(...[[l, t], [r, t], [r, b], [l, b]].map(([x, y]) => -depth([x * w, y * h], shapes[i])))) }; };
+    const strips = around([[0.35, 0.05, 0.55, 0.1], [0.8, 0.2, 0.9, 0.25], [0.3, 0, 0.9, 0.05]], 402, 129);
+    ok('a line never runs through a part that overlaps no other', strips.out.every(d => d <= 2.6), JSON.stringify(strips));
+    const stacked = around([[0.1, 0.3333, 0.85, 0.3733], [0.1, 0.3767, 0.2, 0.4167]], 400, 300);
+    ok('two strips one over the other are parted by a level line', stacked.shapes.every(s => s.length === 4) && stacked.out.every(d => d <= 1), JSON.stringify(stacked));
+    const three = around([[0.5297, 0.2261, 0.9899, 0.3091], [0.6883, 0.2662, 0.7462, 0.3522], [0.7156, 0.2956, 1, 0.3963]], 767.5, 770.7);
+    const lies = spans(three.shapes[2])[1] - spans(three.shapes[0])[3];
+    ok('no two lines run side by side as one smudge', lies < 0.05 || lies >= three.line + 1.99, JSON.stringify({ lies, three }));
     const [whole, part] = join([[0.1, 0.1, 0.8, 0.8], [0.3, 0.3, 0.5, 0.5]]);
     ok('a part of a part stays inside it, both whole', isBox(whole, [38.5, 38.5, 321.5, 321.5]) && isBox(part, [118.5, 118.5, 201.5, 201.5]));
     const [round, flush] = join([[0.1, 0.1, 0.8, 0.8], [0.105, 0.3, 0.5, 0.5]]);
@@ -546,7 +555,7 @@ section('6. the arithmetic of it');
     const chance = () => { at = at + 0x6D2B79F5 | 0; let t = Math.imul(at ^ at >>> 15, 1 | at); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
     const size = b => (b[2] - b[0]) * (b[3] - b[1]);
     const common = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
-    const bad = { nested: [], boxes: [], names: [], off: [], gone: [] };
+    const bad = { cut: [], nested: [], boxes: [], names: [], off: [], gone: [] };
     let crossing = 0;
     for (let n = 0; n < 3000; n++) {
         const w = 300 + chance() * 600, h = w * (0.55 + chance() * 0.8), rem = chance() < 0.25 ? 24 : 16, cx = 0.2 + chance() * 0.6, cy = 0.2 + chance() * 0.6;
@@ -558,6 +567,8 @@ section('6. the arithmetic of it');
         const { line, shapes, names } = laid(marks, w, h, rem);
         for (const s of shapes) if (s.length < 3 || !(s.reduce((sum, [x, y], i) => sum + x * s[(i + 1) % s.length][1] - y * s[(i + 1) % s.length][0], 0) / 2 > 60)) bad.gone.push({ marks, w, h });
         for (let i = 0; i < marks.length; i++) {
+            const [l, t, r, b] = marks[i].box;
+            if (marks.every((o, j) => i === j || !common(o.box, marks[i].box)) && [[l, t], [r, t], [r, b], [l, b]].some(([x, y]) => depth([x * w, y * h], shapes[i]) < -3)) bad.cut.push({ marks, w, h });
             const m = names[i];
             if (m[0] < -1 || m[1] < -1 || m[2] > w + 1 || m[3] > h + 1) bad.off.push({ marks, w, h, rem });
             for (let j = i + 1; j < marks.length; j++) {
@@ -576,6 +587,7 @@ section('6. the arithmetic of it');
         }
     }
     ok('of three thousand made-up pictures none has a box running into another', crossing > 500 && !bad.boxes.length, `${crossing} crossed as marked; ${bad.boxes.length} ${JSON.stringify(bad.boxes[0])}`);
+    ok('…none a line through a part that overlaps no other', !bad.cut.length, `${bad.cut.length} ${JSON.stringify(bad.cut[0])}`);
     ok('…none a part with nothing left of it', !bad.gone.length, `${bad.gone.length} ${JSON.stringify(bad.gone[0])}`);
     ok('…none a part of a part sticking out of it', !bad.nested.length, `${bad.nested.length} ${JSON.stringify(bad.nested[0])}`);
     ok('…none a name on another name', !bad.names.length, `${bad.names.length} ${JSON.stringify(bad.names[0])}`);

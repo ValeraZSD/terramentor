@@ -367,7 +367,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             if (!found.length) {
                 return {
-                    context: `${head}No photo was found for “${query}”. Say so plainly${backOn && lookups < PHOTO_LOOKUPS_PER_TURN ? ', and that asking again may find one' : web || backOn || before?.asked ? '' : onSince ? ', and that web search is on now, so their next message can search freely licensed photos from Wikimedia Commons too' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
+                    context: `${head}No photo was found for “${query}”. Say so plainly${backOn && lookups < PHOTO_LOOKUPS_PER_TURN ? ', and that asking again may find one' : web || backOn || (before?.asked && !cutShort) ? '' : onSince ? ', and that web search is on now, so their next message can search freely licensed photos from Wikimedia Commons too' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
                     count: 0, summary: 'no results', label: query,
                 };
             }

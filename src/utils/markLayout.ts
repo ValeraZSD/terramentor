@@ -28,6 +28,8 @@ const PART_OF = 0.85;
 const NEAR = 2;
 /** Between two ways to part boxes that lose about the same, the one along the line their corners make. */
 const CORNER_FIRST = 0.1;
+/** Two parts that do not overlap: a line between them may shave this much (px) off a corner of one, and no more. */
+const SHAVED = 1.5;
 
 export type Point = [number, number];
 /** The middle of the line drawn around a part: its corners in turn, in fractions of the picture. */
@@ -103,6 +105,8 @@ export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outlin
         }
     });
     const shapes = boxes.map(cornersOf);
+    /** What of each part itself is still within its line. */
+    const held = parts.map(cornersOf);
     const cuts: Side[][] = boxes.map(() => []);
     for (let i = 0; i < shapes.length; i++) for (let j = i + 1; j < shapes.length; j++) {
         if (inside[i][j] || inside[j][i]) continue;
@@ -110,6 +114,13 @@ export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outlin
         const both = sidesOf(q).reduce(clip, p);
         if (both.length < 3 || areaOf(both) < 0.5) continue;
         const ways: { side: Side; less: number }[] = [];
+        // Parts that lie apart, only their lines meeting: midway between them.
+        const between = [0, 1].flatMap(k => [[i, j], [j, i]].map(([l, r]) => ({ k, l, gap: parts[r][k] - parts[l][k + 2] }))).sort((x, y) => y.gap - x.gap)[0];
+        const clear = between.gap >= 0;
+        if (clear) {
+            const cut: Side = { n: between.k ? [0, 1] : [1, 0], at: parts[between.l][between.k + 2] + between.gap / 2 };
+            ways.push({ side: between.l === i ? cut : across(cut), less: 0 });
+        }
         // Where the two lines meet: on the edge of both.
         const onEdge = (c: Point, sides: Side[]) => sides.some(s => Math.abs(past(c, s)) < 0.01);
         const meet = both.filter((c, k) => onEdge(c, sidesOf(p)) && onEdge(c, sidesOf(q)) && both.findIndex(d => Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.1) === k);
@@ -122,13 +133,30 @@ export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outlin
             const wide = l[k + 2] - l[k], cut: Side = { n: k ? [0, 1] : [1, 0], at: l[k + 2] - wide * (l[k + 2] - r[k]) / (wide + r[k + 2] - r[k]) };
             ways.push({ side: turn ? across(cut) : cut, less: 0 });
         }
-        const lost = (shape: Point[], side: Side, k: number) => 1 - areaOf(clip(shape, side)) / Math.max(1e-6, area(boxes[k]));
-        const [{ side }] = ways.map(({ side, less }) => ({ side, cost: Math.max(lost(p, side, i), lost(q, across(side), j)) - less })).sort((x, y) => x.cost - y.cost);
-        shapes[i] = clip(p, side);
-        shapes[j] = clip(q, across(side));
+        // The part counts, then the air around it.
+        const lost = (side: Side, k: number) => 1 - areaOf(clip(held[k], side)) / Math.max(1e-6, area(parts[k])) + (1 - areaOf(clip(shapes[k], side)) / Math.max(1e-6, area(boxes[k]))) / 10;
+        const shaves = (side: Side, k: number) => Math.max(...held[k].map(c => past(c, side)));
+        const [{ side }] = ways.filter(({ side }, at) => !clear || at === 0 || Math.max(shaves(side, i), shaves(across(side), j)) <= SHAVED)
+            .map(({ side, less }) => ({ side, cost: Math.max(lost(side, i), lost(across(side), j)) - less })).sort((x, y) => x.cost - y.cost);
+        for (const [k, own] of [[i, side], [j, across(side)]] as const) {
+            shapes[k] = clip(shapes[k], own);
+            held[k] = clip(held[k], own);
+        }
         cuts[i].push(side);
         cuts[j].push(across(side));
     }
+    // A cut can leave a line close beside a third box's: both draw back until they read as two.
+    each((i, j) => {
+        if (inside[i][j] || inside[j][i] || !shapes[i].length || !shapes[j].length) return;
+        const a = boundsOf(shapes[i]), b = boundsOf(shapes[j]);
+        for (const k of [0, 1]) {
+            const gap = b[k] - a[k + 2], o = 1 - k, back = (line + NEAR - gap) / 2;
+            if (gap < 0.05 || back <= 0 || a[o] >= b[o + 2] || b[o] >= a[o + 2]) continue;
+            const n: Point = k ? [0, 1] : [1, 0];
+            shapes[i] = clip(shapes[i], { n, at: a[k + 2] - back });
+            shapes[j] = clip(shapes[j], across({ n, at: b[k] + back }));
+        }
+    });
     // The box a part lies in was cut: the part ends there too, or begins there
     // where most of it is on the far side.
     each((i, j) => {

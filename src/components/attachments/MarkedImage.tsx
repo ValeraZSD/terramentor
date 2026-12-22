@@ -1,4 +1,4 @@
-import { CSSProperties, useEffect, useRef, useState } from 'react';
+import { CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 import { LABEL_PX, boundsOf, detailOf, guessedWidth, joinMarks, labelSpots, markLine, outlinePath, sizeOf, type Detail, type ImageMark, type LabelSpot, type Outline } from '../../utils/markLayout';
 
 export type { ImageBox, ImageMark } from '../../utils/markLayout';
@@ -120,7 +120,8 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
     const [failed, setFailed] = useState<string | null>(null);
     const frameRef = useRef<HTMLSpanElement>(null);
     const [drawn, setDrawn] = useState<{ w: number; h: number; rem: number } | null>(null);
-    useEffect(() => {
+    // Before it is painted: the lines are never seen at another size's width.
+    useLayoutEffect(() => {
         const el = frameRef.current;
         if (!el || !marked) return;
         const measure = () => setDrawn({ w: el.clientWidth, h: el.clientHeight, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16 });
