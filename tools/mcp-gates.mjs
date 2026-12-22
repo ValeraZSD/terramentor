@@ -1443,6 +1443,17 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const standardInterval = computeSrsUpdate(unrated, 'easy', ratedAt).last_interval;
     ok('a rating in the view schedules at the course\'s recall target, not the standard 90%', storedTarget === 0.8 && targetShown?.cardId === targetCard
         && atTarget.last_interval === wanted && wanted !== standardInterval, `${JSON.stringify(atTarget)}; wanted ${wanted}, standard ${standardInterval}`);
+    // A card deleted on the way: behind the learner, not reviewed.
+    const goneTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 1)').run(targetPid, 'Deleted on the way').lastInsertRowid);
+    for (const i of [1, 2]) db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, 'x', '2026-01-05T09:00:00.000Z')").run(goneTopic, `Passing fact ${i}?`);
+    const goneSitting = sittingOf(await hostCall('review_cards', { project: String(targetPid) }));
+    const kept = data(await hostCall('review_next', { sitting: goneSitting })).card;
+    await hostCall('review_reveal', { sitting: goneSitting, presentationId: kept?.presentationId });
+    await hostCall('review_rate', { sitting: goneSitting, presentationId: kept?.presentationId, rating: 'easy' });
+    db.prepare('DELETE FROM flashcards WHERE node_id = ? AND id != ?').run(goneTopic, kept?.cardId ?? -1);
+    const goneEnd = data(await hostCall('review_next', { sitting: goneSitting }));
+    ok('a card deleted on the way fills the bar and is not counted as reviewed',
+        goneEnd.done === true && goneEnd.total === 2 && goneEnd.reviewed === 2 && goneEnd.finished === 1, JSON.stringify(goneEnd));
     // The hint on the Easy button is the interval the press writes.
     const hintAt = (r) => JSON.stringify(plainStep(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays));
     ok('the revealed card\'s Easy hint is the course\'s target too, not the standard 90%',

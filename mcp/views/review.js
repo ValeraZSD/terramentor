@@ -63,8 +63,8 @@
             if (view.done && !state.told) {
                 state.told = true;
                 tellModel(`The learner finished the card review: ${view.rated} rating${view.rated === 1 ? '' : 's'}, `
-                    + `${view.reviewed} of ${view.total} cards done${view.waiting ? `, ${view.waiting.count} still being learned` : ''}. Terramentor scheduled each card.`,
-                { rated: view.rated, reviewed: view.reviewed, total: view.total });
+                    + `${view.finished} of ${view.total} cards done${view.waiting ? `, ${view.waiting.count} still being learned` : ''}. Terramentor scheduled each card.`,
+                { rated: view.rated, reviewed: view.finished, total: view.total });
             }
         } catch (err) {
             state.notice = String((err && err.message) || err);
@@ -156,7 +156,7 @@
                 h('div', {},
                     h('h2', { class: 'outcome-title' }, t('Session complete')),
                     // Cards finished, not ratings: a card rated Again comes back and is rated twice.
-                    h('p', {}, t('You reviewed {{count}} flashcards', { count: v.reviewed })),
+                    v.finished > 0 ? h('p', {}, t('You reviewed {{count}} flashcards', { count: v.finished })) : null,
                     v.waiting ? h('p', { class: 'muted' }, t('{{count}} cards are still being learned and come back {{readyIn}}.', { count: v.waiting.count, readyIn: comesBackIn(v.waiting.readyIn) })) : null)),
             v.waiting
                 ? h('footer', { class: 'actions single' },

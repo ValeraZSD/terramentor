@@ -527,8 +527,9 @@ export function reviewNext(token, { anyway = false } = {}) {
     let soonest = null;
     for (const at of s.pending.values()) if (soonest === null || at < soonest) soonest = at;
     return {
-        // A card deleted on the way was not reviewed.
-        kind: 'review', ...reviewCounts(s), reviewed: s.reviewed.size - s.gone, done: true,
+        // `reviewed` is how far the session is; a card deleted on the way is
+        // behind the learner but was not reviewed, so the sentence counts `finished`.
+        kind: 'review', ...reviewCounts(s), finished: s.reviewed.size - s.gone, done: true,
         ...(soonest !== null ? { waiting: { count: s.pending.size, readyIn: plainStep(Math.max(1, Math.ceil((soonest - now) / 60_000)) / 1440) } } : {}),
     };
 }

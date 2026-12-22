@@ -40,8 +40,9 @@ export function longestComesBack(): string {
     const locale = uiLocale();
     let text = longest.get(locale);
     if (text === undefined) {
-        text = ([[10, 'minutes'], [12, 'hours'], [28, 'days'], [11, 'months'], [10, 'years']] as [number, Unit][])
-            .map(([n, unit]) => phrase(n, unit))
+        // One and two as well: Arabic writes them as words, longer than its numbers.
+        text = ([['minutes', 10], ['hours', 12], ['days', 28], ['months', 11], ['years', 10]] as [Unit, number][])
+            .flatMap(([unit, most]) => [1, 2, most].map(n => phrase(n, unit)))
             .reduce((a, b) => (b.length > a.length ? b : a));
         longest.set(locale, text);
     }

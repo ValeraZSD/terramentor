@@ -81,6 +81,7 @@ await require('esbuild').build({
             // The caller's own list, which drops a deleted card as StudyTools does.
             function View({ cards }) {
                 const [list, setList] = React.useState(cards);
+                globalThis.__addCard = card => setList(l => [...l, card]);
                 return React.createElement(FlashcardView, { flashcards: list, onClose: () => { }, onDelete: id => setList(l => l.filter(c => c.id !== id)) });
             }
             globalThis.__act = act;
@@ -205,6 +206,8 @@ console.log('\n--- FlashcardView: a deleted card takes no other card with it ---
     await click(doc.querySelector('button[aria-label="Delete this card"]'));
     await flush();
     check('the next card is shown, not the one after it', text(doc.body).includes('Question 2'), text(doc.body).match(/Question \d/)?.[0]);
+    // Cards still being made join the caller's list, not this run.
+    await act(async () => { globalThis.__addCard({ ...mkCards()[0], id: 99, front: 'Question 9' }); });
     respond = saved;
     for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
     check('and the run ends counting the two that are left', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
@@ -470,6 +473,24 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     check('the finish line is one sentence: no answers in brackets, no skipped count', /You reviewed 3 flashcards(?! ?[,(.])/.test(end) && !/skipped/.test(end), end.slice(0, 200));
     await click(button(doc.body, 'Undo the last rating'));
     check('a mis-tap on the last card is undone from the finish screen', undoCalls().length === 1 && text(doc.body).includes('Question 2'), `${undoCalls().length} undos`);
+    m.unmount();
+}
+{
+    reset();
+    const m = globalThis.__mount('global', mkCards().slice(0, 1));
+    await flush();
+    const doc = window.document;
+    let release;
+    respond = (id, data) => new Promise(r => { release = () => r({ ...mkCards()[id - 1], ...data, review_count: 1 }); });
+    await key(' ');
+    await key('4');
+    await click(doc.querySelector('button[aria-label="More"]'));
+    check('More does not open while a rating is being saved', !doc.querySelector('[role="menu"]'));
+    await act(async () => { release(); });
+    await flush();
+    respond = saved;
+    await key('z');
+    check('and on the finish screen the undo key still works', undoCalls().length === 1 && text(doc.body).includes('Question 1'), text(doc.body).slice(0, 120));
     m.unmount();
 }
 {

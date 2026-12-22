@@ -35,6 +35,8 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     // caller takes a deleted card out of its own list, which would move every
     // card after it up one and skip the next.
     const [flashcards, setFlashcards] = useState(given);
+    /** Deleted on the way: they stay in the run's list and are not counted as reviewed. */
+    const [deleted, setDeleted] = useState(0);
     const { t } = useTranslation();
     const queue = useReviewQueue(flashcards.length);
     /**
@@ -189,6 +191,8 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     });
 
     if (queue.isComplete) {
+        // The run's own cards: the caller's list can grow meanwhile, when more are being made.
+        const reviewed = flashcards.length - deleted;
         return (
             <div className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
@@ -200,13 +204,15 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                         <ThumbsUp className="w-10 h-10 text-green-500" />
                     </div>
                     <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t("Session complete")}</h2>
-                    <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: given.length, length: given.length })}</p>
+                    {reviewed > 0 && (
+                        <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
+                    )}
 
                     <div className="flex gap-3 mt-8 justify-center">
                         <Button variant="quiet" onClick={onClose}>
                             {t("Done")}
                         </Button>
-                        <Button variant="primary" onClick={() => { setFlashcards(given); queue.reset(); }}>
+                        <Button variant="primary" onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                     </div>
@@ -368,6 +374,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                         // row is already gone from the server by now, so this
                         // only tells it to stop counting the card.
                         onDelete(id);
+                        setDeleted(n => n + 1);
                         queue.advance();
                         // Nothing before this can be stepped back to: the card
                         // is still in `flashcards` (indices must stay stable)

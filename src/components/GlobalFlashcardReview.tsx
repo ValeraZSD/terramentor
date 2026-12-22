@@ -470,6 +470,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         }
     }, [queue, cards, addToast]);
 
+    // Not while a rating or an undo is on its way: the card under the menu or
+    // the editor would change as it lands, or the screen would end with the
+    // review keys still off.
+    const openMore = () => { if (!writing.current) setMoreOpen(true); };
+    const openEditor = () => { if (!writing.current) setEditing(true); };
+
     const handleSkip = () => {
         // A skip during a save would land its step BEFORE the rating's.
         if (writing.current) return;
@@ -672,6 +678,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             <Button
                                 {...SESSION_ACTION}
                                 variant="primary"
+                                // An undo landing in the new round would open it on the old card.
+                                disabled={undoing}
                                 onClick={() => {
                                     undoSteps.current = [];
                                     queue.reset();
@@ -781,15 +789,15 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 icon={<MoreVertical className="w-5 h-5" />}
                                 aria-haspopup="menu"
                                 aria-expanded={moreOpen}
-                                onClick={() => setMoreOpen(o => !o)}
-                                onKeyDown={menuTriggerKeys(() => setMoreOpen(true))}
+                                onClick={() => (moreOpen ? setMoreOpen(false) : openMore())}
+                                onKeyDown={menuTriggerKeys(openMore)}
                             />
                             <MenuPopover open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={t("More")} align="end">
                                 <MenuItem icon={<Pencil className="w-4 h-4" />} onSelect={() => {
                                     // The editor hands focus back to whatever held it, and this row is about to go.
                                     moreRef.current?.focus();
                                     setMoreOpen(false);
-                                    setEditing(true);
+                                    openEditor();
                                 }}>
                                     {t("Edit or delete this card")}
                                 </MenuItem>
@@ -805,7 +813,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 never. */}
                             <Button
                                 {...SESSION_TOOL}
-                                onClick={() => setEditing(true)}
+                                onClick={openEditor}
                                 title={t("Edit or delete this card")}
                                 aria-label={t("Edit or delete this card")}
                                 icon={<Pencil className="w-4 h-4" aria-hidden="true" />}
