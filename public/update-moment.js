@@ -42,7 +42,7 @@
     // TIDE: the sea comes in, you wait just under its surface, then one wave breaks across the screen and leaves the app behind it.
     (function () {
       'use strict';
-      var ENTER = 1.05, LEAVE = 1.9;
+      var ENTER = 1.05, LEAVE = 1.5;
 
       var FRAG = [
         'precision highp float;',
@@ -59,7 +59,7 @@
         ' return ss(s+soft,s*.3,length(e))*(.35+.65*h.y)*(.7+.3*sin(t*(.4+h.y*.5)+h.x*50.));}',
         // the place: clear water seen from just under the surface. p.y 0..1 up the screen
         'vec3 sea(vec2 p,float mk){float y=clamp(p.y,-.05,1.12),x=p.x;',
-        ' float quiet=1.-.8*ss(.17,.06,abs(y-.34));',
+        ' float quiet=1.-.8*ss(.17,.06,abs(y-.39));',
         ' vec3 v=mix(cDeep,cMid,ss(-.1,.95,y));',
         ' float vy=(y-.5)*1.3+.022*sin(t*.47);vec3 r=vec3(x*1.3*wd+.02*sin(t*.36),vy*.81+.58,.81-vy*.58);vec3 col=v;',
         ' if(r.y>.1){float inv=1./r.y;vec2 w=r.xz*inv*(.6+.4*wd);',
@@ -69,7 +69,7 @@
         '  vec2 a=(r.xz*inversesqrt(dot(r,r))+g)*1.33;float m=dot(a,a),win=ss(1.06,.88,m);',
         '  vec2 s=a+(w3.rg-.5)*.3-vec2(-.1,.6);float q=dot(s,s),web=min(w1.a*1.3,w2.a+.15)*.8+w3.a*.3;',
         '  vec3 sky=mix(cGlow*.85,cSky,ss(.1,.9,.5+g.y*1.9+g.x*.9))*(.5+.35*m+.17*lt)+cSun*(1.3*exp(-q*30.)+.5*exp(-q*3.5)+web*.8);',
-        '  sky*=mix(.6,1.,lt);vec3 under=mix(cDark,cMid,clamp(.4+1.3*g.x+1.1*g.y,0.,1.))+cGlow*web*.45;',
+        '  sky*=mix(.3,1.,lt);vec3 under=mix(cDark,cMid,clamp(.4+1.3*g.x+1.1*g.y,0.,1.))+cGlow*web*mix(.34,.45,lt);',
         '  col=mix(v,mix(under,sky,win),near*ss(.1,.3,r.y)*mix(quiet,1.,near));}',
         // shafts of light
         ' float dy=1.3-y,k=(x+.09)/dy;',
@@ -94,9 +94,9 @@
         // ACT 1. A ripple runs out from the button, the water comes up
         '#if ACT==1',
         'vec4 enter(vec2 p){vec4 o=vec4(0.);vec2 v=p-O;float l=length(v),r=1.5*t*(1.-.25*t),e=r-l;',
-        ' if(e>0.){float w=cos(e*190./(1.+3.*t))*exp(-e*8.)*exp(-t*1.6);float fa=E.w*ss(0.,.02,e);w*=.55+.75*dot(v,vec2(-.6,.8))/max(l,.02);',
+        ' if(e>0.){float w=cos(e*190./(1.+3.*t))*exp(-e*8.)*exp(-t*1.6)*ss(.62,.3,t);float fa=E.w*ss(0.,.02,e);w*=.55+.75*dot(v,vec2(-.6,.8))/max(l,.02);',
         '  o=ink(cGlow,fa*.34+max(w,0.)*.5);o=over(ink(cDark,max(-w,0.)*.45),o);}',
-        ' o=over(ink(cSun,ss(3.*pxl+.004,0.,abs(e))*exp(-t*2.5)*.9),o);',
+        ' o=over(ink(cSun,ss(3.*pxl+.004,0.,abs(e))*exp(-t*2.5)*ss(.62,.3,t)*.9),o);',
         ' float n=texture2D(W,vec2(p.x*.5+t*.12,.2+t*.1)).b-.5,x=p.x-O.x;',
         ' float n2=texture2D(W,vec2(p.x*1.3-t*.2,.7+t*.16)).b-.5,wv=E.y*(sin(p.x*4.2+E.z)+.45*sin(p.x*9.-E.z*1.4)+2.*n+1.1*n2)+.7*E.y*exp(-x*x*14.);',
         ' float Y=E.x+wv,s=Y-p.y,Y2=Y+.05*ss(0.,.05,E.y)*(1.+sin(p.x*6.-E.z*1.7+1.))+.006,s2=Y2-p.y;',
@@ -147,14 +147,11 @@
         '  float vol=.42+.75*ss(.25,.95,lace)*(.6+.4*fb)+.5*ss(.012,.0,abs(k-.004))-.3*ss(.05,.16,k);',
         '  c=mix(c,mix(cGlow*.75,cSun,clamp(vol,0.,1.)),fk*step(0.,k)+fk*step(k,0.)*.95);',
         '  c=mix(cSun*.92,c,mix(1.,ss(.004,.026,z),gt));',
-        // the sheet sliding off behind
-        '  if(back<.62){float hole=edge(vec2(q,s)),e=th*1.5-hole*.9+.22,body=ss(.3,.85,th+.35*(hole-.5));',
-        '   float ca=min(texture2D(W,p*.7+oD.zw).a,texture2D(W,p*.83-oD.xy).a)*ss(.02,.12,e);',
-        '   a=ss(0.,.025,e)*mix(.13,1.,body);float rim=ss(0.,.02,e)*ss(.06,.02,e)*(1.-body)*(.05+.55*ss(.3,.7,texture2D(W,vec2(q*1.3+.2,s*.8)).b));',
-        '   c=mix(cGlow+cSun*ca*1.5,c,body);c=mix(c,cSun,rim*.75);a+=rim*.4+ca*.4*(1.-body);',
-        // beads of water it leaves, drying up
-        '   if(e<.01){vec2 b=p*15.,h=floor(b);vec3 u=hash(h);vec2 v=b-h-.5-(u.xy-.5)*.5;v.x*=1.15;float rr=.24*ss(.6,1.,u.z)*ss(-.42,-.02,e)*ss(1.88,1.62,d),l=length(v);',
-        '    a=ss(rr,rr*.75,l)*step(.02,rr);float hl=ss(rr*.5,0.,length(v-vec2(-.35,.35)*rr)),w=ss(rr*.35,rr,l);c=mix(cGlow,cSun,max(hl,w*.5*ss(.1,-.6,v.y/max(rr,.01))));a*=.16+.7*hl+.34*w;}}',
+        // its back edge: a line of foam breaking up, and the app clear behind it
+        '  if(back<.3){float hole=edge(vec2(q,s)),e=back+(hole-.5)*.16+.06;',
+        '   float tr=max(fo,fb*.95),fr2=ss(.13,.0,e),br=ss(.62,.95,tr+.62*ss(-.03,.1,e));',
+        '   a=ss(-.004,.012,e)*mix(1.,br,ss(.07,.0,e));',
+        '   c=mix(c,mix(cGlow*.8,cSun,.35+.65*tr),fr2*ss(.3,.75,tr+.25*fr2));}',
         '  o=over(ink(c,a*ss(0.,.004+.03*gt*(1.-lace),z)),o);}',
         // spray thrown ahead of the lip
         ' if(cu>0.&&abs(z-.02)<.2){float sp=0.;vec2 sq=vec2(q,z);',
@@ -202,7 +199,7 @@
         // light leans to cyan, depth away from it
         var sh = clamp((198 - H) * .6, -28, 28), hi = h + sh * deg, lo = h - sh * .4 * deg;
         return dark
-          ? { cDeep: lch(.16, C * .45, lo), cMid: lch(.45, C * .8, h), cDark: lch(.21, C * .6, lo), cSky: lch(.72, C * 1.05, hi), cSun: lch(.96, C * .3, hi), cGlow: lch(.72, C * 1.1, hi), cMark: lch(.95, C * .2, hi) }
+          ? { cDeep: lch(.16, C * .45, lo), cMid: lch(.39, C * .8, h), cDark: lch(.2, C * .6, lo), cSky: lch(.72, C * 1.05, hi), cSun: lch(.96, C * .3, hi), cGlow: lch(.72, C * 1.1, hi), cMark: lch(.95, C * .2, hi) }
           : { cDeep: lch(.925, C * .3, h), cMid: lch(.84, C * .75, hi), cDark: lch(.62, C * .8, h), cSky: lch(.965, C * .25, hi), cSun: [1.2, 1.2, 1.2], cGlow: lch(.8, C * .8, hi), cMark: lch(.46, C, h) };
       }
 
@@ -274,7 +271,7 @@
 
       Scene = {
         enter: ENTER, leave: LEAVE, tone: tone,
-        text: { top: 62, color: { dark: '#ffffff', light: '#0b1220' }, 'in': [.75, 1.2], out: [0, .22] },
+        text: { top: 56, color: { dark: '#ffffff', light: '#0b1220' }, 'in': [.75, 1.2], out: [0, .22] },
         create: function (canvas, env) {
           var gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: !!env.capture });
           var w = canvas.width, h = canvas.height, asp = w / h, prog = {}, cur, fixed = {};
@@ -330,8 +327,8 @@
               }
               if (d >= 0) {
                 // the front leaves the lower corner slowly, gathering, and crosses at one speed; the last sheet follows
-                var x = clamp((d - .02) / 1.42, 0, 1.3), y = clamp((d - .38) / 1.42, 0, 1);
-                u('G', -L - .22 + (2 * L + .75) * (x * x * (1.6 - .6 * Math.min(x, 1))), -L - 1 + (2 * L + 1.35) * (y * y * (3 - 2 * y) * .6 + y * .4), 1.25, .15);
+                var x = clamp(d / 1.36, 0, 1.3), y = clamp((d - .26) / 1.36, 0, 1);
+                u('G', -L - .16 + (2 * L + .7) * (.25 * x + .75 * x * x * (1.6 - .6 * Math.min(x, 1))), -L - 1 + (2 * L + 1.35) * (y * y * (3 - 2 * y) * .6 + y * .4), 1.25, .15);
                 u('H', 1, .55 + .45 * ss(.15, .7, d), ss(0, .45, d), 1 - ss(LEAVE - .08, LEAVE - .01, d));
               }
               gl.drawArrays(gl.TRIANGLES, 0, 3);

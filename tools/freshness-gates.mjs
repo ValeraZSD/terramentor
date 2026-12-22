@@ -194,6 +194,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // changes, so the worker must precache it and know when its bytes did.
     ok('the theme boot script is precached', precache.includes('/theme-boot.js'));
     ok('the language boot script is precached', precache.includes('/lang-boot.js'));
+    // The film an update is installed behind is asked for while the server is away.
+    ok('the update film is precached', precache.includes('/update-moment.js'));
     const withBoot = (text) => {
         let emitted = null;
         serviceWorkerPlugin({ readPublic: () => text }).generateBundle.call({ emitFile: (f) => { emitted = f; } }, {}, bundleOf('assets/index-1.js'));
@@ -345,10 +347,22 @@ console.log('\n--- the service worker is a build artefact ----------------------
             (await within(cut('/theme-boot.js'), 1500))?.body ?? 'no answer', 'kept');
         check('the boot guard comes from the network first',
             (await within(online('/boot-guard.js'), 1500))?.body ?? 'no answer', 'fresh');
+        // The page after an update waits for its film before the first paint.
+        check('the update film comes from the cache first',
+            (await within(online('/update-moment.js'), 1500))?.body ?? 'no answer', 'kept');
         check('a hashed asset is still served from the cache first',
             (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
         check('offline, a navigation still gets the kept shell',
             (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+        // Reloaded by hand in the middle of an update, behind such a proxy: the
+        // app's own page, which goes on waiting, never the proxy's error page.
+        const answers = (code, cache) => runWorker({ open: async () => cache, fetchImpl: async () => ({ ...answer('proxy'), ok: false, status: code, headers: new Headers({ 'content-type': 'text/html' }) }) });
+        check('a navigation a proxy answers 502 for gets the kept shell',
+            (await within(answers(502, kept)('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+        check('...the 502 itself when there is no copy',
+            (await within(answers(502, { match: async () => undefined, put: async () => { } })('/', 'navigate'), 1500))?.body ?? 'no answer', 'proxy');
+        check('...and the server\'s own 404 stands',
+            (await within(answers(404, kept)('/', 'navigate'), 1500))?.body ?? 'no answer', 'proxy');
         // A real cache compares the headers a stored answer varies on. Install
         // stores under a bare URL and the page asks with its own headers, so
         // `Vary: Origin` made every kept /assets file a miss: the first start
@@ -999,6 +1013,62 @@ console.log('\n--- the container build can reach the plugins -------------------
     for (const rel of reachable) {
         ok(`${rel} survives .dockerignore`, !excluded(rel));
     }
+}
+
+console.log('\n--- installing an update ends in one load of the new version ---');
+{
+    // The real src/utils/updateMoment.ts, with a server that answers from a
+    // script and a film that only writes down what it is told.
+    const { build } = await import('esbuild');
+    const outfile = join(scratch, 'moment-bundle.mjs');
+    await build({
+        entryPoints: [join(repoRoot, 'src/utils/updateMoment.ts')], outfile, bundle: true, format: 'esm', target: 'es2022',
+        define: { 'import.meta.env.DEV': 'false' }, logLevel: 'silent',
+        plugins: [{
+            name: 'stubs', setup(b) {
+                b.onResolve({ filter: /(\/i18n|useDesktop)$/ }, (a) => ({ path: a.path, namespace: 'stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default { t: (s) => s }; export const pingNow = () => {};' }));
+            },
+        }],
+    });
+    const realTimeout = globalThis.setTimeout;
+    /** Press Restart on a page that knows `from`; `server(n)` is the n-th answer to "which version?" (null: away). */
+    const install = async ({ from, server, result = () => null }) => {
+        const seen = { asked: 0, last: undefined, reloadedOn: [], film: [] };
+        const film = {
+            active: false, record: null, ready() { },
+            start() { film.active = true; seen.film.push('start'); }, say() { }, carry() { seen.film.push('carry'); },
+            leave: async () => { film.active = false; seen.film.push('leave'); }, drop() { },
+        };
+        let loaded = () => { };
+        const load = new Promise((r) => { loaded = r; });
+        globalThis.window = { terramentorMoment: film, location: { reload: () => { seen.reloadedOn.push(seen.last); loaded('loaded'); } } };
+        globalThis.location = { hostname: 'pc.example' };
+        Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
+        globalThis.fetch = async (path) => {
+            if (path === '/api/version') { seen.last = server(++seen.asked); if (!seen.last) throw new TypeError('Failed to fetch'); return { ok: true, status: 200, json: async () => ({ version: seen.last }) }; }
+            if (path === '/api/updates') return { ok: true, status: 200, json: async () => ({ install: { result: result(seen.asked) } }) };
+            return { ok: true, status: 200, text: async () => '<html></html>', json: async () => ({}) };
+        };
+        // A clock a hundred times fast: the questions are 700 ms apart.
+        globalThis.setTimeout = (fn, ms, ...a) => realTimeout(fn, ms / 100, ...a);
+        try {
+            const { runUpdate } = await import(`${pathToFileURL(outfile).href}?run=${Math.random()}`);
+            const stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, origin: { x: 0, y: 0 } });
+            seen.end = await Promise.race([stayed, load, new Promise((r) => realTimeout(() => r('HUNG'), 5000))]);
+        } finally { globalThis.setTimeout = realTimeout; }
+        return seen;
+    };
+    const around = (n) => (n <= 2 ? '1.10.0' : n <= 4 ? null : '1.11.0');
+    const plain = await install({ from: '1.10.0', server: around });
+    check('the page loads once, when the new version answers', plain.reloadedOn, ['1.11.0']);
+    check('...with the film kept for the page that follows', plain.film, ['start', 'carry']);
+    // Open since before an earlier update: the server still running is already
+    // "another version" than this page's, and is about to go away.
+    const old = await install({ from: '1.9.0', server: around });
+    check('a tab that knows an even older version waits for the new one too', old.reloadedOn, ['1.11.0']);
+    const back = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
+    check('an update that was put back loads nothing and says why', [back.reloadedOn, back.film, back.end?.reason], [[], ['start', 'leave'], 'why']);
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle */ }

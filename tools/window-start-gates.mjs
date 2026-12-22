@@ -419,7 +419,8 @@ if (bootReport) {
 }
 
 console.log('\n--- the desktop window watch -------------------------------------------');
-const { createDesktop } = await import('../server/desktop.js');
+const desktopModule = await import('../server/desktop.js');
+const { createDesktop } = desktopModule;
 {
     const profileDir = mkdtempSync(join(tmpdir(), 'tm-window-watch-'));
     const marker = join(profileDir, 'window-build.txt');
@@ -458,8 +459,13 @@ const { createDesktop } = await import('../server/desktop.js');
             writeFileSync(marker, 'b2b2b2b2b2b2b2b2\n');
             d.windowOpened?.();
             check('a window opening removes the marker until its page starts', markerNames(), null);
+            // After an update that left the window open, the launcher opens
+            // another unless this one speaks; a phone speaking is not it.
+            await ping({ clientId: 'phone', build: 'b2b2b2b2b2b2b2b2' }, { window: false });
+            const afterPhone = desktopModule.ownWindowSeen?.();
             clock += 5_000;
             await ping({ clientId: 'w1', build: 'a1a1a1a1a1a1a1a1' });
+            check('the launcher hears of the window from its own ping, not a phone\'s', [afterPhone, desktopModule.ownWindowSeen?.()], [false, true]);
             check('a page of the OLD build pinging is not a start', [lines, markerNames()], [[], null]);
             clock += 60_000; d.tick();
             ok('a window that has not started the build on disk in a minute is logged',
@@ -518,6 +524,10 @@ const { createDesktop } = await import('../server/desktop.js');
         /app\.use\('\/api\/auth\/launch'[\s\S]{0,200}if \(res\.locals\.ownerWindow\) windowOpened/.test(appSource)
         && !/\b(?:windowOpened|desktop\.windowOpened)\?\.\(\);?\s*next\(\)/.test(appSource));
     ok('...and hands it the build and the profile', /buildId:\s*\(\)\s*=>/.test(appSource) && /profileDir:\s*process\.env\.TERRAMENTOR_BROWSER_PROFILE/.test(appSource));
+    // The same cookie decides whose press may leave the window open through an
+    // update: a phone's says nothing about the window on the computer.
+    ok('an update leaves the window open only for a press made in it',
+        /windowStays:\s*req\.body\?\.stays === true && ownerWindowCookie\(req\)/.test(readFileSync(join(repoRoot, 'server', 'routes', 'system.js'), 'utf8')));
     ok('...and counts only the window\'s own pings (the owner cookie, read without spending a proof)',
         /fromWindow:\s*\(req\)\s*=>\s*ownerWindowCookie\(req\)/.test(appSource));
     const api = readFileSync(join(repoRoot, 'src', 'desktopApi.ts'), 'utf8');

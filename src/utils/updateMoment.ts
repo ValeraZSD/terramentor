@@ -114,7 +114,7 @@ type Outcome = { arrived: true } | { arrived: false; result: UpdateResult | null
 
 /** Ask until the new version answers, the old one says it stayed, or
  *  `givenUp` says the person stopped waiting. */
-async function follow({ from, before, started, givenUp }: { from: string | null; before: string | null; started: number; givenUp: () => boolean }): Promise<Outcome> {
+async function follow({ version, from, before, started, givenUp }: { version: string; from: string | null; before: string | null; started: number; givenUp: () => boolean }): Promise<Outcome> {
     // The old server still answers for a moment after the press, so the same
     // version means "it stayed" only with a word about it, or once it has been
     // away and has settled again.
@@ -124,7 +124,10 @@ async function follow({ from, before, started, givenUp }: { from: string | null;
         const who = await whoAnswers();
         if (who === 'away') { wentAway = true; sameSince = 0; }
         else if (who === 'locked') { if (wentAway) return { arrived: true }; }
-        else if (from !== null && who.version !== from) return { arrived: true };
+        // Another version than this page's is the new one only once the server
+        // has been away: a tab left open since an earlier update knows an older
+        // version than the one still answering here.
+        else if (who.version === version || (wentAway && from !== null && who.version !== from)) return { arrived: true };
         else {
             const result = await lastResult();
             if (result && (result.at ?? null) !== before) return result.ok === false ? { arrived: false, result } : { arrived: true };
@@ -188,9 +191,9 @@ export async function runUpdate({ version, shownVersion, from, before, origin }:
     film?.start({
         version, from, before, origin,
         title: i18n.t("Installing Terramentor {{version}}", { version: shownVersion }),
-        line: i18n.t("It restarts by itself, then opens right here."),
+        line: i18n.t("Your progress is safe. Terramentor restarts by itself and opens right here."),
     });
-    const outcome = await follow({ from, before, started: Date.now(), givenUp: () => gaveUp });
+    const outcome = await follow({ version, from, before, started: Date.now(), givenUp: () => gaveUp });
     if (outcome.arrived) return goToNewVersion();
     if (film) await film.leave(true);
     over();
@@ -208,11 +211,11 @@ export function finishUpdateMoment(shown: Promise<void>): void {
     if (!film?.active || !film.record) return;
     running = true;
     gaveUp = false;
-    const { phase, from, before, started } = film.record;
+    const { phase, version, from, before, started } = film.record;
     void (async () => {
         let quiet = false;
         if (phase === 'installing') {
-            const outcome = await follow({ from, before, started, givenUp: () => gaveUp });
+            const outcome = await follow({ version, from, before, started, givenUp: () => gaveUp });
             if (outcome.arrived) {
                 const build = await ask('/api/build').then((r) => (r?.ok ? r.json() : null)).catch(() => null);
                 if (build?.buildId && build.buildId !== ownBuildId()) return goToNewVersion();

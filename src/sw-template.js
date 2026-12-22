@@ -196,7 +196,10 @@ self.addEventListener('fetch', (event) => {
     // missing file with the app's page (200, text/html); kept under a script's
     // name, that page was refused as a script on every start after, offline
     // included.
-    const hashed = url.pathname.startsWith('/assets/');
+    // The film an update is installed behind (public/update-moment.js) is served
+    // like the hashed files: it is wanted while the server is away or has just
+    // come back, the page waits for it, and this worker stored its build's own.
+    const hashed = url.pathname.startsWith('/assets/') || url.pathname === '/update-moment.js';
     event.respondWith(
         (async () => {
             if (hashed) {
