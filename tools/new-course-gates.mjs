@@ -40,7 +40,10 @@
 //      its staged id goes to the creation beside a file's, a link that could
 //      not be read offers its fix (or says it will be left out) and the
 //      transcript box sends the paste, a link removed while it is read lets its
-//      late answer go, and many links are read four at a time up to the cap;
+//      late answer go, and many links are read four at a time up to the cap; the
+//      Deadline row asks for nothing unless it is used, a length becomes a date,
+//      the size line says what fits, a past date is said and holds Create, and the
+//      date goes to the creation and into the chatbot's prompt;
 //   6. the REAL Projects page has no link field and no Short courses heading,
 //      with or without a course made from a link.
 
@@ -456,11 +459,14 @@ const stagedDoc = (id, title, source = null) => ({
     page_count: null, char_count: 4000, noText: false, language: 'en', original_filename: `${title}.txt`,
     structure: { method: 'none', topCount: 0, sections: [] }, source,
 });
+/** The local day `n` days from today, YYYY-MM-DD. */
+const localDay = (n) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12).toLocaleDateString('en-CA'); };
 let library = [];
 let shortRows = [];
 const reads = [];      // { body, answer(r) }
 const discarded = [];  // staged ids let go
 const sent = [];       // creation bodies
+const briefs = [];     // outline-brief bodies
 let aiStatus = null;   // set by a case: /api/ai/status answers it, else never
 const openRouterStarts = []; // OpenRouter sign-ins begun (the page would leave for it)
 w.fetch = (url, init = {}) => {
@@ -471,6 +477,8 @@ w.fetch = (url, init = {}) => {
     if (/\/api\/projects(\?|$)/.test(u)) return Promise.resolve(json(library));
     if (/\/api\/short-courses(\?|$)/.test(u) && method === 'GET') return Promise.resolve(json({ courses: shortRows }));
     if (/\/api\/settings(\?|$)/.test(u)) return Promise.resolve(json({}));
+    if (/\/api\/pace\/new-course(\?|$)/.test(u)) return Promise.resolve(json({ today: localDay(0), studyDays: [1, 2, 3, 4, 5, 6, 7], perWeek: null }));
+    if (/\/api\/authoring\/outline-brief(\?|$)/.test(u)) { briefs.push(JSON.parse(String(init.body || '{}'))); return Promise.resolve(json({ prompt: 'the prompt' })); }
     const del = u.match(/\/api\/(?:short-courses\/read|documents\/staged)\/([^/?]+)/);
     if (del && method === 'DELETE') { discarded.push(decodeURIComponent(del[1])); return Promise.resolve(json({ ok: true, removed: true })); }
     if (/\/api\/short-courses\/read(\?|$)/.test(u)) {
@@ -790,6 +798,49 @@ try {
     await fill(nameBox, REFUSED);
     await press('Add it to the course material');
     ok('a Name link the full list refuses stays in Name', nameBox.value === REFUSED && rows() === 100, [nameBox.value, rows()]);
+    act(() => r.unmount());
+
+    // The Deadline row.
+    sent.length = 0;
+    await act(async () => { r = mountModal(el, { name: 'Knots', description: '', color: '', icon: '', language: '', documents: [] }); });
+    await settle();
+    const deadlineBox = () => { const l = [...all().querySelectorAll('label')].find(x => x.textContent.trim() === 'Deadline'); return l && w.document.getElementById(l.htmlFor); };
+    const dateField = () => all().querySelector('input[type="date"]');
+    const choose = async (words) => {
+        await click(deadlineBox());
+        const o = [...all().querySelectorAll('[role="option"]')].find(x => x.textContent.trim() === words);
+        if (!o) throw new Error(`no "${words}" in the Deadline list`);
+        await click(o);
+    };
+    // The size line on show: the others only hold its room.
+    const sizeLine = () => [...all().querySelectorAll('p[aria-hidden="false"]')].map(p => p.textContent).join(' ');
+    ok('Deadline stands at "No deadline", with no date field, and Create is ready without it',
+        /No deadline/.test(deadlineBox()?.textContent) && !dateField() && buttonNamed('Create with AI')?.disabled === false && !/fit by/.test(sizeLine()), [deadlineBox()?.textContent, sizeLine()]);
+    await choose('In 2 weeks');
+    ok('a length becomes a date on show', dateField()?.value === localDay(14), [dateField()?.value, localDay(14)]);
+    // 15 days, both ends counted, on the seven-day week the server answered.
+    ok('…and the size line says how many topics fit, on the learner\'s own study week', /^About 15 topics fit by /.test(sizeLine()), sizeLine());
+    await fill(dateField(), localDay(-1));
+    ok('a day that has passed is said and holds Create', /This date has passed/.test(all().textContent) && buttonNamed('Create with AI')?.disabled === true && dateField()?.getAttribute('aria-invalid') === 'true');
+    await choose('No deadline');
+    ok('"No deadline" takes the date away again', !dateField() && buttonNamed('Create with AI')?.disabled === false);
+    await choose('In 2 weeks');
+    await press('Create with AI');
+    ok('the date goes to the creation', sent[0]?.deadline === localDay(14), sent[0]);
+    act(() => r.unmount());
+
+    // The chatbot path has the same row, and says a bad date in its own place.
+    await act(async () => { r = mountModal(el, null); });
+    await settle();
+    await click(buttons().find(b => b.textContent.includes('Import a course')));
+    await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
+    await choose('In 2 weeks');
+    const typed = () => act(async () => { await new Promise(done => setTimeout(done, 400)); });   // the brief's debounce
+    await typed();
+    ok('the chatbot\'s prompt is asked for with the date', briefs.at(-1)?.deadline === localDay(14), briefs.at(-1));
+    await fill(dateField(), localDay(-1));
+    await typed();
+    ok('…a day that has passed is said there too, and left out of the prompt', /This date has passed/.test(all().textContent) && briefs.at(-1)?.deadline === '', briefs.at(-1));
 } catch (e) {
     ok('the window\'s cases ran to their end', false, e.stack || e.message);
 }

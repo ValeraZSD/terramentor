@@ -363,6 +363,11 @@ ok('a dated course continued after a stop keeps to its room', resumed.frames.som
 const hand = await (await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'By hand', deadline: inDays(61) }) })).json();
 ok('a course made without a model takes the date too', hand.start_date === inDays(0) && hand.deadline === inDays(61), JSON.stringify([hand.start_date, hand.deadline]));
 
+const briefFor = async (body) => (await (await fetch(`${base}/api/authoring/outline-brief`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subject: 'Optics', ...body }) })).json()).prompt;
+const datedBrief = await briefFor({ deadline: inDays(61) });
+ok('a chatbot\'s prompt names the date and the room, and has no such line without one',
+    datedBrief.includes(`needed by ${inDays(61)}: ${room} study days`) && !/\*\*Time:\*\*/.test(await briefFor({})), datedBrief.match(/\*\*Time[^\n]*/)?.[0]);
+
 // The learner's own week, once they have set one.
 db.prepare("UPDATE projects SET study_days = '[1,3,6]' WHERE id = ?").run(hand.id);
 const pace = await (await fetch(`${base}/api/pace/new-course`)).json();

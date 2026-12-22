@@ -633,7 +633,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                             setSubject={setNewName}
                             language={newLanguage}
                             deadline={badDate ? '' : deadline}
-                            deadlineField={<CourseDeadlineField deadline={deadline} setDeadline={setDeadline} today={today} fit={wide} />}
+                            deadlineField={<CourseDeadlineField deadline={deadline} setDeadline={setDeadline} today={today} fit={wide} explain />}
                             onImported={(id) => { onCancel(); openProject(id); }}
                             kept={brief}
                             onKeep={setBrief}

@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import SegmentedControl from '../ui/SegmentedControl';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import type { SizeChoice } from '../../api';
-import { shortDay } from '../plan/verdict';
+import { oneStop, shortDay } from '../plan/verdict';
 import { COURSE_SIZES, SHORT_TOPICS, topicRange } from '../../../server/courseSize.js';
 import { fewestTopics, onlyShortFits, topicsByDate, type CourseTime } from '../../../server/courseTime.js';
 
@@ -68,7 +68,7 @@ export default function CourseSizeField({ size, setSize, time = null }: {
                 {order.map(s => (
                     <p key={s} aria-hidden={s !== size}
                         className={`col-start-1 row-start-1 ${s === size ? '' : 'invisible'}`}>
-                        {byDate(s) ?? meaning[s]}
+                        {oneStop(byDate(s) ?? meaning[s])}
                     </p>
                 ))}
             </div>

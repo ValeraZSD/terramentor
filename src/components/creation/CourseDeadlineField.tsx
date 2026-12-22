@@ -30,17 +30,21 @@ export function deadlineProblem(deadline: string, today: string): { said: boolea
     return null;
 }
 
-export default function CourseDeadlineField({ deadline, setDeadline, today, fit = false }: {
+export default function CourseDeadlineField({ deadline, setDeadline, today, fit = false, explain = false }: {
     deadline: string;
     setDeadline: (d: string) => void;
     today: string;
     /** The select as wide as its longest option, for a form with room beside it. */
     fit?: boolean;
+    /** Say under the field what is wrong with the date, where the form has no
+     *  other line for it. */
+    explain?: boolean;
 }) {
     const { t } = useTranslation();
     // "On a date…" was picked, or the date was edited by hand. Otherwise the
     // select names the length the date came from.
     const [byDate, setByDate] = useState(false);
+    const problem = deadlineProblem(deadline, today);
     const length = LENGTHS.find(l => l.from(today) === deadline)?.key;
     const value = byDate || (deadline && !length) ? 'date' : length ?? '';
     const pick = (v: string) => {
@@ -48,7 +52,7 @@ export default function CourseDeadlineField({ deadline, setDeadline, today, fit 
         if (v !== 'date') setDeadline(LENGTHS.find(l => l.key === v)?.from(today) ?? '');
     };
     return (
-        <Field label={t("Deadline")}>
+        <Field label={t("Deadline")} hint={explain && problem?.said ? t(problem.text) : undefined}>
             {id => (
                 // The date shares the select's row, so picking one moves nothing below.
                 <div className={fit ? 'flex gap-3' : value ? 'grid grid-cols-2 gap-3' : ''}>
@@ -64,7 +68,7 @@ export default function CourseDeadlineField({ deadline, setDeadline, today, fit 
                                 aria-label={t("Deadline")}
                                 value={deadline}
                                 min={today}
-                                aria-invalid={!!deadlineProblem(deadline, today) || undefined}
+                                aria-invalid={!!problem || undefined}
                                 onChange={e => { setByDate(true); setDeadline(e.target.value); }}
                             />
                         </div>
