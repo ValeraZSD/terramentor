@@ -25,7 +25,7 @@ import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
-import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
+import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
@@ -917,6 +917,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         signal,
     }, { signal, label: `chat stream ${settings.model}`, fetchImpl: wireFetch(settings) });
     const attempts = priorAttempts + (res.attemptsUsed || 1);
+    // Reasoning sent back that this endpoint will not take (a signature or an
+    // encrypted block another host made): the turn goes on without it.
+    const withoutIt = (used) => {
+        console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
+        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens }, used);
+    };
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
         // A server that does not know the usage request refuses the whole
@@ -924,6 +930,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
             yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
+            return;
+        }
+        if (refusesReasoning(wireOf(settings), messages, res.status, body)) {
+            yield* withoutIt(attempts);
             return;
         }
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
@@ -957,6 +967,9 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // 20-character pieces). Parallel calls are keyed by `index`. Some
     // aggregators omit the index — the array position then stands in.
     const callFragments = new Map();
+    // Reasoning in OpenRouter's own blocks (some signed or encrypted), handed
+    // on with the calls: the next round sends it back (aiWire.js).
+    const reasoningDetails = [];
     const finalizeToolCalls = () => [...callFragments.entries()]
         .sort((a, b) => a[0] - b[0])
         .map(([, call]) => ({ id: call.id, name: call.name, arguments: call.arguments }));
@@ -967,7 +980,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         throw emptyReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
     };
     const flushToolCalls = function* () {
-        if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls() };
+        if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls(), model: settings.model, reasoningDetails };
     };
     // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
     // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
@@ -1035,6 +1048,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (json.error) {
                     const code = Number(json.error?.code);
                     const httpStatus = Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
+                    if (!produced && !thinkingChars && !callFragments.size && refusesReasoning(wireOf(settings), messages, httpStatus, JSON.stringify(json.error))) {
+                        yield* withoutIt(attempts);
+                        return;
+                    }
                     throw tagAIError(
                         new Error(withoutKey(typeof json.error === 'string' ? json.error : json.error?.message || 'API error mid-stream', settings)),
                         { provider: 'openai', model: settings.model, endpoint: base, httpStatus, attempts, streamed: true,
@@ -1045,6 +1062,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
+                addReasoningDetails(reasoningDetails, delta.reasoning_details);
                 if (reasoning) { thinkingChars += reasoning.length; yield { type: 'thinking', content: reasoning }; }
                 if (delta.content) { produced += delta.content.length; yield { type: 'content', content: delta.content }; }
                 if (Array.isArray(delta.tool_calls)) {
@@ -2271,6 +2289,8 @@ async function* streamResponseRaw(
     // The Ollama provider keeps the text protocol — its OpenAI-compatible
     // tool surface differs enough that the native loop does not attempt it.
 
+    // A tool loop that fell over to Ollama mid-turn: another model's reasoning stays here.
+    messages = withoutReasoning(messages);
     const ollama = createOllamaClient(settings, signal);
 
     // Honor the caller's abort signal: ollama.abort() cancels the client's
@@ -4771,7 +4791,7 @@ CHANGING A SETTING: when the learner asks you to change one of the settings belo
 [[set:KEY:VALUE]]
 The keys you may set, and ONLY these:
 - theme — light | dark | system  (the mode; system follows the computer's own light or dark setting)
-- theme_tint — what colour the page itself is, which is SEPARATE from the mode: a colour name (none, warm, cream, sepia, black, oled, sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal) or a #RRGGBB hex. "Warm"/"sepia" is a cream page and "black"/"OLED" a true-black one — each is a TINT, so asked for either, set this and set \`theme\` to the mode that goes with it (light for cream, dark for black).
+- theme_tint — what colour the page itself is, which is SEPARATE from the mode: a colour name (none, warm, black, sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal) or a #RRGGBB hex. "warm" is a cream page and "black" a true-black one ("cream" and "sepia" are warm, "OLED" is black) — each is a TINT, so asked for either, set this and set \`theme\` to the mode that goes with it (light for warm, dark for black), and call the colour by the name you set.
 - accent_color — a colour name (sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal, ink, paper) or a #RRGGBB hex
 - ui_scale — a whole percent from 80 to 160 (how large the whole interface is; "bigger text" means raising this)
 - ui_language — the language of the app's own buttons and labels: a code (en, ar, de, es, fa, fr, hi, id, it, ja, ko, nl, pl, pt, ru, th, tr, uk, vi, zh), the language's own name (Nederlands, العربية) or its English name (Dutch, Arabic), or auto to follow the browser. This changes the INTERFACE only — it does not translate the learner's courses, their notes or their cards.
