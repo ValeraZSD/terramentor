@@ -146,8 +146,8 @@ a card.
 Controls are `rounded-lg`, cards and panels `rounded-xl`, chips and bars
 `rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; a button or
 field is at least 44px on a touch screen (`touch:min-h-11`). Smaller by design:
-a `Chip` (one line of text in a strip), the segments of a compact
-`SegmentedControl` and half-height colour swatches (36px).
+a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
+`Stepper` arrows (inside its 44px box) and half-height colour swatches (36px).
 
 ## Components
 
