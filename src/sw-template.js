@@ -62,12 +62,16 @@ self.addEventListener('install', (event) => {
 self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
     // "Are you the build I am already running?" — asked by a page that loaded its
-    // document from the network while this worker was still waiting. Every script
-    // and stylesheet that document loaded being in this build's shell says yes,
-    // and the page then hands over without a reload (src/sw-register.ts).
+    // document from the network while this worker was still waiting. Yes when it
+    // has loaded every script and stylesheet of this build's shell, and the page
+    // then hands over without a reload (src/sw-register.ts). What it loaded
+    // beyond the shell says nothing: by the time a slow connection has this
+    // worker installed, the page has opened parts of the app with files of
+    // their own, and a no because of those loaded the page a second time.
     if (event.data && event.data.type === 'HOLDS' && event.ports && event.ports[0]) {
         const urls = Array.isArray(event.data.urls) ? event.data.urls : [];
-        event.ports[0].postMessage(urls.length > 0 && urls.every((u) => PRECACHE.includes(u)));
+        const shell = PRECACHE.filter((u) => u.startsWith('/assets/'));
+        event.ports[0].postMessage(shell.length > 0 && shell.every((u) => urls.includes(u)));
     }
 });
 

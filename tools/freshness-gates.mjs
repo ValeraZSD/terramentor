@@ -571,7 +571,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             w.postMessage = (msg, transfer) => {
                 if (msg?.type === 'HOLDS') {
                     tab.holdsAsked = (tab.holdsAsked ?? 0) + 1;
-                    const yes = Array.isArray(msg.urls) && msg.urls.length > 0 && msg.urls.every((u) => u === entry);
+                    const yes = Array.isArray(msg.urls) && msg.urls.includes(entry);
                     if (answers) setTimeout(() => transfer?.[0]?.postMessage(yes), 0);
                     return;
                 }
@@ -795,6 +795,17 @@ console.log('\n--- installing a new build (the handover) -----------------------
         check('the page reads its scripts and stylesheet as paths, nothing else', JSON.stringify(same),
             JSON.stringify(['/assets/index-A1.js', '/assets/vendor-react-A1.js', '/assets/index-A1.css']));
         ok('the emitted worker says yes to the page of its own build', ask({ type: 'HOLDS', urls: same }) === true);
+        // By the time a slow connection has the new worker installed, the app
+        // has started and Vite has added preloads for the parts it opened.
+        const started = html('/assets/index-A1.js', '/assets/index-A1.css');
+        for (const [rel, href] of [['modulepreload', '/assets/lazy-A1.js'], ['modulepreload', '/assets/lazy-A1.js'], ['stylesheet', '/assets/lazy-A1.css']]) {
+            const link = started.createElement('link');
+            link.setAttribute('rel', rel);
+            link.setAttribute('href', href);
+            started.head.appendChild(link);
+        }
+        ok('...and still yes once that page has loaded more of its own build', ask({ type: 'HOLDS', urls: mod.documentShell(started) }) === true,
+            'a no here loads the page a second time, seconds after the update');
         const cssOnly = mod.documentShell(html('/assets/index-A1.js', '/assets/index-B2.css'));
         ok('...and no when only the stylesheet differs (the entry kept its name)', ask({ type: 'HOLDS', urls: cssOnly }) === false);
         const other = mod.documentShell(html('/assets/index-B2.js', '/assets/index-B2.css'));
