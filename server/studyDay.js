@@ -26,6 +26,7 @@
 // CURRENT_TIMESTAMP.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { answerIsKept } from './answerTime.js';
 import { knownTimeZone } from './chatContext.js';
 import { getSetting, setSettingValue } from './settingsStore.js';
 
@@ -178,11 +179,13 @@ function rememberTimeZone(zone) {
  * Express middleware: run the rest of the request in the zone its page sent.
  * A missing or unknown name is not obeyed; the request falls back to the zone
  * last heard. Mounted after the password check, so only the learner's own
- * pages move the remembered zone.
+ * pages move the remembered zone. An answer sent late (server/answerTime.js)
+ * names the zone it was given in, which may be last week's: it runs in that
+ * zone and moves nothing.
  */
 export function learnerClock(req, res, next) {
     const zone = knownTimeZone(req.get(TIME_ZONE_HEADER));
     if (!zone) return next();
-    try { rememberTimeZone(zone); } catch { /* a busy database must not fail the request it is only noting */ }
+    if (!answerIsKept()) try { rememberTimeZone(zone); } catch { /* a busy database must not fail the request it is only noting */ }
     return requestZone.run({ timeZone: zone }, next);
 }
