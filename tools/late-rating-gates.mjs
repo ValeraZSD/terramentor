@@ -423,6 +423,23 @@ section('6. a log that does not explain the card: the schedule stands, the ratin
     await call('PUT', `/api/ai/flashcards/${reset}`, { stability: null, stability_fast: null, fsrs_difficulty: null, state: 0, learning_steps: 0, last_reviewed: null, next_review: null, review_count: 0, lapses: 0 });
     const res = await rateLate(reset, GOOD, Date.now() - DAY);
     check('a card started over since stays new', res.outcome === 'recorded' && isNew(cardOf(reset)) && cardOf(reset).state === 0 && logOf(reset).length === 1, JSON.stringify(FIELDS.map(f => cardOf(reset)[f])));
+    // Its counters count from there, whichever of the two arrives first.
+    await rateLive(reset, GOOD);
+    await rateLate(reset, AGAIN, Date.now() - 2 * DAY, 'before-reset');
+    check('…and counts only what was given after that', cardOf(reset).review_count === 1 && cardOf(reset).lapses === 0 && logOf(reset).length === 3, `${cardOf(reset).review_count} ${cardOf(reset).lapses}`);
+    await takeBack(reset, 'before-reset');
+    check('…also when one from before it is taken back', cardOf(reset).review_count === 1 && cardOf(reset).lapses === 0 && logOf(reset).length === 2, `${cardOf(reset).review_count} ${cardOf(reset).lapses}`);
+
+    // An open page's own rating, taken back after an older one only joined the log.
+    const open = card(grown);
+    await call('PUT', `/api/ai/flashcards/${open}`, { next_review: iso(Date.now() + 5 * DAY) });
+    const found = cardOf(open);
+    const mine = await rateLive(open, GOOD);
+    await rateLate(open, AGAIN, Date.now() - HOUR);
+    const back = await call('PUT', `/api/ai/flashcards/${open}`, srsSnapshot(found, mine.body?.last_reviewed));
+    check('an open page takes its rating back: the schedule it found, and the older one still counted', back.status === 200
+        && SCHEDULE.every(f => cardOf(open)[f] === found[f]) && cardOf(open).review_count === found.review_count + 1 && cardOf(open).lapses === found.lapses + 1
+        && logOf(open).map(r => r.rating).join() === String(AGAIN), `${back.status} ${cardOf(open).review_count} ${cardOf(open).lapses} ${logOf(open).map(r => r.rating)}`);
 
     // A stamp from a clock that was a month ahead is no newer review: the card would never move again until then.
     const ahead = card({ ...grown, last_reviewed: iso(Date.now() + 30 * DAY), next_review: iso(Date.now() + 60 * DAY) });
@@ -508,6 +525,27 @@ section('9. what a rating of an old version of a card says about its topic');
     const [, newest] = logOf(odd);
     check('one given after it does', evidence().length === 2 && !covered.has(newest.uuid) && JSON.parse(later.metadata).reviews.includes(newest.uuid) && !JSON.parse(later.metadata).reviews.includes(logOf(odd)[0].uuid), JSON.stringify(later?.metadata));
 
+    // The batch is as new as the newest rating in it, not as the one that filled it.
+    const d = topic('Dated by the newest');
+    const observed = () => db.prepare("SELECT total, created_at AS at FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard'").all(d);
+    const mixed = Array.from({ length: 8 }, () => card({}, d));
+    for (const c of mixed.slice(0, 3)) await rateLive(c, GOOD);
+    for (const c of mixed.slice(3)) if (!observed().length) await rateLate(c, GOOD, Date.now() - 30 * DAY);
+    const [batch] = observed();
+    const topicAt = db.prepare('SELECT last_updated FROM node_mastery WHERE node_id = ?').get(d)?.last_updated;
+    const ago = (stamp) => Date.now() - Date.parse(`${stamp.replace(' ', 'T')}Z`);
+    check('three ratings from today and one from last month are an observation of today', batch?.total === 4 && ago(batch.at) < HOUR && ago(topicAt) < HOUR, `${JSON.stringify(batch)} ${topicAt}`);
+
+    // A page without the header dates its rating by its own clock: a slow one is no reason to doubt it was given after the edit.
+    const s = topic('Edited, then rated on a slow clock');
+    const slow = card({}, s);
+    await call('POST', '/api/item-reports', { ref: `card:${slow}`, reason: 'wrong' });
+    await call('PUT', `/api/ai/flashcards/${slow}`, { front: 'Put right' });
+    await rateLive(slow, GOOD, Date.now() - 10 * MIN);
+    for (let i = 0; i < 3; i++) await rateLive(card({}, s), GOOD);
+    const [first] = db.prepare("SELECT metadata FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'flashcard'").all(s);
+    check('a rating that did not arrive late counts, whatever the page\'s clock says', !!first && JSON.parse(first.metadata).reviews.includes(logOf(slow)[0].uuid), first?.metadata);
+
     // A rating that joins its place among newer ones counts as well.
     const m = topic('Rated out of order');
     const cards = Array.from({ length: 6 }, () => card({}, m));
@@ -565,18 +603,32 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     check('an open page: the earlier rating stays, on the card and in the log', undo.status === 200 && off === null, `${undo.status} ${off}`);
     check('…and the reply is that card', undo.body?.review_count === 1 && undo.body.last_reviewed === cardOf(page).last_reviewed, undo.text.slice(0, 160));
 
+    // The same on a card with a history: the page's copy of it is above anything the log now says.
+    const long = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) });
+    const begun = cardOf(long);
+    await rateLive(long, GOOD, now - 2 * DAY);
+    const seen = cardOf(long);
+    const last = await rateLive(long, GOOD, now);
+    await rateLate(long, AGAIN, now - 3 * DAY, 'open-2');
+    const grownUndo = await call('PUT', `/api/ai/flashcards/${long}`, srsSnapshot(seen, last.body?.last_reviewed));
+    const grownOff = offFrom(long, expected(begun, [{ t: timeOf('open-2'), rating: AGAIN }, { t: now - 2 * DAY, rating: GOOD }]));
+    check('a card with a history: the same', grownUndo.status === 200 && grownOff === null, `${grownUndo.status} ${grownUndo.text.slice(0, 120)} ${grownOff}`);
+
     const course = project('Reviewed by an agent');
-    const c = card({}, topic('Words', course));
+    const c = card({ stability: 30, stability_fast: 20, fsrs_difficulty: 6, state: 2, last_interval: 30, review_count: 5, lapses: 1, last_reviewed: iso(now - 40 * DAY), next_review: iso(now - 10 * DAY) }, topic('Words', course));
     const was = cardOf(c);
+    await rateLive(c, GOOD, now - 2 * DAY);
+    db.prepare('UPDATE flashcards SET next_review = ? WHERE id = ?').run(iso(now - HOUR), c);
     const { token } = startReview({ project: 'Reviewed by an agent' });
     const shown = reviewNext(token).card?.presentationId;
     reviewReveal(token, shown);
     reviewRate(token, shown, 'good');
-    check('(an agent rated it)', logOf(c).length === 1);
-    await rateLate(c, HARD, Date.now() - 2 * DAY, 'agent-1');
-    reviewUndo(token, shown);
-    const agentOff = offFrom(c, expected(was, [{ t: timeOf('agent-1'), rating: HARD }]));
-    check('an agent\'s review: the same', agentOff === null, String(agentOff));
+    check('(an agent rated it)', logOf(c).length === 2);
+    await rateLate(c, AGAIN, now - 3 * DAY, 'agent-1');
+    let refused = null;
+    try { reviewUndo(token, shown); } catch (err) { refused = err.message; }
+    const agentOff = offFrom(c, expected(was, [{ t: timeOf('agent-1'), rating: AGAIN }, { t: now - 2 * DAY, rating: GOOD }]));
+    check('an agent\'s review: the same', refused === null && agentOff === null, `${refused} ${agentOff}`);
 }
 
 // ============================================================================

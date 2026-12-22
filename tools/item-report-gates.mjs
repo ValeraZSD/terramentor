@@ -552,7 +552,7 @@ const addCard = (front, back, generatedBy = null, next = '2026-11-03T00:00:00.00
     'INSERT INTO flashcards (node_id, front, back, generated_by, next_review) VALUES (?, ?, ?, ?, ?)',
 ).run(t2, front, back, generatedBy, next).lastInsertRowid);
 const C = [addCard('3 + 1', '4'), addCard('3 + 2', '5'), addCard('3 + 3', '7'), addCard('3 + 4', '7'), addCard('3 + 5', '8', 'stub-model')];
-const rate = (cardId, rating, at = pinned()) => db.prepare("INSERT INTO review_log (card_id, reviewed_at, rating, source) VALUES (?, ?, ?, 'app')").run(cardId, at, rating);
+const rate = (cardId, rating) => db.prepare("INSERT INTO review_log (card_id, reviewed_at, rating, source) VALUES (?, ?, ?, 'app')").run(cardId, pinned(), rating);
 rate(C[0], 3); rate(C[1], 3); rate(C[2], 1); rate(C[4], 3);
 recordCardEvidence(C[0]);
 const cardRow = () => evidenceOf(t2).filter(r => r.evidence_type === 'flashcard').at(-1);
@@ -611,8 +611,7 @@ ok('Undo of a report its edit settled is refused (409); the report stays settled
     undoEdited.status === 409 && !IR.getReport?.(rc3.json.report.id)?.undoneAt && IR.getReport?.(rc3.json.report.id)?.rewrite?.state === 'edited'
     && same(evidenceOf(t2).filter(r => r.evidence_type === 'flashcard').map(r => [r.score, r.total]), sumsEdited) && same(masteryOf(t2), mEdited),
     JSON.stringify([undoEdited.status, undoEdited.json, IR.getReport?.(rc3.json.report.id)?.undoneAt]));
-// Given after the edit by the clock too: one given before it is of the old version, whenever it arrives.
-rate(C[2], 3, new Date().toISOString()); rate(C[0], 3); rate(C[1], 3); rate(C[3], 3);
+rate(C[2], 3); rate(C[0], 3); rate(C[1], 3); rate(C[3], 3);
 const fresh = recordCardEvidence(C[0]);
 const covered = fresh ? db.prepare('SELECT card_id FROM review_log WHERE id BETWEEN ? AND ? AND card_id = ?').all(JSON.parse(cardRow().metadata).from, JSON.parse(cardRow().metadata).through, C[2]) : [];
 ok('a rating of the edited card counts again', fresh?.total === 4 && covered.length >= 1, JSON.stringify(fresh));

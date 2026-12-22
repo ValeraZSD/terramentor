@@ -12,6 +12,7 @@ import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
 import { marksStillTrue } from './speechMarks.js';
 import { checkScheduleWrite } from './scheduleBounds.js';
+import { srsSnapshot } from '../src/utils/srs.ts';
 
 /**
  * Apply `body` (the fields PUT /api/ai/flashcards/:id takes) to card `id`.
@@ -65,11 +66,19 @@ export function writeCard(id, body = {}) {
     if (writesReview && parkedByReport(before)) {
         return { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } };
     }
+    // An undo sends the card as it was before its rating. A rating given earlier
+    // that arrived since (server/lateRating.js) is not in that copy: it changed
+    // the memory the review was logged with, or only the count. The review is
+    // then taken out of the log as it now is (server/reviewReplay.js).
+    const taken = undo_review === true && undo_of != null ? appReview(before.id, undo_of) : null;
+    const rewritten = !!taken && stability !== undefined && (stability ?? null) !== (taken.stability_before ?? null);
+    const outdated = rewritten || (!!taken && review_count !== undefined && review_count !== before.review_count - 1);
     // The schedule is the client's arithmetic. One no scheduler could have set
     // is refused before anything is written (server/scheduleBounds.js), and the
     // memory fields must be finite numbers. This runs after the retry and
     // conflict answers, so a rating sent twice still gets its first outcome.
-    const refused = checkScheduleWrite(before, body);
+    // Of a rewritten review nothing in the body is written, so nothing is judged.
+    const refused = rewritten ? null : checkScheduleWrite(before, body);
     if (refused) return refused;
     const updates = [];
     const values = [];
@@ -138,15 +147,11 @@ export function writeCard(id, body = {}) {
     // come back.
     const reviewRating = normalizeRating(rating);
     const isReview = !!reviewRating && last_reviewed !== undefined;
-    // A snapshot from before an earlier rating arrived (server/lateRating.js)
-    // would restore a card without it: the review is taken out instead.
-    const taken = undo_review === true && undo_of != null ? appReview(before.id, undo_of) : null;
-    const outdated = !!taken && stability !== undefined && (stability ?? null) !== (taken.stability_before ?? null);
     // An event records the schedule as stored, never the request, so replaying
     // the events arrives at the same card.
     const stored = () => db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(before.id);
     db.transaction(() => {
-        if (outdated) return removeReview(before, taken);
+        if (outdated) return removeReview(before, taken, rewritten ? null : srsSnapshot(body));
         if (updates.length > 0) {
             db.prepare(`UPDATE flashcards SET ${updates.join(', ')} WHERE id = ?`).run(...values);
         }

@@ -102,8 +102,8 @@ export const answerIsKept = () => live() != null;
 export const answerMs = () => live()?.ms ?? Date.now();
 /** The same as `YYYY-MM-DDTHH:MM:SS.sssZ` (NOW_ISO's shape). */
 export const answerIso = () => new Date(answerMs()).toISOString();
-/** The same as `YYYY-MM-DD HH:MM:SS` (CURRENT_TIMESTAMP's shape). A column keeps the shape it has. */
-export const answerSql = () => answerIso().slice(0, 19).replace('T', ' ');
+/** `ms`, by default the same time, as `YYYY-MM-DD HH:MM:SS` (CURRENT_TIMESTAMP's shape). A column keeps the shape it has. */
+export const answerSql = (ms = answerMs()) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 /** The kept entry's id, for a write whose body names no attempt of its own; else null. */
 export const answerId = () => live()?.id ?? null;
 /** How far the page's clock was behind the server's when the answer was given: added to a time the body carries. */

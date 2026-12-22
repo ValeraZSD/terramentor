@@ -33,6 +33,9 @@ const cardStmt = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id =
 const targetStmt = db.prepare('SELECT project_id FROM live_nodes WHERE id = ?');
 const setSinceStmt = db.prepare(`SELECT 1 FROM schedule_events
     WHERE card_id = ? AND kind = 'set' AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
+const startedOverStmt = db.prepare(`SELECT 1 FROM schedule_events
+    WHERE card_id = ? AND kind = 'set' AND json_extract(schedule, '$.review_count') = 0
+      AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
 const rewriteStmt = db.prepare(`UPDATE review_log SET state_before = @state_before, elapsed_days = @elapsed_days,
     scheduled_days = @scheduled_days, stability_before = @stability_before, difficulty_before = @difficulty_before,
     stability_after = @stability_after, difficulty_after = @difficulty_after,
@@ -66,6 +69,8 @@ export function freeMoment(card, ms) {
 const believable = () => Date.now() + CLOCK_SKEW_MS;
 /** Was the card's schedule set without a rating after `at`? */
 const setSince = (card, at) => !!setSinceStmt.get(card.id, new Date(at).toISOString(), new Date(believable()).toISOString());
+/** Was the card started over after `at`? Its counters then count from there: a review given before is not in them. */
+const startedOver = (card, at) => !!startedOverStmt.get(card.id, new Date(at).toISOString(), new Date(believable()).toISOString());
 
 /** Is a rating given at `at` the newest thing that happened to this card's schedule? */
 export function isNewest(card, at) {
@@ -204,8 +209,7 @@ export function placeReview(card, rating, at) {
         state: found?.state_before ?? null, review_count: (found ? found.state_before !== CARD_STATE.new : reviewed) ? 1 : 0,
     };
     const id = logReview({ before, after: {}, rating, now: new Date(at) });
-    // A card started over since is New: a count alone would make it a reviewed one.
-    if (reviewed) setCard(card, {}, { reviews: 1, lapses: lapsed(rowById(id)) ? 1 : 0 });
+    if (!startedOver(card, at)) setCard(card, {}, { reviews: 1, lapses: lapsed(rowById(id)) ? 1 : 0 });
     return id;
 }
 const rowById = (id) => db.prepare('SELECT * FROM review_log WHERE id = ?').get(id);
@@ -218,7 +222,7 @@ export function removeReview(card, row, held = null) {
     const rows = reviewsOf(card.id);
     const i = rows.findIndex(r => r.id === row.id);
     const review = rows[i];
-    const counts = { reviews: -1, lapses: lapsed(review) ? -1 : 0 };
+    const counts = startedOver(card, review.t) ? { reviews: 0, lapses: 0 } : { reviews: -1, lapses: lapsed(review) ? -1 : 0 };
     let fields = {};
     if (!setSince(card, review.t)) {
         // Nothing came between, before or after: the card as it was, to the letter.

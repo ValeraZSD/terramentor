@@ -8,7 +8,8 @@
 //
 // A rating is taken once, by the entry's id (`recordOnce`, surface
 // 'card_rating'), and taken back by that id (`undo_answer`), whichever of the
-// two arrives first.
+// two arrives first. The id is all an undo knows: a rating once sent without it
+// is sent again under it, which finds that review by its stamp, before its undo.
 
 import db from './database.js';
 import { ANSWER_ID, answerId, answerIs, answerMs } from './answerTime.js';
