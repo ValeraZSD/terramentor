@@ -481,7 +481,7 @@ ok('one word of two, or a word inside another, does not match', chatPhotos.keptP
     ok('a label may end in a bracket: none of it is left in the text', bracket.text === `See:\n\n[[photo:${id}]]\n\nIt drums.` && bracket.placed[0]?.marks[0]?.label === 'red [top]', JSON.stringify(bracket));
     const broken = place('See:\n\n[[photo:1|10,20,300,400|red patch|\n500,20,700,400|beak]]\n\nIt drums.');
     ok('a marker written over two lines is one marker', broken.text === `See:\n\n[[photo:${id}]]\n\nIt drums.` && broken.placed[0]?.marks.length === 2, JSON.stringify(broken));
-    const breaks = ['1,2,30,40|a\n|1,2,30,50|c', '1,2,30,40|a\n', '1,2,30,40|a| \n1,2,30,50|c', '1,2,30,40|\r\na', '1,2,30,40\n|a', 'Give way\nsign|\n1,2,30,40|a'];
+    const breaks = ['1,2,30,40|a\n|1,2,30,50|c', '1,2,30,40|a\n', '1,2,30,40|a| \n1,2,30,50|c', '1,2,30,40|\r\na', '1,2,30,40\n|a', 'Give way\nsign|\n1,2,30,40|a', 'Sign\n|\n1,2,30,40|\na\n'];
     const brokenBy = breaks.map(b => place(`See:\n\n[[photo:1|${b}]]\n\nIt drums.`));
     ok('…wherever its lines break', brokenBy.every(o => o.text === `See:\n\n[[photo:${id}]]\n\nIt drums.` && o.placed[0]?.marks[0]?.label === 'a'), JSON.stringify(brokenBy.map(o => [o.text, o.placed[0]?.marks])));
     const open = placeChatPhotos('A [[photo:1|10,20 and so on.\nB [[photo:2|sign]]', [{ title: 'x' }, { title: 'y' }], { uuid: () => id });
@@ -494,19 +494,24 @@ ok('one word of two, or a word inside another, does not match', chatPhotos.keptP
     ok('no name, or numbers for one: it keeps the archive\'s', ['10,20,300,400|sign', '', '1,2,3|a', ' | '].every(t => named(t).title === 'x') && place('[[photo:1]]').placed[0].title === 'x');
     ok('a long name is cut, markup in it taken out', named('w '.repeat(90)).title.length <= 81 && named('A <b>street</b>').title === 'A street', named('w '.repeat(90)).title);
     // A marker closed by half, or never, takes none of the answer's own words with it.
-    const half = ['Look:\n\n- [[photo:1|A sign]\n- It means give way.\n- Slow down.', '[[photo:1|A sign|10,20,300,400|sign]\nSecond sentence.\nThird.', '| a | b |\n|---|---|\n| [[photo:1|x] | c |\n| d | e |', '[[photo:1|A sign|\n| d | e |', 'See [[photo:1|A sign\nSlow down here.\nThe index is a[b[0]] always.', '- [[photo:1|A sign\n- Slow down here ]]', 'See [[photo:1|A sign\n\nSlow [[x]].'];
+    const half = ['Look:\n\n- [[photo:1|A sign]\n- It means give way.\n- Slow down.', '[[photo:1|A sign|10,20,300,400|sign]\nSecond sentence.\nThird.', '| a | b |\n|---|---|\n| [[photo:1|x] | c |\n| d | e |', '[[photo:1|A sign|\n| d | e |', 'See [[photo:1|A sign\nSlow down here.\nThe index is a[b[0]] always.', '- [[photo:1|A sign\n- Slow down here ]]', 'See [[photo:1|A sign\n\nSlow [[x]].',
+        // Brackets of the answer's own are not the marker's, in a sentence, a table or behind a half-closed one; nor is what stands on the line after its last `|`.
+        'See [[photo:1|A sign\nSlow down here. The array is a[b[0]] ok.', '看[[photo:1|标志\n请减速。注意数组a[b[0]]。', '[[photo:1|A sign].\nSlow a[b[0]] now', 'See [[photo:1|A sign\n| a | b |\n|---|---|\n| m[i[0]] | keep |', 'See [[photo:1|A sign. The array is a[b[0]] ok.',
+        'Look:\n\n[[photo:1|A sign|\n- Slow down.', '[[photo:1|A sign|\n## Braking', '[[photo:1|A sign|\nSlow down here.'].flatMap(t => [t, t.replace(/\n/g, '\r\n')]);
     ok('a marker left open takes no words of the answer with it', half.every(t => place(t).text === t && place(t).placed.length === 0), JSON.stringify(half.map(t => place(t).text)));
     const cited = place('See:\n\n[[photo:1|Street sign [[src:3]]|10,20,300,400|red [[src:2]]]]\n\nEnd.');
     ok('a citation inside a name or a label goes, and the photo stands', cited.placed[0]?.title === 'Street sign' && cited.placed[0].marks[0]?.label === 'red' && /^See:\n\n\[\[photo:[0-9a-f-]{36}\]\]\n\nEnd\.$/.test(cited.text), JSON.stringify(cited));
+    ok('nor does one beside the numbers unbox the part', JSON.stringify(photoMarks('name|100,100,500,500 [[src:2]]|label')) === '[{"box":[0.1,0.1,0.5,0.5],"label":"label"}]');
     const held = performance.now();
-    for (const t of [`[[photo:1|${'<'.repeat(80000)}x]]`, `[[photo:1|1,2,30,40|${'<'.repeat(80000)}x]]`, `\`\`\`\n${' '.repeat(80000)}x [[photo:1]]\n\`\`\``]) place(t);
-    ok('nor does a name of markup or a wide code block hold the server', performance.now() - held < 1000, `${Math.round(performance.now() - held)} ms`);
+    for (const t of [`[[photo:1|${'<'.repeat(80000)}x]]`, `[[photo:1|1,2,30,40|${'<'.repeat(80000)}x]]`, `\`\`\`\n${' '.repeat(80000)}x [[photo:1]]\n\`\`\``, '[[p|'.repeat(20000) + ']x', '[[photo:1|a '.repeat(10000) + ']x']) place(t);
+    chatPhotos.photosAsWords(`[[photo:${id}]]\n\n\`\`\`\n${' '.repeat(80000)}x\n\`\`\``, new Map());
+    ok('nor does a name of markup, a marker over and over or a wide code block hold the server', performance.now() - held < 1000, `${Math.round(performance.now() - held)} ms`);
     // The server is one thread: a marker with a long run of spaces behind it must not hold it.
     const slow = ['[[photo:', '[[photo:1', '[[photo:1|', '[[photo:1|a', '[[photo'].flatMap(m => [' ', '\n', ' \n'].map(w => m + w.repeat(20000) + 'x'));
     const t0 = performance.now();
     for (const s of slow) { place(s); }
     ok('thousands of spaces inside a marker take no time', performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)} ms`);
-    ok('one the answer stopped inside goes whole', ['Here.\n\n[[photo:1|10,20', 'Here.\n\n[[photo:1|10,20,300,400|red pa', 'Here.\n\n[[photo:1|10,20,300,400|red]', 'Here.\n\n[[photo ', 'Here.\n\n[[photo:1|A street|\n', 'Here.\n\n[[photo:1 ]'].every(t => place(t).text.trimEnd() === 'Here.'));
+    ok('one the answer stopped inside goes whole', ['Here.\n\n[[photo:1|10,20', 'Here.\n\n[[photo:1|10,20,300,400|red pa', 'Here.\n\n[[photo:1|10,20,300,400|red]', 'Here.\n\n[[photo ', 'Here.\n\n[[photo:1|A street|\n', 'Here.\n\n[[photo:1 ]', 'Here.\n\n[[photo:1|Sign [[src:3]]|10,20', 'Here.\n\n[[photo:1|A street|\n10,20,30'].every(t => place(t).text.trimEnd() === 'Here.'));
     ok('one in a list item or a table row leaves both whole', place('- Red [[photo:1|1,2,30,40|x]]\n- Blue').text.startsWith('- Red\n') && place('| a | b |\n|---|---|\n| c [[photo:1|1,2,30,40|x]] | d |').text.replace(/ +/g, ' ').startsWith('| a | b |\n|---|---|\n| c | d |'),
         JSON.stringify([place('- Red [[photo:1|1,2,30,40|x]]\n- Blue').text, place('| a | b |\n|---|---|\n| c [[photo:1|1,2,30,40|x]] | d |').text]));
 }
@@ -886,7 +891,7 @@ if (client) {
     ok('Copy and Read aloud drop a stored photo\'s line', copied === 'The sign.\n\nOn the road.', JSON.stringify(copied));
     ok('a number not yet resolved never shows', client.readableAnswer('The sign.\n\n[[photo:2]]\n\nMore.') === 'The sign.\n\nMore.');
     ok('nor one still arriving', client.withoutPhotoDrafts('The sign.\n\n[[pho', true) === 'The sign.\n\n' && client.withoutPhotoDrafts('The sign.\n\n[[photo:1', true) === 'The sign.\n\n');
-    const breaks = ['1,2,30,40|a\n|1,2,30,50|c', '1,2,30,40|a\n', '1,2,30,40|a| \n1,2,30,50|c', '1,2,30,40|\r\na', '1,2,30,40\n|a', 'Give way\nsign|\n1,2,30,40|a'];
+    const breaks = ['1,2,30,40|a\n|1,2,30,50|c', '1,2,30,40|a\n', '1,2,30,40|a| \n1,2,30,50|c', '1,2,30,40|\r\na', '1,2,30,40\n|a', 'Give way\nsign|\n1,2,30,40|a', 'Sign\n|\n1,2,30,40|\na\n'];
     const tail = performance.now();
     for (const w of [' ', '\n']) for (const m of ['[[photo:', '[[photo:1', '[[photo:1|a']) client.withoutPhotoDrafts(m + w.repeat(20000) + 'x', true);
     ok('nor do thousands of spaces in one hold the page', performance.now() - tail < 500, `${Math.round(performance.now() - tail)} ms`);

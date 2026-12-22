@@ -9,14 +9,17 @@
  * photo appears when the stored answer replaces the streamed one.
  */
 
-/** What a marker says after its number, piece by piece, as the server reads it (`PIECE` there). */
-const PIECE_LINE = /(?:(?!\]\](?!\])|\[\[|\][ \t]*\r?\n(?![ \t]*\|))[^|\r\n]|\[\[[ \t]*src[^[\]\r\n]{0,80}\]\])*/.source;
-const PIECE_BREAK = /\r?\n(?![ \t]*(?:\r?\n|[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]|>|`{3}|~{3}))/.source;
-const PIECE = `\\|${PIECE_LINE}(?:${PIECE_BREAK}${PIECE_LINE})?`;
+/** What a marker says after its number, piece by piece, as the server reads it (`PIECE` there, which says why). */
+const PIECE_LINE = /(?:[^|[\]\r\n]|\[[^|[\]\r\n]*\]|\](?=\]\])|\[\[[ \t]*src[^|[\]\r\n]{0,80}\]\])*/.source;
+const BOX = /\d[\d.]{0,7}(?:[ \t]{0,3},[ \t]{0,3}\d[\d.]{0,7}|[ \t]{1,3}\d[\d.]{0,7}){3}/.source;
+const BLOCK_START = /[ \t]*(?:[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]|>|`{3}|~{3})/.source;
+const PIECE_BREAK = `\\r?\\n(?=[ \\t]{0,20}(?:\\|[ \\t]{0,20})?${BOX}[ \\t]{0,20}(?:\\||\\]\\]|\\r?\\n)|(?!${BLOCK_START})[ \\t]{0,20}\\|?[^|[\\]\\r\\n]{0,80}(?:(?:\\[[^|[\\]\\r\\n]{0,40}\\])?(?:\\r?\\n[ \\t]{0,20})?\\]\\]|\\|[ \\t]{0,20}(?:\\r?\\n[ \\t]{0,20})?${BOX}))`;
+const PIECE = `\\|${PIECE_LINE}(?:${PIECE_BREAK}${PIECE_LINE}){0,2}`;
 /** A number the model wrote, not yet a stored photo: any digits, as the server reads them (`[[photo:0001]]` is photo 1), with or without its name and the parts it boxes. The spaces before it are read once, from the first: a long run of them held the page. */
 const NUMBERED = new RegExp(`(?:(?<![ \\t])[ \\t]+)?\\[\\[\\s*photo\\s*:\\s*\\d+\\s*(?:${PIECE})*\\]\\][ \\t]*`, 'gi');
-/** The start of one still arriving at the very end: `[[`, `[[pho`, `[[photo:1`. */
-const ARRIVING = new RegExp(`\\[\\[(?:\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*\\d+)?)?)?)?)?)?\\s*(?:\\]|(?:${PIECE})+(?:\\[\\[[^[\\]\\r\\n]*\\]?)?)?)?$`, 'i');
+/** The start of one still arriving at the very end: `[[`, `[[pho`, `[[photo:1`. A few words on a new line may yet be its own, so they wait; the server keeps them where they were not. */
+const ARRIVING_PIECE = `\\|${PIECE_LINE}(?:\\r?\\n(?!${BLOCK_START}|[ \\t]*\\r?\\n)[ \\t]{0,20}\\|?[^|[\\]\\r\\n]{0,80}){0,2}(?:\\]|\\[[^|[\\]\\r\\n]*\\]{0,2}|\\[\\[[^|[\\]\\r\\n]*\\]?)?`;
+const ARRIVING = new RegExp(`\\[\\[(?:\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*\\d+)?)?)?)?)?)?\\s*(?:\\]|(?:${PIECE})*(?:${ARRIVING_PIECE})?))?$`, 'i');
 
 /** The text with every numbered photo marker taken out (and, `streaming`, a half-written one at its end). */
 export function withoutPhotoDrafts(text: string, streaming = false): string {

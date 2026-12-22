@@ -377,31 +377,32 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
 }
 
 /**
- * What a marker says after its number, each piece behind a `|`. A label may
- * end in a bracket (`red [top]`): the marker ends at the last two of the
- * brackets there. A model may break it over lines, once in a piece; never at a
- * blank line, before a list item, heading, quote or fence, or behind a single
- * `]` that ends its line (a marker closed by half). So one left open never
- * takes the answer's own lines with it, nor reaches into the next marker. A
- * citation inside a piece is part of it.
+ * What a marker says after its number, each piece behind a `|`: words, with
+ * brackets only in pairs (`red [top]`) or as a citation. So one left open or
+ * closed by half (`[[photo:1|A sign]`) ends nowhere later: not at the brackets
+ * of `a[b[0]]`, not in the next marker. A model may break it over lines, twice
+ * in a piece, where the next line plainly goes on with it: four numbers, or a
+ * few words up to its `]]` or to four numbers. Any other line is the answer's.
  */
-const PIECE_LINE = /(?:(?!\]\](?!\])|\[\[|\][ \t]*\r?\n(?![ \t]*\|))[^|\r\n]|\[\[[ \t]*src[^[\]\r\n]{0,80}\]\])*/.source;
-const PIECE_BREAK = /\r?\n(?![ \t]*(?:\r?\n|[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]|>|`{3}|~{3}))/.source;
-const PIECE = `\\|${PIECE_LINE}(?:${PIECE_BREAK}${PIECE_LINE})?`;
+const PIECE_LINE = /(?:[^|[\]\r\n]|\[[^|[\]\r\n]*\]|\](?=\]\])|\[\[[ \t]*src[^|[\]\r\n]{0,80}\]\])*/.source;
+const BOX = /\d[\d.]{0,7}(?:[ \t]{0,3},[ \t]{0,3}\d[\d.]{0,7}|[ \t]{1,3}\d[\d.]{0,7}){3}/.source;
+const BLOCK_START = /[ \t]*(?:[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]|>|`{3}|~{3})/.source;
+const PIECE_BREAK = `\\r?\\n(?=[ \\t]{0,20}(?:\\|[ \\t]{0,20})?${BOX}[ \\t]{0,20}(?:\\||\\]\\]|\\r?\\n)|(?!${BLOCK_START})[ \\t]{0,20}\\|?[^|[\\]\\r\\n]{0,80}(?:(?:\\[[^|[\\]\\r\\n]{0,40}\\])?(?:\\r?\\n[ \\t]{0,20})?\\]\\]|\\|[ \\t]{0,20}(?:\\r?\\n[ \\t]{0,20})?${BOX}))`;
+const PIECE = `\\|${PIECE_LINE}(?:${PIECE_BREAK}${PIECE_LINE}){0,2}`;
 /** A numbered marker: group 1 the number, group 2 its pieces, if any. */
 const NUMBERED = new RegExp(`\\[\\[\\s*photo\\s*:\\s*(\\d+)\\s*((?:${PIECE})*)\\]\\]`, 'gi');
 /** An id-shaped marker the model wrote itself (copied from an earlier answer): only the server places those. */
 const COPIED = new RegExp(`\\[\\[\\s*photo\\s*:\\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\s*(?:${PIECE})*\\]\\]`, 'gi');
 /**
  * The start of a marker the answer stopped inside, at the very end of the
- * trimmed text. No two of its runs of whitespace ever meet: where they did, a
- * marker followed by thousands of spaces held the server for half a minute.
- * It breaks its line only right behind a `|`, and holds no `]` but a last one:
- * a piece of marker left standing is better than the answer's words gone.
+ * trimmed text. On a new line only numbers still belong to it: a piece of
+ * marker left standing is better than the answer's words gone. No two of its
+ * runs of whitespace ever meet: where they did, a marker followed by thousands
+ * of spaces held the server for half a minute.
  */
-const CUT_PIECE = /\|(?:[ \t]*\r?\n(?![ \t]*[|\r\n]))?[^|\]\r\n]*/.source;
-const CUT_OFF = new RegExp(`\\[\\[\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*[0-9a-f-]{1,36})?)?)?)?)?)?\\s*(?:${CUT_PIECE})*\\]?$`, 'i');
-const tidy = (s) => s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+const CUT_PIECE = `\\|${PIECE_LINE}(?:\\r?\\n(?:[\\d., \\t]*\\|)?[\\d., \\t]*)?(?:\\]|\\[[^|[\\]\\r\\n]*|\\[\\[[^|[\\]\\r\\n]*\\]?)?`;
+const CUT_OFF = new RegExp(`\\[\\[\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*[0-9a-f-]{1,36})?)?)?)?)?)?\\s*(?:\\]|(?:${PIECE})*(?:${CUT_PIECE})?)$`, 'i');
+const tidy = (s) => s.replace(/(?<![ \t])[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
 /**
  * Whitespace a placed photo's own lines leave behind, dropped in this order,
  * outside code blocks only. Two spaces before a single newline are a Markdown
@@ -415,7 +416,7 @@ const SPARE_SPACE = [/(?<=\n)[ \t]+(?=\n)/g, /(?<![ \t])[ \t]+(?=\n\n)/g, /(?<=\
  */
 const LINE_PREFIX = /^[ \t]*(?:(?:>|[-*+](?=\s|$)|\d{1,2}[.)](?=\s|$)|#{1,6}(?=\s|$)|\[[ xX]\])[ \t]*)+/;
 /** A citation the answer stopped inside: resolving drops it only at the very end, where a photo may come to stand. */
-const CUT_OFF_CITATION = /\[\[\s*src(?![a-z])[^\]\n]*$/i;
+const CUT_OFF_CITATION = /\[\[\s*src(?![a-z])[^[\]\n]*$/i;
 /** Text longer than this in front of a photo is more than a line's own marker (and is not searched for each photo). */
 const LONGEST_PREFIX = 400;
 /**
@@ -436,7 +437,7 @@ const boxOf = (s) => {
 const pieceWords = (s) => s.slice(0, 400).replace(CITATION_MARKER, '');
 /** What the answer calls the photo: the marker's first piece, where that is words and not a box. */
 export function photoName(raw) {
-    const first = pieceWords(String(raw ?? '').replace(/^\s*\|/, '').split('|')[0]);
+    const first = pieceWords(String(raw ?? '').replace(/^\s*\|/, '').split('|', 1)[0]);
     return boxOf(first) || !/\p{L}/u.test(first) ? '' : plainText(first, PHOTO_NAME_MAX);
 }
 /**
@@ -448,10 +449,10 @@ export function photoMarks(raw) {
     const parts = String(raw ?? '').split('|');
     const marks = [];
     for (let i = 0; i < parts.length && marks.length < MARKS_PER_PHOTO; i++) {
-        const box = boxOf(parts[i]);
+        const box = boxOf(pieceWords(parts[i]));
         if (!box) continue;
-        const next = parts[i + 1];
-        const label = next !== undefined && !boxOf(next) ? plainText(pieceWords(next), MARK_LABEL_MAX) : '';
+        const next = parts[i + 1] === undefined ? '' : pieceWords(parts[i + 1]);
+        const label = boxOf(next) ? '' : plainText(next, MARK_LABEL_MAX);
         if (box[2] > box[0] && box[3] > box[1]) marks.push({ box, label: label || null });
     }
     return marks;
