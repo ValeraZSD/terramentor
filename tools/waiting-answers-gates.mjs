@@ -1002,8 +1002,13 @@ scenario('minutes studied', async (c) => {
     await tab.run(() => { void t.flushStudyTime(); });
     await until(() => release);
     await study(1);
-    await leave();
-    c.check('left while a send is on its way: what came after it goes too, at once', await until(() => held(node) === 3), held(node));
+    // Read in the page's own `pagehide`: a page that is gone has no later.
+    const writtenDown = await tab.run(() => {
+        dispatchEvent(new Event('pagehide'));
+        return t.allAnswers().filter((a) => a.kind === 'study-time').length;
+    });
+    c.check('left while a send is on its way: what came after it is written down before the page is gone', writtenDown === 2, writtenDown);
+    c.check('…and goes too, without waiting for the first', await until(() => held(node) === 3), held(node));
     release();
     c.check('…and the one under way arrives', await until(() => held(node) === 4), held(node));
 
