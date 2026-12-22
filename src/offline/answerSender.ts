@@ -18,7 +18,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, forgetAnswer, hasFirstCopy, isHeld, nextSeq, onFirstSend, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, nextSeq, onFirstSend, onReadAtLast, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -107,7 +107,7 @@ async function send(a: WaitingAnswer, keepalive = false): Promise<Sent> {
     return { outcome: silent || status === 401 || status === 403 || status === 429 ? 'stop' : 'wait' };
 }
 
-/** Out of the store before anyone is told: whoever is told may read it. The disk is not waited for: an answer still on it is sent again. */
+/** Out of the store before anyone is told: whoever is told may read it. The disk follows (`diskDone`). */
 function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome !== 'recorded' && sent.outcome !== 'refused') return;
     // Taken back while it was on its way: its refusal is nobody's business now.
@@ -245,7 +245,8 @@ export function sendWaiting(): Promise<void> {
         do {
             more = false;
             if (serverDown()) return;
-            await alone(pass);
+            // The next tab reads the disk: what was sent has to be off it by then.
+            await alone(async () => { await pass(); await diskDone(); });
         } while (more);
     };
     running = run().catch((e) => { console.error('[answers] sending failed:', e); again(pause(++stops)); }).finally(() => { running = null; });
@@ -262,5 +263,7 @@ if (typeof window !== 'undefined') {
     onServerReachChange(() => { if (!serverDown()) sendNow(); });
     window.addEventListener('online', sendNow);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sendNow(); });
-    void answersRead.then(() => { if (allAnswers().length) void sendWaiting(); });
+    const sendRead = () => { if (allAnswers().length) void sendWaiting(); };
+    void answersRead.then(sendRead);
+    onReadAtLast(sendRead);
 }

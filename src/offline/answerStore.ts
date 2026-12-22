@@ -8,12 +8,14 @@
 // done before the press returns: a phone locked the next instant still has the
 // answer. Then the disk (`answerDisk.ts`), because a browser killed within
 // seconds may not have written its localStorage; once it is there, the first
-// copy goes. A device where the disk fails keeps the first copy.
+// copy goes. A device where the disk fails keeps the first copy, and the disk is
+// asked again every minute: a phone short of memory answers late, and what an
+// earlier page wrote there is not known until it does.
 //
 // Each answer has a localStorage key of its own, so two tabs writing at once
 // never write over each other's list.
 import { useSyncExternalStore } from 'react';
-import { browserDisk } from './answerDisk';
+import { browserDisk, REST_MS } from './answerDisk';
 
 export type AnswerKind = 'feed' | 'drill' | 'pre-questions' | 'rating' | 'undo' | 'study-time';
 /** A row's number and its identity: an older copy of the library put back hands numbers out again. */
@@ -48,6 +50,8 @@ export interface WaitingAnswer {
 const PREFIX = 'terramentor.answer.';
 /** Written so that other tabs read the store again (a `storage` event). */
 const PING = 'terramentor.answers';
+/** The last `seq` given on this device: a disk that cannot be read now may hold higher ones than this page knows. */
+const LAST_SEQ = 'terramentor.lastAnswer';
 /** Where builds before this one kept feed answers and drill rounds. */
 const OLD_LIST = 'terramentor.keptAnswers';
 
@@ -118,13 +122,21 @@ function ping(): void {
 // ---- the disk -------------------------------------------------------------------
 
 let queue: Promise<unknown> = Promise.resolve();
+let askAgain: ReturnType<typeof setTimeout> | null = null;
 /** One at a time, in the order asked: an answer's removal never overtakes its write. False when it failed. */
 function onDisk<T>(work: () => Promise<T>): Promise<{ value: T } | null> {
     if (!browserDisk) return Promise.resolve(null);
-    const mine = queue.then(work).then(value => ({ value }), () => null);
+    const mine = queue.then(work).then(value => ({ value }), () => {
+        // Just after its rest, so that it is asked and not turned away.
+        askAgain ??= setTimeout(() => { askAgain = null; void readAnswers(); }, REST_MS + 500);
+        return null;
+    });
     queue = mine;
     return mine;
 }
+
+/** Done once everything asked of the disk so far is on it, or has failed. */
+export const diskDone = async (): Promise<void> => { await queue; };
 
 /**
  * Write an answer down, or write it again as it is now. True once it is on
@@ -156,6 +168,15 @@ export async function forgetAnswer(id: string): Promise<void> {
     ping();
 }
 
+/** The disk could not be read: what it holds is not known here. */
+let unread = false;
+const readers = new Set<() => void>();
+/** Told when a disk that could not be read has been read after all. */
+export function onReadAtLast(fn: () => void): () => void {
+    readers.add(fn);
+    return () => { readers.delete(fn); };
+}
+
 /** Read what every tab has written. Answers held by a disk that would not be read now stay as they were. */
 export async function readAnswers(): Promise<void> {
     takeOldList();
@@ -176,6 +197,9 @@ export async function readAnswers(): Promise<void> {
             void onDisk(() => browserDisk!.put(a)).then(done => { if (done) unspill(a.id, text); });
         }
     }
+    const atLast = unread && !!stored;
+    unread = !stored && !!browserDisk;
+    if (atLast) for (const l of readers) l();
 }
 
 // ---- the list of earlier builds ---------------------------------------------------
@@ -219,8 +243,14 @@ export const allAnswers = (): readonly WaitingAnswer[] => every;
 export const waitingAnswers = (): readonly WaitingAnswer[] => unsent;
 /** Is it still to be sent? One can be taken back while a pass is on its way to it. */
 export const isHeld = (id: string): boolean => held.has(id);
-/** The number after the last one held. */
-export const nextSeq = (): number => every.reduce((n, a) => Math.max(n, a.seq), 0) + 1;
+/** The number after the last one given. */
+export function nextSeq(): number {
+    let last = 0;
+    try { last = Number(window.localStorage.getItem(LAST_SEQ)) || 0; } catch { /* no storage: those held say it */ }
+    const next = every.reduce((n, a) => Math.max(n, a.seq), last) + 1;
+    try { window.localStorage.setItem(LAST_SEQ, String(next)); } catch { /* the same */ }
+    return next;
+}
 
 /** `id` is on its first send, or no longer. */
 export function onFirstSend(id: string, now: boolean): void {

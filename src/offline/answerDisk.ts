@@ -20,11 +20,11 @@ export interface AnswerDisk {
 const DATABASE = 'terramentor-answers';
 const STORE = 'answers';
 const LIMIT_MS = 4_000;
-const REST_MS = 60_000;
+/** How long a silent database is left alone. */
+export const REST_MS = 60_000;
 
 let opened: Promise<IDBDatabase> | null = null;
-/** Not asked before this moment of `performance.now()`. */
-let restUntil = 0;
+let resting = false;
 class Silent extends Error { }
 
 function open(): Promise<IDBDatabase> {
@@ -66,7 +66,7 @@ function withinLimit<T>(work: Promise<T>): Promise<T> {
 }
 
 async function run<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-    if (performance.now() < restUntil) throw new Silent('IndexedDB did not answer');
+    if (resting) throw new Silent('IndexedDB did not answer');
     try {
         return await withinLimit(once(mode, act));
     } catch {
@@ -77,7 +77,7 @@ async function run<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => 
         try {
             return await withinLimit(once(mode, act));
         } catch (e) {
-            if (e instanceof Silent) restUntil = performance.now() + REST_MS;
+            if (e instanceof Silent && !resting) { resting = true; setTimeout(() => { resting = false; }, REST_MS); }
             throw e;
         }
     }

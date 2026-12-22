@@ -113,10 +113,26 @@ function phone() {
         static now() { return Real.now() + ahead; }
     };
     const denied = () => { throw new DOMException('no room', 'QuotaExceededError'); };
-    // Its IndexedDB: not there, never answering, refusing to open, refusing to write.
+    // Its IndexedDB: not there, never answering, not answering until `wakeDisk()`, refusing to open, refusing to write.
     const disk = q.get('disk');
     if (disk === 'none') Object.defineProperty(window, 'indexedDB', { value: undefined });
     if (disk === 'silent') indexedDB.open = () => ({});
+    if (disk === 'late') {
+        const open = IDBFactory.prototype.open;
+        let awake = false;
+        window.wakeDisk = () => { awake = true; };
+        indexedDB.open = (...a) => (awake ? open.apply(indexedDB, a) : {});
+    }
+    if (disk === 'slow') {
+        // Half a second for every removal.
+        const remove = IDBObjectStore.prototype.delete;
+        IDBObjectStore.prototype.delete = function (id) {
+            const end = performance.now() + 500;
+            const wait = () => { if (performance.now() < end) this.count().onsuccess = wait; else remove.call(this, id); };
+            wait();
+            return this.count();
+        };
+    }
     if (disk === 'refused') indexedDB.open = () => { const r = {}; setTimeout(() => { r.error = new DOMException('refused', 'UnknownError'); r.onerror?.(); }, 30); return r; };
     if (disk === 'full') {
         const put = IDBObjectStore.prototype.put;
@@ -133,8 +149,10 @@ function phone() {
     if (storage === 'full') Storage.prototype.setItem = denied;
     if (storage === 'none') Object.defineProperty(window, 'localStorage', { get: denied });
     // How long a screen waits for a reply (PATIENCE_MS in src/offline/answerSender.ts) is measured in the scenarios
-    // about it; in the others a busy machine must not decide what they see.
-    if (!q.has('hurry')) { const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 ? 30_000 : ms, ...a); }
+    // about it; in the others a busy machine must not decide what they see. A disk that failed is left alone for a
+    // minute (REST_MS in src/offline/answerDisk.ts), which here is a second.
+    const later = window.setTimeout;
+    window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 ? ms / 60 : ms, ...a);
     if (q.get('locks') === 'none') Object.defineProperty(navigator, 'locks', { value: undefined });
 }
 const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><script>(${phone})()</script><script src="/page.js"></script>`;
@@ -568,9 +586,12 @@ scenario('a yes without the word, from a server that says it', async (c) => {
     c.check('until the word comes', await until(async () => (await tab.run(inPage.all)).length === 0));
 });
 
-for (const locks of [true, false]) scenario(`two tabs with the same answers, ${locks ? 'one sending at a time' : 'where the browser has no locks'}`, async (c) => {
+for (const [title, query] of [
+    ['one sending at a time', ''],
+    ['one sending at a time, on a slow disk', 'disk=slow'],
+    ['where the browser has no locks', 'locks=none'],
+]) scenario(`two tabs with the same answers, ${title}`, async (c) => {
     const g = await c.device();
-    const query = locks ? '' : 'locks=none';
     const [one, two] = [await c.open(g, query), await c.open(g, query)];
     g.rule = GONE;
     const all = [feed(), rating(newCard()), minutes(), feed()];
@@ -580,7 +601,7 @@ for (const locks of [true, false]) scenario(`two tabs with the same answers, ${l
     g.rule = UP;
     await Promise.all([one, two].map((tab) => tab.run(() => t.sendWaiting().then(() => t.api.getBuild()).then(() => t.sendWaiting()))));
     c.check('both tabs are rid of them', await until(async () => (await one.run(inPage.all)).length + (await two.run(inPage.all)).length === 0));
-    if (locks) c.check('each reached the server once', all.every((a) => g.sendsOf(a.id).filter((r) => r.reached).length === 1), all.map((a) => g.sendsOf(a.id).filter((r) => r.reached).length));
+    if (query !== 'locks=none') c.check('each reached the server once', all.every((a) => g.sendsOf(a.id).filter((r) => r.reached).length === 1), all.map((a) => g.sendsOf(a.id).filter((r) => r.reached).length));
 });
 
 scenario('two tabs giving answers in the same moment', async (c) => {
@@ -616,6 +637,43 @@ scenario('the page is left in the moment of the answer', async (c) => {
     c.check('…and is sent by itself', await until(async () => offline.held() === 1 && (await kept.run(inPage.all)).length === 0));
 });
 
+for (const online of [false, true]) scenario(`a disk that does not answer when the page opens, ${online ? 'with' : 'without'} a connection`, async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    const all = [feed(), rating(newCard())];
+    c.expect(...all);
+    for (const a of all) await c.give(tab, a);
+    const kept = await tab.run(inPage.stored);
+    c.check('both are on the disk, and nowhere else', kept.first.length === 0 && same([...kept.disk].sort(), all.map((a) => a.id).sort()), kept);
+    if (online) g.rule = UP;
+    await tab.go(`${g.url}/?disk=late`);
+    await tab.run(() => t.answersRead);
+    c.check('the page opens without them', (await tab.run(inPage.all)).length === 0);
+    if (!online) {
+        all.push(feed());
+        c.expect(all[2]);
+        await c.give(tab, all[2]);
+    }
+    await tab.run(() => { wakeDisk(); });
+    if (online) return c.check('once the disk answers they are sent, with nothing pressed', await until(() => all.every((a) => a.held() === 1), 20_000));
+    c.check('once the disk answers they are there, before one given since, with nothing pressed', await until(async () => same(await tab.run(inPage.waiting), all.map((a) => a.id)), 20_000), await tab.run(inPage.waiting));
+    await c.back(g, tab);
+});
+
+scenario('answers given while the disk does not answer', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'disk=late');
+    g.rule = GONE;
+    const all = [feed(), rating(newCard())];
+    c.expect(...all);
+    for (const a of all) await c.give(tab, a);
+    await tab.run(() => { wakeDisk(); });
+    const moved = async () => { const { first, disk } = await tab.run(inPage.stored); return first.length === 0 && same([...disk ?? []].sort(), all.map((a) => a.id).sort()); };
+    c.check('once it answers they are written there, with nothing pressed', await until(moved, 20_000), await tab.run(inPage.stored));
+    await c.back(g, tab);
+});
+
 scenario('the app is killed, and started with no connection', async (c) => {
     const g = await c.device();
     const profile = join(scratch, 'killed');
@@ -626,11 +684,12 @@ scenario('the app is killed, and started with no connection', async (c) => {
         const all = [feed(), rating(newCard()), minutes(), drill(), firstQuestions()];
         c.expect(...all);
         for (const a of all) await c.give(tab, a);
+        // On a machine too busy for its disk they are in localStorage at first, which a browser writes out seconds later.
+        c.check('they are on the disk', await until(async () => { const kept = await tab.run(inPage.stored); return kept.first.length === 0 && kept.disk?.length === all.length; }), await tab.run(inPage.stored));
         await killed.kill();
         killed = await startTabs(exe, profile);
         tab = await killed.open(g.url + '/');
-        await tab.run(() => t.answersRead);
-        c.check('every answer that was said to be stored is there, in order', same(await tab.run(inPage.waiting), all.map((a) => a.id)), await tab.run(inPage.waiting));
+        c.check('every answer that was said to be stored is there, in order', await until(async () => same(await tab.run(inPage.waiting), all.map((a) => a.id))), await tab.run(inPage.waiting));
         await c.back(g, tab);
         c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
     } finally {
