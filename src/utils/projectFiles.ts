@@ -1,5 +1,6 @@
 import { api } from '../api';
 import type { CourseUpdatePreview, ImportResult } from '../types';
+import { serverText } from './serverText';
 import { todayStr } from './tree';
 
 /**
@@ -82,6 +83,16 @@ export async function installedEditionOf(file: File): Promise<CourseUpdatePrevie
         if (typeof e?.status === 'number' && e.status < 500) return null;
         throw e;
     }
+}
+
+/**
+ * What the importer has to say about a file it took, one line each: what it
+ * changed on the way in, and the courses of a library whose files did not fit,
+ * in the learner's language.
+ */
+export function importNotes(result: ImportResult): string[] {
+    const noRoom = (result.failed ?? []).filter(f => f.reason === 'no_room').map(f => `"${f.name}": ${serverText(f)}`);
+    return [...(result.warnings ?? []), ...noRoom];
 }
 
 /** Import a `.studyvault` (a course or a whole library) or a `.json` file

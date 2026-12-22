@@ -7,8 +7,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
 import { api } from '../api';
-import { installedEditionOf } from '../utils/projectFiles';
-import { serverText } from '../utils/serverText';
+import { importNotes, installedEditionOf } from '../utils/projectFiles';
 
 export function useCourseFileImport() {
     const { t } = useTranslation();
@@ -67,9 +66,7 @@ export function useCourseFileImport() {
             // unsafe link, a course you already have. Each one changes what you
             // ended up with, so none of them may be silent.
             const warnings = newProject.warnings || [];
-            // A course with no room for its files, in the learner's language.
-            const noRoom = (newProject.failed ?? []).filter(f => f.reason === 'no_room').map(f => `"${f.name}": ${serverText(f)}`);
-            const libraryNotes = [...warnings, ...noRoom].join('\n');
+            const libraryNotes = importNotes(newProject).join('\n');
             if (newProject.library) {
                 // A whole-library .studyvault: the project opened is the first of
                 // them, and the notes say which others did not come.
