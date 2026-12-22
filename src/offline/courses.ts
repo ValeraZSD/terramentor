@@ -4,7 +4,8 @@
 //
 // Which courses is a short list in localStorage, because a page asks it before
 // it can wait for anything; their texts are in IndexedDB. A course is on the
-// list only once all it needs is on the device: the engine's files, its text.
+// list only once all it needs is on the device: the app, the engine's files,
+// its text.
 //
 // THE JOURNAL. The computer forgets nothing it was told, but the copy here was
 // made before. So an answer the computer has taken stays in the journal until
@@ -12,6 +13,7 @@
 // opened in between, a course shows it as answered. Kept too long it does no
 // harm, for the engine counts an answer once by its id, as the server does.
 import { api } from '../api';
+import { keepApp } from '../sw-register';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { onAnswerSettled, sendWaiting } from './answerSender';
 import { answersRead, type WaitingAnswer } from './answerStore';
@@ -87,7 +89,7 @@ export function coursesOpen(): boolean {
     try { return heldCourses().length > 0 && window.localStorage.getItem(CLOSED) === null; } catch { return false; }
 }
 
-// ---- the engine's files -----------------------------------------------------------
+// ---- the app and the engine's files -----------------------------------------------
 
 /** The worker and SQLite, where this page's build put them (tools/vite-plugin-engine.mjs). */
 export function engineFiles(): [code: string, wasm: string] | null {
@@ -95,7 +97,7 @@ export function engineFiles(): [code: string, wasm: string] | null {
     return code && wasm ? [code, wasm] : null;
 }
 
-async function keepEngineFiles(): Promise<void> {
+async function keepFiles(): Promise<void> {
     const files = engineFiles();
     if (!files || !disk || !('caches' in window)) throw new NotKeptError('unsupported');
     const cache = await caches.open(FILES);
@@ -105,6 +107,7 @@ async function keepEngineFiles(): Promise<void> {
         if (!res.ok || res.redirected || /^text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error(`${url} is not there`);
         await cache.put(url, res);
     }
+    if (!(await keepApp())) throw new Error('not all of the app could be kept on this device');
 }
 
 // ---- the journal ------------------------------------------------------------------
@@ -193,7 +196,7 @@ const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).
 export function downloadCourse(id: number): Promise<HeldCourse> {
     return alone(async () => {
         try {
-            await keepEngineFiles();
+            await keepFiles();
             const course = await fetchCourse(id);
             // Asks the browser not to clear this site when the device runs short. It may say no.
             void navigator.storage?.persist?.().catch(() => false);
@@ -228,6 +231,8 @@ let looking: Promise<void> | null = null;
 /** Ask the computer about every course kept here. */
 export function refreshCourses(): Promise<void> {
     return looking ??= alone(async () => {
+        // The browser may have cleared some, and an update may still be on its way in.
+        if (heldCourses().length && !serverDown()) await keepFiles().catch((e) => { console.error('[courses] not all their files are here:', e); });
         for (const course of heldCourses()) {
             if (serverDown()) return;
             try {

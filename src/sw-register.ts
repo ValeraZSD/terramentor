@@ -138,14 +138,44 @@ const HOLDS_MS = 1_000;
  */
 function isOwnBuild(worker: ServiceWorker): Promise<boolean> {
     const urls = documentShell(document);
-    if (!urls.length || typeof MessageChannel === 'undefined') return Promise.resolve(false);
+    return urls.length ? askWorker(worker, { type: 'HOLDS', urls }, HOLDS_MS) : Promise.resolve(false);
+}
+
+/** A worker's yes or no; no answer within `ms` is a no. */
+function askWorker(worker: ServiceWorker, question: { type: string; urls: string[] }, ms: number): Promise<boolean> {
+    if (typeof MessageChannel === 'undefined') return Promise.resolve(false);
     return new Promise((resolve) => {
         const channel = new MessageChannel();
         const done = (answer: boolean) => { clearTimeout(timer); channel.port1.close(); resolve(answer); };
-        const timer = setTimeout(() => done(false), HOLDS_MS);
+        const timer = setTimeout(() => done(false), ms);
         channel.port1.onmessage = (e) => done(e.data === true);
-        try { worker.postMessage({ type: 'HOLDS', urls }, [channel.port2]); } catch { done(false); }
+        try { worker.postMessage(question, [channel.port2]); } catch { done(false); }
     });
+}
+
+/** The hashed files this page has fetched so far, as the worker names them. */
+const loadedFiles = (): string[] => performance.getEntriesByType('resource')
+    .map(({ name }) => new URL(name, document.baseURI))
+    .filter(({ origin, pathname }) => origin === window.location.origin && pathname.startsWith('/assets/'))
+    .map(({ pathname }) => pathname);
+
+/** A phone's connection may take this long over what an install left out. */
+const KEEP_MS = 60_000;
+
+/**
+ * Have the worker keep the whole app for when the network is gone, with what
+ * this page has loaded of it besides the shell: the interface language above
+ * all, without which the app does not paint. True once all of it is kept, and
+ * where no worker is registered (development), which opens nothing anyway.
+ */
+export async function keepApp(): Promise<boolean> {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (!reg) return true;
+    const worker = reg.active ?? await Promise.race([
+        navigator.serviceWorker.ready.then(({ active }) => active),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), KEEP_MS)),
+    ]);
+    return worker !== null && askWorker(worker, { type: 'KEEP', urls: loadedFiles() }, KEEP_MS);
 }
 
 /** The shell a document was loaded with, as same-origin paths — the form the
@@ -180,10 +210,14 @@ export function registerSW(): void {
 
     // Reload only when WE triggered the update (applyUpdate set `reloading`). The
     // first-ever install also fires controllerchange via clients.claim(); that
-    // one must NOT reload, or a fresh install would bounce on load.
+    // one must NOT reload, or a fresh install would bounce on load. What a first
+    // visit loaded before it, no worker has seen.
+    let seen = navigator.serviceWorker.controller !== null;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
         forgetHandover();                       // it happened: nothing to guard
         if (reloading) window.location.reload();
+        else if (!seen) void keepApp();
+        seen = true;
     });
 
     window.addEventListener('load', () => {

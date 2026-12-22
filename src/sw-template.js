@@ -1,11 +1,11 @@
 /* eslint-disable */
 // Service worker SOURCE. Not shipped as-is: `tools/vite-plugin-sw.mjs` fills the
-// three placeholders below at build time and emits the result as `dist/sw.js`. It
+// four placeholders below at build time and emits the result as `dist/sw.js`. It
 // is not a module the app imports — the placeholders would be nonsense inside
 // the bundle — and it lives in `src/` only because it is app source, not a
 // static file to copy.
 //
-// The placeholder spellings appear exactly once each, in the three lines that use
+// The placeholder spellings appear exactly once each, in the four lines that use
 // them, and nowhere in this prose: the substitution is a plain string replace,
 // so a placeholder spelled in a comment would be stamped while the constants
 // shipped unreplaced. `freshness-gates` asserts that no placeholder survives
@@ -35,42 +35,60 @@ const CACHE = `terramentor-${BUILD}`;
 // below is never a guess.
 const PRECACHE = __PRECACHE__;
 
+// Every language but English is a file of its own, and the app does not paint
+// before it has the one it is shown in. A worker cannot ask which that is; what
+// the builds before it have kept says so.
+const LANGUAGES = __LANGUAGES__;
+async function languagesHere() {
+    const kept = [];
+    for (const name of await caches.keys()) {
+        for (const { url } of await (await caches.open(name)).keys()) kept.push(new URL(url).pathname);
+    }
+    return LANGUAGES.filter((url) => kept.some((path) => path.startsWith(url.slice(0, url.indexOf('-') + 1))));
+}
+
 // A device that keeps courses has this cache too (src/offline/courses.ts makes
 // it), and in it what a course is opened with. It belongs to no build: an
 // update must leave the courses as openable as they were.
 const OFFLINE = 'terramentor-offline';
 // This build's study engine, wanted in that cache.
 const ENGINE = __ENGINE__;
-async function keepEngine() {
-    if (!(await caches.has(OFFLINE))) return;
-    const cache = await caches.open(OFFLINE);
-    for (const url of ENGINE) {
-        if (await cache.match(url, { ignoreVary: true })) continue;
-        const res = await fetch(url);
-        if (!res.ok || res.redirected || isPage(res)) throw new Error(`${url} is not there`);
-        await cache.put(url, res);
-    }
+
+// Fetched and put by hand, not `cache.add`, which follows a redirect and stores
+// where it landed: a maintenance page answering for '/' would become the shell.
+// And '/' must be a page and nothing else may: one answering for a script is
+// never kept under the script's name (see the fetch handler below).
+async function fetchInto(cache, url, init) {
+    const res = await fetch(url, init);
+    if (!res.ok || res.redirected || (url === '/') !== isPage(res)) throw new Error(`${url} is not there`);
+    await cache.put(url, res);
+}
+// What of these the build's cache lacks is fetched; an install also asks again
+// for the files whose name never changes. Is all of it there now? Individually,
+// not `addAll`: one 404 must not leave the app with no worker at all.
+async function fill(urls, installing) {
+    const cache = await caches.open(CACHE);
+    const there = await Promise.all(urls.map(async (url) => {
+        try {
+            const again = installing && !url.startsWith('/assets/');
+            if (again || !(await cache.match(url, { ignoreVary: true }))) await fetchInto(cache, url, { cache: 'no-cache' });
+            return true;
+        } catch { return false; }
+    }));
+    return there.every(Boolean);
 }
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
         (async () => {
-            const cache = await caches.open(CACHE);
-            // Individually, not `addAll`: one 404 must not fail the install and
-            // leave the app with no worker at all. Fetched and put by hand, not
-            // `cache.add`, which follows a redirect and stores where it landed:
-            // a maintenance page answering for '/' would become the shell. And
-            // '/' must be a page and nothing else may: one answering for a
-            // script is never kept under the script's name (see the fetch
-            // handler below).
-            await Promise.all(PRECACHE.map(async (url) => {
-                try {
-                    const res = await fetch(url, { cache: 'no-cache' });
-                    if (res.ok && !res.redirected && (url === '/') === isPage(res)) await cache.put(url, res);
-                } catch { /* this one stays out; the rest still install */ }
-            }));
-            // Not left out: a build that cannot open the courses here does not take over yet.
-            await keepEngine();
+            const whole = await fill([...PRECACHE, ...(await languagesHere())], true);
+            if (!(await caches.has(OFFLINE))) return;
+            // A build that cannot open the courses here does not take over yet.
+            if (!whole) throw new Error('not all of this build is there');
+            const cache = await caches.open(OFFLINE);
+            for (const url of ENGINE) {
+                if (!(await cache.match(url, { ignoreVary: true }))) await fetchInto(cache, url);
+            }
         })()
     );
 });
@@ -87,6 +105,14 @@ self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'HOLDS' && event.ports && event.ports[0]) {
         const urls = Array.isArray(event.data.urls) ? event.data.urls : [];
         event.ports[0].postMessage(urls.length > 0 && urls.every((u) => PRECACHE.includes(u)));
+    }
+    // "Keep the app for when the network is gone, with what I have loaded of it."
+    // A page's first visit is over before there is a worker to see its requests,
+    // and an install leaves out what did not arrive (src/sw-register.ts).
+    if (event.data && event.data.type === 'KEEP') {
+        const loaded = (Array.isArray(event.data.urls) ? event.data.urls : []).filter((u) => /^\/assets\//.test(u) && !ENGINE.includes(u));
+        const port = event.ports && event.ports[0];
+        event.waitUntil(fill([...new Set([...PRECACHE, ...loaded])], false).catch(() => false).then((whole) => { if (port) port.postMessage(whole); }));
     }
 });
 
@@ -161,6 +187,27 @@ function keep(key, res) {
 function isPage(res) {
     return /^text\/html\b/i.test(res.headers.get('content-type') || '');
 }
+// The page kept as the shell is this build's: a newer build's, kept here by a
+// worker about to be replaced, would come up beside files that are not its own.
+async function keepShell(res) {
+    const names = [...(await res.clone().text()).matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+    if (names.length > 0 && names.every((name) => PRECACHE.includes(name))) keep('/', res);
+}
+// The kept page says that it is one: the app then does not spend a screen's
+// patience on a computer that has just not answered (src/offline/deviceReplies.ts).
+async function keptPage() {
+    const page = await fromCache('/');
+    if (!page) return undefined;
+    const headers = new Headers(page.headers);
+    headers.delete('content-encoding');
+    headers.delete('content-length');
+    return new Response((await page.text()).replace(/<head\b[^>]*>/i, '$&<meta name="from-copy">'), { status: page.status, headers });
+}
+
+// When the network last gave no answer. A page starts with files whose names
+// never change; asked for next, each would wait out a time limit of its own.
+let silentAt = -Infinity;
+const SILENT_MS = 10_000;
 
 self.addEventListener('fetch', (event) => {
     const req = event.request;
@@ -178,12 +225,15 @@ self.addEventListener('fetch', (event) => {
     // The fallback is safe because the cache is this build's alone: it can only
     // serve the shell that matches the assets sitting beside it. If the server has
     // a newer build by then, the shell's boot guard (public/boot-guard.js) sees the
-    // page fail to come up and repairs it.
+    // page fail to come up and repairs it. A 5xx is a proxy in front (tailscale
+    // serve) answering for a server that is not there: the copy, as when the
+    // network is down.
     if (req.mode === 'navigate') {
         event.respondWith(
             (async () => {
                 try {
                     const res = await fetchWithTimeout(req, 3500);
+                    silentAt = -Infinity;
                     // Only a real page becomes the offline shell: a proxy's 502
                     // stored here would be what an offline launch shows from
                     // then on. A navigation's redirect comes back opaque (not
@@ -192,10 +242,11 @@ self.addEventListener('fetch', (event) => {
                     // beside it, server/extension.js) says so, and never becomes
                     // the cached shell the next visitor sees; nor does a file
                     // opened as a page (the icon, a script in the address bar).
-                    if (res.ok && !res.redirected && isPage(res) && !res.headers.has('X-Not-App-Shell')) keep('/', res.clone());
-                    return res;
+                    if (res.ok && !res.redirected && isPage(res) && !res.headers.has('X-Not-App-Shell')) keepShell(res.clone()).catch(() => { });
+                    return (res.status >= 500 && (await keptPage())) || res;
                 } catch {
-                    return (await fromCache('/')) || (await fromCache('/index.html')) || Response.error();
+                    silentAt = Date.now();
+                    return (await keptPage()) || Response.error();
                 }
             })()
         );
@@ -222,19 +273,19 @@ self.addEventListener('fetch', (event) => {
     const engine = ENGINE.includes(url.pathname);
     event.respondWith(
         (async () => {
-            if (hashed) {
+            if (hashed || Date.now() - silentAt < SILENT_MS) {
                 const cached = await fromCache(req, engine);
                 if (cached) return cached;
             }
             try {
                 const res = hashed ? await fetch(req) : await fetchWithTimeout(req, 3500);
+                silentAt = -Infinity;
                 if (res && res.ok && res.type === 'basic' && !isPage(res) && !engine) keep(req, res.clone());
-                // A 5xx is a proxy in front (tailscale serve) answering for a
-                // server that is not there: the copy, as when the network is
-                // down. The server's own "not here" (404) stands.
+                // A proxy's 5xx: the copy. The server's own "not here" (404) stands.
                 if (!hashed && res && res.status >= 500) return (await fromCache(req)) || res;
                 return res;
             } catch {
+                silentAt = Date.now();
                 return (!hashed && (await fromCache(req))) || Response.error();
             }
         })()
