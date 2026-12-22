@@ -9,6 +9,7 @@ import { dayLabel } from '../../utils/locale';
 import { Button } from '../ui/Button';
 import { useReloadOnReturn } from '../LoadFailed';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
+import { settingTargetId } from '../../utils/settingTarget';
 
 const KIND_LABEL: Record<DeletedItem['kind'], string> = {
     course: k("Course"), deck: k("Deck"), topic: k("Topic"), note: k("Note"), link: k("Link"), card: k("Card"), quiz: k("Quiz"),
@@ -95,7 +96,7 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
 
     const shown = items ? (all ? items : items.slice(0, FIRST)) : [];
     return (
-        <section className={active ? 'mb-8' : 'hidden'}>
+        <section id={settingTargetId('deleted')} className={active ? 'mb-8' : 'hidden'}>
             <h2 className={GROUP_CAPTION}>{tr("Recently deleted")}</h2>
             <div className="mb-2 px-1">
                 <SettingNote>
