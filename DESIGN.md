@@ -100,8 +100,9 @@ every text tier on each background it is drawn on, each status colour on
 `canvas`, `surface` and `field`, and danger, warning and success on their own
 soft fill, at least 4.5:1;
 `border-strong` and `border-selected` on `surface` and `field`, at least 3:1.
-`border-control` (a field's edge), `bg-control`, `bg-track`, `bg-mark` and the
-disabled pair are not held to a ratio.
+Every other token (`border-control`, a field's edge; `bg-track`, `bg-mark`, the
+disabled pair, the accent ones) is named with its reason in the gate's
+`NOT_MEASURED` list, and a token in neither place fails the gate.
 
 ## Typography
 
@@ -169,8 +170,10 @@ Each file's header says why it looks the way it does.
 
 - Do write `text-muted`; don't write `text-slate-500 dark:text-slate-400`.
 - Do pass `variant="danger"`; don't colour a button red by hand.
-- Do put a new colour need into `designTokens.ts` with its reason; the gate
-  measures it in every theme before it ships.
+- Do put a new colour need into `designTokens.ts` with its reason, and add
+  the pairs it is drawn on to `tools/design-system-gates.mjs` (or a
+  `NOT_MEASURED` line saying why not): the gate fails a token that is neither,
+  then measures its pairs in every theme.
 - Don't use a status colour for decoration, or the accent for anything that is
   not the action, the choice or a link.
 - Don't hide a theme decision in a component: if it needs `dark:`, it needs a
