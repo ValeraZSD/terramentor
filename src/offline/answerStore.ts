@@ -1,0 +1,255 @@
+// Every answer the learner gives, from the press until the server says it has it.
+//
+// An answer is written here first and sent second (`answerSender.ts`), with a
+// connection too: the moment the server is lost is only known afterwards. It
+// leaves on the server's word `recorded` and on nothing else.
+//
+// Written twice, for two different losses. localStorage first, because it is
+// done before the press returns: a phone locked the next instant still has the
+// answer. Then the disk (`answerDisk.ts`), because a browser killed within
+// seconds may not have written its localStorage; once it is there, the first
+// copy goes. A device where the disk fails keeps the first copy.
+//
+// Each answer has a localStorage key of its own, so two tabs writing at once
+// never write over each other's list.
+import { useSyncExternalStore } from 'react';
+import { browserDisk } from './answerDisk';
+
+export type AnswerKind = 'feed' | 'drill' | 'pre-questions' | 'rating' | 'undo' | 'study-time';
+/** A row's number and its identity: an older copy of the library put back hands numbers out again. */
+export type Named = [number, string];
+
+export interface WaitingAnswer {
+    /** The answer's own name. Every send carries it; the server counts it once. */
+    id: string;
+    /** The order the answers were given in. Never a clock: a phone's clock can be put back. */
+    seq: number;
+    kind: AnswerKind;
+    /** The request it is, under `/api` (server/answerTime.js lists which can come late). */
+    method: 'POST' | 'PUT';
+    path: string;
+    body: Record<string, unknown>;
+    /** This device's clock when it was given; none on one kept by an earlier build. */
+    at?: number;
+    /** The server's clock as last read before that, and how far it was ahead of this one (`serverClock.ts`). */
+    contact?: number;
+    offset?: number;
+    zone?: string;
+    node?: Named;
+    card?: Named;
+    /** What it is about: an answer that did not go holds back later ones about the same. */
+    subject: string;
+    /** What the screen shows for it until it is sent. */
+    shown?: unknown;
+    /** The server will not take it, in its own words. */
+    refused?: string;
+}
+
+const PREFIX = 'terramentor.answer.';
+/** Written so that other tabs read the store again (a `storage` event). */
+const PING = 'terramentor.answers';
+/** Where builds before this one kept feed answers and drill rounds. */
+const OLD_LIST = 'terramentor.keptAnswers';
+
+const listeners = new Set<() => void>();
+const held = new Map<string, WaitingAnswer>();
+/** Forgotten by this page: a read begun before the removal must not bring one back. */
+const forgotten = new Set<string>();
+/** On their first send: not said to be waiting until that has failed or taken long. */
+const fresh = new Set<string>();
+/** Written nowhere, or not yet: a read of the storages does not find them, and they last as long as this page. */
+const loose = new Set<string>();
+let every: readonly WaitingAnswer[] = [];
+let unsent: readonly WaitingAnswer[] = [];
+
+function publish(): void {
+    every = [...held.values()].sort((a, b) => a.seq - b.seq || (a.id < b.id ? -1 : 1));
+    unsent = every.filter(a => !fresh.has(a.id) && a.refused === undefined);
+    for (const l of listeners) l();
+}
+
+const KINDS = new Set<unknown>(['feed', 'drill', 'pre-questions', 'rating', 'undo', 'study-time'] satisfies AnswerKind[]);
+
+/** One this page can send. Any other, such as one a tab of a newer version wrote, stays where it is, untouched. */
+function isAnswer(v: unknown): v is WaitingAnswer {
+    if (!v || typeof v !== 'object') return false;
+    const a = v as Record<string, unknown>;
+    return typeof a.id === 'string' && !!a.id && typeof a.path === 'string' && (a.method === 'POST' || a.method === 'PUT')
+        && !!a.body && typeof a.body === 'object' && KINDS.has(a.kind) && typeof a.subject === 'string' && Number.isFinite(a.seq);
+}
+
+// ---- localStorage ---------------------------------------------------------------
+
+function spill(answer: WaitingAnswer): string | null {
+    const text = JSON.stringify(answer);
+    try { window.localStorage.setItem(PREFIX + answer.id, text); return text; } catch { return null; }
+}
+
+/** Take the first copy away; with `text`, only if it is still that one (a newer write waits for its own turn). */
+function unspill(id: string, text?: string): void {
+    try {
+        if (text === undefined || window.localStorage.getItem(PREFIX + id) === text) window.localStorage.removeItem(PREFIX + id);
+    } catch { /* no storage: nothing was written */ }
+}
+
+export function hasFirstCopy(id: string): boolean {
+    try { return window.localStorage.getItem(PREFIX + id) !== null; } catch { return false; }
+}
+
+function spilled(): WaitingAnswer[] {
+    const found: WaitingAnswer[] = [];
+    try {
+        for (let i = 0; i < window.localStorage.length; i++) {
+            const key = window.localStorage.key(i);
+            if (!key?.startsWith(PREFIX)) continue;
+            try {
+                const a: unknown = JSON.parse(window.localStorage.getItem(key) ?? '');
+                if (isAnswer(a)) found.push(a);
+            } catch { /* one damaged entry says nothing about the others */ }
+        }
+    } catch { /* no storage */ }
+    return found;
+}
+
+function ping(): void {
+    try { window.localStorage.setItem(PING, `${Date.now()}.${Math.random()}`); } catch { /* the other tabs read it on their next pass */ }
+}
+
+// ---- the disk -------------------------------------------------------------------
+
+let queue: Promise<unknown> = Promise.resolve();
+/** One at a time, in the order asked: an answer's removal never overtakes its write. False when it failed. */
+function onDisk<T>(work: () => Promise<T>): Promise<{ value: T } | null> {
+    if (!browserDisk) return Promise.resolve(null);
+    const mine = queue.then(work).then(value => ({ value }), () => null);
+    queue = mine;
+    return mine;
+}
+
+/**
+ * Write an answer down, or write it again as it is now. True once it is on
+ * this device; false when the device would not take it, and then it lasts as
+ * long as the page. The first copy is written before this returns.
+ */
+export async function writeAnswer(answer: WaitingAnswer): Promise<boolean> {
+    held.set(answer.id, answer);
+    publish();
+    const text = spill(answer);
+    if (text === null) loose.add(answer.id);
+    const stored = await onDisk(() => browserDisk!.put(answer));
+    if (stored) loose.delete(answer.id);
+    if (stored && text !== null) unspill(answer.id, text);
+    ping();
+    return !!stored || text !== null;
+}
+
+/** The server has it, or it is not wanted any more. */
+export async function forgetAnswer(id: string): Promise<void> {
+    forgotten.add(id);
+    loose.delete(id);
+    fresh.delete(id);
+    if (held.delete(id)) publish();
+    unspill(id);
+    await onDisk(() => browserDisk!.remove(id));
+    ping();
+}
+
+/** Read what every tab has written. Answers held by a disk that would not be read now stay as they were. */
+export async function readAnswers(): Promise<void> {
+    takeOldList();
+    const stored = await onDisk(() => browserDisk!.all());
+    const found = new Map<string, WaitingAnswer>();
+    for (const a of stored ? stored.value.filter(isAnswer) : browserDisk ? every : []) found.set(a.id, a);
+    for (const a of spilled()) found.set(a.id, a);
+    for (const id of loose) { const a = held.get(id); if (a) found.set(id, a); }
+    for (const id of forgotten) found.delete(id);
+    held.clear();
+    for (const [id, a] of found) held.set(id, a);
+    publish();
+    // Left in localStorage by a page that was closed, or by a disk that failed.
+    if (stored) {
+        for (const a of spilled()) {
+            if (forgotten.has(a.id)) continue;
+            const text = JSON.stringify(a);
+            void onDisk(() => browserDisk!.put(a)).then(done => { if (done) unspill(a.id, text); });
+        }
+    }
+}
+
+// ---- the list of earlier builds ---------------------------------------------------
+
+interface OldAnswer { kind?: unknown; id?: unknown; payload?: Record<string, unknown>; shown?: unknown; nodeId?: unknown; [k: string]: unknown }
+
+/** An answer an earlier build kept, as the request it was going to be. */
+function fromOldList(a: OldAnswer): WaitingAnswer | null {
+    if (typeof a?.id !== 'string' || !a.id) return null;
+    const base = { id: a.id, seq: 0, method: 'POST' as const };
+    if (a.kind === 'feed' && a.payload && typeof a.payload === 'object' && typeof a.payload.key === 'string') {
+        return { ...base, kind: 'feed', path: '/feed/consume', body: { ...a.payload, attemptId: a.id }, subject: `feed:${a.payload.key}`, ...(a.shown === undefined ? {} : { shown: a.shown }) };
+    }
+    if (a.kind === 'drill' && Number.isInteger(a.nodeId)) {
+        const { kind: _kind, id, nodeId, tries: _tries, ...round } = a;
+        return { ...base, kind: 'drill', path: `/nodes/${nodeId}/mastery/drill`, body: { ...round, attemptId: id }, subject: `drill:${id}` };
+    }
+    return null;
+}
+
+/** Move the old list over, answer by answer: each is written here before it is taken from there. */
+function takeOldList(): void {
+    try {
+        const raw = window.localStorage.getItem(OLD_LIST);
+        if (!raw) return;
+        const list: unknown = JSON.parse(raw);
+        const left = (Array.isArray(list) ? list : []).filter((old: OldAnswer) => {
+            const a = fromOldList(old);
+            return !a || (!forgotten.has(a.id) && spill(a) === null);
+        });
+        if (left.length) window.localStorage.setItem(OLD_LIST, JSON.stringify(left));
+        else window.localStorage.removeItem(OLD_LIST);
+    } catch { /* unreadable: it stays where it is */ }
+}
+
+// ---- reading ----------------------------------------------------------------------
+
+/** Every answer the server does not have, in the order given: being sent, waiting, refused. */
+export const allAnswers = (): readonly WaitingAnswer[] => every;
+/** The answers that wait: not the one being sent for the first time, nor one refused. */
+export const waitingAnswers = (): readonly WaitingAnswer[] => unsent;
+/** Is it still to be sent? One can be taken back while a pass is on its way to it. */
+export const isHeld = (id: string): boolean => held.has(id);
+/** The number after the last one held. */
+export const nextSeq = (): number => every.reduce((n, a) => Math.max(n, a.seq), 0) + 1;
+
+/** `id` is on its first send, or no longer. */
+export function onFirstSend(id: string, now: boolean): void {
+    if (now) { fresh.add(id); return; }
+    if (fresh.delete(id)) publish();
+}
+
+export function onAnswersChange(fn: () => void): () => void {
+    listeners.add(fn);
+    return () => { listeners.delete(fn); };
+}
+
+/** What `read` makes of the waiting answers, live. It must return the same value for the same answers. */
+export function useWaiting<T>(read: (answers: readonly WaitingAnswer[]) => T): T {
+    const now = () => read(unsent);
+    return useSyncExternalStore(onAnswersChange, now, now);
+}
+
+/** Done once this device's answers have been read at the start of the page. */
+export let answersRead: Promise<void> = Promise.resolve();
+
+if (typeof window !== 'undefined') {
+    // What localStorage holds is known at once, so a card mounted in the first
+    // render already shows its answer.
+    takeOldList();
+    for (const a of spilled()) held.set(a.id, a);
+    publish();
+    answersRead = readAnswers();
+    let soon: ReturnType<typeof setTimeout> | null = null;
+    window.addEventListener('storage', (e) => {
+        if (e.key !== null && e.key !== PING && e.key !== OLD_LIST && !e.key.startsWith(PREFIX)) return;
+        soon ??= setTimeout(() => { soon = null; void readAnswers(); }, 50);
+    });
+}

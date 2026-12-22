@@ -1,0 +1,252 @@
+// Gives an answer to the server, now or when it can be reached.
+//
+// `giveAnswer` is what a screen calls: the answer is written down and sent in
+// the same moment. It resolves with the server's reply, or, when that does not
+// come soon, with the word that the answer waits; the screen goes on either
+// way. `sendWaiting` sends what waits, one answer per request, in the order
+// they were given.
+//
+// What a reply means is said by one header (server/answerTime.js):
+//
+//   recorded   the answer is forgotten here
+//   refused    it is never sent by itself again; the learner is told
+//   anything else, no reply, a password asked for, a hotel's sign-in page: it
+//   waits. There is no last try and no age at which one is given up.
+//
+// One tab sends at a time where the browser can arrange that. Where it cannot
+// an answer may go twice, which the server counts once.
+import { api, newAttemptId } from '../api';
+import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
+import {
+    allAnswers, answersRead, forgetAnswer, hasFirstCopy, isHeld, nextSeq, onFirstSend, readAnswers, waitingAnswers, writeAnswer,
+    type WaitingAnswer,
+} from './answerStore';
+import { lastClockReading } from './serverClock';
+
+/** An answer as a screen gives it. The rest of a `WaitingAnswer` is filled in here. */
+export type NewAnswer = Pick<WaitingAnswer, 'kind' | 'method' | 'path' | 'body' | 'subject'>
+    & Partial<Pick<WaitingAnswer, 'id' | 'at' | 'node' | 'card' | 'shown'>>;
+
+/** The server's reply (without one when it came apart on the way), or: it waits. `stored` false: only as long as this page is open. */
+export type Given<T> = { saved: true; reply?: T } | { saved: false; stored: boolean };
+
+/** What became of an answer. `watched`: the screen that gave it was still waiting for the reply. */
+export interface Settled { answer: WaitingAnswer; outcome: 'recorded' | 'refused'; watched: boolean; reply?: unknown; error?: unknown }
+
+/** How long a screen waits for a server that is silent. */
+const PATIENCE_MS = 2_500;
+/** Longest pause between two tries, for one answer or for all. */
+const LONGEST_PAUSE_MS = 10 * 60_000;
+const pause = (failures: number) => Math.min(LONGEST_PAUSE_MS, 5_000 * 2 ** Math.max(0, failures - 1));
+/** From this version of its list on, a server knows an answer of this kind that comes late (`answerTimes` of /api/build). */
+const KNOWN_FROM: Partial<Record<WaitingAnswer['kind'], number>> = { rating: 2, undo: 2 };
+const NEWEST = 2;
+/** Kinds whose refusal the learner is not told of: a round of guesses, or minutes, that count nowhere. */
+const QUIET = new Set<WaitingAnswer['kind']>(['pre-questions', 'study-time']);
+
+const listeners = new Set<(s: Settled) => void>();
+/** Told once for every answer that is settled, whichever screen or pass sent it. */
+export function onAnswerSettled(fn: (s: Settled) => void): () => void {
+    listeners.add(fn);
+    return () => { listeners.delete(fn); };
+}
+
+// ---- one send -------------------------------------------------------------------
+
+function headerOf(a: WaitingAnswer): string {
+    return JSON.stringify({ id: a.id, at: a.at, sent: Date.now(), contact: a.contact, offset: a.offset, node: a.node, card: a.card });
+}
+
+let known = 0;
+/**
+ * The version of the server's list, or null when it did not say. One that
+ * knows less than this page is asked again each time: it may have been updated
+ * since. A reply that is not about a build is not from the server.
+ */
+async function answerTimes(): Promise<number | null> {
+    if (known >= NEWEST) return known;
+    try {
+        const build = await api.getBuild();
+        return 'buildId' in build ? known = build.answerTimes ?? 0 : null;
+    } catch {
+        return null;
+    }
+}
+
+/** `wait`: this one, not yet. `stop`: none of them now. */
+type Sent = { outcome: 'recorded'; reply?: unknown } | { outcome: 'refused'; error: unknown } | { outcome: 'wait' } | { outcome: 'stop' };
+
+async function send(a: WaitingAnswer, keepalive = false): Promise<Sent> {
+    let word: string | null = null;
+    let reply: unknown;
+    let error: unknown = null;
+    try {
+        reply = await api.sendAnswer(a, headerOf(a), (said) => { word = said; }, keepalive);
+    } catch (e) {
+        error = e ?? new Error('');
+    }
+    // The word is in the head of the reply: with it, a body that did not arrive changes nothing.
+    if (word === 'recorded') return { outcome: 'recorded', reply };
+    if (word === 'refused') return { outcome: 'refused', error: error ?? new Error('') };
+    if (error === null) {
+        // Taken, by a server from before it said so. One that does say it and
+        // did not has something else between it and this page.
+        const version = await answerTimes();
+        return version !== null && version < (KNOWN_FROM[a.kind] ?? 1) ? { outcome: 'recorded', reply } : { outcome: 'wait' };
+    }
+    const status = (error as { status?: number }).status ?? 0;
+    const silent = isUnreached(error) || (error as { timedOut?: boolean }).timedOut === true;
+    // Silence, a password to be typed first, or a request to slow down: the same would meet every other answer.
+    return { outcome: silent || status === 401 || status === 403 || status === 429 ? 'stop' : 'wait' };
+}
+
+/** Out of the store before anyone is told: whoever is told may read it. The disk is not waited for: an answer still on it is sent again. */
+function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
+    if (sent.outcome !== 'recorded' && sent.outcome !== 'refused') return;
+    if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
+    else void writeAnswer({ ...answer, refused: messageOf(sent.error) });
+    for (const l of listeners) try { l({ answer, watched, ...sent }); } catch (e) { console.error('[answers] a listener failed:', e); }
+}
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : '') || 'refused';
+
+/** Answers this page is sending now, so that a pass leaves them alone. */
+const sending = new Set<string>();
+
+/** What `work` comes to, or `late` when that takes longer than a screen waits. */
+const inTime = <T, L>(work: Promise<T>, late: () => L): Promise<T | L> =>
+    Promise.race([work, new Promise<L>(ok => setTimeout(() => ok(late()), PATIENCE_MS))]);
+
+/**
+ * Give an answer. Written down and on its way before this returns to the event
+ * loop, so a page that closes the next moment has done both. Throws only what
+ * the server said when it refuses the answer while the screen is waiting; the
+ * answer is then not kept, for the learner is there to give another.
+ */
+export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}): Promise<Given<T>> {
+    const answer: WaitingAnswer = {
+        ...given,
+        id: given.id ?? newAttemptId(),
+        seq: nextSeq(),
+        at: given.at ?? Date.now(),
+        ...lastClockReading(),
+        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    };
+    const down = serverDown();
+    if (!down) onFirstSend(answer.id, true);
+    // A disk that is slow to say so does not keep the learner: the first copy is there.
+    const stored = inTime(writeAnswer(answer), () => hasFirstCopy(answer.id));
+    if (down) return { saved: false, stored: await stored };
+    sending.add(answer.id);
+    let watched = true;
+    const whole = send(answer, keepalive).then((sent) => {
+        sending.delete(answer.id);
+        settle(answer, sent, watched);
+        onFirstSend(answer.id, false);
+        // This one was lost on its way, or it went, and so may those that wait.
+        if (waitingAnswers().length) void sendWaiting();
+        return sent;
+    });
+    const sent = await inTime(whole, () => null);
+    watched = false;
+    if (sent?.outcome === 'recorded') return { saved: true, reply: sent.reply as T };
+    if (sent?.outcome === 'refused') throw sent.error;
+    onFirstSend(answer.id, false);
+    return { saved: false, stored: await stored };
+}
+
+// ---- what waits -----------------------------------------------------------------
+
+const failures = new Map<string, number>();
+const notBefore = new Map<string, number>();
+/** Refused answers sent once more by this page: a topic may have come back out of the bin. */
+const askedAgain = new Set<string>();
+let stops = 0;
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+function again(inMs: number): void {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; void sendWaiting(); }, inMs);
+}
+
+async function pass(): Promise<void> {
+    await readAnswers();
+    if (!allAnswers().length) return;
+    const version = await answerTimes();
+    const heldBack = new Set<string>();
+    let next = Infinity;
+    for (const a of allAnswers()) {
+        if (serverDown()) return;
+        if (!isHeld(a.id) || (a.refused !== undefined && askedAgain.has(a.id))) continue;
+        const wait = (notBefore.get(a.id) ?? 0) - Date.now();
+        if (wait > 0) next = Math.min(next, wait);
+        if (wait > 0 || sending.has(a.id) || heldBack.has(a.subject) || version === null || version < (KNOWN_FROM[a.kind] ?? 1)) {
+            heldBack.add(a.subject);
+            continue;
+        }
+        sending.add(a.id);
+        const sent = await send(a).finally(() => sending.delete(a.id));
+        if (sent.outcome === 'stop') { again(pause(++stops)); return; }
+        stops = 0;
+        if (a.refused !== undefined) askedAgain.add(a.id);
+        if (sent.outcome === 'wait') {
+            const n = (failures.get(a.id) ?? 0) + 1;
+            failures.set(a.id, n);
+            notBefore.set(a.id, Date.now() + pause(n));
+            next = Math.min(next, pause(n));
+            heldBack.add(a.subject);
+            continue;
+        }
+        // Refused before and refused again: nothing new to say.
+        if (sent.outcome === 'refused' && a.refused !== undefined) continue;
+        settle(a, sent, false);
+    }
+    if (version === null || version < NEWEST) again(pause(++stops));
+    else if (next < Infinity) again(next);
+}
+
+/** Run `work` while no other tab does the same. A tab that keeps the others waiting this long is asleep. */
+async function alone(work: () => Promise<void>): Promise<void> {
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    if (!locks) return work();
+    const patience = new AbortController();
+    const waited = setTimeout(() => patience.abort(), 20_000);
+    try {
+        await locks.request('terramentor-answers', { signal: patience.signal }, () => { clearTimeout(waited); return work(); });
+    } catch (e) {
+        if (!patience.signal.aborted) throw e;
+        await work();
+    } finally {
+        clearTimeout(waited);
+    }
+}
+
+let running: Promise<void> | null = null;
+let more = false;
+
+/** Send every answer that waits. Asked while it runs, it runs once more: an answer may have come after it had looked. */
+export function sendWaiting(): Promise<void> {
+    if (running) { more = true; return running; }
+    const run = async () => {
+        do {
+            more = false;
+            if (serverDown()) return;
+            await alone(pass);
+        } while (more);
+    };
+    running = run().catch((e) => { console.error('[answers] sending failed:', e); again(pause(++stops)); }).finally(() => { running = null; });
+    return running;
+}
+
+/** Something changed for the better: what waits is tried now, whatever pause it was in. */
+function sendNow(): void {
+    notBefore.clear();
+    if (waitingAnswers().length) void sendWaiting();
+}
+
+if (typeof window !== 'undefined') {
+    onServerReachChange(() => { if (!serverDown()) sendNow(); });
+    window.addEventListener('online', sendNow);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sendNow(); });
+    void answersRead.then(() => { if (allAnswers().length) void sendWaiting(); });
+}

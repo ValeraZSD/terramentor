@@ -127,6 +127,7 @@ const BROWSER_SHARD_OF = {
     'perf-budget-gates.mjs': 'browser-other',
     'assistant-scroll-gates.mjs': 'browser-other',
     'plan-views-gates.mjs': 'browser-other',
+    'waiting-answers-gates.mjs': 'browser-other',
 };
 const BROWSER_SUITES = Object.keys(BROWSER_SHARD_OF).sort();
 

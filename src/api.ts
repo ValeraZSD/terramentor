@@ -8,6 +8,8 @@ import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
+import type { WaitingAnswer } from './offline/answerStore';
+import { readServerClock } from './offline/serverClock';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
@@ -84,7 +86,7 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
     // reports its timeouts itself, and a caller's abort says nothing.
     return fetch(url, { ...init, headers }).then(
         (res) => {
-            if (answeredByServer(res)) noteAnswered();
+            if (answeredByServer(res)) { noteAnswered(); readServerClock(res, init.method); }
             else noteNoAnswer(undefined, background);
             return res;
         },
@@ -98,13 +100,16 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
     );
 }
 
+/** `seen`: called with the head of the server's reply, whatever its status and before its body. */
+type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void };
+
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
  *  screen is shown once the reads it started have come back). */
-function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+function request<T>(url: string, options?: RequestOptions): Promise<T> {
     return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
 }
 
-async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }, reauthAsked = false): Promise<T> {
+async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -135,6 +140,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
         // A proxy in front of the server answering for it (`answeredByServer`):
         // the same as no answer to every caller.
         if (!answeredByServer(res)) throw unreachedError(`API error: ${res.status}`);
+        options?.seen?.(res);
 
         if (!res.ok) {
             let errorMessage = `API error: ${res.status}`;
@@ -2344,6 +2350,19 @@ export const api = {
      *  false when it publishes no such list (a local engine). */
     getEmbeddingModels: () =>
         request<{ provider: string; available: boolean; models: string[] }>('/embeddings/models'),
+
+    // Answers that may come late (src/offline/answerSender.ts, server/answerTime.js).
+    /** One answer under its own name. `said` gets the server's word on it, or null, even when the body does not arrive. */
+    sendAnswer: (answer: Pick<WaitingAnswer, 'method' | 'path' | 'body' | 'zone'>, name: string, said: (word: string | null) => void, keepalive = false) =>
+        request<unknown>(answer.path, {
+            method: answer.method,
+            headers: { 'Content-Type': 'application/json', 'X-Answer': name, ...(answer.zone ? { 'X-Time-Zone': answer.zone } : {}) },
+            body: JSON.stringify(answer.body),
+            seen: (res) => said(res.headers.get('X-Answer-Outcome')),
+            keepalive,
+        }),
+    /** The build on the server's disk, and which late answers it can date. */
+    getBuild: () => request<{ buildId: string | null; answerTimes?: number }>('/build'),
 
     // The study clock (src/hooks/useStudyClock.ts, server/studyTime.js).
     /** One flush of counted time. `keepalive` lets it outlive the page that sent it. */
