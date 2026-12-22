@@ -58,8 +58,9 @@ window.fetch = globalThis.fetch = async () => { throw new Error('no network here
 const stubs = {
     'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k), i18n: { language: "en" } });',
     'store': 'export const useStore = sel => sel({ a11y: {} }); export const themeKeyOf = (t, tint) => `${t}:${tint}`;',
-    'api': 'export const api = { attachmentFileUrl: id => `/api/ai/attachments/${id}/file` };',
+    'api': 'export const api = { attachmentFileUrl: id => `/api/ai/attachments/${id}/file`, mediaInfo: async () => null };',
     'css': '',
+    'math': 'export default ({ content, children }) => content ?? children ?? null;',
     'clock': 'export function useStudyClock() {}',
     'i18n': 'export const currentLocale = () => "en"; export const k = s => s; export default { language: "en" };',
 };
@@ -74,6 +75,7 @@ await esbuild.build({
     plugins: [{
         name: 'stubs',
         setup(b) {
+            b.onResolve({ filter: /\/MathText$/ }, () => ({ path: 'math', namespace: 'stub' }));
             b.onResolve({ filter: /\.css$/ }, () => ({ path: 'css', namespace: 'stub' }));
             b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
             b.onResolve({ filter: /^(\.\.\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
