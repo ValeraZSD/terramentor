@@ -24,7 +24,7 @@ import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText } from './courseSize.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
-import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
+import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, keepsReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
@@ -923,6 +923,14 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
             return;
         }
+        // Reasoning sent back that this endpoint will not take (a signature or
+        // an encrypted block another host made): the turn goes on without it.
+        const plain = res.status === 400 && keepsReasoning(wireOf(settings)) && /reasoning|thinking|signature|encrypted/i.test(body) ? withoutReasoning(messages) : null;
+        if (plain) {
+            console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
+            yield* openAIChatStreamOnce(settings, plain, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens }, attempts);
+            return;
+        }
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat stream ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
@@ -954,6 +962,9 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // 20-character pieces). Parallel calls are keyed by `index`. Some
     // aggregators omit the index — the array position then stands in.
     const callFragments = new Map();
+    // Reasoning in OpenRouter's own blocks (some signed or encrypted), handed
+    // on with the calls: the next round sends it back (aiWire.js).
+    const reasoningDetails = [];
     const finalizeToolCalls = () => [...callFragments.entries()]
         .sort((a, b) => a[0] - b[0])
         .map(([, call]) => ({ id: call.id, name: call.name, arguments: call.arguments }));
@@ -964,7 +975,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         throw emptyReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
     };
     const flushToolCalls = function* () {
-        if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls() };
+        if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls(), model: settings.model, reasoningDetails };
     };
     // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
     // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
@@ -1042,6 +1053,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
+                addReasoningDetails(reasoningDetails, delta.reasoning_details);
                 if (reasoning) { thinkingChars += reasoning.length; yield { type: 'thinking', content: reasoning }; }
                 if (delta.content) { produced += delta.content.length; yield { type: 'content', content: delta.content }; }
                 if (Array.isArray(delta.tool_calls)) {

@@ -819,6 +819,21 @@ streamReplies.push(
     check('the thinking channel still streamed', emitted.some(f => f.thinkingChunk === 'need to check the rate'));
 }
 
+// a1) a round's reasoning blocks leave the parser whole, beside its calls
+streamReplies.length = 0;
+streamReplies.push([
+    { choices: [{ delta: { reasoning: 'need ', reasoning_details: [{ type: 'reasoning.text', text: 'need ', index: 0 }] } }] },
+    { choices: [{ delta: { reasoning: 'the rate', reasoning_details: [{ type: 'reasoning.text', text: 'the rate', signature: 's1', index: 0 }] } }] },
+    toolCallFrame('call_d1', 'search_web', '{"query":"late vat rates"}'),
+    { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+]);
+{
+    let part = null;
+    for await (const p of streamResponse('q', '', [], { tools: wireTools([streamTool]) })) if (p.type === 'tool_calls') part = p;
+    check('the reasoning blocks a stream carried come with its calls, joined', JSON.stringify(part?.reasoningDetails) === JSON.stringify([{ type: 'reasoning.text', text: 'need the rate', index: 0, signature: 's1' }]), JSON.stringify(part));
+    check('…named by the model that wrote them', !!part?.model && part.model === requests.at(-1)?.model, JSON.stringify([part?.model, requests.at(-1)?.model]));
+}
+
 // b) a malformed call and an unknown name: recovery notes, nothing runs
 streamReplies.length = 0;
 streamReplies.push(
