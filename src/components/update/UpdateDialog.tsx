@@ -113,10 +113,11 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                 simple,
                 // Still the old version: back to Ready, saying why, so Restart
                 // can be pressed again once the cause is fixed.
-                stayed: async (result) => {
+                stayed: async (result, closed) => {
                     await refresh();
                     const latest = useStore.getState().updateStatus;
-                    if (result && latest) setRestartError(failedUpdateText(t, result, latest));
+                    // No word from the updater is still an update that did not go in.
+                    if (latest && !closed) setRestartError(failedUpdateText(t, result ?? { ok: false, failed: view.version }, latest));
                     setInstalling(false);
                     setAsking(false);
                 },

@@ -69,16 +69,20 @@ const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
     Promise.race([work.catch(() => null), pause(ms).then(() => null)]);
 
 let loading: Promise<UpdateFilm | null> | null = null;
+/** What the film is to be built with once its file is here; null when the
+ *  dialog that asked for it has closed since. */
+let wanted: { simple: boolean } | null = null;
 
 /** Have the film ready before it is needed: the server it comes from is about
  *  to go away. `simple`: the logo in it is the Simple cut, as the app icon is
  *  set. `null` when it cannot be had; the update runs without it. */
 export function loadUpdateMoment(simple: boolean): Promise<UpdateFilm | null> {
+    wanted = { simple };
     if (window.terramentorMoment) { window.terramentorMoment.ready(true, simple); return Promise.resolve(window.terramentorMoment); }
     loading ??= new Promise((resolve) => {
         const script = document.createElement('script');
         script.src = SCRIPT;
-        script.onload = () => { window.terramentorMoment?.ready(true, simple); resolve(window.terramentorMoment ?? null); };
+        script.onload = () => { if (wanted) window.terramentorMoment?.ready(true, wanted.simple); resolve(window.terramentorMoment ?? null); };
         script.onerror = () => { loading = null; script.remove(); resolve(null); };
         document.head.appendChild(script);
     });
@@ -86,7 +90,7 @@ export function loadUpdateMoment(simple: boolean): Promise<UpdateFilm | null> {
 }
 
 /** The dialog was closed without a press: give the graphics memory back. */
-export function putUpdateMomentAway(): void { window.terramentorMoment?.ready(false); }
+export function putUpdateMomentAway(): void { wanted = null; window.terramentorMoment?.ready(false); }
 
 let running = false;
 /** The person closed a film that waited too long. */
@@ -203,11 +207,12 @@ async function goToNewVersion(): Promise<never> {
  * only when the update did NOT happen: with what the updater said, or null
  * when it said nothing or the person stopped waiting. `stayed` runs first, with
  * the film still over the page: what is under it is brought up to date there,
- * so the film never leaves to show a window that then changes.
+ * so the film never leaves to show a window that then changes. `closed`: the
+ * person stopped waiting, so whether it failed is not known.
  */
 export async function runUpdate({ version, shownVersion, from, before, simple, stayed }: {
     version: string; shownVersion: string; from: string | null; before: string | null; simple: boolean;
-    stayed?: (result: UpdateResult | null) => Promise<void>;
+    stayed?: (result: UpdateResult | null, closed: boolean) => Promise<void>;
 }): Promise<UpdateResult | null> {
     running = true;
     gaveUp = false;
@@ -219,7 +224,7 @@ export async function runUpdate({ version, shownVersion, from, before, simple, s
     });
     const outcome = await follow({ version, from, before, started: Date.now(), givenUp: () => gaveUp });
     if (outcome.arrived) return goToNewVersion();
-    if (stayed) await within(ANSWER_MS, stayed(outcome.result));
+    if (stayed) await within(ANSWER_MS, stayed(outcome.result, gaveUp));
     if (film) await film.leave(true);
     over();
     return outcome.result;
