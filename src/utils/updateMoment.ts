@@ -104,7 +104,12 @@ async function whoAnswers(): Promise<Answer> {
     const res = await ask('/api/version');
     if (!res) return 'away';
     if (res.status === 401) return 'locked';
-    try { return { version: String((await res.json()).version) }; } catch { return 'away'; }
+    // Anything else with no version in it (a refusal, a proxy's page) says
+    // nothing about which one is running.
+    try {
+        const { version } = await res.json();
+        return res.ok && typeof version === 'string' ? { version } : 'away';
+    } catch { return 'away'; }
 }
 async function lastResult(): Promise<UpdateResult | null> {
     try { return (await (await ask('/api/updates'))!.json()).install?.result ?? null; } catch { return null; }
@@ -123,23 +128,24 @@ async function follow({ version, from, before, started, givenUp }: { version: st
     while (!givenUp()) {
         const who = await whoAnswers();
         if (who === 'away') { wentAway = true; sameSince = 0; }
-        else if (who === 'locked') { if (wentAway) return { arrived: true }; }
-        // Another version than this page's is the new one only once the server
-        // has been away: a tab left open since an earlier update knows an older
-        // version than the one still answering here.
-        else if (who.version === version || (wentAway && from !== null && who.version !== from)) return { arrived: true };
+        // Locked, and saying no more until someone signs in: the page behind
+        // has the sign-in, so the film does not stay over it.
+        else if (who === 'locked') { if (wentAway || Date.now() - started > STAYED_MS) return { arrived: true }; }
+        else if (who.version === version) return { arrived: true };
         else {
             const result = await lastResult();
             if (result && (result.at ?? null) !== before) return result.ok === false ? { arrived: false, result } : { arrived: true };
             if (wentAway) {
                 sameSince ||= Date.now();
-                if (Date.now() - sameSince > STAYED_MS) return { arrived: false, result: null };
+                // Neither the version asked for nor this page's: a tab left
+                // open since an earlier update. It has a newer one to load.
+                if (Date.now() - sameSince > STAYED_MS) return from !== null && who.version !== from ? { arrived: true } : { arrived: false, result: null };
             }
         }
         const film = window.terramentorMoment;
         const waited = Date.now() - started;
         if (waited > STUCK_MS) film?.say(stuckLine(), i18n.t("Close"), () => { gaveUp = true; });
-        else if (waited > SLOW_MS) film?.say(i18n.t("Still working on it. This can take a few minutes."));
+        else if (waited > SLOW_MS) film?.say(i18n.t("Still working on it. This can take a few minutes. Your progress is safe."));
         await pause(ASK_MS);
     }
     return { arrived: false, result: null };
@@ -147,8 +153,8 @@ async function follow({ version, from, before, started, givenUp }: { version: st
 
 function stuckLine(): string {
     return /^(localhost|127\.|\[?::1)/.test(location.hostname)
-        ? i18n.t("This is taking longer than usual. If Terramentor does not reopen, start it again from the Start menu or its folder.")
-        : i18n.t("This is taking longer than usual. If Terramentor is not open on your computer, start it there.");
+        ? i18n.t("This is taking longer than usual. Your progress is safe. If Terramentor does not reopen, start it again from the Start menu or its folder.")
+        : i18n.t("This is taking longer than usual. Your progress is safe. If Terramentor is not open on your computer, start it there.");
 }
 
 /** Everything the new version's first screen needs, fetched behind the film. */

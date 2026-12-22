@@ -36,6 +36,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     // From the press until the update did or did not happen. Restart asks
     // GitHub once more first; then the film covers this dialog.
     const [asking, setAsking] = useState(false);
+    const [installing, setInstalling] = useState(false);
     // Which download a newer release replaced, and by which version: the
     // line about it shows only while that newer version is the one arriving.
     const [overtaken, setOvertaken] = useState<{ from: string; to: string } | null>(null);
@@ -92,10 +93,13 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     );
 
     const restart = async (e: MouseEvent<HTMLButtonElement>) => {
-        const at = e.currentTarget.getBoundingClientRect();
+        const button = e.currentTarget;
+        const at = button.getBoundingClientRect();
         if (view.kind !== 'ready') return;
         setRestartError(null);
         setAsking(true);
+        // Seen only where the film could not be had: it covers this dialog.
+        const plain = setTimeout(() => setInstalling(true), 2_500);
         try {
             const answer = await api.restartToUpdate();
             // The server's view of the last result at the press, not this
@@ -127,7 +131,11 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
             if (now === 'ready') setRestartError(message);
             else if (now !== 'downloading') addToast('error', t("Could not restart to update"), message);
         } finally {
+            clearTimeout(plain);
+            setInstalling(false);
             setAsking(false);
+            // The button was off while it asked, and lost the focus by that.
+            requestAnimationFrame(() => { if (document.activeElement === document.body && button.isConnected) button.focus(); });
         }
     };
 
@@ -149,6 +157,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                 {!canReloadNow() && (
                     <p className="text-amber-700 dark:text-amber-300">{t("Something on this page is not finished: text you typed and have not saved, an answer still arriving, or a review session. Finish it first, or it is lost.")}</p>
                 )}
+                {installing && <p role="status">{t("Your progress is safe. Terramentor restarts by itself and opens right here.")}</p>}
                 {restartError && <p role="alert" className="text-red-700 dark:text-red-300">{restartError}</p>}
             </>
         );

@@ -508,6 +508,27 @@ const { createDesktop } = desktopModule;
             await ping({ clientId: 'w5', build: 'b2b2b2b2b2b2b2b2' });
             ok('...its own page is', lines.length === 1 && /^\[window\]/.test(lines[0]), lines.join(' | '));
             check('...and the marker names the build again', markerNames(), 'b2b2b2b2b2b2b2b2');
+
+            // After an update the window it was asked in stays, and this run
+            // opened none. Without its marker the next start would clear the
+            // pages the update has just stored.
+            build = 'c3c3c3c3c3c3c3c3'; lines.length = 0;
+            const kept = createDesktop({
+                dataDir: null, dbPath: null, version: '9.9.10', port: () => 0,
+                getSetting: (k, f) => f, setSetting: () => { }, onShutdown: () => { },
+                now: () => clock, buildId: () => build, profileDir, fromWindow: (req) => req.get('x-gate-window') === '1',
+            });
+            const next = express().use(express.json(), kept.publicRouter);
+            const again = await new Promise((r) => { const s = next.listen(0, '127.0.0.1', () => r(s)); });
+            try {
+                const beat = (body) => fetch(`http://127.0.0.1:${again.address().port}/api/desktop/ping`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gate-Window': '1' }, body: JSON.stringify(body),
+                });
+                await beat({ clientId: 'w5', build: 'b2b2b2b2b2b2b2b2' });
+                const before = markerNames();
+                await beat({ clientId: 'w6', build });
+                check('a window that stayed open through an update marks the new build once its page runs it', [before, markerNames(), lines.length], ['b2b2b2b2b2b2b2b2', 'c3c3c3c3c3c3c3c3', 1]);
+            } finally { kept.stop?.('gate done'); again.close(); }
         } finally {
             server.close();
         }

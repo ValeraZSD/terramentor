@@ -394,9 +394,13 @@ export function createDesktop({
         if (watch.before.has(clientId)) return;
         if (build) watch.lastBuild = build;
         const current = buildId();
-        if (!watch.openedAt || watch.started || !current || build !== current) return;
+        if (watch.started || !current || build !== current) return;
         watch.started = true;
-        console.log(`[window] The window started build ${current}, ${secondsSince(now())} s after it opened`);
+        // Never opened by this run: the window an update was asked in, which
+        // stays up and loads the new build itself.
+        console.log(watch.openedAt
+            ? `[window] The window started build ${current}, ${secondsSince(now())} s after it opened`
+            : `[window] The window that stayed open started build ${current}`);
         if (marker) {
             try { writeFileSync(marker, `${current}\n`); } catch { /* the next launch clears once more */ }
         }

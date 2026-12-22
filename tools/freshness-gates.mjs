@@ -1032,12 +1032,14 @@ console.log('\n--- installing an update ends in one load of the new version ---'
         }],
     });
     const realTimeout = globalThis.setTimeout;
-    /** Press Restart on a page that knows `from`; `server(n)` is the n-th answer to "which version?" (null: away). */
-    const install = async ({ from, server, result = () => null }) => {
-        const seen = { asked: 0, last: undefined, reloadedOn: [], film: [] };
+    const realNow = Date.now;
+    /** Press Restart on a page that knows `from`; `server(n)` is the n-th answer to "which version?" (null: away, an object: that body with a 403).
+     *  `resumed`: the page was loaded by hand in the middle of it instead. */
+    const install = async ({ from, server, result = () => null, resumed = false }) => {
+        const seen = { asked: 0, last: undefined, reloadedOn: [], film: [], said: [], queued: [] };
         const film = {
             active: false, record: null, ready() { },
-            start() { film.active = true; seen.film.push('start'); }, say() { }, carry() { seen.film.push('carry'); },
+            start() { film.active = true; seen.film.push('start'); }, say(line) { if (seen.said.at(-1) !== line) seen.said.push(line); }, carry() { seen.film.push('carry'); },
             leave: async () => { film.active = false; seen.film.push('leave'); }, drop() { },
         };
         let loaded = () => { };
@@ -1046,29 +1048,52 @@ console.log('\n--- installing an update ends in one load of the new version ---'
         globalThis.location = { hostname: 'pc.example' };
         Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
         globalThis.fetch = async (path) => {
-            if (path === '/api/version') { seen.last = server(++seen.asked); if (!seen.last) throw new TypeError('Failed to fetch'); return { ok: true, status: 200, json: async () => ({ version: seen.last }) }; }
+            if (path === '/api/version') { seen.last = server(++seen.asked); if (!seen.last) throw new TypeError('Failed to fetch'); if (typeof seen.last === 'object') return { ok: false, status: 403, json: async () => seen.last }; return { ok: true, status: 200, json: async () => ({ version: seen.last }) }; }
             if (path === '/api/updates') return { ok: true, status: 200, json: async () => ({ install: { result: result(seen.asked) } }) };
-            return { ok: true, status: 200, text: async () => '<html></html>', json: async () => ({}) };
+            return { ok: true, status: 200, text: async () => '<html></html>', json: async () => (path === '/api/build' ? { buildId: 'the-new-build' } : {}) };
         };
-        // A clock a hundred times fast: the questions are 700 ms apart.
+        // A clock a hundred times fast, waits and time of day alike: the
+        // questions are 700 ms apart and the longest wait is three minutes.
+        const zero = realNow();
         globalThis.setTimeout = (fn, ms, ...a) => realTimeout(fn, ms / 100, ...a);
+        Date.now = () => zero + (realNow() - zero) * 100;
         try {
-            const { runUpdate } = await import(`${pathToFileURL(outfile).href}?run=${Math.random()}`);
-            const stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, origin: { x: 0, y: 0 } });
+            const { runUpdate, finishUpdateMoment, afterUpdateMoment } = await import(`${pathToFileURL(outfile).href}?run=${Math.random()}`);
+            let stayed = new Promise(() => { });
+            if (resumed) {
+                Object.assign(film, { active: true, record: { version: '1.11.0', from, before: null, started: Date.now(), phase: 'installing' } });
+                finishUpdateMoment(Promise.resolve());
+            } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, origin: { x: 0, y: 0 } });
+            // What UpdatePrompt does when it sees the new build by itself.
+            afterUpdateMoment(() => seen.queued.push('ran'));
             seen.end = await Promise.race([stayed, load, new Promise((r) => realTimeout(() => r('HUNG'), 5000))]);
-        } finally { globalThis.setTimeout = realTimeout; }
+            // A second load would come within the next polls: ten seconds of them.
+            await new Promise((r) => realTimeout(r, 100));
+        } finally { globalThis.setTimeout = realTimeout; Date.now = realNow; }
         return seen;
     };
     const around = (n) => (n <= 2 ? '1.10.0' : n <= 4 ? null : '1.11.0');
     const plain = await install({ from: '1.10.0', server: around });
     check('the page loads once, when the new version answers', plain.reloadedOn, ['1.11.0']);
     check('...with the film kept for the page that follows', plain.film, ['start', 'carry']);
+    check('...and the app\'s own reload for a new build is held back, not a second one', plain.queued, []);
+    const byHand = await install({ from: '1.10.0', server: around, resumed: true });
+    check('a page loaded by hand in the middle waits on, and loads the new version once', [byHand.reloadedOn, byHand.film], [['1.11.0'], ['carry']]);
+    const refused = await install({ from: '1.10.0', server: (n) => (n > 4 && n < 8 ? { error: 'no' } : around(n)) });
+    check('an answer with no version in it is not a new version', refused.reloadedOn, ['1.11.0']);
     // Open since before an earlier update: the server still running is already
     // "another version" than this page's, and is about to go away.
     const old = await install({ from: '1.9.0', server: around });
     check('a tab that knows an even older version waits for the new one too', old.reloadedOn, ['1.11.0']);
     const back = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
     check('an update that was put back loads nothing and says why', [back.reloadedOn, back.film, back.end?.reason], [[], ['start', 'leave'], 'why']);
+    check('...and what was held back runs then', back.queued, ['ran']);
+    const oldBack = await install({ from: '1.9.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
+    check('...also in a tab that knows an even older version', [oldBack.reloadedOn, oldBack.end?.reason], [[], 'why']);
+    const silent = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null) });
+    check('the old version back with no word about it ends the wait', [silent.reloadedOn, silent.end], [[], null]);
+    const never = await install({ from: '1.10.0', server: (n) => (n <= 2 ? '1.10.0' : null) });
+    check('a server that stays away: no load, and each longer wait is said, with the progress safe', [never.reloadedOn, never.said.length, never.said.every((s) => s.includes('Your progress is safe.'))], [[], 2, true]);
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle */ }
