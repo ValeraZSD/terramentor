@@ -952,12 +952,18 @@
  "src/components/visuals/renderP5.ts": {
   "hex": 2
  },
+ "src/components/visuals/renderScene3d.ts": {
+  "hex": 11
+ },
  "src/components/visuals/renderWidget.ts": {
   "raw": 4,
   "dark": 2
  },
  "src/components/visuals/sandboxTheme.ts": {
   "hex": 29
+ },
+ "src/components/visuals/scene3dKit.ts": {
+  "hex": 1
  },
  "src/components/visuals/widgetTheme.ts": {
   "hex": 1
