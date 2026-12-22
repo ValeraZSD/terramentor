@@ -121,6 +121,12 @@ console.log('\nthe open course first, and its weak match gives way');
         ok('...a turn that names nothing reads the topic', (await sources('Explain this again?'))[0] === 'a-tide');
         addDocument('Contract.pdf', [['b-contract', 'The tenancy may continue for one more time period if the tenant still agrees to follow the rules.']], { projectId: b });
         for (const q of ['I still do not get it', 'continue', 'one more time please', 'I do not follow this part', 'Can you make it simpler?', 'Why is this so hard?']) ok(`..."${q}" reads the topic too`, (await sources(q))[0] === 'a-tide');
+        addDocument('Same course.pdf', [['a-charts', 'Sailors go over the charts before leaving harbour, and it is hard to keep a lighthouse going in winter.']], { projectId: a });
+        for (const q of ['Can you go over the charts again?', 'Why is this so hard?']) {
+            const got = await sources(q);
+            ok(`"${q}" keeps the topic beside the course's own match`, got.includes('a-charts') && got.includes('a-tide'), got);
+        }
+        ok('a passage is handed over once', String(await sources('Why do tides rise twice a day?')) === 'a-tide', await sources('Why do tides rise twice a day?'));
         ok('...and so does a question no file answers', (await sources('Who composed the Goldberg variations?'))[0] === 'a-tide');
     }
     db.prepare("UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(b);

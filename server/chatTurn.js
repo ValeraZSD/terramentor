@@ -16,7 +16,7 @@ import {
 } from './aiTools.js';
 import { getUiLanguage } from './language.js';
 import { passageTitle } from './libraryReads.js';
-import { questionWords } from './passageSearch.js';
+import { keywordPassages, questionWords } from './passageSearch.js';
 import { findInChatsTool } from './chatSearch.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, readSettable, settingsBefore } from './assistantSettings.js';
@@ -56,7 +56,7 @@ function withActions(row) {
 
 /**
  * Assemble everything one turn may cite: the learner's vault (up to `limit`
- * chunks, hybrid FTS5 + sqlite-vec, keyword-only when embeddings are off; async
+ * chunks and the open topic's own, hybrid FTS5 + sqlite-vec, keyword-only when embeddings are off; async
  * because embedding the query is a network call), then whatever the model asked
  * to look up (server/aiTools.js).
  *
@@ -74,20 +74,25 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     try {
         // The open topic's documents and its course's first: a question asked
         // inside a topic is usually about it.
-        chunks = await searchDocuments(message, nodeId, projectId, limit);
-        // Nothing there: the turn is about the open topic without naming it ("can
-        // you go over that again?"), or it is a question another course's files
-        // answer. Its wording does not tell which, so both are handed over: the
-        // topic's own passages, found by its title, then the library's best.
-        if (chunks.length === 0 && (nodeId != null || projectId != null)) {
-            const node = nodeId == null ? null : db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
-            const topic = node?.title ? await searchDocuments(node.title, nodeId, projectId, limit) : [];
-            // A turn of filler alone names nothing the library could answer.
-            const library = topic.length && !questionWords(message).length ? [] : await searchDocuments(message, null, null, limit);
-            const own = topic.slice(0, library.length ? Math.max(1, limit - 1) : limit);
+        const inCourse = await searchDocuments(message, nodeId, projectId, limit);
+        const node = nodeId == null ? null : db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
+        if (inCourse.length === 0 && node?.title && !questionWords(message).length) {
+            // "Explain this again?" names nothing to look for: the topic is asked instead.
+            chunks = await searchDocuments(node.title, nodeId, projectId, limit);
+        }
+        if (chunks.length === 0) {
+            // Then the whole library: standing in one course does not mean the
+            // question is about it, and the answer may be in another one's files.
+            const elsewhere = inCourse.length === 0 && (nodeId != null || projectId != null)
+                ? await searchDocuments(message, null, null, limit) : [];
+            // "Can you go over that again?" is about the topic too, and its
+            // words are in some passage or other. The wording does not tell the
+            // two apart, so the topic's own passage always comes along, on top
+            // of `limit`. By words alone: a turn embeds its question, not a title.
             const at = (c) => `${c.document_id}:${c.chunk_index}`;
-            const seen = new Set(own.map(at));
-            chunks = [...own, ...library.filter(c => !seen.has(at(c)))].slice(0, limit);
+            const found = new Set([...inCourse, ...elsewhere].map(at));
+            const own = node?.title ? keywordPassages(node.title, { nodeId, projectId }, 1).filter(c => !found.has(at(c))) : [];
+            chunks = [...inCourse, ...own, ...elsewhere];
         }
     } catch (e) {
         console.error('[sources] vault search failed:', e.message);
