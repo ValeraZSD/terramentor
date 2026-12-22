@@ -447,11 +447,26 @@ for (const together of [true, false, undefined]) {
     // The reply ends inside its second question, which no repair can close.
     const cut = await writeRun([['CONFIRM a', 'DISPUTE b', 'DISPUTE c', 'CONFIRM d'], () => JSON.stringify([mc('CONFIRM e: what is 2 + 2?'), mc('CONFIRM f: what is 2 + 2?')]).slice(0, -90) + '\\', ['CONFIRM g']]);
     check('a replacement that arrived whole before its reply was cut off is kept, and ready never passes written',
-        cut.good === 4 && cut.bank.length === 4 && cut.bank.some(q => q.question.startsWith('CONFIRM e')) && cut.steps.every(s => s.ready <= s.written), said(cut) + JSON.stringify(cut.steps));
+        cut.counts === '4,2,1' && cut.good === 4 && cut.bank.length === 4 && cut.bank.some(q => q.question.startsWith('CONFIRM e')) && cut.steps.every(s => s.ready <= s.written), said(cut) + JSON.stringify(cut.steps));
     const threw = await writeRun([GOOD3, Object.assign(['CONFIRM e'], { thenThrow: true })]);
     check('...and so is one whose call broke after it', threw.counts === '4,1' && threw.good === 4 && !threw.error, said(threw));
-    const none = await writeRun([['DISPUTE a', 'DISPUTE b'], ['DISPUTE c', 'DISPUTE d'], ['DISPUTE e', 'DISPUTE f']], { target: 2 });
-    check('every question failing in every round says so and leaves no bank', none.asks.length === 3 && /failed the answer check/.test(none.error?.message) && none.bank === null, said(none));
+    const none = await writeRun([['DISPUTE a', 'DISPUTE b', 'DISPUTE c', 'DISPUTE d'], ['CONFIRM e', 'CONFIRM f']]);
+    check('a first round in which every question fails ends there, says so and leaves no bank', none.counts === '4' && /failed the answer check/.test(none.error?.message) && none.bank === null, said(none));
+    const one = await writeRun([['DISPUTE a'], ['CONFIRM b']], { target: 1 });
+    check('...but one failure in a set of one is replaced', one.counts === '1,1' && one.good === 1 && !one.error, said(one));
+    const three = await writeRun([['DISPUTE a', 'DISPUTE b', 'DISPUTE c'], ['CONFIRM d']], { target: 3 });
+    const two = await writeRun([['DISPUTE a', 'DISPUTE b'], ['DISPUTE c'], ['CONFIRM d']], { target: 2 });
+    check('...three failures are enough to stop, two are not, and replacements that all fail leave no bank either',
+        three.counts === '3' && two.counts === '2,1' && [three, two].every(w => /failed the answer check/.test(w.error?.message) && w.bank === null), said(three) + said(two));
+    const echo = await writeRun([['CONFIRM a', 'DISPUTE b', 'DISPUTE c', 'CONFIRM d'], ['CONFIRM a', 'CONFIRM d'], ['CONFIRM e', 'CONFIRM f']]);
+    check('a replacement reply that adds nothing does not use up the limit', echo.counts === '4,2,2' && echo.good === 4, said(echo));
+    // Six fail of ten: five more are written, never the sixth, whatever becomes of the five.
+    const ten = ['CONFIRM a', 'CONFIRM b', 'CONFIRM c', 'CONFIRM d', ...[...'efghij'].map(c => `DISPUTE ${c}`)];
+    const capped = await writeRun([ten, [...'klmno'].map(c => `DISPUTE ${c}`), ['CONFIRM p']], { target: 10 });
+    check('at most half as many again are written: fifteen for ten, then the questions that passed are the quiz',
+        capped.counts === '10,5' && capped.good === 4 && capped.bank.length === 4 && !capped.error && !capped.back, said(capped));
+    const split = await writeRun([[...ten.slice(0, 4), 'CONFIRM e', 'CONFIRM f', 'CONFIRM g', ...ten.slice(7)], ['DISPUTE k', 'DISPUTE l', 'DISPUTE m'], ['CONFIRM n', 'CONFIRM o']], { target: 10 });
+    check('...over both rounds together: three and then two', split.counts === '10,3,2' && split.good === 9 && split.bank.length === 9 && split.steps.at(-1).ready === 9, said(split));
     const silent = await writeRun([['SILENT a', 'SILENT b', 'SILENT c', 'SILENT d'], ['CONFIRM e']]);
     check('a verifier that answers about none is asked about no more: all kept, all stamped', silent.asks.length === 1 && silent.bank?.length === 4 && silent.good === 0 && silent.steps.at(-1).ready === 0, said(silent));
     const flaky = await writeRun([['SILENT a', 'DISPUTE b', 'CONFIRM c', 'CONFIRM d'], ['CONFIRM e']]);
@@ -474,9 +489,9 @@ for (const together of [true, false, undefined]) {
     check('a quiz deleted meanwhile is not written back', gone.error?.message === 'Quiz not found' && gone.bank === null, said(gone));
     // The stub answers 5 to a DISPUTE question, so the one whose key is 5 passes.
     const stem = 'DISPUTE Which statement is true?';
-    const same = await writeRun([[mc(stem, { correct_answer: '5' }), 'DISPUTE b'], [mc(stem)], ['CONFIRM c']], { target: 2 });
+    const same = await writeRun([[mc(stem, { correct_answer: '5' }), 'DISPUTE b', 'CONFIRM d', 'CONFIRM e'], [mc(stem)], ['CONFIRM c']]);
     check('two questions may share their first line: a replacement with another answer is taken and checked',
-        same.counts === '2,1,1' && same.good === 2 && same.asks[2].more.failed.some(f => f.question === stem), said(same));
+        same.counts === '4,1,1' && same.good === 4 && same.asks[2].more.failed.some(f => f.question === stem), said(same));
 }
 {
     // The question read early is the question stored, in every format whose

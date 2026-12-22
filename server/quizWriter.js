@@ -6,7 +6,9 @@
  * not repeat itself, and the topic's material is sent once). The set is read
  * out of the reply as it streams, and each finished question starts its check
  * at once. The questions that fail are then asked for again, only as many as
- * are missing, at most `MAX_EXTRA_ROUNDS` times.
+ * are missing, in at most `MAX_EXTRA_ROUNDS` rounds and never past
+ * `mostWritten` in all. A first round in which every question fails ends the
+ * run: the same model on the same material would most likely fail again.
  *
  * What is stored, and when, is `finalizeQuiz`'s and `writeVetVerdicts`'s rule:
  * a round is saved when its reply is complete, stamped pending, and the
@@ -23,6 +25,10 @@ import {
 
 /** How often the failed questions are asked for again before the set is left short. */
 export const MAX_EXTRA_ROUNDS = 2;
+/** The most questions one run stores and checks, replacements included, unless the first reply alone runs over. */
+export const mostWritten = (target) => Math.ceil(target * 1.5);
+/** Fewer failures than this are bad luck, not a model that cannot write for the topic. */
+const TELLING_FAILURES = 3;
 /** Questions checked at the same time. */
 const CHECKS_AT_ONCE = 2;
 
@@ -85,7 +91,7 @@ async function canCheckWhileWriting() {
  * @param {boolean} [o.together] check while the writer is still writing; worked out from the models when not given
  * @param {(step: { writing: boolean, written: number, ready: number, total: number, replacing: number }) => void} [o.onStep]
  *   `ready` never goes down and `total` never changes; `written` goes down only when a
- *   later round starts, by the questions that failed, and `replacing` says how many those are
+ *   later round starts, by the questions that failed; `replacing` says how many of those are asked for again
  */
 export async function writeCheckedQuiz({ nodeId, target, questionType, includeGhosts = false, decayDays, fromLessons = false, signal, write, onStep, together = null }) {
     // Ends the checks already under way when the writer itself fails.
@@ -120,6 +126,7 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
     };
 
     let quizId = null;
+    let left = mostWritten(target); // questions that may still be added
     let own = [];                  // every stored question of this run, in order
     let writing = false;
     let written = 0;
@@ -136,7 +143,7 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
         for (let round = 0; round <= MAX_EXTRA_ROUNDS; round++) {
             const verdict = (q) => settled.get(questionKey(q));
             const failed = own.filter(q => verdict(q)?.ok === false).map(q => ({ question: q.question, reason: verdict(q).reason }));
-            const missing = target - (own.length - failed.length);
+            const missing = Math.min(target - (own.length - failed.length), left);
             if (round > 0 && missing <= 0) break;
             // Questions that are only short of the number asked for replace nothing.
             replacing = Math.min(failed.length, missing);
@@ -203,6 +210,8 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
             // The quiz was deleted meanwhile.
             if (!fresh.length) break;
             own = own.concat(fresh);
+            // A reply that broke off or repeated itself counts only for what it added.
+            left -= fresh.length;
             writing = false;
             written = Math.max(written, own.length - failed.length);
             report();
@@ -210,6 +219,7 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
             const verdicts = await Promise.all(fresh.map(startCheck));
             // A verifier that answered about none of them would not answer about more.
             if (verdicts.every(v => v?.available === false)) break;
+            if (round === 0 && fresh.length >= TELLING_FAILURES && verdicts.every(v => v?.ok === false && v.available !== false)) break;
         }
     } catch (err) {
         failure = err;
