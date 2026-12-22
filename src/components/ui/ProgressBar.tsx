@@ -43,12 +43,14 @@ export const PROGRESS_FILL: Record<ProgressTone, string> = {
     neutral: 'bg-mark',
 };
 
-/** sm: a bar inside a line of small print or a dense list row; md: the
+/** line: along the edge of the thing whose progress it is (a row of the task
+ *  bar), beside the number printed in it; that edge is the track, so it draws
+ *  none. sm: a bar inside a line of small print or a dense list row; md: the
  *  default; lg: a bar that is the subject of its panel (a deck's states, a
  *  phase of a course). In rem, so `ui_scale` reaches it. */
-export type ProgressSize = 'sm' | 'md' | 'lg';
+export type ProgressSize = 'line' | 'sm' | 'md' | 'lg';
 
-const HEIGHT: Record<ProgressSize, string> = { sm: 'h-1.5', md: 'h-2', lg: 'h-3' };
+const HEIGHT: Record<ProgressSize, string> = { line: 'h-0.5', sm: 'h-1.5', md: 'h-2', lg: 'h-3' };
 
 interface TrackProps extends Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'children'> {
     size?: ProgressSize;
@@ -69,7 +71,7 @@ const sizesItself = (className?: string) => /(?:^|\s)(?:w-|flex-1\b)/.test(class
 export function ProgressTrack({ size = 'md', flush = false, className, children, ...rest }: TrackProps) {
     return (
         <div
-            className={cx('flex overflow-hidden', !sizesItself(className) && 'w-full', HEIGHT[size], flush ? 'rounded-none' : 'rounded-full', PROGRESS_TRACK, className)}
+            className={cx('flex overflow-hidden', !sizesItself(className) && 'w-full', HEIGHT[size], flush ? 'rounded-none' : 'rounded-full', size !== 'line' && PROGRESS_TRACK, className)}
             {...rest}
         >
             {children}

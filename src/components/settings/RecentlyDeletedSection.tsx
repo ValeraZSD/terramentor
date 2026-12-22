@@ -6,6 +6,7 @@ import { api } from '../../api';
 import type { DeletedItem } from '../../types';
 import { k } from '../../i18n';
 import { dayLabel } from '../../utils/locale';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { useReloadOnReturn } from '../LoadFailed';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
@@ -95,7 +96,7 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
 
     const shown = items ? (all ? items : items.slice(0, FIRST)) : [];
     return (
-        <section className={active ? 'mb-8' : 'hidden'}>
+        <section className={active ? 'mb-section' : 'hidden'}>
             <h2 className={GROUP_CAPTION}>{tr("Recently deleted")}</h2>
             <div className="mb-2 px-1">
                 <SettingNote>
@@ -141,22 +142,23 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
                 )}
                 {/* The same foot as the records below: what is here on the left, the one action on the right. */}
                 <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${shown.length ? 'border-t border-slate-100 dark:border-slate-700/60' : ''}`}>
-                    <p className="min-w-0 flex-1 basis-48 text-sm text-slate-500 dark:text-slate-400">
+                    <p className={`${ACTION_LINE_TEXT} text-sm text-slate-500 dark:text-slate-400`}>
                         {failed ? tr("Could not load this view")
                             : items === null ? tr("Checking…")
                                 : items.length === 0 ? tr("Nothing deleted")
                                     : tr("{{count}} deleted items", { count: items.length })}
                     </p>
-                    <Button
-                        variant="danger"
-                        className="ms-auto shrink-0"
-                        busy={emptying}
-                        disabled={failed || !items?.length || restoring !== null}
-                        onClick={() => void empty()}
-                        icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}
-                    >
-                        {tr("Empty")}
-                    </Button>
+                    <ActionLine>
+                        <Button
+                            variant="danger"
+                            busy={emptying}
+                            disabled={failed || !items?.length || restoring !== null}
+                            onClick={() => void empty()}
+                            icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}
+                        >
+                            {tr("Empty")}
+                        </Button>
+                    </ActionLine>
                 </div>
             </div>
         </section>
