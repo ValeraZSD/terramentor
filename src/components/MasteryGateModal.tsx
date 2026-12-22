@@ -833,15 +833,12 @@ export default function MasteryGateModal({
                                     </p>
                                 </>
                             )}
-                            {/* Nothing has arrived yet: the work waits its turn behind another. */}
-                            {generating === 'timeout' && !loadingModel && !verifying && charCount === 0 && thinkingChars === 0 && (
+                            {/* With no thinking either, the work waits its turn behind another. */}
+                            {generating === 'timeout' && !loadingModel && !verifying && charCount === 0 && (
                                 <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
-                                    {t("This can take a little while. You can close this and come back.")}
-                                </p>
-                            )}
-                            {generating === 'timeout' && !loadingModel && !verifying && charCount === 0 && thinkingChars > 0 && (
-                                <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
-                                    {t("Working out good questions can take a couple of minutes on a hard topic. You can close this and come back.")}
+                                    {thinkingChars > 0
+                                        ? t("Working out good questions can take a couple of minutes on a hard topic. You can close this and come back.")
+                                        : t("This can take a little while. You can close this and come back.")}
                                 </p>
                             )}
                             {generating === 'timeout' && !loadingModel && !verifying && charCount > 0 && (

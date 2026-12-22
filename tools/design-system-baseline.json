@@ -153,8 +153,8 @@
   "dark": 6
  },
  "src/components/Markdown.tsx": {
-  "raw": 60,
-  "dark": 31
+  "raw": 58,
+  "dark": 30
  },
  "src/components/MarkdownNotes.tsx": {
   "raw": 50,
@@ -983,8 +983,8 @@
   "dark": 2
  },
  "src/components/visuals/VisualBlock.tsx": {
-  "raw": 64,
-  "dark": 35,
+  "raw": 60,
+  "dark": 33,
   "tiny": 2
  },
  "src/components/visuals/chartTitle.ts": {
