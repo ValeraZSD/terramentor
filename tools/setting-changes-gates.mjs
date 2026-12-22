@@ -272,6 +272,12 @@ verdict = { asked: true, known_site: false };
 ok('...its name typed but the site not known for it: no', await adding('add PubChem to my links', { name: 'PubChem', host: 'pubchem-search.example' }) === false);
 ok('...a site they typed needs no fame', await adding('add my.example please', { name: 'Mine', host: 'www.my.example' }) === true);
 ok('...a longer host than the one typed is another site', await adding('add my.example please', { name: 'Mine', host: 'my.example.evil.test' }) === false);
+for (const [typed, host] of [['my-site.test', 'site.test'], ['site.co.test', 'site.co'], ['notes.site.test', 'site.test'], ['me@site.test', 'site.test']]) {
+    ok(`...${host} is not the site typed as ${typed}`, await adding(`add Mine, ${typed}, to my links`, { name: 'Mine', host }) === false);
+}
+for (const typed of ['https://My.Example/find?q=x', 'www.my.example.', '(my.example)']) {
+    ok(`...my.example is the site typed as ${typed}`, await adding(`add ${typed} please`, { name: 'Other', host: 'my.example' }) === true);
+}
 verdict = { asked: true, known_site: true };
 
 // ---- 5. the press ------------------------------------------------------------------
