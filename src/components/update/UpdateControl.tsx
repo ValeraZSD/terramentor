@@ -22,13 +22,16 @@ import { canHover } from '../../utils/platform';
  * While a download runs it re-reads the stored status once a second. That is a
  * local GET of a few hundred bytes, never the network.
  */
-export default function UpdateControl({ noButton = false }: {
+export default function UpdateControl({ noButton = false, iconOnly = false }: {
     /** A phone: the update is a mark on the Settings place and its button is
      *  in Settings → Library & about. Everything but the button stays: the
      *  once-a-second read while a download runs (the progress and "Restart to
      *  update" there come from it), the spoken note, and the note that an
      *  update just went in. */
     noButton?: boolean;
+    /** The icon alone at any window width: the assistant beside the page has
+     *  left the bar too narrow for the words. */
+    iconOnly?: boolean;
 } = {}) {
     const { t } = useTranslation();
     const status = useStore(s => s.updateStatus);
@@ -79,7 +82,7 @@ export default function UpdateControl({ noButton = false }: {
     // (server/app.js), so the header offers it nothing; Settings → About says why.
     if (status?.controls === false) return announce;
     if (view.kind === 'none' || failedHere || noButton) {
-        return <>{announce}{updated && <UpdatedNote />}<UpdateDialog isOpen={open} onClose={() => setOpen(false)} /></>;
+        return <>{announce}{updated && <UpdatedNote iconOnly={iconOnly} />}<UpdateDialog isOpen={open} onClose={() => setOpen(false)} /></>;
     }
 
     const preparing = view.kind === 'downloading' && (view.checking || view.percent == null);
@@ -123,8 +126,8 @@ export default function UpdateControl({ noButton = false }: {
     return (
         <>
             {announce}
-            <IconButton ref={narrow} className="md:hidden" variant={variant} label={label} icon={narrowIcon} onClick={press} tooltip={false} {...hover.triggerProps} />
-            <Button ref={wide} className="hidden md:inline-flex whitespace-nowrap" variant={variant} icon={icon} onClick={press} aria-label={label} {...hover.triggerProps}>{text}</Button>
+            <IconButton ref={narrow} className={iconOnly ? '' : 'md:hidden'} variant={variant} label={label} icon={narrowIcon} onClick={press} tooltip={false} {...hover.triggerProps} />
+            <Button ref={wide} className={`hidden ${iconOnly ? '' : 'md:inline-flex'} whitespace-nowrap`} variant={variant} icon={icon} onClick={press} aria-label={label} {...hover.triggerProps}>{text}</Button>
             {hover.card}
             <UpdateDialog isOpen={open} onClose={() => setOpen(false)} />
         </>
@@ -177,7 +180,7 @@ function HoverBody() {
  * update has happened, so the last item acknowledges it; "Dismiss" and an X
  * read as waving something away.
  */
-function UpdatedNote() {
+function UpdatedNote({ iconOnly }: { iconOnly: boolean }) {
     const { t } = useTranslation();
     const status = useStore(s => s.updateStatus);
     const dismiss = useStore(s => s.dismissUpdateResult);
@@ -217,8 +220,8 @@ function UpdatedNote() {
     };
     return (
         <>
-            <IconButton ref={narrow} className="md:hidden" variant="quiet" label={sentence} icon={icon} {...menu} />
-            <Button ref={wide} className="hidden md:inline-flex whitespace-nowrap" variant="quiet" icon={icon} aria-label={sentence} title={sentence} {...menu}>{t("Updated")}</Button>
+            <IconButton ref={narrow} className={iconOnly ? '' : 'md:hidden'} variant="quiet" label={sentence} icon={icon} {...menu} />
+            <Button ref={wide} className={`hidden ${iconOnly ? '' : 'md:inline-flex'} whitespace-nowrap`} variant="quiet" icon={icon} aria-label={sentence} title={sentence} {...menu}>{t("Updated")}</Button>
             <MenuPopover open={open} onClose={() => setOpen(false)} anchorRef={anchor} label={t("Updated")} align="end">
                 {/* The button already says this to a screen reader, and a menu
                     holds items only. */}

@@ -84,10 +84,11 @@ export default function MapOverlay({ top, player, controls, onInset, clearDock =
     return (
         <>
             {top && (
-                <div className="absolute top-3 start-3 end-3 z-10 pointer-events-none flex justify-end">{top}</div>
+                <div data-map-chrome className="absolute top-3 start-3 end-3 z-10 pointer-events-none flex justify-end">{top}</div>
             )}
             <div
                 ref={ref}
+                data-map-chrome
                 // `data-stacked` lets the player style itself for the narrow
                 // layout (TracePanel's step line takes two lines only there).
                 data-stacked={stack ? 'true' : undefined}
