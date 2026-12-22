@@ -209,6 +209,23 @@ section('an app-wide letter key stands down when something else owns the keyboar
         /data-owns-keyboard/.test(read('src/components/GlobalFlashcardReview.tsx')));
 }
 
+section('Ctrl/⌘+S saves what is being typed, never the page as HTML');
+{
+    // The app window is a browser window, and nothing in the app took Ctrl+S:
+    // a learner who pressed it out of habit after typing the learner profile
+    // got the browser's "Save page as" dialog. The app takes the key ahead of
+    // every surface (capture phase) and saves the focused field instead. In
+    // App, not Layout: the welcome and the lock screen are drawn without Layout.
+    const app = read('src/App.tsx');
+    const saveBlock = /if \(!isSaveShortcut\(e\)\) return;([\s\S]*?)\};/.exec(app)?.[1] ?? '';
+    check('the app-wide handler takes Ctrl/⌘+S from the browser',
+        /e\.preventDefault\(\)/.test(saveBlock), 'no isSaveShortcut(e) block that calls preventDefault in App.tsx');
+    check('...and saves the focused field, once per press (not on key repeat)',
+        /if \(!e\.repeat\) saveFocusedField\(\)/.test(saveBlock));
+    check('...ahead of every surface\'s own key handler',
+        /addEventListener\('keydown', onSave, true\)/.test(app));
+}
+
 section('the navigation tree moves FOCUS with its arrow keys, and only from inside the tree');
 {
     // The tree kept a keyboard cursor that nothing drew, and listened on the
@@ -275,6 +292,36 @@ await esbuild.build({
                 return { calls, unmount: () => React.act(() => r.unmount()) };
             };
             globalThis.__place = placePopover;
+            globalThis.__mountSaveField = (el, tag) => {
+                const r = createRoot(el);
+                const saved = [];
+                function Host() {
+                    const [text, setText] = React.useState('I study at night');
+                    const [focused, setFocused] = React.useState(false);
+                    return React.createElement(tag, {
+                        id: 'save-field', value: text, 'data-focused': String(focused),
+                        onChange: (e) => setText(e.target.value),
+                        onFocus: () => setFocused(true),
+                        onBlur: () => { setFocused(false); saved.push(text); },
+                    });
+                }
+                React.act(() => r.render(React.createElement(Host)));
+                return { saved, unmount: () => React.act(() => r.unmount()) };
+            };
+            // An inline rename: leaving the box commits the name and closes it.
+            globalThis.__mountRename = (el) => {
+                const r = createRoot(el);
+                let focuses = 0;
+                function Host() {
+                    const [editing, setEditing] = React.useState(true);
+                    const [name, setName] = React.useState('Week 1');
+                    return editing
+                        ? React.createElement('input', { id: 'rename', value: name, onChange: (e) => setName(e.target.value), onFocus: () => { focuses++; }, onBlur: () => setEditing(false) })
+                        : React.createElement('span', { id: 'renamed' }, name);
+                }
+                React.act(() => r.render(React.createElement(Host)));
+                return { focuses: () => focuses, unmount: () => React.act(() => r.unmount()) };
+            };
             globalThis.__act = (fn) => React.act(fn);
             globalThis.__mountMenu = (el) => {
                 const r = createRoot(el);
@@ -298,6 +345,34 @@ await esbuild.build({
     jsx: 'automatic', packages: 'external', logLevel: 'silent',
 });
 require(out);
+// The real SearXNG field, for a save that fails after Ctrl+S: the store, the
+// API and the translations stubbed, the component as it ships.
+const webStubs = {
+    'react-i18next': `export const useTranslation = () => ({ t: (k) => k, i18n: { language: 'en' } });`,
+    'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
+    'store': `const s = { addToast: (...a) => (globalThis.__toasts ??= []).push(a) };
+        export const useStore = (sel) => sel(s); useStore.getState = () => s;`,
+    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__webApi(name, args) });`,
+};
+const webOut = join(scratch, 'web.cjs');
+await esbuild.build({
+    stdin: { contents: `export { default as WebAnswersSection } from './src/components/settings/WebAnswersSection';`, resolveDir: root, loader: 'tsx' },
+    bundle: true, format: 'cjs', platform: 'node', outfile: webOut,
+    jsx: 'automatic', packages: 'external', logLevel: 'silent',
+    loader: { '.css': 'empty', '.svg': 'dataurl' },
+    plugins: [{
+        name: 'stubs',
+        setup(b) {
+            const to = (p) => () => ({ path: p, namespace: 'stub' });
+            b.onResolve({ filter: /^react-i18next$/ }, to('react-i18next'));
+            b.onResolve({ filter: /^(\.\.\/)+store$/ }, to('store'));
+            b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, to('i18n'));
+            b.onResolve({ filter: /^(\.\.\/)+api$/ }, to('api'));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: webStubs[a.path], loader: 'js', resolveDir: root }));
+        },
+    }],
+});
+const { WebAnswersSection } = require(webOut);
 const { pageMayTakeEscape, atlasEscapeLayer, isTextEntry } = globalThis.__keys;
 const place = globalThis.__place;
 const doc = window.document;
@@ -361,6 +436,569 @@ section('c and a: what the shared rule lets through');
         session.remove();
         check('and yours again once both are gone', appMayTakeShortcut(press(btn), doc));
         btn.remove();
+    }
+}
+
+section('Ctrl/⌘+S: which presses are it, and the field saves as if left');
+{
+    const { isSaveShortcut, saveFocusedField } = globalThis.__keys;
+    const have = typeof isSaveShortcut === 'function' && typeof saveFocusedField === 'function';
+    check('the rule exists', have);
+    if (have) {
+        const s = (extra) => ({ key: 's', code: 'KeyS', ...extra });
+        check('Ctrl+S and ⌘+S are it', isSaveShortcut(s({ ctrlKey: true })) && isSaveShortcut(s({ metaKey: true })));
+        check('Caps Lock and a Russian layout ("ы" on the key printed S) too',
+            isSaveShortcut(s({ key: 'S', ctrlKey: true })) && isSaveShortcut(s({ key: 'ы', ctrlKey: true })));
+        // AltGr is reported as Ctrl+Alt, and AltGr+S types "ś" on a Polish keyboard.
+        check('NOT AltGr+S (a letter on Polish and other layouts)', !isSaveShortcut(s({ ctrlKey: true, altKey: true })));
+        // Ctrl+Shift+S is the browser's screenshot (Firefox) or web capture (Edge).
+        check('NOT Ctrl+Shift+S nor ⌘+Shift+S', !isSaveShortcut(s({ key: 'S', ctrlKey: true, shiftKey: true }))
+            && !isSaveShortcut(s({ key: 'S', metaKey: true, shiftKey: true })));
+        check('NOT a plain s, nor Ctrl with another key',
+            !isSaveShortcut(s({})) && !isSaveShortcut({ key: 'd', code: 'KeyD', ctrlKey: true }));
+
+        const settle = () => new Promise((ok) => setTimeout(ok, 0));
+        for (const tag of ['textarea', 'input']) {
+            const host = doc.createElement('div'); doc.body.append(host);
+            const m = globalThis.__mountSaveField(host, tag);
+            const field = doc.getElementById('save-field');
+            globalThis.__act(() => field.focus());
+            field.setSelectionRange(2, 7);
+            // Outside act: React then schedules as in a browser (its commit in
+            // a microtask), which is the order the refocus depends on.
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            const did = saveFocusedField(doc);
+            await settle();
+            check(`${tag}: the field saves, as on leaving it`, did === true && m.saved.length === 1 && m.saved[0] === 'I study at night',
+                JSON.stringify({ did, saved: m.saved }));
+            check(`${tag}: focus is back in it, to type on`, doc.activeElement === field && field.dataset.focused === 'true',
+                `${doc.activeElement?.tagName} / ${field.dataset.focused}`);
+            check(`${tag}: the selection is where it was`, field.selectionStart === 2 && field.selectionEnd === 7,
+                `${field.selectionStart}-${field.selectionEnd}`);
+            m.unmount(); host.remove();
+        }
+        const btn = doc.createElement('button'); doc.body.append(btn); btn.focus();
+        check('focus on a button: nothing to save, focus stays', saveFocusedField(doc) === false && doc.activeElement === btn);
+        btn.remove();
+        // An inline rename closes when left; React takes it out of the page a
+        // microtask after the blur, so a refocus made at once would land on a
+        // box about to go (its focus handlers run again on a closing box).
+        const rHost = doc.createElement('div'); doc.body.append(rHost);
+        const ren = globalThis.__mountRename(rHost);
+        globalThis.__act(() => doc.getElementById('rename').focus());
+        const closing = saveFocusedField(doc);
+        await settle();
+        check('an inline rename closes as on leaving it, and is not brought back',
+            closing === true && !doc.getElementById('rename') && doc.getElementById('renamed')?.textContent === 'Week 1'
+            && (doc.activeElement === doc.body || doc.activeElement === null), `${doc.activeElement?.tagName}`);
+        check('...and the closing box is never focused again on its way out', ren.focuses() === 1, `${ren.focuses()} focuses`);
+        ren.unmount(); rHost.remove();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+}
+
+section('Ctrl/⌘+S on the SearXNG address: a save is sent once, a newer edit kept and landed last');
+{
+    // Ctrl+S leaves the field (the save goes out) and takes it back, and taking
+    // it back clears the field's "saving, skip the blur" flag. The refused save
+    // then put the saved address back and left the field: that blur saved the
+    // refused address a second time, and if the second try went through, the
+    // server held it while the field showed the old one. And an address typed
+    // while the save was out must not be dropped when that save comes back.
+    const React = require('react');
+    const { createRoot } = require('react-dom/client');
+    const { saveFocusedField } = globalThis.__keys;
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((ok) => setTimeout(ok, 0)); };
+    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    const type = (field, v) => React.act(async () => { setValue.call(field, v); field.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    // Types B, presses Ctrl+S; the first save waits for `answer('saved' | 'refused')`.
+    const start = async () => {
+        const puts = [];
+        let answer;
+        globalThis.__webApi = (name, args) => {
+            if (name === 'getSearchKeys') return Promise.resolve({});
+            if (name === 'setSetting') {
+                puts.push(args[1]);
+                return puts.length === 1
+                    ? new Promise((yes, no) => { answer = (how) => (how === 'saved' ? yes({ success: true }) : no(new Error('refused'))); })
+                    : Promise.resolve({ success: true });
+            }
+            return Promise.resolve({});
+        };
+        const host = doc.createElement('div'); doc.body.append(host);
+        const r = createRoot(host);
+        await React.act(async () => r.render(React.createElement(WebAnswersSection,
+            { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+        const field = doc.querySelector('input[placeholder="http://localhost:8080"]');
+        if (field) {
+            await React.act(async () => { field.focus(); });
+            await type(field, 'http://b.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            saveFocusedField(doc);
+            await settle();
+        }
+        const done = async () => { globalThis.IS_REACT_ACT_ENVIRONMENT = true; await React.act(async () => r.unmount()); host.remove(); };
+        return { field, puts, answer: (how) => answer?.(how), done };
+    };
+
+    const one = await start();
+    check('the SearXNG field is drawn', !!one.field);
+    if (one.field) {
+        check('Ctrl+S sends the new address, and the field has focus back',
+            one.puts.length === 1 && one.puts[0] === 'http://b.example' && doc.activeElement === one.field, JSON.stringify({ puts: one.puts, focus: doc.activeElement?.tagName }));
+        one.answer('refused');
+        await settle();
+        check('the refused address is not sent again when the field is left', one.puts.length === 1, JSON.stringify(one.puts));
+        check('...and the field shows the saved address again', one.field.value === 'http://a.example', one.field.value);
+    }
+    await one.done();
+
+    for (const how of ['saved', 'refused']) {
+        const m = await start();
+        if (!m.field) continue;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await type(m.field, 'http://c.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        m.answer(how);
+        await settle();
+        check(`typed on while the save was out (${how}): the field keeps the newer address and the focus`,
+            m.field.value === 'http://c.example' && doc.activeElement === m.field && m.puts.length === 1,
+            JSON.stringify({ value: m.field.value, focus: doc.activeElement?.tagName, puts: m.puts }));
+        m.field.blur();
+        await settle();
+        check(`...and leaving the field saves it (${how})`, m.puts.length === 2 && m.puts[1] === 'http://c.example', JSON.stringify(m.puts));
+        await m.done();
+    }
+
+    // Typed on AND left while the first save is out: two writes of one
+    // setting. The newer one waits for the older, so it lands last.
+    for (const how of ['saved', 'refused']) {
+        const m = await start();
+        if (!m.field) continue;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await type(m.field, 'http://c.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        m.field.blur();
+        await settle();
+        check(`left with a newer address while a save is out (${how}): it waits for that save`, m.puts.length === 1, JSON.stringify(m.puts));
+        m.answer(how);
+        await settle();
+        check(`...then goes, last`, m.puts.length === 2 && m.puts[1] === 'http://c.example', JSON.stringify(m.puts));
+        await m.done();
+    }
+
+    // Settings closed and opened again while B is out and C waits behind it:
+    // the new Settings is a new instance, and D typed there still goes last.
+    {
+        const m = await start();
+        if (m.field) {
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await type(m.field, 'http://c.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            m.field.blur();
+            await settle();
+            await m.done();
+            const host = doc.createElement('div'); doc.body.append(host);
+            const r = createRoot(host);
+            await React.act(async () => r.render(React.createElement(WebAnswersSection,
+                { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+            const again = doc.querySelector('input[placeholder="http://localhost:8080"]');
+            await React.act(async () => { again.focus(); });
+            await type(again, 'http://d.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            again.blur();
+            await settle();
+            check('Settings opened again while a save is out: an address typed there waits too', m.puts.length === 1, JSON.stringify(m.puts));
+            m.answer('saved');
+            await settle();
+            check('...and lands last, after the one left waiting', m.puts.join() === 'http://b.example,http://c.example,http://d.example', JSON.stringify(m.puts));
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await React.act(async () => r.unmount()); host.remove();
+        }
+    }
+
+    // The same, and the address typed in the new Settings is refused: the field
+    // gets back what the server holds once the writes before it settled (C),
+    // not the A this Settings read while they were still out.
+    {
+        const m = await start();
+        if (m.field) {
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await type(m.field, 'http://c.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            m.field.blur();
+            await settle();
+            await m.done();
+            const prev = globalThis.__webApi;
+            globalThis.__webApi = (name, args) => (name === 'setSetting' && args[1] === 'http://bad.example'
+                ? prev(name, args).then(() => { throw new Error('refused'); })
+                : prev(name, args));
+            const host = doc.createElement('div'); doc.body.append(host);
+            const r = createRoot(host);
+            await React.act(async () => r.render(React.createElement(WebAnswersSection,
+                { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+            const again = doc.querySelector('input[placeholder="http://localhost:8080"]');
+            check('Settings opened again while saves are out shows the address on its way, not the one it read',
+                again.value === 'http://c.example', again.value);
+            await React.act(async () => { again.focus(); });
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            again.blur();
+            await settle();
+            check('...leaving it unchanged sends nothing', m.puts.length === 1, JSON.stringify(m.puts));
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await React.act(async () => { again.focus(); });
+            await type(again, 'http://bad.example');
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            again.blur();
+            await settle();
+            m.answer('saved');
+            await settle();
+            check('...and a refused address there puts back the one the server holds',
+                again.value === 'http://c.example' && m.puts.join() === 'http://b.example,http://c.example,http://bad.example',
+                JSON.stringify({ value: again.value, puts: m.puts }));
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await React.act(async () => r.unmount()); host.remove();
+        }
+    }
+
+    // Settings opened again while B is out shows B; B is then refused. That
+    // Settings did not send B, and still has to show what the server holds.
+    {
+        const m = await start();
+        if (m.field) {
+            await m.done();
+            const host = doc.createElement('div'); doc.body.append(host);
+            const r = createRoot(host);
+            await React.act(async () => r.render(React.createElement(WebAnswersSection,
+                { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+            const again = doc.querySelector('input[placeholder="http://localhost:8080"]');
+            check('Settings opened again while B is out shows B', again.value === 'http://b.example', again.value);
+            globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+            m.answer('refused');
+            await settle();
+            check('...and when B is refused, that Settings shows the saved address again', again.value === 'http://a.example', again.value);
+            await React.act(async () => { again.focus(); });
+            again.blur();
+            await settle();
+            check('...and leaving it unchanged sends nothing', m.puts.length === 1, JSON.stringify(m.puts));
+            globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+            await React.act(async () => r.unmount()); host.remove();
+        }
+    }
+
+    // The settings read is still out when the learner types B and leaves the
+    // field, and B is saved before the read comes back: the read is older than
+    // B and must not put A back in the field.
+    {
+        const puts = [];
+        globalThis.__webApi = (name, args) => {
+            if (name === 'setSetting') { puts.push(args[1]); return Promise.resolve({ success: true }); }
+            return Promise.resolve({});
+        };
+        const host = doc.createElement('div'); doc.body.append(host);
+        const r = createRoot(host);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await React.act(async () => r.render(React.createElement(WebAnswersSection, { active: true, snapshot: null })));
+        const field = doc.querySelector('input[placeholder="http://localhost:8080"]');
+        await React.act(async () => { field.focus(); });
+        await type(field, 'http://e.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await React.act(async () => r.render(React.createElement(WebAnswersSection,
+            { active: true, snapshot: { ok: true, values: { searxng_url: 'http://a.example' } } })));
+        check('a settings read older than a saved address does not put the old one back',
+            field.value === 'http://e.example' && puts.join() === 'http://e.example', JSON.stringify({ value: field.value, puts }));
+        await React.act(async () => r.unmount()); host.remove();
+    }
+
+    // One Settings on its own, the API answering by `reply(address)`: a
+    // promise, or undefined for "saved now".
+    const open = async (snapshot, reply = () => undefined) => {
+        const puts = [];
+        globalThis.__webApi = (name, args) => {
+            if (name !== 'setSetting') return Promise.resolve({});
+            puts.push(args[1]);
+            return reply(args[1], puts.length) ?? Promise.resolve({ success: true });
+        };
+        const host = doc.createElement('div'); doc.body.append(host);
+        const r = createRoot(host);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await React.act(async () => r.render(React.createElement(WebAnswersSection, { active: true, snapshot })));
+        const field = host.querySelector('input[placeholder="http://localhost:8080"]');
+        const byDefault = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Use the default');
+        const rerender = (s) => React.act(async () => r.render(React.createElement(WebAnswersSection, { active: true, snapshot: s })));
+        const close = async () => { globalThis.IS_REACT_ACT_ENVIRONMENT = true; await React.act(async () => r.unmount()); host.remove(); };
+        return { field, byDefault, puts, rerender, close };
+    };
+    const snapA = { ok: true, values: { searxng_url: 'http://a.example' } };
+
+    // A draft typed before the settings read comes back stays, and is saved.
+    {
+        const s = await open(null);
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://f.example');
+        await s.rerender(snapA);
+        check('an address typed before the settings read comes back stays in the field', s.field.value === 'http://f.example', s.field.value);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        check('...and leaving the field saves it', s.puts.join() === 'http://f.example', JSON.stringify(s.puts));
+        await s.close();
+    }
+
+    // The first address sent is refused before the settings read comes back:
+    // the read still fills the field with what the server holds.
+    {
+        const s = await open(null, () => Promise.reject(new Error('refused')));
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://bad.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        // H, not A: what an earlier test left as saved must not pass for the read.
+        await s.rerender({ ok: true, values: { searxng_url: 'http://h.example' } });
+        check('a refused address before the settings read: the read still shows the saved one', s.field.value === 'http://h.example', s.field.value);
+        await s.close();
+    }
+
+    // An address is saved; Settings opened again before its read comes back
+    // (or with the read failed) shows an empty field. Passing through it
+    // untouched must not send the empty value, which would clear the address.
+    for (const [what, snapshot] of [['still loading', null], ['failed', { ok: false }]]) {
+        const known = await open(snapA);
+        await known.close();
+        const s = await open(snapshot);
+        await React.act(async () => { s.field.focus(); });
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        check(`the settings read ${what}: leaving the untouched field sends nothing`, s.puts.length === 0, JSON.stringify(s.puts));
+        await s.close();
+    }
+
+    // Settings shows A and sends B, which waits for its refusal. Another
+    // window saves C, and Settings opened again here reads it. The refusal
+    // proves only that B did not land: the field shows C, not A.
+    {
+        let refuse;
+        const first = await open(snapA, () => new Promise((_y, no) => { refuse = () => no(new Error('refused')); }));
+        await React.act(async () => { first.field.focus(); });
+        await type(first.field, 'http://b.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        first.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        const puts = first.puts;
+        await first.close();
+        const prev = globalThis.__webApi;
+        const second = await open({ ok: true, values: { searxng_url: 'http://c.example' } });
+        globalThis.__webApi = prev;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        refuse();
+        await settle();
+        check('a refusal puts back the address read while it was out (another window saved it), not the older one',
+            second.field.value === 'http://c.example' && puts.join() === 'http://b.example',
+            JSON.stringify({ value: second.field.value, puts }));
+        await second.close();
+    }
+
+    // Settings opened while B is out; B is refused, and only then does the
+    // read come back with C (another window saved it). Nothing was saved
+    // since this Settings opened, so the read is what the server holds.
+    {
+        const known = await open(snapA);
+        await known.close();
+        let refuse;
+        const first = await open(snapA, () => new Promise((_y, no) => { refuse = () => no(new Error('refused')); }));
+        await React.act(async () => { first.field.focus(); });
+        await type(first.field, 'http://b.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        first.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await first.close();
+        const prev = globalThis.__webApi;
+        const second = await open(null);
+        globalThis.__webApi = prev;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        refuse();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await second.rerender({ ok: true, values: { searxng_url: 'http://c.example' } });
+        check('opened while a save was out, refused before the read: the read fills the field',
+            second.field.value === 'http://c.example', second.field.value);
+        await second.close();
+    }
+
+    // The learner empties the field and leaves it; the read comes back while
+    // that empty address is out. The emptied field is a choice: it stays empty.
+    {
+        const known = await open(snapA);
+        await known.close();
+        let save;
+        const s = await open(null, () => new Promise((yes) => { save = () => yes({ success: true }); }));
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://x.example');
+        await type(s.field, '');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await s.rerender(snapA);
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        save();
+        await settle();
+        check('an address emptied on purpose stays empty when the read comes back while it is saved',
+            s.field.value === '' && s.puts.length === 1 && s.puts[0] === '', JSON.stringify({ value: s.field.value, puts: s.puts }));
+        await s.close();
+    }
+
+    // No address saved yet: the learner sends one, then empties the field
+    // while it is out, and the read comes back. The emptied field stays empty
+    // though it matches the empty saved address.
+    {
+        const known = await open({ ok: true, values: { searxng_url: '' } });
+        await known.close();
+        let save;
+        const s = await open(null, () => new Promise((yes) => { save = () => yes({ success: true }); }));
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://x.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, '');
+        await s.rerender(snapA);
+        check('nothing saved yet: a field emptied while a save is out stays empty when the read comes back',
+            s.field.value === '', JSON.stringify({ value: s.field.value, puts: s.puts }));
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        save();
+        await settle();
+        await s.close();
+    }
+
+    // Settings opened while B is out; the learner empties the field before
+    // the read comes back. The emptied field stays empty, and leaving it
+    // sends the empty address after B.
+    {
+        const known = await open(snapA);
+        await known.close();
+        let save;
+        const first = await open(snapA, () => new Promise((yes) => { save = () => yes({ success: true }); }));
+        await React.act(async () => { first.field.focus(); });
+        await type(first.field, 'http://b.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        first.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await first.close();
+        const second = await open(null);
+        await React.act(async () => { second.field.focus(); });
+        await type(second.field, 'http://x.example');
+        await type(second.field, '');
+        await second.rerender(snapA);
+        const shown = second.field.value;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        second.field.blur();
+        save();
+        await settle();
+        check('opened while a save was out: a field emptied before the read stays empty, and leaving it sends the empty address',
+            shown === '' && second.puts.length === 1 && second.puts[0] === '', JSON.stringify({ shown, puts: second.puts }));
+        await second.close();
+    }
+
+    // The same, but B is saved before the read comes back: with no save out
+    // any more, the emptied field is still a choice and stays empty.
+    {
+        const known = await open(snapA);
+        await known.close();
+        let save;
+        const first = await open(snapA, () => new Promise((yes) => { save = () => yes({ success: true }); }));
+        await React.act(async () => { first.field.focus(); });
+        await type(first.field, 'http://b.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        first.field.blur();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await first.close();
+        const second = await open(null);
+        await React.act(async () => { second.field.focus(); });
+        await type(second.field, 'http://x.example');
+        await type(second.field, '');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        save();
+        await settle();
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        await second.rerender(snapA);
+        const shown = second.field.value;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        second.field.blur();
+        await settle();
+        check('opened while a save was out, saved before the read: a field emptied before the read stays empty, and leaving it sends the empty address',
+            shown === '' && second.puts.length === 1 && second.puts[0] === '', JSON.stringify({ shown, puts: second.puts }));
+        await second.close();
+    }
+
+    // No save out at all: a field emptied before the read comes back stays empty too.
+    {
+        const known = await open(snapA);
+        await known.close();
+        const s = await open(null);
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://x.example');
+        await type(s.field, '');
+        await s.rerender(snapA);
+        const shown = s.field.value;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        check('a field emptied before the read comes back stays empty, and leaving it sends the empty address',
+            shown === '' && s.puts.length === 1 && s.puts[0] === '', JSON.stringify({ shown, puts: s.puts }));
+        await s.close();
+    }
+
+    // "Use the default" sent, Settings opened again, "Use the default" sent
+    // there too; the first is refused, the second saved. The newer one stays.
+    {
+        let refuse;
+        const first = await open(snapA, (_, n) => (n === 1 ? new Promise((_y, no) => { refuse = () => no(new Error('refused')); }) : undefined));
+        await React.act(async () => { first.byDefault.click(); });
+        const puts = first.puts;
+        await first.close();
+        const prev = globalThis.__webApi;
+        const second = await open(snapA);
+        globalThis.__webApi = prev;
+        await React.act(async () => { second.byDefault.click(); });
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        refuse();
+        await settle();
+        check('an older refusal does not undo a newer "Use the default" in Settings opened again',
+            second.field.value === 'http://localhost:8080' && puts.join() === 'http://localhost:8080,http://localhost:8080',
+            JSON.stringify({ value: second.field.value, puts }));
+        await second.close();
+    }
+
+    // Left the field, came back to it while the save was out: the save
+    // coming back does not take the field away.
+    {
+        let answer;
+        const s = await open(snapA, () => new Promise((yes) => { answer = () => yes({ success: true }); }));
+        await React.act(async () => { s.field.focus(); });
+        await type(s.field, 'http://g.example');
+        globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+        s.field.blur();
+        await settle();
+        s.field.focus();
+        await settle();
+        answer();
+        await settle();
+        check('back in the field while its save was out: the save coming back leaves the focus there',
+            doc.activeElement === s.field && s.puts.join() === 'http://g.example', JSON.stringify({ focus: doc.activeElement?.tagName, puts: s.puts }));
+        await s.close();
     }
 }
 
