@@ -3,11 +3,13 @@ import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { ArrowLeft, ChevronDown, Loader2, MessageSquare, Settings } from 'lucide-react';
 import SearchBar from './SearchBar';
+import PhoneSearch from './PhoneSearch';
 import { MenuItem, MenuPopover, menuTriggerKeys } from './ui/Popover';
 import { Button, IconButton } from './ui/Button';
 import { Chip } from './ui/Chip';
 import { FOCUS_RING } from './ui/vocabulary';
-import { centresSearch, fitHeader, type HeaderFit } from '../utils/headerFit';
+import { fitHeader, fitTitle, type BarFit, type HeaderFit } from '../utils/headerFit';
+import BrandLogo, { BrandLockup } from './BrandLogo';
 import ToastContainer from './Toast';
 import ConfirmDialog from './ConfirmDialog';
 import WrapTopicDialog from './WrapTopicDialog';
@@ -49,6 +51,9 @@ import { parseSettingsHash } from '../utils/settingTarget';
 import { sectionOf } from './settings/sections';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
+
+/** What a course's name keeps of the top bar before the search loses its words. */
+const NAME_KEEPS_REM = 12;
 
 function storedAssistantWidth(): number {
     if (typeof localStorage === 'undefined') return DEFAULT_WIDTH;
@@ -249,13 +254,12 @@ export default function Layout({ children }: { children: ReactNode }) {
         return () => { el.removeEventListener('scroll', measure); ro.disconnect(); };
     }, [view, phoneNav]);
 
-    // Words beside the three right-hand icons, when the header has the room.
+    // Words beside the right-hand actions, when the header has the room.
     // Measured on the header itself, never `xl:`: the assistant docks beside
     // this column at a width the learner drags, so the same window has a much
-    // narrower header with it open and the labels (beside a search that
-    // cannot shrink) would take the tab rail's half of the row. 56rem is where
-    // each half still holds them; a running AI-generation pill, which sits in
-    // that group too, takes the room first.
+    // narrower header with it open and the labels would take the tab rail's
+    // room. 56rem is where the bar still holds them; a running AI-generation
+    // pill, which sits in that group too, takes the room first.
     const headerRef = useRef<HTMLElement | null>(null);
     const headerWidth = useElementWidth(headerRef);
     const rootPx = useRootFontSize();
@@ -265,6 +269,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     const { isProjectGenerating, openGenerationModal } = useAICreationContext();
     const isGenerating = currentProjectId ? isProjectGenerating(currentProjectId) : false;
     const barLabels = headerWidth >= 56 * rootPx && !(view === 'workspace' && isGenerating);
+    // The words of what comes and goes (the update, a running generation) go by
+    // the window's width, Tailwind's `md`. A bar narrower than that in a wide
+    // window (the assistant docked beside it) takes them away as well, before a
+    // tab has to move into More.
+    const updateIconOnly = headerWidth > 0 && headerWidth < 48 * rootPx;
 
     const handleBack = () => {
         // In a workspace, "back" is a deterministic hierarchical step *up*, not
@@ -290,11 +299,13 @@ export default function Layout({ children }: { children: ReactNode }) {
     // The global surfaces share a tab strip instead of a back arrow.
     const isGlobalView = view === 'today' || view === 'projects' || view === 'atlas';
     // On a phone the places are a bar at the bottom (PhoneNavBar), and the top
-    // bar is the page's name, the search and the assistant. Settings is one of
-    // the places there, so it has no arrow until one of its sections is open.
+    // bar is the mark, the page's name and the search. Settings is one of the
+    // places there, so it has no arrow until one of its sections is open.
     const location = useLocation();
     const settingsSection = view === 'settings' && sectionOf(parseSettingsHash(location.hash).tab) != null;
-    const tabRail = isGlobalView && !phoneNav;
+    // One of the phone's places, not a page inside one: the logo's mark, and
+    // room for the search as a field.
+    const phoneField = isGlobalView || (view === 'settings' && !settingsSection);
     // No Schedule or Calendar tab: a course's dates are set in its plan panel
     // (its card's menu), and its plan is the verdict in the course's own header.
     const globalTabs = [
@@ -337,118 +348,88 @@ export default function Layout({ children }: { children: ReactNode }) {
         }
     }, [place, where]);
 
-    // What the bar shows at its OWN width (`fitHeader`): centred search, then
-    // the icons' spare room to the rail, then the search as its icon, then a
-    // "More" menu for the tabs that still do not fit. Every input is a natural
-    // width, read off the elements: the tabs and the More button from a hidden
-    // row that is never squeezed, the icons by summing their own boxes, the
+    // What the bar shows at its OWN width (utils/headerFit.ts): the logo's word
+    // goes first, then the search's place at the centre, then its words, then
+    // the mark, then the tabs that still do not fit move into a "More" menu. Every input is a natural width, read
+    // off the elements: the logo, the tabs and the More button from a hidden
+    // row that is never squeezed, the actions by summing their own boxes, the
     // search as whichever form is drawn now. The other form's width is kept
     // from when it was drawn, per language, text size and keyboard.
     const searchWrapRef = useRef<HTMLDivElement | null>(null);
+    const leftRef = useRef<HTMLDivElement | null>(null);
     const rightRef = useRef<HTMLDivElement | null>(null);
     const measureRef = useRef<HTMLDivElement | null>(null);
     const moreRef = useRef<HTMLButtonElement | null>(null);
     const [moreOpen, setMoreOpen] = useState(false);
-    const [fit, setFit] = useState<HeaderFit | null>(null);
+    const [bar, setBar] = useState<BarFit | HeaderFit | null>(null);
+    const fit = isGlobalView && bar && 'shown' in bar ? bar : null;
     const searchWidths = useRef<{ key: string; full?: number; icon?: number }>({ key: '' });
     const fitKey = `${i18n.language}|${rootPx}|${hasKeyboard}`;
     const activeTab = globalTabs.findIndex(tab => tab.key === view);
-    const searchIcon = !!fit?.searchIcon;
+    const searchIcon = !!bar?.searchIcon;
+    const projectName = currentProject?.name;
     useLayoutEffect(() => {
-        if (!tabRail) return;
+        if (phoneNav) return;
         const measure = () => {
-            const header = headerRef.current, row = measureRef.current, right = rightRef.current, searchEl = searchWrapRef.current;
-            if (!header || !row || !right || !searchEl || !header.clientWidth) return;
+            const header = headerRef.current, row = measureRef.current, left = leftRef.current, right = rightRef.current, searchEl = searchWrapRef.current;
+            if (!header || !row || !left || !right || !searchEl || !header.clientWidth) return;
             const cache = searchWidths.current;
             if (cache.key !== fitKey) searchWidths.current = { key: fitKey };
             const searchNow = searchEl.getBoundingClientRect().width;
             if (searchIcon) searchWidths.current.icon = searchNow; else searchWidths.current.full = searchNow;
             const { full, icon } = searchWidths.current;
             // The words' width is not known yet (a new language): draw them once to learn it.
-            if (full === undefined) { setFit(f => (f ? { ...f, searchIcon: false } : f)); return; }
+            if (full === undefined) { setBar(f => (f ? { ...f, searchIcon: false } : f)); return; }
             const gapOf = (el: Element) => parseFloat(getComputedStyle(el).columnGap) || 0;
+            const widthOf = (el: Element) => el.getBoundingClientRect().width;
             const hs = getComputedStyle(header);
-            const kids = [...right.children].map(el => el.getBoundingClientRect().width).filter(w => w > 0);
-            const cells = [...row.children].map(el => el.getBoundingClientRect().width);
+            // A note only a screen reader gets is out of the row (`sr-only`).
+            const actions = [...right.children].filter(el => getComputedStyle(el).position !== 'absolute').map(widthOf).filter(w => w > 0);
+            const [logo, mark, ...cells] = [...row.children].map(widthOf);
             const more = cells.pop() ?? 0;
-            const next = fitHeader({
+            const room = {
                 inner: header.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight),
                 gap: gapOf(header),
+                // The name is never written out beside buttons that have lost their words.
+                logo: barLabels ? logo : Infinity,
+                mark,
                 search: full,
                 // Unseen yet: the touch floor, the widest the icon is drawn.
                 searchIcon: icon ?? 44,
-                right: kids.reduce((s, w) => s + w, 0) + gapOf(right) * Math.max(0, kids.length - 1),
-                tabs: cells,
-                tabGap: gapOf(row),
-                more,
-            }, activeTab);
-            setFit(prev => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+                right: actions.reduce((sum, w) => sum + w, 0) + gapOf(right) * Math.max(0, actions.length - 1),
+            };
+            let next: BarFit | HeaderFit;
+            if (isGlobalView) {
+                next = fitHeader({ ...room, tabs: cells, tabGap: gapOf(row), more }, activeTab);
+            } else {
+                // The name at its full length: `scrollWidth` ignores the
+                // truncation. It is cut inside its own line (ui/OwnLine), so
+                // that line, not the h1, holds the full width.
+                const back = left.firstElementChild ? widthOf(left.firstElementChild) : 0;
+                const h1 = left.querySelector('h1');
+                const name = h1 ? (h1.querySelector('[data-own-line]') ?? h1).scrollWidth : 0;
+                const gap = name ? gapOf(left) : 0;
+                next = fitTitle(room, back + gap + name, back + gap + NAME_KEEPS_REM * rootPx);
+            }
+            setBar(prev => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
         };
-        // The icons are watched one by one, and for arriving or leaving: the
-        // update button appears a moment after the first measure, and the
-        // group's own box does not change size while it is centred. Missed,
-        // a phone kept the fit from before the button and its rail ran
-        // "More" off the edge.
+        // The actions are watched one by one, and for arriving or leaving: the
+        // update button appears a moment after the first measure. Missed, the
+        // bar kept the fit from before the button and its rail ran "More" off
+        // the edge.
         const ro = new ResizeObserver(measure);
         const observe = () => {
             ro.disconnect();
-            const right = rightRef.current;
-            for (const el of [headerRef.current, measureRef.current, searchWrapRef.current, ...(right ? right.children : [])]) if (el) ro.observe(el);
+            for (const el of [headerRef.current, measureRef.current, searchWrapRef.current, ...(leftRef.current?.children ?? []), ...(rightRef.current?.children ?? [])]) if (el) ro.observe(el);
         };
         observe();
         measure();
         const mo = new MutationObserver(() => { observe(); measure(); });
         if (rightRef.current) mo.observe(rightRef.current, { childList: true });
         return () => { ro.disconnect(); mo.disconnect(); };
-        // `barLabels` puts words beside the icons, which changes their width
+        // `barLabels` and `updateIconOnly` put words beside the icons, which changes their width
         // without resizing anything observed.
-    }, [tabRail, fitKey, activeTab, searchIcon, barLabels]);
-    // Off the global views the left side is the back arrow and, in a project,
-    // its title. The search is centred when both sides fit in half the row,
-    // measured at the bar's own width: Settings (no title) and a short project
-    // name centre on a phone; a name that would be cut keeps the room instead.
-    const leftRef = useRef<HTMLDivElement | null>(null);
-    const [sideCentred, setSideCentred] = useState(false);
-    const projectName = currentProject?.name;
-    useLayoutEffect(() => {
-        if (isGlobalView || phoneNav) return;
-        const measure = () => {
-            const header = headerRef.current, left = leftRef.current, right = rightRef.current, searchEl = searchWrapRef.current;
-            if (!header || !left || !right || !searchEl || !header.clientWidth) return;
-            const gapOf = (el: Element) => parseFloat(getComputedStyle(el).columnGap) || 0;
-            // The title at its full length: `scrollWidth` ignores the truncation.
-            // The name is cut inside its own line (ui/OwnLine), so that line,
-            // not the h1, holds the full width.
-            const natural = (kids: Element[]) => {
-                const ws = kids.map(el => (el.tagName === 'H1' ? (el.querySelector('[data-own-line]') ?? el).scrollWidth : el.getBoundingClientRect().width)).filter(w => w > 0);
-                return ws.reduce((s, w) => s + w, 0);
-            };
-            const sum = (el: HTMLElement) => {
-                const kids = [...el.children];
-                const n = kids.filter(k => k.getBoundingClientRect().width > 0 || k.tagName === 'H1').length;
-                return natural(kids) + gapOf(el) * Math.max(0, n - 1);
-            };
-            const hs = getComputedStyle(header);
-            const next = centresSearch({
-                inner: header.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight),
-                gap: gapOf(header),
-                search: searchEl.getBoundingClientRect().width,
-                left: sum(left),
-                right: sum(right),
-            });
-            setSideCentred(next);
-        };
-        const ro = new ResizeObserver(measure);
-        const observe = () => {
-            ro.disconnect();
-            for (const el of [headerRef.current, searchWrapRef.current, ...(leftRef.current?.children ?? []), ...(rightRef.current?.children ?? [])]) if (el) ro.observe(el);
-        };
-        observe();
-        measure();
-        const mo = new MutationObserver(() => { observe(); measure(); });
-        if (rightRef.current) mo.observe(rightRef.current, { childList: true });
-        return () => { ro.disconnect(); mo.disconnect(); };
-    }, [isGlobalView, phoneNav, view, projectName, fitKey, barLabels]);
+    }, [isGlobalView, phoneNav, view, projectName, fitKey, rootPx, activeTab, searchIcon, barLabels, updateIconOnly]);
     const shownTabs = fit ? fit.shown.map(i => globalTabs[i]) : globalTabs;
     // No room for the tab you are on beside "More": the menu button takes its
     // name and the menu lists every tab, that one ticked.
@@ -478,48 +459,49 @@ export default function Layout({ children }: { children: ReactNode }) {
                 {t("Skip to content")}
             </a>
             <div className="sr-only" aria-live="polite" aria-atomic="true">{arrived}</div>
-            {/* Three columns in normal flow — an absolutely centred search
-                would paint on top of the tab strip on a phone. Instead the
-                sides split the row with `basis-0`, so they take an equal half
-                of the free space and the search sits at the true centre. The
-                workspace title keeps `min-w-0` because it must truncate.
+            {/* Three columns in normal flow: the logo and the places (in a
+                course, its name), the search, the actions. `grow basis-0` on
+                BOTH sides is what puts the search at the true centre, and it
+                is on while both fit in half the row (`fitHeader`); past that
+                the actions keep their own width and the left side gets the
+                rest. An absolutely centred search would be painted over a
+                long name. The course's name keeps `min-w-0` because it must
+                truncate.
 
-                The tab strip is a SCROLLING RAIL, and it has to be. A `min-w-fit`
-                left column cannot compress below its text, so the search slides
-                right of centre instead of overlapping it, which degrades
-                gracefully only while the tabs actually fit. Once they do not,
-                on a phone the strip is wider than the whole header, the row
-                overflows and the bar's icons — which cannot
-                shrink either — are painted straight over the last tabs,
-                making two destinations unreachable. A rail that scrolls keeps
-                every tab reachable at any width, and the active one is
-                scrolled into view on navigation so it is never the hidden
-                one. */}
+                The tab strip is a SCROLLING RAIL, and it has to be: a strip
+                that cannot shrink, wider than the header, overflows the row
+                and the actions, which cannot shrink either, are painted
+                straight over the last tabs, making two destinations
+                unreachable. A rail that scrolls keeps every tab reachable at
+                any width, and the active one is scrolled into view on
+                navigation so it is never the hidden one. */}
             {/* 3.5rem plus the top inset, padded by it: on a phone that draws the app
                 under its status bar the bar's colour runs up behind the clock and
                 its row starts below it, the same 56px as the assistant's header. */}
             <header ref={headerRef} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
                 {phoneNav ? (
-                    // The phone's top bar: where you are, then the two things
-                    // asked from anywhere. Every control in it is a fixed-size
-                    // icon that is there from the first frame, so the name
-                    // never shortens while something loads; the places are
-                    // at the bottom, and an update is in Settings.
+                    // The phone's top bar: the mark, where you are, then the
+                    // search, a field in the room the name leaves. A page one
+                    // level down has the back arrow in the mark's place and
+                    // the search as its icon, so its name keeps the room. The
+                    // name never shortens while something loads; the places
+                    // and the assistant are at the bottom, and an update is
+                    // in Settings.
                     <>
-                        <div className="flex items-center gap-1 flex-1 min-w-0">
-                            {!isGlobalView && (view !== 'settings' || settingsSection) && (
-                                <IconButton onClick={handleBack} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
-                            )}
+                        <div className={`flex items-center gap-1 min-w-0 ${phoneField ? '' : 'flex-1'}`}>
+                            {phoneField
+                                ? <BrandLogo word={false} />
+                                : <IconButton onClick={handleBack} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />}
                             {view === 'workspace' ? (
                                 <h1 className="text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">
                                     {currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
                                 </h1>
                             ) : isGlobalView && place ? (
                                 // The page's h1 says it to a screen reader.
-                                <p aria-hidden="true" className="ps-2 text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">{place}</p>
+                                <p aria-hidden="true" className="ps-1 text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">{place}</p>
                             ) : null}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className={`flex items-center gap-1 ${phoneField ? 'contents' : 'shrink-0'}`}>
                             {view === 'workspace' && isGenerating && currentProjectId != null && (
                                 <Chip
                                     tone="accent"
@@ -531,19 +513,13 @@ export default function Layout({ children }: { children: ReactNode }) {
                             {/* No update button here (a mark on Settings), but
                                 its progress, spoken note and after-update note. */}
                             <UpdateControl noButton />
-                            <SearchBar iconOnly bare />
-                            <BarAction
-                                labelled={false}
-                                onClick={() => openAssistant()}
-                                icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
-                                text={t("Assistant")}
-                                label={hasKeyboard ? t("Open the assistant (a)") : t("Open the assistant")}
-                                title={hasKeyboard ? t("Ask the assistant (a)") : t("Ask the assistant")}
-                            />
+                            {phoneField ? <PhoneSearch /> : <SearchBar iconOnly bare />}
                         </div>
                     </>
                 ) : (<>
-                <div ref={leftRef} className="flex items-center gap-1 sm:gap-3 grow basis-0 min-w-0">
+                <div className="flex items-center gap-2 grow basis-0 min-w-0">
+                {bar?.logo !== 'none' && <div className="me-2 shrink-0"><BrandLogo word={bar?.logo !== 'mark'} /></div>}
+                <div ref={leftRef} className="flex items-center gap-3 flex-1 min-w-0">
                     {!isGlobalView && (
                         <IconButton onClick={handleBack} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
                     )}
@@ -596,39 +572,13 @@ export default function Layout({ children }: { children: ReactNode }) {
                         )
                     )}
                 </div>
-
-                <div ref={searchWrapRef} className="shrink-0">
-                    <SearchBar iconOnly={isGlobalView && fit ? fit.searchIcon : undefined} />
                 </div>
 
-                {/* `grow basis-0` on BOTH sides is what centres the search.
-                    It is unconditionally right while the left side is the tab
-                    rail. It is conditional on the other views: the icon side
-                    cannot shrink below its three icons, so when half the row is
-                    narrower than that it takes the difference out of the title
-                    column — at a large UI scale even a short project name or
-                    "Settings" would render as an ellipsis.
+                <div ref={searchWrapRef} className="shrink-0">
+                    <SearchBar iconOnly={searchIcon} />
+                </div>
 
-                    On the global views the rule is conditional for the opposite
-                    reason. `grow basis-0` there splits the free space down the
-                    middle, so on a phone the icon column is handed far more
-                    room than three small icons need while the tab rail, which
-                    holds all the destinations, gets the identical share and
-                    shows only some of them. The icons cannot shrink and do not
-                    want the room; giving it to the rail buys back most of
-                    another tab.
-
-                    But `shrink-0` at every width would leave the search glued
-                    to the right-hand edge wherever there is room for all
-                    three, a phone's Settings screen included. The binding constraint is the BAR's width, so
-                    the rule is measured there (`centresSearch`), never keyed
-                    on a viewport breakpoint: an `md:` rule left the search
-                    right of centre on every phone, Settings included, where
-                    there is no title to protect. */}
-                <div
-                    ref={rightRef}
-                    className={`flex items-center gap-2 min-w-0 justify-end shrink-0 ${(isGlobalView ? !!fit?.centred : sideCentred) ? 'grow basis-0' : ''}`}
-                >
+                <div ref={rightRef} className={`flex items-center justify-end gap-2 shrink-0 ${bar?.centred ? 'grow basis-0' : ''}`}>
                     {view === 'workspace' && isGenerating && currentProjectId != null && (
                         // A status the reader can open, so a pill, not a
                         // button: it opens THIS project's run over the
@@ -639,10 +589,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                             aria-label={t("AI generation in progress")}
                             icon={<Loader2 className="w-3.5 h-3.5 shrink-0 motion-on:animate-spin" aria-hidden="true" />}
                         >
-                            <span className="hidden md:inline">{t("AI generation in progress")}</span>
+                            <span className={updateIconOnly ? 'hidden' : 'hidden md:inline'}>{t("AI generation in progress")}</span>
                         </Chip>
                     )}
-                    <UpdateControl />
+                    {/* What comes and goes stands first, so the buttons after
+                        it never move. */}
+                    <UpdateControl iconOnly={updateIconOnly} />
                     <BarAction
                         labelled={barLabels}
                         onClick={() => openAssistant()}
@@ -661,23 +613,23 @@ export default function Layout({ children }: { children: ReactNode }) {
                     />
                 </div>
 
-                {/* The tabs and the More button at their natural widths, for
-                    `fitHeader`: never drawn, never squeezed (`w-max` inside a
-                    box that clips it to nothing). Horizontal classes only, the
-                    same as the real ones above. */}
-                {isGlobalView && (
-                    <div className="absolute start-0 top-0 max-w-0 overflow-hidden invisible pointer-events-none" aria-hidden="true">
-                        <div ref={measureRef} className="flex w-max gap-1">
-                            {globalTabs.map(tab => (
-                                <span key={tab.key} className="px-2.5 text-sm font-medium whitespace-nowrap">{tab.label}</span>
-                            ))}
-                            <span className="flex items-center gap-1 px-2.5 text-sm font-medium whitespace-nowrap">
-                                {t("More")}
-                                <ChevronDown className="w-4 h-4" />
-                            </span>
-                        </div>
+                {/* The logo in both forms, the tabs and the More button at their
+                    natural widths, for the measure above: never drawn, never
+                    squeezed (`w-max` inside a box that clips it to nothing).
+                    Horizontal classes only, the same as the real ones. */}
+                <div className="absolute start-0 top-0 max-w-0 overflow-hidden invisible pointer-events-none" aria-hidden="true">
+                    <div ref={measureRef} className="flex w-max gap-1">
+                        <span className="pe-2"><span className="block px-1.5"><BrandLockup word /></span></span>
+                        <span className="pe-2"><span className="block min-w-10 touch:min-w-11 px-1.5"><BrandLockup word={false} /></span></span>
+                        {globalTabs.map(tab => (
+                            <span key={tab.key} className="px-2.5 text-sm font-medium whitespace-nowrap">{tab.label}</span>
+                        ))}
+                        <span className="flex items-center gap-1 px-2.5 text-sm font-medium whitespace-nowrap">
+                            {t("More")}
+                            <ChevronDown className="w-4 h-4" />
+                        </span>
                     </div>
-                )}
+                </div>
                 <MenuPopover open={moreOpen && moreTabs.length > 0} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={switcher ? t("Main") : t("More")} align="start">
                     {moreTabs.map(tab => (
                         <MenuItem key={tab.key} current={tab.key === view} onSelect={() => { setMoreOpen(false); setView(tab.key); }}>{tab.label}</MenuItem>

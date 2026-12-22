@@ -215,7 +215,8 @@ Ways to bring things in, and to ask about them:
   from that material. It joins the feed and your reviews the same day, with no dates to set, and
   its page shows its topics as one list. A single fact you want to
   keep goes in as a card on the topic it belongs to: ask the assistant for one.
-- **The assistant** (the speech-bubble icon, press **a**, or **Ask the assistant** in a topic): it
+- **The assistant** (the speech-bubble icon, at the bottom right on a phone and the top right on a wider
+  screen, press **a**, or **Ask the assistant** in a topic): it
   sees every project at once. Ask what to do today, what to drop when you are behind, or about
   whatever is on screen; with a topic open it knows that topic, your notes on it and its
   documents, and teaches it. It can look up a course's progress for itself and read the documents
