@@ -253,10 +253,11 @@ const patchThemeCache = (patch: ThemeCache) => {
     } catch { /* private mode — the cache is an optimisation, never a requirement */ }
 };
 
-/** Theme to start with: the last one this device saw, else light. */
+/** Theme to start with: the last one this device saw, else the system's, as
+ *  `theme-boot.js` painted it. */
 const initialTheme = (): Theme => {
     const cached = readThemeCache().theme;
-    return cached && THEME_IDS.includes(cached) ? cached : 'light';
+    return cached && THEME_IDS.includes(cached) ? cached : resolveTheme('system');
 };
 
 const initialThemeChoice = (): ThemeChoice => {

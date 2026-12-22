@@ -32,8 +32,14 @@
             if (a.largerUi === true) root.setAttribute('data-larger-ui', '');
         } catch (e) { /* no cache: the stylesheet's defaults */ }
         var cached = localStorage.getItem('terramentor-theme');
-        if (!cached) return;
-        var t = JSON.parse(cached);
+        var t = cached ? JSON.parse(cached) : {};
+        // A device's first visit: nothing is cached, and an app with no theme
+        // chosen follows the system (store.ts), so a dark phone starts dark.
+        // The surface is the untinted dark header.
+        if (!t.theme && mq('(prefers-color-scheme: dark)')) {
+            t.theme = 'dark';
+            t.themeSurface = '#292929';
+        }
         // A theme that follows the system paints the mode the system asks
         // for on THIS load; the store cached both modes for that reason.
         if (t.themeChoice === 'system' && t.otherVars) {
