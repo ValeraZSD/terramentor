@@ -3,7 +3,10 @@
 // progress, what comes next), from whichever screen the question is asked on.
 import db from './database.js';
 import { buildNodeContext } from './ai.js';
-import { LEAF_STATUS } from './today.js';
+import { LEAF_STATUS, WAITING_CONTAINER, WORK_LEAF } from './today.js';
+import { getOrderedLeaves } from './promptContext.js';
+import { estimateProven } from './mastery.js';
+import { getGateConfig } from './settingsStore.js';
 import { projectColourName } from './projectFields.js';
 import { canonicalRef, isOpenMockRef, listReports, resolveTarget } from './itemReports.js';
 import { shownKey } from './checkFeedback.js';
@@ -87,6 +90,27 @@ function recentMisses(nodeId) {
             + (keyText.trim() ? `\n  Correct: ${keyText.slice(0, 120)}` : ''));
     }
     return out.join('\n');
+}
+
+/**
+ * The nearest topic before this one in the course that is neither completed nor
+ * proven by its answers, or ''. A course stores an order, never what depends on
+ * what, so the line says "earlier" and leaves the link to the learner's
+ * difficulty for the model to judge.
+ */
+function earlierUnproven(node) {
+    const leaves = getOrderedLeaves(node.pid);
+    const at = leaves.findIndex(l => l.id === node.id);
+    const { threshold } = getGateConfig();
+    const topic = db.prepare(`SELECT ${LEAF_STATUS} AS status FROM live_nodes n WHERE n.id = ? AND ${WORK_LEAF} AND NOT ${WAITING_CONTAINER}`);
+    for (let i = at - 1; i >= 0; i--) {
+        if (leaves[i].status === 'completed') continue;
+        const row = topic.get(leaves[i].id);
+        if (!row || estimateProven(leaves[i].id, threshold)) continue;
+        return `Earlier in this course and not proven yet: "${leaves[i].title}" (nodeId ${leaves[i].id}, status ${row.status}). `
+            + 'This is only the order of the course, not a known prerequisite: suggest it when their difficulty here comes from it, and otherwise leave it out.';
+    }
+    return '';
 }
 
 // Every item a results screen lists is described: the one on screen in full,
@@ -319,6 +343,9 @@ export function buildPageContext(context) {
 
             const misses = recentMisses(node.id);
             if (misses) lines.push(`Recently answered WRONG on this topic:\n${misses}`);
+
+            const earlier = earlierUnproven(node);
+            if (earlier) lines.push(earlier);
 
             const reports = standingReports(node.id);
             if (reports) lines.push(`Items the learner reported as wrong on this topic (they count neither way; undo one by its report number):\n${reports}`);
