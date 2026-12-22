@@ -883,6 +883,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const freshIdsRef = useRef<Set<number>>(new Set());
     /** Task ids this panel has already followed (or started itself). */
     const attachedRef = useRef<Set<string>>(new Set());
+    /** Turns whose conversation the reader left before following began: they
+     *  are followed when that conversation is opened, never by leaving
+     *  the one the reader chose. */
+    const leftRef = useRef<Set<string>>(new Set());
     /** Counts released ids: the follow effect runs again on it, since a task
      *  whose stream dropped may not change for a long time. */
     const [released, setReleased] = useState(0);
@@ -1560,8 +1564,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const active = useStore.getState().aiTasks.find(t => t.kind === 'today_chat'
             && (t.status === 'running' || t.status === 'queued'));
         if (!active || attachedRef.current.has(active.id)) return;
-        attachedRef.current.add(active.id);
         const target = typeof active.meta?.conversationId === 'number' ? active.meta.conversationId : conversationIdRef.current;
+        if (leftRef.current.has(active.id) && target !== conversationIdRef.current) return;
+        attachedRef.current.add(active.id);
         if (target !== conversationIdRef.current) {
             switchTo(target);
             setShowList(false);
@@ -1576,9 +1581,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .catch(() => null)
             .then(() => {
                 if (openRef.current && !abortRef.current && conversationIdRef.current === target) attachToTask(active.id);
-                else attachedRef.current.delete(active.id);
+                else {
+                    attachedRef.current.delete(active.id);
+                    if (conversationIdRef.current !== target) leftRef.current.add(active.id);
+                }
             });
-        // The conversation is in the list for the turn left above: coming back
+        // The conversation is in the list for a turn left above: coming back
         // to it is what follows it then.
     }, [open, streaming, chatTasks, released, conversationId, loadHistory, attachToTask, switchTo]);
 
