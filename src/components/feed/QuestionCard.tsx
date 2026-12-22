@@ -175,11 +175,12 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             nodeTitle={card.nodeTitle}
             // The flag floats at the end of this small label line, as on a
             // flashcard: floated into the stem it read as part of the question.
-            // Beside a pill the line ends short of the card's edge, so the flag
-            // stands under the pill instead.
+            // Under a pill the line takes the card's full width, so the flag
+            // keeps its place at the card's edge.
+            wideSubtitle={!!pill}
             subtitle={(
                 <>
-                    {report && !pill && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
+                    {report && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
                     {isRecall
                         ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
                             : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))
@@ -188,12 +189,9 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                 </>
             )}
             badge={pill ? (
-                <span className="flex flex-col items-end gap-1">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
-                        <History className="w-3 h-3" />
-                        {pill}
-                    </span>
-                    {report && <span className="-me-1.5 -mb-2 touch:-mb-3.5 larger-ui:-mb-3 flex">{report}</span>}
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
+                    <History className="w-3 h-3" />
+                    {pill}
                 </span>
             ) : undefined}
             // A second try can end wrong, and a green tick over a second miss
