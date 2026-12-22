@@ -55,7 +55,7 @@ export default function CourseBlock({ name, color, icon, continued, onOpen, chil
                         <ProjectIcon icon={icon} className="h-4 w-4" />
                     </span>
                     {/* It wraps: the end of a long name is what tells two courses apart. */}
-                    <span dir="auto" className="min-w-0 text-heading leading-snug font-bold text-strong break-words can-hover:group-hover:text-accent-fg">{name}</span>
+                    <span dir="auto" className="min-w-0 own-text text-heading leading-snug font-bold text-strong break-words can-hover:group-hover:text-accent-fg">{name}</span>
                     {continued && (
                         <span className="shrink-0 text-caption font-normal text-muted">{t("continued")}</span>
                     )}
