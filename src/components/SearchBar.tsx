@@ -41,11 +41,11 @@ const CATEGORIES = [
     { key: 'node' as const, label: k("Topics"), icon: FileText, color: 'text-blue-600 dark:text-blue-400', bg: 'bg-blue-50 dark:bg-blue-950' },
     { key: 'resource' as const, label: k("Resources"), icon: Link, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950' },
     { key: 'document' as const, label: k("Documents"), icon: BookOpen, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950' },
-    { key: 'setting' as const, label: k("Settings"), icon: SettingsIcon, color: 'text-slate-600 dark:text-slate-300', bg: 'bg-slate-100 dark:bg-slate-900' },
+    { key: 'setting' as const, label: k("Settings"), icon: SettingsIcon, color: 'text-secondary', bg: 'bg-canvas' },
 ];
 
 /** A setting's icon chip: the app's own grey, not a project's colour. */
-const SETTING_COLOR = '#64748B';
+const SETTING_COLOR = 'rgb(var(--c-slate-500))';
 
 function getItemColor(item: SearchResultItem): string {
     switch (item.type) {
@@ -186,7 +186,7 @@ function ResultItem({
         >
             <div
                 className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
-                style={{ backgroundColor: color + '20' }}
+                style={{ backgroundColor: `color-mix(in srgb, ${color} 12.5%, transparent)` }}
             >
                 <Icon className="w-4 h-4" style={{ color }} />
             </div>
@@ -678,7 +678,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                         aria-keyshortcuts={hasKeyboard ? 'Enter' : undefined}
                                         icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
                                         trailing={hasKeyboard
-                                            ? <kbd aria-hidden="true" className="px-1 py-1 bg-slate-100 dark:bg-slate-700 rounded"><CornerDownLeft className="w-3.5 h-3.5" /></kbd>
+                                            ? <kbd aria-hidden="true" className="px-1 py-1 bg-fill rounded"><CornerDownLeft className="w-3.5 h-3.5" /></kbd>
                                             : undefined}
                                     >
                                         {tr("Ask the assistant")}
