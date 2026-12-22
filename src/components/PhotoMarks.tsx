@@ -8,15 +8,16 @@ import { arrowHead, layoutMarkLabels, type PhotoMark, type Point, type Size } fr
  * exactly the photo (`relative`, the picture's own shape): the marks are in
  * fractions of the photo.
  *
- * The colours are the photo's, never the app's: a yellow core in a dark rim
+ * The colours are the photo's, never the theme's (`--photo-mark*` in index.css): a yellow core in a dark rim
  * reads on any picture (a green accent vanished into leaves), and each label
  * is white on a dark chip. The photo is not mirrored in right to left, so the
  * layer is left to right; each label reads its own way. A screen reader gets
  * the marks from the photo's text instead (`markLabels`).
  */
 
-const CORE = '#facc15';
-const RIM = 'rgba(15, 23, 42, 0.8)';
+const CORE = 'rgb(var(--photo-mark))';
+const RIM = 'rgb(var(--photo-mark-dark) / 0.8)';
+const TAG = { backgroundColor: 'rgb(var(--photo-mark-dark) / 0.9)', color: 'rgb(var(--photo-mark-text))' };
 const CORE_PX = 2.5;
 const RIM_PX = 6;
 
@@ -127,8 +128,9 @@ export default function PhotoMarks({ marks }: { marks: PhotoMark[] }) {
                     ref={el => { labelRefs.current[i] = el; }}
                     data-mark-label
                     dir="auto"
-                    className="absolute block w-max rounded-md bg-slate-900/90 px-1.5 py-0.5 text-xs font-medium leading-snug text-white [overflow-wrap:anywhere]"
+                    className="absolute block w-max rounded-md px-1.5 py-0.5 text-xs font-medium leading-snug [overflow-wrap:anywhere]"
                     style={{
+                        ...TAG,
                         left: `${Math.round(placed?.[i]?.x ?? 0)}px`,
                         top: `${Math.round(placed?.[i]?.y ?? 0)}px`,
                         maxWidth: 'min(12rem, calc(100% - 8px))',

@@ -185,6 +185,14 @@ html[data-page-pattern][data-contrast="more"] .page-canvas {
   }
 }
 
+/* Marks drawn on a photo (PhotoMarks.tsx). A photo looks the same in every
+   theme, so these are set once: no dark values, no tint, no accent. */
+:root {
+  --photo-mark: 250 204 21;
+  --photo-mark-dark: 15 23 42;
+  --photo-mark-text: 255 255 255;
+}
+
 /* THE SCREEN'S COVERED EDGES. `index.html` asks for the whole screen
    (`viewport-fit=cover`, and on iOS a `black-translucent` status bar), so an
    installed app on a notched or island iPhone is drawn under the status bar,

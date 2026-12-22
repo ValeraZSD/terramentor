@@ -2485,6 +2485,13 @@ try {
     marksLayer = require(out);
 } catch { marksLayer = null; }
 ok('the marks layer exists (src/components/PhotoMarks.tsx)', typeof marksLayer?.default === 'function');
+{
+    const layer = readFileSync(join(srcRoot, 'components/PhotoMarks.tsx'), 'utf8'), css = readFileSync(join(srcRoot, 'index.css'), 'utf8');
+    const vars = [...new Set(layer.match(/var\(--[\w-]+/g) ?? [])].map(v => v.slice(4));
+    const set = vars.map(v => (css.match(new RegExp(`${v}:\\s*\\d+ \\d+ \\d+;`, 'g')) ?? []).length);
+    ok('its colours are the photo\'s own, each set once for every theme', vars.length === 3 && set.every(n => n === 1)
+        && !/(?:bg|text|border)-(?:slate|white|accent)/.test(layer), JSON.stringify({ vars, set }));
+}
 if (typeof marksLayer?.default === 'function') {
     const { JSDOM } = require('jsdom');
     const dom = new JSDOM('<!doctype html><html><body><div id="ltr" dir="ltr"></div><div id="rtl" dir="rtl"></div><div id="grow" dir="ltr"></div><div id="strip" dir="ltr"></div></body></html>', { pretendToBeVisual: true });
