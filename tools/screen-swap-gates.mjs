@@ -415,7 +415,7 @@ console.log('\n--- opening the app ---');
     check(`a drawn screen waits ${FIRST_SCREEN_READS_MS} ms for its reads, then shows without them`, waited && state() !== 'pending');
     hung.resolve({});
     fadeEnds(appRoot);
-    appRoot.innerHTML = '<main><p>Your projects</p><div aria-busy="true"><p>Drawing the picture</p></div></main>';
+    appRoot.innerHTML = '<main><p>Your projects</p><div aria-busy="true"><p>Drawing the picture</p></div><div class="h-24" aria-busy="true"></div></main>';
     revealFirstScreen();
     await advance(FIRST_SCREEN_READS_MS + 100);
     check('...and shows without a part that is still at work', state() !== 'pending');

@@ -6,6 +6,9 @@
 // drawing's and the page colour's included. Below the drawing it holds back
 // only what comes after it; the app's module still waits for it.
 //
+// A stylesheet loaded later (the maths one) is added to <head>, so in the built
+// app it now comes BEFORE this one: between two equal rules the app's wins.
+//
 // `order: 'post'` runs once Vite has written its tags. List this plugin before
 // the build id's (`vite-plugin-build-id.mjs`), whose stamp covers the page.
 
