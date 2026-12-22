@@ -489,19 +489,18 @@ for (const [why, rows, status] of [
     const seen = [];
     c.w.HTMLElement.prototype.scrollIntoView = function (how) { seen.push({ el: this, how }); };
     await c.press('Add');
-    check('Add brings Save into view, over the task dock', seen.length === 1 && seen[0].el.contains(c.button('Save'))
+    check('Add brings Save into view, over the task dock', seen.length === 1 && seen[0].el.contains(c.button('Save')) && !seen[0].el.contains(c.field())
         && seen[0].how?.block === 'nearest' && /--task-dock-h/.test(seen[0].el.style.scrollMarginBottom), String(seen[0]?.el.style.scrollMarginBottom));
     await c.type('A nurse.');
     const answer = c.holdWrites();
     await c.press('Save');
     check('the field holds still while it saves', c.field()?.readOnly === true);
     await c.comeBack();
-    check('...and a card that comes back with a draft moves nothing', c.shown() && seen.length === 1 && c.w.document.activeElement !== c.field());
-    await c.type('A nurse on night shifts.');
+    check('...and a card that comes back with a draft moves nothing', !!c.field() && seen.length === 1 && c.w.document.activeElement !== c.field());
+    check('...and still waits for the save before it', c.field()?.readOnly === true && c.field()?.value === 'A nurse.' && c.button('Not now')?.disabled === true);
     await c.act(async () => { answer(); await settle(); });
     check('the save says Saved', c.toasts().some(x => x.type === 'success' && (x.title ?? x.message) === 'Saved'), JSON.stringify(c.toasts()));
-    await c.comeBack();
-    check('words typed after a slow save are not lost to it', c.field()?.value === 'A nurse on night shifts.', JSON.stringify([c.shown(), c.field()?.value]));
+    check('...and closes the card that came back', !c.shown() && c.store.user_profile === 'A nurse.' && c.store.about_you_ask === 'false', JSON.stringify([c.shown(), c.store]));
     c.close();
 }
 {

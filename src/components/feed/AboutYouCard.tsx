@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { UserRound, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { create } from 'zustand';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { isAIUsable } from '../../utils/aiStatus';
@@ -12,9 +13,12 @@ const ASK_KEY = 'about_you_ask';
 const PROFILE_MAX = 3000;     // Settings' own cap on the learner profile
 const LATE_MS = 3000;         // a card later than this would push down a lesson being read
 
-// Words typed and not saved. Today goes away when its reader opens Settings or
-// a look-back, and the card that comes back after it picks them up.
-let draft = '';
+// The words typed and the save under way, outside the card: Today goes away when
+// its reader opens Settings or a look-back, and the card that comes back picks
+// both up, so it holds still for a save its predecessor started.
+const useDraft = create<{ text: string; saving: boolean; saves: number }>(() => ({ text: '', saving: false, saves: 0 }));
+const write = (text: string) => useDraft.setState({ text });
+const setSaving = (saving: boolean) => useDraft.setState({ saving });
 
 /** Are these words whole lines of the text already? Compared as the server
  *  compares a remembered line (server/rememberLine.js): no edge spaces, any case. */
@@ -42,10 +46,9 @@ export default function AboutYouCard() {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const [show, setShow] = useState(false);
-    const [open, setOpen] = useState(draft.trim() !== '');
-    const [text, setText] = useState(draft);
-    const write = (words: string) => { draft = words; setText(words); };
-    const [saving, setSaving] = useState(false);
+    const { text, saving, saves } = useDraft();
+    const [open, setOpen] = useState(text.trim() !== '');
+    const [savesBefore] = useState(saves);
     const id = useId();
     const sectionRef = useRef<HTMLElement>(null);
     const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -57,7 +60,7 @@ export default function AboutYouCard() {
         (async () => {
             const s = await api.getSettings();
             if (s[ASK_KEY] !== 'true' || !s.first_lesson_read_at) return;
-            if (String(s.user_profile ?? '').trim() && !draft.trim()) return;
+            if (String(s.user_profile ?? '').trim() && !useDraft.getState().text.trim()) return;
             const status = await api.getAIStatus();
             if (live && isAIUsable(status) && performance.now() - opened < LATE_MS) setShow(true);
         })().catch(() => { /* asked again next visit */ });
@@ -86,7 +89,8 @@ export default function AboutYouCard() {
         (fieldRef.current ?? sectionRef.current)?.focus({ preventScroll: true });
     }, [show]);
 
-    if (!show) return null;
+    // Saved, by this card or by the one that stood here before it.
+    if (!show || saves !== savesBefore) return null;
 
     const undo = async () => {
         try { await api.setSetting(ASK_KEY, 'true'); } catch {
@@ -115,7 +119,7 @@ export default function AboutYouCard() {
             // Another tab or a chat may have written it since Today opened.
             const before = String((await api.getSettings()).user_profile ?? '').trim();
             // The same words saved there already (this draft, typed again in
-            // Settings or sent by a slow Save) are not added twice.
+            // Settings) are not added twice.
             const next = !before ? mine : holds(before, mine) ? before : `${before}\n${mine}`;
             // Never cut and never reported saved: the words stay in the field,
             // and are still there after the trip to Settings the message asks for.
@@ -126,19 +130,14 @@ export default function AboutYouCard() {
             }
             if (next !== before) await api.setSetting('user_profile', next);
             noteAboutYou(next);
-            // Words typed after a slow Save, in a card opened again, are not these.
-            if (draft.trim() === mine) write('');
         } catch (e) {
             addToast('error', t("Failed to save learner profile"), e instanceof Error ? e.message : undefined);
             setSaving(false);
             return;
         }
-        setSaving(false);
-        setShow(false);
+        useDraft.setState(s => ({ text: '', saving: false, saves: s.saves + 1 }));
         addToast('success', t("Saved"), t("The AI tutor will use it from your next message."));
-        // Filled, the card would not show anyway; the row only closes the question,
-        // which stays open while newer words wait in the field.
-        if (draft.trim()) return;
+        // Filled, the card would not show anyway; the row only closes the question.
         await api.setSetting(ASK_KEY, 'false').catch(() => { /* harmless */ });
     };
 
