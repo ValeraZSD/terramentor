@@ -371,7 +371,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     send({
         phase: 'generating_categories',
         message: `Generating category structure for "${ctx.name}"...`,
-        messageKey: 'Generating phases…',
+        messageKey: 'Planning the phases…',
     });
     ctx.startCall('phases');
     const answered = {};
@@ -419,8 +419,8 @@ export async function writeSections(ctx, catIdx, category) {
     checkCancelled(ctx);
     send({
         phase: 'generating_elements',
-        message: `Generating elements for ${category.title}...`,
-        messageKey: 'Generating topics for "{{category}}"…',
+        message: `Writing topics for ${category.title}...`,
+        messageKey: 'Writing topics for "{{category}}"…',
         params: { category: category.title },
         currentCategory: category.title,
         categoryIndex: catIdx,
@@ -547,7 +547,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
         send({
             phase: 'generating_sub_elements',
             message: `Generating sub-elements for ${element.title}...`,
-            messageKey: 'Generating details for "{{title}}"…',
+            messageKey: 'Writing details for "{{title}}"…',
             params: { title: element.title },
             currentElement: element.title,
             currentCategory: category.title,

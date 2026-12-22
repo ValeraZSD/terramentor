@@ -35,10 +35,10 @@ export const SERVER_CREATION_MESSAGE_KEYS = [
     k('Model "{{model}}" is ready.'),
     k("Creating course…"),
     k("Generating course summary…"),
-    k("Generating phases…"),
-    k('Generating topics for "{{category}}"…'),
+    k("Planning the phases…"),
+    k('Writing topics for "{{category}}"…'),
     k('Expanding "{{title}}"…'),
-    k('Generating details for "{{title}}"…'),
+    k('Writing details for "{{title}}"…'),
     k('Finding links for "{{title}}"…'),
     k("Picking up where it stopped"),
     k("Choosing the course size"),
@@ -120,7 +120,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
                 message = count > 0 ? i18n.t("{{count}} phases created", { count }) : message;
                 status = 'success';
             } else {
-                message = i18n.t("Generating phases…");
+                message = i18n.t("Planning the phases…");
                 status = 'running';
             }
             break;
