@@ -308,11 +308,6 @@
   "raw": 25,
   "dark": 13
  },
- "src/components/TaskDock.tsx": {
-  "raw": 54,
-  "dark": 29,
-  "tiny": 2
- },
  "src/components/TaskFailureModal.tsx": {
   "raw": 47,
   "dark": 20,

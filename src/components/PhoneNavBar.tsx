@@ -56,7 +56,7 @@ function keyboardUp(): boolean {
  *  (Android hides its bottom bar there too). The keyboard, not the focus alone:
  *  Android's Back closes the keyboard and leaves the field focused, and the
  *  places must come back then. */
-function useTyping(): boolean {
+export function useTyping(): boolean {
     const touch = !useCanHover();
     const [typing, setTyping] = useState(() => touch && takesTyping(document.activeElement) && !inAssistant(document.activeElement) && keyboardUp());
     useEffect(() => {
@@ -97,7 +97,8 @@ function useTyping(): boolean {
  *
  * In normal flow under the page, never `fixed`: the page's last row ends above
  * it and nothing scrolls under it. It publishes its height as `--phone-nav-h`
- * so the few things that float at the bottom edge (the task dock) stand on it.
+ * so the few things that float at the bottom edge (a sheet menu) stand on it;
+ * the task bar sits in the same flow, right above it.
  */
 export default function PhoneNavBar() {
     const { t } = useTranslation();

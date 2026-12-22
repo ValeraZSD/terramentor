@@ -120,7 +120,7 @@ const MARKERS = [
     { attr: 'data-drag-handle', why: 'a drag handle — a grip glyph the row\'s height carries, pressed and held, never clicked' },
     { attr: 'data-link', why: 'an inline text link inside a sentence — the sentence\'s type, not a control size' },
     { attr: 'data-tile', why: 'a choice tile with a mark, a title and lines of text — its height is its content' },
-    { attr: 'data-dock', files: ['src/components/TaskDock.tsx'], why: 'the background-task bar: a 40px floating strip whose chips and controls tools/dock-harness measures' },
+    { attr: 'data-dock', files: ['src/components/TaskDock.tsx'], why: 'a row of the background-task bar, pressed for the task\'s record or for the list of several: two lines of text, the row owns the height' },
     { attr: 'data-rating', files: ['src/components/flashcards/RatingButton.tsx'], why: 'one of the four rating tiles — icon, word and interval stacked' },
     { attr: 'data-handle', files: ['src/components/feed/PracticeCard.tsx'], why: 'a corner handle dragged over a photograph' },
     { attr: 'data-media-control', selectable: true, files: ['src/components/CardMedia.tsx'], why: 'play/stop on a sound inside a card — a round media control sized with the card text it sits in' },

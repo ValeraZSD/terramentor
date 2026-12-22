@@ -70,10 +70,11 @@ check('the bar is in the page flow, never laid over it',
     barSource !== '' && !/\bfixed\b/.test(barSource.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')));
 check('the page under the bar leaves the bottom safe area to the bar (main pads it only off a phone)',
     /phoneNav && !examFocus \? '' : 'safe-pb-0'/.test(layout));
-check('the task dock stands on the bar (bottom counts --phone-nav-h)',
-    /var\(--phone-nav-h, 0px\)/.test(dock));
-check('a bottom sheet menu stands on the bar too (Popover counts --phone-nav-h)',
-    /max\(var\(--safe-bottom\), var\(--phone-nav-h, 0px\)\)/.test(read('src/components/ui/Popover.tsx')));
+check('on a phone the task bar is a row of the page between main and the places, not laid over either',
+    /<\/main>[\s\S]*?<TaskDock \/>[\s\S]*?<PhoneNavBar \/>/.test(layout) && layout.split('<TaskDock />').length === 2
+    && /className=\{phone\s[\s\S]*?'relative shrink-0/.test(dock));
+check('a bottom sheet menu stands on the bar and on the task row above it (Popover counts both)',
+    /max\(var\(--safe-bottom\), (?:calc\()?var\(--phone-nav-h, 0px\) \+ var\(--phone-task-h, 0px\)\)?\)/.test(read('src/components/ui/Popover.tsx')));
 check('a course on a phone has one row of views (the wide bar hides)',
     /examFocus \|\| phoneNav \?/.test(workspace) && /phoneNav && !examFocus && \(/.test(workspace));
 
@@ -393,6 +394,8 @@ section('What floats at the foot keeps clear of the bar');
     root.style.setProperty('--safe-bottom', '20px');
     const withSafe = p.touchBottomKeep();
     check('...less the bottom safe area the bar pads, which the bounds already leave out', withSafe - without === 44, `${withSafe} vs ${without}`);
+    root.style.setProperty('--phone-task-h', '56px');
+    check('...and the row of background tasks standing on the bar', p.touchBottomKeep() - withSafe === 56, `${p.touchBottomKeep()} vs ${withSafe}`);
 }
 
 section('An update waiting');

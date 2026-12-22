@@ -149,7 +149,7 @@ const SAME_BY_DESIGN = {
     uk: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
         '{{count}} links found', '{{label}}: {{count}} links found', 'Show them now anyway',
         'and keep their', '{{count}} questions', 'Added {{added}} readings', 'Describe {{pending}} pictures',
-        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings', 'Show {{count}} more AI tasks',
+        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings',
         'Generate {{count}} questions'],
     // English: neither sentence ties a noun to the count — "1 of them" is as
     // right as "5 of them", and the other reads its numbers out of two

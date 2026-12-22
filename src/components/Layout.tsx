@@ -667,6 +667,11 @@ export default function Layout({ children }: { children: ReactNode }) {
                 <ContentLang projectId={view === 'workspace' ? currentProjectId : null}>{children}</ContentLang>
             </main>
 
+            {/* Global background-AI task bar. On a phone it is a row of the
+                page, between the page and the places; elsewhere a card that
+                floats at the foot of the page, wherever it is written. Kept
+                out of an exam; the tasks run on and show again after. */}
+            {!examFocus && <TaskDock />}
             {phoneNav && !examFocus && <PhoneNavBar />}
 
             <ToastContainer />
@@ -731,11 +736,6 @@ export default function Layout({ children }: { children: ReactNode }) {
                 gate is: a course can be finished from the feed, from a review
                 session or from the tree, and none of those is a place to own it. */}
             <CompletionSummary />
-
-            {/* Global background-AI task bar (replaces the old single-purpose
-                floating creation card — creation is one chip among the rest).
-                Kept out of an exam; the tasks run on and show again after. */}
-            {!examFocus && <TaskDock />}
 
             {/* Every AI project creation's screen, and the reattach after a
                 reload — at the root, because a run is reached from the dock on
