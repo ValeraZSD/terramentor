@@ -241,6 +241,9 @@ export function createSyncDriver(deps) {
             s.paused = rows.paused;
             return;
         }
+        // It trades with this library, so no question about it is open: one
+        // whose answer could not be written down ends here.
+        if (askedOf()?.open) answered();
         // Rows the master never took go up whole, in a round of their own.
         if (rows.requeued) s.again = true;
         // The first copy's rows are done, files follow. A full library online
@@ -328,7 +331,10 @@ export function createSyncDriver(deps) {
             // site was not, nor one this computer emptied itself when the
             // answer to its replace was lost.
             const ours = !!before?.sent && another && empty;
-            replaced = !ours && (replaced || another || !!before?.replaced);
+            // Asked about this very library before: what was said then stands. A
+            // computer that synced with an older one meets it as new each time.
+            const same = !!before?.open && !!id && before.master === id;
+            replaced = same ? !!before.replaced : !ours && (replaced || another || !!before?.replaced);
             // `arriving`: what the account holds may be part of a library.
             // One that was empty when last asked about has begun to fill.
             const arriving = replaced || (!ours && !!before?.arriving) || (!!before?.empty && !empty);
@@ -376,6 +382,8 @@ export function createSyncDriver(deps) {
     }
     /** The same, with `more` changed. */
     const amend = (more) => { const a = askedOf(); if (a) remember({ ...a, ...more }); };
+    /** The question has its answer. Left behind, it can only ask again, never send unasked; the next round tries once more. */
+    const answered = () => { try { remember(null); } catch { /* the credentials file could not be written */ } };
     /** The library it traded with, for the next connection: another one there by then is asked about, also while it is still empty. */
     const rememberMet = () => {
         const master = metaOf(db, 'master');
@@ -442,8 +450,7 @@ export function createSyncDriver(deps) {
             setMeta(db, 'first_total', String(step === 'up' ? waitingLines(db) : 0));
             if (s.choiceMaster) setMeta(db, 'master', s.choiceMaster);
         })();
-        // Answered. Left behind, it can only ask again, never send unasked.
-        try { remember(null); } catch { /* the credentials file could not be written */ }
+        answered();
     }
 
     /** What the first copy still does, for the screen; null once it is done. */

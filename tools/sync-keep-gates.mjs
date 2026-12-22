@@ -386,6 +386,41 @@ console.log('--- turned off with the question open, then on again ---');
         check('a replace that never arrived, then another computer\'s: said to be replaced, and maybe still arriving', askedState(c), ['choose', true, true, 1]);
     }
     {
+        // The same lost answer on a computer that has synced before: it meets
+        // the emptied library as a new one at every round until it is answered.
+        const m = master(), c = computer(m);
+        course(c.db, 'Mine');
+        await c.sync();
+        replaceElsewhere(m);
+        course(m.db, 'From elsewhere');
+        await c.sync();
+        const first = askedState(c);
+        m.hook = (path) => (path === '/api/sync/replace' ? (replaceElsewhere(m), lost()) : null);
+        await c.choose('computer');
+        m.hook = null;
+        await c.sync();
+        const second = askedState(c);
+        c.restart();
+        await c.sync();
+        check('…on a computer that synced before, also after a restart: not blamed on another computer',
+            [first, second, askedState(c)], [['choose', true, true, 1], ['choose', false, false, 0], ['choose', false, false, 0]]);
+    }
+    {
+        // The answer went through, the note of it did not: the next round clears it.
+        const m = master(), c = computer(m);
+        course(m.db, 'Account course');
+        course(c.db, 'Mine');
+        await c.sync();
+        const drop = c.secrets.delete.bind(c.secrets);
+        c.secrets.delete = (k) => { if (k === 'sync_asked') throw new Error('held open'); return drop(k); };
+        await c.choose('computer');
+        const left = [c.status().phase, c.secrets.has('sync_asked')];
+        c.secrets.delete = drop;
+        await c.sync();
+        check('an answer whose note could not be cleared: it holds, and the next round clears the note',
+            [left, c.status().phase, c.secrets.has('sync_asked')], [['idle', true], 'idle', false]);
+    }
+    {
         // The credentials file cannot be read for a moment: no reason to send.
         const m = master(), c = computer(m);
         course(c.db, 'Mine');
