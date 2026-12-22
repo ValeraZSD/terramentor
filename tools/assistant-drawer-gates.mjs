@@ -774,6 +774,118 @@ section('a question the learner asked in search goes out by itself, once, when i
         check('another conversation opened while it waits does not get it', s.sends() === 0, `${s.sends()}`);
         s.p.close();
     }
+    {
+        const s = await start();
+        const list = [conv(7, 'Colours'), conv(8, 'Waves')];
+        await s.p.mount(); await s.p.answer(/\/ai\/conversations$/, json(list)); await s.p.answer(/conversations\/7\/messages$/, json([msg(41, 'user', 'a'), msg(42, 'assistant', 'b')]));
+        await s.hand();
+        await s.p.fire(s.p.button(/^Conversations$/), 'click');
+        await s.p.answer(/\/ai\/conversations$/, json(list));
+        await s.p.fire(s.p.button(/Waves/), 'click');
+        await s.p.answer(/conversations\/8\/messages$/, json([msg(51, 'user', 'c'), msg(52, 'assistant', 'the tide')]));
+        check('(the other conversation is on screen)', s.p.text().includes('the tide'));
+        await s.status();
+        check('nor does one picked from the list', s.sends() === 0, `${s.sends()}`);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        const list = [conv(7, 'Colours'), conv(8, 'Broken one')];
+        await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, json(list)); await s.p.answer(/conversations\/7\/messages$/, json([msg(41, 'user', 'a'), msg(42, 'assistant', 'b')]));
+        await s.p.fire(s.p.button(/^Conversations$/), 'click');
+        await s.p.answer(/\/ai\/conversations$/, json(list));
+        await s.p.fire(s.p.button(/Broken one/), 'click');
+        await s.hand();
+        await s.p.answer(/conversations\/8\/messages$/, json({ error: 'database is locked' }, 500));
+        check('one asked of a conversation that fails to open does not go to the one before', s.sends() === 0 && s.box().value === Q, `${s.sends()} "${s.box().value}"`);
+        s.p.close();
+    }
+    {
+        // The newest conversation cannot be read; what makes the panel good again.
+        const broken = () => json({ error: 'database is locked' }, 500);
+        const good = () => json([msg(41, 'user', 'a'), msg(42, 'assistant', 'the tide')]);
+        const list = () => json([conv(7, 'Colours'), conv(8, 'Waves')]);
+        const unread = async () => {
+            const s = await start();
+            await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, list); await s.p.answer(/conversations\/7\/messages$/, broken);
+            s.pick = async (title) => { await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list); await s.p.fire(s.p.button(title), 'click'); };
+            return s;
+        };
+        {
+            const s = await unread();
+            await s.pick(/Colours/);
+            await s.p.answer(/conversations\/7\/messages$/, good);
+            check('a conversation that could not be read is read again when picked', s.p.text().includes('the tide'));
+            await s.hand();
+            check('…and takes the question then', s.sends() === 1, `${s.sends()}`);
+            s.p.close();
+        }
+        {
+            const s = await unread();
+            await s.p.type('typed by hand');
+            const turn = s.p.stream();
+            await s.p.answer(/\/ai\/assistant\/stream$/, turn.response);
+            await turn.frame({ conversationId: 7 });
+            await turn.frame({ chunk: 'An answer.' });
+            await turn.frame({ done: true, content: 'An answer.', assistantMessageId: 60 });
+            while (await s.status()) { /* the check after a turn */ }
+            await s.hand();
+            check('a message typed by hand and answered makes room for the next question', s.sends() === 2, `${s.sends()}`);
+            s.p.close();
+        }
+        {
+            const s = await unread();
+            await s.pick(/Waves/);
+            await s.p.answer(/conversations\/8\/messages$/, broken);
+            await s.hand();
+            check('a second one that fails leaves it unread', s.sends() === 0 && s.box().value === Q, `${s.sends()}`);
+            s.p.close();
+        }
+        {
+            // The first read ends while the picked conversation is still on its way.
+            const s = await start();
+            await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, list);
+            await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list); await s.p.fire(s.p.button(/Waves/), 'click');
+            await s.p.answer(/conversations\/7\/messages$/, good);
+            await s.hand();
+            check('a picked conversation still on its way gets nothing', s.sends() === 0 && s.box().value === Q, `${s.sends()}`);
+            await s.p.answer(/conversations\/8\/messages$/, good);
+            await s.hand();
+            check('…and takes the question once it is read', s.sends() === 1, `${s.sends()}`);
+            s.p.close();
+        }
+        {
+            // The first read fails late, after another conversation was picked and read.
+            const s = await start();
+            await s.p.mount(); await s.status(); await s.p.answer(/\/ai\/conversations$/, list);
+            await s.p.fire(s.p.button(/^Conversations$/), 'click'); await s.p.answer(/\/ai\/conversations$/, list); await s.p.fire(s.p.button(/Waves/), 'click');
+            await s.p.answer(/conversations\/8\/messages$/, good);
+            await s.p.answer(/conversations\/7\/messages$/, broken);
+            await s.hand();
+            check('a first read that fails after another was read holds nothing', s.sends() === 1, `${s.sends()}`);
+            s.p.close();
+        }
+    }
+    for (const [what, fail] of [
+        ['the list of conversations', async (s) => { await s.p.answer(/\/ai\/conversations$/, json({ error: 'database is locked' }, 500)); }],
+        ['the conversation it would join', async (s) => {
+            await s.p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+            await s.p.answer(/conversations\/7\/messages$/, json({ error: 'database is locked' }, 500));
+        }],
+    ]) {
+        const s = await start();
+        await s.p.mount(); await s.status();
+        await s.hand();
+        await fail(s);
+        check(`with ${what} unread it stays in the box`, s.sends() === 0 && s.box().value === Q, `${s.sends()} "${s.box().value}"`);
+        // From the list, where New chat is offered over an empty chat too.
+        await s.p.fire(s.p.button(/^Conversations$/), 'click');
+        await s.p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+        await s.p.fire(s.p.button(/^New chat$/), 'click');
+        await s.hand();
+        check('…and a new chat, begun by hand, takes the next one', s.sends() === 1, `${s.sends()}`);
+        s.p.close();
+    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

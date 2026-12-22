@@ -679,9 +679,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const conversationIdRef = useRef<number | null>(null);
     /** Set once anything has chosen a conversation, so the first-open load does not override it. */
     const chosenRef = useRef(false);
+    /** What a send would join has not been read: set while the panel's first conversation, or a picked one, is on its way, and left set when that first read fails. A read, a new chat or a send clears it. */
+    const unreadRef = useRef(false);
     const switchTo = useCallback((id: number | null) => {
         conversationIdRef.current = id;
         chosenRef.current = true;
+        unreadRef.current = false;
         setConversationId(id);
     }, []);
     const [conversations, setConversations] = useState<ChatConversation[]>([]);
@@ -975,6 +978,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (conversationIdRef.current !== id) return null;
         if (seq < shownLoadRef.current) return messagesRef.current;
         shownLoadRef.current = seq;
+        if (id != null) unreadRef.current = false;
         const traces: Record<number, string> = {};
         for (const m of rows) {
             if (m.role === 'assistant' && m.reasoning) traces[m.id] = m.reasoning;
@@ -1016,13 +1020,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (!open || historyLoadedRef.current) return;
         historyLoadedRef.current = true;
+        unreadRef.current = true;
         setLoadingHistory(true);
         api.getConversations()
             .then(rows => {
                 setConversations(rows);
-                if (!chosenRef.current) switchTo(rows[0]?.id ?? null);
+                if (!chosenRef.current) { switchTo(rows[0]?.id ?? null); unreadRef.current = true; }
                 return loadHistory();
             })
+            .then(rows => { if (rows) unreadRef.current = false; })
             // An empty assistant is a fine degraded state — but let a NEXT open
             // retry, so a transient network failure isn't permanent.
             .catch(() => { historyLoadedRef.current = false; })
@@ -1700,6 +1706,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const files = composerRef.current;
         const fromComposer = !keepComposer && resend === undefined;
         if (streaming || (fromComposer && (files.busy || files.failed.length > 0)) || (!message && (keepComposer || (resend ? !resend.length : !files.ready.length)))) return;
+        unreadRef.current = false;
 
         // A spliced bubble saying exactly what is being sent now IS that send's
         // text — retire it so the real send replaces it instead of stacking a
@@ -2005,11 +2012,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const cannotAnswer = status?.chatReady === false || down;
 
     // The question search handed over goes out by itself, once the panel knows
-    // which conversation it joins and has just heard that a model can answer
-    // (a reopened panel still holds the last answer to that). One that cannot
-    // go now (no model, the check failed, an answer still running, here or
-    // elsewhere, or files that joined it) stays in the box for Send, and
-    // never leaves later by itself.
+    // which conversation it joins and that a model can answer (a reopened
+    // panel waits for a new answer to that; an open one asks every minute).
+    // One that cannot go now (no model, the check failed, the conversation
+    // could not be read, an answer still running, here or elsewhere, or files
+    // that joined it) stays in the box for Send, and never leaves later by
+    // itself.
     const turnRunning = streaming || aiTasks.some(t => t.kind === 'today_chat' && (t.status === 'running' || t.status === 'queued'));
     const holdsFiles = composer.busy || composer.ready.length > 0 || composer.failed.length > 0;
     useEffect(() => {
@@ -2017,7 +2025,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const mine = open && input === asking && !holdsFiles;
         if (mine && (loadingHistory || statusLoading)) return;
         setAsking(null);
-        if (mine && status && !cannotAnswer && !turnRunning) void send(asking);
+        if (mine && !unreadRef.current && status && !cannotAnswer && !turnRunning) void send(asking);
     }, [asking, open, input, holdsFiles, loadingHistory, status, statusLoading, cannotAnswer, turnRunning, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
@@ -2109,7 +2117,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             setShowList(false);
             // A message sent this session is drawn under a stand-in id until
             // the conversation is read back; read it back to jump to it.
-            if (messageId != null && !messagesRef.current.some(m => (dbIdRef.current.get(m.id) ?? m.id) === messageId)) {
+            // One whose first read failed is read again.
+            if (unreadRef.current || (messageId != null && !messagesRef.current.some(m => (dbIdRef.current.get(m.id) ?? m.id) === messageId))) {
                 setLoadingHistory(true);
                 loadHistory(c.id)
                     .catch(e => {
@@ -2135,7 +2144,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const prevReasoning = shownBefore ? reasoningByMsg : {};
         const prevError = shownBefore ? turnError : null;
         const prevStopped = shownBefore && stoppedPartial;
+        const prevUnread = shownBefore && unreadRef.current;
         switchTo(c.id);
+        unreadRef.current = true;
         resetView();
         jumpToRef.current = messageId ?? null;
         setFoundWords(searched.length ? searched : null);
@@ -2144,7 +2155,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .catch(e => {
                 addToast('error', tr("Could not open the conversation"), e.message);
                 if (conversationIdRef.current !== c.id) return;
+                // One asked meanwhile was for the conversation that did not open.
+                setAsking(null);
                 switchTo(prevId);
+                unreadRef.current = prevUnread;
                 messagesRef.current = prevMessages;
                 setMessages(prevMessages);
                 setFoundWords(null);
