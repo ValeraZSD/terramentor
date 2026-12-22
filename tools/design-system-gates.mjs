@@ -242,6 +242,18 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 const missingClass = wanted.filter((cls) => !new RegExp(`\\.${escapeRe(cls)}(?![\\w-])[^{}]*\\{`).test(css));
 ok('every token is a Tailwind class', missingClass.length === 0, `no rule for: ${missingClass.join(', ')}`);
 
+// A token's name on a property it is not for (`ring-surface`: rings take the
+// border tokens) is no class at all, and `ring-2` then draws Tailwind's blue.
+const NAMES = [...new Set(TOKEN_GROUPS.flatMap(({ tokens }) => Object.keys(tokens)))].sort((a, b) => b.length - a.length);
+const USE = new RegExp(`(?<![\\w-])(?:bg|text|border|ring|ring-offset|divide|outline|from|via|to)-(?:${NAMES.join('|')})(?![\\w-])`, 'g');
+const used = new Map();
+for (const f of scanFiles()) for (const [cls] of uncommented(read(f)).matchAll(USE)) if (!used.has(cls)) used.set(cls, f);
+const usedCss = (await postcss([tailwindcss({ ...config, content: [{ raw: [...used.keys()].join(' '), extension: 'html' }] })])
+    .process('@tailwind utilities;', { from: undefined })).css;
+const noRule = [...used].filter(([cls]) => !new RegExp(`\\.${escapeRe(cls)}(?![\\w-])[^{}]*\\{`).test(usedCss));
+ok('a token is used only on a property it has a class for', used.size > 20 && noRule.length === 0,
+    noRule.map(([cls, f]) => `${cls} (${f})`).join(', ') || `only ${used.size} token classes found`);
+
 const block = (selector) => {
     const m = new RegExp(`(?:^|\\})\\s*${escapeRe(selector)}\\s*\\{([^}]*)\\}`).exec(css);
     return m ? m[1] : '';

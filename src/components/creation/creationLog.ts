@@ -11,6 +11,7 @@ import type { ShapeBy, SizeChoice } from '../../api';
  *  Long); with Auto a course in phases gets no size word, since the plan's
  *  own size may be none of the form's. */
 export function shapeLine(shape: 'short' | 'phased' | null | undefined, by: ShapeBy | null | undefined, size?: SizeChoice | null): string | null {
+    if (shape === 'short' && by === 'date') return i18n.t("A short course, to fit before your deadline");
     if (shape === 'short') return i18n.t("A short course: a few topics on one level");
     if (shape !== 'phased') return null;
     // A learner who picked Short gets the smallest phased plan here (courseSize.js
