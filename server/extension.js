@@ -56,6 +56,14 @@
 //                             The native Ollama client does not use it: a
 //                             module that must see every call refuses that
 //                             provider (modelChain or settingRefusal).
+//   modelPermission(settings) asked before anything of the learner's goes to
+//                             the model `settings` name (modelPermission.js):
+//                             null when it may, or a keyed sentence (`k`) that
+//                             says what is missing. For a deployment that must
+//                             have the learner's yes first; its client module
+//                             asks for it (src/clientExtension.ts
+//                             `ModelPermission`). Synchronous; asked on every
+//                             request, so a yes taken back holds at once.
 //   rememberStrict            true: a sentence the assistant offers for About
 //                             you (rememberLine.js) is also refused when it
 //                             is about health, religion, origin, sexuality or
@@ -98,7 +106,7 @@ const HOOK_TYPES = Object.freeze({
     startProblem: 'function', listenPath: 'string', stopOnSignals: 'boolean', quietStart: 'boolean',
     trustProxy: 'trust', requestGuard: 'function', authenticate: 'function', setupCode: 'function',
     settingRefusal: 'function', serverControls: 'boolean', modelChain: 'function', modelFetch: 'function',
-    rememberStrict: 'boolean', childSlot: 'function',
+    modelPermission: 'function', rememberStrict: 'boolean', childSlot: 'function',
 });
 export const EXTENSION_HOOKS = Object.freeze(Object.keys(HOOK_TYPES));
 

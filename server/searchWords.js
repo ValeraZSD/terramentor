@@ -16,7 +16,7 @@
 //
 // The client half is `buildQuery` in src/utils/searchProviders.ts.
 
-import { generateResponse, getAISettings, AI_PROMPTS } from './ai.js';
+import { generateResponse, aiMayWork, getAISettings, AI_PROMPTS } from './ai.js';
 import { enqueueVectorJob, isUnavailable } from './embeddings.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
 import { TOPIC_NODE } from './nodeRole.js';
@@ -245,7 +245,7 @@ export function courseRenamed(id) {
 
 /** Write words for every course that has none, on the shared background chain. */
 export async function runSearchWordsSweep({ model = wordsModel() } = {}) {
-    if (!getAISettings().enabled || !model) return 0;
+    if (!getAISettings().enabled || !model || !aiMayWork()) return 0;
     const pending = pendingCourses(model);
     if (pending.length === 0) return 0;
     const abort = new AbortController();

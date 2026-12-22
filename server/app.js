@@ -4,7 +4,7 @@
 import express from 'express';
 import cors from 'cors';
 import db, { DB_PATH } from './database.js';
-import { aiConcurrency, withAnswerScope } from './ai.js';
+import { aiConcurrency, getAISettings, withAnswerScope } from './ai.js';
 import { manifestFacts } from './promptContext.js';
 import { identifyRemoteAccess, mayPressUpdates, ownerPresent, ownerWindowCookie, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAllowedOrigin, originGuard } from './originGuard.js';
 import { extension } from './extension.js';
+import { mountModelRouteGuard } from './modelPermission.js';
 import { compressJson, precompressedStatic } from './httpCompression.js';
 import { slowRequestLog } from './slowLog.js';
 import { errorBody, keyed } from './clientError.js';
@@ -485,6 +486,9 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // The embeddings provider decides where document text goes; switching the
     // feature on or naming its model does not.
     app.use('/api/embeddings/settings', freshPasswordWhen(req => writes(req) && req.body?.provider !== undefined));
+    // A request whose work is a model's waits for the learner's yes where a
+    // deployment asks for one (server/modelPermission.js): before every route.
+    mountModelRouteGuard(app, getAISettings);
     if (desktop) app.use(desktop.protectedRouter);
 
     mount(projectsApi.listRoutes);

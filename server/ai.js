@@ -26,6 +26,7 @@ import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText } from './co
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
+import { mayAskModel } from './modelPermission.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
@@ -212,6 +213,12 @@ export function aiConfigured() {
     } catch {
         return false;
     }
+}
+
+/** For work nobody pressed for: a model is chosen, and the learner's yes to it
+ *  is not missing where a deployment asks for one (modelPermission.js). */
+export function aiMayWork() {
+    return aiConfigured() && mayAskModel(getAISettings());
 }
 
 export function getAISettings() {
@@ -4207,7 +4214,7 @@ export const ITEM_REPORT_GUIDE = `WHEN THEY SAY A QUESTION, CARD, LESSON OR DRIL
 Prepare a report as ONE fenced block, at most 1 per message, naming the item by its ref exactly as listed — never an item that is not listed, never a ref you made up:
 \`\`\`wrong
 item: the ref, e.g. q:… or fi:… or card:…
-reason: wrong | unclear | off_topic | other
+reason: wrong | unclear | off_topic | offensive | other
 note: what is wrong and what is right, in their language, one or two sentences
 rewrite: yes
 \`\`\`

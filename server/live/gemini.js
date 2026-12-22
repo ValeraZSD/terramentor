@@ -29,6 +29,7 @@
 //   { type: 'usage', usage }             the engine's token counts, as given
 //   { type: 'closed', error? }           the session is over; once
 
+import { assertMayAskModel } from '../modelPermission.js';
 import { safeWebSocket } from '../netSafety.js';
 
 export const GEMINI_LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -194,6 +195,8 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         const gen = ++connectGen;
         let sock;
         try {
+            // Its picture and voice go to Google: the learner's yes first, on every connect.
+            assertMayAskModel({ provider: 'gemini', baseUrl: GEMINI_LIVE_URL });
             sock = await open(GEMINI_LIVE_URL, { headers: { 'x-goog-api-key': key } });
         } catch (err) {
             if (wanted !== 'open' || gen !== connectGen) return;

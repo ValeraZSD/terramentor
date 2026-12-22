@@ -32,7 +32,7 @@
 // photo's id; no address a model wrote is ever fetched or shown.
 
 import db from './database.js';
-import { AI_PROMPTS, aiProvenance, getAISettings, transcribeImageToText, visionAvailability } from './ai.js';
+import { AI_PROMPTS, aiMayWork, aiProvenance, getAISettings, transcribeImageToText, visionAvailability } from './ai.js';
 import { firstChoice } from './aiJobs.js';
 import { parseCreationJson } from './agentic.js';
 import { structureCall } from './creationCalls.js';
@@ -797,7 +797,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
  */
 export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
     projectId = Number(projectId);
-    if (!getAISettings().enabled) return { started: false, reason: 'ai_off' };
+    if (!getAISettings().enabled || !aiMayWork()) return { started: false, reason: 'ai_off' };
     const current = running.get(projectId);
     if (current) {
         if (!nodeIds?.length) return { started: false, reason: 'running' };

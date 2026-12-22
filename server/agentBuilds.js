@@ -30,6 +30,7 @@ import { topicFor, noTopicText } from './agentReads.js';
 import { findByDedupeKey } from './tasks.js';
 import { BUILD_LIMITS, buildGuide, buildSession, usageTally } from './instruments/builder.js';
 import { sameFamily } from './instruments/families.js';
+import { mayAskModel } from './modelPermission.js';
 import { canonicalJson } from './instruments/contract.js';
 
 export const AGENT_BUILD_LIMITS = Object.freeze({
@@ -104,7 +105,7 @@ export function agentBuildOpenOn(nodeId) {
 /** The models checks 5 and 6 can run on: none when the Checks job is off, or its list is empty or names a connection that is gone. */
 function checkersOf(ready, chain) {
     if (!ready()) return [];
-    try { return (chain ?? chainFor('checks')).filter((s) => s?.model); } catch { return []; }
+    try { return (chain ?? chainFor('checks')).filter((s) => s?.model && mayAskModel(s)); } catch { return []; }
 }
 
 const NEEDS = 'Checks 5 and 6 need a model this app can call: the learner connects one in Terramentor → Settings → AI & Models (Continue with ChatGPT, a local model or an API key) and picks it under Which model does each job → Checking answers; one of another family than yours, or each report says "checked by the same family".';
