@@ -1,6 +1,7 @@
 import type { VisualContext } from './registry';
 import { api } from '../../api';
 import i18n from '../../i18n';
+import { isSceneCode } from './scene3dSpec';
 
 /**
  * Turn a SCENE BRIEF into a finished spec, or pass a finished spec straight
@@ -26,13 +27,14 @@ import i18n from '../../i18n';
  */
 
 /** Kinds the specialist pass authors. Mirrors VISUAL_BRIEF_KINDS on the server. */
-const BRIEF_KINDS: ReadonlySet<string> = new Set(['animation', 'p5']);
+const BRIEF_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'scene3d']);
 
 export function isVisualBrief(kind: string, code: string): boolean {
     const text = code.trim();
     if (!text || !BRIEF_KINDS.has(kind)) return false;
     if (kind === 'animation') return !/<svg[\s>]/i.test(text);
     if (kind === 'p5') return !/\bfunction\s+(setup|draw)\s*\(/.test(text);
+    if (kind === 'scene3d') return !isSceneCode(text);
     return false;
 }
 
@@ -82,7 +84,7 @@ export class VisualUndrawnError extends Error {
     constructor(kind: string, reason: UndrawnReason = 'consent', lastError = '') {
         super(kind === 'widget'
             ? 'this interactive widget has not been built yet.'
-            : `this ${kind === 'p5' ? 'simulation' : 'animation'} is described in words and has not been drawn yet.`);
+            : `this ${kind === 'p5' ? 'simulation' : kind === 'scene3d' ? '3D model' : 'animation'} is described in words and has not been drawn yet.`);
         this.name = 'VisualUndrawnError';
         this.reason = reason;
         this.lastError = lastError;

@@ -22,6 +22,7 @@ import db from '../database.js';
 import { chainFor } from '../aiJobs.js';
 import { streamResponse, visionAvailability } from '../ai.js';
 import { isToolRefusalError } from '../aiTools.js';
+import { toolCallMessage } from '../aiWire.js';
 import { nodeContext } from '../promptContext.js';
 import { CHECK, CONTRACT, INPUT_KINDS, KINDS, LIMITS, canonicalJson, drawKnobs, instrumentVersion } from './contract.js';
 import { ALLOWED_ELEMENTS } from './svg.js';
@@ -615,6 +616,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             let text = '';
             let thinking = '';
             let calls = null;
+            let by = {};
             let metered = false;
             try {
                 for await (const part of streamResponse(msgs, '', [], {
@@ -623,7 +625,10 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 })) {
                     if (part?.type === 'content' && part.content) text += part.content;
                     else if (part?.type === 'thinking' && part.content) thinking += part.content;
-                    else if (part?.type === 'tool_calls' && Array.isArray(part.calls) && part.calls.length) calls = part.calls;
+                    else if (part?.type === 'tool_calls' && Array.isArray(part.calls) && part.calls.length) {
+                        calls = part.calls;
+                        by = { model: part.model, reasoningDetails: part.reasoningDetails };
+                    }
                 }
             } catch (err) {
                 // A round that failed once sent still spent: its estimate,
@@ -639,12 +644,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             // A cancel that came as the round ended still wins.
             if (!calls) return signal?.aborted ? stopWith('cancelled', 'The build was cancelled.') : stopWith(null, null);
             calls.forEach((c, i) => { if (!c.id) c.id = `call_${rounds}_${i}`; });
-            msgs.push({
-                role: 'assistant',
-                content: text.trim() || null,
-                tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name || 'unknown', arguments: typeof c.arguments === 'string' && c.arguments ? c.arguments : '{}' } })),
-                ...(thinking.trim() ? { reasoning_content: thinking.trim() } : {}),
-            });
+            msgs.push(toolCallMessage({ text, thinking, calls, ...by }));
             const images = [];
             let finished = false;
             for (const c of calls) {

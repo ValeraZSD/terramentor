@@ -394,8 +394,8 @@ check('and the renderer states the same two, character for character',
 const serverKinds = [...(await import('../server/ai.js')).VISUAL_BRIEF_KINDS].sort();
 const clientKinds = (briefSrc.match(/BRIEF_KINDS[^=]*=\s*new Set\(\[([^\]]*)\]\)/) || [, ''])[1]
     .split(',').map(s => s.trim().replace(/^'|'$/g, '')).filter(Boolean).sort();
-check('VISUAL_BRIEF_KINDS is the two kinds the specialist authors',
-    serverKinds.join(',') === 'animation,p5', serverKinds.join(','));
+check('VISUAL_BRIEF_KINDS is the three kinds the specialist authors',
+    serverKinds.join(',') === 'animation,p5,scene3d', serverKinds.join(','));
 check('and BRIEF_KINDS on the client is the same set',
     clientKinds.join(',') === serverKinds.join(','), `${clientKinds.join(',')} vs ${serverKinds.join(',')}`);
 
