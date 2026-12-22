@@ -79,12 +79,12 @@ export default function Checkbox({
             <span
                 aria-hidden="true"
                 className={`pointer-events-none grid h-[1.125rem] w-[1.125rem] place-items-center rounded-[0.3rem] border-2 transition-colors
-                    peer-focus-visible:ring-2 peer-focus-visible:ring-accent/60 peer-focus-visible:ring-offset-2
-                    peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-slate-800
+                    peer-focus-visible:ring-2 peer-focus-visible:ring-focus/60 peer-focus-visible:ring-offset-2
+                    peer-focus-visible:ring-offset-surface
                     peer-disabled:opacity-40
                     ${on
-                        ? 'border-accent bg-accent text-white'
-                        : 'border-slate-500 bg-white dark:border-slate-400 dark:bg-slate-700/60'}`}
+                        ? 'border-accent bg-accent text-on-accent'
+                        : 'border-strong bg-surface'}`}
             >
                 {/* Rendered only when it is on — not drawn transparent. An
                     invisible tick still in the DOM is a tick as far as any
