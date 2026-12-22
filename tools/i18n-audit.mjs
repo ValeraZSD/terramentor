@@ -66,6 +66,7 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DE_FORMAL_INSIDE_SENTENCE } from './lib/localeRules.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const localesDir = resolve(here, '..', 'src', 'locales');
@@ -112,7 +113,7 @@ const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /** Both ways a language can address the reader. The finding is the ratio. */
 const REGISTER = {
-    de: { informal: word('du|dein|deine[nmrs]?|dir|dich'), formal: word('Sie|Ihre[nmrs]?|Ihnen', 'gu') },
+    de: { informal: word('du|dein|deine[nmrs]?|dir|dich'), formal: new RegExp(DE_FORMAL_INSIDE_SENTENCE.source, 'gu') },
     nl: { informal: word('je|jij|jouw|jullie'), formal: word('u|uw', 'gu') },
     fr: { informal: word('tu|ton|ta|tes|toi'), formal: word('vous|votre|vos') },
     es: { informal: word('tú|tus|contigo'), formal: word('usted|ustedes') },
