@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight } from 'lucide-react';
 import { api } from '../../api';
-import { Button, IconButton } from '../ui/Button';
+import { Button } from '../ui/Button';
 import RecordDialog from './RecordDialog';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
@@ -11,8 +11,8 @@ import type { LivePastSession } from './liveTypes';
 
 const NO_BREAK = String.fromCharCode(160);
 
-// From this width (rem, so larger text counts) the button's words fit beside the date and the
-// cost in every language (the French ones are the longest); below it the button is a chevron.
+// From this width (rem, so larger text counts) the button carries its words beside the date and
+// the cost; below it the longest ones (French) would squeeze the date, so it is a chevron.
 const WORDS_REM = 28;
 
 /** "USD 0.12", in the reader's number style; the cost of a session is a few cents, so two decimals. */
@@ -55,14 +55,16 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
     const usd = useUsd();
     const [open, setOpen] = useState<LivePastSession | null>(null);
 
-    const listRef = useRef<HTMLUListElement>(null);
-    const px = useElementWidth(listRef);
+    // The box around the list, not the list: the list's own width changes with its scrollbar,
+    // which the button's shape can bring in and take away.
+    const boxRef = useRef<HTMLDivElement>(null);
+    const px = useElementWidth(boxRef);
     const words = px >= WORDS_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
 
     return (
-        <div>
+        <div ref={boxRef}>
             <h3 className="mb-1 text-sm font-semibold text-normal">{t("Past sessions")}</h3>
-            <ul ref={listRef} className="grid max-h-72 grid-cols-[minmax(0,1fr)_auto_auto] divide-y divide-line overflow-y-auto">
+            <ul className="grid max-h-72 grid-cols-[minmax(0,1fr)_auto_auto] divide-y divide-line overflow-y-auto">
                 {sessions.map((s) => {
                     const minutes = Math.round(s.liveMs / 60000);
                     const length = s.liveMs < 60000 ? t("under a minute") : t("{{n}} min", { n: fmt(minutes) });
@@ -79,9 +81,10 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                             <p className="ps-3 text-end text-sm tabular-nums text-strong">{usd(s.usd)}</p>
                             {s.recorded && (
                                 <div className="flex justify-end ps-3">
-                                    {words
-                                        ? <Button size="sm" variant="neutral" onClick={() => setOpen(s)}>{t("Open record")}</Button>
-                                        : <IconButton size="sm" variant="neutral" label={t("Open record")} icon={<ChevronRight className="h-4 w-4" aria-hidden="true" />} onClick={() => setOpen(s)} />}
+                                    {/* One element in both shapes, so focus stays on it when the width changes. */}
+                                    <Button size="sm" variant="neutral" aria-label={t("Open record")} title={words ? undefined : t("Open record")} onClick={() => setOpen(s)}>
+                                        {words ? t("Open record") : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
+                                    </Button>
                                 </div>
                             )}
                         </li>
