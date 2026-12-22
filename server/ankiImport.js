@@ -34,6 +34,7 @@ import { randomUUID } from 'node:crypto';
 import db from './database.js';
 import { readCollectionIsolated } from './ankiCollection.js';
 import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
+import { importsInTurn } from './storageRoom.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
     SKIP_REASONS, linksOfCard, linkResourceType, MAX_LINKS_PER_NODE, MAX_LINKS_TOTAL,
@@ -148,7 +149,7 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         let mediaFiles = new Map(), mediaSkipped = [], mediaFormat = 'none', mediaBytes = 0;
         if (importMedia && wantedMedia.length) {
             ({ files: mediaFiles, skipped: mediaSkipped, format: mediaFormat, bytes: mediaBytes } =
-                await extractMedia(zip, wantedMedia, { onProgress }));
+                await importsInTurn(() => extractMedia(zip, wantedMedia, { onProgress })));
         }
 
         // Resolve every reference to a stored blob; drop (and count) the rest.

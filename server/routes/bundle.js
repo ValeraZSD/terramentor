@@ -11,7 +11,7 @@ import multer from 'multer';
 import fs from 'node:fs';
 import JSZip from 'jszip';
 import vaultStorage, { mediaStorage } from '../vaultStorage.js';
-import { NoRoomError, keepFile, noRoomBody } from '../storageRoom.js';
+import { NoRoomError, importsInTurn, keepFile, noRoomBody } from '../storageRoom.js';
 import { freeMediaFiles, freeVaultBlobs } from '../vaultBlobs.js';
 import { assertZipSafe, extractText, MAX_FILE_BYTES, readZipEntry } from '../extract.js';
 import { LIBRARY_MANIFEST, parseLibraryManifest } from '../libraryArchive.js';
@@ -289,18 +289,21 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
             const buf = await readZipEntry(zip, `blobs/${d.file_hash}`, { cap: MAX_BUNDLE_BLOB_BYTES, what: 'This bundle' });
             if (!buf) continue; // text-only / original not included
             charge(buf.length);
-            const { hash, fresh } = keepFile('vault', buf);
-            if (fresh) written.vault.push(hash);
-            restoredHash.set(d.file_hash, hash);
             // Don't trust the publisher's extracted text — re-extract from the
             // actual bytes (also re-runs type + zip-bomb validation). On failure
             // we fall back to the manifest's content below.
+            let read = null;
             if (buf.length <= MAX_FILE_BYTES) {
-                try {
-                    const { text, kind } = await extractText(buf, d.original_filename || d.title || '');
-                    reExtracted.set(hash, text);
-                    reKind.set(hash, kind);
-                } catch { /* keep manifest content as fallback */ }
+                try { read = await extractText(buf, d.original_filename || d.title || ''); }
+                catch { /* keep manifest content as fallback */ }
+            }
+            // The text kept beside the file takes room too, as at every other door.
+            const { hash, fresh } = keepFile('vault', buf, { text: read ? read.text : String(d.content ?? '') });
+            if (fresh) written.vault.push(hash);
+            restoredHash.set(d.file_hash, hash);
+            if (read) {
+                reExtracted.set(hash, read.text);
+                reKind.set(hash, read.kind);
             }
         }
     } catch (e) {
@@ -448,7 +451,7 @@ async function importLibraryZip(zip) {
             imported.push(await importBundleZip(innerZip, { spent, limit: LIBRARY_INFLATE_LIMIT }));
         } catch (e) {
             if (e instanceof NoRoomError) noRoom ??= e;
-            failed.push({ name: entry.name, ...publicBody(e) });
+            failed.push({ name: entry.name, ...(e instanceof NoRoomError ? noRoomBody(e) : publicBody(e)) });
         }
     }
     if (!imported.length) {
@@ -461,7 +464,8 @@ async function importLibraryZip(zip) {
     const warnings = [];
     if (failed.length) {
         warnings.push(`${imported.length} of ${listed.length} projects were imported.`);
-        for (const f of failed) warnings.push(`"${f.name}" was not imported: ${f.error}`);
+        // One with no room is said by the screen, in the learner's language.
+        for (const f of failed) if (f.reason !== 'no_room') warnings.push(`"${f.name}" was not imported: ${f.error}`);
     }
     for (const p of imported) for (const w of p.warnings || []) warnings.push(`"${p.name}": ${w}`);
     console.log(`Imported library: ${imported.length} of ${listed.length} project(s)${failed.length ? `, ${failed.length} failed` : ''}`);
@@ -490,11 +494,11 @@ app.post('/api/import/bundle', rejectOversizedBody(MAX_LIBRARY_UPLOAD_BYTES + 8 
         } catch (e) {
             throw new BundleRefusal(`Invalid bundle: ${underlying(e)}`);
         }
-        if (!zip.file('manifest.json') && zip.file(LIBRARY_MANIFEST)) return res.json(await importLibraryZip(zip));
+        if (!zip.file('manifest.json') && zip.file(LIBRARY_MANIFEST)) return res.json(await importsInTurn(() => importLibraryZip(zip)));
         if (req.file.size > MAX_BUNDLE_UPLOAD_BYTES) {
             throw new BundleRefusal(`Invalid bundle: a bundle may be at most ${MAX_BUNDLE_UPLOAD_BYTES / 1024 / 1024} MB`);
         }
-        return res.json(await importBundleZip(zip));
+        return res.json(await importsInTurn(() => importBundleZip(zip)));
     } catch (err) {
         if (err instanceof NoRoomError) return res.status(413).json(noRoomBody(err));
         if (err instanceof BundleRefusal) return res.status(400).json(errorBody(err, 400));

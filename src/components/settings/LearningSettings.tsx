@@ -13,7 +13,7 @@ import SrsTuningPanel from './SrsTuningPanel';
 import MasteryTuningPanel from './MasteryTuningPanel';
 import ProvingModeCards from './ProvingModeCards';
 import type { SettingsSnapshot } from './settingsSnapshot';
-import { noteAboutYou } from '../../utils/aboutYou';
+import { noteAboutYou, useAboutYou } from '../../utils/aboutYou';
 
 // About You: hard character cap (mirrored server-side when injecting into AI
 // context) and the fill level at which the counter becomes visible.
@@ -85,6 +85,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         setOffersLines(on);
         try {
             await api.setSetting('remember_offers', String(on));
+            useAboutYou.setState({ offers: on });
         } catch (e: any) {
             setOffersLines(!on);
             addToast('error', tr("Failed to save"), e.message);

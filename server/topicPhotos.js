@@ -841,7 +841,11 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
     const p = chain.then(() => runPhotos(projectId, { nodeIds, controller, handle }))
         .then((result) => {
             if (!nodeIds && result) {
-                lastRuns.set(projectId, { outcome: result.outcome, topics: result.topics, found: result.found });
+                lastRuns.set(projectId, {
+                    outcome: result.outcome, topics: result.topics, found: result.found,
+                    // Kept for the button that asked: the learner can make room and press again.
+                    ...(result.reason?.reason === 'no_room' ? { refusal: result.reason } : {}),
+                });
                 if (result.outcome === 'done') { try { markLookedFor(projectId); } catch { /* offered again: harmless */ } }
             }
             // A run the archive stopped, or one that failed, says so in the

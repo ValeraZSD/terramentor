@@ -19,7 +19,7 @@ import { rejectOversizedBody } from '../uploadGuard.js';
 import { ImportError, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
 import { IMPORT_QUESTION_DEPS } from '../courseFiles.js';
 import { BUNDLE_ZIP_LIMITS, BundleRefusal, readBundleCourse, restoreCardMedia, underlying } from '../bundleCourse.js';
-import { NoRoomError, noRoomBody } from '../storageRoom.js';
+import { NoRoomError, importsInTurn, noRoomBody } from '../storageRoom.js';
 import { freeMediaFiles } from '../vaultBlobs.js';
 import { planCourseUpdate } from '../courseMerge.js';
 import { parseSpeechMarks } from '../speechMarks.js';
@@ -240,7 +240,7 @@ app.post('/api/course-updates/inspect', UPLOAD_GUARD, updateUpload.single('file'
     }
 }));
 
-app.post('/api/course-updates/commit', UPLOAD_GUARD, updateUpload.single('file'), wrap(async (req, res) => {
+app.post('/api/course-updates/commit', UPLOAD_GUARD, updateUpload.single('file'), wrap((req, res) => importsInTurn(async () => {
     let read = null;
     try {
         const projectId = Number(req.body?.projectId);
@@ -281,7 +281,7 @@ app.post('/api/course-updates/commit', UPLOAD_GUARD, updateUpload.single('file')
         // changed nothing: no course names them, so they go.
         freeMediaFiles([...(read?.mediaByName?.values() ?? [])].filter(m => m.fresh).map(m => m.hash));
     }
-}));
+})));
 
 const projectParam = (req, res) => {
     const id = Number(req.params.projectId);

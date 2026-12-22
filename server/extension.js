@@ -73,7 +73,9 @@
 //                             is what the learner reads; null lets it in. For a
 //                             deployment that gives each library a share of a
 //                             disk. Synchronous. Never asked about a photo of
-//                             an answer, nor about text.
+//                             an answer, nor about what the learner writes or
+//                             pastes. `size` holds the text read out of a file
+//                             when that is kept beside it.
 //   childSlot({ heapMb, what })  asked before each isolated child process
 //                             starts (isolatedProcess.js runIsolated: file
 //                             readers, the instrument runner). It returns a

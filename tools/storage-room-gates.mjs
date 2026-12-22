@@ -119,7 +119,7 @@ ok('(a course to add to)', cid > 0, JSON.stringify(course));
 if (!(cid > 0)) process.exit(1);
 
 /** A course file: a document per `docs`, a card per `pics`, each with its picture. */
-async function courseFile({ name = 'Imported', docs = [], pics = [], uuid = null, front = 'What?' }) {
+async function courseFile({ name = 'Imported', docs = [], ext = 'png', pics = [], uuid = null, front = 'What?' }) {
     const zip = new JSZip();
     zip.file('manifest.json', JSON.stringify({
         format: 'studyvault-bundle', version: 1, exported_at: new Date().toISOString(),
@@ -128,7 +128,7 @@ async function courseFile({ name = 'Imported', docs = [], pics = [], uuid = null
             title: 'One', ...(uuid ? { uuid: `${uuid.slice(0, -1)}1` } : {}), description: 'Text of the topic.',
             flashcards: [{ front: `${front} plain`, back: 'That.' }, ...pics.map((_, i) => ({ front: `${front} ${i}`, back: 'That.', media: { front: [{ name: `p${i}.png`, kind: 'image' }], back: [] } }))],
         }],
-        documents: docs.map((d, i) => ({ title: `d${i}.png`, original_filename: `d${i}.png`, file_type: 'png', file_hash: sha(d), file_size: d.length, content: '', status: 'ready' })),
+        documents: docs.map((d, i) => ({ title: `d${i}.${ext}`, original_filename: `d${i}.${ext}`, file_type: ext, file_hash: sha(d), file_size: d.length, content: '', status: 'ready' })),
     }));
     for (const d of docs) zip.file(`blobs/${sha(d)}`, d);
     pics.forEach((p, i) => zip.file(`media/p${i}.png`, p));
@@ -195,6 +195,10 @@ for (const d of DOORS) {
     const text = words();
     await upload('/api/ai/attachments', 'files', 'measure.txt', text);
     ok('text read out of a file counts beside the file itself', asked()[0]?.size > text.length * 1.5, `${asked()[0]?.size} for a file of ${text.length}`);
+    room();
+    const own = words();
+    await upload('/api/import/bundle', 'bundle', 'c.studyvault', await courseFile({ name: 'Read', docs: [own], ext: 'txt' }));
+    ok('…and in a course file too', asked()[0]?.size > own.length * 1.5, `${asked()[0]?.size} for a file of ${own.length}`);
 }
 
 section('2. with none, each door refuses and nothing is written');
@@ -249,6 +253,33 @@ for (const [name, go] of [
     const r = await upload('/api/course-updates/commit', 'file', 'v2.studyvault', await courseFile({ name: 'Other', uuid: '11111111-6d1e-4c55-9a43-0d2f8f3a1c20', pics: [png()] }), { projectId: installed.id });
     ok('an update that turns out to be of another course keeps none of its pictures', r.status === 409 && asked().length === 1 && kept().join('\n') === files, `${r.status} asked ${asked().length}`);
 }
+{
+    // Two courses at once that show the same picture: the first writes it and is
+    // refused on its next one, the second must still have it.
+    const shared = png();
+    const second = png();
+    const refused = sha(second);
+    room((f) => (f.hash === refused ? NO_ROOM() : null));
+    const [a, b] = await Promise.all([
+        upload('/api/import/bundle', 'bundle', 'a.studyvault', await courseFile({ name: 'Refused', pics: [shared, ...Array.from({ length: 30 }, png), second] })),
+        upload('/api/import/bundle', 'bundle', 'b.studyvault', await courseFile({ name: 'Taken', pics: [shared] })),
+    ]);
+    ok('a course refused while another is imported does not take their shared picture with it', a.status === 413 && b.status === 200 && mediaStorage.exists(sha(shared)), `${a.status} ${b.status} ${mediaStorage.exists(sha(shared))}`);
+}
+{
+    // A library of two courses where only the second has no room.
+    const pic = png();
+    const refused = sha(pic);
+    room((f) => (f.hash === refused ? NO_ROOM() : null));
+    const zip = new JSZip();
+    zip.file('projects/one.studyvault', await courseFile({ name: 'First of two' }));
+    zip.file('projects/two.studyvault', await courseFile({ name: 'Second of two', pics: [pic] }));
+    const { LIBRARY_KIND, LIBRARY_MANIFEST } = await import('../server/libraryArchive.js');
+    zip.file(LIBRARY_MANIFEST, JSON.stringify({ kind: LIBRARY_KIND, projects: [{ name: 'First of two', file: 'projects/one.studyvault' }, { name: 'Second of two', file: 'projects/two.studyvault' }] }));
+    const r = await upload('/api/import/bundle', 'bundle', 'all.studyvault', await zip.generateAsync({ type: 'nodebuffer' }));
+    const f = r.json?.failed?.[0];
+    ok('a library names the course that had no room by its key, for the screen to say in its language', r.status === 200 && r.json?.imported?.length === 1 && f?.reason === 'no_room' && f.messageKey === KEY && f.params?.used === 99.5 && !r.json.warnings.some(w => w.includes('Gate:')), r.text.slice(0, 400));
+}
 
 section('4. a file the library holds already is not asked about');
 {
@@ -291,9 +322,10 @@ for (const [name, answer] of [
 ]) {
     room(answer);
     const files = kept().join('\n');
+    const before = rows();
     const one = await upload('/api/documents/upload', 'files', 'x.png', png(), { projectId: cid });
     const two = await upload('/api/import/bundle', 'bundle', 'c.studyvault', await courseFile({ pics: [png()] }));
-    ok(`a hook that ${name}`, one.json?.documents?.[0]?.ok === false && two.status >= 400 && kept().join('\n') === files && !/secret/.test(one.text + two.text), `${one.text.slice(0, 200)} | ${two.status} ${two.text.slice(0, 200)}`);
+    ok(`a hook that ${name}`, one.json?.documents?.[0]?.ok === false && two.status >= 400 && kept().join('\n') === files && rows() === before && !/secret/.test(one.text + two.text), `${one.text.slice(0, 200)} | ${two.status} ${two.text.slice(0, 200)}`);
 }
 {
     const temp = filesUnder(dataPaths().vaultIncoming ?? join(process.env.VAULT_ROOT, 'incoming'));
@@ -303,7 +335,7 @@ for (const [name, answer] of [
 section('7. every write into a store goes through storageRoom.js');
 {
     // Named with why: an answer is never refused for room, and a file that
-    // syncs is asked about by its own door before its first part is taken.
+    // syncs is let in by the caller of syncFiles.js (its `allow`), part by part.
     const APART = new Set(['server/storageRoom.js', 'server/paper.js', 'server/syncFiles.js']);
     const sources = readdirSync(join(ROOT, 'server'), { recursive: true, withFileTypes: true })
         .filter(e => e.isFile() && e.name.endsWith('.js') && !/node_modules/.test(e.parentPath ?? e.path))

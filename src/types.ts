@@ -295,7 +295,7 @@ export type ImportResult = Project & {
     library?: boolean;
     imported?: { id: number; name: string; questionCount?: number; cardCount?: number; mediaCount?: number; warnings?: string[] }[];
     /** Projects of a library that could not be imported, and why. */
-    failed?: { name: string; error: string }[];
+    failed?: { name: string; error: string; messageKey?: string; params?: Record<string, unknown>; reason?: string }[];
 };
 
 /** One item in a course-update preview. */
@@ -1130,7 +1130,7 @@ export interface PhotoPracticeState {
     /** A run is looking for the course's photos now. */
     finding?: boolean;
     /** How the course's last whole-course run ended, since the server started. */
-    lastRun?: { outcome: 'done' | 'busy' | 'failed' | 'cancelled'; topics: number; found: number } | null;
+    lastRun?: { outcome: 'done' | 'busy' | 'failed' | 'cancelled'; topics: number; found: number; refusal?: { error: string; messageKey?: string; params?: Record<string, unknown> } } | null;
     /** A whole-course run went through the course: it is not offered again. */
     looked?: boolean;
 }

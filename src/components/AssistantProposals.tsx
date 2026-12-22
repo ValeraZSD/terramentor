@@ -1547,6 +1547,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
     // A save of About you elsewhere (Settings beside a docked drawer) may have
     // taken the line out: an "Already in About you" card asks again.
     const saves = useAboutYou(s => s.saves);
+    const offers = useAboutYou(s => s.offers);
     useEffect(() => {
         if (rememberChecks.has(key)) return;
         let live = true;
@@ -1555,7 +1556,8 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
             .catch(() => { /* no verdict, no offer */ });
         return () => { live = false; };
     }, [key, conversationId, sentence, saves]);
-    if (check?.verdict !== 'ok') return null;
+    // Turned off in Settings meanwhile: no card but one whose line was added, for its Undo.
+    if (check?.verdict !== 'ok' || (offers === false && outcome !== 'added')) return null;
 
     const add = async () => {
         setBusy(true);

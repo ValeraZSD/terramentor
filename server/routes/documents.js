@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import vaultStorage from '../vaultStorage.js';
-import { NoRoomError, keepFile, noRoomBody } from '../storageRoom.js';
+import { NoRoomError, RoomHookError, keepFile, noRoomBody } from '../storageRoom.js';
 import { kindAgrees, originalKind } from '../fileKinds.js';
 import { dataPaths } from '../paths.js';
 import { makePrivateDir } from '../privateFiles.js';
@@ -213,6 +213,12 @@ app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUplo
             // row would sit in the list for the learner to clear.
             if (err instanceof NoRoomError) {
                 results.push({ ok: false, title, status: 'failed', ...noRoomBody(err) });
+                continue;
+            }
+            // Nor for a broken hook: the file is as good as it was.
+            if (err instanceof RoomHookError) {
+                console.error(`[storage] ${err.message}`, err.cause ?? '');
+                results.push({ ok: false, title, status: 'failed', ...keyed('Extraction failed') });
                 continue;
             }
             // Stored and shown beside the file on every visit, with its key so
