@@ -270,6 +270,20 @@ if (CheckpointCard) {
         const again = await visit(denied);
         ok('refused, then drawn again with no answer: the denied proof is not claimed',
             again === 'To finish this topic, pass its mastery check, a short test.', again);
+
+        const left = await visit({ ...denied, key: 'checkpoint-71', nodeId: 71 }, async () => { await click('Complete topic'); await click('Skip topic'); });
+        ok('refused, then skipped: the denied proof does not come back',
+            left === 'Your answers do not prove this topic yet: pass the mastery check to prove it.', left);
+
+        // Facts asked for before the refusal land after it.
+        const racing = { ...denied, key: 'checkpoint-72', nodeId: 72 };
+        await visit(racing);
+        let land = null;
+        globalThis.__api.getCheckpointFacts = () => new Promise(r => { land = r; });
+        await visit(racing, async () => { await click('Complete topic'); await act(async () => { land({ ...afterCheck, nodeStatus: 'in_progress' }); }); await settle(); });
+        globalThis.__api.getCheckpointFacts = () => Promise.reject(new Error('offline'));
+        const late = await visit(racing);
+        ok('…nor from facts that were asked for before the refusal', late === 'To finish this topic, pass its mastery check, a short test.', late);
     }
 
     // A rebuilt feed hands the same place a newly composed card.

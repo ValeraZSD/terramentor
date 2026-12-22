@@ -109,7 +109,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
             if (stale) return;
             setHeard({ card: composed, facts: f });
             const drawn = DRAWN.get(composed);
-            if (drawn) drawn.facts = f;
+            // Asked before a refusal, they still call the topic proven.
+            if (drawn) drawn.facts = refusals.current === seen ? f : { ...f, eligible: false };
             setClosedHere(null);
             if (refusals.current === seen) setRefused(null);
         }).catch(() => { });
@@ -170,7 +171,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
 
     const closed = (how: NonNullable<typeof closedHere>) => {
         setClosedHere(how);
-        setRefused(null);
+        // Skipping proves nothing: a refusal stands until fresh facts land.
+        if (how !== 'skipped') setRefused(null);
         // What it heard is from before this: drawn again too soon, it would offer to close the topic twice.
         const drawn = DRAWN.get(composed);
         if (drawn) drawn.facts = null;
