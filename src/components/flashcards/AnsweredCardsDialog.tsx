@@ -57,16 +57,17 @@ export default function AnsweredCardsDialog({ rating, rows, projectId, onClose }
                 <ul ref={listRef} className="divide-y divide-hairline">
                     {rows.map(({ card, ratings }) => (
                         <li key={card.id} className="py-4 first:pt-1 last:pb-1">
-                            {/* The flag in the row's corner, as every results list has it. Wrapped
-                                above the card when "Reported" and its Undo leave the words no room. */}
-                            <div className="flex flex-wrap-reverse items-start justify-end gap-x-2">
-                                <div className="min-w-0 flex-1 basis-32">
+                            {/* The flag in the row's corner, as every results list has it. "Reported"
+                                and its Undo go under the card where they would leave its words no room,
+                                and drop the flag's negative margins: a framed button shows them. */}
+                            <div className="flex flex-wrap items-end justify-end gap-2">
+                                <div className="min-w-0 flex-1 basis-28">
                                     <ContentLang projectId={card.project_id ?? projectId}>
                                         <ListedCardFace card={card} />
                                     </ContentLang>
                                     {ratings.length > 1 && <AnswersGiven ratings={ratings} dir={contentDirection(card.front || card.back)} />}
                                 </div>
-                                <ReportItem itemRef={flashcardRef(card)} surface="review" listed className="-me-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5" />
+                                <ReportItem itemRef={flashcardRef(card)} surface="review" listed className="-me-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5 has-[[role=status]]:m-0" />
                             </div>
                         </li>
                     ))}
