@@ -247,19 +247,27 @@ const MORE_CONTRAST: Record<ThemeMode, Partial<Record<Rung, Rung>>> = {
     dark: { '400': '300', '500': '300', '600': '400', '700': '600' },
 };
 
+/** Each rung again as it was BEFORE More contrast moved it: `--c-base-slate-700`.
+ *  A FILL that words sit on (a menu, a button's fill, a segmented track) reads
+ *  this one (`@700` in `designTokens.ts`). More contrast lifts dark 600 and 700
+ *  toward the text so borders stand out; a menu painted on those rungs went
+ *  pale under white words (2.2:1 for the highlighted option). */
+export const baseVarName = (rung: Rung) => varName(rung).replace('--c-', '--c-base-');
+
 /** The same thing as the CSS variables it is written to — one object the store
  *  can spread onto a style, cache in `localStorage` and hand to the boot script,
- *  so nothing has to reimplement the arithmetic before the first paint. */
+ *  so nothing has to reimplement the arithmetic before the first paint. Every
+ *  rung twice: as drawn, and as before More contrast (`baseVarName`), both
+ *  always written so a switch of mode or tint never leaves a stale one. */
 export function themeVars(mode: ThemeMode, tint: string | null | undefined, moreContrast = false): Record<string, string> {
     const base = themeRamp(mode, tint);
     const ramp = moreContrast ? { ...base, ...Object.fromEntries(
         Object.entries(MORE_CONTRAST[mode]).map(([rung, from]) => [rung, base[from as Rung]]),
     ) } as Record<Rung, string> : base;
     const vars: Record<string, string> = {};
-    for (const rung of RUNGS) {
-        const [r, g, b] = hexToRgb(ramp[rung]) as [number, number, number];
-        vars[varName(rung)] = `${r} ${g} ${b}`;
-    }
+    const triplet = (hex: string) => (hexToRgb(hex) as [number, number, number]).join(' ');
+    for (const rung of RUNGS) vars[varName(rung)] = triplet(ramp[rung]);
+    for (const rung of RUNGS) vars[baseVarName(rung)] = triplet(base[rung]);
     return vars;
 }
 

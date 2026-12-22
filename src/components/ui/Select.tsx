@@ -59,8 +59,11 @@ export interface SelectOption {
     placeholder?: boolean;
 }
 
-/** An instruction row's text, in the box and in the list. */
-const PLACEHOLDER_TEXT = 'text-slate-500 dark:text-slate-300';
+/** An instruction row's text: in the box, a text field's placeholder colour;
+ *  in the list, a step stronger, because a list is `bg-popover`, lighter than a
+ *  card in dark, where `text-muted` falls under 4.5:1. */
+const PLACEHOLDER_TEXT = 'text-muted';
+const PLACEHOLDER_OPTION = 'text-secondary';
 
 function textOf(node: ReactNode): string {
     if (node == null || typeof node === 'boolean') return '';
@@ -316,7 +319,7 @@ export function Select({
                 )}
                 <ChevronDown
                     className={cx(
-                        'absolute end-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 dark:text-slate-400 pointer-events-none transition-transform',
+                        'absolute end-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none transition-transform',
                         open && 'rotate-180',
                     )}
                     aria-hidden="true"
@@ -390,15 +393,18 @@ function Rows({ options, current, active, setActive, choose, optionId, roomy }: 
                             'flex items-start gap-2.5 rounded-lg px-2.5 select-none',
                             roomy ? 'min-h-12 py-3 text-base' : 'min-h-9 py-2 text-sm',
                             o.disabled
-                                ? 'cursor-default text-slate-400 dark:text-slate-500'
-                                : cx('cursor-pointer', o.placeholder ? PLACEHOLDER_TEXT : 'text-slate-700 dark:text-slate-100'),
+                                ? 'cursor-default text-faint'
+                                // Lit, the instruction row's words step up to
+                                // `text-normal`: secondary on the highlight is
+                                // 3.9:1 under the mint tint in dark.
+                                : cx('cursor-pointer', o.placeholder && i !== active ? PLACEHOLDER_OPTION : 'text-normal'),
                             // Chosen is the app's chosen-option tint (as in an
                             // answer's choices); lit is the menus' grey. Two
                             // fills, so the row under the pointer or the keys is
                             // never mistaken for the choice.
                             isValue
                                 ? (i === active ? 'bg-accent/20 dark:bg-accent/30' : 'bg-accent/10 dark:bg-accent/20')
-                                : i === active && !o.disabled && 'bg-slate-100 dark:bg-slate-600',
+                                : i === active && !o.disabled && 'bg-highlight',
                         )}
                     >
                         <Check
@@ -409,7 +415,7 @@ function Rows({ options, current, active, setActive, choose, optionId, roomy }: 
                             )}
                             aria-hidden="true"
                         />
-                        <span className={cx('min-w-0 flex-1 break-words text-pretty', isValue && 'font-medium text-slate-900 dark:text-white')}>
+                        <span className={cx('min-w-0 flex-1 break-words text-pretty', isValue && 'font-medium text-strong')}>
                             {o.label}
                         </span>
                     </div>
@@ -442,7 +448,7 @@ function MoreBelow({ from }: { from: string }) {
         <div aria-hidden="true" data-more-below="" className="pointer-events-none sticky bottom-0 h-0">
             {/* Solid under the chevron, so it never sits on a row's letters. */}
             <div className={cx('absolute inset-x-0 bottom-0 flex h-12 items-end justify-center bg-gradient-to-t from-40% to-transparent', from)}>
-                <ChevronDown className="w-4 h-4 text-slate-500 dark:text-slate-300" />
+                <ChevronDown className="w-4 h-4 text-secondary" />
             </div>
         </div>
     );
@@ -624,7 +630,7 @@ function SelectList(props: ListProps & {
                         {/* The bottom inset as content, not padding: a sticky
                             cue stops at the padding edge and a row showed under it. */}
                         <div aria-hidden="true" className="h-1" />
-                        {more && <MoreBelow from="from-white dark:from-slate-700" />}
+                        {more && <MoreBelow from="from-popover" />}
                     </div>
                 </div>,
                 document.body,

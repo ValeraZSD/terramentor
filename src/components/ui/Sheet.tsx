@@ -106,7 +106,7 @@ export function BottomSheet({ title, onClose, onEscape, initialFocus, returnFocu
                     onPointerDown={stop}
                 >
                     <div
-                        className={cx('absolute inset-0 bg-black/50 transition-opacity duration-200 motion-off:transition-none', shown ? 'opacity-100' : 'opacity-0')}
+                        className={cx('absolute inset-0 bg-scrim transition-opacity duration-200 motion-off:transition-none', shown ? 'opacity-100' : 'opacity-0')}
                         onClick={() => closeRef.current()}
                         aria-hidden="true"
                     />
@@ -120,7 +120,8 @@ export function BottomSheet({ title, onClose, onEscape, initialFocus, returnFocu
                             // The home-indicator inset is the sheet's, outside the
                             // body, so a "more below" cue never sits in it.
                             'sheet-shell relative flex w-full max-w-lg flex-col safe-pb-0 outline-none',
-                            'rounded-t-2xl border border-b-0 border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 shadow-xl',
+                            // The edge every floating surface has (a menu, a list box).
+                            'rounded-t-2xl border border-b-0 border-popover bg-surface shadow-xl',
                             'transition-transform duration-200 ease-out motion-off:transition-none',
                             shown ? 'translate-y-0' : 'translate-y-full',
                         )}
@@ -134,11 +135,11 @@ export function BottomSheet({ title, onClose, onEscape, initialFocus, returnFocu
                             onPointerUp={onPullEnd}
                             onPointerCancel={onPullEnd}
                         >
-                            <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+                            <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 rounded-full bg-control" />
                             <div className="flex items-center justify-between gap-3 ps-5 pe-3 pt-1 pb-2">
                                 {/* Two lines at most: a long topic title would otherwise
                                     fill a sheet on a phone held sideways. Its name stays whole. */}
-                                <h2 id={titleId} className="min-w-0 line-clamp-2 break-words text-base font-semibold text-slate-900 dark:text-white">
+                                <h2 id={titleId} className="min-w-0 line-clamp-2 break-words text-body font-semibold text-strong">
                                     {title || t("Choose one")}
                                 </h2>
                                 <IconButton
