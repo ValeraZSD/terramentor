@@ -83,7 +83,7 @@ const script = (await build({
             export { api } from './src/api';
             import { createElement } from 'react';
             import { createRoot } from 'react-dom/client';
-            import { onAnswerSettled, onAnswersStuck } from './src/offline/answerSender';
+            import { onAnswerSettled, onAnswersStuck, onAnswerUnkept } from './src/offline/answerSender';
             import { useStudyClock, useStudyTimeToday } from './src/hooks/useStudyClock';
             /** A screen that teaches this topic and shows today's study time, in milliseconds. */
             export function study(nodeId) {
@@ -92,6 +92,8 @@ const script = (await build({
             }
             export const stuck = [];
             onAnswersStuck(() => stuck.push(Date.now()));
+            export const unkept = [];
+            onAnswerUnkept((a) => unkept.push(a.id));
             export const settled = [];
             onAnswerSettled((s) => settled.push({ id: s.answer.id, outcome: s.outcome, watched: s.watched, said: s.error?.message }));`,
         resolveDir: ROOT, loader: 'ts',
@@ -113,6 +115,10 @@ function phone() {
         constructor(...a) { if (a.length) super(...a); else super(Real.now() + ahead); }
         static now() { return Real.now() + ahead; }
     };
+    // Where it is.
+    const zone = q.get('zone');
+    const options = Intl.DateTimeFormat.prototype.resolvedOptions;
+    if (zone) Intl.DateTimeFormat.prototype.resolvedOptions = function () { return { ...options.call(this), timeZone: zone }; };
     const denied = () => { throw new DOMException('no room', 'QuotaExceededError'); };
     // Its IndexedDB: not there, never answering, not answering until `wakeDisk()`, refusing to open, refusing to write.
     const disk = q.get('disk');
@@ -124,12 +130,13 @@ function phone() {
         window.wakeDisk = () => { awake = true; };
         indexedDB.open = (...a) => (awake ? open.apply(indexedDB, a) : {});
     }
-    if (disk === 'slow') {
-        // Half a second for every removal.
-        const remove = IDBObjectStore.prototype.delete;
-        IDBObjectStore.prototype.delete = function (id) {
-            const end = performance.now() + 500;
-            const wait = () => { if (performance.now() < end) this.count().onsuccess = wait; else remove.call(this, id); };
+    // Half a second for every removal, or three seconds for every write.
+    for (const [kind, act, ms] of [['slow', 'delete', 500], ['slow-writes', 'put', 3_000]]) {
+        if (disk !== kind) continue;
+        const own = IDBObjectStore.prototype[act];
+        IDBObjectStore.prototype[act] = function (what) {
+            const end = performance.now() + ms;
+            const wait = () => { if (performance.now() < end) this.count().onsuccess = wait; else own.call(this, what); };
             wait();
             return this.count();
         };
@@ -145,7 +152,7 @@ function phone() {
         // The system takes the connection away between two uses of it, without a word.
         const transaction = IDBDatabase.prototype.transaction;
         let uses = 0;
-        IDBDatabase.prototype.transaction = function (...a) { if (++uses % 2 === 0) this.close(); return transaction.apply(this, a); };
+        IDBDatabase.prototype.transaction = function (...a) { if (!this.ofTheSuite && ++uses % 2 === 0) this.close(); return transaction.apply(this, a); };
     }
     // Its localStorage: full, or forbidden.
     const storage = q.get('storage');
@@ -153,9 +160,9 @@ function phone() {
     if (storage === 'none') Object.defineProperty(window, 'localStorage', { get: denied });
     // How long a screen waits for a reply (PATIENCE_MS in src/offline/answerSender.ts) is measured in the scenarios
     // about it; in the others a busy machine must not decide what they see. A disk that failed is left alone for a
-    // minute (REST_MS in src/offline/answerDisk.ts), which here is a second.
+    // minute (REST_MS in src/offline/answerDisk.ts), which here is a second, but where the scenario is about that rest.
     const later = window.setTimeout;
-    window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 ? ms / 60 : ms, ...a);
+    window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 && !q.has('rest') ? ms / 60 : ms, ...a);
     if (q.get('locks') === 'none') Object.defineProperty(navigator, 'locks', { value: undefined });
 }
 const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><script>(${phone})()</script><script src="/page.js"></script>`;
@@ -173,7 +180,8 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><script>(
  *   'half'         the reply's head and the first byte arrive, the rest does not
  *   'wordless'     the reply arrives without the word on what became of the answer
  *   {hold}         reaches the server once that promise resolves
- *   {status, type, body, after?}   something else answers, after so many ms
+ *   {reply}        the server has it, and its reply arrives once that promise resolves
+ *   {status, type, body, headers?, after?}   something else answers, after so many ms
  *
  * While the rule says nothing about the page itself, the page always loads.
  */
@@ -190,23 +198,24 @@ async function gateway() {
         req.on('data', (c) => chunks.push(c));
         req.on('error', () => { });
         req.on('end', async () => {
-            const seen = { method: req.method, path, id: name?.id ?? null, name, reached: false };
+            const seen = { method: req.method, path, id: name?.id ?? null, name, zone: req.headers['x-time-zone'], reached: false };
             let how = g.rule(seen);
             g.log.push(seen);
             if (how?.hold) { await how.hold; how = 'pass'; }
             if (how === 'cut') return req.socket.destroy();
             if (how?.status) {
                 if (how.after) await sleep(how.after);
-                res.writeHead(how.status, { 'content-type': how.type ?? 'application/json' });
+                res.writeHead(how.status, { 'content-type': how.type ?? 'application/json', ...how.headers });
                 return res.end(how.body ?? '{"error":"not now"}');
             }
             seen.reached = true;
             const on = request({ host: '127.0.0.1', port: appPort, method: req.method, path: req.url, headers: req.headers }, (reply) => {
                 const parts = [];
                 reply.on('data', (c) => parts.push(c));
-                reply.on('end', () => {
+                reply.on('end', async () => {
                     const body = Buffer.concat(parts);
                     seen.outcome = reply.headers['x-answer-outcome'] ?? null;
+                    if (how?.reply) await how.reply;
                     if (how === 'lose') return req.socket.destroy();
                     const headers = { ...reply.headers };
                     delete headers['transfer-encoding'];
@@ -315,7 +324,7 @@ const inPage = {
             const r = indexedDB.open('terramentor-answers', 1);
             r.onupgradeneeded = () => r.result.createObjectStore('answers', { keyPath: 'id' });
             r.onerror = () => ok(null);
-            r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAllKeys(); all.onsuccess = () => { r.result.close(); ok(all.result); }; };
+            r.onsuccess = () => { r.result.ofTheSuite = true; const all = r.result.transaction('answers').objectStore('answers').getAllKeys(); all.onsuccess = () => { r.result.close(); ok(all.result); }; };
         });
         return { first, disk };
     },
@@ -466,6 +475,8 @@ scenario('a server that is slow', async (c) => {
     const giving = c.give(tab, a);
     await sleep(700);
     c.check('in the first moments nothing says that it waits', same(await tab.run(inPage.waiting), []) && same(await tab.run(inPage.all), [a.id]));
+    // What waits is sent now, and this one is on its way.
+    await tab.run(() => { dispatchEvent(new Event('online')); void t.sendWaiting(); });
     const got = await giving;
     const took = Date.now() - began;
     c.check('the screen goes on after two or three seconds', got.saved === false && got.stored === true && took > 2_000 && took < 8_000, { got, took });
@@ -521,6 +532,9 @@ scenario('a server that fails on one answer', async (c) => {
     g.rule = (r) => (r.id === worse.id ? { status: 500 } : 'pass');
     await c.give(tab, worse);
     const tries = () => g.sendsOf(worse.id).length;
+    await until(() => tries() === 2);
+    await tab.run(async () => { for (let i = 0; i < 5; i++) await t.sendWaiting(); await new Promise((ok) => setTimeout(ok, 1_500)); });
+    c.check('it is left in peace for some seconds, whatever else asks to send', tries() <= 3, tries());
     for (let n = tries(); n < 8; n = tries()) {
         await tab.run(() => { dispatchEvent(new Event('online')); });
         await until(() => tries() > n);
@@ -645,16 +659,27 @@ scenario('two tabs giving answers in the same moment', async (c) => {
 
 scenario('the page is left in the moment of the answer', async (c) => {
     const g = await c.device();
-    const leave = (a, keepalive) => { void t.giveAnswer(a, { keepalive }); location.href = '/blank'; };
-    const kept = await c.open(g), sent = await c.open(g);
+    const leave = (a) => { void t.giveAnswer(a); location.href = '/blank'; };
+    const sent = await c.open(g), other = await c.open(g);
     const now = minutes();
     c.expect(now);
-    await sent.run(leave, now.answer, true).catch(() => { });
+    // Another tab has as many requests open as a browser makes at once, so this one is not on the wire when its page is gone.
+    await other.go(g.url + '/blank');
+    g.rule = (r) => (r.path === '/api/hangs' ? { hold: new Promise(() => { }) } : 'pass');
+    await other.run(() => { for (let i = 0; i < 6; i++) void fetch('/api/hangs', { method: 'POST' }).catch(() => { }); });
+    await until(() => g.log.filter((r) => r.path === '/api/hangs').length === 6);
+    await sent.run((a) => addEventListener('pagehide', () => void t.giveAnswer(a, { keepalive: true })), now.answer);
+    await sent.close();
+    await sleep(500);
+    c.check('its page is gone before the browser has a connection for it', g.sendsOf(now.id).length === 0);
+    await other.close();
     c.check('with a connection the server has it, though the page never comes back', await until(() => now.held() === 1, 10_000));
+    // Its disk has not written the answer by the time it goes.
+    const kept = await c.open(g, 'disk=slow-writes');
     g.rule = GONE;
     const offline = feed();
     c.expect(offline);
-    await kept.run(leave, offline.answer, false).catch(() => { });
+    await kept.run(leave, offline.answer).catch(() => { });
     await sleep(500);
     await kept.go(g.url + '/');
     c.check('without one it is there when the page is opened again', (await kept.run(inPage.all)).includes(offline.id), await kept.run(inPage.all));
@@ -768,6 +793,30 @@ scenario('a page opened with no connection knows the clock from before', async (
     c.check('its answer says what the server\'s clock was, and how far off this one is', Math.abs(name?.offset + 7_200_000) < 3_000 && Math.abs(Date.now() - name?.contact) < 60_000, name);
 });
 
+scenario('a reply the browser had kept since yesterday', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    await tab.run(() => t.api.getBuild());
+    const day = new Date(Date.now() - DAY).toUTCString();
+    g.rule = (r) => (r.path === `/api/projects/${pid}/nodes` ? { status: 200, body: '[]', headers: { date: day, 'cache-control': 'private, max-age=60' } } : 'pass');
+    await tab.run((id) => t.api.getNodes(id).then(() => { }), pid);
+    const { contact } = await tab.run(() => t.lastClockReading());
+    c.check('does not say what the server\'s clock is', Math.abs(Date.now() - contact) < MIN, new Date(contact).toISOString());
+});
+
+scenario('a phone that is in another time zone when it sends', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'zone=Pacific/Auckland');
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    await c.give(tab, a);
+    await tab.go(`${g.url}/?zone=America/New_York`);
+    await c.back(g, tab);
+    await until(() => a.held() === 1);
+    c.check('the answer counts for the day it was where it was given', g.sendsOf(a.id).at(-1)?.zone === 'Pacific/Auckland', g.sendsOf(a.id).at(-1)?.zone);
+});
+
 scenario('two devices rate one card, and the first is heard last', async (c) => {
     const card = newCard();
     const start = cardOf(card);
@@ -844,6 +893,10 @@ for (const [title, query, stays] of [
     const took = Date.now() - began;
     c.check(stays ? 'the page says it is stored' : 'the page says it lasts as long as the page', got.every((r) => r.saved === false && r.stored === stays), got);
     c.check('…without keeping the learner waiting', took < 12_000, `${took} ms for two`);
+    const unkept = await tab.run(() => t.unkept);
+    c.check(stays ? '…and nobody is told that it is not' : '…and the learner is told so, for each', same(unkept, stays ? [] : all.map((a) => a.id)), unkept);
+    // Every other use of it fails, and the use after that is of a database opened again.
+    if (query === 'disk=lost') { const s = await tab.run(inPage.stored); c.check('…and it is on the disk, not only in localStorage', s.first.length === 0 && s.disk.length === all.length, s); }
     c.check('both are held', same(await tab.run(inPage.waiting), all.map((a) => a.id)));
     await tab.run(() => t.readAnswers());
     c.check('…also after the storages are read again', same(await tab.run(inPage.waiting), all.map((a) => a.id)), await tab.run(inPage.waiting));
@@ -854,6 +907,19 @@ for (const [title, query, stays] of [
     }
     await c.back(g, tab);
     c.check('back: they are sent, and gone', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+});
+
+scenario('a disk that stays silent', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'disk=silent&rest');
+    g.rule = GONE;
+    const all = Array.from({ length: 5 }, () => feed());
+    c.expect(...all);
+    const began = Date.now();
+    for (const a of all) await c.give(tab, a);
+    const took = Date.now() - began;
+    c.check('is not waited for again at every answer', took < 6_000, `${took} ms for five`);
+    await c.back(g, tab);
 });
 
 scenario('a disk that has no room for a while', async (c) => {
@@ -1085,8 +1151,15 @@ scenario('a card rated and taken back on a review screen, with no connection', a
     c.check('one taken back while a list loads is in it, unrated', same(during, [[back, 0]]), during);
     c.check('the screen gets its schedule back', same(scheduleOf(await tab.run(() => window.undone)), asItWas), await tab.run(() => window.undone));
     c.check('…and not its text, which may have been edited since', await tab.run(() => !('front' in window.undone) && !('back' in window.undone)));
+    // Composed by the server before the rating reached it, and here only after.
+    await tab.run((rows) => {
+        window.list = t.cardsAsRated(() => new Promise((ok) => { window.come = () => ok(rows); }), { due: true });
+        return new Promise((ok) => setTimeout(ok, 50));
+    }, [listed(kept), listed(back)]);
     await c.back(g, tab);
     c.check('back: both leave', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    const overtaken = await tab.run(async () => { window.come(); return (await window.list).map((r) => r.id); });
+    c.check('a card whose rating arrives while a list is on its way is not in that list again', same(overtaken, [back]), overtaken);
     c.check('the server has the one rating, once', logOf(kept).length === 1 && cardOf(kept).review_count === 1);
     c.check('…and the other card as it was', logOf(back).length === 0 && same(scheduleOf(cardOf(back)), asItWas), scheduleOf(cardOf(back)));
     const sent = g.sendsOf(one.name).at(-1)?.name;
@@ -1143,6 +1216,25 @@ scenario('minutes studied', async (c) => {
     release();
     c.check('…and the one under way arrives', await until(() => held(node) === 4), held(node));
 
+    // Two under way at once, and the reply to the first comes last.
+    const total = await shown();
+    let late;
+    g.rule = (r) => (r.path === '/api/study-time' && !late ? { reply: new Promise((ok) => { late = ok; }) } : 'pass');
+    await study(1);
+    await tab.run(() => { void t.flushStudyTime(); });
+    await until(() => held(node) === 5);
+    await study(1);
+    await leave();
+    await until(async () => held(node) === 6 && (await tab.run(inPage.all)).length === 1);
+    late();
+    await until(async () => (await tab.run(inPage.all)).length === 0);
+    c.check('two replies that cross: the page keeps the later total', [2, 2.5].includes((await shown()) - total), [total, await shown()]);
+    g.rule = (r) => (r.path === '/api/study-time' ? 'half' : 'pass');
+    await study(1);
+    await leave();
+    await until(async () => held(node) === 7 && (await tab.run(inPage.all)).length === 0);
+    c.check('…and counts minutes whose reply came apart on the way', [3, 3.5].includes((await shown()) - total), [total, await shown()]);
+
     g.rule = GONE;
     await tab.run(() => fetch('/api/build').catch(() => t.api.getBuild()).catch(() => { }));
     await until(() => tab.run(() => t.serverDown()));
@@ -1154,9 +1246,17 @@ scenario('minutes studied', async (c) => {
     const waiting = await tab.run(() => t.waitingAnswers().map((a) => a.body.entries.map((e) => e.uuid)));
     c.check('with no connection they wait, each naming its topic', waiting.length === 2 && waiting.flat().every((u) => u === uuidOf('nodes', node)), waiting);
     c.check('…and the page counts them all the same', [5, 5.5].includes((await shown()) - shownBefore), [shownBefore, await shown()]);
+    // What the half-minute timer does, with the page left open.
+    const kept = () => tab.run(() => t.flushStudyTime().then(() => t.waitingAnswers().length));
+    await study(1);
+    c.check('half a minute more is not one more entry each time', (await kept()) === 2, await kept());
+    await study(4);
+    c.check('…but after five minutes they are written down', (await kept()) === 3, await kept());
+    const three = await tab.run(inPage.waiting);
     await tab.go(g.url + '/');
     await tab.run(() => t.answersRead);
-    c.check('they are still there when the page is loaded again', (await tab.run(inPage.waiting)).length === 2);
+    const found = await tab.run(inPage.waiting);
+    c.check('they are still there when the page is loaded again', three.length === 3 && three.every((id) => found.includes(id)), { three, found });
     await open(other);
     await study(2);
     await leave();
@@ -1164,7 +1264,7 @@ scenario('minutes studied', async (c) => {
     db.prepare('UPDATE nodes SET uuid = ? WHERE id = ?').run(randomUUID(), other);
     await c.back(g, tab);
     c.check('back: they are all gone from the phone', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
-    c.check('the server has every minute once', held(node) === 9, held(node));
+    c.check('the server has every minute once', held(node) === 17, held(node));
     c.check('…and none on a topic that only has the number', held(other) === 0, held(other));
 });
 

@@ -421,17 +421,19 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     p.close();
 }
 {
-    // The start's send of a kept answer and a feed load run at once. The
-    // stream was composed before the send landed, so it serves the card again.
-    const race = async (status) => {
+    // The send of an answer, one kept from before or one given now, and a feed
+    // load run at once. The stream was composed before the send landed, so it
+    // serves the card again.
+    const race = async (status, now = false) => {
         let answerSend, answerFeed;
         const routes = {
             [CONSUME]: () => new Promise(r => { answerSend = () => r(status === 200 ? json({ ok: true, stats: STATS }) : json({ error: 'Card not found' }, status)); }),
             '/api/feed': () => new Promise(r => { answerFeed = () => r(json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true })); }),
         };
-        const p = page({ storage: { [KEPT_KEY]: JSON.stringify([keptFeed('race1', QCARD.key)]) }, routes });
+        const p = page({ storage: now ? {} : { [KEPT_KEY]: JSON.stringify([keptFeed('race1', QCARD.key)]) }, routes });
         await p.wait(50);
         let loading;
+        if (now) await p.g.act(async () => { void p.g.useStore.getState().consumeFeedCard(QCARD.key, keptFeed('race2', QCARD.key).payload); });
         await p.g.act(async () => { loading = p.g.useStore.getState().loadFeed(); });
         await p.wait(30);
         await p.g.act(async () => { answerSend?.(); });
@@ -446,9 +448,51 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     const refused = await race(404);
     check('a kept answer refused while the feed loads leaves its card open, not done',
         refused.fired && !refused.done, JSON.stringify(refused));
+    const gone = await race(404, true);
+    check('...and so does one given now, which is not kept after its refusal', gone.fired && !gone.done, JSON.stringify(gone));
     const saved = await race(200);
     check('control: one saved while the feed loads is done on the stream composed before it landed',
         saved.fired && saved.done, JSON.stringify(saved));
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- a feed composed before the answers that wait here ---');
+{
+    // The computer answers, and cannot write just now: what was given stays here
+    // while the stream comes in as it was without it.
+    const busy = () => json({ error: 'database is locked' }, 500);
+    const HOUR = 3600e3;
+    const iso = (t) => new Date(t).toISOString();
+    const flash = (id) => ({ key: `flashcard:${id}`, kind: 'flashcard', isNew: false, card: { id, front: 'f', back: 'b', project_id: 1, node_id: 5, state: 2, review_count: 2, stability: 3, next_review: iso(Date.now() - 48 * HOUR), last_reviewed: iso(Date.now() - 96 * HOUR) } });
+    const rated = (id, seq, next) => ({ id: `rating${id}`, seq, kind: 'rating', method: 'PUT', path: `/ai/flashcards/${id}`, subject: `card:${id}`, at: Date.now() - HOUR, body: { rating: 3 },
+        shown: { state: 2, stability: 9, review_count: 3, last_reviewed: iso(Date.now() - HOUR), next_review: next } });
+    const later = iso(Date.now() + 72 * HOUR), sooner = iso(Date.now() - 50 * 60e3);
+    const waiting = [
+        { id: 'asked1', seq: 1, kind: 'pre-questions', method: 'POST', path: '/feed/nodes/5/pre-questions', subject: 'pre-questions:5', body: { outcome: 'answered', items: [] } },
+        rated(31, 2, later), rated(32, 3, sooner),
+    ];
+    const preQuestions = [{ question: MCQ(0), ref: null }];
+    const items = [{ ...LCARD, preQuestions }, { ...LCARD, key: 'lesson:13', feedItemId: 13, nodeId: 6, preQuestions }, flash(31), flash(32), flash(33)];
+    const p = page({
+        storage: Object.fromEntries(waiting.map(a => [`terramentor.answer.${a.id}`, JSON.stringify(a)])),
+        routes: {
+            '/api/feed/nodes/5/pre-questions': busy, '/api/ai/flashcards/31': busy, '/api/ai/flashcards/32': busy,
+            '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items, exhausted: true }),
+        },
+    });
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    await p.wait(30);
+    const { feedCards, feedDone } = p.g.useStore.getState();
+    const of = (key) => feedCards.find(c => c.key === key);
+    check('fixture: the answers wait and the whole stream is in', p.kept().length === 3 && feedCards.length === items.length, `${p.kept().length} kept, ${feedCards.length} cards`);
+    check('opening questions answered here are not asked again', of('lesson:12') && !of('lesson:12').preQuestions, JSON.stringify(of('lesson:12')?.preQuestions));
+    check('control: another topic still asks its own', of('lesson:13')?.preQuestions?.length === 1, JSON.stringify(of('lesson:13')?.preQuestions));
+    check('a card rated here onto a later day is done, with the date of its rating', feedDone['flashcard:31'] && of('flashcard:31')?.card.next_review === later && of('flashcard:31').card.review_count === 3,
+        `${!!feedDone['flashcard:31']} ${of('flashcard:31')?.card.next_review}`);
+    check('a card rated here that is due again is asked again, from where its rating left it', !feedDone['flashcard:32'] && of('flashcard:32')?.card.next_review === sooner && of('flashcard:32').card.stability === 9,
+        `${!!feedDone['flashcard:32']} ${of('flashcard:32')?.card.next_review}`);
+    check('control: a card not rated here is as the computer sent it', !feedDone['flashcard:33'] && of('flashcard:33')?.card.review_count === 2, JSON.stringify(of('flashcard:33')?.card));
+    p.close();
 }
 
 // ---------------------------------------------------------------------------
