@@ -22,7 +22,7 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -273,6 +273,44 @@ check('...remembered on the device for the first paint (no names drawn, then dro
     && /patchThemeCache\(\{ phoneNavIconsOnly \}\)/.test(store), 'store.ts');
 check('...a device setting the server accepts (this phone, not every copy of the library)',
     /phone_nav_icons_only: client\('ui', bool\)/.test(schema) && /device: \[[\s\S]*'phone_nav_icons_only'/.test(schema) && /'phone_nav_icons_only'/.test(settingKeys));
+
+section('A course row\'s shorter names');
+{
+    const source = read('src/i18n/rowNames.ts');
+    const { rowName } = source
+        ? await import(`data:text/javascript;base64,${Buffer.from(esbuild.transformSync(source, { loader: 'ts', format: 'esm' }).code).toString('base64')}`)
+        : { rowName: (_l, _k, full) => ({ word: full, full: null, contained: false }) };
+    const KEYS = ['Study', 'Dashboard', 'Outline', 'Vault', 'Plan'];
+    const rowIn = (code) => {
+        const names = JSON.parse(read(`src/locales/${code}.json`));
+        return KEYS.map(k => ({ ...rowName(code, k, names[k]), name: names[k] }));
+    };
+    // Languages whose full names leave a 390px phone's row as bare icons, and the
+    // names that did not fit there: one of them back in full empties the row again.
+    const SHORTENED = { fr: 'Dashboard', ar: 'Dashboard', id: 'Vault,Plan', ja: 'Dashboard,Outline', vi: 'Dashboard,Vault,Plan' };
+    for (const code of Object.keys(SHORTENED)) {
+        const row = rowIn(code);
+        const cut = row.filter(n => n.word !== n.name);
+        check(`${code}: a name too long for the row has a shorter one, and the full one stays for a screen reader`,
+            KEYS.filter((_, i) => row[i].word !== row[i].name).join(',') === SHORTENED[code] && cut.every(n => [...n.word].length < [...n.name].length && n.full === n.name), row.map(n => n.word).join(' | '));
+        check(`${code}: five different names in the row`, new Set(row.map(n => n.word)).size === KEYS.length, row.map(n => n.word).join(' | '));
+    }
+    const others = readdirSync(join(root, 'src/locales')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).filter(c => !SHORTENED[c]);
+    const changed = others.filter(c => !rowIn(c).every(n => n.word === n.name && n.full === null));
+    check('every other language keeps its full names', others.length >= 15 && changed.length === 0, `${others.length} languages, changed: ${changed.join(',')}`);
+    check('a word the full name already says is not read twice ("Kế hoạch" in "Lập kế hoạch"); another word is read with it',
+        rowName('vi', 'Plan', 'Lập kế hoạch').contained === true && rowName('fr', 'Dashboard', 'Tableau de bord').contained === false
+        && /aria-hidden=\{name\.contained \|\| undefined\}>\{name\.word\}/.test(workspace) && /name\.contained \? name\.full : `, \$\{name\.full\}`/.test(workspace));
+    check('...a word that is only part of a longer one is read too ("Rencana" in "Rencanakan")',
+        rowName('id', 'Plan', 'Rencanakan').contained === false);
+    check('the row draws those names, Plan included, and says the full one to a screen reader in both its forms',
+        /<PhoneRowName name=\{rowNames\[i\]\}/.test(workspace) && /<PhoneRowName name=\{planName\}/.test(workspace)
+        && /if \(!shown\) return <span className="sr-only">\{name\.full \?\? name\.word\}/.test(workspace)
+        && /\{name\.full && <span className="sr-only">/.test(workspace));
+    check('the row measures the names it draws, and the wide row keeps the full ones',
+        /data-word=""[^>]*>\{rowNames\[i\]\.word\}/.test(workspace) && /useWordsFit\(rowGhostRef, `\$\{rowNames\.map/.test(workspace)
+        && /'sr-only sm:not-sr-only'\}>\{tab\.label\}/.test(workspace));
+}
 
 section('Out of the way of typing');
 {
