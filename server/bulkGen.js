@@ -178,7 +178,7 @@ export function cancelBulk() {
     return true;
 }
 
-/** Pause while a person is waiting on the model. Resolves when it's our turn. */
+/** Pause while any task that is not bulk runs or waits. Resolves when it's our turn. */
 async function waitForModel(j) {
     if (!tasks.interactiveActive(['bulk'])) return;
     j.waiting = true;

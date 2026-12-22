@@ -883,8 +883,8 @@ app.post('/api/ai/create-project', (req, res) => {
 
         send({
             phase: 'summary',
-            message: 'Generating course summary…',
-            messageKey: 'Generating course summary…',
+            message: 'Writing the course summary…',
+            messageKey: 'Writing the course summary…',
         });
 
         try {

@@ -421,7 +421,7 @@ export async function writeSections(ctx, catIdx, category) {
         phase: 'generating_elements',
         message: `Writing the sections of ${category.title}...`,
         messageKey: 'Writing the sections of “{{title}}”…',
-        params: { category: category.title },
+        params: { title: category.title },
         currentCategory: category.title,
         categoryIndex: catIdx,
         totalCategories: ctx.counts.categories,
@@ -546,7 +546,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
     if (subElements.length === 0) {
         send({
             phase: 'generating_sub_elements',
-            message: `Generating sub-elements for ${element.title}...`,
+            message: `Writing the topics of ${element.title}...`,
             messageKey: 'Writing the topics of “{{title}}”…',
             params: { title: element.title },
             currentElement: element.title,

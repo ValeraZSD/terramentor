@@ -34,11 +34,11 @@ export const SERVER_CREATION_MESSAGE_KEYS = [
     k("Checking the AI model..."),
     k('Model "{{model}}" is ready.'),
     k("Creating course…"),
-    k("Generating course summary…"),
+    k("Writing the course summary…"),
     k("Planning the phases…"),
-    k('Writing topics for "{{category}}"…'),
+    k('Writing the sections of “{{title}}”…'),
     k('Expanding "{{title}}"…'),
-    k('Writing details for "{{title}}"…'),
+    k('Writing the topics of “{{title}}”…'),
     k('Finding links for "{{title}}"…'),
     k("Picking up where it stopped"),
     k("Choosing the course size"),
@@ -105,7 +105,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
             } else {
                 message = event.messageKey
                     ? i18n.t(event.messageKey, event.params || undefined)
-                    : i18n.t("Generating course summary…");
+                    : i18n.t("Writing the course summary…");
                 status = 'running';
             }
             id = 'summary';
