@@ -60,7 +60,7 @@ const { syncIsOn, deviceId } = await import(B + 'syncChanges.js');
 const { isMaster, enableMaster } = await import(B + 'syncMaster.js');
 const { backupLibrary, backupMediaHashes, backupName, librarySummary } = await import(B + 'syncLibrary.js');
 const { sweepOrphanMedia } = await import(B + 'ankiImport.js');
-const { WIRE_PROTOCOL } = await import(B + 'syncWire.js');
+const { DECLARATION_DIGESTS, WIRE_PROTOCOL } = await import(B + 'syncWire.js');
 const { addDevice, deviceForToken, listDevices, removeDevice } = await import(B + 'devices.js');
 const { setSecret, deleteSecrets } = await import(B + 'secrets.js');
 const { startSync, returnPage } = await import(B + 'routes/sync.js');
@@ -603,6 +603,14 @@ console.log('--- large lines, a full library, a plan with no room ---');
     await A.idle();
     check('…but not every round while the same file waits', accountAsks, 1);
     A.net.hook = null;
+    // Only "no refusal" is room: an answer nobody knows, or one still on its way, is none.
+    for (const answer of ['over_plna', Promise.resolve(null), false]) {
+        globalThis.__room = () => answer;
+        A.driver.syncNow();
+        await A.idle();
+        check(`an answer about room that means nothing (${typeof answer}): the file stays here, held`,
+            [mediaStorage.exists(hash), A.status().files.localReasons], [false, { over_plan: 1 }]);
+    }
     globalThis.__room = null;
     A.driver.syncNow();
     await A.idle();
@@ -762,6 +770,12 @@ const E = desktop('E');
     check('a replace naming no account library is refused, nothing emptied',
         [blind.status, blind.body?.refused, masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get() === masterAfter, masterBackups()],
         [409, 'master_changed', true, 1]);
+    // A build this library cannot trade with replaces nothing either.
+    const replaceAs = (more) => post('/api/sync/replace', { protocol: WIRE_PROTOCOL, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], device: deviceId(A.db), master: masterAfter, ...more }, keyOf(A));
+    const untouched = () => [masterDb.prepare("SELECT value FROM sync_meta WHERE name = 'device'").pluck().get() === masterAfter, masterBackups(), masterSummary().courses];
+    for (const [why, more] of [['another protocol', { protocol: WIRE_PROTOCOL + 1 }], ['another declaration', { digest: 'x'.repeat(64) }], ['no declaration', { digest: undefined }]]) {
+        check(`a replace from a build with ${why}: update first, nothing emptied`, [(await replaceAs(more)).body?.refused, ...untouched()], ['update_needed', true, 1, 1]);
+    }
     // A summary that names no library: this computer does not ask to replace it.
     const G = desktop('G');
     course(G.db, 'Botany', 1, 1);
@@ -795,7 +809,7 @@ const E = desktop('E');
     A.driver.choose('account');
     await A.idle();
     check('it took the account\'s library', sameAsMaster(A), []);
-    check('one backup kept on the master, the newest', readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-')).length, 1);
+    check('one replace, one backup on the master', readdirSync(join(scratch, 'master')).filter(f => f.startsWith('before-sync-')).length, 1);
 
     // The replaced library had a picture (the plan section's file): the
     // backup names it, so the orphan sweep keeps it for a library put back.
@@ -838,10 +852,12 @@ console.log('--- old backups go, nothing else in the folder ---');
     writeFileSync(join(dir, 'before-sync-notes.db'), 'mine');
     const old = backupName(Date.parse('2026-01-01T00:00:00Z'));
     writeFileSync(join(dir, old), 'old');
+    writeFileSync(join(dir, `${old}.partial`), 'half');
     backupLibrary(lib, join(dir, backupName(Date.parse('2026-12-21T12:00:00Z'))));
     lib.close();
-    check('only older backups go: the library and other files stay',
-        readdirSync(dir).sort(), ['before-sync-2026-12-21T12-00-00-000Z.db', 'before-sync-library.db', 'before-sync-notes.db']);
+    // This library holds no course, so the older copy, which may, stays too.
+    check('only a half-written copy goes: the library, other files and the older backup stay',
+        readdirSync(dir).sort(), [old, 'before-sync-2026-12-21T12-00-00-000Z.db', 'before-sync-library.db', 'before-sync-notes.db']);
 }
 
 // ============================================================================

@@ -39,12 +39,12 @@ import { getSecret, setSecrets } from '../secrets.js';
 import { extension } from '../extension.js';
 import { getSetting } from '../settingsStore.js';
 import { baseLanguage, inLanguage, k } from '../clientError.js';
-import { extensionAuth, hasPasswordCredential, isAuthEnabled, isLocalRequest, ownerPresent } from '../auth.js';
+import { extensionAuth, fromThisComputer, hasPasswordCredential, isAuthEnabled, isLocalRequest, ownerPresent, passingStranger } from '../auth.js';
 import { isDesktop } from '../desktop.js';
 import { addComputer, computerForKey, removeDevice } from '../devices.js';
 import { deviceId, syncIsOn } from '../syncChanges.js';
 import { localEndpointFetch } from '../netSafety.js';
-import { enableMaster, isMaster, masterHello, masterPull, masterPush, numberPending, restartMaster } from '../syncMaster.js';
+import { checkTrade, enableMaster, isMaster, masterHello, masterPull, masterPush, numberPending, restartMaster } from '../syncMaster.js';
 import { masterFileGet, masterFilePut, masterFiles } from '../syncFiles.js';
 import { NEWS_FILE_NAME, markFor, newsOf, writeNews } from '../syncNews.js';
 import { backupLibrary, backupName, emptyLibrary, librarySummary } from '../syncLibrary.js';
@@ -133,10 +133,15 @@ const roomFor = (req) => (file) => {
     const ask = extension().syncFileRoom;
     if (typeof ask !== 'function') return null;
     const answer = ask(file, req);
-    return answer === 'over_plan' || answer === 'library_full' ? answer : null;
+    if (answer == null) return null;
+    // Only null takes the file: an answer nobody knows (a promise, a misspelt
+    // word) holds it on the computer, where nothing is lost.
+    return answer === 'library_full' ? answer : 'over_plan';
 };
 
 const json = express.json({ limit: '3mb' });
+// The one route that takes a body from a caller with no key yet.
+const claimJson = express.json({ limit: '16kb' });
 // One line larger than a push may be (a long text): the front desk lets it
 // through alone at a larger size.
 const aloneJson = express.json({ limit: '16mb' });
@@ -224,7 +229,7 @@ app.get('/api/sync/summary', syncAccess, (req, res) => {
 });
 
 // The person chose this computer's library over the account's: the account's
-// is saved whole beside the library (only the newest such copy is kept), then
+// is saved whole beside the library (the newest three such copies are kept), then
 // emptied, and the master starts again under a new id, so every other computer
 // connected to it asks its person again before it sends anything. A replace
 // that names another master (the library was replaced from elsewhere since
@@ -237,6 +242,10 @@ app.post('/api/sync/replace', syncAccess, json, (req, res) => {
     // they saw: another one there now, or none named, replaces nothing.
     const expect = req.body?.master;
     if (typeof expect !== 'string' || expect !== deviceId(db)) return res.status(409).json({ refused: 'master_changed' });
+    // A build this library cannot trade with replaces nothing: its own
+    // library could not go up into the emptied one.
+    const bad = checkTrade(db, req.body);
+    if (bad) return res.json(bad);
     const file = backupLibrary(db, join(dirname(DB_PATH), backupName()));
     db.transaction(() => {
         emptyLibrary(db);
@@ -244,7 +253,8 @@ app.post('/api/sync/replace', syncAccess, json, (req, res) => {
     })();
     newsText = null;
     writeNewsNow();
-    res.json({ backup: basename(file) });
+    // The id it goes on under: the computer's first round finds another one there, or this.
+    res.json({ backup: basename(file), master: deviceId(db) });
 });
 
 app.get('/api/sync/news', syncAccess, (req, res) => {
@@ -262,7 +272,7 @@ app.post('/api/sync/disconnect', syncAccess, (req, res) => {
     res.status(204).end();
 });
 
-app.post('/api/sync/connect/claim', json, (req, res) => {
+app.post('/api/sync/connect/claim', claimJson, (req, res) => {
     const { code, verifier, device } = req.body ?? {};
     if (!isUuid(device)) return res.status(400).json({ refused: 'bad_value', detail: 'a device is named by a lowercase uuid' });
     const offer = offers.take({ code, verifier });
@@ -273,11 +283,14 @@ app.post('/api/sync/connect/claim', json, (req, res) => {
     res.json({ key, account: { label: null }, master: { name: cleanName(hostname()) } });
 });
 
-// The browser's way back to a computer that is connecting (desktop end).
+// The browser's way back to a computer that is connecting (desktop end). Only
+// from a browser on this computer: it is the one that was opened. A phone that
+// reads the library over the network could otherwise end a hand-over it saw
+// begin, with a code from an account of its own.
 app.get('/api/sync-client/return', wrap(async (req, res) => {
     const q = req.query;
     const one = (v) => (typeof v === 'string' ? v : null);
-    const result = driver
+    const result = driver && fromThisComputer(req)
         ? await driver.finishConnect({ code: one(q.code), state: one(q.state), error: one(q.error) })
         : { ok: false, reason: 'unknown' };
     res.set({
@@ -293,16 +306,18 @@ export const masterRoutes = app.takeRoutes();
 
 // ---- behind the password ----------------------------------------------------------------
 
+// Giving a computer a key gives it the whole library: the owner's to do.
+const mayGiveKeys = (req) => ownerPresent(req) && !passingStranger(req);
+
 // The self-hosted master's own connect page (src: ConnectPage) asks these.
 // `owner`: whether this browser may press Connect (the offer below asks the same),
 // so the page greys the button out before the press instead of failing at it.
 app.get('/api/sync/connect/info', (req, res) => {
-    res.json({ available: !connectedAsComputer(), owner: ownerPresent(req), name: cleanName(hostname()) });
+    res.json({ available: !connectedAsComputer(), owner: mayGiveKeys(req), name: cleanName(hostname()) });
 });
 
 app.post('/api/sync/connect/offer', (req, res) => {
-    // Giving a computer a key gives it the whole library: the owner's to do.
-    if (!ownerPresent(req)) return res.status(403).json({ refused: 'owner_only' });
+    if (!mayGiveKeys(req)) return res.status(403).json({ refused: 'owner_only' });
     const { challenge, state, name } = req.body ?? {};
     const back = req.body?.return;
     if (!returnAddressOk(back)) return res.status(400).json({ refused: 'bad_return' });
@@ -327,13 +342,22 @@ const withDriver = (fn) => wrap(async (req, res) => {
     res.json(await fn(req));
 });
 
-app.get('/api/sync-client/state', withDriver((req) => ({ ...driver.status(), ...where(req) })));
+// The connect page's address holds what ends the hand-over (its state and
+// challenge), and only the computer's own browser can use it: no other reader
+// of the state gets it.
+const stateFor = (req, state) => {
+    const { onComputer, mayPress } = where(req);
+    const handover = state.handover && !onComputer ? { ...state.handover, page: null } : state.handover;
+    return { ...state, handover, onComputer, mayPress };
+};
+
+app.get('/api/sync-client/state', withDriver((req) => stateFor(req, driver.status())));
 app.post('/api/sync-client/connect', withDriver((req) => driver.beginConnect({ address: typeof req.body?.address === 'string' ? req.body.address : null })));
-app.post('/api/sync-client/cancel', withDriver((req) => ({ ...driver.cancelConnect(), ...where(req) })));
+app.post('/api/sync-client/cancel', withDriver((req) => stateFor(req, driver.cancelConnect())));
 app.post('/api/sync-client/choose', withDriver((req) => driver.choose(req.body?.keep)));
 app.post('/api/sync-client/now', withDriver(() => driver.syncNow()));
 app.post('/api/sync-client/focus', withDriver(() => { driver.focus(); return { ok: true }; }));
-app.post('/api/sync-client/disconnect', withDriver(async (req) => ({ ...(await driver.disconnect()), ...where(req) })));
+app.post('/api/sync-client/disconnect', withDriver(async (req) => stateFor(req, await driver.disconnect())));
 app.get('/api/sync-client/kept', withDriver(() => ({ kept: driver.kept() })));
 app.delete('/api/sync-client/kept/:id', withDriver((req) => ({ ok: driver.forgetKept(req.params.id) })));
 

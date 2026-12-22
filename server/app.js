@@ -476,6 +476,13 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // The embeddings provider decides where document text goes; switching the
     // feature on or naming its model does not.
     app.use('/api/embeddings/settings', freshPasswordWhen(req => writes(req) && req.body?.provider !== undefined));
+    // A computer's key reads and writes the whole library until it is removed,
+    // so giving one out asks as admitting a phone does; and connecting this
+    // library, or choosing which of two libraries to keep, sends it to a server
+    // or replaces it.
+    app.use('/api/sync/connect/offer', freshPasswordWhen(writes));
+    app.use('/api/sync-client/connect', onTheComputer, freshPasswordWhen(writes));
+    app.use('/api/sync-client/choose', onTheComputer, freshPasswordWhen(writes));
     if (desktop) app.use(desktop.protectedRouter);
     // Connecting this library to an account, choosing which library to keep,
     // and disconnecting are the computer's to decide; a phone reads the state.
