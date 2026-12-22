@@ -560,7 +560,7 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
         </div>
     );
     return (
-        <div ref={ref} data-change-pair className={cx('border-y border-line', wide && 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
+        <div ref={ref} data-change-pair className={cx('border-b border-line', wide && 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
             {side(0, wide ? 'px-3 pt-1 pb-3 pe-5' : 'px-3 pt-1 pb-4')}
             <PairSeam wide={wide} flow={0} tallNames={false} />
             {side(1, wide ? 'px-3 pt-1 pb-3 ps-5' : 'px-3 pt-4 pb-3')}
@@ -678,7 +678,7 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
         >
             {/* What was asked for and refused, before the pair: read after
                 it, the pair had already promised the missing icon. */}
-            <div className="px-3 pt-2 space-y-2 empty:hidden">
+            <div className="px-3 pt-2.5 space-y-2 empty:hidden">
                 {proposal.refused.map(r => (
                     <p key={r.field}><ActionState tone="warning">
                         {r.field === 'icon' ? t("“{{value}}” is not one of the app's icons, so the icon stays as it is.", { value: r.value })
@@ -690,9 +690,7 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
             {/* Every field refused: the notes above say so, and an empty pair
                 would promise a change. */}
             {rows.length > 0 && (
-                <div className="mt-2">
-                    <ChangePair applied={change.outcome?.state === 'applied'} rows={rows} />
-                </div>
+                <ChangePair applied={change.outcome?.state === 'applied'} rows={rows} />
             )}
             <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {'status' in proposal.changes && nextStatus !== String(was('status')) && nextStatus !== 'active' && (
@@ -743,9 +741,7 @@ function TopicChangePreview({ proposal, label, turnKey, index }: { proposal: Top
     const was = change.outcome?.state === 'applied' ? change.outcome.before.title : change.current.title;
     return (
         <ActionBlock icon={Pencil} heading={t("Rename a topic in {{course}}", { course: label.projectName })}>
-            <div className="mt-2">
-                <ChangePair applied={change.outcome?.state === 'applied'} rows={[titleRow(String(was ?? ''), proposal.title)]} />
-            </div>
+            <ChangePair applied={change.outcome?.state === 'applied'} rows={[titleRow(String(was ?? ''), proposal.title)]} />
             <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {change.note && <StaleNote text={change.note} />}
                 {change.outcome?.state === 'undone' && !!change.outcome.kept?.length && (
@@ -1124,7 +1120,7 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
                 : t("Suggested changes to the outline of “{{course}}”", { course })}
         >
             {steps.some(s => s.ok) && (
-                <div className="mt-2 border-y border-line px-3 py-2">
+                <div className="border-b border-line px-3 py-2">
                     {(() => {
                         const tree = outlineTree(steps);
                         return <OutlineTreeItems items={tree.items} applied={applied} explained={firstSkips(treeOrder(tree))} />;
@@ -1145,7 +1141,7 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
             </div>
             <div className="pt-3 empty:hidden">
                 <ApplyFoot
-                    outcome={outcome} stale={!!note} busy={busy} inPlace={false} canApply={applied || !!current?.steps.some(s => s.ok)}
+                    outcome={outcome} stale={!!note} busy={busy} inPlace={false} canApply={applied || busy || !!current?.steps.some(s => s.ok)}
                     onApply={apply} onUndo={undo}
                     applyLabel={t("Apply")} appliedLabel={t("Applied")}
                 />

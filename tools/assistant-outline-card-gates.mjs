@@ -325,6 +325,17 @@ console.log('--- 5. drawn again after a reload ---');
     const m = await mount('601');
     check('an applied change on record is shown as applied, with Undo', !!button(m.host, 'Undo') && /Changed the outline of “Spanish for travel”/.test(m.host.textContent));
     check('...from the record\'s steps, without asking for a new plan', previews === 0 && stepsShown(m.host) === done.map(s => `${s.op}:yes`).join(' '), `previews ${previews}`);
+    // Undo reads a new plan first: the button pressed waits for it, never leaves.
+    let planned;
+    globalThis.__api.undoAssistantEdit = async () => ({ restored: ['outline'], kept: [] });
+    globalThis.__api.previewAssistantOutline = () => new Promise(r => { planned = () => r(PLAN); });
+    const pressed = button(m.host, 'Undo');
+    pressed.focus();
+    await press(m.host, 'Undo');
+    check('...Undo keeps its button, and the focus on it, while the new plan is read', pressed.isConnected && document.activeElement === pressed && pressed.getAttribute('aria-busy') === 'true', m.host.textContent.slice(-120));
+    await act(async () => { planned(); });
+    await wait(40);
+    check('...and it is Apply again once the plan is there', button(m.host, 'Apply again') === pressed && document.activeElement === pressed);
     m.done();
 }
 

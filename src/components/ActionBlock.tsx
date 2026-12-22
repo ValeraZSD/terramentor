@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, Check, Loader2, RotateCcw, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Check, Loader2, RotateCcw, RotateCw, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { cx } from './ui/vocabulary';
@@ -22,7 +22,7 @@ export function ActionBlock({ icon: Icon, heading, children, ...data }: {
     return (
         <div data-action-block {...data} className="isolate rounded-xl border border-line bg-surface">
             {/* Wraps, never cut: the course or topic it names is what the change is about. */}
-            <div className="flex items-start gap-2 px-3 pt-2.5 text-help text-muted">
+            <div className="flex items-start gap-2 border-b border-line px-3 py-2.5 text-help text-muted">
                 <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
                 <span dir="auto" className="min-w-0 break-words">{heading}</span>
             </div>
@@ -59,9 +59,9 @@ export function ActionState({ tone = 'calm', plain = false, children }: {
  */
 export function ActionFoot({ state, children, inset = true }: { state?: ReactNode; children?: ReactNode; inset?: boolean }) {
     return (
-        <div data-action-foot className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 empty:hidden', inset && 'px-3 pb-3')}>
-            {/* Always here, so a screen reader hears its words change. */}
-            <div role="status" className="min-w-0 flex-[1_1_9rem] empty:hidden">{state}</div>
+        <div data-action-foot className={cx('relative flex flex-wrap items-center gap-x-3 gap-y-2', inset && 'px-3 pb-3')}>
+            {/* Always here and never display:none, so a screen reader hears its words change. */}
+            <div role="status" className="min-w-0 flex-[1_1_9rem] empty:sr-only">{state}</div>
             {children && <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">{children}</div>}
         </div>
     );
@@ -94,7 +94,9 @@ export function ActionToggle({ done, again = false, busy = false, disabled, icon
     const { t } = useTranslation();
     const redo = againLabel ?? t("Apply again");
     const words = done ? t("Undo") : again ? redo : label;
-    const Mark = busy ? Loader2 : done ? RotateCcw : Icon;
+    // Undo and its way back mirror each other; a tick on "Apply again" would
+    // be the tick that says "Applied".
+    const Mark = busy ? Loader2 : done ? RotateCcw : again ? RotateCw : Icon;
     const mark = <Mark className={cx('w-3.5 h-3.5 shrink-0', busy && 'animate-spin')} aria-hidden="true" />;
     const said = <>{words}{describe && <span className="sr-only"> · {describe}</span>}</>;
     return (
