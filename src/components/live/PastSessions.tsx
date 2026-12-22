@@ -68,14 +68,14 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                                 <p className="shrink-0 text-sm tabular-nums text-strong">{usd(s.usd)}</p>
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                                <p className="text-sm text-secondary">{parts.join(' · ')}</p>
+                                <p className="text-sm text-muted">{parts.join(' · ')}</p>
                                 {s.recorded && <Button size="sm" variant="neutral" onClick={() => setOpen(s)}>{t("Open record")}</Button>}
                             </div>
                         </li>
                     );
                 })}
             </ul>
-            <p className="mt-1 text-sm text-secondary">{t("Costs are worked out from Google's prices. Your Google bill is the exact figure.")}</p>
+            <p className="mt-1 text-sm text-muted">{t("Costs are worked out from Google's prices. Your Google bill is the exact figure.")}</p>
             {open && (
                 <RecordDialog
                     id={open.id}

@@ -77,14 +77,14 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
                     className="w-full rounded-lg border border-line" />
             );
             case 'mark': return <p className="text-normal">{t("Marked: {{what}}", { what: e.mark.why || e.mark.text || markName(e.mark.kind) })}</p>;
-            case 'clear': return <p className="text-secondary">{t("Cleared its marks")}</p>;
+            case 'clear': return <p className="text-muted">{t("Cleared its marks")}</p>;
             case 'note': return <p className="text-normal">{t("Noted: {{text}}", { text: e.text })}</p>;
-            case 'look': return <p className="text-secondary">{t("Looked closer at part of the window")}</p>;
+            case 'look': return <p className="text-muted">{t("Looked closer at part of the window")}</p>;
             case 'state':
-                if (e.level) return <p className="text-secondary">{t("Speaks up: {{level}}", { level: levelName(e.level) })}</p>;
-                if (e.state === 'paused') return <p className="text-secondary">{t("Paused")}</p>;
-                if (e.state === 'live') return <p className="text-secondary">{t("Resumed")}</p>;
-                if (e.state === 'ended') return <p className="text-secondary">{t("Ended")}</p>;
+                if (e.level) return <p className="text-muted">{t("Speaks up: {{level}}", { level: levelName(e.level) })}</p>;
+                if (e.state === 'paused') return <p className="text-muted">{t("Paused")}</p>;
+                if (e.state === 'live') return <p className="text-muted">{t("Resumed")}</p>;
+                if (e.state === 'ended') return <p className="text-muted">{t("Ended")}</p>;
                 return null;
         }
     };
@@ -104,9 +104,9 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
         >
             {deleteFailed && <p role="alert" className="mb-3 text-sm text-danger">{t("The record was not deleted. Try again.")}</p>}
             {failed ? (
-                <p className="py-10 text-center text-secondary">{t("This record could not be opened.")}</p>
+                <p className="py-10 text-center text-muted">{t("This record could not be opened.")}</p>
             ) : !entries ? (
-                <div className="flex flex-col items-center gap-3 py-10 text-secondary" aria-busy="true">
+                <div className="flex flex-col items-center gap-3 py-10 text-muted" aria-busy="true">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                     <p>{t("Opening the record")}</p>
                 </div>
