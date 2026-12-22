@@ -133,7 +133,13 @@ async function lastResult(): Promise<UpdateResult | null> {
     try { return (await (await ask('/api/updates'))!.json()).install?.result ?? null; } catch { return null; }
 }
 
-type Outcome = { arrived: true } | { arrived: false; result: UpdateResult | null };
+/** The version that answers has a newer page than this one. */
+async function pageIsOld(): Promise<boolean> {
+    const build = await ask('/api/build').then((r) => (r?.ok ? r.json() : null)).catch(() => null);
+    return !!build?.buildId && build.buildId !== ownBuildId();
+}
+
+type Outcome = { arrived: true } | { arrived: false; result: UpdateResult | null; stuck?: true };
 
 /** Ask until the new version answers, the old one says it stayed, or
  *  `givenUp` says the person stopped waiting. */
@@ -164,6 +170,9 @@ async function follow({ version, from, before, started, givenUp }: { version: st
         }
         const film = window.terramentorMoment;
         const waited = Date.now() - started;
+        // No film, no Close button: the wait ends by itself, and the app's own
+        // check for a new version takes over from here.
+        if (waited > STUCK_MS && !film?.active) return { arrived: false, result: null, stuck: true };
         if (waited > STUCK_MS) film?.say(stuckLine(), i18n.t("Close"), () => { gaveUp = true; });
         else if (waited > SLOW_MS) film?.say(i18n.t("Still working on it. This can take a few minutes. Your progress is safe."));
         await pause(ASK_MS);
@@ -208,11 +217,12 @@ async function goToNewVersion(): Promise<never> {
  * when it said nothing or the person stopped waiting. `stayed` runs first, with
  * the film still over the page: what is under it is brought up to date there,
  * so the film never leaves to show a window that then changes. `closed`: the
- * person stopped waiting, so whether it failed is not known.
+ * person stopped waiting, so whether it failed is not known. `stuck`: the wait
+ * ended with no film to say so, and this is what to tell them.
  */
 export async function runUpdate({ version, shownVersion, from, before, simple, stayed }: {
     version: string; shownVersion: string; from: string | null; before: string | null; simple: boolean;
-    stayed?: (result: UpdateResult | null, closed: boolean) => Promise<void>;
+    stayed?: (result: UpdateResult | null, closed: boolean, stuck: string | null) => Promise<void>;
 }): Promise<UpdateResult | null> {
     running = true;
     gaveUp = false;
@@ -224,7 +234,8 @@ export async function runUpdate({ version, shownVersion, from, before, simple, s
     });
     const outcome = await follow({ version, from, before, started: Date.now(), givenUp: () => gaveUp });
     if (outcome.arrived) return goToNewVersion();
-    if (stayed) await within(ANSWER_MS, stayed(outcome.result, gaveUp));
+    const stuck = outcome.stuck ? stuckLine() : null;
+    if (stayed) await within(ANSWER_MS, stayed(outcome.result, gaveUp, stuck));
     if (film) await film.leave(true);
     over();
     return outcome.result;
@@ -247,17 +258,17 @@ export function finishUpdateMoment(shown: Promise<void>): void {
         if (phase === 'installing') {
             const outcome = await follow({ version, from, before, started, givenUp: () => gaveUp });
             if (outcome.arrived) {
-                const build = await ask('/api/build').then((r) => (r?.ok ? r.json() : null)).catch(() => null);
-                if (build?.buildId && build.buildId !== ownBuildId()) return goToNewVersion();
+                if (await pageIsOld()) return goToNewVersion();
             } else quiet = true;
         }
         await shown;
         // The app's own start is over: the wave does not share the first
         // second with it.
         await new Promise<void>((r) => { if ('requestIdleCallback' in window) requestIdleCallback(() => r(), { timeout: 1_500 }); else setTimeout(r, 300); });
-        // Said only when the server that answers IS the version asked for.
+        // Said only when the server that answers IS the version asked for, and
+        // this page is that version's own, not one kept from before.
         const who = quiet ? 'away' : await within(ANSWER_MS, whoAnswers());
-        const done = typeof who === 'object' && who?.version === version;
+        const done = typeof who === 'object' && who?.version === version && !await pageIsOld();
         await looking();
         // `?.`: a page can be given the film of the version before.
         if (done) film.finish?.(i18n.t("Updated"), `Terramentor ${version}`);

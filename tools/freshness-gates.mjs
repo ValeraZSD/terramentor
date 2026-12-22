@@ -1077,8 +1077,9 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     const realNow = Date.now;
     /** Press Restart on a page that knows `from`; `server(n)` is the n-th answer to "which version?" (null: away, an object: that body with a 403).
      *  `resumed`: the page was loaded by hand in the middle of it instead, or (`phase` 'reloading') is the new version's own.
-     *  `hidden`: nobody is looking at the tab until the film has been waiting for them. `oldFilm`: it cannot do `finish` yet. */
-    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing', hidden = false, oldFilm = false }) => {
+     *  `hidden`: nobody is looking at the tab until the film has been waiting for them. `oldFilm`: it cannot do `finish` yet.
+     *  `noFilm`: its file never came. `page`: the build this page was loaded from. */
+    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing', hidden = false, oldFilm = false, noFilm = false, page: ownBuild = phase === 'reloading' ? 'the-new-build' : 'the-old-build' }) => {
         const seen = { pings: 0, whileHidden: null, asked: 0, last: undefined, reloadedOn: [], film: [], said: [], queued: [] };
         const film = {
             active: false, record: null, ready() { },
@@ -1091,12 +1092,15 @@ console.log('\n--- installing an update ends in one load of the new version ---'
         const leave = film.leave;
         film.leave = async () => { await leave(); filmLeft('left'); };
         const looks = new Set();
-        const page = { visibilityState: hidden ? 'hidden' : 'visible', addEventListener: (_, f) => looks.add(f), removeEventListener: (_, f) => looks.delete(f) };
+        const page = {
+            querySelector: () => ({ getAttribute: () => ownBuild }),
+            createElement: () => ({ remove() { } }), head: { appendChild: (script) => queueMicrotask(() => script.onerror()) },
+            visibilityState: hidden ? 'hidden' : 'visible', addEventListener: (_, f) => looks.add(f), removeEventListener: (_, f) => looks.delete(f) };
         globalThis.document = page;
         globalThis.__pinged = () => { seen.pings++; };
         let loaded = () => { };
         const load = new Promise((r) => { loaded = r; });
-        globalThis.window = { terramentorMoment: film, location: { reload: () => { seen.reloadedOn.push(seen.last); loaded('loaded'); } } };
+        globalThis.window = { terramentorMoment: noFilm ? undefined : film, location: { reload: () => { seen.reloadedOn.push(seen.last); loaded('loaded'); } } };
         globalThis.location = { hostname: 'pc.example' };
         Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
         globalThis.fetch = async (path) => {
@@ -1104,11 +1108,25 @@ console.log('\n--- installing an update ends in one load of the new version ---'
             if (path === '/api/updates') return { ok: true, status: 200, json: async () => ({ install: { result: result(seen.asked) } }) };
             return { ok: true, status: 200, text: async () => '<html></html>', json: async () => (path === '/api/build' ? { buildId: 'the-new-build' } : {}) };
         };
-        // A clock a hundred times fast, waits and time of day alike: the
-        // questions are 700 ms apart and the longest wait is three minutes.
-        const zero = realNow();
-        globalThis.setTimeout = (fn, ms, ...a) => realTimeout(fn, ms / 100, ...a);
-        Date.now = () => zero + (realNow() - zero) * 100;
+        // The clock stands still until the test moves it to the next timer
+        // that is due, once everything that needs no time has run.
+        let now = Date.UTC(2026, 0, 5, 9);
+        let timers = [];
+        globalThis.setTimeout = (fn, ms = 0, ...a) => { timers.push({ at: now + ms, run: () => fn(...a) }); };
+        Date.now = () => now;
+        /** Move the clock until `done()`, or for `ms`. */
+        const run = async (done, ms = 10 * 60_000) => {
+            const until = now + ms;
+            for (;;) {
+                await new Promise((r) => setImmediate(r));
+                if (done()) return true;
+                const next = timers.reduce((a, b) => (!a || b.at < a.at ? b : a), null);
+                if (!next || next.at > until) { now = until; return false; }
+                timers = timers.filter((t) => t !== next);
+                now = Math.max(now, next.at);
+                next.run();
+            }
+        };
         try {
             const { runUpdate, finishUpdateMoment, afterUpdateMoment } = await import(`${pathToFileURL(outfile).href}?run=${Math.random()}`);
             let stayed = new Promise(() => { });
@@ -1120,14 +1138,17 @@ console.log('\n--- installing an update ends in one load of the new version ---'
             afterUpdateMoment(() => seen.queued.push('ran'));
             if (hidden) {
                 // Until it waits for the person, or has left without them.
-                while (!looks.size && film.active) await new Promise((r) => realTimeout(r, 5));
+                await run(() => looks.size || !film.active);
                 seen.whileHidden = [...seen.film];
                 page.visibilityState = 'visible';
                 [...looks].forEach((f) => f());
             }
-            seen.end = await Promise.race([stayed, load, ...(phase === 'reloading' ? [left] : []), new Promise((r) => realTimeout(() => r('HUNG'), 5000))]);
+            let ended = false;
+            seen.end = 'HUNG';
+            void Promise.race([stayed, load, ...(phase === 'reloading' ? [left] : [])]).then((end) => { seen.end = end; ended = true; });
+            await run(() => ended);
             // A second load would come within the next polls: ten seconds of them.
-            await new Promise((r) => realTimeout(r, 100));
+            await run(() => false, 10_000);
         } finally { globalThis.setTimeout = realTimeout; Date.now = realNow; delete globalThis.document; delete globalThis.__pinged; }
         return seen;
     };
@@ -1142,6 +1163,8 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     check('the new version says it is there before the film leaves, and loads nothing more', [after.reloadedOn, after.film], [[], ['Updated: Terramentor 1.11.0', 'leave']]);
     const other = await install({ from: '1.10.0', server: () => '1.10.0', resumed: true, phase: 'reloading' });
     check('...but not while another version is the one answering', other.film, ['leave']);
+    const kept = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', page: 'the-old-build' });
+    check('...nor while this page is still the version before', [kept.film, kept.queued], [['leave'], ['ran']]);
     const away = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', hidden: true });
     check('...and to someone in another tab once they are back', [away.whileHidden, away.film], [[], ['Updated: Terramentor 1.11.0', 'leave']]);
     const older = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', oldFilm: true });
@@ -1160,9 +1183,12 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     check('...also in a tab that knows an even older version', [oldBack.reloadedOn, oldBack.end?.reason], [[], 'why']);
     const silent = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null) });
     check('the old version back with no word about it ends the wait', [silent.reloadedOn, silent.end], [[], null]);
-    check('...and the window is told so, to say it', silent.stayed, [null, false]);
+    check('...and the window is told so, to say it', silent.stayed, [null, false, null]);
     const never = await install({ from: '1.10.0', server: (n) => (n <= 2 ? '1.10.0' : null) });
     check('a server that stays away: no load, and each longer wait is said, with the progress safe', [never.reloadedOn, never.said.length, never.said.every((s) => s.includes('Your progress is safe.'))], [[], 2, true]);
+    check('...and it can be waited for as long as the person likes', never.end, 'HUNG');
+    const blind = await install({ from: '1.10.0', server: (n) => (n <= 2 ? '1.10.0' : null), noFilm: true });
+    check('...but with no film to close, the wait ends by itself, says so, and what was held back runs', [blind.end, blind.stayed?.[2]?.includes('Your progress is safe.'), blind.queued], [null, true, ['ran']]);
 }
 
 {

@@ -113,7 +113,9 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                 simple,
                 // Still the old version: back to Ready, saying why, so Restart
                 // can be pressed again once the cause is fixed.
-                stayed: async (result, closed) => {
+                stayed: async (result, closed, stuck) => {
+                    // Nobody answers, so there is nothing to ask first.
+                    if (stuck) { setRestartError(stuck); return; }
                     await refresh();
                     const latest = useStore.getState().updateStatus;
                     // No word from the updater is still an update that did not go in.
