@@ -2904,13 +2904,14 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     dropRequeuedFeedCards: (key) => {
-        // Only copies of THIS rating: a copy's own requeue key starts with it
-        // too, and is dropped with it. A copy already rated cannot be here:
-        // that rating changed the card, so the server refused the undo first.
+        // Only the copy THIS rating put there, and only while it is unrated: a
+        // rating given on a copy stands, and so does what that one put further
+        // down (`…-again1-again2`).
         const prefix = `${key}-again`;
-        set(state => state.feedCards.some(c => c.key.startsWith(prefix))
-            ? { feedCards: state.feedCards.filter(c => !c.key.startsWith(prefix)) }
-            : {});
+        set((state) => {
+            const left = state.feedCards.filter(c => !(c.key.startsWith(prefix) && /^\d+$/.test(c.key.slice(prefix.length)) && !state.feedDone[c.key]));
+            return left.length < state.feedCards.length ? { feedCards: left } : {};
+        });
     },
 
     updateFeedStats: (stats) => {

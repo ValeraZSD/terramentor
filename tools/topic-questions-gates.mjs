@@ -180,7 +180,13 @@ globalThis.__api = {
     streamGenerateFlashcards: () => new Promise(r => { finishCards = r; }),
     deleteQuiz: async (id) => { deleted.push(['quiz', id]); },
     deleteFlashcard: async (id) => { deleted.push(['card', id]); cards = cards.filter(c => c.id !== id); },
-    updateFlashcard: async (id, update) => { written.push(id); sent.push([id, update]); return { id, ...update }; },
+    sendAnswer: async (answer, header, said) => {
+        const id = Number(answer.path.split('/').pop());
+        written.push(id);
+        sent.push([id, answer.body]);
+        said('recorded');
+        return { id, ...answer.body };
+    },
 };
 require(outfile);
 const act = globalThis.__act;

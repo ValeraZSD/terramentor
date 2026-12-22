@@ -1,24 +1,25 @@
 #!/usr/bin/env node
 /**
- * tools/offline-answers-gates.mjs — what a learner answers while the computer
- * cannot be reached is kept, or held back before it is lost; never dropped.
+ * tools/offline-answers-gates.mjs — what the screens show and send when a
+ * learner answers while the computer cannot be reached.
  *
  *   node tools/offline-answers-gates.mjs [--root DIR]
  *
  * A phone keeps its page after the computer behind it went to sleep. The line
  * under the header (connection-line-gates.mjs) says why every request fails;
- * this suite is about the answers given meanwhile:
+ * this suite is about the answers given meanwhile, as the screens show them.
+ * How they are kept and sent is waiting-answers-gates.mjs.
  *
  * - a feed question answered, or a lesson part marked read, says it is not
  *   saved yet; the answer survives a remount and a reload, and is sent by
- *   itself, with the attempt id of its first send, once the computer answers
- *   (and on the next start);
- * - flashcard ratings are greyed out (no toast per press), and a rating whose
- *   write failed is sent again unchanged, so a review that did land is not
- *   counted twice; the full-screen review and the drill say why themselves,
- *   since they cover the header;
- * - a drill round whose save got no answer is kept and sent later, with one
- *   id, and a typed drill answer is not sent to a checker that is gone;
+ *   itself, once, under one name, when the computer answers (and on the next
+ *   start); one the server will not take is said, and never given up in silence;
+ * - cards are rated all the same, in the feed and in the full-screen review,
+ *   and a rating is taken back all the same; the screen says it is not saved
+ *   yet. The full-screen review and the drill say why themselves, since they
+ *   cover the header;
+ * - a drill round is kept and sent later, with one id, and a typed drill
+ *   answer is not sent to a checker that is gone;
  * - a mastery check whose save got no reply keeps that sitting (same attempt
  *   id, answers as sent) until a reply comes;
  * - an update's reload waits while answers are open on a screen;
@@ -33,8 +34,7 @@
  * new page holding the same localStorage.
  *
  * --root runs the same cases against another checkout's sources (a worktree
- * of the base branch): before the fix the keeping, greying and resending
- * cases fail.
+ * of the base branch): there the cases about ratings fail.
  */
 import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -124,10 +124,17 @@ function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
         const path = new URL(String(typeof url === 'string' ? url : url.url), 'http://localhost/').pathname;
         let body = null;
         try { body = init.body ? JSON.parse(init.body) : null; } catch { body = init.body; }
-        net.log.push({ path, method: (init.method || 'GET').toUpperCase(), body });
+        const named = new Headers(init.headers ?? {}).get('X-Answer');
+        net.log.push({ path, method: (init.method || 'GET').toUpperCase(), body, name: named ? JSON.parse(named).id : null });
         if (net.mode === 'gone') gone();
         const route = net.routes[path];
-        if (route) return route(init, body);
+        if (route) {
+            const res = await route(init, body);
+            // The server's word on an answer (server/answerTime.js).
+            if (named) res.headers.set('X-Answer-Outcome', res.ok ? 'recorded' : [400, 404, 409, 413, 422].includes(res.status) ? 'refused' : 'open');
+            return res;
+        }
+        if (path === '/api/build') return json({ buildId: 'gate', answerTimes: 2 });
         // The course list is asked for again when the computer answers after
         // being gone: answer it as a server would, with the list the page holds.
         if (path === '/api/projects') return json(w.__gate?.useStore.getState().projects ?? []);
@@ -162,6 +169,8 @@ function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
     const toasts = () => g.useStore.getState().toasts.map(t => t.message);
     const sent = (path, method = 'POST') => net.log.filter(r => r.path === path && r.method === method);
     const close = () => { for (const r of roots) { try { r.done(); } catch { /* already gone */ } } w.close(); };
+    /** The answers this browser keeps (src/offline/answerStore.ts; jsdom has no IndexedDB, so each stays under its own key). */
+    const kept = () => Object.keys(w.localStorage).filter(k => k.startsWith('terramentor.answer.')).map(k => JSON.parse(w.localStorage.getItem(k)));
     const storageCopy = () => Object.fromEntries(Object.keys(w.localStorage).map(k => [k, w.localStorage.getItem(k)]));
     const buttons = (host, label) => [...host.querySelectorAll('button')].filter(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
     const click = async (el) => { await g.act(async () => { el?.click(); }); };
@@ -172,14 +181,13 @@ function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
             el.dispatchEvent(new w.Event('input', { bubbles: true }));
         });
     };
-    return { w, g, h, net, wait, mount, goAway, comeBack, toasts, sent, close, storageCopy, buttons, click, typeInto };
+    return { w, g, h, net, wait, mount, goAway, comeBack, toasts, sent, kept, close, storageCopy, buttons, click, typeInto };
 }
 
 // Our own words for the states.
 const KEPT = /not saved yet/i;
 const LINE = /can'?t reach .*computer/i;
 const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
-const RATE_LATER = /rate this card once your computer can be reached/i;
 
 const MCQ = (i = 0) => ({ type: 'multiple_choice', question: `What is two and two (${i})?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a000000${i}-0000-4000-8000-000000000000` });
 const COMMON = { nodeId: 5, nodeTitle: 'Word order', projectId: 1, projectName: 'Dutch', projectColor: '#3b82f6' };
@@ -188,11 +196,11 @@ const LCARD = { ...COMMON, key: 'lesson:12', kind: 'lesson', feedItemId: 12, par
 const CONSUME = '/api/feed/consume';
 const STATS = { itemsDoneToday: 1, cardsReviewedToday: 0, newCardsIntroducedToday: 0 };
 
-/** A feed card as the stream mounts it: `done` from the store. */
+/** A feed card as the stream mounts it: `done` from the store, and said to it. */
 function feedCard(p, Card, card) {
     return function FeedCard() {
         const done = p.g.useStore(s => !!s.feedDone[card.key]);
-        return p.h(Card, { card, done, onDone() { }, inChapter: true });
+        return p.h(Card, { card, done, onDone: (key) => p.g.useStore.getState().markFeedCardDone(key), inChapter: true });
     };
 }
 
@@ -205,8 +213,8 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.wait();
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
-    const first = p.sent(CONSUME)[0];
-    check('fixture: the answer was sent once, with an attempt id', !!first?.body?.attemptId, JSON.stringify(p.net.log.map(r => r.path)));
+    const first = p.kept()[0];
+    check('the answer is kept on this device, with an attempt id', p.kept().length === 1 && !!first?.body?.attemptId && first.body.attemptId === first.id, JSON.stringify(p.kept()));
     check('the card says the answer is not saved yet', KEPT.test(c.host.textContent), c.host.textContent.slice(0, 200));
     check('...and no toast for it (the line already says why)', p.toasts().length === 0, p.toasts().join(' | '));
     // Away and back: the card is mounted again from nothing.
@@ -216,9 +224,9 @@ console.log('--- a feed question answered while the computer is gone ---');
     check('mounted again, the card still shows the answer as not saved yet', KEPT.test(again.host.textContent), again.host.textContent.slice(0, 200));
     const beforeBack = p.storageCopy();
     await p.comeBack();
-    const resent = p.sent(CONSUME).slice(1);
-    check('the computer answers again: the answer is sent by itself, with the same attempt id',
-        resent.length === 1 && resent[0].body?.attemptId === first?.body?.attemptId && resent[0].body?.key === QCARD.key,
+    const resent = p.sent(CONSUME);
+    check('the computer answers again: the answer is sent by itself, once, with that attempt id',
+        resent.length === 1 && !!first && resent[0].body?.attemptId === first.id && resent[0].body?.key === QCARD.key && p.kept().length === 0,
         resent.map(r => r.body?.attemptId).join(', ') || 'nothing sent');
     check('...and the card no longer says it is not saved', !KEPT.test(again.host.textContent), again.host.textContent.slice(0, 200));
     p.close();
@@ -238,7 +246,7 @@ console.log('--- a feed question answered while the computer is gone ---');
         await r.wait(300);
         const boot = r.sent(CONSUME);
         check('the next start with the computer there sends the kept answer, with its attempt id',
-            boot.length === 1 && boot[0].body?.attemptId === first?.body?.attemptId, boot.map(b => b.body?.attemptId).join(', ') || 'nothing sent');
+            boot.length === 1 && !!first && boot[0].body?.attemptId === first.id, boot.map(b => b.body?.attemptId).join(', ') || 'nothing sent');
         const after = r.storageCopy();
         r.close();
         const r2 = page({ storage: after, routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
@@ -250,14 +258,30 @@ console.log('--- a feed question answered while the computer is gone ---');
 {
     // Control: the server is there and refuses the save. It says so, and the
     // card opens again to be sent again; nothing is kept.
-    const p = page({ routes: { [CONSUME]: () => json({ error: 'database is locked' }, 500) } });
+    const p = page({ routes: { [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
     const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
     await p.wait();
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
     check('control: a save the server refuses toasts, offers Continue, and says nothing about later',
-        p.toasts().includes('Failed to save your progress') && p.buttons(c.host, 'Continue').length === 1 && !KEPT.test(c.host.textContent),
+        p.toasts().includes('Failed to save your progress') && p.buttons(c.host, 'Continue').length === 1 && !KEPT.test(c.host.textContent) && p.kept().length === 0,
         `${p.toasts().join(' | ')} :: ${c.host.textContent.slice(0, 160)}`);
+    p.close();
+}
+{
+    // The server is there and cannot write just now: that is not a refusal.
+    const p = page({ routes: { [CONSUME]: () => json({ error: 'database is locked' }, 500) } });
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    check('a save the server could not write just now is kept, and the card says so, with no toast',
+        p.kept().length === 1 && KEPT.test(c.host.textContent) && p.toasts().length === 0, `${p.kept().length} kept; ${p.toasts().join(' | ')}`);
+    p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
+    await p.comeBack();
+    const names = new Set(p.sent(CONSUME).map(r => r.name));
+    check('...and goes later under the same name', p.sent(CONSUME).length >= 2 && names.size === 1 && p.kept().length === 0 && !KEPT.test(c.host.textContent),
+        `${p.sent(CONSUME).length} sent, ${names.size} names, ${p.kept().length} kept`);
     p.close();
 }
 
@@ -270,46 +294,65 @@ console.log('--- a lesson part marked read while the computer is gone ---');
     await p.wait();
     await p.click(p.buttons(c.host, 'Got it, continue')[0]);
     await p.wait(300);
-    const first = p.sent(CONSUME)[0];
-    check('fixture: "Got it" sent the read once', !!first?.body?.attemptId, p.net.log.map(r => r.path).join(' '));
+    const first = p.kept()[0];
+    check('"Got it" keeps the read on this device', p.kept().length === 1 && !!first?.body?.attemptId, JSON.stringify(p.kept()));
     check('the part says it is not saved yet', KEPT.test(c.host.textContent), c.host.textContent.slice(-200));
     check('...with no toast', p.toasts().length === 0, p.toasts().join(' | '));
     await p.comeBack();
-    const resent = p.sent(CONSUME).slice(1);
-    check('the computer answers again: the read is sent by itself, same attempt id',
-        resent.length === 1 && resent[0].body?.attemptId === first?.body?.attemptId, resent.map(r => r.body?.attemptId).join(', ') || 'nothing sent');
+    const resent = p.sent(CONSUME);
+    check('the computer answers again: the read is sent by itself, once, with that attempt id',
+        resent.length === 1 && !!first && resent[0].body?.attemptId === first.id, resent.map(r => r.body?.attemptId).join(', ') || 'nothing sent');
     p.close();
 }
 
 // ---------------------------------------------------------------------------
-console.log('--- sending what was kept ---');
+console.log('--- sending what was kept, by this build or the one before ---');
+// Where the build before kept them, all in one list: they go like the others.
 const KEPT_KEY = 'terramentor.keptAnswers';
 const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'question', feedItemId: 21, nodeId: 5, result: { correct: true }, attemptId: id } });
-const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
 {
     // The first kept answer fails on the server (its topic deleted on the
     // computer meanwhile, say); the one behind it still goes.
     const storage = { [KEPT_KEY]: JSON.stringify([keptFeed('stuck1', 'question:21'), keptFeed('fine1', 'question:22')]) };
     const p = page({ storage, routes: { [CONSUME]: (_, body) => (body?.key === 'question:21' ? json({ error: 'FOREIGN KEY constraint failed' }, 500) : json({ ok: true, stats: STATS })) } });
     await p.wait(300);
-    const left = keptList(p);
+    const left = p.kept();
     check('an answer the server fails to write does not hold up the ones kept after it',
         p.sent(CONSUME).some(r => r.body?.attemptId === 'fine1') && left.length === 1 && left[0].id === 'stuck1',
         `sent ${p.sent(CONSUME).map(r => r.body?.attemptId).join(',')}; left ${left.map(a => a.id).join(',')}`);
     check('...and no toast yet: it is tried again later', p.toasts().length === 0, p.toasts().join(' | '));
-    // A checkout without the sender fails the check below instead of stopping the run.
-    for (let i = 0; i < 4; i++) await p.g.act(async () => { await p.g.useStore.getState().sendKeptAnswers?.(); });
-    check('...but not forever: after five failed sends it is let go, and said', keptList(p).length === 0 && p.toasts().includes('Failed to save your progress'),
-        `${keptList(p).length} left; ${p.toasts().join(' | ')}`);
+    for (let i = 0; i < 7; i++) await p.comeBack(60);
+    const tries = p.sent(CONSUME).filter(r => r.body?.attemptId === 'stuck1').length;
+    check('...and is never given up: eight failed sends later it is still kept', tries >= 8 && p.kept().length === 1 && p.toasts().length === 0,
+        `${tries} tries, ${p.kept().length} left; ${p.toasts().join(' | ')}`);
+    p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
+    await p.comeBack(100);
+    check('...until the server can write it', p.kept().length === 0, `${p.kept().length} left`);
     p.close();
 }
 {
     const storage = { [KEPT_KEY]: JSON.stringify([keptFeed('gone1', 'question:23')]) };
     const p = page({ storage, routes: { [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
     await p.wait(300);
-    check('a kept answer the server refuses for good (its card is gone) is let go at once, and said',
-        keptList(p).length === 0 && p.toasts().includes('Failed to save your progress'), `${keptList(p).length} left; ${p.toasts().join(' | ')}`);
+    check('a kept answer the server refuses (its card is gone) is said, and stays here with the reason',
+        p.toasts().includes('Failed to save your progress') && p.kept().length === 1 && p.kept()[0].refused === 'Card not found',
+        `${JSON.stringify(p.kept().map(a => a.refused))}; ${p.toasts().join(' | ')}`);
+    for (let i = 0; i < 4; i++) await p.comeBack(60);
+    check('...it is not sent again on every occasion, nor said twice', p.sent(CONSUME).length === 1 && p.toasts().length === 1,
+        `${p.sent(CONSUME).length} sent; ${p.toasts().join(' | ')}`);
+    const later = p.storageCopy();
     p.close();
+    // Its card may have come back out of the bin: each start asks once.
+    const r = page({ storage: later, routes: { [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
+    await r.wait(300);
+    for (let i = 0; i < 2; i++) await r.comeBack(60);
+    check('...the next start asks once more, and says nothing when the reply is the same', r.sent(CONSUME).length === 1 && r.toasts().length === 0 && r.kept().length === 1,
+        `${r.sent(CONSUME).length} sent; ${r.toasts().join(' | ')}; ${r.kept().length} kept`);
+    r.close();
+    const back = page({ storage: later, routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    await back.wait(300);
+    check('...and one the server takes by then is saved', back.sent(CONSUME).length === 1 && back.kept().length === 0, `${back.sent(CONSUME).length} sent, ${back.kept().length} kept`);
+    back.close();
 }
 {
     // The app is locked (it asks for its password first): every send gets a
@@ -317,11 +360,11 @@ const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
     const storage = { [KEPT_KEY]: JSON.stringify([keptFeed('locked1', 'question:24')]) };
     const p = page({ storage, routes: { [CONSUME]: () => json({ error: 'Sign in first', authRequired: true }, 401) } });
     await p.wait(300);
-    for (let i = 0; i < 6; i++) await p.g.act(async () => { await p.g.useStore.getState().sendKeptAnswers?.(); });
-    const left = keptList(p);
-    check('a locked app\'s refusal costs no try: after seven sends the answer is still kept, with no toast',
-        p.sent(CONSUME).length >= 7 && left.length === 1 && !left[0].tries && p.toasts().length === 0,
-        `${p.sent(CONSUME).length} sent; left ${JSON.stringify(left.map(a => [a.id, a.tries]))}; ${p.toasts().join(' | ')}`);
+    for (let i = 0; i < 6; i++) await p.comeBack(60);
+    const left = p.kept();
+    check('a locked app is no refusal: after seven sends the answer is still kept, with no toast',
+        p.sent(CONSUME).length >= 7 && left.length === 1 && left[0].refused === undefined && p.toasts().length === 0,
+        `${p.sent(CONSUME).length} sent; left ${JSON.stringify(left.map(a => [a.id, a.refused]))}; ${p.toasts().join(' | ')}`);
     p.close();
 }
 {
@@ -379,7 +422,7 @@ const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
         return { done, fired };
     };
     const refused = await race(404);
-    check('a kept answer refused for good while the feed loads leaves its card open, not done',
+    check('a kept answer refused while the feed loads leaves its card open, not done',
         refused.fired && !refused.done, JSON.stringify(refused));
     const saved = await race(200);
     check('control: one saved while the feed loads is done on the stream composed before it landed',
@@ -404,21 +447,43 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait();
     const rates = ratingButtons(c.host);
     check('fixture: the feed flashcard flips to its four ratings', rates.length === 4, `${rates.length} ratings`);
-    check('computer gone: the feed card\'s ratings are greyed out', rates.length > 0 && rates.every(b => b.disabled), rates.map(b => b.disabled).join(','));
-    check('...the reason under them', RATE_LATER.test(c.host.querySelector('[data-rate-later]')?.textContent ?? ''), c.host.textContent.slice(-200));
-    for (const b of rates) await p.click(b);
+    check('computer gone: the feed card can be rated all the same', rates.length > 0 && rates.every(b => !b.disabled), rates.map(b => b.disabled).join(','));
+    await p.click(rates[2]);
     await p.wait(200);
-    check('...pressing them sends nothing and toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.toasts().length === 0,
-        `${p.sent('/api/ai/flashcards/9', 'PUT').length} sent; ${p.toasts().join(' | ')}`);
+    const mine = p.kept();
+    check('...the rating is kept on this device, and nothing is toasted', mine.length === 1 && mine[0].kind === 'rating' && mine[0].body.rating != null && p.toasts().length === 0,
+        `${JSON.stringify(mine.map(a => a.kind))}; ${p.toasts().join(' | ')}`);
+    check('...the card says it is not saved yet', KEPT.test(c.host.textContent), c.host.textContent.slice(-200));
     await p.comeBack();
-    check('...and they come back when the computer does', ratingButtons(c.host).every(b => !b.disabled));
-    check('...the reason goes with it', !c.host.querySelector('[data-rate-later]'));
+    const puts = p.sent('/api/ai/flashcards/9', 'PUT');
+    check('...and it is sent by itself, once, under its name, when the computer answers', puts.length === 1 && puts[0].name === mine[0]?.id && p.kept().length === 0,
+        `${puts.length} sent, ${p.kept().length} kept`);
+    check('...after which the card no longer says it', !KEPT.test(c.host.textContent), c.host.textContent.slice(-200));
     p.close();
 }
 {
-    // A rating write lost while the computer is there (a blip), then pressed
-    // again: the same write goes, same review stamp, so the server can tell
-    // a review that already landed from a second one.
+    // Rated and taken back while the computer is gone: neither has anything to
+    // tell it. The undo goes all the same, for the rating may have got there.
+    const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });
+    const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
+    await p.wait();
+    await p.goAway();
+    await p.click(c.host.querySelector('[data-card-plate]'));
+    await p.wait();
+    await p.click(ratingButtons(c.host)[2]);
+    await p.wait(200);
+    const name = p.kept()[0]?.id;
+    await p.click(p.buttons(c.host, 'Undo')[0] ?? p.buttons(c.host, 'Undo the last rating')[0]);
+    await p.wait(200);
+    check('a rating taken back while the computer is gone: only the undo is kept, by the rating\'s name',
+        !!name && p.kept().length === 1 && p.kept()[0].body.undo_answer === name && p.toasts().length === 0, `${JSON.stringify(p.kept().map(a => a.body))}; ${p.toasts().join(' | ')}`);
+    check('...and the card can be rated again', !KEPT.test(c.host.textContent) && ratingButtons(c.host).every(b => !b.disabled), c.host.textContent.slice(-200));
+    p.close();
+}
+{
+    // A rating lost while the computer is there (a blip): it goes again by
+    // itself under the same name, so the server can tell one that already
+    // landed from a second review.
     let calls = 0;
     const p = page({ routes: { '/api/ai/flashcards/9': () => { calls++; if (calls === 1) gone(); return json(FC); } } });
     const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
@@ -427,13 +492,11 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait();
     const good = () => ratingButtons(c.host).find(b => /Good/.test(b.textContent));
     await p.click(good());
-    await p.wait(300);
-    await p.click(good());
-    await p.wait(300);
+    await p.wait(600);
     const puts = p.sent('/api/ai/flashcards/9', 'PUT');
-    check('a feed rating pressed again after a failed write resends the same review (same stamp)',
-        puts.length === 2 && !!puts[0].body?.last_reviewed && puts[0].body.last_reviewed === puts[1].body?.last_reviewed,
-        puts.map(r => r.body?.last_reviewed).join(' vs '));
+    check('a feed rating lost on the way goes again by itself: the same review, the same name',
+        puts.length === 2 && !!puts[0].name && puts[0].name === puts[1].name && puts[0].body?.last_reviewed === puts[1].body?.last_reviewed && p.kept().length === 0,
+        `${puts.map(r => r.name).join(' vs ')}; ${p.kept().length} kept`);
     p.close();
 }
 {
@@ -447,17 +510,17 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.click(p.buttons(p.w.document.body, 'Reveal answer')[0]);
     await p.wait();
     const rates = ratingButtons(p.w.document.body);
-    check('...its ratings are greyed out', rates.length === 4 && rates.every(b => b.disabled), rates.map(b => b.disabled).join(','));
-    check('...the reason where the question stood', RATE_LATER.test(surface?.textContent ?? '') && !/How well did you know this/.test(surface?.textContent ?? ''), surface?.textContent.slice(-200));
+    check('...its card can be rated all the same', rates.length === 4 && rates.every(b => !b.disabled), rates.map(b => b.disabled).join(','));
     await p.g.act(async () => { p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: '3', bubbles: true })); });
     await p.wait(200);
-    check('...and a rating key sends nothing, toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.toasts().length === 0,
-        `${p.sent('/api/ai/flashcards/9', 'PUT').length} sent; ${p.toasts().join(' | ')}`);
+    check('...by its key too: the rating is kept, nothing is toasted', p.kept().filter(a => a.kind === 'rating').length === 1 && p.toasts().length === 0,
+        `${p.kept().length} kept; ${p.toasts().join(' | ')}`);
+    check('...and the review says it is not saved yet', KEPT.test(surface?.textContent ?? ''), surface?.textContent.slice(-200));
     p.close();
 }
 {
-    // One card rated with the computer there; then it goes. Undo writes the
-    // old schedule back, so it is greyed out like the ratings.
+    // One card rated with the computer there; then it goes. The undo is an
+    // answer too.
     const FC2 = { ...FC, id: 10, front: 'de stoel', back: 'the chair' };
     const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC), '/api/ai/flashcards/10': () => json(FC2) } });
     p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => [FC, FC2], onClose() { } }));
@@ -468,13 +531,17 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait(300);
     const undo = () => p.buttons(p.w.document.body, 'Undo the last rating')[0];
     check('fixture: after a rating with the computer there, Undo is offered', !!undo() && !undo().disabled, `undo=${!!undo()} disabled=${undo()?.disabled}`);
+    const given = p.sent('/api/ai/flashcards/9', 'PUT')[0];
     await p.goAway();
-    check('computer gone: Undo is greyed out too', !!undo()?.disabled, `disabled=${undo()?.disabled}`);
-    const before = p.sent('/api/ai/flashcards/9', 'PUT').length;
+    check('computer gone: Undo is still offered', !!undo() && !undo().disabled, `disabled=${undo()?.disabled}`);
     await p.click(undo());
     await p.wait(200);
-    check('...and pressing it sends nothing, toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === before && p.toasts().length === 0,
-        `${p.sent('/api/ai/flashcards/9', 'PUT').length - before} sent; ${p.toasts().join(' | ')}`);
+    check('...it brings the card back, and is kept to be sent', /de fiets/.test(p.w.document.body.textContent) && p.kept().length === 1
+        && p.kept()[0].body.undo_answer === given?.name && p.toasts().length === 0, `${JSON.stringify(p.kept().map(a => a.body))}; ${p.toasts().join(' | ')}`);
+    await p.comeBack();
+    const puts = p.sent('/api/ai/flashcards/9', 'PUT');
+    check('...and goes once, naming the rating, when the computer answers', puts.length === 2 && puts[1].body?.undo_answer === given?.name && p.kept().length === 0,
+        `${puts.length} sent, ${p.kept().length} kept`);
     p.close();
 }
 
@@ -506,14 +573,14 @@ async function playRound(p, host) {
     const dialog = p.w.document.querySelector('[role="dialog"]');
     check('computer gone: the drill says why itself (it covers the header)', LINE.test(dialog?.textContent ?? ''), dialog?.textContent.slice(0, 200));
     await playRound(p, m.host);
-    const first = p.sent(DRILL)[0];
-    check('fixture: the round finished and its save was sent once', !!first, `${p.net.log.map(r => r.path).join(' ')} :: ${m.host.textContent.slice(0, 200)}`);
+    const first = p.kept()[0];
+    check('the finished round is kept on this device', p.kept().length === 1 && first?.kind === 'drill', `${JSON.stringify(p.kept())} :: ${m.host.textContent.slice(0, 200)}`);
     await p.comeBack();
-    const resent = p.sent(DRILL).slice(1);
-    check('a round whose save got no answer is sent again once the computer answers',
+    const resent = p.sent(DRILL);
+    check('...and sent once the computer answers',
         resent.length === 1 && resent[0].body?.score === 2 && resent[0].body?.total === 2, resent.map(r => JSON.stringify(r.body)).join(' | ') || 'nothing sent');
-    check('...with one id for the round, the same both times, so it is written once',
-        !!first?.body?.attemptId && resent[0]?.body?.attemptId === first.body.attemptId, `${first?.body?.attemptId} vs ${resent[0]?.body?.attemptId}`);
+    check('...with the round\'s own id, so it is written once',
+        !!first?.body?.attemptId && resent[0]?.body?.attemptId === first.body.attemptId && resent[0]?.name === first.id, `${first?.body?.attemptId} vs ${resent[0]?.body?.attemptId}`);
     p.close();
 }
 {
@@ -547,8 +614,8 @@ async function playRound(p, host) {
     await p.wait(300);
     const posts = p.sent(DRILL);
     check('a round whose save was lost in a blip is sent again at once, with the same id',
-        posts.length === 2 && !!posts[0].body?.attemptId && posts[1].body?.attemptId === posts[0].body.attemptId && keptList(p).length === 0,
-        `${posts.map(r => r.body?.attemptId).join(' vs ')}; ${keptList(p).length} kept`);
+        posts.length === 2 && !!posts[0].body?.attemptId && posts[1].body?.attemptId === posts[0].body.attemptId && p.kept().length === 0,
+        `${posts.map(r => r.body?.attemptId).join(' vs ')}; ${p.kept().length} kept`);
     p.close();
 }
 

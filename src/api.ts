@@ -1853,25 +1853,6 @@ export const api = {
             method: 'POST',
         }),
 
-    // Record a completed practice-drill round as mastery evidence for the node.
-    // Tagged `drill` server-side: feeds the BKT retention estimate + decay timer
-    // but never the completion gate's raw-assessment clause (practice ≠ proof).
-    // `items` names each answer (`drillItemKey`), so a reported item can be
-    // taken out of this round again.
-    // `attemptId`: one per round, the same on a resend (a round kept on the
-    // device while the computer was gone), so the round is written once.
-    // `answers`: beside `items`, what each was answered and its answer clock (the answer record).
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string,
-        answers?: { responses?: string[]; timings?: (AnswerTiming | null)[] }) =>
-        request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
-            method: 'POST',
-            body: JSON.stringify({
-                score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}),
-                ...(items?.length && answers?.responses ? { responses: answers.responses } : {}),
-                ...(items?.length && answers?.timings ? { timings: answers.timings } : {}),
-            }),
-        }),
-
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.
     getDrillScores: (nodeId: number) =>
         request<Record<string, DrillScore>>(`/nodes/${nodeId}/drill-scores`),
@@ -2563,10 +2544,6 @@ export const api = {
     retryLessonWrite: (nodeId: number) =>
         request<{ lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/retry`, { method: 'POST' }),
 
-    // A topic's questions asked before its first part: recorded once, never evidence.
-    recordPreQuestions: (nodeId: number, body: { outcome: 'answered' | 'skipped'; items: { ref: string; correct: boolean | null }[] }) =>
-        request<{ ok: true; duplicate?: true }>(`/feed/nodes/${nodeId}/pre-questions`, { method: 'POST', body: JSON.stringify(body) }),
-
     // The learner's own account of a lesson part, marked against the part; with
     // `reply`, an answer to the question a marking asked back (`dontKnow`:
     // the learner said they do not know, and `text` is empty).
@@ -2600,23 +2577,6 @@ export const api = {
             method: 'PUT',
             body: JSON.stringify({ original, repaired }),
         }),
-
-    consumeFeedCard: (payload: {
-        key: string;
-        kind: 'lesson' | 'question' | 'recall';
-        feedItemId?: number | null;
-        nodeId?: number;
-        result?: FeedConsumeResult;
-        /** One per presentation of the card; the same again on a retry (`newAttemptId`). */
-        attemptId?: string;
-        /** A bank question's uuid: its key's position moves when the bank does. */
-        uuid?: string;
-        /** The answer clock, read when the answer was given. */
-        timing?: AnswerTiming;
-    }) => request<{ ok: boolean; duplicate?: boolean; stats: FeedStats }>('/feed/consume', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-    }),
 
     // PAPER PRACTICE (work by hand, photograph, get marked — server/paper.js)
 

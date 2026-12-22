@@ -11,13 +11,16 @@
 // goes, and no other.
 import { newAttemptId } from '../api';
 import type { Flashcard } from '../types';
-import { computeSrsUpdate, requeueAt, type ReviewRating, type SrsUpdate } from '../utils/srs';
+import { computeSrsUpdate, requeueAt, SRS_STATE_FIELDS, type ReviewRating, type SrsUpdate } from '../utils/srs';
 import { giveAnswer } from './answerSender';
 import { allAnswers, answersKnown, forgetAnswer, useWaiting, type Named, type WaitingAnswer } from './answerStore';
 import { topicName } from './topicNames';
 
 /** What Undo needs of a rating: its name, and the card before it. */
 export interface GivenRating<C extends Flashcard = Flashcard> { name: string; before: C }
+
+/** Taken back on this page: a list of the ratings made before that still has them. */
+const takenBack = new Set<string>();
 
 const subjectOf = (cardId: number) => `card:${cardId}`;
 /** The request both are, and which card and topic they mean. */
@@ -44,24 +47,31 @@ export async function rateCard<C extends Flashcard>(card: C, rating: ReviewRatin
     const shown: RatedState = { ...state, review_count: (card.review_count ?? 0) + 1 };
     const name = newAttemptId();
     const sent = await giveAnswer<Partial<C>>({ ...about(card), kind: 'rating', id: name, at: Date.parse(update.last_reviewed), body: { ...update }, shown });
-    return { given: { name, before: card }, card: { ...card, ...shown, ...(sent.saved ? sent.reply : null) }, backAt: requeueAt(update) };
+    const now = { ...card, ...shown, ...(sent.saved ? sent.reply : null) };
+    return { given: { name, before: card }, card: now, backAt: requeueAt(now) };
 }
 
-/** Take a rating back. Resolves with the card as it then stands. */
-export async function unrateCard<C extends Flashcard>({ name, before }: GivenRating<C>): Promise<C> {
+/**
+ * Take a rating back. Resolves with what changes on the card: the server's
+ * reply, or the schedule it had before. Its text may have been edited since.
+ * Throws what the server said when it will not.
+ */
+export async function unrateCard<C extends Flashcard>({ name, before }: GivenRating<C>): Promise<Partial<C>> {
+    takenBack.add(name);
     const sent = giveAnswer<Partial<C>>({ ...about(before), kind: 'undo', body: { undo_answer: name } });
     // The undo is written down by now. A rating it overtakes counts for
     // nothing when it arrives, so one still here has no reason to go.
     void forgetAnswer(name);
     const done = await sent;
-    return { ...before, ...(done.saved ? done.reply : null) };
+    const schedule = Object.fromEntries(SRS_STATE_FIELDS.map(f => [f, before[f as keyof C]])) as Partial<C>;
+    return { ...schedule, ...(done.saved ? done.reply : null) };
 }
 
 const ratingsHere = (): WaitingAnswer[] => allAnswers().filter(a => a.kind === 'rating' && a.refused === undefined);
 
 /** The card as this device last rated it, when that is not in `card` yet; else null. */
 export function ratedHere<C extends Flashcard>(card: C, ratings: readonly WaitingAnswer[]): C | null {
-    const last = ratings.filter(a => a.subject === subjectOf(card.id) && (!a.card || !card.uuid || a.card[1] === card.uuid)).pop();
+    const last = ratings.filter(a => a.subject === subjectOf(card.id) && !takenBack.has(a.id) && (!a.card || !card.uuid || a.card[1] === card.uuid)).pop();
     const state = last?.shown as RatedState | undefined;
     return state && state.review_count > (card.review_count ?? 0) ? { ...card, ...state } : null;
 }
@@ -87,6 +97,9 @@ export async function cardsAsRated<C extends Flashcard>(load: () => Promise<C[]>
     });
 }
 
-/** Is a rating of this card (or this one rating of it) still on its way to the server? */
-export const useRatingWaits = (cardId: number | undefined, name?: string): boolean =>
-    useWaiting(waiting => waiting.some(a => a.kind === 'rating' && (name ? a.id === name : a.subject === subjectOf(cardId ?? -1))));
+/** Does a rating of this card wait to be sent? */
+export const useCardWaits = (cardId: number): boolean =>
+    useWaiting(waiting => waiting.some(a => a.kind === 'rating' && a.subject === subjectOf(cardId)));
+/** Does one of these ratings, by name, wait to be sent? */
+export const useRatingsWait = (names: readonly string[]): boolean =>
+    useWaiting(waiting => waiting.some(a => a.kind === 'rating' && names.includes(a.id)));

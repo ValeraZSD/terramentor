@@ -114,7 +114,12 @@ export const goToSiteSignIn = () => {};`,
 
 const calls = [];
 globalThis.__api = {
-    updateFlashcard: async (id, data) => { calls.push({ id, data }); return { id, ...data, review_count: 1 }; },
+    sendAnswer: async (answer, header, said) => {
+        const id = Number(answer.path.split('/').pop());
+        calls.push({ id, data: answer.body });
+        said('recorded');
+        return { id, ...answer.body, review_count: 1 };
+    },
     getItemReports: async () => [],
 };
 require(outfile);
