@@ -22,9 +22,6 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = join(root, 'src', 'sw-template.js');
 
-/** The entry chunk and everything it imports up front, plus the stylesheets:
- *  what the browser must already have to paint offline. Lazy route chunks are
- *  deliberately not here — they are cached the first time they are opened. */
 /** Shell files served from public/ as they are, so not in the bundle and not
  *  hashed: index.html's classic scripts, without which an offline launch
  *  paints in the default theme (`theme-boot.js`), states English as the
@@ -33,6 +30,29 @@ const TEMPLATE = join(root, 'src', 'sw-template.js');
  *  since their name never changes. */
 const PUBLIC_SHELL = ['boot-guard.js', 'lang-boot.js', 'theme-boot.js'];
 
+/** What the first screen does without and an offline launch must not: the
+ *  feed's cards and what the app frame opens over any page, each fetched by its
+ *  own import (`feed/feedCards.tsx`, `overlays.tsx`), with the Markdown and
+ *  KaTeX they bring. Installed with the shell, so a lesson opens offline though
+ *  none was opened online. `tools/freshness-gates.mjs` holds this list to the
+ *  imports in those two files. */
+export const ON_DEMAND = [
+    'src/components/feed/cardCode.ts',
+    'src/components/AssistantDrawer.tsx',
+    'src/components/MasteryGateModal.tsx',
+    'src/components/PlacementModal.tsx',
+    'src/components/AnkiImportModal.tsx',
+    'src/components/SelectionExplain.tsx',
+    'src/components/feed/TodayActivityModal.tsx',
+];
+/** The faces nearly every formula is set in (`src/utils/mathFonts.ts`); the
+ *  rest are kept the first time a page draws them. */
+const MATH_FONTS = /KaTeX_(Main-Regular|Math-Italic|Size[1-4]-Regular)[^/]*\.woff2$/;
+
+/** The entry chunk and everything it imports up front, plus the stylesheets:
+ *  what the browser must already have to paint offline, and the on-demand code
+ *  above. Lazy route chunks are deliberately not here: they are cached the
+ *  first time they are opened. */
 function shellFiles(bundle) {
     const out = new Set(['/', ...PUBLIC_SHELL.map(f => '/' + f)]);
     const seen = new Set();
@@ -47,6 +67,18 @@ function shellFiles(bundle) {
     };
     for (const [fileName, chunk] of Object.entries(bundle)) {
         if (chunk.type === 'chunk' && chunk.isEntry) walk(fileName);
+    }
+    const chunks = Object.entries(bundle).filter(([, c]) => c.type === 'chunk');
+    // A bundle that names its modules must hold every one: a file renamed
+    // without its line above would leave the offline copy quietly short.
+    if (chunks.some(([, c]) => c.moduleIds?.length)) {
+        for (const module of ON_DEMAND) {
+            const is = (id) => !!id && id.replaceAll('\\', '/').endsWith('/' + module);
+            const home = chunks.find(([, c]) => is(c.facadeModuleId)) ?? chunks.find(([, c]) => c.moduleIds?.some(is));
+            if (!home) throw new Error(`vite-plugin-sw: ${module} is in ON_DEMAND but not in this build`);
+            walk(home[0]);
+        }
+        for (const fileName of Object.keys(bundle)) if (MATH_FONTS.test(fileName)) out.add('/' + fileName);
     }
     return [...out];
 }

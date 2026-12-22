@@ -598,8 +598,8 @@
   "dark": 6
  },
  "src/components/feed/FeedView.tsx": {
-  "raw": 37,
-  "dark": 18
+  "raw": 35,
+  "dark": 17
  },
  "src/components/feed/FlashcardFeedCard.tsx": {
   "raw": 12,
