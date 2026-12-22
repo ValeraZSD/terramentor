@@ -32,15 +32,17 @@ const clean = (value, max = FIELD_MAX) =>
  * Every field is optional: an unanswered line is rendered as an explicit
  * "not specified" rather than dropped, because a model handed a brief with a
  * missing heading invents a plausible answer for it, while one told the learner
- * did not say asks or picks a documented default.
+ * did not say asks or picks a documented default. `time` (courseTime.js) is
+ * what the learner's deadline leaves; without one the brief has no line for it.
  */
-export function buildOutlineBrief(fields = {}) {
+export function buildOutlineBrief(fields = {}, time = null) {
     const rows = [
         ['Subject', clean(fields.subject), 'not specified — ask before writing'],
         ['Learner’s current level', clean(fields.level), 'not specified — assume no prior knowledge of the subject and say so in the project description'],
         ['Goal', clean(fields.goal), 'not specified — write a general-purpose course'],
         ['Depth', clean(fields.depth), 'a semester course'],
         ['Language', clean(fields.language), 'English'],
+        ...(time ? [['Time', `needed by ${time.deadline}: ${time.days} study days from ${time.from}, room for about ${time.fit} leaf topics in the whole course. That is a limit, not a target, and it wins over the depth and over every count of phases, topics and leaves given above: teach what matters most for the goal first and leave out what there is no room for.`, '']] : []),
     ];
     const block = rows
         .map(([label, value, fallback]) => `- **${label}:** ${value || `*(${fallback})*`}`)

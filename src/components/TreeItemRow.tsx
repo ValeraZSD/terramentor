@@ -12,7 +12,7 @@ import { useDropFlash } from '../hooks/useDropFlash';
 import { useSiblingMove } from '../hooks/useDragA11y';
 import { useDeleteRow } from '../hooks/useDeleteRow';
 import {
-    Circle, Clock, CheckCircle, Plus, Trash2, ChevronRight, ChevronDown,
+    Circle, CircleDot, CheckCircle, Plus, Trash2, ChevronRight, ChevronDown,
     FileText, GripVertical, MoreVertical, MinusCircle, SkipForward, CornerDownRight, BookOpen, ArrowUp, ArrowDown, FolderPlus,
 } from 'lucide-react';
 import HeadStartMark from './HeadStartMark';
@@ -120,7 +120,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
         switch (leafStatus(node)) {
             case 'completed': return <CheckCircle className="w-4 h-4 text-green-500" />;
             case 'skipped': return <MinusCircle className="w-4 h-4 text-slate-500 dark:text-slate-400" />;
-            case 'in_progress': return <Clock className="w-4 h-4 text-blue-500" />;
+            case 'in_progress': return <CircleDot className="w-4 h-4 text-blue-500" />;
             default: return <Circle className="w-4 h-4 text-slate-400 dark:text-slate-500" />;
         }
     };
