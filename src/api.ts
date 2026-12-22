@@ -137,7 +137,12 @@ function sendUpload(
     form: FormData,
     { signal, onProgress, unreached = 'The upload could not reach the app.' }: { signal?: AbortSignal; onProgress?: (fraction: number) => void; unreached?: string } = {},
 ): Promise<UploadAnswer> {
-    if (!onProgress) return apiFetch(`${BASE}${path}`, { method: 'POST', body: form, signal });
+    if (!onProgress) {
+        return apiFetch(`${BASE}${path}`, { method: 'POST', body: form, signal }).then((res) => {
+            if (res.ok) noteDueWrite(path, 'POST');
+            return res;
+        });
+    }
     const refusal = signedOutRefusal();
     if (refusal) return Promise.reject(refusal);
     return new Promise((resolve, reject) => {
@@ -241,6 +246,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             throw err;
         }
         noteEvidenceWrite(url, options?.method);
+        noteDueWrite(url, options?.method);
         return body;
     } finally {
         clearTimeout(timeoutId);
@@ -262,8 +268,16 @@ function noteEvidenceWrite(url: string, method?: string) {
     if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
 }
 
-/** A card was reviewed, or a review taken back: what is due when has changed. */
-export const CARD_REVIEWED = 'terramentor:card-reviewed';
+/** What is due when has changed: a card reviewed, or cards that left or came. */
+export const DUE_CHANGED = 'terramentor:due-changed';
+/** The writes that do it: a course's status, a course, topic or card deleted or brought back, an import, an update, a report.
+ *  A review says it itself (`updateFlashcard`): most changes of a card move nothing. */
+const DUE_WRITE = /^(PUT|DELETE) \/projects\/\d+$|^DELETE \/(nodes|ai\/flashcards|item-reports)\/\d+$|^POST \/(deleted\/.+\/restore|import(\/bundle|\/anki\/commit)?|item-reports|course-updates\/(commit|\d+\/undo)|assistant\/edits(\/\d+\/undo)?)$/;
+
+/** After a successful write: tell who counts what is due if it can have moved. */
+function noteDueWrite(url: string, method?: string) {
+    if (method && DUE_WRITE.test(`${method.toUpperCase()} ${url}`)) window.dispatchEvent(new Event(DUE_CHANGED));
+}
 
 /** What the server says after a study-clock flush (server/studyTime.js). */
 export interface StudyTimeFlushResult {
@@ -2195,7 +2209,7 @@ export const api = {
             method: 'PUT',
             body: JSON.stringify(data)
         });
-        if (data.rating !== undefined || data.undo_review) window.dispatchEvent(new Event(CARD_REVIEWED));
+        if (data.rating !== undefined || data.undo_review) window.dispatchEvent(new Event(DUE_CHANGED));
         return saved;
     },
 

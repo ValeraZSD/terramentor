@@ -46,8 +46,9 @@ const release = (id: string) => { void phoneApp()?.sharedDone({ id }).catch(() =
 
 /**
  * A PDF another app shared with this one: what is it for, a new course or one
- * the learner has? The phone keeps its copy until the file is where it was
- * sent, so closing the app half way asks again at the next start.
+ * the learner has? The phone keeps its copy until the file is in the course, or
+ * the New course window with it in is closed, so an app that ends half way asks
+ * again at the next start.
  */
 export default function SharedPdf() {
     const { t } = useTranslation();
@@ -74,9 +75,10 @@ export default function SharedPdf() {
     const body = useRef<HTMLDivElement>(null);
     const listId = useId();
 
+    const drop = (gone: Item[]) => setItems(prev => prev.filter(i => !gone.includes(i)));
     const letGo = (gone: Item[]) => {
         gone.forEach(i => release(i.id));
-        setItems(prev => prev.filter(i => !gone.includes(i)));
+        drop(gone);
     };
 
     // The phone holds one file at a time and gives an address that is good for
@@ -145,18 +147,21 @@ export default function SharedPdf() {
                 letGo(part);
             }
         } catch (e) {
-            if (stop.signal.aborted) return;
-            why = uploadFailure(e);
+            if (!stop.signal.aborted) why = uploadFailure(e);
         }
+        const stopped = stop.signal.aborted;
         const elsewhere = hiddenNow.current || openOverlays() > 1;
-        setHidden(false);
-        setStep(why ? { at: 'failed', course, items: left, why } : { at: 'ask' });
+        if (!stopped) {
+            setHidden(false);
+            setStep(why ? { at: 'failed', course, items: left, why } : { at: 'ask' });
+        }
+        // Stopped half way: what is in the course by then is said all the same.
         if (!added.length) return;
         // The course's files open by themselves, unless the learner has gone on with something else.
         const there = `/project/${course.id}/vault`;
-        reportAdded(added, elsewhere && !why ? { label: t("Open"), run: () => navigate(there) } : undefined);
+        reportAdded(added, elsewhere && !why && !stopped ? { label: t("Open"), run: () => navigate(there) } : undefined);
         window.dispatchEvent(new Event(VAULT_CHANGED));
-        if (!why && !elsewhere && added.some(d => d.ok)) navigate(there);
+        if (!why && !stopped && !elsewhere && added.some(d => d.ok)) navigate(there);
     };
 
     const choose = (course: Project) => {
@@ -168,8 +173,9 @@ export default function SharedPdf() {
     const stopSending = () => { sending.current?.abort(); setStep({ at: 'ask' }); };
     const newCourse = () => {
         // A New course window that is open takes them; else one opens with them in it.
-        if (!giveFormFiles(items.map(i => i.file))) setForm(true);
-        letGo(items);
+        const given = items;
+        if (!giveFormFiles(given.map(i => i.file), () => given.forEach(i => release(i.id)))) setForm(true);
+        drop(given);
     };
     const close = () => {
         if (step.at === 'sending') {

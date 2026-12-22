@@ -45,7 +45,7 @@ const section = (name) => console.log(`\n--- ${name} ---`);
 const bundle = (await esbuild.build({
     stdin: {
         contents: `
-            import { createElement, act } from 'react';
+            import { createElement, useState, act } from 'react';
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter, useLocation } from 'react-router-dom';
             import { api, setAuthRequiredHandler } from './src/api';
@@ -73,7 +73,7 @@ const bundle = (await esbuild.build({
                 return () => act(async () => { root.unmount(); });
             };
             window.gate = { api, setAuthRequiredHandler, useStore, phone, session, files, registerSW, freshness, installNewBuild,
-                PhoneGate, ThisPhoneSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, ChatTurnError, ConnectionLine, exportBundle, createElement, act, mount };`,
+                PhoneGate, ThisPhoneSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, ChatTurnError, ConnectionLine, exportBundle, createElement, useState, act, mount };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -543,6 +543,12 @@ section('a file shared with the app');
         p.titles = () => [...p.w.document.querySelectorAll('[role="dialog"] h2')].map((h) => h.textContent);
         p.dialog = () => p.w.document.querySelector('[role="dialog"]')?.textContent ?? '';
         p.sent = () => p.xhr.map((x) => [x.at[1], x.body.getAll('files').map((f) => f.name), x.body.get('projectId')]);
+        /** The window's own way out, and yes to losing what is in it. */
+        p.close = async () => {
+            await p.press('Close dialog');
+            await p.g.act(async () => { p.g.useStore.getState().hideConfirm(true); });
+            await p.settle();
+        };
         p.finish = async (i, status, body) => { await p.g.act(async () => { p.xhr[i]?.finish(status, body); }); await p.settle(); };
         return p;
     };
@@ -597,6 +603,28 @@ section('a file shared with the app');
     await p.finish(0, 200, added);
     check('a second file joins the question, and both are added', [both, p.sent()[0]?.[1], p.named('sharedDone').map(([, a]) => a.id)], [[true, true], ['s1.pdf', 's2.pdf'], ['s1', 's2']]);
 
+    // More than one request carries (20): what is in the course by then is not sent twice.
+    const many = Array.from({ length: 21 }, (_, i) => `s${i + 1}`);
+    const twenty = { documents: many.slice(0, 20).map((id, i) => ({ ok: true, id: i + 1, title: `${id}.pdf` })) };
+    const halfWay = async () => {
+        const p = await app();
+        p.vault = 0;
+        p.w.addEventListener('terramentor:vault-changed', () => { p.vault++; });
+        for (const id of many.slice(1)) await p.share(id);
+        await p.press('Physics');
+        await p.finish(0, 200, twenty);
+        return p;
+    };
+    p = await halfWay();
+    await p.g.act(async () => { p.xhr[1]?.onerror(); });
+    await p.settle();
+    await p.press('Try again');
+    check('of many files, Try again sends only those that did not arrive', [p.sent().map(([, names]) => names.length), p.sent()[2]?.[1], p.named('sharedDone').length], [[20, 1, 1], ['s21.pdf'], 20]);
+    p = await halfWay();
+    await p.press('Cancel');
+    check('  stopped half way: what is in the course is said, and the rest is asked about again',
+        [p.g.useStore.getState().toasts.map((t) => t.type), p.vault, p.at(), /s21\.pdf/.test(p.dialog()), /s20\.pdf/.test(p.dialog()), !!p.button('Physics')], [['success'], 1, '/', true, false, true]);
+
     p = await app();
     await p.press('Physics');
     await p.share('s2');
@@ -625,6 +653,8 @@ section('a file shared with the app');
     p = await app({ native: { account: { state: 'out' } } });
     check('signed out: the phone keeps it until there is an account', [p.named('shared').length, p.titles()], [0, []]);
 
+    /** A New course window of the page's own, open before the file came. */
+    const Theirs = ({ g }) => { const [open, setOpen] = g.useState(true); return g.createElement(g.NewProjectModal, { isOpen: open, draft: null, onClose: () => setOpen(false) }); };
     const pressNew = async (p) => {
         await p.g.act(async () => { p.w.document.querySelector('[role="dialog"] [data-tile]')?.click(); });
         await p.settle();
@@ -632,12 +662,18 @@ section('a file shared with the app');
     const staged = (p) => p.fetched.filter(([u]) => /documents\/staged$/.test(u)).map(([, , init]) => init.body.getAll('files').map((f) => f.name));
     p = await app();
     await pressNew(p);
-    check('a new course opens on its form with the file in it', [p.titles(), staged(p), /s1\.pdf|Physics/.test(p.dialog()), p.named('sharedDone').length], [['New course'], [['s1.pdf']], true, 1]);
+    check('a new course opens on its form with the file in it', [p.titles(), staged(p), /s1\.pdf|Physics/.test(p.dialog())], [['New course'], [['s1.pdf']], true]);
+    const inForm = p.named('sharedDone').length;
+    await p.close();
+    check('  the phone keeps its copy until that window is closed', [inForm, p.titles(), p.named('sharedDone')], [0, [], [['sharedDone', { id: 's1' }]]]);
 
-    p = await app({ file: null }, (g) => g.createElement(g.NewProjectModal, { isOpen: true, draft: null, onClose() { } }));
+    p = await app({ file: null }, (g) => g.createElement(Theirs, { g }));
     await p.share('s1');
     await pressNew({ ...p, w: { document: { querySelector: () => [...p.w.document.querySelectorAll('[role="dialog"]')].at(-1)?.querySelector('[data-tile]') } } });
     check('a New course form that is already open takes it, and there is no second one', [p.titles(), staged(p)], [['New course'], [['s1.pdf']]]);
+    const inTheirs = p.named('sharedDone').length;
+    await p.close();
+    check('  and the phone keeps its copy until that one is closed', [inTheirs, p.titles(), p.named('sharedDone').length], [0, [], 1]);
 
     let down = true;
     p = await app({ answer: (url) => (/documents\/staged$/.test(url) && down ? { status: 503, body: {} } : null) });
@@ -684,9 +720,11 @@ section('this phone, in Settings');
 section('due times for the reminder');
 {
     const DUE = { v: 1, at: '2026-12-22T10:00:00.000Z', owed: 3, due: [], until: 1 };
-    let up = true;
+    let up = true, held = null;
     const start = async (native = {}, ...inside) => {
         const p = page({ native, answer: (url) => (/due-times/.test(url) ? (up ? { body: DUE } : { status: 503 }) : { body: { id: 1 } }) });
+        const send = p.w.fetch;
+        p.w.fetch = async (url, init) => { const said = await send(url, init); if (held && /due-times/.test(String(url))) await held; return said; };
         const { mount, createElement, PhoneGate } = p.g;
         const html = p.w.document.documentElement;
         html.setAttribute('data-first-screen', '');
@@ -714,13 +752,37 @@ section('due times for the reminder');
     const answered = p.handed();
     await p.show(false);
     check('  to the background: again only after an answer, once', [idle, edited, shown, answered, p.handed()], [1, 1, 1, 2, 2]);
+    // Cards that leave or come back without a review; a topic renamed and a list of courses put in order move none.
+    const { api } = p.g;
+    const moved = [];
+    for (const write of [() => api.updateProject(1, { status: 'archived' }), () => api.deleteFlashcard(1), () => api.deleteNode(4), () => api.restoreDeleted('nodes', 4), () => api.importProject({}),
+        () => api.importBundle(new p.w.Blob(['x'])), () => api.updateNode(4, { title: 'x' }), () => api.reorderProjects([1])]) {
+        const before = p.handed();
+        await write();
+        await p.show(false);
+        moved.push(p.handed() - before);
+    }
+    check('  and after a write that moves what is due', moved, [1, 1, 1, 1, 1, 1, 0, 0]);
+    const before = p.handed();
     await p.g.api.updateFlashcard(1, { undo_review: true });
     up = false;
     await p.show(false);
     const failed = [p.handed(), p.g.useStore.getState().toasts.length];
     up = true;
     await p.show(false);
-    check('  one that fails is silent and goes at the next chance', [failed, p.handed()], [[2, 0], 3]);
+    check('  one that fails is silent and goes at the next chance', [failed, p.handed()], [[before, 0], before + 1]);
+    // An answer given while the last count is still on its way is not in it.
+    let let_go = () => { };
+    held = new Promise((go) => { let_go = go; });
+    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await p.show(false);
+    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await p.show(false);
+    const under = p.handed();
+    held = null;
+    let_go();
+    await p.settle();
+    check('  an answer given meanwhile goes with one more', [under, p.handed()], [before + 1, before + 3]);
     p = await start({ account: { state: 'out' } });
     check('  never while signed out', [p.handed(), p.fetched.length], [0, 0]);
 

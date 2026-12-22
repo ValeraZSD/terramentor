@@ -1,14 +1,14 @@
 // The phone's reminder and widget count from the due times the page hands to
-// the app: once at start, then after answers given since. A hand-over that
+// the app: once at start, then after a change since. A hand-over that
 // fails says nothing and goes with the next one. Nothing here runs in a browser.
-import { api, CARD_REVIEWED } from '../api';
+import { api, DUE_CHANGED } from '../api';
 import { phoneApp } from '../phoneApp';
 import { phoneSignedOut } from '../phoneSession';
 
-/** Reviews have changed since the last hand-over. */
+/** What is due when has changed since the last hand-over. */
 let changed = false;
 let busy = false;
-/** Asked for while one was under way: the answers it was read without go next. */
+/** Asked for while one was under way: what it was read without goes next. */
 let again = false;
 
 export function handOverDueTimes(): void {
@@ -31,14 +31,14 @@ export function handOverReviews(): void {
     if (changed) handOverDueTimes();
 }
 
-/** Notes every review, and hands them over when the app leaves the screen. Returns the stop. */
+/** Notes every change, and hands it over when the app leaves the screen. Returns the stop. */
 export function watchReviews(): () => void {
-    const reviewed = () => { changed = true; };
+    const moved = () => { changed = true; };
     const hidden = () => { if (document.visibilityState === 'hidden') handOverReviews(); };
-    window.addEventListener(CARD_REVIEWED, reviewed);
+    window.addEventListener(DUE_CHANGED, moved);
     document.addEventListener('visibilitychange', hidden);
     return () => {
-        window.removeEventListener(CARD_REVIEWED, reviewed);
+        window.removeEventListener(DUE_CHANGED, moved);
         document.removeEventListener('visibilitychange', hidden);
     };
 }
