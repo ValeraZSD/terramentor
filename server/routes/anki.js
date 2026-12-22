@@ -5,7 +5,7 @@ import { logActivity } from '../activityLog.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
 import { scheduleSearchWords } from '../searchWords.js';
 import {
-    buildPreview, commitImport, dropStaged, getStaged, parseApkg, stageImport, sweepOrphanMedia,
+    buildPreview, commitImport, dropStaged, getStaged, parseApkg, releaseStaged, stageImport, sweepOrphanMedia,
 } from '../ankiImport.js';
 import multer from 'multer';
 import { mediaStorage } from '../vaultStorage.js';
@@ -43,6 +43,7 @@ app.post('/api/import/anki/inspect', rejectOversizedBody(512 * 1024 * 1024), ank
         if (parsed.stats.cards === 0) {
             // An honest dead end rather than an empty project: say what was found
             // and why none of it could become a card.
+            releaseStaged(parsed.stagingId);
             return res.status(400).json({
                 ...(parsed.stats.notes === 0
                     ? keyed('This deck is empty — it contains no notes.')
@@ -83,8 +84,8 @@ app.post('/api/import/anki/commit', wrap(async (req, res) => {
         });
         dropStaged(stagingId);
         // Declining media leaves the extracted blobs unreferenced; reclaim now
-        // rather than at the next restart.
-        if (includeMedia === false) await sweepInTurn();
+        // rather than at the next restart, without waiting for an import under way.
+        if (includeMedia === false) void sweepInTurn();
         scheduleNodeSync();   // map the imported deck into the topic space
         scheduleSearchWords();
         logActivity({

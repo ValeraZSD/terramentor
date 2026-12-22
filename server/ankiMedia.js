@@ -152,9 +152,9 @@ export function storeMediaBuffer(buf, { budgetUsed = 0 } = {}) {
  * Pull the media the notes reference (`wanted`) out of the zip into the
  * content-addressed store; returns what each filename became. Bytes go to disk
  * one file at a time and are not kept, so a large deck never sits in memory
- * while its preview is read.
+ * while its preview is read. `onFile` hears of each file as it is stored.
  */
-export async function extractMedia(zip, wanted, { onProgress } = {}) {
+export async function extractMedia(zip, wanted, { onProgress, onFile } = {}) {
     const { map, format } = await readMediaIndex(zip);
     const files = new Map();
     const skipped = [];
@@ -189,7 +189,9 @@ export async function extractMedia(zip, wanted, { onProgress } = {}) {
         }
         if (stored.reason) { skipped.push({ name, reason: stored.reason }); continue; }
         bytes += stored.size;
-        files.set(name, { ...stored, filename: name });
+        const file = { ...stored, filename: name };
+        files.set(name, file);
+        onFile?.(file);
 
         // Yield to the event loop: this process is single-threaded and a large
         // deck would freeze every SSE stream.

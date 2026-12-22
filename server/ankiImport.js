@@ -121,6 +121,7 @@ async function loadCollectionDb(zip, workDir, limits) {
  */
 export async function parseApkg(buffer, { importMedia = true, onProgress, limits } = {}) {
     const workDir = mkdtempSync(join(tmpdir(), 'anki-import-'));
+    let stagingId = null;
     try {
         let zip;
         try {
@@ -145,12 +146,17 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         //
         // Extracted HERE, at inspect, straight into the content-addressed store,
         // so a large deck is previewed without being held in memory; only hashes
-        // are staged. A cancelled import leaves unreferenced blobs for
-        // `sweepOrphanMedia` (safe: a re-import resolves to the same hash).
+        // are staged, each from the moment its file is written: nothing that
+        // frees media may take a file of a preview still being made.
         let mediaFiles = new Map(), mediaSkipped = [], mediaFormat = 'none', mediaBytes = 0;
         if (importMedia && wantedMedia.length) {
+            stagingId = openStaging();
+            const { byHash } = staging.get(stagingId);
             ({ files: mediaFiles, skipped: mediaSkipped, format: mediaFormat, bytes: mediaBytes } =
-                await importsInTurn(() => keepWhole(() => extractMedia(zip, wantedMedia, { onProgress }))));
+                await importsInTurn(() => keepWhole(() => extractMedia(zip, wantedMedia, {
+                    onProgress, onFile: (file) => byHash.set(file.hash, file),
+                }))));
+            startStagingClock(stagingId);
         }
 
         // Resolve every reference to a stored blob; drop (and count) the rest.
@@ -222,6 +228,7 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         const cardsWithHistory = new Set(revlog.map(r => r.cid)).size;
 
         return {
+            stagingId,
             cards: out,
             revlog,
             skipped,
@@ -259,6 +266,9 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
             },
             warnings,
         };
+    } catch (err) {
+        if (stagingId) releaseStaged(stagingId);
+        throw err;
     } finally {
         try { rmSync(workDir, { recursive: true, force: true }); } catch { }
     }
@@ -324,34 +334,58 @@ export function suggestProjectName(parsed) {
 // Staging: only the extracted text is held, never the uploaded zip.
 
 const STAGING_TTL_MS = 30 * 60 * 1000;
+/** id -> `{ parsed, byHash, until, timer }`. `byHash`: hash -> descriptor, every
+ *  file the preview wrote or found in the store. `parsed` is null while the
+ *  preview is being made, and `until` is then never. */
 const staging = new Map();
 
-export function stageImport(parsed) {
+function openStaging() {
     const id = randomUUID();
-    // Hash -> descriptor, so the preview's media can be served (findStagedMedia).
-    const byHash = new Map();
-    for (const m of parsed.media ?? []) byHash.set(m.hash, m);
-    staging.set(id, { parsed, byHash, at: Date.now() });
-    for (const [key, val] of staging) {
-        if (Date.now() - val.at > STAGING_TTL_MS) staging.delete(key);
-    }
-    // A preview left open and never decided on: its pictures would take room
-    // the learner sees nothing of and cannot free.
-    setTimeout(() => { importsInTurn(async () => expireStaged(id, parsed)).catch(() => { }); }, STAGING_TTL_MS + 1000).unref();
+    staging.set(id, { parsed: null, byHash: new Map(), until: Infinity, timer: null });
     return id;
 }
 
-/** Let an import nobody committed go, with its files that no card and no other preview names. */
-export function expireStaged(id, parsed) {
-    staging.delete(id);
-    freeMediaFiles((parsed.media ?? []).filter(m => !findStagedMedia(m.hash)).map(m => m.hash));
+/** A preview left open and never decided on is let go: its pictures would take
+ *  room the learner sees nothing of and cannot free. The timer holds the id
+ *  alone, so a deck that was committed or cancelled is not kept in memory. */
+function startStagingClock(id) {
+    const row = staging.get(id);
+    row.until = Date.now() + STAGING_TTL_MS;
+    row.timer = setTimeout(() => releaseStaged(id), STAGING_TTL_MS + 1000);
+    row.timer.unref();
 }
+
+export function stageImport(parsed) {
+    let id = parsed.stagingId;
+    if (!staging.has(id)) {
+        id = openStaging();
+        startStagingClock(id);
+    }
+    const row = staging.get(id);
+    row.parsed = parsed;
+    for (const m of parsed.media ?? []) row.byHash.set(m.hash, m);
+    return id;
+}
+
+const previewed = (hash) => [...staging.values()].some(row => row.byHash.has(hash));
+
+/** Let a preview nobody will commit go, with its files that no card and no
+ *  other preview names. In turn, so no import under way loses one it found. */
+export function releaseStaged(id) {
+    importsInTurn(async () => {
+        const row = staging.get(id);
+        if (!row) return;
+        dropStaged(id);
+        freeMediaFiles([...row.byHash.keys()].filter(hash => !previewed(hash)));
+    }).catch(err => console.warn('[Anki] a preview was not let go:', err.message));
+}
+
+// An expired row is only hidden here: its timer frees the files with it.
+const live = (row) => !!row && Date.now() <= row.until;
 
 export function getStaged(id) {
     const row = staging.get(id);
-    if (!row) return null;
-    if (Date.now() - row.at > STAGING_TTL_MS) { staging.delete(id); return null; }
-    return row.parsed;
+    return live(row) ? row.parsed : null;
 }
 
 /**
@@ -363,15 +397,17 @@ export function getStaged(id) {
  * server extracted the bytes and sniffed their mime), bounded by the TTL.
  */
 export function findStagedMedia(hash) {
-    for (const [key, row] of staging) {
-        if (Date.now() - row.at > STAGING_TTL_MS) { staging.delete(key); continue; }
-        const hit = row.byHash?.get(hash);
+    for (const row of staging.values()) {
+        const hit = live(row) && row.byHash.get(hash);
         if (hit) return hit;
     }
     return null;
 }
 
-export function dropStaged(id) { staging.delete(id); }
+export function dropStaged(id) {
+    clearTimeout(staging.get(id)?.timer);
+    staging.delete(id);
+}
 
 /**
  * Write a staged import into a NEW project.
@@ -581,7 +617,8 @@ export function commitImport(parsed, {
 }
 
 /**
- * Delete media blobs no row in the database still points at.
+ * Delete media blobs no row in the database still points at and no import
+ * preview still shows.
  *
  * Orphans come from an import inspected then cancelled or expired (blobs are
  * written at inspect), and from a deleted project (`media_files` rows cascade, the
@@ -609,7 +646,7 @@ export function sweepOrphanMedia({ allowEmpty = false } = {}) {
             return { removed: 0, bytes: 0, skipped: onDisk.length };
         }
         for (const hash of onDisk) {
-            if (referenced.has(hash)) continue;
+            if (referenced.has(hash) || previewed(hash)) continue;
             try { bytes += statSync(mediaStorage.pathFor(hash)).size; } catch { }
             if (mediaStorage.remove(hash)) removed++;
         }
