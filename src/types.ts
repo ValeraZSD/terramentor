@@ -563,6 +563,8 @@ interface AssistantEditRecordBase {
     /** A saved file whose Undo kept it (renamed or moved since), and where it is now. */
     kept?: string[];
     current?: { projectId: number; nodeId: number | null };
+    /** A setting or link whose Undo found nothing left to put back. */
+    gone?: boolean;
 }
 
 /** A change of fields: what each field was and what it became. */
@@ -707,7 +709,7 @@ export interface ChatMessage {
     /** The model that wrote an answer. Null on a question, and on an answer stored before it was kept. */
     answered_by?: ModelIdentity | null;
     /** What each setting an answer changes held before it (server/assistantSettings.js). */
-    settings_before?: Record<string, string | number> | null;
+    settings_before?: Record<string, string | number | boolean> | null;
     /** The model a question was sent to: a backup may have answered it. Null on an answer, and on a question stored before it was kept. */
     asked_with?: ModelIdentity | null;
     created_at: string;

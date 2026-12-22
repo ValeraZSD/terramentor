@@ -617,7 +617,7 @@ section('a mastery number that was clamped or left empty goes back into its fiel
         await act(async () => { input.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
         await flush();
     };
-    await mounted('LearningSettings', () => h(LearningSettings, { active: true, snapshot: { ok: true, values: {} } }), async (el) => {
+    await mounted('LearningSettings', () => h(LearningSettings, { active: true, snapshot: { ok: true, values: {} } }), async (el, rerender) => {
         await flush();
         const byLabel = (re) => [...el.querySelectorAll('label')].find((l) => re.test(l.textContent))?.querySelector('input');
         const threshold = byLabel(/Mastery estimate to pass/);
@@ -653,6 +653,26 @@ section('a mastery number that was clamped or left empty goes back into its fiel
         await type(threshold, '150');
         check('a failed save does not put a clamped number in the field', threshold.value === '150', threshold.value);
         offline = false;
+
+        // The assistant changes a setting while a number is being typed: the page reads
+        // its settings again, and the field in hand keeps what is in it.
+        const again = (values) => rerender(() => h(LearningSettings, { active: true, snapshot: { ok: true, values } }));
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true })); });
+        await again({ mastery_threshold: '0.7', decay_days: '30' });
+        check('settings read again: a field only stood in takes the new number', threshold.value === '70' && decay.value === '30', `${threshold.value} ${decay.value}`);
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
+        await flush();
+        await act(async () => {
+            threshold.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
+            Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(threshold, '9');
+            threshold.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+        await again({ mastery_threshold: '0.6', decay_days: '45' });
+        check('…one being typed in keeps what was typed, and the others are read', threshold.value === '9' && decay.value === '45', `${threshold.value} ${decay.value}`);
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
+        await flush();
+        await again({ mastery_threshold: '0.65' });
+        check('…and is read again once it was left', threshold.value === '65', threshold.value);
     });
 }
 

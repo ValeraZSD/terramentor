@@ -32,7 +32,7 @@ import { speakable } from '../utils/speakable';
 import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalescer';
 import { taskStateKey } from '../utils/taskList';
 import SettingChanges from './SettingChanges';
-import AssistantChanges, { changesOf } from './AssistantChanges';
+import AssistantChanges, { adoptSaved, changesOf } from './AssistantChanges';
 import AiActions from './AiActions';
 import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment } from '../types';
 import AssistantHeader from './AssistantHeader';
@@ -834,6 +834,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const trackActions = useCallback((next: AiAction[]) => {
         actionsRef.current = next;
         setActions(next);
+        adoptSaved(next);
     }, []);
     // The id the in-flight turn is accumulating under. Allocated when the turn
     // starts, so its reasoning has somewhere to live before there is a message,
@@ -2628,11 +2629,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 a re-read one shows where each setting stands,
                                                 and so does one the server held: it read other
                                                 people's words, and nothing the learner typed
-                                                asks for the change (no `settings_before`). */}
+                                                asks for the change (`held`). */}
                                             <SettingChanges
                                                 changes={settings}
                                                 turnKey={turnKey}
-                                                record={!freshIdsRef.current.has(m.id) || m.settings_before == null}
+                                                record={!freshIdsRef.current.has(m.id) || m.settings_before == null || !!m.settings_before.held}
                                                 stored={m.settings_before}
                                             />
                                             {/* What it PREPARED for the learner to press:

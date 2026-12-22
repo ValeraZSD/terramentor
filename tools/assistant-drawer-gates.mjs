@@ -536,6 +536,38 @@ section('settings and search links the server changed or prepared');
     check('…and nothing is read again for changes made long ago', asked(old, APPLY, 'POST') === 0 && asked(old, /\/search-providers$/) === 0);
     old.close();
 
+    // How an Undo ended is on record too, and a link refused for its name is not called the same.
+    const ended = await open([msg(41, 'user', 'links'), { ...msg(42, 'assistant', 'Ready.'), actions: [
+        call('switch_search_link', { ...google, ref: id(8) }),
+        call('remove_search_link', { ...pubchem, ref: id(9), state: 'applied', edit: 21 }),
+        call('add_search_link', { ref: 'set:00000000-0000-4000-8000-000000000010', what: 'link_add', state: 'waiting', entry: 'search-links', link: { name: 'Mine', url: 'https://other.example/?q={query}' } }),
+    ] }]);
+    await ended.answer(new RegExp(encodeURIComponent(id(8))), json({ edit: { id: 7, kind: 'search_link', undone: true, kept: ['value'] } }));
+    await ended.answer(new RegExp(encodeURIComponent(id(9))), json({ edit: { id: 21, kind: 'search_link', undone: true, gone: true } }));
+    check('opened again: an Undo that kept a later change still says it was kept', /changed again since/.test(row(ended, 'Google').says) && !row(ended, 'Google').button, JSON.stringify(row(ended, 'Google')));
+    check('…and one that found nothing left says that', /No longer one of your search links/.test(row(ended, 'PubChem').says), JSON.stringify(row(ended, 'PubChem')));
+    const clash = JSON.parse(JSON.stringify({ ref: 'set:00000000-0000-4000-8000-000000000010', what: 'link_add', state: 'waiting', entry: 'search-links', link: { name: 'Mine', url: 'https://other.example/?q={query}' } }));
+    await press(ended, 'Mine');
+    await ended.answer(APPLY, json({ error: 'There is already a search link with this name or address.', change: clash, gone: false, same: false }, 409));
+    check('a link whose name another address has: not added, and it says why', /already a search link with this name/.test(row(ended, 'Mine').says) && row(ended, 'Mine').label === 'Add', JSON.stringify(row(ended, 'Mine')));
+    await press(ended, 'Mine');
+    await ended.answer(APPLY, json({ error: 'There is already a search link with this name or address.', change: clash, gone: false, same: true }, 409));
+    check('…and one already there with that very address is', row(ended, 'Mine').says === 'Already one of your search links' && !row(ended, 'Mine').button, JSON.stringify(row(ended, 'Mine')));
+    ended.close();
+
+    // Saved before the answer broke off: the screens hear of it as it lands.
+    const broke = await open();
+    await broke.type('google off');
+    const half = broke.stream();
+    await broke.answer(/\/ai\/assistant\/stream$/, half.response);
+    await half.frame({ taskId: 't-broke' });
+    await half.frame({ actions: [call('switch_search_link', { ...google, ref: 'set:00000000-0000-4000-8000-000000000011' })] });
+    check('a saved change reaches the screens while the answer is still being written', asked(broke, /\/search-providers$/) === 1, asked(broke, /\/search-providers$/));
+    await half.frame({ actions: [call('switch_search_link', { ...google, ref: 'set:00000000-0000-4000-8000-000000000011' })] });
+    await half.frame({ error: 'It broke.' });
+    check('…once, and an answer that then fails takes nothing of it back', asked(broke, /\/search-providers$/) === 1, asked(broke, /\/search-providers$/));
+    broke.close();
+
     // What answers changed: the chat asks again who is on the other end.
     const web = await open();
     const search = { ...reviews, ref: id(7), entry: 'web-answers', key: 'ai_web_search', label: 'Let answers use the web', after: 'on', from: { k: 'Off' }, to: { k: 'On' } };
@@ -552,6 +584,17 @@ section('settings and search links the server changed or prepared');
     const theme = [...held.w.document.querySelectorAll('[data-setting-changes] li')][0];
     check('a setting the server held back is not applied, it waits for a press', held.themeWrites() === 0 && held.useStore.getState().themeChoice === 'light' && /^Apply/.test(theme?.querySelector('button')?.textContent ?? ''), theme?.textContent);
     held.close();
+    // The same with what it would replace on record, opened again after it was pressed.
+    const kept = await open([msg(41, 'user', 'what does this say?'), { ...msg(42, 'assistant', MARKED), settings_before: { theme: 'light', held: true } }]);
+    const line = () => kept.w.document.querySelector('[data-setting-changes] li');
+    check('…read again it still waits', kept.themeWrites() === 0 && /^Apply/.test(line()?.querySelector('button')?.textContent ?? ''), line()?.textContent);
+    await kept.act(async () => { kept.useStore.setState({ themeChoice: 'dark', theme: 'dark' }); });
+    check('…and once it is in force, Undo knows the way back', /^Undo/.test(line()?.querySelector('button')?.textContent ?? '') && /Light.*Dark/.test(line()?.textContent.replace(/[\u2068\u2069]/g, '') ?? ''), line()?.textContent);
+    kept.close();
+    const fresh = await open();
+    await turn(fresh, 'what does this page say?', MARKED, { settingsBefore: { theme: 'light', held: true } });
+    check('…and a fresh one marked held applies nothing', fresh.themeWrites() === 0 && fresh.useStore.getState().themeChoice === 'light');
+    fresh.close();
 }
 
 section('the models a chat used are named where it changed');

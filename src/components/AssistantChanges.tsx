@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useSyncExternalStore } from 'react';
-import { ArrowRight, Check, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ArrowRight, Check, Link2, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
@@ -56,6 +56,18 @@ const sameSaid = (a?: SaidValue, b?: SaidValue) => JSON.stringify(a) === JSON.st
 /** Changes whose writes this page has already read back, so a redrawn message does not ask again. */
 const adopted = new Set<string>();
 
+/**
+ * Bring what the server saved for an answer to the screens here, once each. Called
+ * as the lookups arrive and not when the answer settles: one that breaks off after
+ * its change has still made it.
+ */
+export function adoptSaved(actions: AiAction[] | null | undefined): void {
+    const news = changesOf(actions).filter(c => c.state === 'applied' && !adopted.has(c.ref));
+    if (!news.length) return;
+    for (const c of news) adopted.add(c.ref);
+    void useStore.getState().adoptAssistantChanges(news);
+}
+
 async function apply(sent: AssistantChange, failTitle: string): Promise<void> {
     const at = standings.get(sent.ref) ?? startOf(sent);
     if (at.busy) return;
@@ -65,13 +77,13 @@ async function apply(sent: AssistantChange, failTitle: string): Promise<void> {
         put(sent.ref, { change, state: 'applied', edit: change.edit });
         void useStore.getState().adoptAssistantChanges([change]);
     } catch (e) {
-        const { status, data } = e as { status?: number; data?: { change?: AssistantChange | null; gone?: boolean } };
+        const { status, data } = e as { status?: number; data?: { change?: AssistantChange | null; gone?: boolean; same?: boolean } };
         const now = data?.change;
         const message = e instanceof Error ? e.message : String(e);
         if (status === 409 && data?.gone) return put(sent.ref, { ...at, state: 'gone' });
         if (status === 409 && now) {
             // Already as asked, by another hand: nothing left to press.
-            const done = now.what === 'setting' ? sameSaid(now.from, now.to) : now.what === 'link_add' || (now.what === 'link_switch' && now.link?.url === at.change.link?.url);
+            const done = now.what === 'setting' ? sameSaid(now.from, now.to) : now.what === 'link_add' ? data.same === true : (now.what === 'link_switch' && now.link?.url === at.change.link?.url);
             return put(sent.ref, done ? { change: now, state: 'same' } : { change: now, state: 'waiting', note: message });
         }
         put(sent.ref, { ...at, state: 'failed' });
@@ -135,7 +147,7 @@ function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: bo
         if (fresh || standings.has(ref)) return;
         api.getAssistantEdit(ref)
             .then(({ edit: found }) => {
-                if (found && !standings.has(ref)) put(ref, { change: sent, state: found.undone ? 'undone' : 'applied', edit: found.id });
+                if (found && !standings.has(ref)) put(ref, { change: sent, state: !found.undone ? 'applied' : found.gone ? 'gone' : found.kept?.length ? 'kept' : 'undone', edit: found.id });
             })
             .catch(() => { /* it stands as it was stored; a press is judged by the server */ });
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -179,7 +191,7 @@ function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: bo
                                     : state === 'gone' ? <ActionState plain>{t("No longer one of your search links")}</ActionState>
                                         : state === 'failed' ? <ActionState tone="warning">{t("Not changed")}</ActionState>
                                             : note ? <ActionState tone="warning">{note}</ActionState>
-                                                : <ActionState plain>{words.before}</ActionState>}
+                                                : <ActionState tone="waiting">{words.before}</ActionState>}
                 </div>
             </div>
             {pressable && (
@@ -211,10 +223,7 @@ export default function AssistantChanges({ actions, fresh }: {
     const saved = changes.filter(c => c.state === 'applied').map(c => c.ref).join();
 
     useEffect(() => {
-        const news = changesOf(actions).filter(c => c.state === 'applied' && !adopted.has(c.ref));
-        if (!fresh || !news.length) return;
-        for (const c of news) adopted.add(c.ref);
-        void useStore.getState().adoptAssistantChanges(news);
+        if (fresh) adoptSaved(actions);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [saved, fresh]);
 
@@ -222,7 +231,7 @@ export default function AssistantChanges({ actions, fresh }: {
     const links = changes.filter(c => c.what !== 'setting');
     return (
         <>
-            {[{ key: 'settings', icon: SlidersHorizontal, heading: t("Settings"), rows: settings }, { key: 'links', icon: Search, heading: t("Search links"), rows: links }]
+            {[{ key: 'settings', icon: SlidersHorizontal, heading: t("Settings"), rows: settings }, { key: 'links', icon: Link2, heading: t("Search links"), rows: links }]
                 .filter(box => box.rows.length > 0)
                 .map(box => (
                     <ActionBlock key={box.key} icon={box.icon} heading={box.heading} data-assistant-changes={box.key}>
