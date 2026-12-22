@@ -41,6 +41,8 @@ const setOnTopStmt = db.prepare(`SELECT schedule FROM schedule_events
 const startedOverStmt = db.prepare(`SELECT 1 FROM schedule_events
     WHERE card_id = ? AND kind = 'set' AND json_extract(schedule, '$.review_count') = 0 AND json_extract(schedule, '$.next_review') IS NULL
       AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
+const uncountedStmt = db.prepare(`SELECT 1 FROM schedule_events, json_each(schedule_events.schedule, '$.uncounted') AS review
+    WHERE card_id = ? AND kind = 'set' AND review.value = ?`);
 const rewriteStmt = db.prepare(`UPDATE review_log SET state_before = @state_before, elapsed_days = @elapsed_days,
     scheduled_days = @scheduled_days, stability_before = @stability_before, difficulty_before = @difficulty_before,
     stability_after = @stability_after, difficulty_after = @difficulty_after,
@@ -90,6 +92,14 @@ const setOnTop = (cardId, lastReviewed) => JSON.parse(setOnTopStmt.get(cardId, l
  * has no reviews either, but leaves a due date.
  */
 const startedOver = (card, at) => !!startedOverStmt.get(card.id, new Date(at).toISOString(), new Date(believable()).toISOString());
+/**
+ * Is this review one the card's counters leave out? Either it was in the log when
+ * the card was started over, which that event wrote down, or it came late from
+ * before that (`placeReview` gave it no memory). A review given since counts,
+ * whatever time its clock gave it.
+ */
+const isUncounted = (card, review) => !!uncountedStmt.get(card.id, review.uuid)
+    || (review.stability_after == null && startedOver(card, review.t));
 
 /** Is a rating given at `at` the newest thing that happened to this card's schedule? */
 export function isNewest(card, at) {
@@ -248,10 +258,7 @@ export function removeReview(card, row, held = null) {
     const i = rows.findIndex(r => r.id === row.id);
     const review = rows[i];
     const others = rows.filter(r => r !== review);
-    // A card started over after this review is at none, or at one that began it
-    // anew. The time alone is no proof: a slow clock dates a review too early.
-    const gone = startedOver(card, review.t) && (!card.last_reviewed || rows.slice(i + 1).some(r => stateBefore(r) === CARD_STATE.new));
-    const counts = gone ? { reviews: 0, lapses: 0 } : { reviews: -1, lapses: lapsed(review) ? -1 : 0 };
+    const counts = isUncounted(card, review) ? { reviews: 0, lapses: 0 } : { reviews: -1, lapses: lapsed(review) ? -1 : 0 };
     let fields = {};
     if (!setOnTop(card.id, card.last_reviewed)) {
         const last = standsAt(card, review);
@@ -266,8 +273,10 @@ export function removeReview(card, row, held = null) {
                 fields = { ...scheduleOf(plan.at), last_reviewed: last ? plan.at.last_reviewed : undefined };
                 counts.lapses = plan.lapses;
             } else if (last) {
-                // The log does not go back far enough, and this review says what it
-                // found: all but the learning step, which starts again.
+                // The log does not explain the card (it starts too late, a review is
+                // missing from it, or another program's are in it), and this review
+                // says what it found: all but the learning step. That is in no log, so
+                // it starts again and the card is due at once, minutes early at most.
                 fields = scheduleOf(cardBefore(card, inOrder, others.length));
             }
             if (last) {

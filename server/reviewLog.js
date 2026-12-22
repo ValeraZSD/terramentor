@@ -77,7 +77,11 @@ export function reviewValues({ before, after, now }) {
     };
 }
 
-/** The time of the review before `row`, in milliseconds, as `row` tells it; its own time when it knows of none. */
+/**
+ * The time of the review before `row`, in milliseconds, as `row` tells it: up to
+ * 43 ms off where an earlier version kept the days to six places. Its own time
+ * when it knows of none, or when a slow clock dated it before that one.
+ */
 export const reviewBefore = (row) => Date.parse(row.reviewed_at) - (row.elapsed_days ?? 0) * DAY_MS;
 
 /**
@@ -107,6 +111,9 @@ function reviewedAtOf(stamp) {
     const at = new Date(stamp);
     return Number.isNaN(at.getTime()) ? null : at.toISOString();
 }
+
+/** The names of the reviews of a card given in this app. */
+export const appReviewsOf = (cardId) => db.prepare("SELECT uuid FROM review_log WHERE card_id = ? AND source = 'app'").pluck().all(cardId);
 
 /** The in-app review a rating stamped `last_reviewed` is logged as, or null. */
 export function appReview(cardId, stamp) {
