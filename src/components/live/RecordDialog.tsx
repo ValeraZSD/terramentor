@@ -104,7 +104,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
         >
             {deleteFailed && <p role="alert" className="mb-3 text-sm text-danger">{t("The record was not deleted. Try again.")}</p>}
             {failed ? (
-                <p className="py-10 text-center text-muted">{t("This record could not be opened.")}</p>
+                <p className="py-10 text-center text-secondary">{t("This record could not be opened.")}</p>
             ) : !entries ? (
                 <div className="flex flex-col items-center gap-3 py-10 text-muted" aria-busy="true">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
