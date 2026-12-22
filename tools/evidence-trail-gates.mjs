@@ -224,6 +224,20 @@ try {
         JSON.stringify(lines) === JSON.stringify({ off: ['off', free], advisory: ['advisory', free], enforced: ['enforced', '{{bar}}% counts as proven'] }), JSON.stringify(lines));
     check('…and a topic already done is not told it can be marked done', barLine?.((s) => s, { gateMode: 'off', status: 'completed', threshold: 0.85 }) === '{{bar}}% counts as proven');
 
+    // The sentence under the word never names a check the app does not offer.
+    let levelLine = null;
+    try {
+        const { build } = await import('esbuild');
+        const outfile = join(scratch, 'levelLine.mjs');
+        await build({ entryPoints: [join(ROOT, 'src/components/evidence/levelLine.ts')], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
+        ({ levelLine } = await import(pathToFileURL(outfile).href));
+    } catch { /* every case below fails by itself */ }
+    const said = (gateMode, level) => levelLine?.((s) => s, { gateMode, projectKind: 'course', estimate: { level } }, String);
+    for (const level of ['close', 'practice']) {
+        check(`"${level}" with proof off names no mastery check`, /prove/.test(said('off', level) ?? '') && !/mastery check/i.test(said('off', level) ?? ''), String(said('off', level)));
+        check(`…and with it on or advisory it does`, ['advisory', 'enforced'].every(m => /mastery check/i.test(said(m, level) ?? '')), String(said('advisory', level)));
+    }
+
     console.log('\n--- 5. a head start, and practice ---');
     const seeded = addNode(course, 'Prisms');
     applySeededPrior(seeded, 'placement', 0.52, []);

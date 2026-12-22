@@ -182,8 +182,11 @@ app.get('/api/nodes/:nodeId/mastery-check/draw', (req, res) => {
     // completed and is never offered Skip). `unverified` counts questions held
     // back for want of a verdict, so an empty draw from an existing bank is not
     // taken for "no bank". `minQuestions` is the smallest check the submission
-    // will judge (MIN_GATE_QUESTIONS).
-    res.json({ size, bankSize, unverified, minQuestions: MIN_GATE_QUESTIONS, status: target.status, questions: questions.map(q => ({ ...q.question, quizId: q.quizId, index: q.index })) });
+    // will judge (MIN_GATE_QUESTIONS). `writing`: a generation for this topic
+    // is still going. Its row is saved before its questions are checked, so
+    // they count as held back here while the dialog should rejoin the work.
+    const writing = !!tasks.findByDedupeKey(`quiz:${nodeId}`);
+    res.json({ size, bankSize, unverified, writing, minQuestions: MIN_GATE_QUESTIONS, status: target.status, questions: questions.map(q => ({ ...q.question, quizId: q.quizId, index: q.index })) });
 });
 
 /**

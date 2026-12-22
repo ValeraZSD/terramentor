@@ -247,7 +247,7 @@ export default function TaskDetailModal({ task, onClose, onDismiss }: {
                         <Row label={t("Time left")}>
                             {eta
                                 ? t("about {{time}}", { time: t(durationParts(eta.ms).key, durationParts(eta.ms).params) })
-                                : (task.status === 'running' ? t("no estimate") : null)}
+                                : null}
                         </Row>
                         {/* What it is doing right now: which topic, which part of
                             the batch. The chip has no room for it and the tooltip

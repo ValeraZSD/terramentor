@@ -205,6 +205,20 @@ if (argv[0] === '--client') {
         m.done();
     }
     {
+        // Closed while the questions were being checked, and opened again: the
+        // row is saved and all held back, and the work is still going.
+        let joined = 0;
+        globalThis.__api = {
+            drawMasteryCheck: async () => ({ size: 10, bankSize: 0, unverified: 10, writing: true, minQuestions: 4, status: 'in_progress', questions: [] }),
+            streamGenerateQuiz: (...args) => { joined++; args[7]?.('verifying', 0, { verified: 3, verifyTotal: 10 }); return new Promise(() => { }); },
+        };
+        const m = await mount(h(MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 3, nodeTitle: 'Adding', projectId: 1, onPassed() { } }));
+        const text = m.host.textContent;
+        check('reopened while its questions are being checked, the dialog rejoins that work', joined === 1 && /Checking the questions…/.test(text) && /3 of 10 checked/.test(text), text.slice(0, 240));
+        check('...says it can be closed, and does not say none could be checked', /You can close this and come back/.test(text) && !/could be checked yet/.test(text), text.slice(0, 300));
+        m.done();
+    }
+    {
         let sent = null;
         globalThis.__api = {
             drawMasteryCheck: async () => ({ size: 10, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions: [0, 1, 2, 3].map(i => mcq(`Question ${i}?`, i)) }),
@@ -297,7 +311,7 @@ if (argv[0] === '--client') {
         act(() => { buttons(m.host, 'Retry the mastery check')[0]?.click(); });
         await settle();
         const text = m.host.textContent;
-        check('a redraw after Retry is loading, not still "checking every answer"', /Loading questions\.\.\./.test(text) && !/Checking every answer/.test(text) && !/of 4 checked/.test(text), text.slice(0, 240));
+        check('a redraw after Retry is loading, not still "checking the questions"', /Loading questions\.\.\./.test(text) && !/Checking the questions/.test(text) && !/of 4 checked/.test(text), text.slice(0, 240));
         m.done();
     }
 
@@ -517,6 +531,27 @@ const stampedBank = mkBank(allStamped, [stamp(mc('S1')), stamp(mc('S2'))]);
 const drawn = await api(`/api/nodes/${allStamped}/mastery-check/draw`);
 check('the draw hands out none of them, and SAYS it held two back, so the check does not write another bank',
     drawn.status === 200 && drawn.body?.questions?.length === 0 && drawn.body?.unverified === 2, JSON.stringify(drawn.body));
+check('...and that nothing is being written for it', drawn.body?.writing === false, JSON.stringify(drawn.body));
+{
+    // The same topic while its generation is still going, and a second screen
+    // that joins it halfway through the checking.
+    const tasks = await import(B + 'tasks.js');
+    let finish;
+    const { task } = tasks.createTask({
+        kind: 'mastery_check', label: 'All stamped', nodeId: allStamped, dedupeKey: `quiz:${allStamped}`,
+        origin: { surface: 'app' },
+        run: ({ emit }) => { emit({ phase: 'verifying', verified: 1, verifyTotal: 2 }); return new Promise(res => { finish = res; }); },
+    });
+    for (let i = 0; i < 50 && !finish; i++) await new Promise(res => setTimeout(res, 20));
+    const during = await api(`/api/nodes/${allStamped}/mastery-check/draw`);
+    check('while a generation for the topic runs, the draw says so', during.body?.writing === true && during.body?.unverified === 2, JSON.stringify(during.body));
+    const seen = [];
+    tasks.subscribe(task.id, evt => seen.push(evt))?.();
+    check('...and a screen that joins it hears how far the checking is', seen.some(e => e.phase === 'verifying' && e.verified === 1 && e.verifyTotal === 2), JSON.stringify(seen));
+    finish?.({});
+    for (let i = 0; i < 50 && tasks.findByDedupeKey(`quiz:${allStamped}`); i++) await new Promise(res => setTimeout(res, 20));
+    check('...and once it is over the draw says so again', (await api(`/api/nodes/${allStamped}/mastery-check/draw`)).body?.writing === false);
+}
 r = await submit(allStamped, 2, 2, [0, 1].map(i => ({ quizId: stampedBank, index: i, correct: true })));
 check('nothing checked at all: the check says it did not happen', r.status === 200 && r.body?.unproven === true && r.body?.passed === false, JSON.stringify(r.body));
 check('...writes no evidence', evidenceOf(allStamped).length === 0, JSON.stringify(evidenceOf(allStamped)));

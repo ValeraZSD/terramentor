@@ -347,7 +347,7 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
  * evidence too thin to divide by (a 2% reading three seconds in predicts two
  * and a half minutes and then changes its mind twice), and a task with no
  * percent at all — a tutor turn measured in characters — has nothing to
- * divide. All three say "no estimate" rather than inventing one; a wrong
+ * divide. All three give no time rather than inventing one; a wrong
  * number here is worse than no number, because the reader plans around it.
  */
 const MIN_ELAPSED_MS = 5000;

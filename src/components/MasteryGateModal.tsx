@@ -258,7 +258,9 @@ export default function MasteryGateModal({
                 // questions draws seven), the minimum is what makes a check.
                 const heldBack = (drawn as { unverified?: number }).unverified ?? 0;
                 let redrawHeldBack = 0;
-                if (allQuestions.length < minQuestions && heldBack > 0) {
+                // Not while they are still being written or checked
+                // (`writing`): below, the dialog rejoins that work.
+                if (allQuestions.length < minQuestions && heldBack > 0 && !drawn.writing) {
                     setUncheckedOnly(true);
                     setError(uncheckedMessage(allQuestions.length > 0));
                     setLoading(false);
@@ -802,7 +804,7 @@ export default function MasteryGateModal({
                             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent" />
                             <span className="ms-3 text-slate-500 dark:text-slate-200">
                                 {verifying
-                                    ? t("Checking every answer…")
+                                    ? t("Checking the questions…")
                                     : loadingModel && charCount === 0 && thinkingChars === 0
                                     ? t("Starting…")
                                     : charCount > 0
@@ -817,8 +819,8 @@ export default function MasteryGateModal({
                                         first word is awaited; only a model on this computer
                                         has a start of its own to wait for. */}
                                     {runtime === 'local'
-                                        ? t("The first start after a break can take up to a minute.")
-                                        : t("This can take a little while.")}
+                                        ? t("The first start after a break can take up to a minute. You can close this and come back.")
+                                        : t("This can take a little while. You can close this and come back.")}
                                 </p>
                             )}
                             {verifying && (
@@ -827,11 +829,17 @@ export default function MasteryGateModal({
                                         {t("{{done}} of {{total}} checked", { done: verifying.done, total: verifying.total })}
                                     </span>
                                     <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
-                                        {t("Each question is solved again without looking at its answer. If the answer comes out different, or more than one is right, the question is thrown away, so it never counts against you.")}
+                                        {t("Each question is solved once more before you see it, and one with a wrong or unclear answer is dropped. You can close this and come back.")}
                                     </p>
                                 </>
                             )}
-                            {generating === 'timeout' && !loadingModel && charCount === 0 && thinkingChars > 0 && (
+                            {/* Nothing has arrived yet: the work waits its turn behind another. */}
+                            {generating === 'timeout' && !loadingModel && !verifying && charCount === 0 && thinkingChars === 0 && (
+                                <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
+                                    {t("This can take a little while. You can close this and come back.")}
+                                </p>
+                            )}
+                            {generating === 'timeout' && !loadingModel && !verifying && charCount === 0 && thinkingChars > 0 && (
                                 <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
                                     {t("Working out good questions can take a couple of minutes on a hard topic. You can close this and come back.")}
                                 </p>
