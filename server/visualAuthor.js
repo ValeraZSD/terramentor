@@ -222,8 +222,9 @@ export async function authorVisual({ kind, brief, briefHash, error = '', previou
         // once the same way; the redraw is kept only if it has fewer such
         // faults and provably keeps its shapes and labels (server/scene3dCheck.js
         // `keepsParts`). One built with loops or helpers cannot be proved, so
-        // it is not sent back at all.
-        const faults = kind === 'scene3d' ? sceneProblems(spec) : [];
+        // it is not sent back at all. Nor is one a reader asked for: their
+        // "Fix this" (one view, no names) is not undone by the check.
+        const faults = kind === 'scene3d' && !readerNote ? sceneProblems(spec) : [];
         const before = kind === 'scene3d' ? sceneCensus(spec) : null;
         if (faults.length && before.repeats === 0) {
             drawnBefore += raw.length;

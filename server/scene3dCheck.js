@@ -19,8 +19,10 @@ const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|pla
 // A declaration, or a line that is one call statement (`label(b, 'Ball');`,
 // or the `});` that closes one). Prose ends a line with `);` too ("a plane (the
 // cut face);") but does not open that line with the call. Space within the line
-// only: `^\s*` would run on over every blank line after each line start.
-const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^[ \t]*(?:[\w$.]+[ \t]*\(.*|[}\])]+)\);[ \t]*\r?$/m;
+// only: `^\s*` would run on over every blank line after each line start. A
+// statement may end in a line comment, or (JavaScript needs no semicolons) be a
+// toolkit call alone on its line, written as code: no space before its bracket.
+const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^[ \t]*(?:[\w$.]+[ \t]*\(.*|[}\])]+)\);[ \t]*(?:\/\/.*)?\r?$|^[ \t]*(?:sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\(.*\)[ \t]*(?:\/\/.*)?\r?$/m;
 const SHAPE_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane)\s*\(/g;
 const callOf = (name) => new RegExp(`\\b${name}\\s*\\(`);
 
@@ -123,10 +125,15 @@ function argsOf(code, at) {
     return null;
 }
 
-/** The text between the brackets of the first `name(` call, or null. */
-function callArgs(code, name) {
-    const at = callOf(name).exec(code);
-    return at ? argsOf(code, at) : null;
+/** Whether the character at `at` is inside a string (a template's `${…}` counts as inside). */
+function inString(text, at) {
+    for (let i = 0; i < at; i++) {
+        if (!QUOTE.has(text[i])) continue;
+        const end = stringEnd(text, i);
+        if (at <= end) return true;
+        i = end;
+    }
+    return false;
 }
 
 /** The text between the brackets of every `name(` call, one after another. */
@@ -141,7 +148,10 @@ function everyCallArgs(code, name) {
  * counted from the text.
  */
 export function viewCount(code) {
-    const args = callArgs(withoutComments(String(code || '')), 'views');
+    const text = withoutComments(String(code || ''));
+    // The call itself, not a caption's "the two views (front and side)".
+    const at = [...text.matchAll(new RegExp(callOf('views').source, 'g'))].find(m => !inString(text, m.index));
+    const args = at ? argsOf(text, at) : null;
     if (args == null) return 0;
     const trimmed = args.trim();
     if (!trimmed.startsWith('{')) return null;
@@ -149,7 +159,7 @@ export function viewCount(code) {
     // A spread or a computed key ([name]) cannot be read from the text.
     let depth = 0, key = null, entry = '';
     const keys = new Set();
-    const text = trimmed.replace(/^\{/, '').replace(/\}$/, '');
+    const body = trimmed.replace(/^\{/, '').replace(/\}$/, '');
     const close = () => {
         const k = (key ?? entry).trim();
         key = null; entry = '';
@@ -162,9 +172,9 @@ export function viewCount(code) {
         keys.add(k.replace(/^(['"`])([\s\S]*)\1$/, '$2').replace(/\\(.)/g, '$1'));
         return true;
     };
-    for (let i = 0; i < text.length; i++) {
-        const c = text[i];
-        if (QUOTE.has(c)) { const end = stringEnd(text, i); entry += text.slice(i, end + 1); i = end; continue; }
+    for (let i = 0; i < body.length; i++) {
+        const c = body[i];
+        if (QUOTE.has(c)) { const end = stringEnd(body, i); entry += body.slice(i, end + 1); i = end; continue; }
         if (c === '(' || c === '[' || c === '{') depth++;
         else if (c === ')' || c === ']' || c === '}') depth--;
         else if (c === ',' && depth === 0) { if (!close()) return null; continue; }
@@ -286,7 +296,8 @@ export function sceneCensus(code) {
     return {
         shapes: (bare.match(SHAPE_CALL) ?? []).length,
         labels: (bare.match(/\blabel\s*\(/g) ?? []).length,
-        repeats: (text.match(LOOPS) ?? []).length + helperCount(text),
+        // A caption's "what it is for (and why)" is no loop.
+        repeats: (bare.match(LOOPS) ?? []).length + helperCount(text),
     };
 }
 
