@@ -40,10 +40,15 @@
         <item name="android:textColor">@color/ink</item>
     </style>
 
+    <!-- It shrinks before it is cut: a count without its last digits is another count. The size needs a fixed height. -->
     <style name="WidgetText.Number">
+        <item name="android:layout_height">42sp</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">10sp</item>
+        <item name="android:autoSizeMaxTextSize">34sp</item>
+        <item name="android:gravity">bottom</item>
         <item name="android:includeFontPadding">false</item>
         <item name="android:maxLines">1</item>
-        <item name="android:textSize">34sp</item>
     </style>
 
     <style name="WidgetText.Unit">

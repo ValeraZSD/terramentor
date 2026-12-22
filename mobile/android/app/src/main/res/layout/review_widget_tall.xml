@@ -8,7 +8,8 @@
     <ImageView
         style="@style/WidgetMark"
         android:layout_width="28dp"
-        android:layout_height="28dp" />
+        android:layout_height="28dp"
+        android:contentDescription="@null" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -19,7 +20,8 @@
         <TextView
             android:id="@+id/widget_number"
             style="@style/WidgetText.Number"
-            android:textSize="52sp" />
+            android:layout_height="64sp"
+            android:autoSizeMaxTextSize="52sp" />
 
         <TextView
             android:id="@+id/widget_unit"

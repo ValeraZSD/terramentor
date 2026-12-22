@@ -7,9 +7,11 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.os.Build;
+import android.os.Bundle;
 import android.util.SizeF;
 import android.view.View;
 import android.widget.RemoteViews;
+import androidx.annotation.RequiresApi;
 import java.util.Map;
 
 /** The home-screen widget: how many cards are due. */
@@ -18,10 +20,19 @@ public class ReviewWidget extends AppWidgetProvider {
     private static final long LEAST_WAIT_MS = 15 * 60 * 1000;
     /** dp; `minWidth` in xml/review_widget.xml. */
     private static final float LEAST_WIDTH = 110;
+    /** The heights in dp from which each look fits. Larger text needs more of it. */
+    private static final float PLACED_FROM = 84;
+    private static final float TALL_FROM = 160;
 
     @Override
     public void onUpdate(Context context, AppWidgetManager widgets, int[] ids) {
         draw(context);
+    }
+
+    /** From Android 12 on, the phone picks the look for a new size by itself. */
+    @Override
+    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager widgets, int id, Bundle size) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) draw(context);
     }
 
     @Override
@@ -35,11 +46,14 @@ public class ReviewWidget extends AppWidgetProvider {
         // A phone without home-screen widgets has no manager for them.
         if (widgets == null) return;
         ComponentName name = new ComponentName(context, ReviewWidget.class);
-        if (widgets.getAppWidgetIds(name).length == 0) return;
+        int[] ids = widgets.getAppWidgetIds(name);
+        if (ids.length == 0) return;
 
         PhoneState state = PhoneState.of(context);
         long now = System.currentTimeMillis();
-        widgets.updateAppWidget(name, views(context, state.count(now / 1000)));
+        DueCount count = state.count(now / 1000);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) widgets.updateAppWidget(name, views(context, count));
+        else for (int id : ids) widgets.updateAppWidget(id, views(context, count, widgets.getAppWidgetOptions(id)));
 
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
         PendingIntent alarm = AlarmReceiver.intent(context, AlarmReceiver.COUNT);
@@ -55,16 +69,27 @@ public class ReviewWidget extends AppWidgetProvider {
     }
 
     /** One look for each size; the phone picks, also while the learner resizes it. */
+    @RequiresApi(Build.VERSION_CODES.S)
     private static RemoteViews views(Context context, DueCount count) {
-        RemoteViews low = view(context, R.layout.review_widget_low, count);
-        RemoteViews placed = view(context, R.layout.review_widget, count);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return new RemoteViews(low, placed);
-        // The heights from which each fits. Larger text needs more of it.
         float text = context.getResources().getConfiguration().fontScale;
         return new RemoteViews(Map.of(
-            new SizeF(LEAST_WIDTH, 0), low,
-            new SizeF(LEAST_WIDTH, 84 * text), placed,
-            new SizeF(LEAST_WIDTH, 160 * text), view(context, R.layout.review_widget_tall, count)));
+            new SizeF(LEAST_WIDTH, 0), view(context, R.layout.review_widget_low, count),
+            new SizeF(LEAST_WIDTH, PLACED_FROM * text), view(context, R.layout.review_widget, count),
+            new SizeF(LEAST_WIDTH, TALL_FROM * text), view(context, R.layout.review_widget_tall, count)));
+    }
+
+    /** Before Android 12: one look for the phone on its side and one for it upright, by the size the widget has now. */
+    private static RemoteViews views(Context context, DueCount count, Bundle size) {
+        float text = context.getResources().getConfiguration().fontScale;
+        int onItsSide = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT);
+        int upright = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, Math.round(PLACED_FROM * text));
+        return new RemoteViews(view(context, layoutFor(onItsSide, text), count), view(context, layoutFor(upright, text), count));
+    }
+
+    /** The largest look that fits a height in dp. */
+    static int layoutFor(int height, float text) {
+        if (height >= TALL_FROM * text) return R.layout.review_widget_tall;
+        return height >= PLACED_FROM * text ? R.layout.review_widget : R.layout.review_widget_low;
     }
 
     private static RemoteViews view(Context context, int layout, DueCount count) {
