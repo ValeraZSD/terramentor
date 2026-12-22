@@ -67,8 +67,9 @@ export default function AttachMenu({ onFiles, onDrawn, disabled = false, full = 
                 // Dressed as the field beside it (same edge and fill as the
                 // textarea in AssistantDrawer), so the row reads as one
                 // composer rather than a grey block next to a white box. The
-                // radius is every control's, like the field's and Send's.
-                className="border border-slate-200 dark:border-slate-600 bg-field"
+                // radius is every control's, like the field's and Send's. Switched
+                // off it keeps that fill under the pointer (`!` over `quiet`'s own).
+                className="border border-slate-200 dark:border-slate-600 bg-field disabled:can-hover:hover:!bg-field"
                 label={full ? t("At most {{count}} files per message", { count: ATTACH_MAX_FILES }) : t("Attach a photo or file")}
                 icon={<Plus className="w-5 h-5" aria-hidden="true" />}
                 disabled={disabled || full}

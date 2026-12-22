@@ -253,14 +253,14 @@ export function ExpandableSection({
                     // the panel would clip the model picker's dropdown, which
                     // opens from inside one of these). Open, the fill meets the
                     // body square.
-                    card ? '' : 'transition-colors hover:bg-hover [details:first-child>&]:rounded-t-xl [details:last-child:not([open])>&]:rounded-b-xl [details[open]>&]:rounded-none [details[open]:first-child>&]:rounded-t-xl',
+                    card ? '' : 'group/line transition-colors hover:bg-hover [details:first-child>&]:rounded-t-xl [details:last-child:not([open])>&]:rounded-b-xl [details[open]>&]:rounded-none [details[open]:first-child>&]:rounded-t-xl',
                     SUMMARY_BASE,
                 )}
             >
                 {lead ?? (Icon && <Icon className={cx('w-5 h-5 shrink-0 text-accent-fg', !!desc && 'mt-0.5')} aria-hidden="true" />)}
                 <span className="min-w-0 flex-1">
                     <span className="block font-medium text-strong">{title}</span>
-                    {desc && <span className="mt-0.5 block text-help text-muted">{desc}</span>}
+                    {desc && <span className="mt-0.5 block text-help text-muted group-hover/line:text-secondary">{desc}</span>}
                 </span>
                 {/* Narrow, the answer drops to its own full-width line under the
                     text. `flex-basis:0%` on the text span would otherwise let a
@@ -268,7 +268,7 @@ export function ExpandableSection({
                     ~185px column. Order, basis and indent: `[data-disclosure-aside]`
                     in src/index.css, keyed on the row's width. */}
                 {aside && (
-                    <span data-disclosure-aside="" data-under-desc={desc ? '' : undefined} className="shrink-0 text-help text-muted">
+                    <span data-disclosure-aside="" data-under-desc={desc ? '' : undefined} className="shrink-0 text-help text-muted group-hover/line:text-secondary">
                         {aside}
                     </span>
                 )}

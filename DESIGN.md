@@ -36,7 +36,8 @@ below gets all of that without writing any theme code itself.
   primitive.
 - **The gate counts the old way.** `tools/design-system-gates.mjs` counts raw
   greys (`slate-`, `gray-`, `zinc-`, `neutral-`, `stone-`, `white`, `black`),
-  `dark:` variants, hex colours and text under 12px in every `.ts` and `.tsx`
+  `dark:` variants, hex colours (six or eight digits, or in a class) and text
+  under 12px in every `.ts` and `.tsx`
   file under `src` (comments aside), against `tools/design-system-baseline.json`.
   A count may fall, never rise, and a fall is written down in the same change:
   after moving a file onto the tokens, `node tools/design-system-gates.mjs --update`.
@@ -72,9 +73,10 @@ Backgrounds, `bg-*`, from the page up:
 Words, `text-*`, strongest first: `text-strong` (headings, names, values),
 `text-normal` (body, labels in controls), `text-secondary` (a line that must
 still be read), `text-muted` (hints, counts, placeholders: the faintest words
-may take), `text-faint` (never words: a chevron, a decorative icon),
-`text-on-accent`, `text-disabled`. On a menu or a control's fill use
-`text-secondary` or stronger, never `text-muted`.
+may take), `text-faint` (a chevron, a decorative icon; words only when they are
+switched off: a disabled option, a disabled `quiet` button),
+`text-on-accent`, `text-disabled`. On a menu, a control's fill or a row under
+the pointer use `text-secondary` or stronger, never `text-muted`.
 
 Edges (`border-*`, also `ring-*`, `divide-*`, `outline-*`): `border-hairline`
 between rows in one card, `border-line` a card's or section's edge,
@@ -100,8 +102,9 @@ every text tier on each background it is drawn on, each status colour on
 `canvas`, `surface` and `field`, and danger, warning and success on their own
 soft fill, at least 4.5:1;
 `border-strong` and `border-selected` on `surface` and `field`, at least 3:1.
-`border-control` (a field's edge), `bg-control`, `bg-track`, `bg-mark` and the
-disabled pair are not held to a ratio.
+Every other token (`border-control`, a field's edge; `bg-track`, `bg-mark`, the
+disabled pair, the accent ones) is named with its reason in the gate's
+`NOT_MEASURED` list, and a token in neither place fails the gate.
 
 ## Typography
 
@@ -141,8 +144,10 @@ a card.
 ## Shapes
 
 Controls are `rounded-lg`, cards and panels `rounded-xl`, chips and bars
-`rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; every control
-is at least 44px on a touch screen (`touch:min-h-11`).
+`rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; a button or
+field is at least 44px on a touch screen (`touch:min-h-11`). Smaller by design:
+a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
+`Stepper` arrows (inside its 44px box) and half-height colour swatches (36px).
 
 ## Components
 
@@ -169,8 +174,10 @@ Each file's header says why it looks the way it does.
 
 - Do write `text-muted`; don't write `text-slate-500 dark:text-slate-400`.
 - Do pass `variant="danger"`; don't colour a button red by hand.
-- Do put a new colour need into `designTokens.ts` with its reason; the gate
-  measures it in every theme before it ships.
+- Do put a new colour need into `designTokens.ts` with its reason, and add
+  the pairs it is drawn on to `tools/design-system-gates.mjs` (or a
+  `NOT_MEASURED` line saying why not): the gate fails a token that is neither,
+  then measures its pairs in every theme.
 - Don't use a status colour for decoration, or the accent for anything that is
   not the action, the choice or a link.
 - Don't hide a theme decision in a component: if it needs `dark:`, it needs a

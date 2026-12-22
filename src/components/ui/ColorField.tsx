@@ -512,8 +512,10 @@ export default function ColorField({
                 // FIELD_BASE's `border-control` is settled by Tailwind's
                 // stylesheet order, not the class string's (an amber border
                 // once stayed slate, measured: rgb(71 85 105) either way). The
-                // ring is a different channel, so it simply shows.
-                invalid && 'ring-1 ring-warning',
+                // ring is a different channel, so it simply shows. Named for
+                // focus too: the value is wrong WHILE it is typed, and the
+                // focus ring would cover the warning just then.
+                invalid && 'ring-1 ring-warning focus-visible:ring-warning',
             )}
         />
     );

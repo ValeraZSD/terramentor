@@ -25,7 +25,8 @@
 //      the status colours on the page, a card, a field and their soft fills,
 //      in light and dark, untinted and in each of the sixteen tints, with and
 //      without "More contrast": words at least 4.5:1; the strong and selected
-//      edges 3:1. A field's own edge (`border-control`) is not measured.
+//      edges 3:1. Every other token is in NOT_MEASURED with its reason; a
+//      token in neither place fails.
 //
 //   node tools/design-system-gates.mjs            the three checks
 //   node tools/design-system-gates.mjs --update   lower the baseline to today's counts
@@ -35,6 +36,7 @@ import { readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import postcss from 'postcss';
+import { parse } from '@babel/parser';
 import tailwindcss from 'tailwindcss';
 import loadConfig from 'tailwindcss/loadConfig.js';
 import palette from 'tailwindcss/colors.js';
@@ -59,21 +61,41 @@ const { themeVars, RUNGS, varName, baseVarName } = await import('../src/utils/th
 // like are the property with a side or a part in between.
 const PROP = '(?:bg|text|border|ring|divide|outline|from|via|to|fill|stroke|placeholder|decoration|caret|shadow|accent)(?:-[a-z]+)?';
 const NEUTRAL = new RegExp(`(?<![\\w-])${PROP}-(?:(?:slate|gray|zinc|neutral|stone)-(?:50|[1-9]00|950)|white|black)(?![\\w-])`, 'g');
-const DARK = /(?<![\w-])dark:/g;
+// The variant is glued to its class; `dark: boolean` and `{ dark: '#111' }`
+// are TypeScript.
+const DARK = /(?<![\w-])dark:(?=[^\s'"`,;)}])/g;
 // Six- or eight-digit hex anywhere (a style, a constant), three- or four-digit
-// only as an arbitrary class value, where it cannot be a `#add` route.
+// only as an arbitrary class value: in quotes it could be a `#add` route.
 const HEX = /#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?(?![\w-])|\[#[0-9a-fA-F]{3,4}\]/g;
 const TINY = /(?<![\w-])text-(?:2xs|3xs|\[(?:[0-9]|1[01])(?:\.\d+)?px\])(?![\w-])/g;
 const KINDS = { raw: NEUTRAL, dark: DARK, hex: HEX, tiny: TINY };
 
-// A comment is not drawn: "no `dark:` twin" in a note must not count. Block
-// and JSX comments, and a `//` that starts a line or follows a space (so the
-// `//` of a URL stays).
-const uncommented = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
+// A comment is not drawn: "no `dark:` twin" in a note must not count. The
+// parser finds them, so `accept="image/*"` or a URL in a string or in JSX text
+// is code, not the start of a comment. Comments become spaces. Text that does
+// not parse is counted whole: more, never less. A `.ts` file is parsed without
+// JSX, where `<Foo>bar` is a type assertion.
+function uncommented(text, file = 'x.tsx') {
+    let comments;
+    try {
+        const plugins = file.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript'];
+        comments = parse(text, { sourceType: 'module', plugins, errorRecovery: true }).comments;
+    } catch {
+        return text;
+    }
+    if (!comments?.length) return text;
+    let out = '';
+    let at = 0;
+    for (const { start, end } of comments) {
+        out += text.slice(at, start) + text.slice(start, end).replace(/[^\n]/g, ' ');
+        at = end;
+    }
+    return out + text.slice(at);
+}
 
-export function countDebt(text) {
+export function countDebt(text, file) {
     const out = {};
-    const code = uncommented(text);
+    const code = uncommented(text, file);
     for (const [kind, re] of Object.entries(KINDS)) {
         const n = (code.match(re) ?? []).length;
         if (n) out[kind] = n;
@@ -113,7 +135,7 @@ function scanFiles() {
     return out.sort();
 }
 
-const counts = Object.fromEntries(scanFiles().map((f) => [f, countDebt(read(f))]).filter(([, c]) => Object.keys(c).length));
+const counts = Object.fromEntries(scanFiles().map((f) => [f, countDebt(read(f), f)]).filter(([, c]) => Object.keys(c).length));
 
 // The counter must count, or the ratchet holds nothing.
 {
@@ -126,6 +148,19 @@ const counts = Object.fromEntries(scanFiles().map((f) => [f, countDebt(read(f))]
     const notes = countDebt('/* no dark: twin, not text-slate-500 */ {/* bg-white */}\n  // dark:bg-slate-800\nconst u = "https://x.test/a"; // text-2xs\nbg-white');
     ok('a comment is not counted, a class after one is',
         JSON.stringify(notes) === '{"raw":1}', `counted ${JSON.stringify(notes)} in the comment line, expected {"raw":1}`);
+    // A comment opener inside a string or JSX text is code: the classes after
+    // it are drawn and counted; the real JSX comment further on is not.
+    const strings = countDebt('const a = <div><input accept="image/*" className="text-slate-500" />see https://x.test // here\n'
+        + '<p className="dark:text-slate-400 text-2xs">x</p>{/* bg-white */}</div>;\nconst s = "a // b"; const k = "bg-white";');
+    ok('a comment opener inside a string or JSX text hides nothing',
+        JSON.stringify(strings) === '{"raw":3,"dark":1,"tiny":1}', `counted ${JSON.stringify(strings)}, expected {"raw":3,"dark":1,"tiny":1}`);
+    // A .ts type assertion `<Foo>bar` is not JSX: the file still parses and its comments still drop.
+    const assertion = countDebt('const x = <string>y; // text-slate-500\n/* bg-white */ const c = "bg-white";', 'src/x.ts');
+    ok('a .ts file with a type assertion parses, so its comments are not counted',
+        JSON.stringify(assertion) === '{"raw":1}', `counted ${JSON.stringify(assertion)}, expected {"raw":1}`);
+    const typed = countDebt('function f(dark: boolean) { return { light: 1, dark: 2, "x": dark ? "dark:p-1" : "" }; }');
+    ok('a parameter or a key named dark is not a dark: variant',
+        JSON.stringify(typed) === '{"dark":1}', `counted ${JSON.stringify(typed)}, expected {"dark":1}`);
     ok('the ratchet names the token a raw class meant',
         suggest('text-slate-500') === 'text-muted' && suggest('dark:bg-white')?.startsWith('bg-surface'),
         `text-slate-500 -> ${suggest('text-slate-500')}, bg-white -> ${suggest('dark:bg-white')}`);
@@ -170,7 +205,7 @@ for (const file of Object.keys(baseline)) if (!(file in counts)) falls.push(`${f
 const fell = falls.length;
 const WHAT = { raw: 'raw neutral colour classes', dark: '`dark:` variants', hex: 'hex colours', tiny: 'text classes under 12px' };
 const examples = (file, kind) => {
-    const found = [...new Set(uncommented(read(file)).match(KINDS[kind]) ?? [])].slice(0, 4);
+    const found = [...new Set(uncommented(read(file), file).match(KINDS[kind]) ?? [])].slice(0, 4);
     return found.map((cls) => {
         const s = kind === 'raw' ? suggest(cls) : null;
         return s ? `${cls} (-> ${s})` : cls;
@@ -292,7 +327,8 @@ const ON = { canvas: null, surface: 'canvas', inset: 'surface', raised: 'surface
     highlight: 'popover', hover: 'surface', fill: 'surface', 'fill-strong': 'surface', 'fill-page': 'canvas' };
 const WORDS = ['strong', 'normal', 'secondary', 'muted'];
 // Where each kind of words is drawn. Muted is a hint, never on a menu or a
-// control's fill. Under the pointer or the keys (`highlight`, `fill-strong`)
+// control's fill; a row's hint steps up to secondary under the pointer or a
+// press (`hover`, `fill`: ui/List, ui/Disclosure). Under the pointer or the keys (`highlight`, `fill-strong`)
 // the words step up to normal or strong: a Select's instruction row, a
 // segmented button. The status words are on cards, fields and their own fill.
 const PAIRS = [
@@ -302,6 +338,41 @@ const PAIRS = [
 ];
 const STATUS_WORDS = ['danger', 'warning', 'success', 'info'];
 const SOFT = { danger: 'danger-soft', warning: 'warning-soft', success: 'success-soft' };
+const EDGES = ['strong', 'selected'];
+// The backgrounds status words and the edges are measured on.
+const STATUS_ON = ['canvas', 'surface', 'field'];
+const EDGE_ON = ['surface', 'field'];
+
+// Every token is measured below or named here with the reason it is not, so a
+// new token cannot ship believed-checked: add its pairs, or a line here.
+const NOT_MEASURED = {
+    bg: { control: 'an off switch or empty box; its edge carries it', 'on-accent': 'a knob on the accent, which the learner picks',
+        track: 'the empty part of a bar', mark: 'a dot or tick beside words', disabled: 'disabled, exempt in WCAG 1.4.3',
+        scrim: 'behind a modal' },
+    text: { faint: 'a chevron, a decorative icon; as words only when disabled, exempt in WCAG 1.4.3', 'on-accent': 'words on the accent, which the learner picks',
+        disabled: 'disabled, exempt in WCAG 1.4.3' },
+    border: { hairline: 'between rows in one card', line: "a card's edge; the fill carries it", control: "a field's edge; its label and fill carry it",
+        popover: "a menu's edge over its shadow", disabled: 'disabled, exempt in WCAG 1.4.3' },
+    status: { 'danger-line': 'an edge beside status words', 'warning-line': 'an edge beside status words',
+        'success-line': 'an edge beside status words', focus: 'the focus ring is the accent, which the learner picks' },
+};
+{
+    const measured = {
+        // A background counts only when a pair is measured ON it: being listed
+        // in ON (what it is composited over) measures nothing.
+        bg: new Set([...PAIRS.map(([, , b]) => b), ...STATUS_ON, ...EDGE_ON]),
+        text: new Set(PAIRS.map(([, t]) => t)),
+        border: new Set(EDGES),
+        status: new Set([...STATUS_WORDS, ...Object.values(SOFT)]),
+    };
+    const groups = { bg: BG_TOKENS, text: TEXT_TOKENS, border: BORDER_TOKENS, status: STATUS_TOKENS };
+    const loose = Object.entries(groups).flatMap(([g, table]) => Object.keys(table)
+        .filter((k) => !measured[g].has(k) && !(k in NOT_MEASURED[g])).map((k) => `${g} ${k}`));
+    ok('every token is measured or named in NOT_MEASURED with a reason', loose.length === 0,
+        `${loose.join(', ')}: add its contrast pairs, or a NOT_MEASURED line saying why not`);
+    const stale = Object.entries(NOT_MEASURED).flatMap(([g, m]) => Object.keys(m).filter((k) => !(k in groups[g]) || measured[g].has(k)).map((k) => `${g} ${k}`));
+    ok('NOT_MEASURED names only tokens that exist and are not measured', stale.length === 0, stale.join(', '));
+}
 
 function measureTheme(mode, tint, more, tokens = { BG_TOKENS, TEXT_TOKENS, BORDER_TOKENS, STATUS_TOKENS }) {
     const vars = themeVars(mode, tint, more);
@@ -321,7 +392,7 @@ function measureTheme(mode, tint, more, tokens = { BG_TOKENS, TEXT_TOKENS, BORDE
     for (const [, t, b] of PAIRS) need(`text-${t} on bg-${b}`, over(rgba(tokens.TEXT_TOKENS[t][i], vars), bg(b)), bg(b), 4.5);
     for (const s of STATUS_WORDS) {
         const fg = (back) => over(rgba(tokens.STATUS_TOKENS[s][i], vars), back);
-        for (const b of ['canvas', 'surface', 'field']) need(`text-${s} on bg-${b}`, fg(bg(b)), bg(b), 4.5);
+        for (const b of STATUS_ON) need(`text-${s} on bg-${b}`, fg(bg(b)), bg(b), 4.5);
         // Its own fill, on a card; danger also in a menu (a Delete row under
         // the pointer), the one status a menu row has.
         for (const under of SOFT[s] ? (s === 'danger' ? ['surface', 'popover'] : ['surface']) : []) {
@@ -329,8 +400,8 @@ function measureTheme(mode, tint, more, tokens = { BG_TOKENS, TEXT_TOKENS, BORDE
             need(`text-${s} on bg-${SOFT[s]} over bg-${under}`, fg(soft), soft, 4.5);
         }
     }
-    for (const e of ['strong', 'selected']) {
-        for (const b of ['surface', 'field']) need(`border-${e} on bg-${b}`, over(rgba(tokens.BORDER_TOKENS[e][i], vars), bg(b)), bg(b), 3);
+    for (const e of EDGES) {
+        for (const b of EDGE_ON) need(`border-${e} on bg-${b}`, over(rgba(tokens.BORDER_TOKENS[e][i], vars), bg(b)), bg(b), 3);
     }
     return fails;
 }
