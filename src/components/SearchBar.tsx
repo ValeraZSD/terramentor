@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { Button, IconButton } from './ui/Button';
 import { safeHref } from '../utils/url';
+import { capResults } from '../utils/searchCap';
 import { settingEntry } from '../../server/settingsIndex.js';
 
 function useDebounce<T>(value: T, delay: number): T {
@@ -373,9 +374,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
             }
         }
 
-        return combined
-            .sort((a, b) => (b.score || 0) - (a.score || 0))
-            .slice(0, 30);
+        return capResults(combined, 30);
     }, [searchResults, instantResults, hasKeyboard, phoneNav]);
 
     // Trigger backend search on debounced query

@@ -17,11 +17,12 @@ import db from './database.js';
 import { isSecretSettingKey } from './auth.js';
 import { readSettable } from './assistantSettings.js';
 import { getAISettings } from './ai.js';
+import { appIconFromSettings, ICON_SETTING_KEYS } from './iconArt.js';
 import { isTrayHosted, loginItemState } from './desktop.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
-import { baseLanguage, searchSettings } from './settingsSearch.js';
+import { baseLanguage, searchSettings, settingNames } from './settingsSearch.js';
 
 /** @typedef {import('./settingsIndex.js').SettingsIndexEntry} SettingsIndexEntry */
 
@@ -44,6 +45,38 @@ const GATE_NAME = {
 const ADDRESS_KEYS = new Set(['searxng_url']);
 /** Rows naming a model: free text a key can be pasted into by mistake. */
 const isModelKey = (key) => /(^|_)model$/.test(key);
+const ICON = appIconFromSettings({});
+/**
+ * What the app does while a row has never been written, as its own reader
+ * decides it (named beside each group). An answer to "is it on?" needs this:
+ * most libraries hold no row for most settings. The gate refuses a readable
+ * row that has neither a reader above nor a line here.
+ * @type {Record<string, string>}
+ */
+export const UNSET = Object.freeze({
+    // ai.js getAISettings, getVisualTier, disabledVisualKinds
+    ai_enabled: 'on', visual_tier: 'full', visual_kinds_off: 'none: every kind is on',
+    // webContext.js
+    ai_web_search: 'off',
+    // store.ts applySettings
+    forgive_spelling: 'off', code_runner: 'on', drill_time_scale: '1, the normal time', phone_nav_icons_only: 'off: the names are shown',
+    // utils/pagePattern.ts, as the rows store it
+    page_pattern: 'none', page_pattern_strength: '50', page_pattern_size: '100', page_pattern_spacing: '100',
+    // iconArt.js
+    [ICON_SETTING_KEYS.style]: ICON.style, [ICON_SETTING_KEYS.background]: ICON.background, [ICON_SETTING_KEYS.radius]: String(ICON.radius),
+    // routes/createProject.js, topicPhotos.js, lessonSources.js
+    creation_find_resources: 'on', creation_find_photos: 'on', lesson_reads_links: 'on',
+    // pdfRecovery.js, paper.js, regionNaming.js
+    pdf_math_recovery: 'auto', pdf_recovery_vision: 'auto', pdf_recovery_vision_model: 'none of its own: the chat model',
+    paper_vision: 'auto', paper_vision_model: 'none of its own: the PDF recovery model, else the chat model',
+    atlas_naming_model: 'none of its own: the model for small tasks',
+    // embeddings.js getEmbeddingConfig
+    embedding_enabled: 'on', embedding_provider: 'auto: follows the chat connection', embedding_model: 'none chosen: the app picks one',
+    // desktop.js, activityLog.js, updatePoll.js, version.js, routes/live.js
+    desktop_keep_running: 'off', desktop_autostart_window: 'hidden', desktop_window_mode: 'maximized',
+    activity_log_enabled: 'on', update_check: 'off', update_channel: 'stable', labs_screen_teacher: 'off',
+    searxng_url: 'no address set', user_profile: 'nothing written yet',
+});
 /** The connection kinds (server/aiConnections.js CONNECTION_KINDS) by the name the page shows. */
 export const KIND_NAMES = {
     openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI API', gemini: 'Google', chatgpt: 'ChatGPT',
@@ -58,7 +91,7 @@ export const READABLE_KEYS = Object.freeze([...new Set(SETTINGS_INDEX.filter(e =
  * line breaks (a profile could otherwise draw a fake "- id:" entry) and no
  * `[[`, which would read as a marker.
  */
-const flat = (text) => text.replace(/\s+/g, ' ').replace(/\[\[/g, '[ [').replace(/\]\]/g, '] ]').trim();
+const flat = (text) => text.replace(/\s+/g, ' ').replace(/\[(?=\[)/g, '[ ').replace(/\](?=\])/g, '] ').trim();
 const show = (v) => (typeof v === 'boolean' ? (v ? 'on' : 'off') : flat(String(v)));
 
 /**
@@ -92,7 +125,7 @@ function valueOf(key, now) {
     if (Object.hasOwn(FEED_NAME, key)) return show(now.feed[FEED_NAME[key]]);
     if (Object.hasOwn(GATE_NAME, key)) return show(now.gate[GATE_NAME[key]]);
     const raw = getSetting(key, null);
-    if (raw == null || raw === '') return 'not set (the app\'s default)';
+    if (raw == null || raw === '') return Object.hasOwn(UNSET, key) ? `${UNSET[key]} (the app's default)` : 'not set';
     if (ADDRESS_KEYS.has(key)) return 'an address is set (not read out)';
     if (isModelKey(key)) return modelName(raw);
     const text = flat(String(raw));
@@ -113,10 +146,25 @@ function connectionsText() {
     ].join(' · ');
 }
 
+/**
+ * The model that answers, as the server picks it (the row of the provider in
+ * use, or the environment's): a row left by the other provider is not it.
+ */
+function modelText() {
+    const ai = getAISettings();
+    return [
+        `model in use: ${modelName(ai.model ?? '') || 'none chosen'}`,
+        `runs on: ${ai.provider === 'openai' ? 'the connected AI service or server' : 'Ollama'}`,
+        `reasoning level: ${modelName(ai.reasoningEffort) || 'the model\'s own'}`,
+        `which host is preferred: ${modelName(ai.providerSort) || 'no preference'}`,
+    ].join(' · ');
+}
+
 /** What one entry is set to now, as one line. */
 function entryValue(entry, now) {
     if (entry.secret) return 'private: never read out (a password, key or pairing code); say where it is and let them open it';
     if (entry.reader === 'connections') return connectionsText();
+    if (entry.reader === 'model') return modelText();
     if (entry.reader === 'autostart') {
         const login = loginItemState();
         const starts = !login.supported ? 'not possible here' : login.on ? 'on' : 'off';
@@ -131,9 +179,13 @@ function readNow() {
     return { settable: readSettable(getSetting), feed: getFeedSettings(), gate: getGateConfig() };
 }
 
-/** One entry as the model reads it: where, what it holds, and the marker that opens it. */
-function entryLine(entry, now) {
-    const where = `Settings › ${SETTINGS_PAGES[entry.page]} › ${entry.group === entry.label ? entry.label : `${entry.group} › ${entry.label}`}`;
+/**
+ * One entry as the model reads it: where, what it holds, and the marker that
+ * opens it. The path is in the interface's language, the words on the screen.
+ */
+function entryLine(entry, now, lang) {
+    const n = settingNames(entry, lang);
+    const where = [n.settings, n.page, ...(n.group === n.title ? [] : [n.group]), n.title].join(' › ');
     return `- ${entry.id}: ${where}\n  now: ${entryValue(entry, now)}\n  opens with: [[go:settings:${entry.id}]]`;
 }
 
@@ -154,7 +206,8 @@ const OPEN_NOTE = 'To give them a button to one, end your answer with its "opens
 
 /** `find_setting`: the settings a few words find, best first, each with where it lives and what it holds. */
 export function findSetting(query) {
-    const hits = searchSettings(String(query || ''), { lang: uiLanguage(), limit: 5, desktop: onDesktop() });
+    const lang = uiLanguage();
+    const hits = searchSettings(String(query || ''), { lang, limit: 5, desktop: onDesktop() });
     if (!hits.length) {
         return {
             context: `No setting matches "${quoted(query)}". The pages are: ${Object.entries(SETTINGS_PAGES).map(([id, name]) => `${name} (${id})`).join(', ')}. Try other words, or read_settings on a page.`,
@@ -165,11 +218,22 @@ export function findSetting(query) {
     const now = readNow();
     const entries = hits.map(h => settingEntry(h.id)).filter(e => e !== null);
     return {
-        context: `Settings matching "${quoted(query)}", best first (read from the app this turn):\n${entries.map(e => entryLine(e, now)).join('\n')}\n${OPEN_NOTE}`,
+        context: `Settings matching "${quoted(query)}", best first (read from the app this turn):\n${entries.map(e => entryLine(e, now, lang)).join('\n')}\n${OPEN_NOTE}`,
         count: entries.length,
-        label: entries[0].label,
         summary: `${entries.length} setting${entries.length === 1 ? '' : 's'}`,
     };
+}
+
+/** What a `read_settings` row in the chat names: the pages and settings read, in the interface's language. */
+function readLabel(parts, shown, lang) {
+    const names = settingNames(shown[0], lang);
+    if (!parts.length || parts.includes('all')) return names.settings;
+    const read = parts.flatMap(p => {
+        if (Object.hasOwn(SETTINGS_PAGES, p)) return shown.filter(e => e.page === p).slice(0, 1).map(e => settingNames(e, lang).page);
+        return shown.filter(e => e.id === p).map(e => settingNames(e, lang).title);
+    });
+    const unique = [...new Set(read)];
+    return unique.length > 3 ? `${unique.slice(0, 3).join(', ')}…` : unique.join(', ');
 }
 
 /** `read_settings`: named settings (ids from find_setting), a whole page, or all. */
@@ -202,11 +266,13 @@ export function readSettings(arg) {
         };
     }
     const now = readNow();
+    const lang = uiLanguage();
     const shown = entries.slice(0, READ_MAX);
     const more = entries.length - shown.length;
     return {
-        context: `Settings as they are right now (read from the app this turn):\n${shown.map(e => entryLine(e, now)).join('\n')}${more > 0 ? `\n${more} more: ask for one page at a time.` : ''}${notFound}\n${OPEN_NOTE}`,
+        context: `Settings as they are right now (read from the app this turn):\n${shown.map(e => entryLine(e, now, lang)).join('\n')}${more > 0 ? `\n${more} more: ask for one page at a time.` : ''}${notFound}\n${OPEN_NOTE}`,
         count: shown.length,
+        label: readLabel(parts, shown, lang),
         summary: `${shown.length} setting${shown.length === 1 ? '' : 's'} read`,
     };
 }
@@ -226,6 +292,8 @@ export function settingsTools() {
         {
             name: 'read_settings',
             minArg: 1,
+            // A list of ids is long: READ_MAX of them, the longest about 20 letters.
+            maxArg: 1000,
             param: 'settings',
             arg: 'setting ids from find_setting separated by commas, a page (general, accessibility, learning, ai, web, devices, library), or all',
             why: 'what the app\'s settings are set to right now, for one page or several settings at once, when an answer depends on them ("why is my feed so short?", "is web search on?"). Passwords, keys and pairing codes are never read',

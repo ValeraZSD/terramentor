@@ -37,6 +37,7 @@ const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Scrip
 
 /** The translation keys a setting is shown and found by: all a locale file is read for. */
 const KEYS = new Set([
+    'Settings',
     ...Object.values(SETTINGS_PAGES),
     ...SETTINGS_INDEX.flatMap(e => [e.label, e.group, e.help, e.words]).filter(Boolean),
 ]);
@@ -84,6 +85,15 @@ function tableOf(base) {
 
 /** `key` in `table`, the English when it has none. */
 const tr = (table, key) => (key && typeof table[key] === 'string' && table[key]) || key || '';
+
+/** An entry's names as the interface shows them in `lang`: the screen's own, its page's, its card's and its own. */
+export function settingNames(entry, lang) {
+    const table = tableOf(baseLanguage(lang));
+    return {
+        settings: tr(table, 'Settings'), page: tr(table, SETTINGS_PAGES[entry.page]),
+        group: tr(table, entry.group), title: tr(table, entry.label),
+    };
+}
 
 /** The comma-separated phrases of an entry's other words, in a language and in English. */
 function phrasesOf(entry, table) {
@@ -186,7 +196,7 @@ export function searchSettings(query, { lang = 'en', limit = 6, desktop = proces
     let found = table;
     if (!whole && (q.length >= 3 || NO_SPACES.test(q))) {
         for (const other of otherLanguages(base)) {
-            const these = rankIn(q, preparedIn(other, desktop));
+            const these = shortWordsWhole(q, rankIn(q, preparedIn(other, desktop)), preparedIn(other, desktop));
             if (!these.hits.length) continue;
             const better = these.whole !== whole ? these.whole : (these.hits[0].score > (hits[0]?.score ?? 0));
             if (better) { ({ hits, whole } = these); found = tableOf(other); }
@@ -237,6 +247,22 @@ function rankIn(query, rows) {
     // longer word that only begins like a setting's does not ("photosynthesis"
     // is a study word, not Photos).
     return { hits: fair.filter(h => nearWords(words, textOf.get(h.item) ?? '')), whole: false };
+}
+
+/**
+ * A short Latin word begins some word of nearly every language ("war" is
+ * Indonesian "warna", "sun" Turkish "sunucu"), so in a language that is not the
+ * interface's it must BE a word there, not only begin one.
+ */
+function shortWordsWhole(query, found, rows) {
+    const short = extractWords(query).filter(w => w.length <= 4 && /^\p{Script=Latin}+$/u.test(w));
+    if (!short.length) return found;
+    const textOf = new Map(rows.map(r => [r.item, r.text]));
+    const hits = found.hits.filter(h => {
+        const theirs = new Set((textOf.get(h.item) ?? '').split(/[^\p{L}\p{M}\p{N}]+/u));
+        return short.every(w => theirs.has(w));
+    });
+    return { hits, whole: found.whole && hits.length > 0 };
 }
 
 /**

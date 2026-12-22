@@ -25,7 +25,7 @@
 //   keys    the `settings` rows its value is read from. Never a credential: the gate
 //           refuses any key `isSecretSettingKey` (server/auth.js) knows
 //   reader  a fixed reader in server/settingsTools.js, for a state no row holds alone:
-//           'connections' (instead of rows), 'autostart' (the login item, then its row)
+//           'connections' and 'model' (instead of rows), 'autostart' (the login item, then its row)
 //   secret  found, never read: a password, a key, a pairing code
 //   within  the entry whose row holds this one while it is not drawn (the model
 //           picker waits for a connection); a jump falls back to it. A row a page
@@ -47,7 +47,7 @@ const k = (key) => key;
 /**
  * @typedef {{
  *   id: string, page: SettingsPage, group: string, label: string, help?: string,
- *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'autostart',
+ *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'model' | 'autostart',
  *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard' | 'bottom-bar',
  * }} SettingsIndexEntry
  */
@@ -159,7 +159,7 @@ export const SETTINGS_INDEX = [
         reader: 'connections' },
     { id: 'ai-model', page: 'ai', group: k("The model"), label: k("Model"), within: 'ai-connections',
         words: k("which model, choose a model, reasoning level, thinking"),
-        keys: ['ai_model', 'ai_openai_model', 'ai_reasoning_effort', 'ai_provider_sort'] },
+        keys: ['ai_model', 'ai_openai_model', 'ai_reasoning_effort', 'ai_provider_sort'], reader: 'model' },
     { id: 'job-models', page: 'ai', group: k("Which model does each job"), label: k("Which model does each job"), within: 'ai-enabled',
         words: k("fallback model, backup model, model per task") },
     { id: 'visuals', page: 'ai', group: k("Visuals"), label: k("Visuals"),
