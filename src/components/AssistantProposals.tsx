@@ -551,8 +551,7 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
             <p id={`${id}-side-${i}`} className="flex min-h-8 items-center text-xs font-medium text-muted">{names[i]}</p>
             <div className="space-y-2">
                 {rows.map(r => (
-                    // A course's own words may run the other way from the interface.
-                    <div key={r.key} dir="auto" className="min-w-0 break-words text-help text-strong">
+                    <div key={r.key} className="min-w-0 break-words text-help text-strong">
                         {r.label && <p className="text-xs text-muted">{r.label}</p>}
                         {i === 0 ? r.before : r.after}
                     </div>
@@ -569,12 +568,16 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     );
 }
 
-/** A text's two versions, each with the words the other lacks marked. */
+/**
+ * A text's two versions, each with the words the other lacks marked. A
+ * course's own words may run the other way from the interface: each reads in
+ * its own direction and stays on the interface's start edge, as `OwnLine` does.
+ */
 function markedTexts(before: string, after: string, className = ''): [ReactNode, ReactNode] {
     const [a, b] = markedPair(before, after);
     return [
-        <div className={className}><MarkedText runs={a} mark="del" /></div>,
-        <div className={className}><MarkedText runs={b} mark="ins" /></div>,
+        <div className={className}><span dir="auto" className="inline-block max-w-full"><MarkedText runs={a} mark="del" /></span></div>,
+        <div className={className}><span dir="auto" className="inline-block max-w-full"><MarkedText runs={b} mark="ins" /></span></div>,
     ];
 }
 
@@ -941,11 +944,11 @@ function OutlineTreeRow({ step: s, applied, explained, group, children }: { step
                     const [was, will] = markedTexts(String(s.was ?? '').trim(), String(s.description ?? ''));
                     return (
                         <div className="grid gap-1.5">
-                            <div dir="auto" className="min-w-0 break-words text-help text-strong">
+                            <div className="min-w-0 break-words text-help text-strong">
                                 <p className="text-xs text-muted">{applied ? t("Before") : t("Now")}</p>
                                 {String(s.was ?? '').trim() ? was : <p className="italic text-muted">{t("No description")}</p>}
                             </div>
-                            <div dir="auto" className="min-w-0 break-words text-help text-strong">
+                            <div className="min-w-0 break-words text-help text-strong">
                                 <p className="text-xs text-muted">{applied ? t("After") : t("After you apply")}</p>
                                 {will}
                             </div>

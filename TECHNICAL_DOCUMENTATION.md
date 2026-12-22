@@ -938,8 +938,12 @@ propose a mastery check on a topic, one flashcard (shown as a preview, added by
 `POST /api/assistant/cards`, deduplicated on its front), a short course from a link, or a
 problem report that opens the app's own *Report a problem* dialog prefilled; each
 appears as a button under the answer. Separately, it may change seven appearance and
-locale settings at once, each with an Undo (`server/assistantSettings.js`,
-`SETTABLE_KEYS`), and nothing that changes what the engine measures. Undo on an
+locale settings at once (`server/assistantSettings.js`, `SETTABLE_KEYS`), and nothing
+that changes what the engine measures. Both kinds are drawn in one block
+(`src/components/ActionBlock.tsx`): what it was, what it is, its state, and one button
+that goes between Undo and Apply again. An old chat re-applies nothing. Where a chat
+changed model, a line names the one that answered so far and the one it switched to
+(`src/utils/modelNames.ts`). Undo on an
 added card removes it only while it has no review history.
 
 It may draw **two related texts as one card** (a ```compare block,

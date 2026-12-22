@@ -20,7 +20,7 @@ export function ActionBlock({ icon: Icon, heading, children, ...data }: {
     [data: `data-${string}`]: string | undefined;
 }) {
     return (
-        <div data-action-block {...data} className="rounded-xl border border-line bg-surface">
+        <div data-action-block {...data} className="isolate rounded-xl border border-line bg-surface">
             {/* Wraps, never cut: the course or topic it names is what the change is about. */}
             <div className="flex items-start gap-2 px-3 pt-2.5 text-help text-muted">
                 <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
@@ -111,7 +111,7 @@ export function ActionToggle({ done, again = false, busy = false, disabled, icon
                 is the icon and its gap, so icon and word sit centred together. */}
             {steady ? (
                 <span
-                    data-redo={redo} data-undo={t("Undo")}
+                    data-redo={t("Apply again")} data-undo={t("Undo")}
                     className="before:invisible before:block before:h-0 before:overflow-hidden before:ps-5 before:content-[attr(data-redo)] after:invisible after:block after:h-0 after:overflow-hidden after:ps-5 after:content-[attr(data-undo)]"
                 >
                     <span className="inline-flex max-w-full items-center gap-1.5 align-middle">{mark}<span className="min-w-0">{said}</span></span>

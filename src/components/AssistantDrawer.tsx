@@ -2487,7 +2487,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                         <p className="max-w-[85%] px-3 py-2 rounded-2xl rounded-ee-sm bg-accent text-white text-sm whitespace-pre-wrap break-words select-text">
                                             {/* Who is speaking, for a screen reader reading the log. */}
                                             <span className="sr-only">{tr("You said:")} </span>
-                                            {m.content}
+                                            {/* In its own direction: an English question in the Arabic interface. */}
+                                            <span dir="auto" className="block">{m.content}</span>
                                         </p>
                                     ) : null}
                                 </div>

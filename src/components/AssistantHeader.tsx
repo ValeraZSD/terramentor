@@ -39,11 +39,13 @@ export default function AssistantHeader({ status, loading, children }: {
 
     return (
         <>
-            <header className="flex h-14 items-center justify-between gap-2 px-4 border-b border-line shrink-0 select-none">
+            <header className="flex [container-type:inline-size] h-14 items-center justify-between gap-2 px-4 border-b border-line shrink-0 select-none">
                 <div className="flex flex-1 items-center gap-2 min-w-0">
                     {/* 20px in a 28px chip: the detailed cut's grid needs
-                        ~20px to read as lines. */}
-                    <span className="p-1 rounded-lg bg-accent/10 shrink-0">
+                        ~20px to read as lines. It gives way where the panel
+                        is too narrow for the title beside it (large text on a
+                        phone), measured in rem so it follows the scale. */}
+                    <span className="[@container_(max-width:18rem)]:hidden p-1 rounded-lg bg-accent/10 shrink-0">
                         <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
                     </span>
                     <div ref={slotRef} className="relative min-w-0 flex-1">

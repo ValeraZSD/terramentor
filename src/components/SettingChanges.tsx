@@ -121,7 +121,7 @@ function SettingRow({ change, turn, claimed, stored }: { change: SettingChange; 
                         {before !== undefined && state !== 'same' && (
                             <>
                                 <Value of={key} value={before} />
-                                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted rtl:-scale-x-100" />
+                                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
                                 <span className="sr-only">{t("becomes")}</span>
                             </>
                         )}
