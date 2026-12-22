@@ -433,6 +433,26 @@ for (const { file, from, to } of TOUCH_FLOOR) {
     }
 }
 
+/**
+ * ONE CLOCK, ONE MEANING. A clock is time studied: Today's count and the "Time
+ * studied" section. It also stood for a topic in progress, a deadline and the
+ * plan, so the same glyph on one page answered three questions. A date is a
+ * calendar, a topic in progress a half-filled circle, an exam's countdown a
+ * `Timer`, "from earlier" a `History`.
+ */
+const CLOCK_FILES = ['src/components/feed/FeedHeader.tsx', 'src/components/studyTime/StudyTime.tsx'];
+for (const file of files) {
+    const rel = path.relative(ROOT, path.resolve(ROOT, file)).split(path.sep).join('/');
+    const src = readFileSync(path.resolve(ROOT, file), 'utf8');
+    const icons = [...src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'lucide-react'/g)].flatMap(m => m[1].split(',').map(n => n.trim().split(/\s+as\s+/)[0]));
+    const clocks = icons.filter(n => /^(Alarm|Calendar)?Clock\w*$/.test(n));
+    if (!clocks.length) continue;
+    checked++;
+    if (!CLOCK_FILES.includes(rel) || clocks.some(n => n !== 'Clock')) {
+        findings.push({ file: rel, line: 1, tag: clocks.join(', '), missing: 'time studied to show: a clock means nothing else (CLOCK_FILES)' });
+    }
+}
+
 const json = process.argv.includes('--json');
 if (json) {
     console.log(JSON.stringify({ scanned: files.length, findings }, null, 2));

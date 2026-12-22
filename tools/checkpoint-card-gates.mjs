@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // checkpoint-card-gates.mjs — the chapter card says what the check proved.
 //
-// The "End of chapter" card is composed when the topic's last part is written,
+// The "End of topic" card is composed when the topic's last part is written,
 // and its numbers are the topic's as it was then. It asked the server again
 // after each answer saved in the topic, but never after the mastery check: the
 // check is a modal, and passing it marks the card done, which also switched the
@@ -158,8 +158,8 @@ if (CheckpointCard) {
     await settle();
     // A baseline, true before the fix as well: the card does not ask while
     // nothing has changed, so the request after `done` below is the fix's.
-    ok('before the check: the composed number, and no request yet', masteryShown(host) === '0' && asked.length === 0,
-        `shown ${masteryShown(host)}%, ${asked.length} request(s)`);
+    ok('before the check: one sentence, no empty bar, and no request yet', masteryShown(host) === undefined && host.textContent.includes('No mastery estimate yet') && asked.length === 0,
+        `${host.textContent.slice(0, 160)}, ${asked.length} request(s)`);
 
     // The check passed: MasteryGateModal's callback marks the card done.
     await act(() => r.render(h(CheckpointCard, { card: composed, done: true, onDone() { } })));

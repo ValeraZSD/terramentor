@@ -23,9 +23,9 @@
  *    /project/:id/timeline and /project/:id/calendar, with or without a topic,
  *    on that course's Dashboard;
  *  - on the Dashboard of a course that misses its date, the verdict is said
- *    in words once: in the header on a wide screen, and on a phone (where the
- *    header keeps only a dot on the plan button) under Next up. The dot is a
- *    mark, not words, so it is not counted.
+ *    in words once, in the "How you're doing" card beside the next step, on a
+ *    wide screen and on a phone (where the plan button keeps a dot). The dot is
+ *    a mark, not words, so it is not counted.
  *
  * Each check also asserts what IS there, so a page that never drew passes
  * nothing. On the code before the change every check but those fails.
@@ -133,11 +133,11 @@ const SHOWN_MARKS = `[...document.querySelectorAll('[data-verdict]')]
 /**
  * The verdict in words, one entry per pill on screen (the dot has no text),
  * each named by where it sits: the course header (the row that holds the
- * views), the Dashboard's line under Next up, or anywhere else.
+ * views), the Dashboard's row that opens the plan, or anywhere else.
  */
 const SHOWN_WORDS = `${SHOWN_MARKS}.filter((e) => e.textContent.trim()).map((e) => {
     const header = document.querySelector('nav[aria-label="Course views"]')?.parentElement;
-    const where = e.closest('[data-pace-here]') ? 'under Next up' : header?.contains(e) ? 'header' : 'elsewhere';
+    const where = e.closest('[data-pace-here]') ? 'the plan row' : header?.contains(e) ? 'header' : 'elsewhere';
     return \`\${where}: \${e.textContent.trim()}\`;
 })`;
 /** Shown marks with no words: the dot on the plan button, which stands in for the pill. */
@@ -170,9 +170,16 @@ const states = {
         const shown = await page.evaluate(SHOWN_WORDS);
         check('the verdict is said in words', shown.length >= 1, JSON.stringify(shown));
         check('...once', shown.length === 1, JSON.stringify(shown));
-        check('...in the course header', shown.length === 1 && shown[0].startsWith('header: '), JSON.stringify(shown));
+        check('...in the row that opens the plan', shown.length === 1 && shown[0].startsWith('the plan row: '), JSON.stringify(shown));
         const wideDots = await page.evaluate(SHOWN_DOTS);
         check('...with no dot beside it', wideDots === 0, `${wideDots} dot(s)`);
+
+        console.log('\nits other views say it in the header:');
+        await page.go(`${course}/tree`, null);
+        await page.waitFor(`${SHOWN_WORDS}.length > 0`, 'the verdict on the Outline');
+        const onOutline = await page.evaluate(SHOWN_WORDS);
+        check('the Outline carries the verdict once, in the course header',
+            onOutline.length === 1 && onOutline[0].startsWith('header: '), JSON.stringify(onOutline));
 
         console.log('\nold addresses:');
         const OLD = [
@@ -205,14 +212,14 @@ const phone = {
     async 'plan views on a phone'(page, { ids }) {
         console.log('\non a phone, the Dashboard of a course that misses its date:');
         // The header has no room for the sentence there and keeps only a dot on
-        // the plan button, so the Dashboard says it under Next up.
+        // the plan button; the Dashboard says it in words, as on a wide screen.
         await page.go(`/project/${ids.project}/dashboard`, 'Next up');
         await page.waitFor(`document.body.innerText.includes('Tools') && ${SHOWN_MARKS}.length > 0`, 'the Dashboard and its verdict');
         await new Promise((r) => setTimeout(r, 1500));
         const words = await page.evaluate(SHOWN_WORDS);
         check('the verdict is said in words', words.length >= 1, JSON.stringify(words));
         check('...once', words.length === 1, JSON.stringify(words));
-        check('...under Next up', words.length === 1 && words[0].startsWith('under Next up: '), JSON.stringify(words));
+        check('...in the row that opens the plan', words.length === 1 && words[0].startsWith('the plan row: '), JSON.stringify(words));
         const phoneDots = await page.evaluate(SHOWN_DOTS);
         check('...and the plan button carries the dot', phoneDots === 1, `${phoneDots} dot(s)`);
     },
