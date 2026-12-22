@@ -19,14 +19,12 @@ import UpdateNotice from './update/UpdateNotice';
 import AppPlacementNotice from './update/AppPlacementNotice';
 import ExposedBanner from './ExposedBanner';
 import HomeScreenTip from './HomeScreenTip';
-import MasteryGateModal from './MasteryGateModal';
-import PlacementModal from './PlacementModal';
+import { AnkiImportModal, AssistantDrawer, MasteryGateModal, PlacementModal, SelectionExplain } from './overlays';
 import ScheduleModalHost from './ScheduleModalHost';
-import AnkiImportModal from './AnkiImportModal';
 import WordListModal from './WordListModal';
 import CourseUpdateModal from './CourseUpdateModal';
 import CompletionSummary from './completion/CompletionSummary';
-import AssistantDrawer, { DEFAULT_WIDTH, DOCK_QUERY, MIN_WIDTH } from './AssistantDrawer';
+import { DEFAULT_WIDTH, DOCK_QUERY, MIN_WIDTH } from './assistantPanel';
 import { useAICreationContext } from './aiCreationContext';
 import CreationRunHost from './creation/CreationRunHost';
 import { useAccentVars } from '../hooks/useAccentVars';
@@ -40,10 +38,8 @@ import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTranslation } from 'react-i18next';
 import { ContentLang } from '../utils/contentLang';
-import OwnLine from './ui/OwnLine';
 import { ConnectionLine } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
-import SelectionExplain from './SelectionExplain';
 import PhoneNavBar from './PhoneNavBar';
 import { usePhoneNav } from '../hooks/usePhoneNav';
 import { useLocation } from 'react-router-dom';
@@ -403,12 +399,20 @@ export default function Layout({ children }: { children: ReactNode }) {
             if (isGlobalView) {
                 next = fitHeader({ ...room, tabs: cells, tabGap: gapOf(row), more }, activeTab);
             } else {
-                // The name at its full length: `scrollWidth` ignores the
-                // truncation. It is cut inside its own line (ui/OwnLine), so
-                // that line, not the h1, holds the full width.
+                // The name at its full length, on one line: it wraps onto a
+                // second one, and a wrapped name's `scrollWidth` is only the
+                // room it was given. Set and put back in one go, so no frame
+                // draws it.
                 const back = left.firstElementChild ? widthOf(left.firstElementChild) : 0;
                 const h1 = left.querySelector('h1');
-                const name = h1 ? (h1.querySelector('[data-own-line]') ?? h1).scrollWidth : 0;
+                const oneLine = (el: HTMLElement) => {
+                    const was = el.style.whiteSpace;
+                    el.style.whiteSpace = 'nowrap';
+                    const w = el.scrollWidth;
+                    el.style.whiteSpace = was;
+                    return w;
+                };
+                const name = h1 ? oneLine(h1) : 0;
                 const gap = name ? gapOf(left) : 0;
                 next = fitTitle(room, back + gap + name, back + gap + NAME_KEEPS_REM * rootPx);
             }
@@ -494,8 +498,13 @@ export default function Layout({ children }: { children: ReactNode }) {
                                 ? <BrandLogo word={false} />
                                 : <IconButton onClick={handleBack} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />}
                             {view === 'workspace' ? (
-                                <h1 className="text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">
-                                    {currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
+                                // The course's name, here and nowhere else on its
+                                // pages: two lines before it is cut, since the end
+                                // of a long name is often what tells two apart. The
+                                // size stops growing with the scale where a word
+                                // would no longer fit between the bar's icons.
+                                <h1 title={currentProject?.name} dir="auto" className="min-w-0 own-text text-[clamp(0.875rem,4.6vw,1rem)] font-semibold leading-tight text-strong line-clamp-2 break-words">
+                                    {currentProject?.name}
                                 </h1>
                             ) : isGlobalView && place ? (
                                 // The page's h1 says it to a screen reader.
@@ -567,8 +576,8 @@ export default function Layout({ children }: { children: ReactNode }) {
                         // naming them here as well put the word on screen twice, so the
                         // header holds only the back arrow there.
                         view !== 'workspace' ? null : (
-                            <h1 className="text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">
-                                {currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
+                            <h1 title={currentProject?.name} dir="auto" className="min-w-0 own-text text-body font-semibold leading-tight text-strong line-clamp-2 break-words">
+                                {currentProject?.name}
                             </h1>
                         )
                     )}

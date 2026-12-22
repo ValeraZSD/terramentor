@@ -369,13 +369,13 @@ section('signed out in a browser');
         const attributes = new Set(), classes = new Set();
         runInNewContext(readFileSync(join(root, 'public/theme-boot.js'), 'utf8'), {
             window: { Capacitor, matchMedia: (q) => ({ matches: dark && q.includes('dark') }) },
-            document: { documentElement: { setAttribute: (k) => attributes.add(k), classList: { add: (c) => classes.add(c) } } },
+            document: { documentElement: { setAttribute: (k) => attributes.add(k), classList: { toggle: (c, on) => on ? classes.add(c) : classes.delete(c) }, style: {} } },
             localStorage: { getItem: () => null },
         });
         return [attributes.has('data-phone-app'), classes.has('dark')];
     };
-    check('before a library is known the app is dark when the phone is; a browser starts light, as ever',
-        [boot({}, true), boot({}, false), boot(undefined, true)], [[true, true], [true, false], [false, false]]);
+    check('before a library is known the page is dark when the device is, in the app and in a browser',
+        [boot({}, true), boot({}, false), boot(undefined, true)], [[true, true], [true, false], [false, true]]);
 }
 
 section('no connection');

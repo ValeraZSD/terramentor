@@ -17,7 +17,7 @@
 // one level for one video or a short document, phases for a subject or a book.
 //
 // One column at every width: the name (with the icon-and-colour tile at its
-// start), the goal, the lessons' language, the material, and one button, in a
+// start), the goal, the deadline, the size, the lessons' language, the material, and one button, in a
 // box of fixed size (`COURSE_DIALOG_SIZE`). Appearance is a single tile rather
 // than a set of open controls beside the form.
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
@@ -48,10 +48,13 @@ import { cx } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
 import { preloadCreationRunView } from './creation/CreationRunHost';
 import AppearancePicker from './creation/AppearancePicker';
+import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
 import CourseSizeField from './creation/CourseSizeField';
 import ChoiceTile from './creation/ChoiceTile';
 import { onFormFiles } from './creation/formFiles';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
+import { useToday } from '../hooks/useToday';
+import { courseTime } from '../../server/courseTime.js';
 import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
 import type { StagedDocument } from '../types';
@@ -181,6 +184,23 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const [newLanguage, setNewLanguage] = useState(draft?.language ?? '');
     // Auto by default: the AI judges the size, as before the row existed.
     const [newSize, setNewSize] = useState<SizeChoice>(draft?.size ?? 'auto');
+    // The day it is needed by: the course's own deadline, and a bound on its
+    // size. The study week and pace it is counted with are the learner's own,
+    // read once a date is picked; until they arrive, a five-day week at a
+    // topic a day, which is what they are before there is a record.
+    const [deadline, setDeadline] = useState(draft?.deadline ?? '');
+    const [byDate, setByDate] = useState(false);
+    const today = useToday();
+    const [pace, setPace] = useState<{ studyDays?: number[]; perWeek?: number | null }>({});
+    const dated = !!deadline;
+    useEffect(() => {
+        if (!dated) return;
+        let gone = false;
+        api.newCoursePace().then(p => { if (!gone) setPace({ studyDays: p.studyDays, perWeek: p.perWeek }); }, () => {});
+        return () => { gone = true; };
+    }, [dated]);
+    const badDate = deadlineProblem(deadline, today, byDate);
+    const time = badDate ? null : courseTime({ from: today, deadline, ...pace });
     const [files, setFiles] = useState<SourceFile[]>(() => fromDraft(draft?.documents));
     // The name field has been typed in: a file's title never overwrites that.
     const nameTyped = useRef(!!draft?.name);
@@ -398,8 +418,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // button to imply.
     const blockedAI = noModel ? t("Connect an AI model to create a course.")
         : reading ? t("Reading your material…")
-        : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
-            : '';
+        // Before the name: an empty name shows, a date that will not do does not.
+        : badDate?.said ? t(badDate.text)
+            : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
+                : '';
     // A link pasted into the Name: the learner meant it as material.
     const nameLinks = linksIn(newName);
     const nameIsLink = onlyLinks(newName);
@@ -413,7 +435,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // another generation while this one runs. The run's own screen
     // opens over the grid; closing it leaves the run going (the task bar has it).
     const handleCreateWithAI = () => {
-        if (blockedAI) return;
+        if (blockedAI || badDate) return;
         const key = startCreationRun({
             name,
             description: newDescription,
@@ -422,6 +444,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             language: newLanguage,
             documents: claimable,
             size: newSize,
+            deadline,
         });
         onClose();
         openCreationRun(key);
@@ -487,7 +510,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         profile,
         learning: findLearningLanguage({ name, description: newDescription }).named,
     }).code;
-    // NAME, GOAL, LANGUAGE, then the course's MATERIAL.
+    // NAME, GOAL, DEADLINE, SIZE, LANGUAGE, then the course's MATERIAL.
     // A course is made from a name and a goal; files are an optional extra it
     // is built FROM when there are some, so they come last — and at the
     // bottom the list grows where nothing is under it. Name takes the focus
@@ -548,16 +571,16 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         value={newDescription}
                         onChange={e => setNewDescription(e.target.value)}
                         // An example, not an instruction: "Describe what you
-                        // want to learn…" read as a required field. It names
-                        // a DATE because a learner with an exam looked for
-                        // where to say when it is, and this is the place.
-                        placeholder={t("For example: my exam on 14 November, or reaching level B1")}
+                        // want to learn…" read as a required field. No date
+                        // in it: the Deadline row under it is where one goes.
+                        placeholder={t("For example: pass my exam, or reach level B1")}
                         rows={2}
                         className="resize-none"
                     />
                 )}
             </Field>
-            <CourseSizeField size={newSize} setSize={setNewSize} />
+            <CourseDeadlineField deadline={deadline} setDeadline={setDeadline} byDate={byDate} setByDate={setByDate} today={today} fit={wide} />
+            <CourseSizeField size={newSize} setSize={setNewSize} time={time} />
             <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} fit={wide} />
             <SourceFiles files={files} onAdd={addFiles} onRemove={removeFile} onLinks={addLinks} fixes={linkFixes} draft={linkDraft} onDraft={setLinkDraft} />
         </>
@@ -603,6 +626,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                             subject={newName}
                             setSubject={setNewName}
                             language={newLanguage}
+                            deadline={badDate ? '' : deadline}
+                            deadlineField={<CourseDeadlineField deadline={deadline} setDeadline={setDeadline} byDate={byDate} setByDate={setByDate} today={today} fit={wide} explain />}
                             onImported={(id) => { onCancel(); openProject(id); }}
                             kept={brief}
                             onKeep={setBrief}
@@ -679,7 +704,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         foot holds Create alone. One primary button, and Cancel is the dialog's ✕ (and
                         Escape). Narrow, it takes the full width. */}
                     <div className={cx('flex', wide ? 'shrink-0' : '[&>button]:w-full')}>
-                        <Button variant="primary" onClick={handleCreateWithAI} disabled={!!blockedAI} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
+                        <Button variant="primary" onClick={handleCreateWithAI} disabled={!!blockedAI || !!badDate} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
                             {t("Create with AI")}
                         </Button>
                     </div>

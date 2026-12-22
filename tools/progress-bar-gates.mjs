@@ -290,7 +290,11 @@ if (!existsSync(path.join(ROOT, COMPONENT))) {
 
     // A colour token (`bg-track`, `bg-success`) names its light and dark value
     // in `src/utils/designTokens.ts`: read them there, as the stylesheet does.
-    const { BG_TOKENS, STATUS_TOKENS } = await import(pathToFileURL(path.join(ROOT, 'src/utils/designTokens.ts')).href);
+    // A checkout from before the tokens (`--root`) has raw classes only.
+    const tokensPath = path.join(ROOT, 'src/utils/designTokens.ts');
+    const { BG_TOKENS, STATUS_TOKENS } = existsSync(tokensPath)
+        ? await import(pathToFileURL(tokensPath).href)
+        : { BG_TOKENS: {}, STATUS_TOKENS: {} };
     const tokenValue = (v) => {
         // `@700` is the rung before More contrast, which this suite does not set.
         const [ref, a] = v.replace(/^@/, '').split('/');

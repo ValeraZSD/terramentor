@@ -1587,7 +1587,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
         <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
             <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
                 <UserRound className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0">{t("Remember this?")}</span>
+                <span className="min-w-0">{t("Remember this about you?")}</span>
             </div>
             <p className="px-3 py-2 text-sm leading-6 font-medium text-slate-800 dark:text-slate-100 break-words">{sentence}</p>
             <div className="flex flex-wrap items-center gap-2 px-3 pb-3">

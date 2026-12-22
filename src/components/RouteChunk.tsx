@@ -1,4 +1,4 @@
-import { ComponentType, ReactNode, Suspense, lazy, useReducer } from 'react';
+import { ComponentType, ReactNode, Suspense, lazy, useEffect, useReducer } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
@@ -142,6 +142,16 @@ function ChunkFailureScreen({ onReload }: { onReload: () => void }) {
             </div>
         </div>
     );
+}
+
+/**
+ * The same screen for code that a page fetches by itself, outside a route's
+ * boundary (`feed/FeedScreen.tsx`): asks once, as the boundary does, whether the
+ * computer is gone or the build moved.
+ */
+export function ChunkFailure({ error }: { error: Error }) {
+    useEffect(() => { void confirmUnreachable(); void checkFreshness(true); }, [error]);
+    return <ChunkFailureScreen onReload={() => { void reloadOntoNewBuild(); }} />;
 }
 
 interface RouteChunkProps<P> {

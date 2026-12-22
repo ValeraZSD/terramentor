@@ -42,7 +42,7 @@
     var STEP_MS = 3000;
     var TEXT = {
         "ar": ["تحتاج هذه الشاشة إلى إعادة تحميل", "إعادة التحميل", "دوراتك وتقدّمك في أمان."],
-        "de": ["Dieser Bildschirm braucht ein Neuladen", "Neu laden", "Deine Kurse und dein Fortschritt sind sicher."],
+        "de": ["Dieser Bildschirm muss neu geladen werden", "Neu laden", "Deine Kurse und dein Fortschritt sind sicher."],
         "en": ["This screen needs a reload", "Reload", "Your courses and progress are safe."],
         "es": ["Esta pantalla necesita recargarse", "Recargar", "Tus cursos y tu progreso están a salvo."],
         "fa": ["این صفحه نیاز به بارگذاری دوباره دارد", "بارگذاری مجدد", "دوره‌ها و پیشرفت شما در امان هستند."],
@@ -60,7 +60,7 @@
         "tr": ["Bu ekranın yeniden yüklenmesi gerekiyor", "Yeniden yükle", "Kurslarınız ve ilerlemeniz güvende."],
         "uk": ["Цей екран потребує перезавантаження", "Перезавантажити", "Ваші курси й прогрес у безпеці."],
         "vi": ["Màn hình này cần được tải lại", "Tải lại", "Các khóa học và tiến độ của bạn vẫn an toàn."],
-        "zh": ["此屏幕需要重新加载", "重新加载", "你的课程和进度都完好无损。"]
+        "zh": ["此页面需要重新加载", "重新加载", "你的课程和进度都完好无损。"]
     };
 
     var meta = document.querySelector('meta[name="build-id"]');

@@ -25,8 +25,8 @@
   "dark": 3
  },
  "src/components/AssistantDrawer.tsx": {
-  "raw": 67,
-  "dark": 39,
+  "raw": 65,
+  "dark": 38,
   "tiny": 1
  },
  "src/components/AssistantProposals.tsx": {
@@ -147,8 +147,8 @@
   "dark": 5
  },
  "src/components/Layout.tsx": {
-  "raw": 22,
-  "dark": 11
+  "raw": 18,
+  "dark": 9
  },
  "src/components/LoadFailed.tsx": {
   "raw": 12,
@@ -188,10 +188,6 @@
   "raw": 40,
   "dark": 21
  },
- "src/components/PaceIndicator.tsx": {
-  "raw": 2,
-  "dark": 1
- },
  "src/components/PasswordAgainDialog.tsx": {
   "raw": 2,
   "dark": 2
@@ -207,10 +203,6 @@
  "src/components/PhotoTile.tsx": {
   "raw": 2,
   "dark": 2
- },
- "src/components/PlacementCard.tsx": {
-  "raw": 2,
-  "dark": 1
  },
  "src/components/PlacementModal.tsx": {
   "raw": 43,
@@ -259,10 +251,6 @@
   "raw": 8,
   "dark": 4
  },
- "src/components/ScheduleModal.tsx": {
-  "raw": 44,
-  "dark": 22
- },
  "src/components/SearchBar.tsx": {
   "raw": 55,
   "dark": 35,
@@ -297,10 +285,6 @@
  "src/components/StatusBadge.tsx": {
   "raw": 7,
   "dark": 5
- },
- "src/components/StudyDashboard.tsx": {
-  "raw": 28,
-  "dark": 13
  },
  "src/components/StudyTools.tsx": {
   "raw": 38,
@@ -370,8 +354,6 @@
   "dark": 23
  },
  "src/components/Workspace.tsx": {
-  "raw": 36,
-  "dark": 16,
   "tiny": 2
  },
  "src/components/WrapTopicDialog.tsx": {
@@ -540,22 +522,17 @@
   "raw": 2,
   "dark": 4
  },
- "src/components/dashboard/DashboardSection.tsx": {
-  "raw": 15,
-  "dark": 7
- },
  "src/components/dashboard/PhaseProgress.tsx": {
-  "raw": 19,
-  "dark": 11
+  "raw": 3,
+  "dark": 1
  },
  "src/components/deck/CardsPanel.tsx": {
   "raw": 30,
   "dark": 16
  },
  "src/components/deck/DeckBar.tsx": {
-  "raw": 4,
-  "dark": 2,
-  "tiny": 1
+  "raw": 2,
+  "dark": 1
  },
  "src/components/deck/DeckDashboard.tsx": {
   "raw": 17,
@@ -627,27 +604,13 @@
   "dark": 8,
   "tiny": 1
  },
- "src/components/feed/CheckpointCard.tsx": {
-  "raw": 22,
-  "dark": 14,
-  "tiny": 1
- },
- "src/components/feed/CourseBlock.tsx": {
-  "raw": 9,
-  "dark": 4
- },
  "src/components/feed/FeedCardShell.tsx": {
   "raw": 12,
   "dark": 6
  },
- "src/components/feed/FeedHeader.tsx": {
-  "raw": 4,
-  "dark": 2
- },
  "src/components/feed/FeedView.tsx": {
-  "raw": 37,
-  "dark": 18,
-  "tiny": 1
+  "raw": 35,
+  "dark": 17
  },
  "src/components/feed/FlashcardFeedCard.tsx": {
   "raw": 12,
@@ -783,25 +746,13 @@
   "raw": 22,
   "dark": 11
  },
- "src/components/plan/verdict.tsx": {
-  "raw": 10,
-  "dark": 9
- },
- "src/components/projects/BehindLine.tsx": {
-  "raw": 8,
-  "dark": 5
- },
  "src/components/projects/CompactCard.tsx": {
-  "raw": 13,
-  "dark": 6
+  "raw": 2,
+  "dark": 1
  },
  "src/components/projects/RecordCard.tsx": {
   "raw": 4,
   "dark": 2
- },
- "src/components/projects/ReorderList.tsx": {
-  "raw": 13,
-  "dark": 6
  },
  "src/components/settings/AISettings.tsx": {
   "raw": 24,
@@ -933,10 +884,7 @@
   "dark": 7
  },
  "src/components/studyTime/StudyTime.tsx": {
-  "raw": 63,
-  "dark": 32,
-  "hex": 1,
-  "tiny": 4
+  "hex": 1
  },
  "src/components/ui/Chip.tsx": {
   "dark": 2

@@ -1301,7 +1301,8 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const runs = read('src/components/creation/creationRuns.ts');
         check('a stream that fails with no message is not "Unknown AI creation error"', !/Unknown AI creation error/.test(runs));
         const ext = read('src/components/ExternalAuthoring.tsx');
-        check('the prompt size is written through the number formatter', /num\(Math\.round\(prompt\.length \/ 1000\)\)/.test(ext));
+        check('the prompt size is written through the number formatter, in one counted sentence',
+            /tr\("Read it first \(\{\{fmt\}\} characters\)", \{ count: prompt\.length, fmt: num\(prompt\.length\) \}\)/.test(ext) && !/k characters\)/.test(ext.replace(/\{\/\*[\s\S]*?\*\/\}/g, '')));
         const fail = read('src/components/TaskFailureModal.tsx');
         check('"Ran for" is written with the interface language\'s decimal and the translated unit',
             !/toFixed\(/.test(fail) && /t\("\{\{ms\}\}ms"/.test(fail) && /t\("\{\{n\}\} s"/.test(fail));
