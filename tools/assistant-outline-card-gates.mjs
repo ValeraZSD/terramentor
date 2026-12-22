@@ -150,8 +150,8 @@ console.log('--- 1. the preview ---');
     check('each section is named once, with its changed topics under it', JSON.stringify(groups) === JSON.stringify(TREE), JSON.stringify(groups));
     check('...so no row repeats where it goes', (text.match(/Eating out/g) ?? []).length === 1 && !/ in “/.test(text), text);
     const row = (op) => m.host.querySelector(`[data-outline-step="${op}"][data-ok="yes"]`);
-    check('new things are green: the new section and the new topic', /emerald/.test(row('section')?.querySelector('p')?.className) && /emerald/.test(row('add')?.querySelector('.font-medium')?.className));
-    check('a deleted topic is struck through in red', row('remove')?.querySelector('del')?.textContent === 'Colours' && /red/.test(row('remove')?.querySelector('del')?.className));
+    check('new things are green: the new section and the new topic', /text-success/.test(row('section')?.querySelector('p')?.className) && /text-success/.test(row('add')?.querySelector('.font-medium')?.className));
+    check('a deleted topic is struck through in red', row('remove')?.querySelector('del')?.textContent === 'Colours' && /text-danger/.test(row('remove')?.querySelector('del')?.className));
     check('a refused step says why once, under one "Not done"', (text.match(/Not done/g) ?? []).length === 1
         && /Formal greetings: “Greetings” is a topic you have started, so nothing can go inside it\./.test(m.host.querySelector('[data-outline-refused]')?.textContent ?? ''), text);
     check('a move across sections names the section it leaves and its place, and what the topic holds', /Numbers · from “Basics” · before “Tickets”/.test(text) && /Your progress in it stays: 1 cards met/.test(text), text);
@@ -164,7 +164,7 @@ console.log('--- 1. the preview ---');
     check('...and says where a skipped topic stays', /It holds your progress, so it stays in the outline and is no longer offered to study\./.test(text), text);
     // Asked to delete, kept instead: said on the row, and the row is not greyed out like a hint.
     check('...on its own row, in plain text: skipped instead of deleted', /Greetings · skipped instead of deleted/.test(row('skip')?.textContent ?? '')
-        && !/slate-500/.test(row('skip')?.querySelector('.font-medium')?.className ?? 'slate-500'), row('skip')?.innerHTML.slice(0, 300));
+        && !/text-(muted|faint)/.test(row('skip')?.querySelector('.font-medium')?.className ?? 'text-muted'), row('skip')?.innerHTML.slice(0, 300));
     check('a refused row draws no icon that could read as "added"', !m.host.querySelector('[data-outline-refused] li svg'));
     check('one Apply, no Undo yet', !!button(m.host, 'Apply') && !button(m.host, 'Undo'));
     m.done();
@@ -266,7 +266,7 @@ console.log('--- 3b. a course that changed after an Undo ---');
     await press(m.host, 'Apply');
     await press(m.host, 'Undo');
     check('after an Undo the card says so', /Undone: it is back as it was/.test(m.host.textContent), m.host.textContent.slice(-200));
-    await press(m.host, 'Apply');
+    await press(m.host, 'Apply again');
     check('a refused Apply after it says what happened, and no longer "Undone"', /Nothing was applied/.test(m.host.textContent) && !/Undone: it is back as it was/.test(m.host.textContent), m.host.textContent.slice(-300));
     check('...with Apply still there for the new list', !!button(m.host, 'Apply') && stepsShown(m.host) === 'section:yes add:yes', stepsShown(m.host));
     m.done();
@@ -286,7 +286,7 @@ console.log('--- 4a. Undo when the course cannot be read again ---');
     check('the card stays and still names what Undo kept', /Kept as they are now: Paying the bill/.test(m.host.textContent), m.host.textContent.slice(-200));
     // The interface language's own list words, not a comma typed in English.
     check('...as a list in the interface\'s language ("A and B")', /Kept as they are now: Paying the bill and Tickets\./.test(m.host.textContent), m.host.textContent.slice(-200));
-    check('...with no Apply, since there is no plan to apply', previews === 2 && (!button(m.host, 'Apply') || button(m.host, 'Apply').disabled), `previews ${previews}`);
+    check('...with no Apply, since there is no plan to apply', previews === 2 && ![...m.host.querySelectorAll('button')].some(b => /^Apply/.test(b.textContent) && !b.disabled), `previews ${previews}`);
     m.done();
 }
 
@@ -299,14 +299,16 @@ for (const kept of [[], ['Paying the bill']]) {
         applyAssistantOutline: async () => ({ id: 79, steps: PLAN.steps.filter(s => s.ok), created: [] }),
         undoAssistantEdit: async (id) => { asked.push(id); return { restored: ['outline'], kept }; },
     };
-    const m = await mount(`50${3 + kept.length}`);
+    const m = await mount(`53${kept.length}`);
     await press(m.host, 'Apply');
     await press(m.host, 'Undo');
     check(`Undo undoes the recorded change (${kept.length ? 'one kept' : 'all back'})`, asked.join() === '79');
     check('...the card says it is back, or names what it kept', kept.length
         ? /Kept as they are now: Paying the bill\. The rest is back as it was\./.test(m.host.textContent)
         : /Undone: it is back as it was\./.test(m.host.textContent), m.host.textContent.slice(-200));
-    check('...and a fresh plan is read so Apply can be pressed again', previews === 2 && !!button(m.host, 'Apply'), `previews ${previews}`);
+    check('...and a fresh plan is read so it can be applied again', previews === 2 && !!button(m.host, 'Apply again'), `previews ${previews}`);
+    await press(m.host, 'Apply again');
+    check('...which applies it and offers Undo once more', !!button(m.host, 'Undo') && /Applied/.test(m.host.textContent), m.host.textContent.slice(-200));
     m.done();
 }
 

@@ -61,6 +61,7 @@ ok('one unbroken word longer than the limit is cut, not dropped', conversationTi
 // ---- stub model --------------------------------------------------------------------
 const requests = [];
 let failNext = false;
+let answerText = 'A stub answer.';
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -75,7 +76,7 @@ const stub = createServer((req, res) => {
             res.writeHead(400, { 'content-type': 'application/json' });
             return res.end('{"error":{"message":"stub: refused on purpose"}}');
         }
-        const content = 'A stub answer.';
+        const content = answerText;
         if (body.stream) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
             res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
@@ -199,6 +200,34 @@ const failed = await ask('This one will fail');
 failNext = false;
 ok('a first turn that produced nothing takes its conversation with it',
     failed.frames.some(f => f.error) && (await list()).length === 3 && !(await list()).some(r => r.title === 'This one will fail'));
+
+console.log('\n4b. an answer says which model wrote it, and what its setting change replaced');
+{
+    const isStub = (who) => who?.provider === 'openai' && who.model === 'stub-model' && who.host === '127.0.0.1';
+    const done = second.frames.find(f => f.done);
+    ok('the last frame names the model, its provider and its host', isStub(done?.answeredBy), JSON.stringify(done));
+    const stored = await messagesOf(first.conversationId);
+    ok('…and so does the stored answer, read back', stored.filter(m => m.role === 'assistant').every(m => isStub(m.answered_by)), JSON.stringify(stored.map(m => m.answered_by)));
+    ok('a question names no model', stored.filter(m => m.role === 'user').every(m => m.answered_by == null));
+    ok('the raw column stays on the server', stored.every(m => !('generated_by' in m)));
+    setSetting.run('theme', 'light');
+    answerText = 'Dark it is. [[set:theme:dark]]';
+    const changed = await ask('Make it dark', { conversationId: first.conversationId });
+    answerText = 'A stub answer.';
+    ok('a setting change carries what it replaces, on the frame and on the stored row',
+        changed.frames.find(f => f.done)?.settingsBefore?.theme === 'light' && (await messagesOf(first.conversationId)).at(-1).settings_before?.theme === 'light',
+        JSON.stringify(changed.frames.find(f => f.done)));
+    ok('…and an answer that changed nothing carries none', stored.every(m => m.settings_before == null) && done?.settingsBefore == null);
+    const stamp = db.prepare("UPDATE chat_messages SET generated_by = ?, settings_before = ? WHERE conversation_id = ? AND role = 'assistant'");
+    stamp.run('not json', '[1', first.conversationId);
+    const broken = await messagesOf(first.conversationId);
+    ok('an unreadable stamp reads as none, never as a failed chat', Array.isArray(broken) && broken.every(m => m.answered_by == null && m.settings_before == null));
+    stamp.run(JSON.stringify({ provider: 'openai', model: 'old' }), null, first.conversationId);
+    ok('a stamp from before hosts were kept has the model and no host',
+        (await messagesOf(first.conversationId)).filter(m => m.role === 'assistant').every(m => m.answered_by?.model === 'old' && !m.answered_by.host));
+    const st = await (await fetch(`${base}/api/ai/status`)).json();
+    ok('the status names the model the chat is answered by', isStub(st.chatModel), JSON.stringify(st.chatModel));
+}
 
 console.log('\n5. delete, and the tutor routes are gone');
 const del = await fetch(`${base}/api/ai/conversations/${first.conversationId}`, { method: 'DELETE' });

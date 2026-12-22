@@ -1001,7 +1001,7 @@ ok('a reported lesson says what the report did where it would say "Read"',
 // The assistant's prepared report: the press files what the server previewed,
 // so it waits for that preview, and a failed one says so and can be asked again.
 ok('the prepared report presses only once the server\'s preview of the item is there; a failed preview offers Try again',
-    /disabled=\{!target\}/.test(proposals) && /t\("Couldn't load this item\."\)/.test(proposals) && /setAttempt\(n => n \+ 1\)/.test(proposals)
+    /disabled=\{!target && !report\}/.test(proposals) && /t\("Couldn't load this item\."\)/.test(proposals) && /setAttempt\(n => n \+ 1\)/.test(proposals)
     && /statusOf\(e\) === 404\) setGone\(true\);\s*else setPreviewFailed\(true\);/.test(proposals) && /previewFailed && !target \?/.test(proposals),
     'AssistantProposals.tsx');
 

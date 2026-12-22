@@ -4,7 +4,8 @@ import { api } from '../api';
 import { useStore } from '../store';
 import Markdown from './Markdown';
 import { splitOpenTargets, splitDestinations, splitTutorActions, type Destination } from '../utils/tutorActions';
-import { splitSettingChanges } from '../utils/assistantSettings';
+import { plainSettingWords, splitSettingChanges } from '../utils/assistantSettings';
+import { modelLine, modelMarks, sameModel, type ModelIdentity, type ModelMark } from '../utils/modelNames';
 import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
@@ -29,10 +30,10 @@ import { failureText } from '../utils/failureText';
 import { readableAnswer } from '../utils/answerText';
 import { speakable } from '../utils/speakable';
 import { createPaintCoalescer } from '../utils/paintCoalescer';
-import SettingChangeChips from './SettingChangeChips';
+import SettingChanges from './SettingChanges';
 import AiActions from './AiActions';
 import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment } from '../types';
-import AiModelBadge from './AiModelBadge';
+import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
 import { isAIUsable, isAINotConnected } from '../utils/aiStatus';
@@ -49,7 +50,6 @@ import { useTapGuard } from '../hooks/useTapGuard';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { holdReload } from '../utils/freshness';
 import { AlertTriangle, ArrowDown, ArrowUpRight, History, Loader2, Paperclip, RefreshCw, RotateCcw, Search, Send, Square, SquarePen, Trash2, UserRound, X } from 'lucide-react';
-import { BrandMark } from './BrandMark';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { FOCUS_RING } from './ui/vocabulary';
@@ -204,6 +204,26 @@ function DateBlob({ iso }: { iso: string }) {
             <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700/70 text-2xs font-medium text-slate-500 dark:text-slate-300">
                 {label}
             </span>
+        </div>
+    );
+}
+
+/**
+ * Where a chat changed model: a centred line between two hairlines, above the
+ * message it starts at (`modelMarks`). The name wraps and is never cut: two
+ * models of one family differ in their last characters.
+ */
+function ModelMarkLine({ mark }: { mark: ModelMark }) {
+    const { t } = useTranslation();
+    // Isolated, so a model id keeps its own order inside a right-to-left line.
+    const name = `\u2068${modelLine(mark.model)}\u2069`;
+    return (
+        <div data-model-mark={mark.kind} className="flex items-center gap-3 text-caption text-muted">
+            <span aria-hidden="true" className="min-w-4 flex-1 border-t border-line" />
+            <span className="min-w-0 max-w-[80%] text-center [overflow-wrap:anywhere]">
+                {mark.kind === 'switched' ? t("Switched to {{model}}", { model: name }) : name}
+            </span>
+            <span aria-hidden="true" className="min-w-4 flex-1 border-t border-line" />
         </div>
     );
 }
@@ -663,8 +683,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const consumeAssistantPrefill = useStore(s => s.consumeAssistantPrefill);
     // The live background-task list (the TaskDock's own feed).
     const aiTasks = useStore(s => s.aiTasks);
-    // The header's mark is the app icon's CUT (Detailed/Simple), in the accent.
-    const iconDetailed = useStore(s => s.appIcon.style === 'full');
 
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     /**
@@ -858,6 +876,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     };
     /** Which model is answering, and whether it can be reached at all. */
     const [status, setStatus] = useState<AIStatus | null>(null);
+    /** The model a message sent now goes to, for async code that must read it late. */
+    const chatModelRef = useRef<ModelIdentity | null>(null);
+    chatModelRef.current = status?.chatModel ?? null;
     const [statusLoading, setStatusLoading] = useState(false);
 
     const abortRef = useRef<AbortController | null>(null);
@@ -1044,7 +1065,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (!aiConfigRev) return;
         const { aiProvider, aiModel } = useStore.getState();
-        setStatus(s => (s && aiModel && s.provider === aiProvider ? { ...s, model: aiModel } : s));
+        setStatus(s => {
+            if (!s || !aiModel || s.provider !== aiProvider) return s;
+            // The assistant follows the main model unless it has one of its own.
+            const follows = !!s.chatModel && sameModel(s.chatModel, { provider: s.provider, model: s.model });
+            return { ...s, model: aiModel, ...(follows ? { chatModel: { ...s.chatModel, model: aiModel } } : {}) };
+        });
     }, [aiConfigRev]);
     // The server keeps a reachable answer for 30 s; right after a turn, which
     // may have failed because the provider just went away, the drawer asks for
@@ -1419,6 +1445,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // The row the server stored the answer under (the terminal frame
         // carries what the turn returned, its id among it).
         let savedId: number | null = null;
+        // Who wrote it, and what the settings it changes held before.
+        let wroteIt: Pick<ChatMessage, 'answered_by' | 'settings_before'> = {};
         try {
             for await (const evt of api.attachTask(taskId, controller.signal)) {
                 if (evt.done || evt.cancelled) {
@@ -1429,6 +1457,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     }
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
+                    wroteIt = { answered_by: evt.answeredBy ?? null, settings_before: evt.settingsBefore ?? null };
                     break;
                 }
                 if (typeof evt.thinkingChunk === 'string') appendReasoning(assistantId, evt.thinkingChunk);
@@ -1485,6 +1514,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant', content: shown,
                     actions: rows,
+                    ...wroteIt,
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(shown);
@@ -1518,7 +1548,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         const bubbleId = -Date.now() - 2;
                         splicedUserIdsRef.current.set(bubbleId, question);
                         setMessages(prev => [...prev, {
-                            id: bubbleId, role: 'user', content: question,
+                            id: bubbleId, role: 'user', content: question, asked_with: chatModelRef.current,
                             created_at: new Date().toISOString(),
                         } as ChatMessage]);
                     }
@@ -1736,8 +1766,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // and the conversation is read again once the turn settles.
         const outdated = loadsInFlightRef.current > 0;
         shownLoadRef.current = ++loadSeqRef.current;
-        if (!asksAgain) setMessages(prev => [...prev, {
-            id: userId, role: 'user', content: message, created_at: new Date().toISOString(),
+        // The model it goes to, for the mark above it if that is a new one.
+        const askedWith = chatModelRef.current;
+        if (asksAgain) setMessages(prev => prev.map(m => (m.id === lastShown.id ? { ...m, asked_with: askedWith } : m)));
+        else setMessages(prev => [...prev, {
+            id: userId, role: 'user', content: message, asked_with: askedWith, created_at: new Date().toISOString(),
             ...(sentAttachments.length ? { attachments: sentAttachments.map(a => ({ ...a, sent: true })) } : {}),
         } as ChatMessage]);
 
@@ -1773,6 +1806,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // the rows streamed live are measured in the streamed text, and cutting
         // the stored one at their positions lands a few characters off.
         let settledActions: AiAction[] | null = null;
+        // Who wrote it, and what the settings it changes held before.
+        let wroteIt: Pick<ChatMessage, 'answered_by' | 'settings_before'> = {};
         // Reasoning arrived: the server keeps a failed turn that got this far
         // (its question and the trace), so its failure is read from history.
         let reasoned = false;
@@ -1792,7 +1827,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; terminal = true; stopped = !!meta.cancelled; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -1901,6 +1936,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // stored rows go with the stored text, the streamed with
                     // the streamed — never one of each.
                     actions: stored && settledRows ? settledRows : (looked.length ? looked : null),
+                    ...wroteIt,
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(stored && settledText ? settledText : full);
@@ -2248,6 +2284,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             created_at: '',
         } as ChatMessage]
         : messages;
+    // The model set now stands in for a running turn this screen did not send.
+    const marks = modelMarks(displayMessages, streaming ? status?.chatModel ?? null : null);
     // The newest message offers answers to tap: the composer says that typing
     // one's own still works, rather than a line of text saying so.
     const newest = displayMessages.length - 1;
@@ -2319,34 +2357,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 />
             )}
 
-            {/* `select-none` on the chrome is load-bearing, not cosmetic. Dragging
-                a selection out of the message list hit-tests whatever is above or
-                below it, and the browser then extends the range to that point —
-                so reaching for one line of an answer would swallow the header
-                title, the model badge and every message in between, which reads
-                as the selection "jumping to the whole page". Chrome that cannot
-                hold a selection endpoint clamps the range to the message list
-                instead, and the list auto-scrolls the way a scroll container
-                should.
-
-                `h-14` is not a style choice, it is the APP HEADER's height. When
-                the panel is docked the two headers are side by side across the
-                top of the screen, so their bottom borders are read as one line;
-                padding that made this one taller than the app's 56px would be a
-                step in a rule that runs the full width of the display. The stack
-                inside is 36px, so it sits inside 56 with room to spare. */}
-            <header className="flex h-14 items-center justify-between gap-2 px-4 border-b border-slate-200 dark:border-slate-700 shrink-0 select-none">
-                    <div className="flex items-center gap-2 min-w-0">
-                        {/* 20px in a 28px chip: the detailed cut's grid needs
-                            ~20px to read as lines. */}
-                        <span className="p-1 rounded-lg bg-accent/10 shrink-0">
-                            <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
-                        </span>
-                        <div className="min-w-0">
-                            <h2 className="font-semibold text-slate-800 dark:text-slate-100 truncate leading-tight">{tr("Assistant")}</h2>
-                            <AiModelBadge status={status} loading={statusLoading && !status} fallbackLabel={tr("Assistant")} />
-                        </div>
-                    </div>
+            <AssistantHeader status={status} loading={statusLoading && !status}>
                 <div className="flex items-center gap-1 shrink-0">
                     {/* Both lock while a turn streams: the answer being written
                         belongs to the conversation on screen. */}
@@ -2374,7 +2385,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         icon={<X className="w-5 h-5" />}
                     />
                 </div>
-            </header>
+            </AssistantHeader>
             {/* Over the page (not docked beside it), the panel covers the
                 line under the page's header, so it carries its own, in the
                 same place: under its header. */}
@@ -2458,9 +2469,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
                     const turnKey = String(savedId);
+                    const mark = marks.get(m.id);
+                    const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
                     return (
                     <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId}>
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
+                        {mark && <ModelMarkLine mark={mark} />}
                         {/* `relative`: "You said:" / "Assistant said:" are
                             `sr-only` (absolute); placed against the turn they
                             stay inside the list's scroller. */}
@@ -2512,7 +2526,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     if (seg.kind === 'image') {
                                                         return <AttachmentFigure key={j} marker={seg} attachment={conversationFiles.get(seg.attachmentId)} />;
                                                     }
-                                                    const shown = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
+                                                    const drawn = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
+                                                    const shown = settings.length ? plainSettingWords(drawn) : drawn;
                                                     if (!choicesDrawn && splitChoices(seg.text, arriving && j === pieces.length - 1).choices.length > 0) choicesDrawn = true;
                                                     return shown.trim() ? (
                                                         // A side-by-side card that names a topic offers
@@ -2574,24 +2589,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     else scroll.ref.current?.focus({ preventScroll: true });
                                                 }}
                                             />
-                                            {/* Settings this answer changed, with the way
-                                                back. Fresh turns only: re-reading an old
-                                                conversation must not re-apply what it did. */}
-                                            <SettingChangeChips
-                                                changes={splitSettingChanges(m.content).changes}
-                                                // The TURN, not the row: the provisional
-                                                // id and the stored one name the same
-                                                // turn, or a history reload counts it as
-                                                // a second one and its Undo stops working.
-                                                messageKey={String(dbIdRef.current.get(m.id) ?? m.id)}
-                                                // Fresh turns APPLY and offer Undo; a
-                                                // re-read of an old one only states what
-                                                // it did. Without the second half, "I am
-                                                // switching the interface now:" would
-                                                // reopen as a sentence ending in a colon
-                                                // and nothing after it, though the change
-                                                // had happened.
+                                            {/* Settings this answer changed. Keyed on the TURN,
+                                                not the row: the provisional id and the stored
+                                                one name the same turn, or a history reload
+                                                counts it as a second one. A fresh turn applies;
+                                                a re-read one shows where each setting stands. */}
+                                            <SettingChanges
+                                                changes={settings}
+                                                turnKey={turnKey}
                                                 record={!freshIdsRef.current.has(m.id)}
+                                                stored={m.settings_before}
                                             />
                                             {/* What it PREPARED for the learner to press:
                                                 a mastery check, cards

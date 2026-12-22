@@ -100,7 +100,9 @@ export default function ReasoningPanel({ text, parts, lookups, open, live = fals
                     className={cx('w-3.5 h-3.5 mt-px shrink-0 transition-transform duration-200 ease-out motion-off:transition-none', open && 'rotate-90')}
                     aria-hidden="true"
                 />
-                <span className="min-w-0">
+                {/* Folded, two lines at most: a turn that looked up nine things
+                    names them all once it is opened. */}
+                <span className={cx('min-w-0', !open && 'line-clamp-2')}>
                     {/* The count only while it climbs: then it says the turn is
                         alive; on a finished turn it is a number nobody reads. */}
                     {live ? `${t("Reasoning…")} ${t("({{length}} chars)", { count: text.length, length: num(text.length) })}` : t("Reasoning")}
