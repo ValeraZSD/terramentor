@@ -165,6 +165,14 @@ console.log('\n--- who answers the assistant, by name ---');
     const main = await status();
     let who = S.chatAnswerer(main);
     check('no list of its own: the assistant answers with the main model', main.chatModel?.model === 'stub-model' && !who.ownModel && who.provider === 'Local' && who.model === 'stub-model', JSON.stringify({ chat: main.chatModel, who }));
+    // A deployment that sets a model address ignores the jobs' own lists, by design: lift it for this case.
+    delete process.env.AI_OLLAMA_URL;
+    await api('/api/ai/jobs/conversation', { method: 'PUT', body: JSON.stringify({ route: [{ connectionId: customConn.id, model: 'stub-model-2' }] }) });
+    const listed2 = await status();
+    who = S.chatAnswerer(listed2);
+    check('a list of its own, set in Settings: the status names its first model beside the main one', listed2.model === 'stub-model' && listed2.chatModel?.model === 'stub-model-2' && who.ownModel && who.model === 'stub-model-2', JSON.stringify({ main: listed2.model, chat: listed2.chatModel }));
+    await api('/api/ai/jobs/conversation', { method: 'PUT', body: JSON.stringify({ route: [] }) });
+    process.env.AI_OLLAMA_URL = OLLAMA;
     const chat = (host, model, provider = 'openai') => S.chatAnswerer({ ...main, chatModel: { provider, model, host } });
     who = chat('api.anthropic.com', 'claude-x');
     check('a list of its own: its first model is named, and marked as not the one checked', who.ownModel && who.provider === 'Anthropic' && who.model === 'claude-x', JSON.stringify(who));

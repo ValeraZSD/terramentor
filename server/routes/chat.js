@@ -138,15 +138,16 @@ app.get('/api/ai/conversations/:id/messages', (req, res) => {
         return res.status(404).json(keyed('Conversation not found'));
     }
     const messages = db.prepare(`
-        SELECT id, role, content, reasoning, actions, created_at, generated_by, settings_before
+        SELECT id, role, content, reasoning, actions, created_at, generated_by, asked_with, settings_before
         FROM chat_messages
         WHERE conversation_id = ?
         ORDER BY created_at, id
     `).all(id);
     const files = attachmentsByMessage(id);
-    res.json(messages.map(({ generated_by, settings_before, ...m }) => ({
+    res.json(messages.map(({ generated_by, asked_with, settings_before, ...m }) => ({
         ...withActions(m),
         answered_by: readChatStamp(generated_by),
+        asked_with: readChatStamp(asked_with),
         settings_before: readSettingsBefore(settings_before),
         ...(files.has(m.id) ? { attachments: files.get(m.id) } : {}),
     })));

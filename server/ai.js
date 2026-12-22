@@ -502,18 +502,24 @@ export function aiProvenance(overrides = {}) {
  * Who is answering the assistant, WITH the host: `{ provider, model, host }`,
  * or null when no model is set. A chat names the provider beside each change
  * of model; every other stamp stays the pair `aiProvenance` writes. Inside a
- * turn it is the model that answered; before one has, `fallback`, the settings
- * the turn would run on (aiJobs.js `firstChoice('conversation')`).
+ * turn it is the model that answered; before one has, what `fallback()` returns,
+ * the settings the turn would run on (aiJobs.js `firstChoice('conversation')`).
+ * A function, so resolving them is inside the try and only when needed: naming
+ * the model never costs the learner the answer or the status.
  */
 export function chatModelIdentity(fallback) {
     try {
         const seen = answerScope.getStore()?.byJob.conversation;
         if (seen?.model) return { provider: seen.provider, model: seen.model, host: seen.host ?? null };
-        if (!fallback?.model || fallback.noModel) return null;
-        return { provider: fallback.provider, model: fallback.model, host: answeringHost(fallback) };
+        return settingsIdentity(fallback());
     } catch {
         return null;
     }
+}
+
+/** The model a settings object asks for, as `{ provider, model, host }`, or null when it names none. */
+export function settingsIdentity(s) {
+    return s?.model && !s.noModel ? { provider: s.provider, model: s.model, host: answeringHost(s) } : null;
 }
 
 /** A stored chat stamp as `{ provider, model, host }`, or null for one that names nothing. */

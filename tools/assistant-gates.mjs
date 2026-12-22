@@ -363,6 +363,8 @@ check('who ANSWERED outranks who was asked: a backup that took over is what is n
     marks([askedOf(1), saidBy(2, A), askedOf(-3, A), saidBy(-4, B)]) === '1:named:model-a -3:switched:model-b');
 check('…and while the pick has not changed, the next message does not flash a switch that is not one',
     marks([askedOf(1, A), saidBy(2, B), askedOf(-3, A)]) === '' && marks([askedOf(1, A), saidBy(2, B), askedOf(-3, B)]) === '');
+check('…the same for a chat read back from the server, whose questions carry the model they were sent to',
+    marks([askedOf(1, A), saidBy(2, A), askedOf(3, A), saidBy(4, B), askedOf(5, A), saidBy(6, B), askedOf(-7, A)]) === '1:named:model-a 3:switched:model-b');
 check('a question no model answered is still under the model it was sent to',
     marks([askedOf(-1, A), askedOf(3), saidBy(4, B)]) === '-1:named:model-a 3:switched:model-b');
 check('an old chat with no names says nothing, and naming starts at the first turn that has one',

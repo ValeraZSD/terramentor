@@ -2,7 +2,7 @@
 // background task that streams and stores it. Used by routes/chat.js.
 import db from './database.js';
 import {
-    AI_PROMPTS, chatModelIdentity, isReasoningLoop, searchDocuments,
+    AI_PROMPTS, chatModelIdentity, isReasoningLoop, searchDocuments, settingsIdentity,
     streamResponse,
 } from './ai.js';
 import { firstChoice } from './aiJobs.js';
@@ -446,8 +446,13 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // `untyped`: what in it the learner did not type (routes/chat.js); `[]`
     // says all of it was typed, null that nobody said (server/rememberLine.js
     // then counts none of it as theirs).
-    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped) VALUES (?, ?, ?, ?)')
-        .run(conversationId, 'user', message, Array.isArray(untyped) ? JSON.stringify(untyped) : null).lastInsertRowid);
+    // `asked_with`: the model it goes to. The answer says who wrote it, which may
+    // be a backup; both are needed to tell a switch from a backup taking over.
+    const askedWith = settingsIdentity(aiSettings);
+    const askedJson = askedWith ? JSON.stringify(askedWith) : null;
+    if (askedAgain) db.prepare('UPDATE chat_messages SET asked_with = ? WHERE id = ?').run(askedJson, askedAgain);
+    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped, asked_with) VALUES (?, ?, ?, ?, ?)')
+        .run(conversationId, 'user', message, Array.isArray(untyped) ? JSON.stringify(untyped) : null, askedJson).lastInsertRowid);
     touch();
     emit({ userMessageId });
 
@@ -512,7 +517,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
         before = settingsBefore(finalContent, getSetting);
-        answeredBy = chatModelIdentity(firstChoice('conversation'));
+        answeredBy = chatModelIdentity(() => firstChoice('conversation'));
         const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(conversationId, 'assistant', finalContent,
                 keptReasoning,

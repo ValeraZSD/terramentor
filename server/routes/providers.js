@@ -83,7 +83,7 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     res.json({
         ...settings, hasApiKey, connected: aiConnected(settings),
         // Who answers the assistant: its own list's first model, not always the main one.
-        chatModel: chatModelIdentity(firstChoice('conversation')),
+        chatModel: chatModelIdentity(() => firstChoice('conversation', { quiet: true })),
         chatReady: jobReady('conversation'), coursesReady: jobReady('courses'),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
         modelFixed: modelFixed(), ...health,

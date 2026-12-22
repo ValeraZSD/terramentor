@@ -671,7 +671,7 @@ export interface ChatMessage {
     answered_by?: ModelIdentity | null;
     /** What each setting an answer changes held before it (server/assistantSettings.js). */
     settings_before?: Record<string, string | number> | null;
-    /** The model a question was sent to. Set on this screen only, until its answer says who wrote it. */
+    /** The model a question was sent to: a backup may have answered it. Null on an answer, and on a question stored before it was kept. */
     asked_with?: ModelIdentity | null;
     created_at: string;
 }

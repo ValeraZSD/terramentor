@@ -214,15 +214,17 @@ export function chainFor(job, options = {}) {
     return Object.defineProperty([...changed], 'listsSet', { value: chain.listsSet, enumerable: false });
 }
 
-function chainOf(job, { model = null } = {}, extended = false) {
+function chainOf(job, { model = null, quiet = false } = {}, extended = false) {
     const main = getAISettings();
     const first = model ? { ...main, model } : main;
     if (aiEnvOverride()) return stamped([first], job, false);
+    const routes = getJobRoutes();
     // An entry with no model of its own is "the connection's saved model", and
     // for the connection in use the model picker writes the active rows, not
     // the row: let the row catch up before it is read.
-    reconcile();
-    const routes = getJobRoutes();
+    // A `quiet` read (the polled status) with no list has no entry to catch up,
+    // so it files nothing.
+    if (!quiet || (routes[job] || []).length || routes[BACKUPS].length) reconcile();
     const listed = routes[job] || [];
     const own = listed.map(entrySettings).filter(Boolean);
     if (own.length) return stamped(own, job, true);
@@ -264,9 +266,9 @@ export function jobReady(job) {
 
 /** The settings a job's first choice runs on: what a check made BEFORE the
  *  call (can it see pictures, does it take native tools) must ask about. */
-export function firstChoice(job, { model = null } = {}) {
+export function firstChoice(job, { model = null, quiet = false } = {}) {
     try {
-        return chainFor(job, { model })[0];
+        return chainFor(job, { model, quiet })[0];
     } catch (err) {
         // A list of removed connections: the call itself refuses with the
         // message; a capability check before it has nothing better to ask.
@@ -277,7 +279,7 @@ export function firstChoice(job, { model = null } = {}) {
         // `final` refusal): the settings the job would use, marked, so a
         // probe answers "no model" instead of failing; the call itself is
         // still refused.
-        if (err?.unavailable === true || err?.final === true) return { ...chainOf(job, { model }, true)[0], unavailable: true };
+        if (err?.unavailable === true || err?.final === true) return { ...chainOf(job, { model, quiet }, true)[0], unavailable: true };
         throw err;
     }
 }

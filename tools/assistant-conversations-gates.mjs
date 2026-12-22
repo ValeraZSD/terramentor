@@ -209,7 +209,15 @@ console.log('\n4b. an answer says which model wrote it, and what its setting cha
     const stored = await messagesOf(first.conversationId);
     ok('…and so does the stored answer, read back', stored.filter(m => m.role === 'assistant').every(m => isStub(m.answered_by)), JSON.stringify(stored.map(m => m.answered_by)));
     ok('a question names no model', stored.filter(m => m.role === 'user').every(m => m.answered_by == null));
+    ok('…only the one it was sent to, which a backup answering would not change', stored.every(m => (m.role === 'user' ? isStub(m.asked_with) : m.asked_with == null)), JSON.stringify(stored.map(m => m.asked_with)));
     ok('the raw column stays on the server', stored.every(m => !('generated_by' in m)));
+    {
+        // Naming the model is the last step before the answer is stored.
+        const { chatModelIdentity } = await import('../server/ai.js');
+        let named = 'threw';
+        try { named = chatModelIdentity(() => { throw new Error('no route'); }); } catch { /* checked below */ }
+        ok('a model that cannot be named costs the name, never the answer', named === null, String(named));
+    }
     setSetting.run('theme', 'light');
     answerText = 'Dark it is. [[set:theme:dark]]';
     const changed = await ask('Make it dark', { conversationId: first.conversationId });

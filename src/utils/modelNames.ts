@@ -68,7 +68,7 @@ interface MarkedMessage {
     role: string;
     /** Who wrote an answer, as stored with it. */
     answered_by?: ModelIdentity | null;
-    /** On a question sent from this screen: the model the chat was set to. */
+    /** On a question: the model the chat was set to. */
     asked_with?: ModelIdentity | null;
 }
 
