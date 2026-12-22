@@ -4232,6 +4232,7 @@
   "The library as a planet. Drag to turn it, scroll or pinch to zoom, arrow keys to turn, plus and minus to zoom, 0 to reset, f for full screen. The atlas index carries the same information as text.": "Bir gezegen olarak kitaplık. Döndürmek için sürükleyin, yakınlaştırmak için kaydırın ya da iki parmakla sıkıştırın; döndürmek için ok tuşları, yakınlaştırmak için artı ve eksi, sıfırlamak için 0, tam ekran için f. Atlas dizini aynı bilgiyi metin olarak taşır.",
   "The library from your account is not here yet. This computer's library is as it was.": "Hesabınızdaki kitaplık henüz burada değil. Bu bilgisayarın kitaplığı olduğu gibi duruyor.",
   "The library in your account": "Hesabınızdaki kitaplık",
+  "The library in your account is empty": "Hesabınızdaki kitaplık boş",
   "The library online is full. They go up when there is room.": "Çevrimiçi kitaplık dolu. Yer açılınca çevrimiçi olurlar.",
   "The link could not be read.": "Bağlantı okunamadı.",
   "The link has no website name in it.": "Bağlantıda bir web sitesi adı yok.",

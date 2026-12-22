@@ -3971,6 +3971,7 @@
   "The library as a planet. Drag to turn it, scroll or pinch to zoom, arrow keys to turn, plus and minus to zoom, 0 to reset, f for full screen. The atlas index carries the same information as text.": "라이브러리를 행성으로 표현했어요. 드래그해서 돌리고, 스크롤하거나 핀치해서 확대하고, 방향키로 돌리고, +와 -로 확대하고, 0으로 초기화하고, f로 전체 화면을 켜요. 아틀라스 색인에 같은 정보가 텍스트로 있어요.",
   "The library from your account is not here yet. This computer's library is as it was.": "계정의 라이브러리가 아직 도착하지 않았어요. 이 컴퓨터의 라이브러리는 그대로예요.",
   "The library in your account": "계정의 라이브러리",
+  "The library in your account is empty": "계정의 라이브러리가 비어 있어요",
   "The library online is full. They go up when there is room.": "온라인 라이브러리가 가득 찼어요. 공간이 생기면 올라가요.",
   "The link could not be read.": "링크를 읽지 못했어요.",
   "The link has no website name in it.": "링크에 웹사이트 이름이 없어요.",

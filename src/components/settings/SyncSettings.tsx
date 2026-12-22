@@ -399,7 +399,7 @@ function ChooseRows({ choice, host, disabled, onChoose }: {
     return (
         <>
             <StateRow
-                label={choice.replaced ? t("Your account's library was replaced from another computer") : t("This computer and your account both have a library")}
+                label={choice.replaced ? t("Your account's library was replaced from another computer") : empty ? t("The library in your account is empty") : t("This computer and your account both have a library")}
                 // A reader who wanted to think it over feared the screen would choose for them.
                 detail={<p>{t("They cannot be combined, so choose the one to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.")}</p>}
             />

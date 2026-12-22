@@ -4232,6 +4232,7 @@
   "The library as a planet. Drag to turn it, scroll or pinch to zoom, arrow keys to turn, plus and minus to zoom, 0 to reset, f for full screen. The atlas index carries the same information as text.": "کتابخانه به‌شکل یک سیاره. برای چرخاندن بکشید، برای بزرگ‌نمایی اسکرول کنید یا با دو انگشت بزرگ کنید، با کلیدهای جهت‌نما بچرخانید، با + و − بزرگ‌نمایی کنید، 0 برای بازنشانی، f برای تمام‌صفحه. نمایه اطلس همین اطلاعات را به‌صورت متن دارد.",
   "The library from your account is not here yet. This computer's library is as it was.": "کتابخانه حساب شما هنوز به اینجا نرسیده است. کتابخانه این رایانه همان است که بود.",
   "The library in your account": "کتابخانه حساب شما",
+  "The library in your account is empty": "کتابخانه حساب شما خالی است",
   "The library online is full. They go up when there is room.": "کتابخانه آنلاین پر است. وقتی جا باشد بالا می‌روند.",
   "The link could not be read.": "خواندن پیوند ممکن نبود.",
   "The link has no website name in it.": "پیوند نام وب‌سایتی ندارد.",

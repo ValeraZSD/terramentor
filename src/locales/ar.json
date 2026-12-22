@@ -5276,6 +5276,7 @@
   "The library as a planet. Drag to turn it, scroll or pinch to zoom, arrow keys to turn, plus and minus to zoom, 0 to reset, f for full screen. The atlas index carries the same information as text.": "المكتبة على شكل كوكب. السحب للتدوير، والتمرير أو القرص للتكبير، ومفاتيح الأسهم للتدوير، وزائد وناقص للتكبير والتصغير، و0 لإعادة الضبط، وf لملء الشاشة. يحمل فهرس الأطلس المعلومات نفسها نصا.",
   "The library from your account is not here yet. This computer's library is as it was.": "لم تصل المكتبة من حسابك بعد. مكتبة هذا الحاسوب كما كانت.",
   "The library in your account": "المكتبة في حسابك",
+  "The library in your account is empty": "المكتبة في حسابك فارغة",
   "The library online is full. They go up when there is room.": "المكتبة على الشبكة ممتلئة. ترفع عندما تتوفر مساحة.",
   "The link could not be read.": "تعذرت قراءة الرابط.",
   "The link has no website name in it.": "لا يحتوي الرابط على اسم موقع.",
