@@ -150,13 +150,21 @@ const rowOf = (p) => {
 
 const settle = async (act) => { await act(async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }); };
 
-/** Mount the page on `path` over `lib`; returns what a case reads and presses. */
-async function page(path, lib = LIB, overview = []) {
+/**
+ * Mount the page on `path` over `lib`; returns what a case reads and presses.
+ * `phone` is a window under 640px, and says whether the three views fit one
+ * line beside a plus (jsdom lays nothing out).
+ */
+async function page(path, lib = LIB, overview = [], phone = null) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
-    w.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+    w.matchMedia = (q) => ({ matches: !!phone && /not all and \(min-width: 640px\)/.test(q), media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } };
+    if (phone) {
+        Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { get() { return 300; } });
+        Object.defineProperty(w.HTMLElement.prototype, 'scrollWidth', { get() { return this.matches('[data-word]') && !phone.viewsFit ? 400 : 300; } });
+    }
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
     const json = (body) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
@@ -545,6 +553,52 @@ section('a first library gets no switch');
     check('…and every active course is still on the page',
         onlyActive.every(p => c.text().includes(p.name)));
     c.close();
+}
+
+// ---- 5b. where New course stands -------------------------------------------------
+section('New course: beside the heading on a PC, in the row of views on a phone');
+{
+    // Every control that opens the way to a new course, by its name for a screen reader.
+    const news = (pg) => [...pg.el.querySelectorAll('button')].filter(b => (b.getAttribute('aria-label') ?? b.textContent).trim() === 'New course');
+    const inWords = (b) => b?.textContent.trim() === 'New course';
+    const wide = (b) => /(^|\s)w-full(\s|$)/.test(b?.className ?? '');
+    const besideViews = (pg, b) => !!b?.parentElement.querySelector('[role="radiogroup"]');
+    const say = (pg) => news(pg).map(b => b.outerHTML.slice(0, 160)).join(' | ') || 'no New course';
+
+    const pc = await page('/projects');
+    check('PC: one New course, in words, in the heading\'s row, not stretched',
+        news(pc).length === 1 && inWords(news(pc)[0]) && !wide(news(pc)[0]) && !!news(pc)[0].parentElement.querySelector('h2'), say(pc));
+    pc.close();
+
+    const ph = await page('/projects', LIB, [], { viewsFit: true });
+    const plus = news(ph);
+    check('phone: one New course, a plus that ends the row of views', plus.length === 1 && !inWords(plus[0]) && besideViews(ph, plus[0]), say(ph));
+    check('…with the views before it', !!plus[0] && ph.radios().length === 3
+        && ph.radios().every(b => b.compareDocumentPosition(plus[0]) & 4), say(ph));
+    await ph.press(plus[0]);
+    check('…and it opens the way to a new course', ph.doc.querySelectorAll('[role="dialog"]').length > 0 || !ph.grid(), ph.text().slice(0, 160));
+    ph.close();
+
+    const live = await page('/projects', LIB, [], { viewsFit: true });
+    await live.setLib(LIB.filter(p => p.status === 'active'));
+    const gone = news(live);
+    await live.setLib(LIB);
+    const back = news(live);
+    check('phone: the last record leaves and one comes back under the page: words, then the plus again',
+        gone.length === 1 && inWords(gone[0]) && wide(gone[0]) && back.length === 1 && !inWords(back[0]) && besideViews(live, back[0]), say(live));
+    live.close();
+
+    for (const [why, lib, fit] of [
+        ['the views do not fit beside a plus', LIB, false],
+        ['nothing finished or archived, so no row of views', LIB.filter(p => p.status === 'active'), true],
+        ['no active course, where the page says "New course"', LIB.filter(p => p.status !== 'active'), true],
+    ]) {
+        const pg = await page('/projects', lib, [], { viewsFit: fit });
+        const b = news(pg);
+        check(`phone, ${why}: New course in words, as wide as the page`,
+            b.length === 1 && inWords(b[0]) && wide(b[0]) && !besideViews(pg, b[0]), say(pg));
+        pg.close();
+    }
 }
 
 // ---- 6. the library changes under the page ---------------------------------------
