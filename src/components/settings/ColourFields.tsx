@@ -74,7 +74,7 @@ export function ColourChooser() {
     // palette 40px below the others.
     const line = target === 'page' ? tr("The last one has no tint.")
         : target === 'accent' ? tr("Courses keep their own colour.")
-        : tr("On a PC the program file keeps its own icon.");
+        : tr("A PC program file keeps its own icon.");
     const name: Record<Target, string> = {
         page: tr("Background colour"),
         accent: tr("Accent colour"),
