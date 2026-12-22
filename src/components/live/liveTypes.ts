@@ -11,7 +11,7 @@ export interface LiveState {
     state: 'connecting' | 'live' | 'paused' | 'ended';
     /** Why it is paused or ended: `learner`, `idle`, `unheard`, `page-gone`, `labs-off`, `engine`, `engine-error`;
      *  in window mode also `key` or `strip` (pressed there), `window-gone` and `helper-gone`;
-     *  `shutdown` when the server stops (the page then loses its connection and says so). */
+     *  `shutdown` when the server stops (the page gets `ended` with no line of its own for it). */
     why: string;
     /** Counts the pauses (and resumes while live); audio and pictures name the one they were
      *  captured in, and the server refuses any from before the newest. */
