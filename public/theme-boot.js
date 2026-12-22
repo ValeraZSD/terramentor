@@ -31,9 +31,16 @@
             if (a.lineSpacing && a.lineSpacing !== 'normal') root.setAttribute('data-line-spacing', a.lineSpacing);
             if (a.largerUi === true) root.setAttribute('data-larger-ui', '');
         } catch (e) { /* no cache: the stylesheet's defaults */ }
-        var cached = localStorage.getItem('terramentor-theme');
-        if (!cached) return;
-        var t = JSON.parse(cached);
+        var t = null;
+        try { t = JSON.parse(localStorage.getItem('terramentor-theme')); } catch (e) { /* no storage, or a damaged cache */ }
+        t = t || {};
+        // A device's first visit: no mode is cached, and an app with no theme
+        // chosen follows the system (store.ts), so a dark phone starts dark.
+        // The surface is the untinted dark header.
+        if (t.theme !== 'light' && t.theme !== 'dark') {
+            var dark = mq('(prefers-color-scheme: dark)');
+            t = { theme: dark ? 'dark' : 'light', themeSurface: dark ? '#292929' : '#ffffff', uiScale: t.uiScale, iconHref: t.iconHref };
+        }
         // A theme that follows the system paints the mode the system asks
         // for on THIS load; the store cached both modes for that reason.
         if (t.themeChoice === 'system' && t.otherVars) {
