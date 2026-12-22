@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { parseSettingsHash, settingTargetId } from '../../utils/settingTarget';
-import { useStore } from '../../store';
+import { DEFAULT_THEME_TINT, useStore } from '../../store';
 import ColorField, { ACCENT_COLORS, THEME_TINTS } from '../ui/ColorField';
 import SegmentedControl from '../ui/SegmentedControl';
 import { tintSwatch } from '../../utils/themeRamp';
@@ -72,9 +72,9 @@ export function ColourChooser() {
     // One SHORT line per target, so the palette starts at the same height under
     // all three: a longer icon line ran to three lines at 390px and dropped its
     // palette 40px below the others.
-    const line = target === 'page' ? tr("The last one is plain.")
+    const line = target === 'page' ? tr("The last one has no tint.")
         : target === 'accent' ? tr("Courses keep their own colour.")
-        : tr("The program file keeps its own icon.");
+        : tr("On a PC the program file keeps its own icon.");
     const name: Record<Target, string> = {
         page: tr("Background colour"),
         accent: tr("Accent colour"),
@@ -138,6 +138,7 @@ export function ThemeTintField() {
             onChange={setThemeTint}
             colors={THEME_TINTS}
             swatch={pageOf}
+            none={DEFAULT_THEME_TINT}
         />
     );
 }

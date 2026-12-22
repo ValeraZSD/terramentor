@@ -375,6 +375,9 @@ interface ColorFieldProps {
      * being chosen and the thing a person would type.
      */
     swatch?: (hex: string) => string;
+    /** The value that stands for no colour at all. At rest the field says "No
+     *  tint" for it: "#ffffff" over a dark page read as a white one. */
+    none?: string;
     /**
      * Whether ANY colour is offered (the eyedropper, the value field and its
      * sentence). On by default. Off only in the New course dialog's icon-and-
@@ -388,12 +391,13 @@ interface ColorFieldProps {
 
 export default function ColorField({
     value, onChange, label, help, colors = PROJECT_COLORS, inUse, library, hint,
-    swatch = (hex) => hex, names, anyColour = true,
+    swatch = (hex) => hex, none, names, anyColour = true,
 }: ColorFieldProps) {
     const { t } = useTranslation();
     const chipNames = names ?? (colors === PROJECT_COLORS ? PROJECT_NAMES
         : colors === ACCENT_COLORS || colors === THEME_TINTS ? PALETTE_NAMES : undefined);
     const [typed, setTyped] = useState(value);
+    const [editing, setEditing] = useState(false);
     // The last value THIS component asked for. Without it the effect below
     // cannot tell a change it caused from one that arrived from elsewhere.
     const emittedRef = useRef<string | null>(null);
@@ -424,6 +428,7 @@ export default function ColorField({
     };
 
     const parsedTyped = parseCssColor(typed);
+    const resting = !!none && !editing && parsedTyped === none;
     const invalid = typed.trim().length > 0 && !parsedTyped;
     // `<input type="color">` accepts `#rrggbb` and NOTHING else: handed '' or a
     // half-typed value it silently reports black, so the eyedropper would open on
@@ -504,16 +509,17 @@ export default function ColorField({
         <input
             type="text"
             dir="ltr"
-            value={typed}
+            value={resting ? '' : typed}
             onChange={e => { setTyped(e.target.value); commit(e.target.value); }}
-            onBlur={() => { if (!parseCssColor(typed)) setTyped(value); }}
+            onFocus={() => setEditing(true)}
+            onBlur={() => { setEditing(false); if (!parseCssColor(typed)) setTyped(value); }}
             spellCheck={false}
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
             aria-label={t("Colour value")}
             aria-invalid={invalid}
-            placeholder="#0e7490"
+            placeholder={resting ? t("No tint") : '#0e7490'}
             className={cx(
                 'w-full min-w-0 font-mono', FIELD_BASE,
                 // `h-full` in a grid cell, so it is exactly as tall as the
