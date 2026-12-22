@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Tag, X } from 'lucide-react';
 import { api } from '../../api';
 import type { ChatAttachment } from '../../types';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -11,10 +11,15 @@ import { useTapGuard } from '../../hooks/useTapGuard';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { motionReduced } from '../../utils/accessibility';
 import { inlineArrow, isRtl } from '../../utils/direction';
-import { IconButton, IconLink } from '../ui/Button';
+import { Button, IconButton, IconLink } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
+import type { PhotoMark } from '../../utils/photoMarks';
 import MarkedImage, { type ImageBox } from './MarkedImage';
 import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } from './albumSwipe';
+
+/** The marks switch while they show: the marks' own yellow (PhotoMarks' core). The
+ *  `!` holds it over the outline's own colours, as `ComeBackToggle` does its amber. */
+const MARKS_ON = '!border-yellow-400 !bg-yellow-400/15 !text-yellow-200';
 
 /**
  * The pictures of one message, as large as the screen allows (never past their
@@ -40,7 +45,9 @@ import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } fr
  *
  * The same view opens a lesson's photos (`TopicPhoto.tsx`): a photo has no
  * file to download (its original is on the archive's page), and its credit
- * is the footer under it, the one place the app writes it.
+ * is the footer under it, the one place the app writes it. A photo a model
+ * marked shows its marks, and one button along the top takes them off and
+ * puts them back (to see what is under a mark, or to find the parts alone).
  */
 export interface ViewerPicture {
     key: string | number;
@@ -53,6 +60,10 @@ export interface ViewerPicture {
     download?: string;
     /** Drawn under the picture while it is the one shown (a photo's credit). */
     footer?: ReactNode;
+    /** A lesson photo's marks, drawn over it (`PhotoMarks`). */
+    marks?: PhotoMark[] | null;
+    /** The picture's text for a screen reader; else its name. */
+    alt?: string;
 }
 
 /** A message's pictures, as the viewer shows them. */
@@ -109,6 +120,9 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
     // Kept inside the album as it is now, should the message lose a picture while it is open.
     const at = albumIndex(view.at, count);
     const current = items[at];
+    // One switch for the whole album: a learner who took the marks off to
+    // look for the parts alone keeps them off on the next photo.
+    const [marksShown, setMarksShown] = useState(true);
     const go = useCallback((next: number) => {
         setView(v => {
             const from = albumIndex(v.at, count);
@@ -338,6 +352,20 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                                 {current.name}
                             </h2>
                         </div>
+                        {/* A switch with its word: a bare tag icon told
+                            nobody what it did. Pressed, it takes the marks'
+                            own yellow, so it reads as the thing it shows. */}
+                        {!!current.marks?.length && (
+                            <Button
+                                aria-pressed={marksShown}
+                                title={t("Show marks on the photo")}
+                                className={marksShown ? MARKS_ON : undefined}
+                                icon={<Tag className="w-4 h-4" aria-hidden="true" />}
+                                onClick={() => setMarksShown(v => !v)}
+                            >
+                                {t("Marks")}
+                            </Button>
+                        )}
                         {current.download && (
                             <IconLink
                                 href={current.src}
@@ -383,11 +411,12 @@ function Viewer({ items, start, box, label, albumLabel, onClose }: {
                                     {near(i) && (
                                         <MarkedImage
                                             src={a.src}
-                                            alt={a.name}
+                                            alt={a.alt || a.name}
                                             width={a.width}
                                             height={a.height}
                                             box={i === start ? box : null}
                                             label={i === start ? label ?? undefined : undefined}
+                                            marks={marksShown ? a.marks : null}
                                             maxWidth="calc(100vw - 2rem - 2 * var(--side) - var(--safe-left) - var(--safe-right))"
                                             maxHeight={maxHeight}
                                             className="rounded-lg select-none"

@@ -245,6 +245,13 @@ export function drawRound(projectId, { size = ROUND_SIZE } = {}) {
     };
 }
 
+/** A photo as practice shows it: without the marks a lesson draws on it,
+ *  whose labels could name what the learner is asked to tell apart. */
+function unmarked(row) {
+    const { marks: _marks, ...view } = photoView(row);
+    return view;
+}
+
 /** A photo of the picked kind to set beside the one shown: the same place in its list, wrapped. */
 function comparisonPhoto(pickedKind, shownRow, shownKind) {
     const at = Math.max(0, shownKind ? shownKind.photos.findIndex(x => x.p.uuid === shownRow.uuid) : 0);
@@ -321,8 +328,8 @@ export function answerPhoto(projectId, { photo, picked, attemptId, timing = null
     return {
         correct,
         answer: { key: shownKind?.key ?? keyOf(label), title: label, nodeId: own.nodeId },
-        shown: { ...photoView(row), topic: label },
-        picked: other ? { ...photoView(other), topic: pickedThen.label } : null,
+        shown: { ...unmarked(row), topic: label },
+        picked: other ? { ...unmarked(other), topic: pickedThen.label } : null,
         ...(duplicate ? { duplicate: true } : {}),
     };
 }
