@@ -34,8 +34,8 @@ const prune = process.argv.includes('--prune');
 
 const keys = collectAppKeys(root);
 const wanted = new Map();
-for (const [key, { plural }] of keys) {
-    for (const [k, v] of Object.entries(englishEntries(key, plural))) wanted.set(k, v);
+for (const [key, { plural, english }] of keys) {
+    for (const [k, v] of Object.entries(englishEntries(key, plural, english))) wanted.set(k, v);
 }
 
 const raw = readFileSync(file, 'utf8');

@@ -58,6 +58,10 @@ window.HTMLCanvasElement.prototype.getContext = () => ctx;
 window.devicePixelRatio = 1;
 const VIEW = { w: Number(arg('w', 900)), h: Number(arg('h', 600)) };
 window.Element.prototype.getBoundingClientRect = function () {
+    // The panels over the map keep jsdom's 0×0 (see `run.mjs`).
+    if (this.closest('[data-map-chrome]')) {
+        return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON() { } };
+    }
     return {
         x: 0, y: 0, top: 0, left: 0, right: VIEW.w, bottom: VIEW.h,
         width: VIEW.w, height: VIEW.h, toJSON() { },

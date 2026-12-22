@@ -51,10 +51,12 @@ export interface Labeller {
         align?: 'baseline' | 'middle',
     ) => boolean;
     /** Wrapped into up to `maxLines`, centred on the point, or with
-     *  `anchor: 'bottom'` standing on it. Returns false if it was dropped. */
+     *  `anchor: 'bottom'` standing on it. Returns false if it was dropped.
+     *  `mark` is the spot the name points at: it must be free as well, and
+     *  is kept clear with the name, so no name hides another's dot. */
     wrapLabel: (
         text: string, cx: number, cy: number, style: LabelStyle, maxWidth: number,
-        maxLines?: number, anchor?: 'middle' | 'bottom',
+        maxLines?: number, anchor?: 'middle' | 'bottom', mark?: Box,
     ) => boolean;
     /** A region name, centred on its bubble — overflowing it if it must. */
     placeRegion: (
@@ -150,6 +152,12 @@ export const labelPx = (px: number) => Math.round(px * rootScale);
 
 /** The clear space kept between two names one above the other, at 100%. */
 export const LABEL_GAP_Y = 5;
+
+/** How close a point's name may come to the side of the map, in px. */
+const EDGE_PX = 2;
+/** How far inside its slid name a point must still stand, in px: the name has
+ *  to be over its own dot, or it reads as the neighbour's. */
+const SLIDE_KEEP_PX = 8;
 
 /** What a name has going for it when two names want the same ground. */
 export interface LabelClaim {
@@ -377,7 +385,7 @@ export function createLabeller(
         return paint([ellipsize(text, maxWidth)], cx, cy, style, align);
     };
 
-    const wrapLabel: Labeller['wrapLabel'] = (text, cx, cy, style, maxWidth, maxLines = 2, anchor = 'middle') => {
+    const wrapLabel: Labeller['wrapLabel'] = (text, cx, cy, style, maxWidth, maxLines = 2, anchor = 'middle', mark) => {
         if (style.alpha < VISIBLE_ALPHA) return false;
         applied = '';
         setFont(style.size, style.weight);
@@ -395,7 +403,27 @@ export function createLabeller(
         // Held by its bottom edge, a second line grows the name upward, away
         // from what it is above, instead of half a line down onto it.
         const mid = anchor === 'bottom' ? cy - (style.size * 1.16 * lines.length) / 2 : cy;
-        return paint(lines, cx, mid, style, 'middle');
+        // Whole or not at all: a name cut by the edge of the map is half a
+        // name. One that runs off the side slides back in as long as it still
+        // stands over its own point; past that it is dropped.
+        const box = boxOf(lines, cx, mid, style.size, 'middle');
+        const dx = box.x0 < EDGE_PX ? EDGE_PX - box.x0 : box.x1 > width - EDGE_PX ? width - EDGE_PX - box.x1 : 0;
+        const shifted = { ...box, x0: box.x0 + dx, x1: box.x1 + dx };
+        // A name narrower than twice the margin keeps only its own middle.
+        const keep = Math.min(SLIDE_KEEP_PX, (shifted.x1 - shifted.x0) / 2);
+        if (cx < shifted.x0 + keep || cx > shifted.x1 - keep) return false;
+        if (shifted.y0 < 0 || shifted.y1 > height) return false;
+        if (!free(shifted)) return false;
+        if (mark) {
+            // Checked without the gap names keep from each other: a dot only
+            // has to stay uncovered, and the name stands right on top of it.
+            for (const b of boxes) {
+                if (mark.x0 < b.x1 && mark.x1 > b.x0 && mark.y0 < b.y1 && mark.y1 > b.y0) return false;
+            }
+        }
+        draw(lines, cx + dx, shifted, style);
+        if (mark) boxes.push(mark);
+        return true;
     };
 
     const placeRegion: Labeller['placeRegion'] = (
@@ -454,7 +482,15 @@ export function createLabeller(
                 // a name, and on a phone the map is narrower than several of
                 // these.
                 const dx = box.x0 < 2 ? 2 - box.x0 : box.x1 > width - 2 ? width - 2 - box.x1 : 0;
-                const shifted = { ...box, x0: box.x0 + dx, x1: box.x1 + dx };
+                // The same at the top and bottom edge: a name cut through its
+                // letters by the edge of the map is no more a name than half of one.
+                // Only for a region whose middle is in view; one further out
+                // would have its name pinned to the edge over its neighbour,
+                // so its name waits until the reader brings it in.
+                const inView = cy >= 0 && cy <= height;
+                const sy = !inView ? 0 : box.y0 < 2 ? 2 - box.y0 : box.y1 > height - 2 ? height - 2 - box.y1 : 0;
+                const shifted = { x0: box.x0 + dx, y0: box.y0 + sy, x1: box.x1 + dx, y1: box.y1 + sy };
+                if (shifted.y0 < 0 || shifted.y1 > height) continue;
                 if (free(shifted)) return draw(lines, cx + dx, shifted, attempt);
             }
         }
