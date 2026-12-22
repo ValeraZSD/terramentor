@@ -112,7 +112,7 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // Unlabelled, a model reads them as the whole vault, so this note says what
     // they are.
     const excerptNote = chunks.length
-        ? `\n\nSources 1–${chunks.length} above are EXCERPTS of the learner's documents, picked by how well they match this question — a few passages, never a list of what the vault holds. ${hasDocumentTools(tools)
+        ? `\n\nSources 1–${chunks.length} above are EXCERPTS of the learner's documents, picked by how well they match this question or the open topic — a few passages, never a list of what the vault holds. ${hasDocumentTools(tools)
             ? 'What documents exist comes from list_documents, and a document is read in full with read_document; never say a document does not exist, or that you can only see excerpts, on the strength of these.'
             : 'Do not infer from them what else the vault holds.'}`
         : '';
