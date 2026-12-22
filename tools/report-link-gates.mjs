@@ -391,7 +391,18 @@ if (ReportItem && useItemReports && mod.clientExtension) {
     await press(box());
     const shown = box()?.textContent;
     refuse = Object.assign(new Error('Enough reports for today.'), { final: true });
+    // jsdom lays nothing out: a dialog body of 400px whose last line starts at 900.
+    const body = doc.querySelector('[role="dialog"] fieldset').closest('.overflow-y-auto');
+    body.style.overflowY = 'auto';
+    Object.defineProperty(body, 'clientHeight', { value: 400 });
+    Object.defineProperty(body, 'scrollHeight', { value: 940 });
+    let scrolledTo = 0;
+    body.scrollTo = ({ top }) => { scrolledTo = top; };
+    const rect = window.Element.prototype.getBoundingClientRect;
+    window.Element.prototype.getBoundingClientRect = function () { return this.getAttribute('role') === 'alert' ? { top: 900, height: 20 } : rect.call(this); };
     await press(button('Report'));
+    window.Element.prototype.getBoundingClientRect = rect;
+    ok('refused below the fold: the dialog scrolls to the reason', scrolledTo >= 520, String(scrolledTo));
     ok('refused: its own reason is on screen and nothing was filed', calls.map(c => c[0]).join() === 'send' && doc.body.textContent.includes('Enough reports for today.'), JSON.stringify(calls));
     refuse = null;
     await press(button('Report'));

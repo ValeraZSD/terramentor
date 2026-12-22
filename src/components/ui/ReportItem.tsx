@@ -36,6 +36,7 @@ import {
     REPORT_NOTE_MAX, REPORT_REASONS, reportText, type ItemReport, type ItemReportTarget, type ReportedVisual, type ReportKind,
     type ReportReason, type ReportSurface, type SentReport, type WrittenBy,
 } from '../../utils/itemReports';
+import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 
 /** The reasons, in the learner's words. */
 export function reasonLabel(t: (s: string) => string, reason: ReportReason): string {
@@ -323,6 +324,12 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
     const [failed, setFailed] = useState<'none' | 'unknown' | null>(null);
     // Why it was not sent, where whoever takes reports said so (too many today).
     const [refused, setRefused] = useState<string | null>(null);
+    // The dialog's last line, below the fold on a short window: a press that
+    // failed out of sight reads as a button that does nothing.
+    const failedLine = useRef<HTMLParagraphElement>(null);
+    useEffect(() => {
+        if (failed) scrollIntoViewWithin(failedLine.current, { boundary: failedLine.current?.closest<HTMLElement>('[role="dialog"]') ?? null, padding: 16 });
+    }, [failed]);
 
     useEffect(() => {
         if (itemRef.startsWith('vis:')) return;
@@ -424,7 +431,7 @@ export function ReportItemDialog({ itemRef, surface, writer, hideKey, answered =
                 {reportTo && outgoing && <reportTo.Choice report={outgoing} checked={share} onChange={setShare} />}
                 <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, target)}</p>
                 {failed && (
-                    <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+                    <p ref={failedLine} role="alert" className="text-sm text-red-700 dark:text-red-300">
                         {refused ?? (failed === 'none'
                             ? t("Couldn't send the report. Nothing was changed.")
                             : t("Couldn't tell whether the report was sent. Sending it again will not file it twice."))}
