@@ -148,7 +148,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
         <Modal
             isOpen onClose={onClose} title={dateLabel} maxWidth="max-w-2xl"
             footer={reviewing == null && (
-                <Button onClick={rebuild} busy={rebuilding} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
+                <Button block onClick={rebuild} busy={rebuilding} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
                     {t("Rebuild the feed")}
                 </Button>
             )}

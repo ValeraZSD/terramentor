@@ -260,7 +260,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
 
     const Mark = end.tone === 'success' ? CheckCircle2 : end.tone === 'warning' ? ShieldAlert : null;
     return (
-        <div ref={rootRef} className="space-y-3 rounded-xl border border-accent/30 bg-accent/5 p-4">
+        // No frame of its own: the topic's card is the box, and a hairline already parts it from the lesson.
+        <div ref={rootRef} data-end-card="" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <p className="flex items-center gap-1.5 text-caption font-semibold text-accent-fg">
                     <Award className="w-3.5 h-3.5" aria-hidden="true" />
