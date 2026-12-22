@@ -263,6 +263,11 @@ export default function AtlasView() {
     // is unsupported for arbitrary elements on iOS Safari, so on the phone this
     // is meant for it would silently do nothing.
     const [fullscreen, setFullscreen] = useState(false);
+    // Told to the bars around the page, which the map then covers.
+    useEffect(() => {
+        useStore.setState({ mapFullscreen: fullscreen });
+        return () => useStore.setState({ mapFullscreen: false });
+    }, [fullscreen]);
     // Which course is being traced, and how far along its journey the replay
     // has got. `journeyStep === null` means the whole path is drawn, which is
     // the resting state — the replay is a way of watching a path that is

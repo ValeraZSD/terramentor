@@ -222,6 +222,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     // "unreachable tab" problem in a different costume. The rail mounts and
     // unmounts as the window crosses the phone edge, hence `phoneNav` below.
     const phoneNav = usePhoneNav();
+    // The full-screen map covers the header, so no Tab press goes under it.
+    const mapFullscreen = useStore(s => s.mapFullscreen);
     const tabRailRef = useRef<HTMLElement | null>(null);
     useEffect(() => {
         // The rail alone: native scrollIntoView would also scroll the page.
@@ -482,7 +484,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             {/* 3.5rem plus the top inset, padded by it: on a phone that draws the app
                 under its status bar the bar's colour runs up behind the clock and
                 its row starts below it, the same 56px as the assistant's header. */}
-            <header ref={headerRef} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
+            <header ref={headerRef} inert={mapFullscreen} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
                 {phoneNav ? (
                     // The phone's top bar: the mark, where you are, then the
                     // search, a field in the room the name leaves. A page one

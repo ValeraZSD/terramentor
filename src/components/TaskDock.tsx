@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { useBackClose } from '../hooks/dialogHistory';
-import { usePhoneNav } from '../hooks/usePhoneNav';
+import { usePhoneNav, useTopicOverPage } from '../hooks/usePhoneNav';
 import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { motionReduced } from '../utils/accessibility';
 import { failureMessage, storedError } from '../utils/serverText';
@@ -419,7 +419,8 @@ export default function TaskDock() {
     // A topic opened on a phone fills the screen (`Workspace`), this bar's
     // place in the page included, and work is started from it: the bar then
     // stands at the foot of the screen and the topic ends above it.
-    const overTopic = useStore(s => s.view === 'workspace' && s.selectedNodeId != null) && phone;
+    const overTopic = useTopicOverPage();
+    const mapFullscreen = useStore(s => s.mapFullscreen);
     const typing = useTyping();
     const isHere = usePlaceIsHere();
     const barRef = useRef<HTMLDivElement | null>(null);
@@ -683,6 +684,10 @@ export default function TaskDock() {
                 // A task landing is announced once instead (the effect above).
                 role="group"
                 aria-label={tr("Background AI tasks")}
+                // The full-screen map covers the phone's row, and what it
+                // covers must not take a Tab press. The card, and an open
+                // list, stand over the map.
+                inert={mapFullscreen && phone && !expanded}
                 onFocusCapture={() => { focusInRef.current = true; }}
                 onBlurCapture={() => { focusInRef.current = false; }}
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}

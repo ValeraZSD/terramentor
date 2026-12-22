@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { House, BookOpen, Map as MapIcon, MessageSquare, Settings } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../store';
+import { useTopicOverPage } from '../hooks/usePhoneNav';
 import { FOCUS_RING } from './ui/vocabulary';
 import { useCanHover } from '../utils/platform';
 import { updateView } from './update/updateView';
@@ -109,18 +110,21 @@ export default function PhoneNavBar() {
     const assistantOpen = useStore(s => s.assistantOpen);
     const openAssistant = useStore(s => s.openAssistant);
     const typing = useTyping();
+    const overTopic = useTopicOverPage();
+    const mapFullscreen = useStore(s => s.mapFullscreen);
     const ref = useRef<HTMLElement | null>(null);
 
     useEffect(() => {
         const root = document.documentElement;
         const el = ref.current;
-        if (!el || typing) { root.style.setProperty('--phone-nav-h', '0px'); return; }
+        // Under an open topic there is nothing of it to keep clear of.
+        if (!el || typing || overTopic) { root.style.setProperty('--phone-nav-h', '0px'); return; }
         const publish = () => root.style.setProperty('--phone-nav-h', `${el.offsetHeight}px`);
         publish();
         const ro = new ResizeObserver(publish);
         ro.observe(el);
         return () => { ro.disconnect(); root.style.setProperty('--phone-nav-h', '0px'); };
-    }, [typing]);
+    }, [typing, overTopic]);
 
     // Something to do about an update: the Settings place carries the mark,
     // and Settings → Library & about holds the button.
@@ -159,6 +163,8 @@ export default function PhoneNavBar() {
             ref={ref}
             aria-label={t("Main")}
             data-phone-nav=""
+            // Covered by the full-screen map: no Tab press goes under it.
+            inert={mapFullscreen}
             data-cells={packed ? 'packed' : 'equal'}
             className="relative shrink-0 flex bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 safe-px-1 safe-pb-0"
         >

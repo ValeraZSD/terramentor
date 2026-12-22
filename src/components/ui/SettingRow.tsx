@@ -161,9 +161,7 @@ function useStacksWhenTight(enabled: boolean, fill = false) {
         ro.observe(rowEl);
         if (control.current) ro.observe(control.current);
         return () => ro.disconnect();
-        // `stacked` because the control's wrapper is a different element in
-        // each position, and an observer left on the detached one never fires.
-    }, [enabled, measure, stacked]);
+    }, [enabled, measure]);
 
     // And after every render: under the name the control's box is the row's
     // width whatever is in it, so a language with a shorter word changes no
@@ -204,7 +202,6 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
     // does not keep.
     const Name = htmlFor ? 'label' : 'span';
     const { row, control: controlRef, stacked } = useStacksWhenTight(!block && !!control, fill);
-    const under = block || stacked;
     const hintId = useId();
     const name = (
         <Name
@@ -240,8 +237,12 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
                 The measurement reads the control at `max-content`: a stacked
                 control that fills its line would otherwise measure as the row
                 itself, and a row that stacked once would never come back. */}
-            <div ref={row} className={`flex ${alignTop ? 'items-start' : 'items-center'} justify-between gap-4 ${under ? 'mb-3' : ''}`}>
-                <div className="min-w-0 flex-1">
+            <div
+                ref={row}
+                data-setting-line=""
+                className={stacked ? 'flex flex-col gap-3' : `flex ${alignTop ? 'items-start' : 'items-center'} justify-between gap-4 ${block ? 'mb-3' : ''}`}
+            >
+                <div className={stacked ? 'min-w-0' : 'min-w-0 flex-1'}>
                     {name}
                     {hint && (
                         <p id={hintId} className={`mt-0.5 ${NOTE_TEXT}`}>{hint}</p>
@@ -252,25 +253,33 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
                         invalid markup the parser closes early. */}
                     {detail && <div className={`mt-0.5 ${NOTE_TEXT}`}>{detail}</div>}
                 </div>
-                {/* A flex row, so a `block="narrow"` switch beside the name
+                {/* ONE element in both places, moved by its classes: a phone
+                    turned on its side mid-edit must not take the field, its
+                    focus and what was typed in it away and draw a new one.
+                    Beside the name, a flex row, so a `block="narrow"` switch
                     knows it SHARES its line and keeps its own width: in a plain
                     block it filled that box with equal segments, and the
-                    longest label ("No clock") broke onto two lines. */}
-                {!under && control && <div ref={controlRef} className="flex shrink-0">{control}</div>}
+                    longest label ("No clock") broke onto two lines.
+                    Stacked, the control fills its line, all but an on/off
+                    switch, which stays at the end where every other one is. A
+                    column, so what is in it is stretched; a plain segmented
+                    control's segments share the track, or the track would end
+                    in an empty stretch of grey. The measurement reads it at
+                    `max-content`, so filling the line never keeps it stacked. */}
+                {!block && control && (
+                    <div
+                        ref={controlRef}
+                        data-under-name={stacked ? '' : undefined}
+                        className={stacked ? 'flex max-w-full flex-col [&>[role=radiogroup]>*]:flex-1 [&>[role=switch]]:self-end' : 'flex shrink-0'}
+                    >
+                        {control}
+                    </div>
+                )}
             </div>
-            {/* Stacked, the control fills its line, all but an on/off switch,
-                which stays at the end where every other one is. A column, so
-                what is in it is stretched; a plain segmented control's
-                segments share the track, or the track would end in an empty
-                stretch of grey. The measurement reads it at `max-content`, so
-                filling the line never keeps it stacked.
-                A `block` row is never measured, so its control is given the
+            {/* A `block` row is never measured, so its control is given the
                 full row: the theme cards and the size slider are laid out
                 across it, and a shrink-to-fit box left both a third wide. */}
-            {under && control && (block
-                ? <div>{control}</div>
-                : <div ref={controlRef} data-under-name="" className="flex max-w-full flex-col [&>[role=radiogroup]>*]:flex-1 [&>[role=switch]]:self-end">{control}</div>
-            )}
+            {block && control && <div>{control}</div>}
             {more && <div className="mt-3">{more}</div>}
         </div>
         </SettingHintContext.Provider>

@@ -371,7 +371,10 @@ check('...and its button does not call it a failure either', (n => [n.includes('
     check('...nor when nothing runs', [also(), $$('[data-task-progress]').length], [null, 0]);
     globalThis.__pushTasks([]);
     globalThis.__pushTasks([failed]);
-    check('why it failed is read whole, never cut to one line', $$('[data-task-open] .line-clamp-3').some(e => e.textContent.includes('Failed')), true);
+    const why = 'The model stopped answering halfway through the third region. Check that it is still running, then start the names again from the Atlas.';
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([{ ...failed, error: why }]);
+    check('why it failed is on the row, all of it', $$('[data-task-open]')[0].textContent.includes(why), true);
     globalThis.__pushTasks([]);
 }
 // Two tasks become one: the bar is that task's row again, not an open list of one.
@@ -472,7 +475,15 @@ console.log('\n--- on a phone the bar is a row of the page ---------------------
     check('...and publishes its height with the strip under it, for the topic to end above', root.getPropertyValue('--phone-task-h'), '90px');
     await act(async () => { store.setState(nav); });
     check('...and goes back into the page with the topic closed', [/\bfixed\b/.test(bar().className), root.getPropertyValue('--phone-task-h')], [false, '56px']);
+    // The full-screen map lies over the row, but not over an open list.
+    await act(async () => { store.setState({ mapFullscreen: true }); });
+    check('under the full-screen map the row takes no Tab press', bar().hasAttribute('inert'), true);
+    await click(summary());
+    check('...an open list, which stands over the map, does', bar().hasAttribute('inert'), false);
+    await click(summary());
     await setPhone(false);
+    check('...and so does the card on a wide window', bar().hasAttribute('inert'), false);
+    await act(async () => { store.setState({ mapFullscreen: false }); });
     delete window.HTMLElement.prototype.offsetHeight;
     globalThis.__pushTasks([]);
 }
