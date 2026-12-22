@@ -285,22 +285,27 @@ async function droppedTurn(p, question, taskId) {
     check('dropped follow, then the turn failed: the question is back with Try again', !!p.button(/^Try again/) && p.text().includes('make it dark'), p.text().slice(-200));
     p.close();
 }
-{
-    // Another conversation opened while the running one was being read: the turn is
-    // followed when the reader comes back to it.
+/** A running turn `id` in conversation 7, with two other conversations to open. */
+function threeConversations(id) {
     const list = [conv(7, 'Colours'), conv(9, 'Waves'), conv(11, 'Optics')];
-    const p = page({ tasks: [{ id: 't7', kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
+    const p = page({ tasks: [{ id, kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
     const go = async (name) => { await p.fire(p.button(/^Conversations$/), 'click'); await p.answer(/\/ai\/conversations$/, json(list)); await p.fire(p.button(name), 'click'); };
     const history = async () => {
         for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark')]))
             || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'user', 'hello'), msg(52, 'assistant', 'Hi.')]))
             || await p.answer(/\/ai\/conversations\/11\/messages$/, json([msg(61, 'user', 'hey'), msg(62, 'assistant', 'A lens bends light.')]));
     };
+    const follows = () => p.requests.filter(q => q.url.endsWith(`/tasks/${id}/stream`)).length;
+    return { p, list, go, history, follows };
+}
+{
+    // Another conversation opened while the running one was being read: the turn is
+    // followed when the reader comes back to it.
+    const { p, list, go, history, follows } = threeConversations('t7');
     await p.mount();
     await p.answer(/\/ai\/conversations$/, json(list));
     await go(/Waves/);
     await history();
-    const follows = () => p.requests.filter(q => /\/tasks\/t7\/stream$/.test(q.url)).length;
     check('left before its history came: not followed over another conversation', follows() === 0, `${follows()} requests`);
     await go(/Optics/);
     await history();
@@ -308,6 +313,27 @@ async function droppedTurn(p, question, taskId) {
     await go(/Colours/);
     await history();
     check('…and followed on coming back', follows() === 1, `${follows()} requests`);
+    p.close();
+}
+{
+    // The stream drops, and the reader opens another conversation in the pause before the
+    // turn is followed again. A turn of its own: one left earlier would stay left anyway.
+    const { p, list, go, history, follows } = threeConversations('t8');
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json(list));
+    await history();
+    const s = p.stream();
+    await p.answer(/\/tasks\/t8\/stream$/, s.response);
+    await s.close();
+    await history();
+    await go(/Optics/);
+    await history();
+    await p.act(async () => { await new Promise(r => setTimeout(r, 1900)); });
+    await history();
+    check('left in the pause after a drop: the conversation chosen stays', follows() === 1 && p.text().includes('A lens bends light.'), `${follows()} requests; ${p.text().slice(-120)}`);
+    await go(/Colours/);
+    await history();
+    check('…and the turn is followed on coming back', follows() === 2, `${follows()} requests`);
     p.close();
 }
 {

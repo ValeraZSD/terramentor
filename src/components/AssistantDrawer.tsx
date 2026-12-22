@@ -892,6 +892,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const [released, setReleased] = useState(0);
     const releaseTask = useCallback((id: string) => {
         attachedRef.current.delete(id);
+        // Its stream dropped, and the reader opened another conversation in
+        // the pause: that one stays.
+        const home = useStore.getState().aiTasks.find(t => t.id === id)?.meta?.conversationId;
+        if (typeof home === 'number' && home !== conversationIdRef.current) leftRef.current.add(id);
         setReleased(n => n + 1);
     }, []);
     /** Re-follows after a dropped socket, per task id (bounded by MAX_REATTACH). */
