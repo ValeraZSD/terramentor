@@ -640,6 +640,14 @@ const putSame = await call('PUT', `/api/ai/flashcards/${C[1]}`, { front: '3 + 2'
 ok('saving the card unchanged (an empty field where it had none) is no edit: still parked, still standing',
     rc2.status === 201 && putSame.status === 200 && c2()?.next_review === IR.PARKED_UNTIL && IR.getReport?.(rc2.json.report.id)?.rewrite == null,
     JSON.stringify([putSame.status, c2(), IR.getReport?.(rc2.json?.report?.id)?.rewrite]));
+// Deleted by the learner while its report only parks it, it is deleted: undoing
+// the report does not bring it back, so a rating's undo is let go, not kept.
+const deletedAt = db.prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ?');
+deletedAt.run('2026-06-12T10:00:00.000Z', C[1]);
+const undoParked = await call('PUT', `/api/ai/flashcards/${C[1]}`, { undo_review: true });
+ok('an undo on a parked card its owner then deleted is refused as deleted, not as reported',
+    undoParked.status === 404 && undoParked.json?.conflict === 'deleted', JSON.stringify([undoParked.status, undoParked.json]));
+deletedAt.run(null, C[1]);
 await undo(rc2.json?.report?.id);
 // A deck or course file the learner imported may say a model wrote a card
 // (`{"model","via":"import"}`, ankiImport.js / courseFiles.js). The app did not

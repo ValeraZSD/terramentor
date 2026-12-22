@@ -11,7 +11,7 @@ import { parseCardMedia, type CardMediaRef } from '../CardMedia';
 import Modal from '../Modal';
 import ReportItem from '../ui/ReportItem';
 import ScrollShade from '../ui/ScrollShade';
-import { FOCUS_RING, cx } from '../ui/vocabulary';
+import { cx } from '../ui/vocabulary';
 import { RATING_STYLES } from './ratingStyles';
 
 type ListedCard = Pick<Flashcard, 'id' | 'front' | 'back' | 'extra' | 'extra_front' | 'media' | 'say' | 'photo_uuid'> & { project_id?: number };
@@ -48,8 +48,9 @@ export default function AnsweredCardsDialog({ rating, rows, projectId, onClose }
             icon={<span className={cx('flex h-10 w-10 items-center justify-center rounded-xl', tint, color)}><Icon className="h-5 w-5" /></span>}
         >
             <ScrollShade
-                frameClassName="flex min-h-24 flex-1 flex-col"
-                className={cx('min-h-0 flex-1 overscroll-contain rounded-b-2xl px-6 py-4', FOCUS_RING, 'focus-visible:ring-inset')}
+                // The ring is the frame's, over the shades: drawn on the list, they cut it off.
+                frameClassName="flex min-h-24 flex-1 flex-col after:pointer-events-none after:absolute after:inset-0 after:rounded-b-2xl has-[>:focus-visible]:after:ring-2 has-[>:focus-visible]:after:ring-inset has-[>:focus-visible]:after:ring-focus"
+                className="min-h-0 flex-1 overscroll-contain rounded-b-2xl px-6 py-4 outline-none"
                 tabIndex={0}
                 role="region"
                 aria-label={t(label)}
@@ -89,7 +90,7 @@ function ListedCardFace({ card }: { card: ListedCard }) {
 }
 
 /**
- * A card asked again: the answers it got, in the order first given. The line
+ * A card asked again: the answers it got, in the order given. The line
  * starts on the side the card's text does; the words and the arrow between
  * them read in the interface's direction, because the built stylesheet mirrors
  * an arrow by the page's language and never by the line it stands in.
@@ -100,7 +101,7 @@ function AnswersGiven({ ratings, dir }: { ratings: ReviewRating[]; dir?: 'ltr' |
         <p dir={dir} className="mt-2 flex text-caption font-semibold">
             <span dir={isRtl() ? 'rtl' : 'ltr'} className="flex flex-wrap items-center gap-x-1.5">
                 {ratings.map((r, i) => (
-                    <span key={r} className="flex items-center gap-1.5">
+                    <span key={i} className="flex items-center gap-1.5">
                         {i > 0 && <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />}
                         <span className={RATING_STYLES[r].color}>{t(RATING_STYLES[r].label)}</span>
                     </span>

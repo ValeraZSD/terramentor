@@ -607,6 +607,44 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
     await act(async () => { useItemReports.getState().setReport(ref, null); });
     m.unmount();
 }
+{
+    // Reported when it came round, then Undo steps back to the card before it and
+    // the session ends there: never moved on from, and still not a reviewed card.
+    reset();
+    respond = saved;
+    desktop = true;
+    const m = globalThis.__mount('global', mkCards().slice(0, 2));
+    await flush();
+    const doc = window.document;
+    const { useItemReports, cardRef } = globalThis.__reports;
+    const ref = cardRef(1);
+    await rate('1'); await rate('1');
+    const round = text(doc.body).includes('Question 1');
+    await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    await key('z');
+    const back = text(doc.body).includes('Question 2');
+    await click(button(doc.body, 'End session'));
+    const counts = answersOn(doc);
+    check('a card reported on screen and left by Undo is not counted', round && back && !('Again' in counts), `${round} ${back} ${JSON.stringify(counts)} ${text(doc.body).slice(0, 120)}`);
+    await act(async () => { useItemReports.getState().setReport(ref, null); });
+    check('…and is counted again once its report is undone', answersOn(doc).Again === 1, JSON.stringify(answersOn(doc)));
+    m.unmount();
+    desktop = false;
+}
+{
+    // Good, Again, Again, Good: the row ends on the answer the card ended on.
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards().slice(0, 1));
+    await flush();
+    const doc = window.document;
+    await rate('3'); await rate('1'); await rate('1');
+    for (let i = 0; i < 6 && !text(doc.body).includes('Session complete'); i++) await rate('3');
+    await openList(doc, 'good');
+    const trail = $$(doc, '[role="dialog"] li p > span > span').map(text).filter(s => ['Again', 'Hard', 'Good', 'Easy'].includes(s)).join(' > ');
+    check('the answers of a card asked again read in the order given, a repeat said once', trail === 'Good > Again > Good', trail);
+    m.unmount();
+}
 for (const way of ['Skip', 'End session']) {
     // Rated Again, reported when it comes round: whichever button leaves it, it is out of the counts.
     reset();

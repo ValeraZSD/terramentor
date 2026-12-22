@@ -371,6 +371,7 @@ export function SpeakLineButton({ text, lang }: { text: string; lang: string }) 
     const press = () => {
         if (speaking) { stopSpeaking(); return; }
         engine?.stop();
+        sounding?.stop();
         speak(id, text, lang, rate);
     };
     return (

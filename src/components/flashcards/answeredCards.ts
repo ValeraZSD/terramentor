@@ -9,7 +9,7 @@ export interface SessionAnswer {
     rating: ReviewRating;
 }
 
-/** A card and every answer it got, each named once, in the order first given. */
+/** A card and the answers it got, in the order given. */
 export interface AnsweredCard {
     index: number;
     ratings: ReviewRating[];
@@ -31,7 +31,7 @@ export function answeredCards(answers: SessionAnswer[], leftOut: number[] = []):
         if (leftOut.includes(index)) continue;
         const got = byCard.get(index);
         if (!got) byCard.set(index, [rating]);
-        else if (!got.includes(rating)) got.push(rating);
+        else if (got[got.length - 1] !== rating) got.push(rating);
     }
     return [...byCard].map(([index, ratings]) => ({ index, ratings })).sort((a, b) => worst(a) - worst(b));
 }

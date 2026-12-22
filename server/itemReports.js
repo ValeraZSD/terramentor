@@ -1192,11 +1192,13 @@ export function parkedByReport(card) {
 /**
  * Is this card gone because of a report that stands (one a model wrote, or its
  * photo's)? The report's Undo brings the same row back, so it is not deleted
- * for good.
+ * for good. A report that only parked the card did not take it: a card its
+ * owner deletes after that stays deleted, whatever becomes of the report.
  */
 export function takenByReport(cardId) {
     const photo = stmt('SELECT photo_uuid FROM flashcards WHERE id = ?').pluck().get(cardId);
-    return !!(activeFor(`card:${cardId}`) || (photo && activeFor(`photo:${photo}`)));
+    const took = (ref) => !!safeParse(activeFor(ref)?.undo, {})?.card;
+    return took(`card:${cardId}`) || (!!photo && took(`photo:${photo}`));
 }
 
 /**

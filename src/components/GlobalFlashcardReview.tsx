@@ -30,7 +30,7 @@ import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import ProgressBar from './ui/ProgressBar';
 import { RatingButton } from './flashcards/RatingButton';
 import ReportItem, { reportedLine } from './ui/ReportItem';
-import { cardRef, flashcardRef } from '../utils/itemReports';
+import { cardRef, flashcardRef, type ItemReport } from '../utils/itemReports';
 import { explainRegion } from '../utils/lessonSelection';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useItemReports, useReportOn } from '../utils/itemReportStore';
@@ -236,6 +236,12 @@ function readyIn(at: number, now: number): string {
 const difficultyTone = (d: number): ChipTone => (d >= 3 ? 'hard' : d >= 2 ? 'medium' : 'easy');
 const difficultyLabel = (d: number): string => (d >= 3 ? k("Hard") : d >= 2 ? k("Medium") : k("Easy"));
 
+/** Four counts where four do not fit (15.5rem) stand two and two, not three and one. */
+const FOUR_OR_TWO = 'basis-[clamp(3.5rem,calc((15.5rem-100%)*99),calc(50%-0.25rem))]';
+
+/** A report keeps its card out of the session until the learner's edit settles it. */
+const holds = (report: ItemReport | null | undefined) => !!report && report.rewrite?.state !== 'edited';
+
 export default function GlobalFlashcardReview({ projectId, fetchCards, title, onClose, onComplete }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -269,6 +275,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [removed, setRemoved] = useState<number[]>([]);
     /** Reported cards moved past: out of the session, but not reviewed. */
     const [passed, setPassed] = useState<number[]>([]);
+    /** Cards reported while they were on screen: not counted while the report holds. */
+    const [flagged, setFlagged] = useState<number[]>([]);
+    const reports = useItemReports(s => s.byRef);
     const [editing, setEditing] = useState(false);
     const [endedEarly, setEndedEarly] = useState(false);
     /**
@@ -359,7 +368,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // their own card is edited the report is settled and it is rated as usual.
     const currentRef = flashcardRef(currentCard);
     const currentReport = useReportOn(currentRef);
-    const reportHolds = !!currentReport && currentReport.rewrite?.state !== 'edited';
+    const reportHolds = holds(currentReport);
+    // Undo can step back from a reported card, and the session end there: it was
+    // never moved past, and is no more a reviewed card for that.
+    useEffect(() => {
+        if (reportHolds && cardOnScreen) setFlagged(prev => (prev.includes(queue.index) ? prev : [...prev, queue.index]));
+    }, [reportHolds, cardOnScreen, queue.index]);
 
     // Focus follows the session for a keyboard: the flip takes away the Reveal
     // button that held it, so it moves to the ratings; a rating brings the next
@@ -621,7 +635,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
     if (sessionComplete) {
         const totalReviewed = answers.length;
-        const answered = answeredCards(answers, [...removed, ...passed]);
+        const reported = flagged.filter(i => holds(reports[flashcardRef(cards[i]) ?? '']));
+        const answered = answeredCards(answers, [...removed, ...passed, ...reported]);
+        const tiles = RATING_ORDER.map(rating => ({ rating, count: cardsRated(answered, rating).length })).filter(tile => tile.count > 0);
         // Three states reached this screen and only two messages existed, so
         // ending a session early with nothing reviewed announced "No cards due
         // - all flashcards are up to date", which is the one thing that is
@@ -677,14 +693,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 both, so these can add up to more than the cards above. */}
                             <p id="session-answers" className="mb-2 text-sm text-muted">{t("Your answers")}</p>
                             <div role="group" aria-labelledby="session-answers" className="flex flex-wrap justify-center gap-2 sm:gap-3">
-                                {RATING_ORDER.map(rating => {
+                                {tiles.map(({ rating, count }) => {
                                     const config = DIFFICULTY_CONFIG[rating];
-                                    const count = cardsRated(answered, rating).length;
-                                    if (count === 0) return null;
                                     return (
                                         // Not while an undo is on its way: it leaves this screen for the card.
                                         <button key={rating} type="button" data-lists={rating} aria-haspopup="dialog" onClick={() => { if (!writing.current) setListed(rating); }}
-                                            className={cx('flex-1 min-w-14 max-w-24 px-1 py-3 rounded-xl border can-hover:hover:brightness-95 active:brightness-90 [touch-action:manipulation]', config.border, config.tint, FOCUS_RING)}>
+                                            className={cx('flex-1 min-w-14 max-w-24 px-1 py-3 rounded-xl border can-hover:hover:brightness-95 active:brightness-90 [touch-action:manipulation]', tiles.length === 4 && FOUR_OR_TWO, config.border, config.tint, FOCUS_RING)}>
                                             <span className={`block text-2xl font-bold ${config.color}`}>{count}</span>{' '}
                                             <span className={`block text-xs font-medium ${config.color} mt-1`}>{t(config.label)}</span>
                                         </button>
@@ -737,6 +751,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                     setSkipped(0);
                                     setRemoved([]);
                                     setPassed([]);
+                                    setFlagged([]);
                                     setEndedEarly(false);
                                     setAnswers([]);
                                     loadDueCards();
