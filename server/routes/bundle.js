@@ -243,7 +243,7 @@ app.get('/api/export/:projectId/bundle', async (req, res) => {
  *   across its projects, so the ceiling bounds the whole archive and not just
  *   each entry; alone, a bundle gets its own.
  */
-function importBundleZip(zip, budget) {
+async function importBundleZip(zip, budget) {
     // A course is imported whole or not at all: the files it wrote before it
     // failed are taken back.
     const written = { vault: [], media: [] };
