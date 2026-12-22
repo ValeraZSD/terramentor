@@ -15,7 +15,8 @@
  *   3. the review screen shows that number, its courses add up to it, and its
  *      session holds exactly those cards, no new ones;
  *   4. after a session it shows what is left, with nothing left when the next
- *      review is due, and a refused load is never "nothing to review";
+ *      review is due, and a refused load is never "nothing to review"; it
+ *      looks again when that review comes due, until it is there;
  *   5. the list is capped and read through the due-date index.
  *
  * The real app over HTTP and the real screen in jsdom, on a scratch library.
@@ -134,13 +135,20 @@ const bundle = await esbuild.build({
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"' }, loader: { '.css': 'empty', '.svg': 'dataurl' },
 }).then((b) => b.outputFiles[0].text, () => '');
-async function openScreen({ refuse = false } = {}) {
+/** `ahead`: how far the page's clock is ahead of the server's. Waits of a second or more end when `wake` says so. */
+async function openScreen({ refuse = false, ahead = 0 } = {}) {
     const w = new JSDOM('<!doctype html><body><main id="main-content"></main></body>', { url: 'http://localhost/review', runScripts: 'outside-only', pretendToBeVisual: true }).window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
-    w.fetch = (url, { signal: _, ...init } = {}) => (refuse && String(url).startsWith('/api/review')
+    w.Date.now = () => Date.now() + ahead;
+    const sleeping = new Map(), { setTimeout: start, clearTimeout: stop } = w;
+    let turn = 0;
+    w.setTimeout = (run, ms = 0, ...rest) => { if (ms < 1000) return start.call(w, run, ms, ...rest); sleeping.set(--turn, { run, ms }); return turn; };
+    w.clearTimeout = (id) => { if (!sleeping.delete(id)) stop.call(w, id); };
+    const server = { refuse, gone: false };
+    w.fetch = (url, { signal: _, ...init } = {}) => (server.gone ? Promise.reject(new TypeError('Failed to fetch')) : server.refuse && String(url).startsWith('/api/review')
         ? Promise.resolve(new Response('{"error":"The library is locked."}', { status: 500, headers: { 'content-type': 'application/json' } }))
         : fetch(new URL(url, `http://127.0.0.1:${srv.address().port}`), init));
     w.eval(bundle);
@@ -152,7 +160,18 @@ async function openScreen({ refuse = false } = {}) {
     };
     const button = (name) => [...w.document.querySelectorAll('button')].find((b) => name.test(b.getAttribute('aria-label') ?? b.textContent));
     const press = async (name) => { if (await until(() => button(name) && !button(name).disabled)) await w.__screen.act(async () => button(name).click()); };
+    const wake = async () => {
+        const due = [...sleeping.values()];
+        sleeping.clear();
+        await w.__screen.act(async () => { due.forEach((x) => x.run()); await new Promise((r) => setTimeout(r, 100)); });
+        return due.map((x) => x.ms);
+    };
+    const show = async (visible) => {
+        Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: visible ? 'visible' : 'hidden' });
+        await w.__screen.act(async () => { w.document.dispatchEvent(new w.Event('visibilitychange')); await new Promise((r) => setTimeout(r, 100)); });
+    };
     return {
+        w, server, wake, show, focused: () => w.document.activeElement?.tagName,
         text, until, press, heading: () => w.document.querySelector('main h1')?.textContent.replace(/\s+/g, ' ').trim(),
         rows: () => [...w.document.querySelectorAll('main li')].map((li) => li.textContent.trim()), close: () => { close?.(); w.close(); },
     };
@@ -181,6 +200,11 @@ console.log('\nthe review screen');
     await screen.until(() => screen.text().includes(`2 / ${want.length}`));
     await screen.press(/^Close review$/);
     check('closed after one answer, it shows what is left', await says(want.length - 1), screen.heading());
+    await screen.press(/^Start$/);
+    await screen.until(() => screen.text().includes(`1 / ${want.length - 1}`));
+    screen.w.history.back();
+    check('Back ends a session and not the screen, with the focus on its number',
+        await screen.until(() => !screen.text().includes(`1 / ${want.length - 1}`)) && await says(want.length - 1) && screen.focused() === 'H1', `${screen.focused()}: ${screen.heading()}`);
     screen.close();
 
     db.prepare('UPDATE flashcards SET next_review = ? WHERE next_review <= ?').run(new Date(now + 70 * DAY).toISOString(), new Date().toISOString());
@@ -190,6 +214,26 @@ console.log('\nthe review screen');
     const clock = new Date(minute + 1).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' });
     check('drawn, it says so and at what time', await empty.until(() => empty.heading() === 'Nothing to review' && empty.text().includes(clock)), `${clock}: ${empty.text().slice(0, 200)}`);
     empty.close();
+
+    const card = cards.find((c) => c.due === minute + 1).id;
+    const comesDue = (yes) => db.prepare('UPDATE flashcards SET next_review = ? WHERE id = ?').run(new Date(yes ? Date.now() - 1000 : minute + 1).toISOString(), card);
+    // What happens before the waits end; the tab case is looked at without that.
+    for (const [label, ahead, meanwhile, waited = true] of [
+        ['when it is due, it is there', 0, async () => comesDue(true)],
+        ['…with the page\'s clock ahead', 2 * HOUR, async (s) => { await s.wake(); comesDue(true); }],
+        ['…after a look the server refused', 0, async (s) => { s.server.refuse = true; await s.wake(); s.server.refuse = false; comesDue(true); }],
+        ['…on the way back to the tab', 0, async (s) => { await s.show(false); comesDue(true); await s.show(true); }, false],
+        ['…when the server can be reached again', 0, async (s) => { s.server.gone = true; await s.show(true); comesDue(true); s.server.gone = false; }],
+    ]) {
+        const s = await openScreen({ ahead });
+        const before = await s.until(() => s.heading() === 'Nothing to review');
+        await meanwhile(s);
+        const waits = waited ? await s.wake() : [];
+        check(label, before && await s.until(() => s.heading() === '1 to review') && (!ahead || Math.min(...waits) >= 5000), `${s.heading()}, after waits of ${waits} ms`);
+        s.close();
+        comesDue(false);
+    }
+
     const refused = await openScreen({ refuse: true });
     check('a refused load says so with a way to retry, never "nothing"', await refused.until(() => /Try again/.test(refused.text())) && !/Nothing/.test(refused.text()), refused.text().slice(0, 200));
     refused.close();

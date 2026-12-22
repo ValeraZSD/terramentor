@@ -16,6 +16,10 @@ import { Button } from './ui/Button';
 const SPINNER_AFTER_MS = 300;
 /** The longest wait a timer can hold. */
 const TIMER_MAX_MS = 2 ** 31 - 1;
+/** How soon to look again for a review whose moment has passed: a look failed, or this clock is ahead of the server's. */
+const LOOK_AGAIN_MS = 15_000;
+/** Each such look waits twice as long as the one before, up to this: a clock an hour ahead is not an hour of requests. */
+const LOOK_AGAIN_MAX_MS = 10 * 60_000;
 
 /**
  * Every review due now, over all active courses (`/review`). A reminder and
@@ -51,16 +55,21 @@ export default function ReviewView() {
     useEffect(() => { void load(); return () => { latest.current++; }; }, [load]);
     useReloadOnReturn(!inSession, load, loading);
 
-    // Cards come due while the page is open or in the background.
+    // Cards come due while the page is open or in the background. Set anew after
+    // every look (`start` or `error` is another object then), so one that failed
+    // or came too early is not the last.
     const next = start?.next ?? null;
+    const early = useRef(0);
+    useEffect(() => { early.current = 0; }, [next]);
     useEffect(() => {
         if (inSession) return;
-        const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
-        document.addEventListener('visibilitychange', onVisible);
-        const wait = next ? Date.parse(next) - Date.now() : NaN;
-        const timer = wait > 0 && wait < TIMER_MAX_MS ? window.setTimeout(() => void load(), wait + 1000) : undefined;
-        return () => { document.removeEventListener('visibilitychange', onVisible); window.clearTimeout(timer); };
-    }, [inSession, next, load]);
+        const look = () => { if (document.visibilityState === 'visible') void load(); };
+        document.addEventListener('visibilitychange', look);
+        const wait = next && !down ? Date.parse(next) - Date.now() : NaN;
+        const again = () => Math.min(LOOK_AGAIN_MS * 2 ** early.current++, LOOK_AGAIN_MAX_MS);
+        const timer = wait < TIMER_MAX_MS ? window.setTimeout(look, wait > 0 ? wait + 1000 : again()) : undefined;
+        return () => { document.removeEventListener('visibilitychange', look); window.clearTimeout(timer); };
+    }, [inSession, next, start, error, down, load]);
 
     // The number from before the session is no longer true, so it is not shown again.
     const headingRef = useRef<HTMLHeadingElement>(null);
