@@ -132,6 +132,8 @@ function onDisk<T>(work: () => Promise<T>): Promise<{ value: T } | null> {
  * long as the page. The first copy is written before this returns.
  */
 export async function writeAnswer(answer: WaitingAnswer): Promise<boolean> {
+    // Given again after a refusal, under the same name.
+    forgotten.delete(answer.id);
     held.set(answer.id, answer);
     publish();
     const text = spill(answer);
@@ -239,6 +241,8 @@ export function useWaiting<T>(read: (answers: readonly WaitingAnswer[]) => T): T
 
 /** Done once this device's answers have been read at the start of the page. */
 export let answersRead: Promise<void> = Promise.resolve();
+/** The same for a screen, which a database that is slow to answer does not keep waiting. */
+export const answersKnown = (): Promise<void> => Promise.race([answersRead, new Promise<void>(ok => setTimeout(ok, 1_000))]);
 
 if (typeof window !== 'undefined') {
     // What localStorage holds is known at once, so a card mounted in the first

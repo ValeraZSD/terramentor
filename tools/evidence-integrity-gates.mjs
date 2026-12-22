@@ -467,24 +467,27 @@ const flush = () => act(async () => { for (let i = 0; i < 5; i++) await new Prom
 const click = async (el) => { if (!el) return; await act(async () => { el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); }); await flush(); };
 const button = (root, label) => [...root.querySelectorAll('button')].find(b => (b.textContent || '').trim().startsWith(label));
 
-/** What the next consume does; every call is kept. */
+/** What the server does with the next answer; every body is kept. `said` takes its word (server/answerTime.js). */
 const sent = [];
 let respond = null;
-api.consumeFeedCard = (payload) => { sent.push(payload); return respond(payload); };
+api.sendAnswer = (answer, _name, said) => { sent.push(answer.body); return respond(said); };
+const refused = (said) => { said('refused'); return Promise.reject(Object.assign(new Error('Topic not found'), { status: 404 })); };
 const offline = () => Promise.reject(new TypeError('Failed to fetch'));
-const savedOk = () => Promise.resolve({ ok: true, stats: { itemsDoneToday: 1 } });
+// The computer is there for whatever else the page asks: with it gone, no answer is sent at all.
+globalThis.fetch = async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+const savedOk = (said) => { said('recorded'); return Promise.resolve({ ok: true, stats: { itemsDoneToday: 1 } }); };
 const errorToasts = () => useStore.getState().toasts.filter(t => t.type === 'error');
 const reset = () => { sent.length = 0; useStore.setState({ toasts: [], feedDone: {} }); };
 useStore.setState({ updateFeedStats: () => { } });
 
-section('the store: a save that failed is not done');
+section('the store: an answer the server refused is not done');
 {
     reset();
-    respond = offline;
+    respond = refused;
     const out = await useStore.getState().consumeFeedCard('failed-save', { kind: 'lesson', feedItemId: 1, nodeId: 1, result: { read: true }, attemptId: 'client-1' });
     check('the card is not left done', !useStore.getState().feedDone['failed-save'], JSON.stringify(useStore.getState().feedDone));
-    check('…the caller is told it failed', out === false, String(out));
-    check('…and the error toast still says so', errorToasts().length === 1, JSON.stringify(useStore.getState().toasts));
+    check('…the caller is told so', out === false, String(out));
+    check('…and the error toast says so', errorToasts().length === 1, JSON.stringify(useStore.getState().toasts));
     check('the attempt id reaches the api', sent[0]?.attemptId === 'client-1', JSON.stringify(sent[0]));
     respond = savedOk;
     const ok = await useStore.getState().consumeFeedCard('failed-save', { kind: 'lesson', feedItemId: 1, nodeId: 1, result: { read: true }, attemptId: 'client-1' });
@@ -492,16 +495,16 @@ section('the store: a save that failed is not done');
 }
 
 const common = { nodeId: 7, projectId: 1, projectName: 'P', projectColor: '#6366f1', nodeTitle: 'Lidwoorden' };
-section('a lesson whose save failed can be sent again, with the same attempt id');
+section('a lesson whose save was refused can be sent again, with the same attempt id');
 {
     reset();
-    respond = offline;
+    respond = refused;
     const dones = [];
     const card = { ...common, key: 'fi-lesson', kind: 'lesson', feedItemId: 41, partIndex: 1, partCount: 1, partTitle: 'De en het', markdown: 'Body text.', degraded: false, source: 'generated' };
     const m = globalThis.__mount('lesson', card, (k) => dones.push(k));
     await click(button(m.el, 'Got it, continue'));
     await flush();
-    check('after the failure the lesson offers its button again', !!button(m.el, 'Got it, continue'), m.el.textContent.slice(0, 120));
+    check('after the refusal the lesson offers its button again', !!button(m.el, 'Got it, continue'), m.el.textContent.slice(0, 120));
     check('…and the reader has not been scrolled past it', dones.length === 0, `${dones.length} advances`);
     respond = savedOk;
     await click(button(m.el, 'Got it, continue'));
@@ -517,10 +520,10 @@ section('a lesson whose save failed can be sent again, with the same attempt id'
     m2.unmount();
 }
 
-section('an answered question whose save failed keeps the answer and sends it again');
+section('an answered question whose save was refused keeps the answer and sends it again');
 {
     reset();
-    respond = offline;
+    respond = refused;
     const dones = [];
     const card = { ...common, key: 'savedq-5-0', kind: 'question', feedItemId: null, source: 'saved',
         question: { question: 'Which article?', type: 'multiple_choice', options: ['de', 'het'], correct_answer: 'de', explanation: 'It is a de-word.' } };
@@ -529,7 +532,7 @@ section('an answered question whose save failed keeps the answer and sends it ag
     await click(option);
     await flush();
     check('the answer was sent', sent.length === 1 && sent[0].result?.correct === true, JSON.stringify(sent));
-    check('after the failure the result is still on screen', /It is a de-word\./.test(m.el.textContent), m.el.textContent.slice(0, 200));
+    check('after the refusal the result is still on screen', /It is a de-word\./.test(m.el.textContent), m.el.textContent.slice(0, 200));
     check('…the card is not done', !useStore.getState().feedDone[card.key]);
     check('…and the reader has not been moved on', dones.length === 0, `${dones.length} advances`);
     const cont = button(m.el, 'Continue');
@@ -540,6 +543,23 @@ section('an answered question whose save failed keeps the answer and sends it ag
         && sent[1].result?.answer === sent[0].result?.answer, JSON.stringify(sent));
     check('…and only then is the card done and the reader moved on', useStore.getState().feedDone[card.key] === true && dones.length === 1,
         `done ${useStore.getState().feedDone[card.key]}, advances ${dones.length}`);
+    m.unmount();
+}
+
+// Last: the answer it leaves behind would be sent again in any section after it.
+section('an answer with no reply waits: its card is done, and says so');
+{
+    reset();
+    respond = offline;
+    const dones = [];
+    const card = { ...common, key: 'fi-lost', kind: 'lesson', feedItemId: 43, partIndex: 1, partCount: 1, partTitle: 'De en het', markdown: 'Body text.', degraded: false, source: 'generated' };
+    const m = globalThis.__mount('lesson', card, (k) => dones.push(k));
+    await click(button(m.el, 'Got it, continue'));
+    await flush();
+    check('it was sent once', sent.length === 1, `${sent.length} sends`);
+    check('the card is done and the reader moved on', useStore.getState().feedDone[card.key] === true && dones.length === 1, `advances ${dones.length}`);
+    check('…with no error toast', errorToasts().length === 0, JSON.stringify(errorToasts()));
+    check('…and the note that it is not saved yet', m.el.textContent.includes('Not saved yet'), m.el.textContent.slice(0, 200));
     m.unmount();
 }
 

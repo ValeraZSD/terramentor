@@ -10,6 +10,7 @@ import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
 import type { WaitingAnswer } from './offline/answerStore';
 import { readServerClock } from './offline/serverClock';
+import { noteTopic } from './offline/topicNames';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
@@ -895,6 +896,11 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
 // One presentation of an answer's id (`utils/attemptId.ts`), named here for every caller.
 export { newAttemptId };
 
+function noteCardTopics<C extends ProjectFlashcard>(cards: C[]): C[] {
+    for (const c of cards) noteTopic(c.node_id, c.node_uuid);
+    return cards;
+}
+
 /** This window's name on the task feed: a message it rewrote comes back
  *  announced with it, and `streamTaskList` drops that echo here. */
 const WINDOW_ID = newAttemptId();
@@ -974,7 +980,8 @@ export const api = {
     purgeDeleted: (table: DeletedItem['table'], id: number) => request<{ removed: boolean }>(`/deleted/${table}/${id}`, { method: 'DELETE' }),
 
     // Nodes
-    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
+    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`)
+        .then((nodes) => { for (const n of nodes) noteTopic(n.id, n.uuid); return nodes; }),
     /** The rows by name only, for the creation screen's tree. */
     getNodeTitles: (projectId: number) => request<NodeTitle[]>(`/projects/${projectId}/nodes?shape=titles`),
     /** A topic's Overview (a note's Material) and notes, which the outline leaves out. */
@@ -1298,7 +1305,7 @@ export const api = {
         request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards`),
 
     getDueFlashcards: (projectId: number) =>
-        request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards/due`),
+        request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards/due`).then(noteCardTopics),
 
     // ---- deck projects ------------------------------------------------------
     //
@@ -2508,7 +2515,10 @@ export const api = {
             params.set('practice', String(practice.nodeId));
             params.set('rounds', String(practice.rounds));
         }
-        return request<FeedResponse>(`/feed?${params.toString()}`);
+        return request<FeedResponse>(`/feed?${params.toString()}`).then((page) => {
+            for (const [id, uuid] of Object.entries(page.topics ?? {})) noteTopic(Number(id), uuid);
+            return page;
+        });
     },
 
     // A finished or skipped topic's lesson written again (or, with none kept,
@@ -2649,7 +2659,7 @@ export const api = {
             { method: 'POST', body: JSON.stringify({ metCount, ...(timing ? { timing } : {}) }) },
         ),
 
-    getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due'),
+    getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due').then(noteCardTopics),
 
     /** The ledger behind the feed header's chips — see server/today.js. */
     getTodayActivity: (date?: string) =>

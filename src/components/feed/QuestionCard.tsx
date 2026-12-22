@@ -10,7 +10,7 @@ import { Button } from '../ui/Button';
 import ReportItem, { FLAG_FLOAT_XS, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useReportOn } from '../../utils/itemReportStore';
-import { useKeptFeedAnswer } from '../../utils/keptAnswers';
+import { shownAnswer, useKeptFeedAnswer } from '../../utils/keptAnswers';
 import { KeptNote } from '../ConnectionLine';
 import { useAnswerClock } from '../../hooks/useAnswerClock';
 import type { AnswerTiming } from '../../utils/answerClock';
@@ -59,7 +59,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     // no answer): the card shows it again on a remount, with the note, until
     // it is sent (`utils/keptAnswers.ts`).
     const kept = useKeptFeedAnswer(card.key, card.question.uuid);
-    const [graded, setGraded] = useState<GradedAnswer | null>(() => (kept?.shown as GradedAnswer | undefined) ?? null);
+    const [graded, setGraded] = useState<GradedAnswer | null>(() => shownAnswer<GradedAnswer>(kept));
     // One answer on this card is one attempt: a retry of its save sends the
     // same id, so an answer that was stored and only lost its reply counts once.
     const [attemptId] = useState(() => kept?.id ?? newAttemptId());

@@ -42,13 +42,20 @@ const pause = (failures: number) => Math.min(LONGEST_PAUSE_MS, 5_000 * 2 ** Math
 const KNOWN_FROM: Partial<Record<WaitingAnswer['kind'], number>> = { rating: 2, undo: 2 };
 const NEWEST = 2;
 /** Kinds whose refusal the learner is not told of: a round of guesses, or minutes, that count nowhere. */
-const QUIET = new Set<WaitingAnswer['kind']>(['pre-questions', 'study-time']);
+export const QUIET: ReadonlySet<WaitingAnswer['kind']> = new Set<WaitingAnswer['kind']>(['pre-questions', 'study-time']);
 
 const listeners = new Set<(s: Settled) => void>();
 /** Told once for every answer that is settled, whichever screen or pass sent it. */
 export function onAnswerSettled(fn: (s: Settled) => void): () => void {
     listeners.add(fn);
     return () => { listeners.delete(fn); };
+}
+
+const unkept = new Set<(answer: WaitingAnswer) => void>();
+/** Told of an answer that waits and that this device would not store: it lasts as long as the page. */
+export function onAnswerUnkept(fn: (answer: WaitingAnswer) => void): () => void {
+    unkept.add(fn);
+    return () => { unkept.delete(fn); };
 }
 
 // ---- one send -------------------------------------------------------------------
@@ -103,6 +110,8 @@ async function send(a: WaitingAnswer, keepalive = false): Promise<Sent> {
 /** Out of the store before anyone is told: whoever is told may read it. The disk is not waited for: an answer still on it is sent again. */
 function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome !== 'recorded' && sent.outcome !== 'refused') return;
+    // Taken back while it was on its way: its refusal is nobody's business now.
+    if (sent.outcome === 'refused' && !isHeld(answer.id)) return;
     if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
     else void writeAnswer({ ...answer, refused: messageOf(sent.error) });
     for (const l of listeners) try { l({ answer, watched, ...sent }); } catch (e) { console.error('[answers] a listener failed:', e); }
@@ -136,7 +145,12 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
     if (!down) onFirstSend(answer.id, true);
     // A disk that is slow to say so does not keep the learner: the first copy is there.
     const stored = inTime(writeAnswer(answer), () => hasFirstCopy(answer.id));
-    if (down) return { saved: false, stored: await stored };
+    const waits = async (): Promise<Given<T>> => {
+        const kept = await stored;
+        if (!kept && !QUIET.has(answer.kind)) for (const l of unkept) l(answer);
+        return { saved: false, stored: kept };
+    };
+    if (down) return waits();
     sending.add(answer.id);
     let watched = true;
     const whole = send(answer, keepalive).then((sent) => {
@@ -152,7 +166,7 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
     if (sent?.outcome === 'recorded') return { saved: true, reply: sent.reply as T };
     if (sent?.outcome === 'refused') throw sent.error;
     onFirstSend(answer.id, false);
-    return { saved: false, stored: await stored };
+    return waits();
 }
 
 // ---- what waits -----------------------------------------------------------------
