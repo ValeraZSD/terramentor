@@ -467,6 +467,9 @@ export async function choosePhotos(topicTitle, examples, { signal, answered } = 
  *  never holds the others back nor costs a call in every run. */
 const markFailures = new Map();
 const MARK_TRIES = 3;
+/** This many photos in a row whose model gave no answer end a run's marks pass:
+ *  it is down or refuses the key, and each further call may wait out its timeout. */
+const MARK_DOWN = 3;
 const failuresOf = (r) => { const f = markFailures.get(r.id); return f?.hash === r.hash ? f.n : 0; };
 
 /** True only when the vision job's model is known to see images ('yes'), for
@@ -685,7 +688,7 @@ async function findForTopic(projectId, node, run) {
  * `searched` is called once the run needs the archive no more, so the next
  * course's search starts while this one's photos are marked.
  */
-async function runPhotos(projectId, { nodeIds = null, controller, handle, searched } = {}) {
+async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller, handle, searched } = {}) {
     const started = performance.now();
     const project = stmt('SELECT id, name, description FROM live_projects projects WHERE id = ?').get(projectId);
     const run = {
@@ -812,10 +815,13 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle, search
         // MAX_MARKED_BESIDE other photos of the course not marked yet (kept
         // before marks existed, or a call failed last time), so no photo is
         // left out for good and a search for one topic stays short.
-        // A run the archive paused marks nothing: the next run does it.
-        if (marking && outcome === 'done' && !run.signal.aborted) {
+        // A run the archive paused marks only the photos an earlier run left to
+        // it, which need no search: that run is over, and no other owes them.
+        const paused = outcome === 'busy';
+        if (marking && (outcome === 'done' || (paused && markNodes.length)) && !run.signal.aborted) {
             const lang = getProjectLanguage(projectId);
-            const first = new Map(nodes.map((n, i) => [n.id, i]));
+            // The topics searched, then those whose marks an earlier run left to this one.
+            const first = new Map([...new Set([...(paused ? [] : nodes.map(n => n.id)), ...markNodes])].map((id, i) => [id, i]));
             const waiting = stmt(`SELECT p.* FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
                 WHERE n.project_id = ? AND p.status = 'found' AND p.hash IS NOT NULL AND p.marks IS NULL
                 ORDER BY p.node_id, p.position, p.id`).all(projectId);
@@ -823,7 +829,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle, search
             // in study order (the sort is stable): the cut below takes from the end.
             const own = waiting.filter(r => first.has(r.node_id) && failuresOf(r) < MARK_TRIES)
                 .sort((a, b) => failuresOf(a) - failuresOf(b) || first.get(a.node_id) - first.get(b.node_id));
-            const beside = waiting.filter(r => !first.has(r.node_id) && failuresOf(r) < MARK_TRIES)
+            const beside = paused ? [] : waiting.filter(r => !first.has(r.node_id) && failuresOf(r) < MARK_TRIES)
                 .sort((a, b) => failuresOf(a) - failuresOf(b)).slice(0, MAX_MARKED_BESIDE);
             const todo = [...own, ...beside].slice(0, MAX_MARKED);
             // The photos found become cards now: no lesson waits on the marks.
@@ -834,7 +840,14 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle, search
                 AND p.node_id IN (SELECT id FROM live_nodes nodes)`;
             const stillOwed = stmt(`SELECT 1 ${owed}`);
             const save = stmt(`UPDATE node_photos SET marks = ?, marked_by = ? WHERE id IN (SELECT p.id ${owed})`);
-            for (let i = 0; i < todo.length && !run.signal.aborted; i++) {
+            let down = 0;
+            for (let i = 0; i < todo.length && !run.signal.aborted && down < MARK_DOWN; i++) {
+                // Look again was pressed on a topic: its search goes first, and
+                // the run that makes it marks the photos left here.
+                if (state?.followUp) {
+                    state.followUp.markNodes = [...new Set(todo.slice(i).map(r => r.node_id))];
+                    break;
+                }
                 const pct = 80 + Math.round((i / todo.length) * 20);
                 handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found · marking ${i + 1} of ${todo.length}` });
                 const owedNow = () => !!stillOwed.get(todo[i].id, todo[i].hash);
@@ -843,12 +856,14 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle, search
                 const result = await inVisionTurn(run.signal, () => markPhoto(todo[i], { lang, signal: run.signal, live: owedNow }));
                 // A failed call leaves the photo unmarked, for a later run. One
                 // whose topic went meanwhile is skipped, with no failure counted.
-                if (!result) {
+                if (!result?.marks) {
                     if (!owedNow()) continue;
+                    down = result?.down ? down + 1 : 0;
                     markFailures.set(todo[i].id, { hash: todo[i].hash, n: failuresOf(todo[i]) + 1 });
                     run.stats.markFailed++;
                     continue;
                 }
+                down = 0;
                 markFailures.delete(todo[i].id);
                 // Its topic deleted while it was marked: nothing is written, nor counted.
                 if (!save.run(JSON.stringify(result.marks), JSON.stringify(result.by), todo[i].id, todo[i].hash).changes) continue;
@@ -903,7 +918,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle, search
  * the archive asks for one request at a time from each user. A run marking its
  * photos holds up no search but its own course's.
  */
-export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
+export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin } = {}) {
     projectId = Number(projectId);
     if (!getAISettings().enabled) return { started: false, reason: 'ai_off' };
     const current = running.get(projectId);
@@ -948,7 +963,7 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
     }
     let searched;
     const searchOver = new Promise((r) => { searched = r; });
-    const p = chain.then(() => runPhotos(projectId, { nodeIds, controller, handle, searched }))
+    const p = chain.then(() => runPhotos(projectId, { nodeIds, markNodes, controller, handle, searched }))
         .then((result) => {
             if (!nodeIds && result) {
                 lastRuns.set(projectId, { outcome: result.outcome, topics: result.topics, found: result.found });
@@ -968,7 +983,7 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
             if (!next?.ids.size) return;
             // A follow-up that cannot start (AI turned off meanwhile, the task
             // list refused it) leaves nothing marked as waiting.
-            if (!startPhotos(projectId, { nodeIds: [...next.ids], origin: next.origin }).started) {
+            if (!startPhotos(projectId, { nodeIds: [...next.ids], markNodes: next.markNodes, origin: next.origin }).started) {
                 const unmark = stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`);
                 for (const id of next.ids) unmark.run(id);
             }

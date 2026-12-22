@@ -166,6 +166,20 @@ let markReply = null;
 let checkReply = null;
 /** ...and, when set, what a marking call waits for before it is answered. */
 let markHold = null;
+/** ...and, when set, the status it is refused with: no answer comes back at all. */
+let markDown = 0;
+/** A marking answer that says nothing of the photo's subject or of whether a
+ *  mark is needed gets both here: a subject that fills the photo, marks that are. */
+const withSubject = (text) => {
+    let reply;
+    try { reply = JSON.parse(text); } catch { return text; }
+    if (!Array.isArray(reply?.marks) || !reply.marks.length) return text;
+    const unit = reply.marks.every(m => [m.right, m.bottom, m.x, m.y].every(n => n == null || n <= 1)) ? 1 : 1000;
+    return JSON.stringify({
+        subject: { left: 0.05 * unit, top: 0.05 * unit, right: 0.95 * unit, bottom: 0.95 * unit }, ...reply,
+        marks: reply.marks.map(m => ({ needed: true, ...m })),
+    });
+};
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -212,8 +226,12 @@ const stub = createServer((req, res) => {
         calls.push({ kind, system, user, image: JSON.stringify(msgs).includes('image_url'), picture });
         let content = null;
         if (kind === 'photo_marks' && markHold) await markHold;
+        if (kind === 'photo_marks' && markDown) {
+            res.writeHead(markDown, { 'content-type': 'application/json' });
+            return res.end('{"error":{"message":"refused"}}');
+        }
         if (kind === 'photo_look') content = '{"ok": true}';
-        if (kind === 'photo_marks') content = markReply ? markReply(user) : '{"marks": []}';
+        if (kind === 'photo_marks') content = markReply ? withSubject(markReply(user)) : '{"marks": []}';
         else if (kind === 'photo_mark_check') content = checkReply ? checkReply(user) : '{"marks": []}';
         else if (kind === 'shape') content = '{"shape": "short"}';
         else if (kind === 'short') {
@@ -1597,7 +1615,7 @@ markReply = (user) => {
     }
     if (s === 'Great tit') {
         return JSON.stringify({ marks: [
-            { kind: 'box', left: 100, top: 120, right: 420, bottom: 460, label: 'Black cap' },
+            { kind: 'box', left: 100, top: 120, right: 320, bottom: 400, label: 'Black cap' },
             { kind: 'arrow', x: 640, y: 520, label: 'Yellow  breast' },
             { kind: 'circle', left: 700, top: 100, right: 820, bottom: 260, label: 'White cheek' },
             { kind: 'star', left: 10, top: 10, right: 500, bottom: 500, label: 'A star' },
@@ -1608,8 +1626,8 @@ markReply = (user) => {
         ] });
     }
     // Fractions instead of thousandths: read as fractions.
-    if (s === 'Blue tit') return JSON.stringify({ marks: [{ kind: 'box', left: 0.2, top: 0.25, right: 0.5, bottom: 0.6, label: 'Blue cap' }] });
-    if (s === 'Coal tit') return '```json\n{"marks": [{"kind": "box", "left": 300, "top": 300, "right": 600, "bottom": 600, "label": "White nape"}, {"kind": "circle", "left": 620, "top": 200, "right": 760, "bottom": 380, "label": "Black cap"}]}\n```';
+    if (s === 'Blue tit') return JSON.stringify({ marks: [{ kind: 'box', left: 0.2, top: 0.25, right: 0.4, bottom: 0.5, label: 'Blue cap' }] });
+    if (s === 'Coal tit') return '```json\n{"marks": [{"kind": "box", "left": 300, "top": 300, "right": 500, "bottom": 600, "label": "White nape", "needed": true}, {"kind": "circle", "left": 620, "top": 200, "right": 760, "bottom": 380, "label": "Black cap", "needed": true}], "subject": {"left": 50, "top": 50, "right": 950, "bottom": 950}}\n```';
     return '{"marks": []}';
 };
 checkReply = (user) => {
@@ -1643,7 +1661,7 @@ const great = marksOf(rowOf('Great tit'));
 const ARROW_TIP = [0.64, 0.52];
 const arrow = Array.isArray(great) ? great.find(m => m.kind === 'arrow') : null;
 ok('marks are kept in fractions of the photo, from the thousandths the model writes', Array.isArray(great)
-    && same(great.find(m => m.kind === 'box'), { kind: 'box', at: [0.1, 0.12, 0.42, 0.46], label: 'Black cap' }), JSON.stringify(great));
+    && same(great.find(m => m.kind === 'box'), { kind: 'box', at: [0.1, 0.12, 0.32, 0.4], label: 'Black cap' }), JSON.stringify(great));
 ok('...an arrow keeps the point the model gave as its tip, and its tail inside the photo', !!arrow && arrow.label === 'Yellow breast'
     && arrow.at[2] === ARROW_TIP[0] && arrow.at[3] === ARROW_TIP[1]
     && arrow.at.every(n => n >= 0 && n <= 1) && Math.hypot(arrow.at[0] - arrow.at[2], arrow.at[1] - arrow.at[3]) > 0.05, JSON.stringify(arrow));
@@ -1653,7 +1671,7 @@ ok('...a shape the app does not draw, a box drawn backwards, one over the whole 
         return /Black cap/.test(u) && /Yellow breast/.test(u) && /White cheek/.test(u)
             && !/A star|Backwards|The whole photo|evil\.example|Wing bar/.test(u);
     })(), checkCalls.find(c => subjectOf(c.user) === 'Great tit')?.user);
-ok('a model\'s fractions are read as fractions', same(marksOf(rowOf('Blue tit')), [{ kind: 'box', at: [0.2, 0.25, 0.5, 0.6], label: 'Blue cap' }]), rowOf('Blue tit').marks);
+ok('a model\'s fractions are read as fractions', same(marksOf(rowOf('Blue tit')), [{ kind: 'box', at: [0.2, 0.25, 0.4, 0.5], label: 'Blue cap' }]), rowOf('Blue tit').marks);
 const storedFiles = new Set(birdRows.map(r => r.hash));
 const pictureHash = (b64) => (b64 ? createHash('sha256').update(Buffer.from(b64, 'base64')).digest('hex') : null);
 ok('the second look is shown the photo WITH the marks drawn on it, not the photo as kept', checkCalls.length === 3 && checkCalls.every(c => c.image && c.picture)
@@ -1719,7 +1737,7 @@ ARCHIVE['Marked Marsh tit'] = [page(1, 'Marked marsh tit.jpg', { w: 1200, h: 100
 ARCHIVE['Marked Willow tit'] = [page(1, 'Marked willow tit.jpg', { w: 1200, h: 1000 })];
 ARCHIVE['Marked Crested tit'] = [page(1, 'Marked crested tit.jpg', { w: 1200, h: 1000 })];
 ARCHIVE['Marked Long-tailed tit'] = [page(1, 'Marked long-tailed tit.jpg', { w: 1200, h: 1000 })];
-const BOX = (label) => ({ kind: 'box', left: 200, top: 200, right: 500, bottom: 500, label });
+const BOX = (label) => ({ kind: 'box', left: 200, top: 200, right: 440, bottom: 440, label, needed: true });
 const BIB = (label) => JSON.stringify({ marks: [BOX(label)] });
 const birdMark = markReply, birdCheck = checkReply;
 let unreadable = true;
@@ -1731,7 +1749,7 @@ markReply = (user) => {
     // The list on its own, without the object around it: first a box named
     // after the whole bird (small enough to pass the size rule), then the
     // part. Only the part is a mark, so the check's "1" is it.
-    if (s === 'Crested tit') return `Here: ${JSON.stringify([{ kind: 'box', left: 200, top: 200, right: 700, bottom: 700, label: 'Crested  Tit' }, BOX(crestLabel)])}`;
+    if (s === 'Crested tit') return `Here: ${JSON.stringify([{ kind: 'box', left: 600, top: 600, right: 800, bottom: 800, label: 'Crested  Tit', needed: true }, BOX(crestLabel)])}`;
     if (s === 'Long-tailed tit') return BIB('Long tail');
     return birdMark(user);
 };
@@ -1766,7 +1784,7 @@ calls = [];
 archive.requests = [];
 if (tits.id) { await findCourse(tits.id); await settle(); }
 ok('pressing Find photos again marks the photos left unmarked, without searching the archive again',
-    same(marksOf(titOf('Marsh tit')), [{ kind: 'box', at: [0.2, 0.2, 0.5, 0.5], label: 'Black bib' }])
+    same(marksOf(titOf('Marsh tit')), [{ kind: 'box', at: [0.2, 0.2, 0.44, 0.44], label: 'Black bib' }])
     && same(marksOf(titOf('Willow tit'))?.map?.(m => m.label), ['Pale wing panel'])
     && same(marksOf(titOf('Long-tailed tit'))?.map?.(m => m.label), ['Long tail'])
     && archive.requests.length === 0 && !calls.some(c => c.kind === 'photo_choice'),
@@ -1843,7 +1861,35 @@ ok('a photo whose marking call keeps failing is sent three times at most while t
     }
     ok('both looks are shown a photo larger than the app sends as a copy 1600 px on its long side, its marks still in fractions',
         same(shown, [['photo_marks', 1600, 1000], ['photo_mark_check', 1600, 1000]])
-        && same(bigResult?.marks, [{ kind: 'box', at: [0.2, 0.2, 0.5, 0.5], label: 'Cap' }]), JSON.stringify({ shown, bigResult }));
+        && same(bigResult?.marks, [{ kind: 'box', at: [0.2, 0.2, 0.44, 0.44], label: 'Cap' }]), JSON.stringify({ shown, bigResult }));
+    // Marks in a form the app does not know (another key for the box, pixels)
+    // are an answer that cannot be read; marks it can read and turns down are not.
+    const answerTo = async (marks) => {
+        markReply = () => JSON.stringify({ marks });
+        return photoMarks?.markPhoto && bigHash ? (await photoMarks.markPhoto(bigRow).catch(() => null))?.marks ?? null : 'no photo';
+    };
+    const otherKeys = await answerTo([{ type: 'box', bbox_2d: [100, 100, 300, 300], label: 'Beak' }]);
+    const inPixels = await answerTo([{ kind: 'box', left: 1200, top: 1100, right: 1500, bottom: 1400, label: 'Beak' }]);
+    const wholeBird = await answerTo([{ kind: 'box', left: 200, top: 200, right: 440, bottom: 440, label: 'Great tit' }]);
+    ok('marks in a form the app cannot read leave the photo for a later run; readable ones it turns down mark it with none',
+        otherKeys === null && inPixels === null && same(wholeBird, []), JSON.stringify({ otherKeys, inPixels, wholeBird }));
+    // A part the model calls plain to see gets no mark, and no second look is paid for.
+    calls = [];
+    const plain = await answerTo([{ kind: 'arrow', x: 640, y: 520, label: 'Breast', needed: false }]);
+    ok('a part that is plain to see gets no mark, and no second look is made', same(plain, []) && !calls.some(c => c.kind === 'photo_mark_check'),
+        JSON.stringify({ plain, kinds: calls.map(c => c.kind) }));
+    // The model answers, only not about this photo: a refusal of its size or
+    // picture is no sign that it is down, nor is an answer that cannot be read.
+    const downWith = async (status, reply = null) => {
+        markDown = status;
+        markReply = () => reply;
+        const r = photoMarks?.markPhoto && bigHash ? await photoMarks.markPhoto(bigRow).catch(() => null) : null;
+        markDown = 0;
+        return [r?.marks, r?.down];
+    };
+    const downs = { refused: await downWith(413), key: await downWith(401), unread: await downWith(0, 'A bird.') };
+    ok('a photo the model refuses or answers in words leaves it unmarked but does not count as the model being down; a refused key does',
+        same(downs, { refused: [null, false], key: [null, true], unread: [null, false] }), JSON.stringify(downs));
     // A size on record that is not the file's (an imported course file says
     // what it likes): the arrow is still a fifth of the real photo's shorter
     // side long, measured on the photo's own 3200 x 2000 pixels.
@@ -1936,6 +1982,54 @@ choiceReply = undefined;
         .map(markLabel);
     ok('a label loses a link in any form (a scheme, a host with a path, an e-mail address) and keeps a ratio or a dotted name',
         same(linked, [null, 'Wing bar', 'Cap', 'Nape, see', 'Bib', 'Ratio 3:1 stripes', 'T.rex skull']), JSON.stringify(linked));
+    // Read back, a label is cleaned again: it must come out as it was stored.
+    const hidden = [`Cap www${zwsp}.evil.example`, 'Cap x_www.evil.example', `Bib me@evil${zwsp}.example`].map(markLabel);
+    ok('...a link hidden behind a zero-width space or an underscore goes the first time, so a stored label reads back unchanged',
+        same(hidden, hidden.map(l => (l === null ? null : markLabel(l)))) && hidden.every(l => !/evil/.test(l ?? '')), JSON.stringify(hidden));
+    const split = ['www\u200c.evil.example', 'Cap w\u200dww.evil.example'].map(markLabel);
+    ok('...and one split by a joiner goes too, while a word spelled with a joiner keeps it',
+        split.every(l => !/evil/.test(l ?? '')) && markLabel('\u0645\u06cc\u200c\u0634\u0648\u062f') === '\u0645\u06cc\u200c\u0634\u0648\u062f', JSON.stringify(split));
+    const sun = labels(cleanMarks({ marks: [{ kind: 'box', left: 100, top: 100, right: 200, bottom: 200, label: 'Great tit \u2600\ufe0f' }] }, { subject: 'Great tit' }));
+    ok('the subject\'s own name with an emoji after it is still the subject\'s name', same(sun, []), JSON.stringify(sun));
+    // Marks only where the learner needs one.
+    const { neededMarks } = shapes;
+    const need = (subject, marks) => {
+        if (!neededMarks) return 'no rule';
+        const { marks: kept, ...held } = neededMarks({ subject, marks });
+        return cleanMarks({ marks: kept }, { ...held, width: 1000, height: 1000 });
+    };
+    const part = (label, left, top, side, more) => ({ kind: 'box', left, top, right: left + side, bottom: top + side, label, needed: true, ...more });
+    const whole = { left: 100, top: 100, right: 900, bottom: 900 }, tiny = { left: 440, top: 400, right: 560, bottom: 640 };
+    const near = need(whole, [part('Head', 200, 200, 300), part('Eye ring', 300, 300, 60), part('Leg', 400, 700, 100, { needed: undefined })]);
+    ok('on a subject that fills the photo a large part gets no mark, nor one not said to be needed; a small one keeps its box',
+        same(near, [{ kind: 'box', at: [0.3, 0.3, 0.36, 0.36], label: 'Eye ring' }]), JSON.stringify(near));
+    const far = need(tiny, [part('Spots', 450, 480, 100), part('Throat', 460, 410, 50)]);
+    const [tailX, tailY, tipX, tipY] = far?.[0]?.at ?? [];
+    ok('on a small subject nothing is drawn over it: one arrow, from outside it, to the part\'s middle',
+        far.length === 1 && far[0].kind === 'arrow' && tipX === 0.5 && tipY === 0.53
+        && (tailX < 0.44 || tailX > 0.56 || tailY < 0.4 || tailY > 0.64), JSON.stringify(far));
+    // A long subject, one in the middle and one in a corner: the arrow never lies along them.
+    const outside = ([x, y], s) => x < s.left / 1000 || x > s.right / 1000 || y < s.top / 1000 || y > s.bottom / 1000;
+    const subjects = [
+        [{ left: 100, top: 400, right: 900, bottom: 600 }, part('Fin', 330, 480, 40)],
+        [{ left: 300, top: 300, right: 700, bottom: 700 }, part('Navel', 480, 480, 40)],
+        [{ left: 0, top: 0, right: 450, bottom: 450 }, part('Tip', 20, 20, 50)],
+    ];
+    const tails = subjects.map(([s, m]) => { const a = need(s, [m])?.[0]; return [a?.kind, a?.at, !!a && outside(a.at, s)]; });
+    ok('...also when the subject is long, central or in a corner: the arrow starts outside it', tails.every(t => t[0] === 'arrow' && t[2]), JSON.stringify(tails));
+    const mixed = need({ left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 }, [part('Eye ring', 300, 300, 60)]);
+    ok('a subject given in fractions beside marks in thousandths is read by its own numbers', mixed?.[0]?.kind === 'box', JSON.stringify(mixed));
+    const dot = need(whole, [part('Eye', 300, 300, 12, { needed: 'true' })]);
+    ok('a part too small for an outline gets an arrow', dot?.[0]?.kind === 'arrow', JSON.stringify(dot));
+    ok('an answer that says no part needs a mark is read, not asked again', shapes.readableMarks?.([{ label: 'Head', needed: false }]) === true);
+    const lost = need(undefined, [part('Spots', 450, 480, 100)]);
+    ok('...and so when the answer does not say where the subject is', lost?.[0]?.kind === 'arrow', JSON.stringify(lost));
+    // Two words that differ only in their vowel signs: nose and tip.
+    const vowels = labels(cleanMarks({ marks: [
+        { kind: 'box', left: 100, top: 100, right: 200, bottom: 200, label: '\u0928\u093e\u0915' },
+        { kind: 'box', left: 400, top: 400, right: 500, bottom: 500, label: '\u0928\u094b\u0915' },
+    ] }));
+    ok('two part names that differ only in a vowel sign are two parts', vowels.length === 2, JSON.stringify(vowels));
     const [nel, pu1] = [0x85, 0x91].map(c => String.fromCharCode(c));
     const c1 = markLabel(`Black${nel}cap${pu1}`);
     ok('...and a control character from the second range too', c1 === 'Black cap', JSON.stringify(c1 && [...c1].map(c => c.charCodeAt(0))));
@@ -2162,6 +2256,79 @@ if (hasMarkCol && photos?.startPhotos) {
     const asked = calls.filter(c => c.kind === 'photo_marks').map(c => subjectOf(c.user));
     ok('a photo never tried is marked before the ones whose call failed, when a run has more than one pass marks',
         photoRows(lateTopic.id)[0]?.marks === '[]' && asked[0] === 'Late bird', JSON.stringify({ first: asked.slice(0, 2), n: asked.length, late: photoRows(lateTopic.id)[0]?.marks }));
+}
+
+// Look again while the course's photos are marked: the topic is searched after
+// the photo being marked, not after all of them, and the rest are marked then.
+if (hasMarkCol && photos?.startPhotos) {
+    const { MAX_MARKED_BESIDE } = await import(B + 'photoMarks.js');
+    const busy = await create('Garden birds, look again while marking');
+    const [fullTopic, askedTopic] = topicsOf(busy.id);
+    const many = MAX_MARKED_BESIDE + 4;
+    const add = db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, status, hash, width, height)
+        VALUES (?, ?, ?, '', 'The head.', 'found', ?, 960, 600)`);
+    for (let i = 0; i < many; i++) add.run(fullTopic.id, i, `Bird ${i}`, afterRow?.hash);
+    const besideTopic = topicsOf(busy.id)[2];
+    ARCHIVE['Marked Linnet'] = [page(1, 'Marked linnet.jpg', { w: 1200, h: 900 })];
+    db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, status) VALUES (?, 0, 'Linnet', 'Marked Linnet', 'The head.', 'none')`).run(askedTopic.id);
+    choiceReply = pickFirst(1);
+    markReply = () => '{"marks": []}';
+    let letGo = () => { };
+    markHold = new Promise(r => { letGo = r; });
+    calls = [];
+    const first = photos.startPhotos(busy.id, { nodeIds: [fullTopic.id] });
+    await until(() => calls.some(c => c.kind === 'photo_marks'));
+    const again = photos.startPhotos(busy.id, { nodeIds: [askedTopic.id] });
+    markHold = null;
+    letGo();
+    await first.done;
+    await until(() => photoRows(fullTopic.id).every(r => r.marks != null), 15_000);
+    await settle();
+    const kinds = calls.map(c => c.kind);
+    const before = kinds.slice(0, kinds.indexOf('photo_choice')).filter(k => k === 'photo_marks').length;
+    ok('Look again while the course\'s photos are marked is searched after the photo being marked, not after all of them',
+        again?.queued === true && kinds.includes('photo_choice') && before === 1, JSON.stringify({ again, before, kinds }));
+    ok('...and every photo that waited is marked after it', photoRows(fullTopic.id).every(r => r.marks === '[]')
+        && photoRows(askedTopic.id)[0]?.marks === '[]', JSON.stringify([...photoRows(fullTopic.id), ...photoRows(askedTopic.id)].map(r => [r.subject, r.status, r.marks])));
+
+    // The same, but the archive stops the search asked for: the photos left to
+    // that run need no search, and no later run owes them.
+    db.prepare('UPDATE node_photos SET marks = NULL WHERE node_id = ?').run(fullTopic.id);
+    db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL, marks = NULL WHERE node_id = ?`).run(askedTopic.id);
+    markHold = new Promise(r => { letGo = r; });
+    calls = [];
+    const second = photos.startPhotos(busy.id, { nodeIds: [fullTopic.id] });
+    await until(() => calls.some(c => c.kind === 'photo_marks'));
+    photos.startPhotos(busy.id, { nodeIds: [askedTopic.id] });
+    archive.busy = 2;
+    markHold = null;
+    letGo();
+    await second.done;
+    // Kept once the first run is over, so it is not among the photos left to the next.
+    if (besideTopic) add.run(besideTopic.id, 9, 'Bystander', afterRow?.hash);
+    await until(() => photoRows(fullTopic.id).every(r => r.marks != null), 15_000);
+    await settle();
+    ok('...and when the archive stops that search, they are marked all the same, and no other', archive.busy < 2 && besideTopic
+        && photoRows(besideTopic.id).at(-1)?.marks == null
+        && photoRows(askedTopic.id)[0]?.status === 'none' && photoRows(fullTopic.id).every(r => r.marks === '[]'),
+        JSON.stringify({ busy: archive.busy, rows: [...photoRows(fullTopic.id), ...photoRows(askedTopic.id)].map(r => [r.subject, r.status, r.marks]) }));
+    archive.busy = 0;
+}
+
+// A model that answers no call at all is not asked about every photo.
+if (hasMarkCol && photos?.startPhotos) {
+    const down = await create('Garden birds, the model is down');
+    const [topic] = topicsOf(down.id);
+    const add = db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, status, hash, width, height)
+        VALUES (?, ?, ?, '', 'The head.', 'found', ?, 960, 600)`);
+    for (let i = 0; i < 6; i++) add.run(topic.id, i, `Down ${i}`, afterRow?.hash);
+    markDown = 401;
+    calls = [];
+    const result = await photos.startPhotos(down.id, { nodeIds: [topic.id] }).done;
+    markDown = 0;
+    const tried = new Set(calls.filter(c => c.kind === 'photo_marks').map(c => subjectOf(c.user)));
+    ok('three photos in a row whose call failed end the marks pass: the rest wait for a later run', tried.size === 3 && result?.markFailed === 3,
+        JSON.stringify({ tried: [...tried], failed: result?.markFailed }));
 }
 
 // One course's photos being marked hold up no other course's search; its
