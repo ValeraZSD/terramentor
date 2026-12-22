@@ -8,8 +8,10 @@
 //
 // A rating is taken once, by the entry's id (`recordOnce`, surface
 // 'card_rating'), and taken back by that id (`undo_answer`), whichever of the
-// two arrives first. The id is all an undo knows: a rating once sent without it
-// is sent again under it, which finds that review by its stamp, before its undo.
+// two arrives first. The id is all such an undo knows: a rating once sent
+// without it is sent again under it, which finds that review by its stamp,
+// before its undo. A page that takes its rating back without the id
+// (`undo_of`, server/cardWrite.js) finds it by `stamp`, the time in its body.
 
 import db from './database.js';
 import { ANSWER_ID, answerId, answerIs, answerMs } from './answerTime.js';
@@ -61,17 +63,19 @@ function rate(id, body) {
 
         const ms = freeMoment(card, answerMs());
         const at = new Date(ms).toISOString();
+        const stamp = typeof body.last_reviewed === 'string' ? body.last_reviewed : undefined;
         if (isNewest(card, ms)) {
-            const written = writeCard(card.id, scheduleAfter(card, rating, ms));
+            const written = writeCard(card.id, scheduleAfter(card, rating, ms), { evidence: false });
             if (written.status !== 200) throw new Refusal(written);
             const { undo_review: _, ...before } = srsSnapshot(card);
-            return { review: appReview(card.id, at).uuid, at, before };
+            return { review: appReview(card.id, at).uuid, at, stamp, before };
         }
-        const review = reviewUuidStmt.get(placeReview(card, rating, ms)).uuid;
-        // As in cardWrite.js: a rating that was taken stands, whatever the estimate does.
-        try { recordCardEvidence(card.id); } catch (err) { console.error('[cards] mastery evidence failed:', err.message); }
-        return { review, at };
+        return { review: reviewUuidStmt.get(placeReview(card, rating, ms)).uuid, at, stamp };
     }, subject);
+    // Only now: the evidence asks the stored name whether a rating was dated here
+    // (server/cardEvidence.js). As in cardWrite.js, a rating that was taken stands
+    // whatever the estimate does, and one it missed is counted with the next.
+    try { recordCardEvidence(id); } catch (err) { console.error('[cards] mastery evidence failed:', err.message); }
     return asItStands(id);
 }
 

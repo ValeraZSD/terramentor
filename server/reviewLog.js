@@ -112,6 +112,16 @@ export function appReview(cardId, stamp) {
     return db.prepare(`SELECT * FROM review_log WHERE card_id = ? AND source = 'app' AND reviewed_at = ? ORDER BY id DESC LIMIT 1`).get(cardId, at) ?? null;
 }
 
+/**
+ * The in-app review of `card` a page means by `stamp`, or null: the one logged
+ * under it, or one the page sent late (server/lateRating.js), which is logged
+ * under the server's time and keeps the page's beside its name.
+ */
+export function reviewSentAs(card, stamp) {
+    return appReview(card.id, stamp) ?? db.prepare(`SELECT r.* FROM answer_attempts a JOIN review_log r ON r.uuid = json_extract(a.outcome, '$.review')
+        WHERE a.surface = 'card_rating' AND a.subject = ? AND json_extract(a.outcome, '$.stamp') = ?`).get(`card|${card.uuid}|`, String(stamp)) ?? null;
+}
+
 /** Has this exact rating (by its `last_reviewed` stamp) already been logged? */
 export const hasAppReview = (cardId, stamp) => appReview(cardId, stamp) !== null;
 
