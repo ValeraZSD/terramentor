@@ -62,7 +62,7 @@ globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) 
 
 await import(pathToFileURL(out).href);
 const { React, createRoot, act, MemoryRouter, Shell, storeSaw, RouteChunk, preloadRouteChunk, swap, screenOf, navigate } = globalThis.__harness;
-const { swapScreen, trackRead, revealFirstScreen, HOLD_CAP_MS, FIRST_SCREEN_CAP_MS } = swap;
+const { swapScreen, trackRead, revealFirstScreen, HOLD_CAP_MS, FIRST_SCREEN_CAP_MS, UPDATED_SCREEN_CAP_MS } = swap;
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -375,6 +375,21 @@ console.log('\n--- opening the app ---');
     await advance(40);
     check(`a start that never draws is shown at the cap (${FIRST_SCREEN_CAP_MS} ms), never kept hidden`,
         early && !html.hasAttribute('data-first-screen'));
+
+    // After an update the film covers the wait, so it stays until the stream's
+    // cards are there. An ordinary start has nothing to show meanwhile, and the
+    // line saying the feed is being built is better than an empty window.
+    const building = '<div><main><div data-feed-building=""></div></main></div>';
+    appRoot.innerHTML = building;
+    revealFirstScreen();
+    await advance(60);
+    check('an ordinary start shows the feed being built', !html.hasAttribute('data-first-screen'));
+    revealFirstScreen(UPDATED_SCREEN_CAP_MS);
+    await advance(FIRST_SCREEN_CAP_MS + 500);
+    check('after an update the film stays while the feed is being built', html.getAttribute('data-first-screen') === 'pending');
+    appRoot.innerHTML = '<div><main><h1>Today</h1></main></div>';
+    await advance(60);
+    check('...and leaves once its cards are there', !html.hasAttribute('data-first-screen'));
 }
 
 // The harness above wires the pieces the way the app does; these pin that the
@@ -391,6 +406,7 @@ console.log('\n--- the app is wired to it ---');
     check('every request goes through the read counter, with its full address',
         /return trackRead\(sendRequest<T>\(url, options\), options\?\.method, `\$\{BASE\}\$\{url\}`\)/.test(api) && /const BASE = '\/api'/.test(api));
     check('the app starts hidden until its first screen is whole', /revealFirstScreen\(/.test(src('src/main.tsx')));
+    check('the feed being built carries the mark the film waits on', /data-feed-building/.test(src('src/components/feed/BuildingFeed.tsx')));
     const css = src('src/index.css');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);
     check('...hidden by opacity alone, so a field can still take focus and a click still lands',

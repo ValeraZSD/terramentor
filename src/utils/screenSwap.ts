@@ -105,7 +105,8 @@ export const FIRST_SCREEN_CAP_MS = 1500;
  * "Whole" is the move's test plus something drawn at all: before the app
  * knows whether a password or the welcome comes first it draws nothing.
  * Resolves when it is shown. `cap`: longer when something else is on view
- * meanwhile (the film of an update).
+ * meanwhile (the film of an update), and then the stream's cards are waited
+ * for too: the film must not leave to show a spinner.
  */
 export function revealFirstScreen(cap = FIRST_SCREEN_CAP_MS): Promise<void> {
     const root = document.documentElement;
@@ -113,11 +114,13 @@ export function revealFirstScreen(cap = FIRST_SCREEN_CAP_MS): Promise<void> {
     const done = new Promise<void>((resolve) => { shown = resolve; });
     const reveal = () => { root.removeAttribute('data-first-screen'); shown(); };
     const started = performance.now();
+    const covered = cap > FIRST_SCREEN_CAP_MS;
     let quiet = 0;
     const check = () => {
         if (performance.now() - started >= cap) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
-        quiet = !drawn || readsOpenSince(0) > 0 || screenBusy('#root') ? 0 : quiet + 1;
+        const building = covered && !!document.querySelector('#root [data-feed-building]');
+        quiet = !drawn || building || readsOpenSince(0) > 0 || screenBusy('#root') ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
         setTimeout(check, CHECK_MS);
     };
