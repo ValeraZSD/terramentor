@@ -876,6 +876,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The model a message sent now goes to, for async code that must read it late. */
     const chatModelRef = useRef<ModelIdentity | null>(null);
     chatModelRef.current = status?.chatModel ?? null;
+    /** Until the first answer only: a later check that fails must not move the title. */
     const [statusLoading, setStatusLoading] = useState(true);
 
     const abortRef = useRef<AbortController | null>(null);
@@ -1097,7 +1098,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (!open) return;
         let alive = true;
         const check = () => {
-            setStatusLoading(true);
             const asked = api.getAIStatus({ fresh: freshCheckOwed.current });
             freshCheckOwed.current = false;
             asked

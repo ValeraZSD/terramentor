@@ -629,6 +629,20 @@ section('a stopped question too long for its record is still offered again');
     }
 }
 
+section('a status check that keeps failing does not move the title');
+{
+    const p = page();
+    await p.mount();
+    const line = () => p.w.document.querySelector('header h2').parentElement.querySelectorAll(':scope > .text-caption[aria-hidden]').length;
+    check('the first check keeps the line under the title', line() === 1, `${line()}`);
+    check('…and it fails', await p.refuse(/\/ai\/status/));
+    check('…the line goes', line() === 0, `${line()}`);
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    check('the next check does not bring it back', line() === 0, `${line()}`);
+    check('…while it waits', await p.refuse(/\/ai\/status/));
+    p.close();
+}
+
 section('a stopped question answered elsewhere loses its card');
 {
     // The card is raised while the log ends on the stopped question; the question is then
