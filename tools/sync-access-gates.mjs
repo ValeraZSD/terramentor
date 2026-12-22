@@ -18,11 +18,16 @@
 //      gives a computer a key, connects this library, or chooses which library
 //      is kept; reading the state is not asked.
 //   4. The one sync route that takes a body from anyone takes a small one.
+//   5. A library past its size limit takes no row and no file from a computer,
+//      and takes them again once its rows are gone.
 //
 // No model calls, no network beyond 127.0.0.1.
 
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import fsp from 'node:fs/promises';
 import { createServer, request } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -34,6 +39,7 @@ process.env.SECRETS_PATH = join(scratch, 'test.secrets.json');
 process.env.HOST = '127.0.0.1';
 process.env.TERRAMENTOR_SYNC_CLIENT = '1';
 process.env.TERRAMENTOR_SYNC_NO_BROWSER = '1';
+process.env.TERRAMENTOR_SYNC_MAX_LIBRARY_MB = '32';
 delete process.env.AUTH_ALLOW_OPEN_REMOTE;
 delete process.env.TERRAMENTOR_DESKTOP;
 delete process.env.TERRAMENTOR_EXTENSION;
@@ -44,6 +50,7 @@ const { createApp } = await import(B + 'app.js');
 const auth = await import(B + 'auth.js');
 const { addDevice, listDevices } = await import(B + 'devices.js');
 const { startSync, stopSync } = await import(B + 'routes/sync.js');
+const { WIRE_PROTOCOL: PROTOCOL } = await import(B + 'syncWire.js');
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -70,13 +77,14 @@ await new Promise(r => server.once('listening', r));
 const port = server.address().port;
 check('this copy may connect to a server', !!startSync({ port }), true);
 
-function call(method, path, { from, cookie, host, body } = {}) {
+function call(method, path, { from, cookie, host, body, type = 'application/json', bearer, onSocket } = {}) {
     const headers = { Host: host || `127.0.0.1:${port}` };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (body !== undefined) headers['Content-Type'] = type;
     if (from) headers['X-Forwarded-For'] = from;
     if (cookie) headers.Cookie = cookie;
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
     return new Promise((resolve, reject) => {
-        const req = request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
+        const req = request({ host: '127.0.0.1', port, path, method, headers, ...(onSocket ? { agent: false } : {}) }, (res) => {
             let text = '';
             res.setEncoding('utf8');
             res.on('data', c => { text += c; });
@@ -87,10 +95,12 @@ function call(method, path, { from, cookie, host, body } = {}) {
             });
         });
         req.on('error', reject);
+        if (onSocket) req.on('socket', s => s.once('connect', () => onSocket(s)));
         if (body !== undefined) req.write(JSON.stringify(body));
         req.end();
     });
 }
+let signedIn = {};
 const asked = (r) => r.status === 403 && r.body?.reauthRequired === true;
 const PHONE = '192.168.1.20';
 const STATE = '/api/sync-client/state';
@@ -119,7 +129,34 @@ try {
         await call('GET', back({ code: 'theirs', state }), { host: '192.168.1.5:3001' });
         check('…nor does a page opened under the computer\'s network address', [claims, await waits()], [0, 'waiting']);
 
-        const real = await call('GET', back({ code: 'mine', state }));
+        // Linux as the route meets it: the table of sockets names whose each one is.
+        const { platform } = process, getuid = process.getuid, readFile = fsp.readFile;
+        const as = async (uid, q) => {
+            let table = '';
+            const hex = (n) => n.toString(16).toUpperCase().padStart(4, '0');
+            fsp.readFile = async (file, ...rest) => {
+                if (file === '/proc/net/tcp') return table;
+                if (String(file).startsWith('/proc/')) throw Object.assign(new Error('none'), { code: 'ENOENT' });
+                return readFile(file, ...rest);
+            };
+            syncBuiltinESMExports();
+            Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+            process.getuid = () => 1000;
+            try {
+                return await call('GET', back(q), { onSocket: (s) => {
+                    table = `0: 0100007F:${hex(s.localPort)} 0100007F:${hex(port)} 01 00000000:00000000 00:00000000 00000000 ${uid} 0 1`;
+                } });
+            } finally {
+                Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+                if (getuid) process.getuid = getuid; else delete process.getuid;
+                fsp.readFile = readFile;
+                syncBuiltinESMExports();
+            }
+        };
+        const other = await as(1001, { code: 'theirs', state });
+        check('another account of this computer, holding the state, cannot finish it', [other.status, claims, await waits()], [400, 0, 'waiting']);
+
+        const real = await as(1000, { code: 'mine', state });
         check('the computer\'s own browser finishes it', [real.status, claims, !!(await call('GET', STATE)).body?.connection], [200, 1, true]);
         await call('POST', '/api/sync-client/disconnect', { body: {} });
         check('(disconnected again)', await waits(), 'off');
@@ -136,7 +173,9 @@ try {
         for (const [name, path, body] of [['connect this library', 'connect', { address: STUB }], ['choose', 'choose', { keep: 'account' }], ['disconnect', 'disconnect', {}]]) {
             check(`…nor may it ${name}`, (await call('POST', `/api/sync-client/${path}`, { ...stranger, body })).status, 403);
         }
-        check('…it reads the state, and nothing began', (await call('GET', STATE, stranger)).body?.phase, 'off');
+        const read = (await call('GET', STATE, stranger)).body;
+        check('…it reads the state, and nothing began', read?.phase, 'off');
+        check('…and the screen offers it no press that would be refused', read?.mayPress, false);
         delete process.env.AUTH_ALLOW_OPEN_REMOTE;
         const mine = await call('POST', '/api/sync/connect/offer', { body: offer });
         check('the computer itself still gives one', [mine.status, typeof mine.body?.redirect], [200, 'string']);
@@ -146,7 +185,7 @@ try {
     {
         await auth.setPassword('correct horse battery');
         const login = await call('POST', '/api/auth/login', { body: { password: 'correct horse battery' } });
-        const session = { cookie: (login.setCookie.find(c => c.startsWith('sp_sid=')) || '').split(';')[0] };
+        const session = signedIn = { cookie: (login.setCookie.find(c => c.startsWith('sp_sid=')) || '').split(';')[0] };
         check('signed in', login.status, 200);
         const presses = [
             ['give a computer a key', '/api/sync/connect/offer', offer],
@@ -172,6 +211,25 @@ try {
         check('a claim of an ordinary size is read', (await claim('pc')).body?.refused, 'bad_code');
         check('one of 100 kB is refused before it is read', (await claim('x'.repeat(100_000))).status, 413);
         check('no computer was let in by any of this', listDevices().filter(d => d.via === 'sync').length, 0);
+    }
+
+    console.log('--- a full library takes nothing from a computer ---');
+    {
+        const verifier = 'v'.repeat(64), device = '00000000-0000-4000-8000-000000000001';
+        const made = await call('POST', '/api/sync/connect/offer', { ...signedIn, body: { ...offer, challenge: createHash('sha256').update(verifier).digest('base64url') } });
+        const code = new URL(made.body?.redirect ?? 'http://none/').searchParams.get('code');
+        const bearer = (await call('POST', '/api/sync/connect/claim', { body: { code, verifier, device } })).body?.key;
+        check('(a computer has its key)', typeof bearer, 'string');
+        const push = async () => { const r = await call('POST', '/api/sync/push', { bearer, body: { protocol: PROTOCOL, device, lines: [] } }); return [r.status, r.body?.refused ?? null]; };
+        const part = async () => { const r = await call('PUT', `/api/sync/file?${new URLSearchParams({ protocol: PROTOCOL, device, store: 'media', hash: 'a'.repeat(64), size: 3, offset: 0 })}`, { bearer, body: 'abc', type: 'application/octet-stream' }); return [r.status, r.body?.refused ?? null]; };
+        check('with room, a push is taken', await push(), [200, null]);
+        db.exec('CREATE TABLE filler (b BLOB)');
+        db.prepare('INSERT INTO filler VALUES (zeroblob(?))').run(33 * 1_048_576);
+        check('past the limit a push is refused as full', await push(), [507, 'library_full']);
+        check('…and a file', await part(), [507, 'library_full']);
+        db.exec('DELETE FROM filler');
+        check('its rows gone, the room is there again, though the file is as large', await push(), [200, null]);
+        db.exec('DROP TABLE filler');
     }
 } finally {
     await stopSync?.();

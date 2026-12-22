@@ -339,8 +339,9 @@ app.post('/api/sync/connect/offer', (req, res) => {
 // The Sync screen.
 // `onComputer`: the screen is on the computer itself (only there can a browser
 // open for the sign-in). `mayPress`: this session may press the rest (app.js
-// `onTheComputer`); a phone without the password reads the state only.
-const where = (req) => ({ onComputer: isLocalRequest(req), mayPress: ownerPresent(req) });
+// `onTheComputer` and `notAStranger`); a phone without the password reads the
+// state only.
+const where = (req) => ({ onComputer: isLocalRequest(req), mayPress: ownerPresent(req) && !passingStranger(req) });
 const noDriver = (req, res) => res.json({ available: false, ...where(req) });
 const withDriver = (fn) => wrap(async (req, res) => {
     if (!driver) return noDriver(req, res);
@@ -442,14 +443,15 @@ const RETURN_TEXT = {
     // "Page", not "tab": a reader who did not know the word closed the window.
     ok: [k("This computer is connected"), k("Go back to Terramentor: sync starts there. You can close this page.")],
     // The person never saw a "link": what they know is that it took a while.
-    expired: [k("Connecting took too long"), k("Nothing was changed. Go back to Terramentor and turn sync on again to start over.")],
+    expired: [k("Connecting took too long"), k("Nothing was changed. Go back to Terramentor and connect again.")],
     cancelled: [k("Not connected"), k("Nothing was changed. You can close this page.")],
     offline: [k("Not connected"), k("This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.")],
     // Busy reads as every other server that cannot be reached: not theirs, try later.
     busy: [k("Not connected"), k("The server cannot be reached right now. Nothing was changed: wait a few minutes, then try again in Terramentor.")],
     refused: [k("Not connected"), k("The server did not accept this computer. Go back to Terramentor and try again.")],
-    // "Try again": with what? In the app the way is the switch.
-    unknown: [k("Nothing to finish"), k("Terramentor on this computer was not waiting for a connection. If you started one, go back to the app and turn sync on again.")],
+    // Not "turn sync on again": on a computer the account removed, the switch
+    // is still on, and the way is the button "Connect again".
+    unknown: [k("Nothing to finish"), k("Terramentor on this computer was not waiting for a connection. If you started one, go back to the app and connect again.")],
 };
 
 // The mark above the title: a tick when connected; a plain dash when the

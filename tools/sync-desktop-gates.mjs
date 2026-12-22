@@ -1024,8 +1024,10 @@ console.log('--- a sign-up that takes a while, a reloaded tab, a busy server ---
     check('…the connected and cancelled pages say this page can be closed', [/You can close this page\./.test(pages.ok), /You can close this page\./.test(pages.cancelled)], [true, true]);
     check('a hand-over that ran out says it took too long, and names no link', [/Connecting took too long/.test(pages.expired), /\blink\b/i.test(pages.expired)], [true, false]);
     check('a busy server reads as every other "cannot be reached"', /cannot be reached right now/.test(pages.busy), true);
-    // "Try again": with what? In the app the way is the switch.
-    check('nothing to finish: it says to turn sync on again in the app', /If you started one, go back to the app and turn sync on again\./.test(pages.unknown), true);
+    // On a computer the account removed, the switch is still on: neither page may name it.
+    check('nothing to finish, or too late: it says to connect again in the app, not to turn on what may be on',
+        [/go back to the app and connect again\./.test(pages.unknown), /Go back to Terramentor and connect again\./.test(pages.expired),
+            Object.entries(pages).filter(([, p]) => /turn sync on/i.test(p)).map(([r]) => r)], [true, true, []]);
 }
 
 // ============================================================================
