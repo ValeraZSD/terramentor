@@ -1578,7 +1578,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 if (openRef.current && !abortRef.current && conversationIdRef.current === target) attachToTask(active.id);
                 else attachedRef.current.delete(active.id);
             });
-    }, [open, streaming, chatTasks, released, loadHistory, attachToTask, switchTo]);
+        // The conversation is in the list for the turn left above: coming back
+        // to it is what follows it then.
+    }, [open, streaming, chatTasks, released, conversationId, loadHistory, attachToTask, switchTo]);
 
     // And a global turn that already FAILED while nobody was watching. The
     // question comes off the screen with the failure (the server drops an
@@ -1658,7 +1660,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 }
                 setTurnError({ message: storedError(failed) || tr("The answer could not be written."), failure: failed.failure ?? null, text: question, keptIn: 'chat', picked: !!failed.meta?.picked, stopped: failed.failure?.interrupted === true, noModel: failed.failure?.noModel === true });
             });
-    }, [open, streaming, chatTasks, loadHistory, conversationId, tr]);
+    }, [open, streaming, chatTasks, released, loadHistory, conversationId, tr]);
 
     // A stopped turn's card holds only while the log still ends on its question:
     // history read since that shows an answer after it (the question asked again

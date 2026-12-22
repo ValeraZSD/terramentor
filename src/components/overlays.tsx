@@ -108,11 +108,26 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
     );
 }
 
+/** A dialog on its way: said, and taken back with Escape, Back or a press beside it. */
+function DialogOnItsWay({ onClose }: { onClose: () => void }) {
+    const { t } = useTranslation();
+    const ref = useRef<HTMLDivElement>(null);
+    useDialogFocus(true, ref, { onEscape: onClose });
+    return (
+        <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Loading…")} className="fixed inset-0 z-[55] flex items-center justify-center safe-p-4 outline-none">
+            <div className="absolute inset-0 bg-black/60 dark:bg-black/80" onClick={onClose} aria-hidden="true" />
+            <p className="relative flex items-center gap-3 px-5 py-4 rounded-xl shadow-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> {t("Loading…")}
+            </p>
+        </div>
+    );
+}
+
 export const AssistantDrawer = overlay<ComponentProps<Assistant>>(assistant, p => ({ open: p.open, close: p.onClose }), p => <AssistantOnItsWay {...p} />);
-export const MasteryGateModal = overlay<ComponentProps<Mastery>>(mastery, p => ({ open: p.isOpen, close: p.onClose }));
-export const PlacementModal = overlay<ComponentProps<Placement>>(placement, p => ({ open: p.isOpen, close: p.onClose }));
-export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }));
-export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }));
+export const MasteryGateModal = overlay<ComponentProps<Mastery>>(mastery, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const PlacementModal = overlay<ComponentProps<Placement>>(placement, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 
 /** Waits for a selection, not a press: nobody is kept waiting, so nothing is
  *  said when it is late. A first selection made before its code asks for it. */

@@ -268,6 +268,45 @@ async function droppedTurn(p, question, taskId) {
     p.close();
 }
 {
+    // The turn fails while the panel waits to follow it again: the failure is raised, not
+    // passed over because its id was still held.
+    const p = page({ tasks: [{ id: 't6', kind: 'today_chat', status: 'running', createdAt: '2026-11-20T10:00:00Z', meta: { conversationId: 7, message: 'make it dark' } }] });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+    const history = async (rows) => { while (await p.answer(/\/ai\/conversations\/7\/messages$/, json(rows))) { /* every reload */ } };
+    await history([msg(41, 'user', 'make it dark')]);
+    const s = p.stream();
+    await p.answer(/\/tasks\/t6\/stream$/, s.response);
+    await s.close();
+    await history([msg(41, 'user', 'make it dark')]);
+    await p.act(async () => { p.useStore.setState({ aiTasks: [{ id: 't6', kind: 'today_chat', status: 'error', error: 'It broke.', createdAt: '2026-11-20T10:00:00Z', meta: { conversationId: 7, message: 'make it dark' } }] }); await settle(); });
+    await history([]);
+    for (const t = Date.now(); !p.button(/^Try again/) && Date.now() - t < 5000;) { await p.act(async () => { await new Promise(r => setTimeout(r, 100)); }); await history([]); }
+    check('dropped follow, then the turn failed: the question is back with Try again', !!p.button(/^Try again/) && p.text().includes('make it dark'), p.text().slice(-200));
+    p.close();
+}
+{
+    // Another conversation opened while the running one was being read: the turn is
+    // followed when the reader comes back to it.
+    const list = [conv(7, 'Colours'), conv(9, 'Waves')];
+    const p = page({ tasks: [{ id: 't7', kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
+    const go = async (name) => { await p.fire(p.button(/^Conversations$/), 'click'); await p.answer(/\/ai\/conversations$/, json(list)); await p.fire(p.button(name), 'click'); };
+    const history = async () => {
+        for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark')]))
+            || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'user', 'hello'), msg(52, 'assistant', 'Hi.')]));
+    };
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json(list));
+    await go(/Waves/);
+    await history();
+    const follows = () => p.requests.filter(q => /\/tasks\/t7\/stream$/.test(q.url)).length;
+    check('left before its history came: not followed over another conversation', follows() === 0, `${follows()} requests`);
+    await go(/Colours/);
+    await history();
+    check('…and followed on coming back', follows() === 1, `${follows()} requests`);
+    p.close();
+}
+{
     // History alone is never fresh: an old answer only states what it did.
     const p = page();
     await p.mount();
@@ -688,6 +727,21 @@ if (!BASE) {
     await p.act(async () => { await settle(); });
     check('closed, focus is back on the button that opened it', p.w.document.activeElement === opener, p.w.document.activeElement?.outerHTML.slice(0, 80));
     o.close(); p.close();
+}
+if (!BASE) {
+    section('a dialog pressed before its code is here says so and can be taken back');
+    const p = page();
+    const arrive = heldFonts(p);
+    let closed = 0;
+    const o = p.mountOverlay('AnkiImportModal', { open: true, onClose: () => { closed++; }, onImported: () => { } });
+    await p.act(async () => { await settle(); });
+    const dialog = p.w.document.querySelector('[role="dialog"]');
+    check('it says it is loading, with focus in it', /Loading/.test(dialog?.textContent ?? '') && !!dialog?.contains(p.w.document.activeElement));
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); });
+    check('…and Escape takes the press back', closed === 1, `${closed} times`);
+    o.close();
+    await arrive();
+    p.close();
 }
 if (!BASE) {
     section('a selection made before Explain is here is not lost');
