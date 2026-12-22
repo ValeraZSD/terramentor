@@ -171,14 +171,15 @@ let markDown = 0;
 /** A marking answer that says nothing of the photo's subject or of whether a
  *  mark is needed gets both here: a subject that fills the photo, marks that are. */
 const withSubject = (text, user) => {
-    const line = /^LOOK AT: (.*)$/m.exec(user)?.[1]?.slice(0, 60).replace(/\S+$/, '').trim();
+    const said = /^LOOK AT: (.*)$/m.exec(user)?.[1];
+    const line = said?.length > 20 ? said.slice(0, 60).replace(/\S+$/, '').trim() : said;
     let reply;
     try { reply = JSON.parse(text); } catch { return text; }
     if (!Array.isArray(reply?.marks) || !reply.marks.length) return text;
     const unit = reply.marks.every(m => [m.right, m.bottom, m.x, m.y].every(n => n == null || n <= 1)) ? 1 : 1000;
     return JSON.stringify({
         subject: { left: 0.05 * unit, top: 0.05 * unit, right: 0.95 * unit, bottom: 0.95 * unit }, ...reply,
-        // ...and that the lesson's line names each part, in the first words of it.
+        // ...and that the lesson's line names each part, in the first words of it (a short line whole).
         marks: reply.marks.map(m => ({ needed: true, words: line, ...m })),
     });
 };
@@ -1879,9 +1880,9 @@ ok('a photo whose marking call keeps failing is sent three times at most while t
     // answer that leaves the words out of every mark was not understood.
     const tail = (words) => ({ kind: 'arrow', x: 640, y: 520, label: 'Tail', words });
     const words = { other: await answerTo([tail('long tail')]), named: (await answerTo([tail('cap')]))?.length,
-        none: await answerTo([tail(null)]), dots: await answerTo([tail('...')]), one: (await answerTo([tail(null), { ...tail('cap'), label: 'Cap' }]))?.map?.(m => m.label) };
-    ok('a mark on a part the lesson does not name is dropped; an answer that names no part in the lesson\'s words leaves the photo for a later run',
-        same(words, { other: [], named: 1, none: null, dots: null, one: ['Cap'] }), JSON.stringify(words));
+        none: await answerTo([tail(null)]), unsaid: await answerTo([{ ...tail('cap'), needed: null }]), dots: await answerTo([tail('...')]), one: (await answerTo([tail(null), { ...tail('cap'), label: 'Cap' }]))?.map?.(m => m.label) };
+    ok('a mark on a part the lesson does not name is dropped; an answer that names no part in the lesson\'s words, or says of none whether it is needed, leaves the photo for a later run',
+        same(words, { other: [], named: 1, none: null, unsaid: null, dots: null, one: ['Cap'] }), JSON.stringify(words));
     // A part the model calls plain to see gets no mark, and no second look is paid for.
     calls = [];
     const plain = await answerTo([{ kind: 'arrow', x: 640, y: 520, label: 'Breast', needed: false }]);
@@ -2026,6 +2027,15 @@ choiceReply = undefined;
         said('\uc9c0\ubd95', '\uc9c0\ubd95\uc758 \uace1\uc120\uc744 \ubcf4\uc138\uc694.')];
     ok('...a word is matched whole where the script sets spaces, and the whole line names no one part',
         same(wholeWords, [0, 1, 0, 0, 1, 0, 1]), JSON.stringify(wholeWords));
+    const short = ['The yellow cheeks and the black cap.', '\u53cd\u308a\u8fd4\u3063\u305f\u5c4b\u6839\u3068\u8ed2\u4e0b\u306e\u7d44\u7269\u3002', 'The pale throat.'].map(l => said(l, l));
+    ok('...nor does a short line of several parts, copied whole; a line that is one part\'s name does', same(short, [0, 0, 1]), JSON.stringify(short));
+    const scripts = [
+        ['USB', '\u6ce8\u610fUSB\u63a5\u53e3\u548c\u91d1\u5c5e\u5916\u58f3\u3002'], ['30', '\u5074\u9762\u306e30\u306e\u6570\u5b57\u306b\u6ce8\u76ee\u3057\u307e\u3057\u3087\u3046\u3002'], ['USB', 'USB\ub97c \ubcf4\uc138\uc694.'],
+        ['dougong (\u6597\u62f1) bracket sets', 'The dougong (\u6597\u62f1) bracket sets under the eaves.'],
+        ['\u0e41\u0e16\u0e1a\u0e2a\u0e35\u0e40\u0e2b\u0e25\u0e37\u0e2d\u0e07\u0e17\u0e35\u0e48\u0e14\u0e49\u0e32\u0e19\u0e02\u0e49\u0e32\u0e07\u0e25\u0e33\u0e15\u0e31\u0e27', '\u0e14\u0e39\u0e41\u0e16\u0e1a\u0e2a\u0e35\u0e40\u0e2b\u0e25\u0e37\u0e2d\u0e07\u0e17\u0e35\u0e48\u0e14\u0e49\u0e32\u0e19\u0e02\u0e49\u0e32\u0e07\u0e25\u0e33\u0e15\u0e31\u0e27\u0e41\u0e25\u0e30\u0e2b\u0e31\u0e27\u0e2a\u0e35\u0e14\u0e33'],
+        ['SB', '\u6ce8\u610fUSB\u63a5\u53e3\u3002'],
+    ].map(([w, l]) => said(w, l));
+    ok('...a Latin word or a number among unspaced letters is found whole, and a name of mixed scripts or in Thai is not too long', same(scripts, [1, 1, 1, 1, 1, 0]), JSON.stringify(scripts));
     const far = need(tiny, [part('Spots', 450, 480, 100), part('Throat', 460, 410, 50)]);
     const [tailX, tailY, tipX, tipY] = far?.[0]?.at ?? [];
     ok('on a small subject nothing is drawn over it: one arrow, from outside it, to the part\'s middle',

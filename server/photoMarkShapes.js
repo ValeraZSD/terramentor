@@ -39,13 +39,16 @@ const EDGE = 0.04;
 /** How far outside a small subject an arrow starts, and the longest arrow drawn to get there. */
 const CLEAR = 0.06;
 const ARROW_LONGEST = 0.5;
-/** The longest a part's name may be in the lesson's own words. Longer is a
- *  sentence (the whole line, copied), which names no one part. */
+/** The longest a part's name may be in the lesson's own words (`lengthOf`).
+ *  Longer is a sentence, which names no one part. */
 const NAMED_MAX = 64;
-/** Scripts that set no space between words, or join endings to them (Korean),
- *  say as much in fewer characters. */
+/** ...and the longest line that may be copied whole: "The pale throat." names
+ *  one part, a longer line several. */
+const WHOLE_MAX = 24;
+/** Scripts that set no space between words, or join endings to them (Korean).
+ *  They say as much in fewer letters, so each of theirs counts for more. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-const NAMED_MAX_UNSPACED = 24;
+const UNSPACED_WEIGHT = 2.5;
 /** The way from a part to each side an arrow may come from. */
 const SIDES = Object.freeze({ left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] });
 
@@ -285,10 +288,12 @@ const onPhoto = (nums, scale) => nums.every(n => Number.isFinite(n) && n / scale
  * known kind, its numbers on the photo, a name), is empty, or says of every part that it needs none. A list with none
  * (another key for the box, pixels) was not understood: that is no answer,
  * where marks understood and turned down by `cleanMarks` are "nothing to mark".
- * Nor was one asked for the words of `shows` whose needed marks carry none:
- * `neededMarks` would drop them all, and the photo would stay unmarked for good.
+ * Nor was one that says of no mark whether it is needed, nor one asked for the
+ * words of `shows` whose needed marks carry none: `neededMarks` would drop
+ * them all, and the photo would stay unmarked for good.
  */
 export function readableMarks(list, { shows = '' } = {}) {
+    if (list.length && !list.some(m => saysNeeded(m) || m?.needed === false || m?.needed === 'false')) return false;
     const needed = list.filter(saysNeeded);
     if (shows && needed.length && !needed.some(m => wordsOf(m.words).length)) return false;
     const scale = scaleOf(list);
@@ -305,16 +310,23 @@ const saysNeeded = (m) => m?.needed === true || m?.needed === 'true';
 /** The words of a text, each as `nameKey` compares it. */
 const wordsOf = (text) => (typeof text === 'string' ? text.split(/[^\p{L}\p{M}\p{N}]+/u).map(nameKey).filter(Boolean) : []);
 
+/** A text's length in letters and digits, one of an unspaced script counted as UNSPACED_WEIGHT. */
+const lengthOf = (text) => (text.match(/[\p{L}\p{N}]/gu) || []).reduce((n, ch) => n + (UNSPACED.test(ch) ? UNSPACED_WEIGHT : 1), 0);
+
 /** True when a mark's `words`, the lesson's own for its part, stand in `shows`,
  *  the line that says what to look at: each of them, in any order. A model asked
  *  for the parts named there may still mark another (a door, a window).
  *  A word is matched whole ("ear" does not stand in "appears"); in a script
- *  that sets no spaces, anywhere in the line. Another form of a word does not
- *  count: the model is asked to copy, and a part it misnames goes unmarked. */
+ *  that sets no spaces, anywhere in the line, and a word of another script
+ *  among it ("USB") ends where that script goes on. Another form of a word does
+ *  not count: the model is asked to copy, and a part it misnames goes unmarked. */
 function namedIn(shows, words) {
     const keys = wordsOf(words);
-    if (!keys.length || words.trim().length > (UNSPACED.test(words) ? NAMED_MAX_UNSPACED : NAMED_MAX)) return false;
-    const line = nameKey(shows), there = new Set(wordsOf(shows));
+    if (!keys.length) return false;
+    const line = nameKey(shows);
+    if (lengthOf(words) > (nameKey(words) === line ? WHOLE_MAX : NAMED_MAX)) return false;
+    const apart = shows.replace(new RegExp(UNSPACED, 'gu'), ' ');
+    const there = new Set([...wordsOf(shows), ...wordsOf(apart)]);
     return keys.every(k => there.has(k) || (UNSPACED.test(k) && line.includes(k)));
 }
 
