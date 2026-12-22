@@ -51,7 +51,7 @@ export function LessonWriteFailed({ write, title, onRetry }: { write: LessonWrit
         <Button variant={retryFirst ? 'primary' : 'neutral'} onClick={retry} busy={busy}>{t("Try again")}</Button>
     );
     const setUpAI = (
-        <Button variant={retryFirst ? 'neutral' : 'primary'} onClick={() => navigate('/settings#connections')}>{t("Set up AI")}</Button>
+        <Button variant={retryFirst ? 'neutral' : 'primary'} onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>
     );
     return (
         <div className="flex-1 flex items-center justify-center px-6 py-12">

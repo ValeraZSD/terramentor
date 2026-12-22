@@ -24,8 +24,8 @@ import { useAppBack } from '../utils/appBack';
  * The Settings screen: which section is open, and how a reader moves between
  * them. The section is the address (`/settings#ai`, `#ai/labs-screen-teacher`
  * for one row in it); nothing else holds it. A page INSIDE a section
- * (`settings/SubPage.tsx`: the colours, the languages) is an address too,
- * `/settings#colours`, and is opened and left the same way, one level deeper.
+ * (`settings/SubPage.tsx`: the visuals, the records) is an address too,
+ * `/settings#visuals`, and is opened and left the same way, one level deeper.
  *
  * Two shapes, chosen by Settings' OWN width (`TWO_PANE_REM`), the way every
  * phone and tablet settings app does it:
@@ -92,7 +92,7 @@ export default function Settings() {
 
     // An address from before these pages is rewritten to where those settings
     // are now: an old section (`#data`, `#search`), or a row that has moved to
-    // an inner page since the link was made (`#general/background`).
+    // an inner page since the link was made (`#library/recently-deleted`).
     const moved = address !== '' && address !== tab;
     useEffect(() => {
         if (moved) navigate(`/settings#${address}${target ? `/${target}` : ''}`, { replace: true, state: location.state });
@@ -185,7 +185,7 @@ export default function Settings() {
                 ("contrast.", "minutes."). */}
             <div className={`max-w-4xl mx-auto pb-12 text-pretty ${narrow ? 'p-4' : 'p-6'}`}>
                 <div className={narrow ? 'mb-4' : 'mb-6'}>
-                    <h1 ref={headingRef} tabIndex={-1} data-settings-title className="text-title text-strong focus:outline-none">
+                    <h1 ref={headingRef} tabIndex={-1} className="text-title text-strong focus:outline-none">
                         {onSectionPage ? subLabel ?? tr(current.label) : tr("Settings")}
                     </h1>
                 </div>

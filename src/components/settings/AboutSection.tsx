@@ -5,7 +5,7 @@ import { useStore } from '../../store';
 import { Code2, Check, Copy, ArrowDownCircle, RefreshCw, RotateCw, Bug } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
 import Switch from '../ui/Switch';
-import { SettingNote, SettingRow } from '../ui/SettingRow';
+import { GROUP_CAPTION, SettingNote, SettingRow } from '../ui/SettingRow';
 import ReportProblemDialog from '../ReportProblemDialog';
 import { diagnosticsBlock } from '../../utils/report';
 import { copyText } from '../../utils/clipboard';
@@ -21,7 +21,7 @@ import type { UpdateChannel } from '../../types';
 // AGPL-3.0 §13 requires network users be offered it; update this if the repo moves.
 const SOURCE_URL = 'https://github.com/ValeraZSD/terramentor';
 
-/** Settings → Library & about → About: the page inside. */
+/** Settings → Library & about → About. */
 export default function AboutSection() {
     const { t: tr } = useTranslation();
     // About: identity, the update check, and the bug-report door. State is local
@@ -55,7 +55,8 @@ export default function AboutSection() {
                 requires they be offered the Corresponding Source, and the GPL's own
                 "How to Apply" section names a Source link in the interface as the
                 way a web application does it. */}
-            <section>
+            <section className="mb-section">
+                <h2 className={GROUP_CAPTION}>{tr("About")}</h2>
                 {/* `flush` + the divider classes, matching the model-tier
                     card: four rows with nothing between them read as one
                     continuous block, and "Updates" and "Found a problem?"

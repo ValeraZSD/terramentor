@@ -116,7 +116,7 @@ const SCREENS = {
         await sleep(1000);
     },
     // The palettes, the pattern grid and a switch of three long words.
-    'settings-colours': go('/settings#colours', 'Colours'),
+    'settings-colours': go('/settings#general/colours', 'Colours'),
     'card-front': cardFront,
     'card-answer': async (page, ctx) => {
         await cardFront(page, ctx);
@@ -145,7 +145,7 @@ const SCREENS = {
     'new-course-form': STATES['new-course-form'],
     // A pattern chosen, for its slider rows. Last: the pattern stays on.
     'settings-pattern': async (page, ctx) => {
-        await go('/settings#colours', 'Colours')(page, ctx);
+        await go('/settings#general/colours', 'Colours')(page, ctx);
         await page.press(byText('button', '/^Dots$/'), 'Dots');
         await page.waitFor(`document.querySelectorAll('.app-slider').length >= 3`, 'the pattern sliders');
         await sleep(500);

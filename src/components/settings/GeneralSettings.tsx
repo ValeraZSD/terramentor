@@ -6,10 +6,9 @@ import { Select } from '../ui/Field';
 import Stepper from '../ui/Stepper';
 import Slider from '../ui/Slider';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
-import { ListSection } from '../ui/List';
-import { MainPage, SubPage, SubPageRow } from './SubPage';
-import { languageLabel } from '../../i18n';
-import { ThemeCards, LanguageList } from './AppearanceControls';
+import { Explain } from '../ui/Disclosure';
+import { MainPage } from './SubPage';
+import { ThemeCards, LanguageRow } from './AppearanceControls';
 import { ColourChooser } from './ColourFields';
 import { PageBackground } from './PageBackground';
 import { NUMBER_STYLES, AUTO as NUMBER_AUTO, formatNumber } from '../../utils/numberFormat';
@@ -22,9 +21,9 @@ import { usePhoneNav } from '../../hooks/usePhoneNav';
 
 /** Settings → General: appearance, language and region. */
 export default function GeneralSettings({ active }: { active: boolean }) {
-    const { t: tr, i18n } = useTranslation();
+    const { t: tr } = useTranslation();
     // Theme, the colours and UI language are their own components (ThemeCards,
-    // ColourChooser, LanguageList), which read the store themselves.
+    // ColourChooser, LanguageRow), which read the store themselves.
     const uiScale = useStore(s => s.uiScale);
     const setUiScale = useStore(s => s.setUiScale);
     const numberFormat = useStore(s => s.numberFormat);
@@ -37,18 +36,18 @@ export default function GeneralSettings({ active }: { active: boolean }) {
 
     return (
         <>
-            {/* APPEARANCE — three rows, no paragraphs. What each
-                control does is visible the moment it is used: the
-                theme repaints the page, the accent repaints this
-                card, the size resizes the words you are reading. A
-                sentence explaining any of that is a sentence
-                describing what the reader can already see. The app
-                icon is the exception, because it is the one choice
-                whose effect is somewhere else — so it keeps its
-                line, under the palette while the icon is chosen. */}
+            {/* APPEARANCE — how the app looks, whole and in one place: light
+                or dark, its colours, what is drawn behind the page, then how
+                big it all is. Few paragraphs: what each control does is
+                visible the moment it is used. */}
             <MainPage active={active}>
                 <SettingGroup title={tr("Appearance")}>
                     <SettingRow id={settingTargetId('theme')} label={tr("Theme")} block control={<ThemeCards />} />
+                    {/* The theme answers light or dark; the colours are the
+                        other half of the same question, and the background is
+                        drawn in them. So the three are read together. */}
+                    <SettingRow id={settingTargetId('colours')} label={tr("Colours")} block control={<ColourChooser />} />
+                    <SettingRow id={settingTargetId('background')} label={tr("Background pattern or photo")} block control={<PageBackground />} />
                     {/* UI SCALE. Not a font-size preference — it moves the
                         root font size, and this app's sizes are `rem`, so
                         the interface grows as a piece instead of becoming
@@ -59,10 +58,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         with one could not be nudged back to itself with
                         the other. Reset is disabled at 100%, not hidden: a
                         control that appears and disappears moves
-                        everything beside it. It sits second, under the
-                        theme, because "the letters are too small" is the
-                        most common reason to open Settings at all and it
-                        must not wait below the colour swatches. */}
+                        everything beside it. */}
                     <SettingRow
                         id={settingTargetId('text-size')}
                         label={tr("Text & interface size")}
@@ -112,7 +108,6 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         hint={tr("Small text grows to normal size, and every button gets bigger so it is easier to press.")}
                         control={<Switch checked={largerUi} onChange={on => void setA11y('largerUi', on)} label={tr("Larger text and buttons")} />}
                     />
-                    <SubPageRow to="colours" hint={tr("Background colour, accent, app icon, pattern or photo")} />
                     {/* Only where the bar is: a phone. A name that does not
                         fit drops all four to their icons anyway. */}
                     {phoneNav && (
@@ -136,9 +131,18 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                 and the choice is applied before the round trip, like the
                 theme. */}
                 <SettingGroup title={tr("Language & region")}>
-                    {/* The language is chosen from a list behind the row: each
-                        in its own name, twenty of them. */}
-                    <SubPageRow to="language" value={languageLabel(i18n.language, i18n.language)} />
+                    <SettingRow
+                        id={settingTargetId('language')}
+                        label={tr("Interface language")}
+                        hint={tr("Lessons and questions follow each course's own language.")}
+                        htmlFor="ui-language"
+                        control={<LanguageRow id="ui-language" />}
+                        more={
+                            <Explain summary={tr("About the translations")}>
+                                {tr("English is the app’s original language. The rest were translated from it by machine and then corrected by hand where mistakes were found. If you spot a sentence that reads wrong, corrections are welcome: each language is a single file in the app’s source.")}
+                            </Explain>
+                        }
+                    />
                     {/* The options carry NO labels, in any language: the
                         example IS the option. "1.234,5" says what it does to
                         anyone who reads a number, where "point group, comma
@@ -167,18 +171,6 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                 </SettingGroup>
             </MainPage>
 
-            {/* What colour the app is, and what is drawn behind it: one page,
-                because the drawing is drawn in the colours chosen above it. */}
-            <SubPage id="colours" active={active}>
-                <ListSection>
-                    <SettingRow id={settingTargetId('colours')} label={tr("Colours")} block control={<ColourChooser />} />
-                    <SettingRow id={settingTargetId('background')} label={tr("Background pattern or photo")} block control={<PageBackground />} />
-                </ListSection>
-            </SubPage>
-
-            <SubPage id="language" active={active}>
-                <LanguageList />
-            </SubPage>
         </>
     );
 }

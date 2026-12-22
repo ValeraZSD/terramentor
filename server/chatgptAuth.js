@@ -209,7 +209,7 @@ export function isLocalBrowser(origin) {
  * `connectionId` re-signs an existing connection (its issued client id).
  * Returns the authorize URL for the browser to open.
  */
-export async function startSignIn({ appOrigin, returnPath = '/settings#connections', connectionId = null }) {
+export async function startSignIn({ appOrigin, returnPath = '/settings#ai', connectionId = null }) {
     closePending();
     const signIn = ++signIns;
     const existing = connectionId ? db.prepare("SELECT * FROM ai_connections WHERE id = ? AND kind = 'chatgpt'").get(connectionId) : null;
@@ -218,7 +218,7 @@ export async function startSignIn({ appOrigin, returnPath = '/settings#connectio
     const preferred = Number(process.env.CHATGPT_CALLBACK_PORT) || DEFAULT_CALLBACK_PORT;
     let server;
     try { server = await listen(preferred); } catch { server = await listen(0); }   // only the port may vary
-    const safePath = /^\/[^/\\]/.test(returnPath) || returnPath === '/' ? returnPath : '/settings#connections';
+    const safePath = /^\/[^/\\]/.test(returnPath) || returnPath === '/' ? returnPath : '/settings#ai';
     return {
         url: openAttempt({
             server, clientId, connectionId: existing?.id ?? null, returnUrl: `${appOrigin}${safePath}`, signIn,

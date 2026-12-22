@@ -159,12 +159,13 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
             loads.current++;
             setData(r);
             if (c.kind === 'chatgpt' && r.revoked === false) addToast('error', t("Removed here, but OpenAI did not confirm the sign-out. You can disconnect the app in ChatGPT's settings."));
-            if (c.active) onChanged();
+            // A spare one too: the jobs and backups below may have named it.
+            onChanged();
         } catch (e: any) { addToast('error', t("Could not remove it"), e?.message); }
     };
 
     const reauth = async (c: SavedConnection) => {
-        try { window.location.assign((await api.startChatgptSignIn('/settings#connections', c.id)).url); }
+        try { window.location.assign((await api.startChatgptSignIn('/settings#ai', c.id)).url); }
         catch (e: any) {
             addToast('error', e?.message === 'not-local'
                 ? t("Signing in with ChatGPT works in a browser on the computer Terramentor runs on.")

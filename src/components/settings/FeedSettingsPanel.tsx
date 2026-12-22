@@ -11,7 +11,7 @@ import { SettingRow } from '../ui/SettingRow';
 import { ListSection } from '../ui/List';
 
 /**
- * Settings → Learning → "Your feed" and "Ready before you get there": the dials
+ * Settings → Learning → "Your feed": the dials
  * behind the home stream, and what is made for it in advance.
  *
  * Each of these is a setting (`getFeedSettings` on the server clamps them),
@@ -43,13 +43,7 @@ const NUMBER_BOUNDS: Record<NumberKey, [number, number]> = {
 
 const DEFAULT_NUMS = Object.fromEntries(Object.entries(NUMBER_DEFAULTS).map(([k, v]) => [k, String(v)])) as Record<NumberKey, string>;
 
-/** The switches each page shows, for its own reset. */
-const PAGE_SWITCHES: Record<'feed' | 'ahead', BoolKey[]> = {
-    feed: ['feed_practice'],
-    ahead: ['feed_draw_ahead', 'feed_widgets', 'feed_prepare_check', 'feed_prepare_cards'],
-};
-
-export default function FeedSettingsPanel({ page, active }: { page: 'feed' | 'ahead'; active: boolean }) {
+export default function FeedSettingsPanel({ active }: { active: boolean }) {
     const { t: tr } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const [nums, setNums] = useState<Record<NumberKey, string>>(DEFAULT_NUMS);
@@ -113,12 +107,12 @@ export default function FeedSettingsPanel({ page, active }: { page: 'feed' | 'ah
             addToast('error', tr("Failed to save"), e.message);
         }
     };
-    /** Puts back what THIS page shows, and nothing the other one does. */
+    /** Puts back everything this page shows. */
     const resetPage = async () => {
-        const numbers = page === 'feed' ? Object.keys(NUMBER_DEFAULTS) as NumberKey[] : [];
-        const switches = PAGE_SWITCHES[page];
-        if (numbers.length) setNums(DEFAULT_NUMS);
-        setBools(prev => ({ ...prev, ...Object.fromEntries(switches.map(key => [key, true])) }));
+        const numbers = Object.keys(NUMBER_DEFAULTS) as NumberKey[];
+        const switches = Object.keys(bools) as BoolKey[];
+        setNums(DEFAULT_NUMS);
+        setBools(Object.fromEntries(switches.map(key => [key, true])) as Record<BoolKey, boolean>);
         try {
             await Promise.all([
                 ...numbers.map(key => api.setSetting(key, String(NUMBER_DEFAULTS[key]))),
@@ -187,32 +181,6 @@ export default function FeedSettingsPanel({ page, active }: { page: 'feed' | 'ah
         </Button>
     );
 
-    // What is made while you do something else, before you reach it.
-    if (page === 'ahead') {
-        return (
-            <>
-                <ListSection>
-                {/* A lesson's animation drawn when the reader scrolls to it
-                    meant watching a model draw it there and then. Drawn
-                    ahead, the next lessons' first, before more are written. */}
-                {boolRow('feed_draw_ahead', tr("Draw a lesson's animations ahead of time"), tr("Animations and simulations are ready when you reach them. Off saves the model call each one costs."), settingTargetId('feed-draw-ahead'))}
-                {/* Named for WHEN, not what: "Interactive widgets in lessons"
-                    read as the same switch as the AI section's "Interactive
-                    widgets" kind, which says whether the tutor may draw one
-                    at all. This one builds a topic's widget ahead of time. */}
-                {boolRow('feed_widgets', tr("Build a topic's widget ahead of time"), tr("One hands-on widget per topic, where it helps. Off saves the model call it costs."), settingTargetId('feed-widgets'))}
-                {/* THE WAIT THESE REMOVE IS REAL: a mastery check that generates
-                    its questions the moment you open it ends every topic on a
-                    spinner. Written ahead, in the
-                    background, after everything the reader is actually looking
-                    at — and only for the topics the feed is already teaching. */}
-                {boolRow('feed_prepare_check', tr("Write the mastery check ahead of time"), tr("So the check opens at once instead of while you wait."), settingTargetId('feed-prepare-check'))}
-                {boolRow('feed_prepare_cards', tr("Write flashcards ahead of time"), tr("A few cards per taught topic. They start appearing in your feed."), settingTargetId('feed-prepare-cards'))}
-                </ListSection>
-                {reset}
-            </>
-        );
-    }
     return (
         <>
             <ListSection heading={tr("How much at once")}>
@@ -232,6 +200,25 @@ export default function FeedSettingsPanel({ page, active }: { page: 'feed' | 'ah
                     a guarantee, and every topic that arrived without one then
                     looked like a fault. */}
                 {boolRow('feed_practice', tr("Paper exercises"), tr("Work one by hand and photograph it for marking. Many topics get none."), settingTargetId('feed-paper'))}
+            </ListSection>
+            {/* What is made while you do something else, before you reach it. */}
+            <ListSection heading={tr("Ready before you get there")}>
+                {/* A lesson's animation drawn when the reader scrolls to it
+                    meant watching a model draw it there and then. Drawn
+                    ahead, the next lessons' first, before more are written. */}
+                {boolRow('feed_draw_ahead', tr("Draw a lesson's animations ahead of time"), tr("Animations and simulations are ready when you reach them. Off saves the model call each one costs."), settingTargetId('feed-draw-ahead'))}
+                {/* Named for WHEN, not what: "Interactive widgets in lessons"
+                    read as the same switch as the AI section's "Interactive
+                    widgets" kind, which says whether the tutor may draw one
+                    at all. This one builds a topic's widget ahead of time. */}
+                {boolRow('feed_widgets', tr("Build a topic's widget ahead of time"), tr("One hands-on widget per topic, where it helps. Off saves the model call it costs."), settingTargetId('feed-widgets'))}
+                {/* THE WAIT THESE REMOVE IS REAL: a mastery check that generates
+                    its questions the moment you open it ends every topic on a
+                    spinner. Written ahead, in the
+                    background, after everything the reader is actually looking
+                    at — and only for the topics the feed is already teaching. */}
+                {boolRow('feed_prepare_check', tr("Write the mastery check ahead of time"), tr("So the check opens at once instead of while you wait."), settingTargetId('feed-prepare-check'))}
+                {boolRow('feed_prepare_cards', tr("Write flashcards ahead of time"), tr("A few cards per taught topic. They start appearing in your feed."), settingTargetId('feed-prepare-cards'))}
             </ListSection>
             {reset}
         </>

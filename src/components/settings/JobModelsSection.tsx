@@ -14,7 +14,6 @@ import SegmentedControl from '../ui/SegmentedControl';
 import { ExpandableSection } from '../ui/Disclosure';
 import ModelPicker from '../ModelPicker';
 import { SectionHeader, Panel } from './SettingsParts';
-import { focusPageTitle } from './SubPage';
 import { EFFORT_LABEL, providerOf, sentLevel } from './connections/providers';
 import {
     JOB_IDS, listProblem, freshEntry, sameList, mergeLoaded, acceptSaved, savedAfter, notesAfter, fallbackCause, cannotSee, priceDecimals,
@@ -49,7 +48,12 @@ const connName = (c: SavedConnection) => (c.kind === 'custom' ? hostOf(c.baseUrl
 const factsKey = (id: number, model: string, pictures: boolean) => `${id}\u0000${model}\u0000${pictures ? 1 : 0}`;
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export default function JobModelsSection({ active }: { active: boolean }) {
+export default function JobModelsSection({ active, onRetry }: {
+    active: boolean;
+    /** "Try again" was pressed: the button leaves with the error, so the
+     *  keyboard is put somewhere that stays. */
+    onRetry: () => void;
+}) {
     const { t: tr } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
@@ -189,7 +193,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
             <Panel>
                 {/* Taken out while it tries again, so a second failure is said too. */}
                 {!retrying && <p role="alert" className="mb-3 text-body text-normal">{tr("Could not load this view")}</p>}
-                <Button busy={retrying} onClick={() => { setRetrying(true); focusPageTitle(); void load(); }}>{tr("Try again")}</Button>
+                <Button busy={retrying} onClick={() => { setRetrying(true); onRetry(); void load(); }}>{tr("Try again")}</Button>
             </Panel>
         );
     }
@@ -432,7 +436,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
             </Panel>
 
             <div className="mt-6">
-                <SectionHeader title={tr("If the main model fails")}>
+                <SectionHeader level="h3" title={tr("If the main model fails")}>
                     {tr("Tried in order for every job that uses the main model. A job with its own list uses only that list.")}
                 </SectionHeader>
                 <Panel>

@@ -1,10 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
-import { SettingNote } from '../ui/SettingRow';
-import { ListSection } from '../ui/List';
-import { MainPage, SubPage, SubPageRow } from './SubPage';
+import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 import SearchProvidersPanel from '../SearchProvidersPanel';
 import WebAnswersSection from './WebAnswersSection';
+import { MainPage } from './SubPage';
 import type { SettingsSnapshot } from './settingsSnapshot';
 
 /** Settings → Web & research: what the assistant may look up on the web, and
@@ -13,22 +12,15 @@ import type { SettingsSnapshot } from './settingsSnapshot';
 export default function WebSettings({ active, snapshot }: { active: boolean; snapshot: SettingsSnapshot | null }) {
     const { t: tr } = useTranslation();
     return (
-        <>
-            <MainPage active={active}>
-                <WebAnswersSection active snapshot={snapshot} />
-                <ListSection>
-                    <SubPageRow to="search-links" hint={tr("Where a topic or a wrong answer can send you to read more")} />
-                </ListSection>
-            </MainPage>
-
-            <SubPage id="search-links" active={active}>
-                <section id={settingTargetId('search-links')}>
-                    <SettingNote className="mb-stack px-1">
-                        {tr("Turned-on links appear on topics and on answers you got wrong. The AI never reads them.")}
-                    </SettingNote>
-                    <SearchProvidersPanel />
-                </section>
-            </SubPage>
-        </>
+        <MainPage active={active}>
+            <WebAnswersSection active snapshot={snapshot} />
+            <section id={settingTargetId('search-links')}>
+                <h2 className={GROUP_CAPTION}>{tr("Search links")}</h2>
+                <SettingNote className="mb-stack px-1">
+                    {tr("Turned-on links appear on topics and on answers you got wrong. The AI never reads them.")}
+                </SettingNote>
+                <SearchProvidersPanel />
+            </section>
+        </MainPage>
     );
 }

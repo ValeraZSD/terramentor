@@ -2,13 +2,10 @@ import { Check, Moon, Sun } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useStore, type Theme } from '../../store';
-import { LANGUAGES, k, languageLabel, languageNameIn, resolveLanguagePreference } from '../../i18n';
+import { LANGUAGES, k, languageLabel, resolveLanguagePreference } from '../../i18n';
 import { themeRamp } from '../../utils/themeRamp';
 import { Select } from '../ui/Field';
 import Switch from '../ui/Switch';
-import { ChoiceRow, ListSection } from '../ui/List';
-import { Explain } from '../ui/Disclosure';
-import { settingTargetId } from '../../utils/settingTarget';
 
 // Shared by Settings → General and the welcome screen (components/welcome/),
 // which asks the same two questions of a new learner.
@@ -153,40 +150,6 @@ export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
             <option value="auto">{autoLanguageLabel(tr)}</option>
             {LANGUAGES.map(l => <option key={l.code} value={l.code}>{languageLabel(l.code, shown)}</option>)}
         </Select>
-    );
-}
-
-/**
- * Settings → General → Interface language: every language in its own name, the
- * one in use ticked. A list on a page of its own, not a drop-down: someone who
- * cannot read the screen finds their language by looking, and each keeps its
- * name in the interface's language at the end of its row. Buttons, not radios:
- * an arrow key through a radio group would redraw the app in every language it
- * passed.
- */
-export function LanguageList() {
-    const { t: tr, i18n } = useTranslation();
-    const uiLanguage = useStore(s => s.uiLanguage);
-    const setUiLanguage = useStore(s => s.setUiLanguage);
-    const shown = i18n.language;
-    return (
-        <>
-            <ListSection id={settingTargetId('language')} list footer={tr("Lessons and questions follow each course's own language.")}>
-                <ChoiceRow label={autoLanguageLabel(tr)} selected={uiLanguage === 'auto'} onChoose={() => void setUiLanguage('auto')} />
-                {LANGUAGES.map(l => (
-                    <ChoiceRow
-                        key={l.code}
-                        label={<bdi lang={l.code}>{l.name}</bdi>}
-                        value={languageNameIn(l.code, shown)}
-                        selected={uiLanguage === l.code}
-                        onChoose={() => void setUiLanguage(l.code)}
-                    />
-                ))}
-            </ListSection>
-            <Explain summary={tr("About the translations")} className="px-1">
-                {tr("English is the app’s original language. The rest were translated from it by machine and then corrected by hand where mistakes were found. If you spot a sentence that reads wrong, corrections are welcome: each language is a single file in the app’s source.")}
-            </Explain>
-        </>
     );
 }
 

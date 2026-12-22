@@ -70,13 +70,13 @@ const stubs = {
             loader: 'tsx', resolveDir: root,
             contents: args.path === 'settingsSnapshot'
                 ? 'export const useSettingsSnapshot = () => null;'
-                // Two sections carry pages inside them, through the app's own parts.
-                : subPages && args.path === 'GeneralSettings' ? `
+                // One section carries pages inside it, through the app's own parts.
+                : subPages && args.path === 'LibrarySettings' ? `
                     import { MainPage, SubPage, SubPageRow } from './src/components/settings/SubPage';
-                    export default function S({ active }) { return <section data-stub="GeneralSettings" hidden={!active}>
-                        <MainPage active={active}><div id="setting-theme" data-main="general">theme</div><SubPageRow to="colours" /><SubPageRow to="language" value="English" /></MainPage>
-                        <SubPage id="colours" active={active}><div id="setting-background">background</div></SubPage>
-                        <SubPage id="language" active={active}>languages</SubPage>
+                    export default function S({ active }) { return <section data-stub="LibrarySettings" hidden={!active}>
+                        <MainPage active={active}><div id="setting-anki" data-main="library">anki</div><SubPageRow to="deleted" /><SubPageRow to="records" /></MainPage>
+                        <SubPage id="deleted" active={active}><div id="setting-recently-deleted">deleted</div></SubPage>
+                        <SubPage id="records" active={active}>records</SubPage>
                     </section>; }`
                 : `export default function S({ active }) { return <section data-stub="${args.path}" hidden={!active}>${args.path}</section>; }`,
         }));
@@ -349,42 +349,42 @@ if (bundle) {
 
     // -----------------------------------------------------------------------
     // What is long or rare is a page INSIDE its section, one row down, with an
-    // address of its own (`#colours`): the same moves as list -> section, one
+    // address of its own (`#deleted`): the same moves as list -> section, one
     // level deeper, on both shapes.
     section('a page inside a section, on a phone');
     {
         const s = await show(PHONE, '/settings');
         const press = async (el) => { if (el) await s.press(el); return !!el; };
-        await press(s.rows().find(r => r.dataset.section === 'general'));
+        await press(s.rows().find(r => r.dataset.section === 'library'));
         check('the section shows its own rows, no inner page', s.main() && s.subs().length === 0, JSON.stringify(s.subs()));
         if (s.scroller()) s.scroller().scrollTop = 300;
         const depth = s.depth();
-        check('a row opens the inner page', await press(s.opener('colours')) && s.hash() === '#colours', s.hash());
+        check('a row opens the inner page', await press(s.opener('deleted')) && s.hash() === '#deleted', s.hash());
         check('…as a NEW history entry', s.depth() === depth + 1, `${depth} -> ${s.depth()}`);
-        check('only that page shows, inside its section', JSON.stringify(s.subs()) === '["colours"]' && !s.main()
-            && JSON.stringify(s.visible()) === '["GeneralSettings"]', `${JSON.stringify(s.subs())} main=${s.main()}`);
-        check('the title is the page\'s name', s.title() === 'Colours and background', s.title());
+        check('only that page shows, inside its section', JSON.stringify(s.subs()) === '["deleted"]' && !s.main()
+            && JSON.stringify(s.visible()) === '["LibrarySettings"]', `${JSON.stringify(s.subs())} main=${s.main()}`);
+        check('the title is the page\'s name', s.title() === 'Recently deleted', s.title());
         check('focus moves to that title', s.focused()?.tagName === 'H1', s.focused()?.tagName);
         check('it opens at its top', s.scroller()?.scrollTop === 0, String(s.scroller()?.scrollTop));
         await s.back();
-        check('the phone\'s back returns to the section', s.hash() === '#general' && s.main() && s.subs().length === 0, s.hash());
+        check('the phone\'s back returns to the section', s.hash() === '#library' && s.main() && s.subs().length === 0, s.hash());
         check('…where the reader left it', s.scroller()?.scrollTop === 300, String(s.scroller()?.scrollTop));
-        check('…with focus on the row just left', s.focused()?.dataset?.opens === 'colours', s.focused()?.tagName);
-        await press(s.opener('language'));
+        check('…with focus on the row just left', s.focused()?.dataset?.opens === 'deleted', s.focused()?.tagName);
+        await press(s.opener('records'));
         const i = s.idx();
         const took = await s.appBack();
-        check('the header arrow goes up ONE level, by going back', took === true && s.hash() === '#general' && s.idx() === i - 1, `${s.hash()} ${i} -> ${s.idx()}`);
+        check('the header arrow goes up ONE level, by going back', took === true && s.hash() === '#library' && s.idx() === i - 1, `${s.hash()} ${i} -> ${s.idx()}`);
         const took2 = await s.appBack();
         check('…and once more to the list', took2 === true && s.hash() === '' && s.rows().length === 7, s.hash());
         s.close();
     }
     section('a link straight to a page inside a section');
     {
-        const s = await show(PHONE, '/settings#language', ['/projects']);
-        check('the page opens', JSON.stringify(s.subs()) === '["language"]' && s.title() === 'Interface language', `${JSON.stringify(s.subs())} ${s.title()}`);
+        const s = await show(PHONE, '/settings#records', ['/projects']);
+        check('the page opens', JSON.stringify(s.subs()) === '["records"]' && s.title() === 'Records & diagnostics', `${JSON.stringify(s.subs())} ${s.title()}`);
         const depth = s.depth();
         await s.appBack();
-        check('the arrow goes up to its section, not out of Settings', s.path() === '/settings' && s.hash() === '#general' && s.main(), `${s.path()}${s.hash()}`);
+        check('the arrow goes up to its section, not out of Settings', s.path() === '/settings' && s.hash() === '#library' && s.main(), `${s.path()}${s.hash()}`);
         await s.appBack();
         check('…then to the list', s.path() === '/settings' && s.hash() === '' && s.rows().length === 7, `${s.path()}${s.hash()}`);
         check('…keeping no dead step in the history', s.depth() === depth, `${depth} -> ${s.depth()}`);
@@ -394,35 +394,35 @@ if (bundle) {
     }
     {
         // A link made while the row was still on the section itself.
-        const s = await show(PHONE, '/settings#general/background', ['/projects']);
+        const s = await show(PHONE, '/settings#library/recently-deleted', ['/projects']);
         await s.frame();
-        check('an old link to a row that moved opens the page it is on now', s.hash() === '#colours' && JSON.stringify(s.subs()) === '["colours"]',
+        check('an old link to a row that moved opens the page it is on now', s.hash() === '#deleted' && JSON.stringify(s.subs()) === '["deleted"]',
             `${s.hash()} ${JSON.stringify(s.subs())}`);
-        check('…and flashes the row', !!s.w.document.getElementById('setting-background')?.classList.contains('setting-flash'));
+        check('…and flashes the row', !!s.w.document.getElementById('setting-recently-deleted')?.classList.contains('setting-flash'));
         await s.back();
         check('…in one history entry', s.path() === '/projects', s.path());
         s.close();
     }
     section('a page inside a section, on a PC');
     {
-        const s = await show(PC, '/settings');
-        const row = s.opener('colours');
+        const s = await show(PC, '/settings#library');
+        const row = s.opener('deleted');
         const depth = s.depth();
         if (row) await s.press(row);
-        check('the row opens the page beside the rail', s.hash() === '#colours' && JSON.stringify(s.subs()) === '["colours"]', s.hash());
+        check('the row opens the page beside the rail', s.hash() === '#deleted' && JSON.stringify(s.subs()) === '["deleted"]', s.hash());
         check('…as a history entry: back returns to the section', s.depth() === depth + 1, `${depth} -> ${s.depth()}`);
-        check('the rail still marks the section it is in', s.tabs().find(t => t.dataset.section === 'general')?.getAttribute('aria-current') === 'page');
-        check('the page is named over the pane, and the window stays Settings', s.paneTitle() === 'Colours and background' && s.title() === 'Settings', `${s.paneTitle()} / ${s.title()}`);
+        check('the rail still marks the section it is in', s.tabs().find(t => t.dataset.section === 'library')?.getAttribute('aria-current') === 'page');
+        check('the page is named over the pane, and the window stays Settings', s.paneTitle() === 'Recently deleted' && s.title() === 'Settings', `${s.paneTitle()} / ${s.title()}`);
         check('focus moves to the page\'s name', s.focused()?.hasAttribute('data-subpage-title') === true, s.focused()?.tagName);
-        check('a button names the way up', /General/.test(s.up()?.textContent ?? ''), s.up()?.textContent);
+        check('a button names the way up', /Library/.test(s.up()?.textContent ?? ''), s.up()?.textContent);
         if (s.up()) await s.press(s.up());
         check('…and takes it', s.subs().length === 0 && s.main() && s.depth() === depth + 1, s.hash());
-        check('…with focus on the row just left', s.focused()?.dataset?.opens === 'colours', s.focused()?.tagName);
-        if (s.opener('language')) await s.press(s.opener('language'));
-        const general = s.tabs().find(t => t.dataset.section === 'general');
-        if (general) await s.press(general);
+        check('…with focus on the row just left', s.focused()?.dataset?.opens === 'deleted', s.focused()?.tagName);
+        if (s.opener('records')) await s.press(s.opener('records'));
+        const library = s.tabs().find(t => t.dataset.section === 'library');
+        if (library) await s.press(library);
         check('the lit rail item returns to the section from its inner page', s.subs().length === 0 && s.main(), `${s.hash()} ${JSON.stringify(s.subs())}`);
-        if (s.opener('language')) await s.press(s.opener('language'));
+        if (s.opener('records')) await s.press(s.opener('records'));
         const took = await s.appBack();
         check('the header arrow on an inner page goes up there too', took === true && s.main(), s.hash());
         s.close();
@@ -480,8 +480,7 @@ section('the phone and the password live in Devices & security');
     check('Devices & security renders Other devices and the password', /<OtherDevices\b/.test(dev) && /<SecuritySettings\b/.test(dev));
     const lib = read('src/components/settings/LibrarySettings.tsx');
     check('Library & about holds the version (About), not the devices', /<AboutSection\b/.test(lib) && !/<OtherDevices\b/.test(lib));
-    const about = lib.match(/<SubPageRow\s+to="about"[\s\S]*?\n\s*\/>/)?.[0] ?? '';
-    check('…its row says the version without being opened, above the records', /value=\{/.test(about) && lib.indexOf(about) < lib.search(/<SubPageRow\s[^>]*\bto="records"/), about);
+    check('…on the section itself, above the records', /<MainPage[\s\S]*<AboutSection\b[\s\S]*<SubPageRow\s[^>]*\bto="records"[\s\S]*<\/MainPage>/.test(lib));
 }
 
 section('the AI section says whether an AI is connected');
@@ -494,8 +493,10 @@ section('the AI section says whether an AI is connected');
     check('before the list is read it says nothing (no false "Not connected yet")', /SavedConnection \| null \| undefined/.test(ai));
     // A connection is listed but not yet checked (status null, or a settings
     // load that failed): "Connected" there would be a claim nobody tested.
-    const statusLine = ai.slice(ai.indexOf('const connectionState ='), ai.indexOf('const aiSwitch'));
-    check('the row that opens the connections says it too, so the section answers without a press', /to="connections" hint=\{connectionState/.test(ai));
+    const statusLine = ai.slice(ai.indexOf('const connectionState ='), ai.indexOf('return (', ai.indexOf('const connectionState =')));
+    const main = ai.slice(ai.indexOf('<MainPage'), ai.indexOf('</MainPage>'));
+    check('the connections, their model and the model of each job are on the section itself',
+        ['ai-connections', 'ai-model', 'job-models'].every(id => main.includes(`settingTargetId('${id}')`)));
     const nullAt = statusLine.search(/connectionStatus === null \? null/);
     check('before the connection is checked it says nothing, not "Connected"',
         nullAt > 0 && nullAt < statusLine.indexOf('tr("Connected: {{name}}"'));
@@ -513,10 +514,8 @@ section('the OpenRouter sign-in says what it costs');
 section('the widget row is a "ready before you get there" choice, named for what it does');
 {
     const feed = read('src/components/settings/FeedSettingsPanel.tsx');
-    const { SETTINGS_SUBPAGES } = await import('../server/settingsIndex.js');
-    const ahead = feed.slice(feed.indexOf("if (page === 'ahead')"), feed.indexOf('heading={tr("How much at once")}'));
-    check('the row is on the page "Ready before you get there"', SETTINGS_SUBPAGES.ahead.label === 'Ready before you get there' && ahead.includes("boolRow('feed_widgets'"));
-    check('…and that page is the one Learning opens under that name', /<SubPage id="ahead"[^>]*>\s*<FeedSettingsPanel page="ahead"/.test(read('src/components/settings/LearningSettings.tsx')));
+    const ahead = feed.slice(feed.indexOf('heading={tr("Ready before you get there")}'));
+    check('the row is in the group "Ready before you get there"', ahead.length > 1 && ahead.includes("boolRow('feed_widgets'"));
     check('its name says it builds ahead', feed.includes(`tr("Build a topic's widget ahead of time")`));
     check('the old name is gone', !feed.includes('tr("Interactive widgets in lessons")'));
 }
@@ -556,8 +555,8 @@ section('a section page opens on its first control, not on prose');
     // control. A caption is fine; an intro paragraph, a SettingNote or a fold is not.
     const firsts = [
         ['General', 'src/components/settings/GeneralSettings.tsx', '<SettingGroup title={tr("Appearance")}', '<ThemeCards'],
-        ['Learning', 'src/components/settings/LearningSettings.tsx', '<MainPage', '<SubPageRow'],
-        ['AI & Models', 'src/components/settings/AISettings.tsx', '<MainPage', 'control={aiSwitch}'],
+        ['Learning', 'src/components/settings/LearningSettings.tsx', '<MainPage', '<ProvingModeCards'],
+        ['AI & Models', 'src/components/settings/AISettings.tsx', '<MainPage', 'checked={aiEnabled}'],
         ['Web & research', 'src/components/settings/WebAnswersSection.tsx', '<SettingGroup title={tr("Answering with the web")}', '<Switch checked={webSearch}'],
         ['Devices & security', 'src/components/OtherDevices.tsx', '{t("Other devices")}', '<SettingRow'],
     ];
@@ -581,7 +580,7 @@ section('a section page opens on its first control, not on prose');
     const ai = read('src/components/settings/AISettings.tsx');
     const data = ai.indexOf('tr("Where your data goes")');
     check('"Where your data goes" is kept, under the AI switch and outside its fold (readable with AI off)',
-        data > ai.indexOf('control={aiSwitch}') && data < ai.indexOf('<Collapse open={aiEnabled}'));
+        data > ai.indexOf('checked={aiEnabled}') && data < ai.indexOf('<Collapse open={aiEnabled}'));
     const web = read('src/components/settings/WebAnswersSection.tsx');
     check('"What is sent" is kept, under its switch', web.indexOf('summary={tr("What is sent")}') > web.indexOf('<Switch checked={webSearch}'));
     // AGPL §13: a network user is offered the source, so the link never goes with the prose.

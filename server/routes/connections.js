@@ -179,7 +179,7 @@ app.put('/api/ai/jobs/:job', (req, res) => {
 app.post('/api/ai/chatgpt/start', wrap(async (req, res) => {
     const origin = req.get('origin') || `${req.protocol}://${req.get('host')}`;
     if (!isLocalBrowser(origin)) return res.status(409).json(apiError('not-local'));
-    const { returnPath = '/settings#connections', connectionId = null } = req.body || {};
+    const { returnPath = '/settings#ai', connectionId = null } = req.body || {};
     if (typeof returnPath !== 'string' || returnPath.length > 200) return res.status(400).json(apiError('returnPath must be a short path'));
     try { res.json(await startSignIn({ appOrigin: origin, returnPath, connectionId: Number(connectionId) || null })); }
     catch (err) { sendError(res, err); }

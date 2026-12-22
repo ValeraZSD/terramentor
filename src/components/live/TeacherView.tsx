@@ -77,8 +77,8 @@ function StartPanel({ live }: { live: Live }) {
     const problem = problemText(live.problem, t, desktop);
     // A refusal the learner puts right in Settings gets the way there.
     const reason = live.problem?.kind === 'server' ? live.problem.reason : undefined;
-    const fix = reason === 'key' ? { label: t("Check the key in Settings"), to: '/settings#connections' }
-        : reason === 'no-key' ? { label: t("Add a Gemini key"), to: '/settings#connections' }
+    const fix = reason === 'key' ? { label: t("Check the key in Settings"), to: '/settings#ai' }
+        : reason === 'no-key' ? { label: t("Add a Gemini key"), to: '/settings#ai' }
             : reason === 'labs-off' ? { label: t("Turn it on in Settings"), to: '/settings#ai/labs-screen-teacher' }
                 : null;
     const starting = live.phase === 'starting';
@@ -99,7 +99,7 @@ function StartPanel({ live }: { live: Live }) {
         actions = <Button variant="primary" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#ai/labs-screen-teacher')}>{t("Turn it on in Settings")}</Button>;
     } else if (live.phase === 'no-key') {
         body = <p>{t("The screen teacher runs on Google's Gemini Live and needs a Gemini key on a paid plan. Add one in Settings, under AI & Models.")}</p>;
-        actions = <Button variant="primary" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#connections')}>{t("Add a Gemini key")}</Button>;
+        actions = <Button variant="primary" icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/settings#ai')}>{t("Add a Gemini key")}</Button>;
     } else if (live.phase === 'elsewhere') {
         title = t("Running in another tab");
         body = <p>{t("A screen teacher session is running in another tab or window. Go on there, or end it here to start a new one.")}</p>;
@@ -148,7 +148,7 @@ function StartPanel({ live }: { live: Live }) {
         actions = (
             <>
                 {s.error === 'key'
-                    ? <Button variant="neutral" onClick={() => navigate('/settings#connections')}>{t("Check the key in Settings")}</Button>
+                    ? <Button variant="neutral" onClick={() => navigate('/settings#ai')}>{t("Check the key in Settings")}</Button>
                     : <Button variant="quiet" onClick={leave}>{t("Done")}</Button>}
                 <Button variant="primary" onClick={live.again}>{t("Start another")}</Button>
             </>

@@ -217,7 +217,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
     const chatgpt = async () => {
         setBusy(true); setError(null);
         try {
-            const { url } = await api.startChatgptSignIn('/settings#connections', editing?.id);
+            const { url } = await api.startChatgptSignIn('/settings#ai', editing?.id);
             window.location.assign(url);
         } catch (e: any) {
             setError(e?.message === 'not-local'
@@ -317,7 +317,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                             </p>
                             <Button
                                 variant="primary"
-                                onClick={() => { connectOpenRouter('/settings#connections').catch((e: any) => setError(e?.message || t("Could not connect OpenRouter"))); }}
+                                onClick={() => { connectOpenRouter('/settings#ai').catch((e: any) => setError(e?.message || t("Could not connect OpenRouter"))); }}
                                 icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
                             >
                                 {t("Sign in with OpenRouter")}

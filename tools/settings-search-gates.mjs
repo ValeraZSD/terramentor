@@ -251,7 +251,7 @@ console.log('\n3. the pages');
         : mainsOf(e.page).length === 0 || mainsOf(e.page).some(s => s.ids.has(e.id));
     const wrongScreen = SETTINGS_INDEX.filter(e => !onScreen(e, e.sub));
     check('every entry\'s row is drawn on the screen the entry names', wrongScreen.length === 0, wrongScreen.map(e => `${e.id} (${e.sub ?? 'main'})`).join(', '));
-    const swapped = SETTINGS_INDEX.filter(e => e.sub && onScreen(e, e.sub === 'colours' ? 'records' : 'colours'));
+    const swapped = SETTINGS_INDEX.filter(e => e.sub && onScreen(e, e.sub === 'records' ? 'deleted' : 'records'));
     check('…and a row moved to another screen is caught', swapped.length === 0, swapped.map(e => e.id).join(', '));
     // The move the table is built for: a row on another page than its entry says.
     const moved = SETTINGS_INDEX.map(e => ({ ...e, page: e.page === 'general' ? 'library' : 'general' }));

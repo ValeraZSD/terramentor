@@ -79,8 +79,8 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
     const navigate = useAppNavigate();
     const system = useSystemPreferences();
     const canSpeak = speechAvailable();
-    // The page with the voices on it.
-    const onVoices = useSubPage() === 'listening' && active;
+    // The page with the voices on it is the section itself.
+    const onVoices = useSubPage() === null && active;
     const voices = useVoiceLanguages(onVoices && a11y.readAloud);
 
     // Stop a test sentence when the page is left: unmounted, or another
@@ -178,62 +178,36 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                     hint={tr("In General, with the larger buttons.")}
                     onOpen={() => navigate('/settings#general/text-size')}
                 />
-                <SubPageRow to="spacing" hint={tr("Between letters, words and lines")} />
-                <SubPageRow to="listening" hint={tr("Read aloud, reading speed, card recordings")} />
+                {([
+                    ['letterSpacing', tr("Letter spacing"), tr("Space between the letters of a word."), settingTargetId('letter-spacing')],
+                    ['wordSpacing', tr("Word spacing"), tr("Space between words."), settingTargetId('word-spacing')],
+                    ['lineSpacing', tr("Line spacing"), tr("Space between lines and paragraphs."), settingTargetId('line-spacing')],
+                ] as const).map(([field, label, hint, target]) => (
+                    <SettingRow
+                        key={field}
+                        id={target}
+                        label={label}
+                        hint={hint}
+                        fill
+                        control={
+                            <SegmentedControl<SpacingLevel>
+                                label={label}
+                                block="narrow"
+                                value={a11y[field]}
+                                onChange={v => void setA11y(field, v)}
+                                options={spacingOptions}
+                            />
+                        }
+                    />
+                ))}
                 <SettingRow
                     id={settingTargetId('reading-line')}
                     label={tr("Reading line")}
                     hint={tr("A band under the line you point at in lessons and notes, to keep your place.")}
                     control={<Switch checked={a11y.readingLine} onChange={on => void setA11y('readingLine', on)} label={tr("Reading line")} />}
                 />
-            </SettingGroup>
-
-            {/* TIME AND ANSWERS — the clock, and how a press becomes a grade. */}
-            <SettingGroup title={tr("Time and answers")}>
-                <SettingRow
-                    id={settingTargetId('time-limits')}
-                    label={tr("Time limits")}
-                    hint={drillTimeScale === 'off' ? tr("Timed drills and mock exams run without a clock.") : tr("More time on every timed drill and mock exam, or no clock at all.")}
-                    fill
-                    control={
-                        <SegmentedControl<DrillTimeScale>
-                            label={tr("Time limits")}
-                            block="narrow"
-                            value={drillTimeScale}
-                            onChange={v => void setDrillTimeScale(v)}
-                            options={DRILL_TIME_SCALES.map(s => ({
-                                value: s,
-                                label: s === '1' ? tr("Normal")
-                                    : s === 'off' ? tr("No clock")
-                                    : tr("×{{n}}", { n: Number(s) }),
-                            }))}
-                        />
-                    }
-                />
-                <SettingRow
-                    id={settingTargetId('confirm-answers')}
-                    label={tr("Confirm before grading")}
-                    hint={hasKeyboard
-                        ? tr("The first press on an answer or a rating, or on its key, selects it. The second grades it.")
-                        : tr("{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.", { pointerVerb })}
-                    control={<Switch checked={a11y.confirmAnswers} onChange={on => void setA11y('confirmAnswers', on)} label={tr("Confirm before grading")} />}
-                />
-            </SettingGroup>
-
-            {/* KEYBOARD — only where there are keys to press. Input capability
-                is not a width breakpoint: this is a whole page of unusable
-                instructions on a phone. */}
-            {hasKeyboard && (
-                <ListSection>
-                    <SubPageRow to="shortcuts" value={keyShortcuts ? undefined : tr("Off")} />
-                </ListSection>
-            )}
-        </MainPage>
-
-        <SubPage id="listening" active={active}>
-            {/* LISTENING — read aloud with the device's own voices, and the
-                card clips. No voice is fetched from anywhere. */}
-            <ListSection>
+                {/* LISTENING — read aloud with the device's own voices, and the
+                    card clips. No voice is fetched from anywhere. */}
                 <SettingRow
                     id={settingTargetId('read-aloud')}
                     label={tr("Read aloud")}
@@ -305,37 +279,49 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                         : tr("A recording that came with a card waits for its play button.")}
                     control={<Switch checked={a11y.cardAudioAutoplay} onChange={on => void setA11y('cardAudioAutoplay', on)} label={tr("Play card recordings by themselves")} />}
                 />
-            </ListSection>
-        </SubPage>
+            </SettingGroup>
 
-        <SubPage id="spacing" active={active}>
-            {/* "Widest" is the spacing WCAG 1.4.12 asks a page to survive, so
-                nothing in the app may clip at it. */}
-            <ListSection>
-                {([
-                    ['letterSpacing', tr("Letter spacing"), tr("Space between the letters of a word."), settingTargetId('letter-spacing')],
-                    ['wordSpacing', tr("Word spacing"), tr("Space between words."), settingTargetId('word-spacing')],
-                    ['lineSpacing', tr("Line spacing"), tr("Space between lines and paragraphs."), settingTargetId('line-spacing')],
-                ] as const).map(([field, label, hint, target]) => (
-                    <SettingRow
-                        key={field}
-                        id={target}
-                        label={label}
-                        hint={hint}
-                        fill
-                        control={
-                            <SegmentedControl<SpacingLevel>
-                                label={label}
-                                block="narrow"
-                                value={a11y[field]}
-                                onChange={v => void setA11y(field, v)}
-                                options={spacingOptions}
-                            />
-                        }
-                    />
-                ))}
-            </ListSection>
-        </SubPage>
+            {/* TIME AND ANSWERS — the clock, and how a press becomes a grade. */}
+            <SettingGroup title={tr("Time and answers")}>
+                <SettingRow
+                    id={settingTargetId('time-limits')}
+                    label={tr("Time limits")}
+                    hint={drillTimeScale === 'off' ? tr("Timed drills and mock exams run without a clock.") : tr("More time on every timed drill and mock exam, or no clock at all.")}
+                    fill
+                    control={
+                        <SegmentedControl<DrillTimeScale>
+                            label={tr("Time limits")}
+                            block="narrow"
+                            value={drillTimeScale}
+                            onChange={v => void setDrillTimeScale(v)}
+                            options={DRILL_TIME_SCALES.map(s => ({
+                                value: s,
+                                label: s === '1' ? tr("Normal")
+                                    : s === 'off' ? tr("No clock")
+                                    : tr("×{{n}}", { n: Number(s) }),
+                            }))}
+                        />
+                    }
+                />
+                <SettingRow
+                    id={settingTargetId('confirm-answers')}
+                    label={tr("Confirm before grading")}
+                    hint={hasKeyboard
+                        ? tr("The first press on an answer or a rating, or on its key, selects it. The second grades it.")
+                        : tr("{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.", { pointerVerb })}
+                    control={<Switch checked={a11y.confirmAnswers} onChange={on => void setA11y('confirmAnswers', on)} label={tr("Confirm before grading")} />}
+                />
+            </SettingGroup>
+
+            {/* KEYBOARD — only where there are keys to press. Input capability
+                is not a width breakpoint: this is a whole page of unusable
+                instructions on a phone. */}
+            {hasKeyboard && (
+                <ListSection>
+                    <SubPageRow to="shortcuts" value={keyShortcuts ? undefined : tr("Off")} />
+                </ListSection>
+            )}
+        </MainPage>
 
         <SubPage id="shortcuts" active={active}>
             {hasKeyboard && (

@@ -128,57 +128,20 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         }
     };
 
-    // What the chosen mode does, in the words its card uses.
-    const gateLine = gateMode === 'off' ? tr("Mark topics done. Nothing is checked.")
-        : gateMode === 'advisory' ? tr("Offers the quiz. You can always mark a topic done anyway.")
-            : tr("A topic counts as done only once you pass the quiz.");
-
     return (
         <>
             <MainPage active={active}>
-                <ListSection>
-                    <SubPageRow to="proving" hint={gateLine} />
-                    <SubPageRow to="feed" hint={tr("Topics at once, reviews a day, lesson length")} />
-                    <SubPageRow to="ahead" hint={tr("Quizzes, flashcards and animations made in advance")} />
-                    <SubPageRow to="profile" hint={tr("Your background, so lessons fit your level")} />
-                    <SubPageRow to="tuning" hint={tr("Optional: the defaults already work.")} />
-                </ListSection>
-                {/* How an answer you give is marked. Spelling is off by default:
-                    in a language course it is often the skill
-                    (server/answerFormats.js, spellingSlipOf). Code runs on this
-                    device (src/runner/) unless switched off. */}
-                <SettingGroup title={tr("Your answers")}>
-                    <SettingRow
-                        id={settingTargetId('spelling')}
-                        label={tr("Forgive spelling slips")}
-                        htmlFor="setting-forgive-spelling"
-                        hint={tr("One small slip in a longer word counts as right, and the right spelling is shown. A wrong letter in place of another still counts as wrong. Leave this off when spelling is what you are learning.")}
-                        control={<Switch id="setting-forgive-spelling" label={tr("Forgive spelling slips")} checked={forgiveSpelling} onChange={(on) => void setForgiveSpelling(on)} />}
-                    />
-                    <SettingRow
-                        id={settingTargetId('run-code')}
-                        label={tr("Run code answers")}
-                        htmlFor="setting-code-runner"
-                        hint={tr("Python and JavaScript answers run on this device, checked against the question's tests. When an answer cannot be checked that way, or this is off, the AI judges it instead.")}
-                        control={<Switch id="setting-code-runner" label={tr("Run code answers")} checked={codeRunner} onChange={(on) => void setCodeRunner(on)} />}
-                    />
-                </SettingGroup>
-            </MainPage>
-
             {/* PROVING A TOPIC (the mastery gate). What it decides is ONE thing,
                 whether finishing a topic is checked, so that is the question
                 asked, in the learner's words. The numbers behind it close under
                 a sentence that says what they currently mean: the defaults are
                 right for almost everyone, and the sentence is what makes
                 changing one of them safe. */}
-            <SubPage id="proving" active={active}>
-                <ListSection id={settingTargetId('proving')}>
+                <ListSection id={settingTargetId('proving')} heading={tr("Proving a topic")}>
                     <div className="p-4">
                         <ProvingModeCards gateMode={gateMode} onChange={saveGateMode} />
                     </div>
-                </ListSection>
-                {gateMode !== 'off' && (
-                    <ListSection>
+                    {gateMode !== 'off' && (
                         <div className="p-4">
                             <p className="text-sm text-normal">
                                 {tr("A topic counts as proven at {{threshold}}% estimated mastery, or {{pass}}% on one mastery check. A proven topic starts fading after {{days}} days.", { count: Number(decayDays || 14),
@@ -252,21 +215,15 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                             </div>
                         </Explain>
                         </div>
-                    </ListSection>
-                )}
-            </SubPage>
-
-            {/* The home stream's dials (FeedSettingsPanel.tsx). */}
-            <SubPage id="feed" active={active}>
-                <FeedSettingsPanel page="feed" active={active && sub === 'feed'} />
-            </SubPage>
-            <SubPage id="ahead" active={active}>
-                <FeedSettingsPanel page="ahead" active={active && sub === 'ahead'} />
-            </SubPage>
-
-            <SubPage id="profile" active={active}>
+                    )}
+                </ListSection>
+                <ListSection>
+                    <SubPageRow to="feed" hint={tr("Topics at once, reviews a day, lesson length")} />
+                    <SubPageRow to="tuning" hint={tr("Optional: the defaults already work.")} />
+                </ListSection>
                 <ListSection
                     id={settingTargetId('learner-profile')}
+                    heading={tr("Learner profile")}
                     intro={tr("Your background and experience, so the tutor pitches lessons at your level. Stored on this computer and sent only to the AI provider you connect.")}
                 >
                 <div className="p-4">
@@ -274,7 +231,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                         <textarea
                             value={userProfile}
                             maxLength={PROFILE_MAX}
-                            rows={12}
+                            rows={5}
                             onChange={(e) => setUserProfile(e.target.value.slice(0, PROFILE_MAX))}
                             onFocus={() => setProfileFocused(true)}
                             onBlur={handleProfileBlur}
@@ -302,6 +259,31 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                     </div>
                 </div>
                 </ListSection>
+                {/* How an answer you give is marked. Spelling is off by default:
+                    in a language course it is often the skill
+                    (server/answerFormats.js, spellingSlipOf). Code runs on this
+                    device (src/runner/) unless switched off. */}
+                <SettingGroup title={tr("Your answers")}>
+                    <SettingRow
+                        id={settingTargetId('spelling')}
+                        label={tr("Forgive spelling slips")}
+                        htmlFor="setting-forgive-spelling"
+                        hint={tr("One small slip in a longer word counts as right, and the right spelling is shown. A wrong letter in place of another still counts as wrong. Leave this off when spelling is what you are learning.")}
+                        control={<Switch id="setting-forgive-spelling" label={tr("Forgive spelling slips")} checked={forgiveSpelling} onChange={(on) => void setForgiveSpelling(on)} />}
+                    />
+                    <SettingRow
+                        id={settingTargetId('run-code')}
+                        label={tr("Run code answers")}
+                        htmlFor="setting-code-runner"
+                        hint={tr("Python and JavaScript answers run on this device, checked against the question's tests. When an answer cannot be checked that way, or this is off, the AI judges it instead.")}
+                        control={<Switch id="setting-code-runner" label={tr("Run code answers")} checked={codeRunner} onChange={(on) => void setCodeRunner(on)} />}
+                    />
+                </SettingGroup>
+            </MainPage>
+
+            {/* The home stream's dials (FeedSettingsPanel.tsx). */}
+            <SubPage id="feed" active={active}>
+                <FeedSettingsPanel active={active && sub === 'feed'} />
             </SubPage>
 
             {/* Both panels are measured engines for someone tuning them, with

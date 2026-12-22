@@ -40,8 +40,10 @@ export function Collapse({ open, bleed = false, children }: { open: boolean; ble
  * `description` takes nodes, not a string, because several of these paragraphs
  * carry <code> and inline emphasis.
  */
-export function SectionHeader({ title, children }: {
+export function SectionHeader({ title, level: Heading = 'h2', children }: {
     title: React.ReactNode;
+    /** `h3` under a heading of its own (the backups, under the job models). */
+    level?: 'h2' | 'h3';
     children?: React.ReactNode;
 }) {
     // The same caption `SettingGroup` draws, so a page built from both reads as
@@ -50,7 +52,7 @@ export function SectionHeader({ title, children }: {
     // announce itself as loudly as the page's own title.
     return (
         <>
-            <h2 className={GROUP_CAPTION}>{title}</h2>
+            <Heading className={GROUP_CAPTION}>{title}</Heading>
             {/* The section's paragraph is READ, not demoted. Collapsing it
                 behind an unnamed "More" would put two identical chevrons
                 near each other, the second one inside the card the first

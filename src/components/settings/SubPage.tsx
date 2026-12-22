@@ -6,12 +6,11 @@ import { SETTINGS_SUBPAGES, type SettingsSubPage } from './sections';
 /**
  * A PAGE INSIDE A SECTION.
  *
- * A section shows what most people came for, and what is long or rare is one
- * row down: "Colours and background" opens the palettes, "Visuals" the list of
- * kinds. A section that drew everything at once was up to six phone screens
- * long, and the setting looked for was somewhere in it.
+ * A section keeps what belongs together on one page, even when that page
+ * scrolls. Only a long list or a tool few people open is one row down: the
+ * kinds of visual, the jobs a model does, the deleted courses, the records.
  *
- * Each is an address of its own (`/settings#colours`), named in
+ * Each is an address of its own (`/settings#visuals`), named in
  * `server/settingsIndex.js` with the section it is inside, so the search, the
  * assistant and an old link all land on the page that holds the row now.
  *
@@ -32,13 +31,6 @@ export const SubPageContext = createContext<{
 /** Which page inside a section is open: for a panel that loads or plays only
  *  while it is on screen. */
 export const useSubPage = () => useContext(SubPageContext).sub;
-
-/** Puts the keyboard on the open page's title: for a control that is about to
- *  leave the page it was pressed on, which would drop the focus to the body. */
-export function focusPageTitle() {
-    [...document.querySelectorAll<HTMLElement>('[data-subpage-title], [data-settings-title]')]
-        .reverse().find(el => el.getClientRects().length > 0)?.focus({ preventScroll: true });
-}
 
 export function MainPage({ active, children }: { active: boolean; children: ReactNode }) {
     const { sub } = useContext(SubPageContext);

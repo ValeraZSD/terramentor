@@ -5,7 +5,7 @@ import { SETTINGS_SUBPAGES, settingEntry } from '../../../server/settingsIndex.j
 import { parseSettingsHash } from '../../utils/settingTarget';
 
 export { SETTINGS_SUBPAGES };
-/** A page inside a section (`SubPage.tsx`), an address of its own: `/settings#colours`. */
+/** A page inside a section (`SubPage.tsx`), an address of its own: `/settings#visuals`. */
 export type SettingsSubPage = keyof typeof SETTINGS_SUBPAGES;
 
 /**

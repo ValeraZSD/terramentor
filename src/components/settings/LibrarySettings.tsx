@@ -8,7 +8,6 @@ import { Button, ButtonLink } from '../ui/Button';
 import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
 import { ListSection } from '../ui/List';
 import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
-import { updateView } from '../update/updateView';
 import DesktopQuitScreen from '../DesktopQuitScreen';
 import { IMPORT_ACCEPT, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
 import ExportProjectModal from '../ExportProjectModal';
@@ -30,8 +29,6 @@ export default function LibrarySettings({ active }: { active: boolean }) {
     const projects = useStore(s => s.projects);
     const loadProjects = useStore(s => s.loadProjects);
     const showConfirm = useStore(s => s.showConfirm);
-    const appVersion = useStore(s => s.appVersion);
-    const update = updateView(useStore(s => s.updateStatus));
     const sub = useSubPage();
     // Quit has been pressed (This computer) and the window is on its way out:
     // a screen waits for the server to be gone, and hands the app back if it is
@@ -151,24 +148,15 @@ export default function LibrarySettings({ active }: { active: boolean }) {
 
                 <ThisComputerSection active onQuit={() => setQuitting(true)} />
 
+                <AboutSection />
+
                 <ListSection>
-                    <SubPageRow
-                        to="about"
-                        hint={update.kind === 'available' || update.kind === 'ready'
-                            ? tr("Version {{version}} is available.", { version: update.version })
-                            : tr("Version, updates, report a problem")}
-                        value={appVersion?.version}
-                    />
                     <SubPageRow to="records" hint={tr("What the app has done, kept on this computer")} />
                 </ListSection>
             </MainPage>
 
             <SubPage id="deleted" active={active}>
                 <RecentlyDeletedSection active={active && sub === 'deleted'} />
-            </SubPage>
-
-            <SubPage id="about" active={active}>
-                <AboutSection />
             </SubPage>
 
             {/* The two local records of what the app did, each laid out as name

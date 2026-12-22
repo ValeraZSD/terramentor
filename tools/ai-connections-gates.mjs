@@ -623,7 +623,7 @@ check('an ID token answering another attempt (wrong nonce) is rejected', new URL
 
     let a = await answer(await fresh(), 'error=server_error&error_description=Agent%20registration%20failed');
     check('an error OpenAI sends back is named: its code in the address, its description in the log',
-        a.outcome === 'failed' && a.reason === 'provider:server_error' && a.hash === '#connections'
+        a.outcome === 'failed' && a.reason === 'provider:server_error' && a.hash === '#ai'
         && /\[chatgpt\] sign-in failed: provider:server_error/.test(a.log) && /Agent registration failed/.test(a.log), JSON.stringify(a));
     a = await answer(await fresh(), `error=${encodeURIComponent('<b>call 0800</b>')}`);
     check('…an error code outside the OAuth shape is not echoed into the address', a.outcome === 'failed' && a.reason === 'provider:other', JSON.stringify(a));

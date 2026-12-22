@@ -13,7 +13,7 @@ import {
 } from '../../utils/appIcon';
 
 /**
- * Settings → General → Colours and background → "App icon".
+ * Settings → General → Colours → "Icon".
  *
  * Three choices over one picture: which cut of the mark, what colour its tile
  * is, and how round that tile is. There is no fourth control for the INK — the

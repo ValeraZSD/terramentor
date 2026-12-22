@@ -32,7 +32,7 @@ function Dot({ hex, page = false }: { hex: string; page?: boolean }) {
 }
 
 /**
- * Settings → General → Colours and background: the page, the accent and the app
+ * Settings → General → Colours: the page, the accent and the app
  * icon's tile, chosen in ONE palette.
  *
  * They were three palettes, two open and one inside a disclosure, which spent

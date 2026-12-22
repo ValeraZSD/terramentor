@@ -107,7 +107,7 @@ try {
                 b.onResolve({ filter: /^(\.\.\/)+api$/ }, to('api'));
                 b.onResolve({ filter: /^\.\/connections\/ConnectionsPanel$/ }, to('connections'));
                 b.onResolve({ filter: /^\.\.\/ModelPicker$/ }, to('picker'));
-                b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|JobModelsSection|ThinkingSlider|LabsPanel)$/ }, to('nothing'));
+                b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|ThinkingSlider|LabsPanel)$/ }, to('nothing'));
                 b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js', resolveDir: ROOT }));
             },
         }],
@@ -143,6 +143,9 @@ let status = {};
 let endpointsFor = () => ({ available: true, endpoints: [] });
 // What GET /api/ai/connections answers the real connection list.
 let connectionsReply = { connections: [], activeId: null, kinds: {} };
+// GET /api/ai/jobs, for the real "which model does each job"; false: it fails.
+let jobsAnswer = true;
+const jobsReply = { backups: 'backups', maxRoute: 5, routes: {}, fallbacks: {} };
 const endpointCalls = [];
 // The server answers for the model asked for, else for the one saved.
 let savedModel = 'model-a';
@@ -150,6 +153,8 @@ globalThis.__api = async (name, args) => {
     if (name === 'setSetting') { writes.push([args[0], args[1]]); if (args[0] === 'ai_openai_model') savedModel = args[1]; return { success: true }; }
     if (name === 'getAIStatus') return status;
     if (name === 'getConnections') return connectionsReply;
+    if (name === 'removeConnection') { connectionsReply = { ...connectionsReply, connections: connectionsReply.connections.filter((c) => c.id !== args[0]) }; return { ...connectionsReply, revoked: null }; }
+    if (name === 'getAIJobs') { if (!jobsAnswer) throw new Error('stub'); return jobsReply; }
     if (name === 'getModels') return { success: true, models: installed };
     if (name === 'getEfforts') return { levels: null };
     if (name === 'getEmbeddingStatus') throw new Error('stub');
@@ -282,6 +287,28 @@ globalThis.__fixed = false;
 await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
 ok('…and without it, that connection does show one', !!doc.getElementById('picker'));
 
+// ── which model does each job, when its list cannot be read ───────────────
+console.log('\nwhich model does each job: a list that will not load');
+{
+    connectionsReply = { connections: [{ id: 1, kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'model-a', hasKey: true, active: true }], activeId: 1, kinds: {} };
+    jobsAnswer = false;
+    await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
+    const part = () => doc.getElementById('setting-job-models');
+    const alert = () => part()?.querySelector('[role="alert"]');
+    const again = () => [...(part()?.querySelectorAll('button') ?? [])].find((b) => b.textContent.includes('Try again'));
+    ok('it says so and offers another try', !!alert() && !!again(), part()?.textContent);
+    const first = alert();
+    again()?.focus();
+    if (again()) await click(again());
+    ok('a second failure is announced again (a new alert, not the one already read)', !!alert() && alert() !== first);
+    again()?.focus();
+    jobsAnswer = true;
+    if (again()) await click(again());
+    ok('a try that works shows the list', !!part() && !again() && part().textContent.includes('Every job uses the main model'), part()?.textContent);
+    ok('…and leaves the keyboard on its title, not on the page body', doc.activeElement?.tagName === 'H2' && part().contains(doc.activeElement), doc.activeElement?.tagName);
+    connectionsReply = { connections: [], activeId: null, kinds: {} };
+}
+
 // ── the real connection list, on a server that sets the model ─────────────
 console.log('\nthe real connection list says there is nothing to connect');
 await act(async () => root.unmount());
@@ -301,6 +328,25 @@ ok('…and reports "not fixed"', fixedSaid.at(-1) === false, JSON.stringify(fixe
 await mountPanel(true);
 ok('a server that sets the model says something, and offers no service, key or button', host.textContent.trim().length > 0 && !host.querySelector('button, input, a'), host.innerHTML.slice(0, 160));
 ok('…and reports "fixed" to the page', fixedSaid.at(-1) === true, JSON.stringify(fixedSaid));
+
+// The jobs and the backups can name a connection that is not in use, and their
+// list stands under this one on the same page.
+console.log('\nremoving a spare connection is told to the page');
+{
+    const conn = (id, active) => ({ id, kind: active ? 'openrouter' : 'deepseek', baseUrl: 'https://example.test/v1', model: 'model-a', hasKey: true, active });
+    connectionsReply = { connections: [conn(1, true), conn(2, false)], activeId: 1, kinds: {} };
+    let told = 0;
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(React.createElement(RealConnectionsPanel, { onChanged: () => { told++; }, onFixed: () => {} })));
+    await flush();
+    const more = [...host.querySelectorAll('button[aria-haspopup]')].at(-1);
+    if (more) await click(more);
+    const remove = [...doc.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === 'Remove');
+    if (remove) await click(remove);
+    ok('the spare connection is gone from the list', connectionsReply.connections.length === 1 && connectionsReply.activeId === 1, host.textContent.slice(0, 200));
+    ok('…and the page hears of it, so the jobs under it are read again', told === 1, String(told));
+}
 
 await act(async () => root.unmount());
 rmSync(scratch, { recursive: true, force: true });

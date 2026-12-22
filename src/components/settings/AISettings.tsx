@@ -15,9 +15,9 @@ import ConnectionsPanel from './connections/ConnectionsPanel';
 import { providerOf } from './connections/providers';
 import VisualKindsPanel from './VisualKindsPanel';
 import { Collapse, Panel, StatusDot } from './SettingsParts';
-import { MainPage, SubPage, SubPageRow, focusPageTitle, useSubPage } from './SubPage';
+import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
 import { ListSection } from '../ui/List';
-import { SettingRow } from '../ui/SettingRow';
+import { GROUP_CAPTION, SettingRow } from '../ui/SettingRow';
 import ThinkingSlider from './ThinkingSlider';
 import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
@@ -93,6 +93,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     const showConfirm = useStore(s => s.showConfirm);
     const AiPanel = clientExtension.AiPanel;
     const sub = useSubPage();
+    const jobModelsTitle = useRef<HTMLHeadingElement>(null);
 
     // Which protocol the connection in use speaks: Ollama keeps its own model
     // row and its install/delete controls; everything else is the OpenAI-
@@ -447,8 +448,6 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     const aiEnabledSaver = useRef(switchSaver()).current;
     const handleToggleAI = () => {
         const next = !aiEnabledRef.current;
-        // On an inner page the switch leaves as soon as it is on.
-        if (next && sub) focusPageTitle();
         aiEnabledSaver(next, on => { aiEnabledRef.current = on; setAiEnabled(on); }, () => writeSetting('ai_enabled', String(next)))
             .then(() => announceAI())
             .catch((e: any) => addToast('error', tr("Failed to save"), e?.message));
@@ -562,7 +561,6 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             ) : (
                 <StatusDot tone="ok">{tr("Connected: {{name}}", { name: connectionName })}</StatusDot>
             );
-    const aiSwitch = <Switch checked={aiEnabled} onChange={handleToggleAI} label={tr("Use AI features")} />;
 
     return (
         <>
@@ -574,7 +572,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         id={settingTargetId('ai-enabled')}
                         label={tr("Use AI features")}
                         hint={tr("Switched off, the app still opens your saved courses, notes and flashcards.")}
-                        control={aiSwitch}
+                        control={<Switch checked={aiEnabled} onChange={handleToggleAI} label={tr("Use AI features")} />}
                         // Under the switch it is about, on or off: someone
                         // deciding whether to switch AI on is the reader who
                         // most needs it. Folded, read once.
@@ -584,29 +582,10 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                             </Explain>
                         }
                     />
-                    {aiEnabled && <SubPageRow to="connections" hint={connectionState ?? undefined} />}
-                    {aiEnabled && activeConnection && !modelFixed && (
-                        <SubPageRow to="job-models" hint={tr("Another model for some jobs, and a fallback")} />
-                    )}
                 </ListSection>
-                <ListSection>
-                    <SubPageRow to="visuals" hint={tr("Diagrams, charts, animations, widgets")} />
-                    <SubPageRow to="jobs" hint={tr("Links, photos, PDF formulas, semantic search")} />
-                </ListSection>
-                <LabsPanel active snapshot={snapshot} />
-            </MainPage>
-
-            {/* CONNECTIONS: every way this library has connected a model, one in
-                use. Address, key and sign-in live in the Connect dialog, tested
-                before anything is saved; under it, the model of the one in use. */}
-            <SubPage id="connections" active={active}>
-                {/* A link that says "connect an AI" lands here with AI switched
-                    off too: the switch is then the first thing to press. */}
-                {!aiEnabled && (
-                    <ListSection>
-                        <SettingRow label={tr("Use AI features")} control={aiSwitch} />
-                    </ListSection>
-                )}
+                {/* CONNECTIONS: every way this library has connected a model, one in
+                    use. Address, key and sign-in live in the Connect dialog, tested
+                    before anything is saved; under it, the model of the one in use. */}
                 <Collapse open={aiEnabled} bleed>
                     <section id={settingTargetId('ai-connections')} className="mb-section">
                         {/* Where the server sets the model there is nothing to
@@ -792,23 +771,22 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     )}
                     </Panel>
                     )}
-                </Collapse>
-            </SubPage>
 
-            <SubPage id="job-models" active={active}>
-                <div id={settingTargetId('job-models')}>
-                    {/* Switched off, a connection that does not answer is not the reason. */}
-                    {!aiEnabled
-                        ? <ListSection><SettingRow label={tr("Use AI features")} control={aiSwitch} /></ListSection>
-                        : activeConnection && !modelFixed
-                        ? <JobModelsSection active={active && sub === 'job-models'} />
-                        : (
-                            <ListSection footer={tr("Each job can have a model of its own once an AI is connected.")}>
-                                <SubPageRow to="connections" hint={connectionState ?? undefined} />
-                            </ListSection>
-                        )}
-                </div>
-            </SubPage>
+                    {/* WHICH MODEL DOES EACH JOB: the same choice, one job at a
+                        time, so it sits under the model it departs from. */}
+                    {activeConnection && !modelFixed && (
+                        <section id={settingTargetId('job-models')} className="mt-section mb-section">
+                            <h2 ref={jobModelsTitle} tabIndex={-1} className={`${GROUP_CAPTION} focus:outline-none`}>{tr("Which model does each job")}</h2>
+                            <JobModelsSection active={active && sub === null} onRetry={() => jobModelsTitle.current?.focus({ preventScroll: true })} />
+                        </section>
+                    )}
+                </Collapse>
+                <ListSection>
+                    <SubPageRow to="visuals" hint={tr("Diagrams, charts, animations, widgets")} />
+                    <SubPageRow to="jobs" hint={tr("Links, photos, PDF formulas, semantic search")} />
+                </ListSection>
+                <LabsPanel active snapshot={snapshot} />
+            </MainPage>
 
             {/* Every kind the tutor may draw, with a switch each. */}
             <SubPage id="visuals" active={active}>

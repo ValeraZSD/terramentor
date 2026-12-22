@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
-import { Check, ImagePlus, Loader2, PenLine, Plus, Trash2 } from 'lucide-react';
+import { Check, ImagePlus, Loader2, PenLine, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { api } from '../../api';
@@ -63,7 +63,7 @@ function columnsFor(width: number, rootPx: number): number {
 }
 
 /**
- * Settings → General → Colours and background: which drawing fills the page
+ * Settings → General → Background pattern or photo: which drawing fills the page
  * around a screen's content, how strongly, how large, how far apart, and in
  * what colour.
  *
@@ -294,7 +294,7 @@ export function PageBackground() {
                         name={id === 'none' ? tr("No pattern") : id === 'custom' ? tr("Your design") : id === 'photo' ? tr("Your photo") : tr(PAGE_PATTERNS[id].label)}
                         // An empty design or photo is a card still to be made: its edge is dashed.
                         empty={(id === 'custom' && emptyDesign) || (id === 'photo' && noPhoto)}
-                        icon={id === 'custom' && emptyDesign ? <Plus className="h-6 w-6" /> : id === 'photo' && noPhoto ? <ImagePlus className="h-6 w-6" /> : undefined}
+                        icon={id === 'custom' && emptyDesign ? <PenLine className="h-6 w-6" /> : id === 'photo' && noPhoto ? <ImagePlus className="h-6 w-6" /> : undefined}
                         busy={id === 'photo' && uploading}
                     />
                 ))}
@@ -492,7 +492,7 @@ function PictureCard({ selected, name, picture, empty = false, icon, busy = fals
     picture?: CSSProperties;
     /** A card still to be made (an empty design, no photo yet): a dashed edge. */
     empty?: boolean;
-    /** Drawn in the middle of an empty card: what pressing it makes. */
+    /** Drawn in the middle of an empty card's free space: what pressing it makes. */
     icon?: ReactNode;
     /** Its picture is on its way (a photo being sent): a spinner in the middle. */
     busy?: boolean;
@@ -508,7 +508,7 @@ function PictureCard({ selected, name, picture, empty = false, icon, busy = fals
             aria-busy={busy || undefined}
             {...rest}
             className={cx(
-                'relative flex items-end p-1 text-start rounded-xl border-2 overflow-hidden transition bg-canvas',
+                'relative flex flex-col items-start justify-end p-1 text-start rounded-xl border-2 overflow-hidden transition bg-canvas',
                 FOCUS_RING,
                 selected
                     ? 'border-accent-fg ring-2 ring-accent-fg/30'
@@ -522,9 +522,9 @@ function PictureCard({ selected, name, picture, empty = false, icon, busy = fals
                     <Loader2 className="h-5 w-5 animate-spin text-secondary" />
                 </span>
             ) : icon && (
-                <span aria-hidden="true" className="absolute inset-x-0 top-2 mx-auto h-6 w-6 text-faint">{icon}</span>
+                <span aria-hidden="true" className="grid flex-1 place-items-center self-stretch text-faint">{icon}</span>
             )}
-            <span className="min-w-0 rounded-md bg-surface px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-strong shadow-sm">
+            <span className="max-w-full rounded-md bg-surface px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-strong shadow-sm">
                 {name}
             </span>
             {selected && (
