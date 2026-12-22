@@ -185,11 +185,11 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                     // cancels a hand-over without asking), and two ways to say
                     // one thing made readers wonder how they differ.
                     <SettingRow
-                        label={t("Finish in your browser")}
-                        detail={<p>{state.handover.page
-                            ? t("Sign in or create an account at {{host}}, then press Connect this computer. Your browser did not open? Press Open the page.", { host: state.handover.host })
-                            // Read on a phone: the page is open on the computer, and only its browser can end this.
-                            : t("Finish at the computer itself: its browser is open for the sign-in.")}</p>}
+                        // Read on a phone: the page is open on the computer, and only its browser can end this.
+                        label={state.handover.page ? t("Finish in your browser") : t("Finish at the computer itself: its browser is open for the sign-in.")}
+                        detail={state.handover.page
+                            ? <p>{t("Sign in or create an account at {{host}}, then press Connect this computer. Your browser did not open? Press Open the page.", { host: state.handover.host })}</p>
+                            : null}
                         alignTop
                         control={state.handover.page
                             ? <ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>
@@ -457,8 +457,11 @@ function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; 
         <div className="px-4 py-3">
             <div role="status">
             <p className="font-medium text-slate-900 dark:text-white">{label}</p>
-            <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0 || !!copy.files} minVisible={3} label={label} />
+            {/* The bar counts rows. How far the files are is not known: a full
+                bar over them read as done, or as stuck. */}
+            {!copy.files && <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0} minVisible={3} label={label} />}
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                {copy.files && <Loader2 className="me-1.5 inline h-4 w-4 animate-spin align-text-bottom motion-off:animate-none" aria-hidden="true" />}
                 {copy.files ? t("Copying the files…") : percent ? t("{{percent}} done", { percent }) : t("Starting…")}
                 {!copy.replacing && <>{' · '}{t("You can keep using Terramentor meanwhile.")}</>}
             </p>

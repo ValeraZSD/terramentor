@@ -476,7 +476,7 @@ export function returnPage(result, lang) {
 body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f6f7f5;color:#1d2420}
 main{max-width:28rem;padding:2rem;text-align:center}
 h1{font-size:1.5rem;margin:0 0 .5rem}
-p{margin:0;color:#4a544e}
+p{margin:0;color:#4a544e;text-wrap:balance}
 .mark{width:3rem;height:3rem;border-radius:50%;margin:0 auto 1rem;display:grid;place-items:center;font-size:1.5rem;background:${mark.light[0]};color:${mark.light[1]}}
 @media (prefers-color-scheme:dark){body{background:#151917;color:#e8ece9}p{color:#b3bcb6}.mark{background:${mark.dark[0]};color:${mark.dark[1]}}}
 </style></head><body><main><div class="mark" aria-hidden="true">${mark.sign}</div><h1>${esc(title)}</h1><p>${esc(text)}</p></main></body></html>`;

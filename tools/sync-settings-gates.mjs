@@ -292,7 +292,7 @@ if (bundle) {
     {
         // The server leaves the address out for every reader but the computer.
         const s = await show('sync', { [STATE]: { ...base, onComputer: false, phase: 'waiting', handover: { page: null, host: HOST, startedAt: NOW, expiresAt: NOW + 1_800_000 } } });
-        check('it says where it is finished', s.text().includes('Finish in your browser') && s.text().includes('Finish at the computer itself: its browser is open for the sign-in.'), s.text());
+        check('it says where it is finished, not in "your browser"', !s.text().includes('Finish in your browser') && s.text().includes('Finish at the computer itself: its browser is open for the sign-in.'), s.text());
         check('…with no "Open the page", which could not work here', !s.button('Open the page') && !s.text().includes('Press Open the page'), s.text());
         s.close();
     }
@@ -399,8 +399,8 @@ if (bundle) {
         const copy = (more, state = {}) => ({ ...base, phase: 'copying', connection, firstCopy: { way: 'down', replacing: false, files: false, up: { left: 0, total: 0 }, down: { done: 40, total: 100 }, ...more }, ...state });
         // Every row done, a gigabyte of files to go: "100% done" stood there for the whole of it.
         const files = await show('sync', { [STATE]: copy({ way: 'up', files: true, up: { left: 0, total: 100 } }) });
-        const bar = files.q('[role="progressbar"]')[0];
-        check('files on their way: said so, no share and no full bar', files.text().includes('Copying the files…') && !/% done/.test(files.text()) && !bar?.hasAttribute('aria-valuenow'), `${files.text()} ${bar?.outerHTML.slice(0, 160)}`);
+        const bars = files.q('[role="progressbar"]').length;
+        check('files on their way: said so, turning, no share and no full bar', files.text().includes('Copying the files…') && !/% done/.test(files.text()) && bars === 0 && files.q('.animate-spin').length === 1, `${files.text()} ${bars}`);
         files.close();
         const KEEP = "This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.";
         const r = await show('sync', { [STATE]: copy({ replacing: true }) });
