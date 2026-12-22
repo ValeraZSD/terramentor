@@ -289,7 +289,7 @@ export function manifestFacts(manifest) {
  * the client's `getLeafNodes`, so the topic the tutor is told is next is the
  * same one the "Next topic" button navigates to.
  */
-function getOrderedLeaves(projectId) {
+export function getOrderedLeaves(projectId) {
     return db.prepare(`
         WITH RECURSIVE ordered AS (
             SELECT id, parent_id, title, status, is_note,
