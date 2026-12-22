@@ -652,6 +652,9 @@ setSetting.run('ai_web_search', 'off');
         '- [[photo:1]]\n    The Nile is long.\n    It floods.': `- The Nile is long.\n    It floods.\n\n[[photo:${id}]]`,
         '- [[photo:1]] Example:\n\n    ```py\n    x = 1\n\n    y = 2\n    ```\n\nAfter.': `- Example:\n\n    \`\`\`py\n    x = 1\n\n    y = 2\n    \`\`\`\n\n[[photo:${id}]]\n\nAfter.`,
         '- [[photo:1]] The Nile\n\n    Para one.\n\n    Para two.\n\n- next': `- The Nile\n\n    Para one.\n\n    Para two.\n\n[[photo:${id}]]\n\n- next`,
+        '*   **Stop sign**\n[[photo:1]]\n    *   Eight sides.\n    *   Red.': `*   **Stop sign**\n\n    *   Eight sides.\n    *   Red.\n\n[[photo:${id}]]`,
+        'Signs:\n- [[photo:1]]\n  - red\n  - white': `Signs:\n\n  - red\n  - white\n\n[[photo:${id}]]`,
+        'Signs:\n- [[photo:1]] [[photo:9]]\n  [[photo:9]]\n  A red octagon.': `Signs:\n- A red octagon.\n\n[[photo:${id}]]`,
         '- Birds\n    - a tit [[photo:1]]\n    - a finch\n\nEnd.': `- Birds\n    - a tit\n    - a finch\n\n[[photo:${id}]]\n\nEnd.`,
         '- Birds\n  - a tit [[photo:1]]\n  - a finch': `- Birds\n  - a tit\n\n[[photo:${id}]]\n\n  - a finch`,
         '- [[photo:1]] Code\n  ```\nx = 1\n\ny = 2\n  ```\n- next': `- Code\n  \`\`\`\nx = 1\n\ny = 2\n  \`\`\`\n\n[[photo:${id}]]\n\n- next`,
@@ -659,9 +662,14 @@ setSetting.run('ai_web_search', 'off');
         'It was finished in\n1889. [[photo:1]]': `It was finished in\n1889.\n\n[[photo:${id}]]`,
     };
     const got = Object.keys(kinds).map(t => put(t).text);
+    const ordered = '1. Warning signs [[photo:1]]\n   - Curve [[photo:2]]\n   - Slippery road\n2. Mandatory signs';
+    const inOrder = chatPhotos.placeChatPhotos(ordered, two, { uuid: ids() }).text;
+    ok('photos keep the order the answer names them in', inOrder.indexOf(id) > 0 && inOrder.indexOf(id) < inOrder.indexOf('00000000000b'), JSON.stringify(inOrder));
     ok('a caption behind a photo keeps its list item, emphasis around one goes, a year stays', got.every((t, i) => t === Object.values(kinds)[i]), JSON.stringify(got));
     const citedFirst = resolveCitations(put('Signs:\n- [[src:1]] [[photo:1]]\n- next').text, sources);
     ok('a citation in front of a photo in a list still counts', citedFirst.cited.length === 1 && alone(citedFirst.text), JSON.stringify(citedFirst));
+    const citedAlone = resolveCitations(put('Signs:\n- [[photo:1]] [[src:1]]\n  A red octagon.').text, sources).text;
+    ok('nor does a citation alone beside the photo leave a lone dash', citedAlone.startsWith('Signs:\n- A red octagon.\n\n[[photo:'), JSON.stringify(citedAlone));
     const under = ['| a |\n|---|\n| 1 |\n## Next\nText [[photo:1]]\n## Last\nmore', '| a |\n|---|\n| 1 |\n- [[photo:1]]\n- more'].map(t => put(t).text);
     ok('a heading or list right under a table is not part of it', under[0].includes(`Text\n\n[[photo:${id}]]\n\n## Last`) && under[1] === `| a |\n|---|\n| 1 |\n\n[[photo:${id}]]\n\n- more`, JSON.stringify(under));
     const slow = performance.now();

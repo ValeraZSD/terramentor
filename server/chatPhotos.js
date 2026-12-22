@@ -389,6 +389,9 @@ const LONGEST_PREFIX = 400;
 const PHOTOS_THEN_CITED = new RegExp(`((?:\\[\\[photo:[0-9a-f-]{36}\\]\\]\\s*)+)((?:${CITATION_MARKER.source})+)[ \\t]*`, 'gi');
 /** Either marker, the copied one first, with emphasis put right around it: group 2 is a numbered one's number. */
 const MARKER = new RegExp(`([*_]{0,3})(?:${COPIED.source}|${NUMBERED.source})\\1`, 'gi');
+/** From a line's end to the next words: whitespace and photo markers. */
+const UP_TO_WORDS = new RegExp(`^(?:\\s|${COPIED.source}|${NUMBERED.source})*`, 'i');
+const CITATION_HINT = /\[\[\s*src(?![a-z])/i;
 /** A line that ends a table without a blank one: a heading, a list item, a quote. */
 const AFTER_TABLE = /^ {0,3}(?:#{1,6}(?=\s|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|>)/;
 /**
@@ -470,7 +473,8 @@ function listItems(s, fences) {
         let end = row, next = 0;
         for (let j = i + 1; j < lines.length; j++) {
             const [from, text] = lines[j];
-            if (!text.trim()) continue;
+            // A photo's own line ends no item either, wherever it starts.
+            if (!text.replace(MARKER, '').trim()) continue;
             if (indentOf(text) < depth) { next = indentOf(text); break; }
             const fence = fenceAt(from);
             while (fence && j + 1 < lines.length && lines[j + 1][0] < fence[1]) j++;
@@ -539,6 +543,9 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
     const words = (t) => t.replace(MARKER, '').replace(CITATION_MARKER, '');
     // Does an item hold anything but photos, once its lines' own markers are off?
     const hollow = (t) => !t.split('\n').some(l => words(l).replace(LINE_PREFIX, '').trim());
+    // Where a photo goes when not in place: never above the one before it.
+    let lowest = 0;
+    const below = (o) => (lowest = Math.max(lowest, o));
     let i = 0;
     for (const m of src.matchAll(MARKER)) {
         const from = m.index, to = from + m[0].length;
@@ -560,29 +567,41 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
             let under = item?.end ?? end;
             under = blocks.find(([a, b]) => under > a && under < b)?.[1] ?? under;
             const own = inside[0]?.start === start ? inside[0] : null;
-            if (bare && own && own.end > own.row && !hollow(src.slice(own.start, own.end))) {
-                // The item's next line moves up to where the photo stood.
-                edits.push([from, to + /^\s*/.exec(src.slice(to))[0].length, ''], [under, under, put]);
+            // The item's next words, past the photos in between. A list close
+            // enough to the edge stands without the item's marker.
+            const more = bare && own && own.end > own.row && !hollow(src.slice(own.start, own.end))
+                ? end + UP_TO_WORDS.exec(src.slice(end))[0].length : 0;
+            const lead = more ? src.slice(src.lastIndexOf('\n', more - 1) + 1, own.end) : '';
+            if (more && !(indentOf(lead) < 4 && LINE_PREFIX.test(lead))) {
+                // They move up to where the photo stood.
+                edits.push([from, to + /^[ \t]*/.exec(src.slice(to, end))[0].length, '']);
+                if (head.search(MARKER) < 0) edits.push([src[end - 1] === '\r' ? end - 1 : end, more, CITATION_HINT.test(src.slice(start, end)) ? ' ' : '']);
+                if (put) { const o = below(under); edits.push([o, o, put]); }
             } else if (bare) {
                 // Nothing but photos behind it: it goes too, once.
                 if (head.search(MARKER) < 0) edits.push([start, start + LINE_PREFIX.exec(head)[0].length, '']);
-                edits.push([from, to, ''], [item ? under : to, item ? under : to, put]);
+                const o = put ? below(item ? under : to) : to;
+                edits.push([from, to, ''], [o, o, put]);
             } else if (put && (item || leads)) {
                 // The words keep the line, the photo comes under them.
                 const behind = /^[ \t]*/.exec(src.slice(to))[0].length;
                 const last = !src.slice(to + behind, end).trim();
                 const before = last ? /[ \t]*$/.exec(head.slice(-LONGEST_PREFIX))[0].length : 0;
-                edits.push([from - before, to + (last || leads || /\s$/.test(head) ? behind : 0), ''], [under, under, put]);
+                edits.push([from - before, to + (last || leads || /\s$/.test(head) ? behind : 0), '']);
+                const o = below(under);
+                edits.push([o, o, put]);
             } else {
                 // The spaces behind it would open the next line.
-                edits.push([from, to + (put || !head.trim() ? /^[ \t]*/.exec(src.slice(to))[0].length : 0), put]);
+                const past = to + (put || !head.trim() ? /^[ \t]*/.exec(src.slice(to))[0].length : 0);
+                if (put && from < lowest) edits.push([from, past, ''], [lowest, lowest, put]);
+                else edits.push([from, past, put]);
             }
         } else if (!put) edits.push([from, to, '']);
         else {
             // The spaces around it go too when nothing else follows on its line.
             const after = /^[ \t]*(?=\n|$)/.exec(src.slice(to));
             const before = after ? /[ \t]*$/.exec(src.slice(block[0], from))[0].length : 0;
-            edits.push([from - before, to + (after?.[0].length ?? 0), ''], [block[1], block[1], put]);
+            edits.push([from - before, to + (after?.[0].length ?? 0), ''], [below(block[1]), lowest, put]);
         }
     }
     edits.sort((x, y) => x[0] - y[0]);
