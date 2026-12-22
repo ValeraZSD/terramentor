@@ -41,18 +41,19 @@ export default function PhoneStart({ ended }: { ended: boolean }) {
     return (
         // Japanese has no spaces to wrap at: a browser that knows its phrases splits no word.
         <main className="h-dvh overflow-y-auto bg-canvas [&:lang(ja)]:[word-break:auto-phrase]">
-            <div className="mx-auto flex min-h-full max-w-sm flex-col text-center safe-px-6 safe-py-6">
-                <div className="my-auto py-6">
-                    <BrandMark grid={detailed} className="mx-auto h-[min(6rem,12dvh)] w-[min(6rem,12dvh)] text-strong" />
-                    <h1 dir="ltr" translate="no" className="mt-6 text-3xl tracking-tight text-strong">
-                        <span className="font-semibold">Terra</span>mentor
-                    </h1>
-                    <p className="mt-2 text-balance text-lg text-secondary">
-                        {ended ? t("You were signed out. Sign in again to open your courses.") : t("Learn anything, from scratch to proven mastery.")}
-                    </p>
-                </div>
+            <div className="mx-auto flex min-h-full max-w-sm flex-col justify-center text-center safe-px-6 safe-py-6">
+                <BrandMark grid={detailed} className="mx-auto h-[min(6rem,12dvh)] w-[min(6rem,12dvh)] text-strong" />
+                <h1 dir="ltr" translate="no" className="mt-6 text-3xl tracking-tight text-strong">
+                    <span className="font-semibold">Terra</span>mentor
+                </h1>
+                <p className="mt-2 text-balance text-lg text-secondary">
+                    {ended ? t("You were signed out. Sign in again to open your courses.") : t("Learn anything, from scratch to proven mastery.")}
+                </p>
+                <Button variant="primary" size="lg" block wrap busy={step === 'starting'} onClick={() => void signIn()} className="mt-8">
+                    {waiting ? t("Open the browser again") : t("Sign in")}
+                </Button>
                 {/* Room for three lines, so what is said here never moves the screen. */}
-                <div className="flex min-h-[4.5rem] flex-col justify-end text-balance text-base text-secondary">
+                <div className="mt-4 min-h-[4.5rem] text-balance text-base text-secondary">
                     {error && (
                         <p role="alert" className="text-danger">
                             {error === 'offline' ? t("The app could not reach the site. Check the connection and try again.")
@@ -63,9 +64,6 @@ export default function PhoneStart({ ended }: { ended: boolean }) {
                     <p role="status">{waiting ? t("Finish in the browser. Your courses then open here.") : ''}</p>
                     {step === 'rest' && !error && !ended && <p>{t("New here? Create your account on the page that opens.")}</p>}
                 </div>
-                <Button variant="primary" size="lg" block wrap busy={step === 'starting'} onClick={() => void signIn()} className="mt-4">
-                    {waiting ? t("Open the browser again") : t("Sign in")}
-                </Button>
             </div>
         </main>
     );
