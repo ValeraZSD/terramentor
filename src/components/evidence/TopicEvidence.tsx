@@ -456,7 +456,7 @@ export function EvidenceButton({ nodeId, answers, onOpenChange }: { nodeId: numb
             <Button
                 variant="quiet"
                 size="sm"
-                className="-me-2"
+                className="-my-1.5 -me-2"
                 onClick={open}
                 // Not `busy`: that disables it, a disabled button drops the
                 // focus, and the dialog could not give it back on closing.
