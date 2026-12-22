@@ -52,7 +52,7 @@ const ANIMATION_LOOP_S = 3.2;
  * "offer them to any model" override the old "Always on" was.
  */
 
-type Kind = 'mermaid' | 'vega-lite' | 'plot' | 'smiles' | 'drill' | 'animation' | 'p5' | 'widget';
+type Kind = 'mermaid' | 'vega-lite' | 'plot' | 'smiles' | 'drill' | 'animation' | 'p5' | 'scene3d' | 'widget';
 
 interface KindSpec {
     id: Kind;
@@ -271,6 +271,26 @@ function draw() {
   if (gather > 0) gather--;
 }`,
         },
+        {
+            id: 'scene3d',
+            heavy: true,
+            // A water molecule seen from a little above and to the side, so the
+            // card reads as a solid thing and not as a flat drawing of three
+            // circles. It stands still: a thumbnail drops the title, caption
+            // and view buttons, and a scene that turned on its own would be the
+            // one card on the page moving for no reason. Switched off, it greys
+            // itself from inside the frame (`muteSketch`), as the sketch does.
+            sample: `const half = deg(104.5 / 2);
+const O = sphere({r: 0.62, color: 'red'});
+const H1 = sphere({r: 0.38, at: [1.5 * Math.sin(half), -1.5 * Math.cos(half), 0], color: 'blue'});
+const H2 = sphere({r: 0.38, at: [-1.5 * Math.sin(half), -1.5 * Math.cos(half), 0], color: 'blue'});
+rod(O, H1, {r: 0.09, color: 'grey'});
+rod(O, H2, {r: 0.09, color: 'grey'});
+label(O, ${q(t("Oxygen"))});
+label(H1, ${q(t("Hydrogen"))});
+label(H2, ${q(t("Hydrogen"))});
+views({'A': [0.55, 0.35, 1], 'B': [0, 0, 1]});`,
+        },
         { id: 'widget', heavy: true, sample: null },
     ];
 }
@@ -378,7 +398,7 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
         const el = ref.current;
         const turnedOff = muted && !wasMuted.current;
         wasMuted.current = muted;
-        if (el && kind === 'p5') muteSketch(el, muted);
+        if (el && (kind === 'p5' || kind === 'scene3d')) muteSketch(el, muted);
         if (!el || kind !== 'animation') return;
         stopFinishing();
         if (!muted) holdSampleStill(el, null, !reducedMotion());
@@ -398,7 +418,8 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
         if (reducedMotion()) return;
         // A simulation is already alive: it is asked to react, not redrawn, and
         // the card around it does not move at all.
-        if (kind === 'p5') { nudgeSketch(el); return; }
+        // A 3D model turns once round instead of dissolving.
+        if (kind === 'p5' || kind === 'scene3d') { nudgeSketch(el); return; }
         return playSampleArrival(el, kind);
     }, [reveal, kind, muted, failed]);
 
@@ -694,6 +715,7 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
         drill: { title: tr("Practice drills"), blurb: tr("A quick prompt-and-answer game.") },
         animation: { title: tr("Animations"), blurb: tr("Moves over time; drawn by a second AI pass.") },
         p5: { title: tr("Simulations"), blurb: tr("Live behaviour: flocking, diffusion, random walks.") },
+        scene3d: { title: tr("3D models"), blurb: tr("Solid shapes a learner can turn and view from each side.") },
         widget: { title: tr("Interactive widgets"), blurb: tr("Built by a second AI pass, kept once built.") },
     };
 
@@ -703,7 +725,7 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
             const set = readOff(s.visual_kinds_off);
             // The retired "Off" tier meant exactly "no simulations, no widgets";
             // read it as those two switches so an old choice survives verbatim.
-            if (s.visual_tier === 'basic') { set.add('p5'); set.add('widget'); }
+            if (s.visual_tier === 'basic') { set.add('p5'); set.add('scene3d'); set.add('widget'); }
             setOff(set);
             offNow.current = set;
             offStored.current = set;
