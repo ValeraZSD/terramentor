@@ -703,11 +703,12 @@ let routeSeq = 0;
 /** Which loadPaceData call is the newest. A save or a removal bumps it too, so
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
+/** Which refreshFeedHeader call is the newest: of two plan changes, the later one's header stays. */
+let feedHeaderSeq = 0;
 /** Today's deadline chip after its plan changed. The stream and the reader's
  *  place in it are left alone; a feed loaded meanwhile brought its own header.
  *  An answer given meanwhile has newer counts than this header: they are
- *  kept while the day is the same. Of two plan changes, the later one's wins. */
-let feedHeaderSeq = 0;
+ *  kept while the day is the same. */
 async function refreshFeedHeader() {
     const before = useStore.getState().feedHeader;
     if (!before) return;
