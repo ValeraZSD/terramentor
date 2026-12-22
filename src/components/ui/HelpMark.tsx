@@ -81,7 +81,7 @@ export default function HelpMark({ topic, guide, children }: {
                 aria-expanded={open}
                 onClick={() => (open ? close() : setOpen(true))}
                 icon={<HelpCircle className="w-4 h-4" aria-hidden="true" />}
-                className="text-slate-600 dark:text-slate-300"
+                className="text-secondary"
             />
             <PanelPopover
                 open={open}
@@ -96,7 +96,7 @@ export default function HelpMark({ topic, guide, children }: {
                     shown it on a phone looked for a way to close it, and
                     someone wary of breaking things will not press at random. */}
                 <div className="flex items-start gap-2">
-                    <p id={textId} className="flex-1 min-w-0 text-sm text-slate-700 dark:text-slate-200">{children}</p>
+                    <p id={textId} className="flex-1 min-w-0 text-help text-normal">{children}</p>
                     <IconButton
                         size="sm"
                         label={t("Close")}

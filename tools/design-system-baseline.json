@@ -1,0 +1,1056 @@
+{
+ "src/components/AIUnavailableNotice.tsx": {
+  "dark": 9
+ },
+ "src/components/AiActions.tsx": {
+  "raw": 13,
+  "dark": 7
+ },
+ "src/components/AiDisclosure.tsx": {
+  "raw": 6,
+  "dark": 3,
+  "tiny": 1
+ },
+ "src/components/AiModelBadge.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/AnkiImportModal.tsx": {
+  "raw": 90,
+  "dark": 49,
+  "tiny": 2
+ },
+ "src/components/AnswerHelp.tsx": {
+  "raw": 4,
+  "dark": 3
+ },
+ "src/components/AssistantDrawer.tsx": {
+  "raw": 67,
+  "dark": 39,
+  "tiny": 1
+ },
+ "src/components/AssistantProposals.tsx": {
+  "raw": 235,
+  "dark": 126,
+  "hex": 1
+ },
+ "src/components/AtlasView.tsx": {
+  "raw": 38,
+  "dark": 19
+ },
+ "src/components/AuthGate.tsx": {
+  "raw": 42,
+  "dark": 24
+ },
+ "src/components/Breadcrumbs.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/BulkGenerateModal.tsx": {
+  "raw": 79,
+  "dark": 40,
+  "tiny": 2
+ },
+ "src/components/CardExtra.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/CardFace.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/CardMedia.tsx": {
+  "raw": 11,
+  "dark": 5
+ },
+ "src/components/CategoryCard.tsx": {
+  "raw": 23,
+  "dark": 12,
+  "hex": 4
+ },
+ "src/components/ChatTurnError.tsx": {
+  "raw": 8,
+  "dark": 7
+ },
+ "src/components/CompareCard.tsx": {
+  "raw": 22,
+  "dark": 19
+ },
+ "src/components/ConfirmDialog.tsx": {
+  "raw": 13,
+  "dark": 10
+ },
+ "src/components/ConnectionLine.tsx": {
+  "raw": 6,
+  "dark": 7
+ },
+ "src/components/CourseLinkPage.tsx": {
+  "raw": 36,
+  "dark": 14
+ },
+ "src/components/CourseUpdateChanges.tsx": {
+  "raw": 49,
+  "dark": 41
+ },
+ "src/components/CourseUpdateModal.tsx": {
+  "raw": 14,
+  "dark": 10
+ },
+ "src/components/DesktopQuitScreen.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/DetailPanel.tsx": {
+  "raw": 54,
+  "dark": 32
+ },
+ "src/components/DocumentTextDialog.tsx": {
+  "raw": 12,
+  "dark": 6
+ },
+ "src/components/ErrorBoundary.tsx": {
+  "raw": 26,
+  "dark": 16,
+  "tiny": 1
+ },
+ "src/components/ExportProjectModal.tsx": {
+  "raw": 16,
+  "dark": 8
+ },
+ "src/components/ExposedBanner.tsx": {
+  "raw": 6,
+  "dark": 4
+ },
+ "src/components/ExternalAuthoring.tsx": {
+  "raw": 53,
+  "dark": 36,
+  "tiny": 1
+ },
+ "src/components/FlashcardEditor.tsx": {
+  "raw": 14,
+  "dark": 7
+ },
+ "src/components/FlashcardView.tsx": {
+  "raw": 14,
+  "dark": 8
+ },
+ "src/components/GlobalFlashcardReview.tsx": {
+  "raw": 71,
+  "dark": 44,
+  "hex": 1,
+  "tiny": 4
+ },
+ "src/components/IconPicker.tsx": {
+  "raw": 8,
+  "dark": 5
+ },
+ "src/components/Layout.tsx": {
+  "raw": 22,
+  "dark": 11
+ },
+ "src/components/LoadFailed.tsx": {
+  "raw": 12,
+  "dark": 6
+ },
+ "src/components/Markdown.tsx": {
+  "raw": 60,
+  "dark": 31
+ },
+ "src/components/MarkdownNotes.tsx": {
+  "raw": 50,
+  "dark": 31,
+  "tiny": 6
+ },
+ "src/components/MasteryGateModal.tsx": {
+  "raw": 74,
+  "dark": 43
+ },
+ "src/components/Modal.tsx": {
+  "raw": 7,
+  "dark": 3
+ },
+ "src/components/ModelPicker.tsx": {
+  "raw": 30,
+  "dark": 15,
+  "tiny": 2
+ },
+ "src/components/NewProjectModal.tsx": {
+  "raw": 23,
+  "dark": 16
+ },
+ "src/components/NodeTree.tsx": {
+  "raw": 19,
+  "dark": 13
+ },
+ "src/components/OtherDevices.tsx": {
+  "raw": 40,
+  "dark": 21
+ },
+ "src/components/PaceIndicator.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/PasswordAgainDialog.tsx": {
+  "raw": 2,
+  "dark": 2
+ },
+ "src/components/PhoneNavBar.tsx": {
+  "raw": 14,
+  "dark": 7
+ },
+ "src/components/PhotoPractice.tsx": {
+  "raw": 36,
+  "dark": 20
+ },
+ "src/components/PhotoTile.tsx": {
+  "raw": 2,
+  "dark": 2
+ },
+ "src/components/PlacementCard.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/PlacementModal.tsx": {
+  "raw": 43,
+  "dark": 28
+ },
+ "src/components/ProgressRing.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/ProjectCard.tsx": {
+  "raw": 8,
+  "dark": 5
+ },
+ "src/components/ProjectFormFields.tsx": {
+  "raw": 10,
+  "dark": 4,
+  "hex": 1
+ },
+ "src/components/ProjectImportZone.tsx": {
+  "raw": 14,
+  "dark": 8
+ },
+ "src/components/ProjectsGrid.tsx": {
+  "raw": 12,
+  "dark": 6
+ },
+ "src/components/QrScanner.tsx": {
+  "raw": 5,
+  "dark": 1
+ },
+ "src/components/ReasoningPanel.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/ReportProblemDialog.tsx": {
+  "raw": 41,
+  "dark": 21
+ },
+ "src/components/ResourceList.tsx": {
+  "raw": 60,
+  "dark": 57,
+  "hex": 9,
+  "tiny": 8
+ },
+ "src/components/RouteChunk.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/ScheduleModal.tsx": {
+  "raw": 44,
+  "dark": 22
+ },
+ "src/components/SearchBar.tsx": {
+  "raw": 55,
+  "dark": 35,
+  "hex": 4
+ },
+ "src/components/SearchProvidersPanel.tsx": {
+  "raw": 41,
+  "dark": 21
+ },
+ "src/components/SecuritySettings.tsx": {
+  "raw": 12,
+  "dark": 11
+ },
+ "src/components/SelectionExplain.tsx": {
+  "raw": 20,
+  "dark": 13
+ },
+ "src/components/SettingChangeChips.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/Sidebar.tsx": {
+  "raw": 36,
+  "dark": 22,
+  "hex": 1,
+  "tiny": 1
+ },
+ "src/components/SourceList.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/StatusBadge.tsx": {
+  "raw": 7,
+  "dark": 5
+ },
+ "src/components/StudyDashboard.tsx": {
+  "raw": 28,
+  "dark": 13
+ },
+ "src/components/StudyTools.tsx": {
+  "raw": 38,
+  "dark": 19
+ },
+ "src/components/TaskDetailModal.tsx": {
+  "raw": 25,
+  "dark": 13
+ },
+ "src/components/TaskDock.tsx": {
+  "raw": 54,
+  "dark": 29,
+  "tiny": 2
+ },
+ "src/components/TaskFailureModal.tsx": {
+  "raw": 47,
+  "dark": 20,
+  "tiny": 1
+ },
+ "src/components/Timeline.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/Toast.tsx": {
+  "raw": 17,
+  "dark": 14
+ },
+ "src/components/TopicLesson.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/TopicList.tsx": {
+  "raw": 34,
+  "dark": 17
+ },
+ "src/components/TopicPhoto.tsx": {
+  "raw": 15,
+  "dark": 6
+ },
+ "src/components/TopicPhotosSection.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/TreeItemRow.tsx": {
+  "raw": 21,
+  "dark": 12,
+  "tiny": 1
+ },
+ "src/components/UncheckedKeyNote.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/UpdatePrompt.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/VaultPanel.tsx": {
+  "raw": 27,
+  "dark": 13
+ },
+ "src/components/VaultProjectView.tsx": {
+  "raw": 10,
+  "dark": 5
+ },
+ "src/components/WordListModal.tsx": {
+  "raw": 38,
+  "dark": 23
+ },
+ "src/components/Workspace.tsx": {
+  "raw": 36,
+  "dark": 16,
+  "tiny": 2
+ },
+ "src/components/WrapTopicDialog.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/answer/AnswerKey.tsx": {
+  "raw": 26,
+  "dark": 13
+ },
+ "src/components/answer/AnswerReviewItem.tsx": {
+  "raw": 16,
+  "dark": 10
+ },
+ "src/components/answer/AssembleInput.tsx": {
+  "raw": 27,
+  "dark": 15
+ },
+ "src/components/answer/ChoiceInput.tsx": {
+  "raw": 8,
+  "dark": 10
+ },
+ "src/components/answer/CodeEditor.tsx": {
+  "hex": 24
+ },
+ "src/components/answer/CodeInput.tsx": {
+  "raw": 16,
+  "dark": 10
+ },
+ "src/components/answer/CodeRunPanel.tsx": {
+  "raw": 32,
+  "dark": 26
+ },
+ "src/components/answer/NumericInput.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/answer/SequenceInput.tsx": {
+  "raw": 26,
+  "dark": 21
+ },
+ "src/components/answer/SpellingNote.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/answer/SpellingOffer.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/answer/TextAnswerInput.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/answer/verdict.ts": {
+  "raw": 8,
+  "dark": 16
+ },
+ "src/components/atlas/AtlasCard.tsx": {
+  "raw": 12,
+  "dark": 5
+ },
+ "src/components/atlas/AtlasRenderStage.tsx": {
+  "raw": 10,
+  "dark": 5
+ },
+ "src/components/atlas/AtlasSettingsModal.tsx": {
+  "raw": 10,
+  "dark": 4
+ },
+ "src/components/atlas/BridgeList.tsx": {
+  "raw": 26,
+  "dark": 14
+ },
+ "src/components/atlas/CourseList.tsx": {
+  "raw": 12,
+  "dark": 6
+ },
+ "src/components/atlas/GlobeMap.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/atlas/MapControls.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/atlas/RegionList.tsx": {
+  "raw": 19,
+  "dark": 9,
+  "hex": 1,
+  "tiny": 1
+ },
+ "src/components/atlas/StudyNext.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/atlas/TopicRow.tsx": {
+  "raw": 11,
+  "dark": 5,
+  "tiny": 1
+ },
+ "src/components/atlas/TracePanel.tsx": {
+  "raw": 16,
+  "dark": 8,
+  "tiny": 3
+ },
+ "src/components/atlas/chromeSurface.ts": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/attachments/AttachMenu.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/attachments/AttachmentChips.tsx": {
+  "raw": 30,
+  "dark": 22
+ },
+ "src/components/attachments/AttachmentFigure.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/attachments/ImageViewer.tsx": {
+  "raw": 6
+ },
+ "src/components/attachments/MarkedImage.tsx": {
+  "raw": 3,
+  "dark": 1
+ },
+ "src/components/attachments/MessageAttachments.tsx": {
+  "raw": 26,
+  "dark": 12
+ },
+ "src/components/completion/CompletionSummary.tsx": {
+  "raw": 34,
+  "dark": 16,
+  "tiny": 2
+ },
+ "src/components/creation/AppearancePicker.tsx": {
+  "raw": 1
+ },
+ "src/components/creation/ContinueCreationOffer.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/creation/CourseSizeField.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/creation/CreationProgress.tsx": {
+  "raw": 20,
+  "dark": 14
+ },
+ "src/components/creation/CreationRunParts.tsx": {
+  "raw": 22,
+  "dark": 16
+ },
+ "src/components/creation/CreationRunView.tsx": {
+  "raw": 12,
+  "dark": 6
+ },
+ "src/components/creation/SourceFiles.tsx": {
+  "raw": 27,
+  "dark": 15
+ },
+ "src/components/creation/problemStyle.ts": {
+  "raw": 2,
+  "dark": 4
+ },
+ "src/components/dashboard/DashboardSection.tsx": {
+  "raw": 15,
+  "dark": 7
+ },
+ "src/components/dashboard/PhaseProgress.tsx": {
+  "raw": 19,
+  "dark": 11
+ },
+ "src/components/deck/CardsPanel.tsx": {
+  "raw": 30,
+  "dark": 16
+ },
+ "src/components/deck/DeckBar.tsx": {
+  "raw": 4,
+  "dark": 2,
+  "tiny": 1
+ },
+ "src/components/deck/DeckDashboard.tsx": {
+  "raw": 17,
+  "dark": 7,
+  "hex": 1
+ },
+ "src/components/deck/DeckForecast.tsx": {
+  "raw": 12,
+  "dark": 6,
+  "tiny": 1
+ },
+ "src/components/deck/DeckProgress.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/deck/DeckStageStrip.tsx": {
+  "raw": 4,
+  "dark": 2,
+  "tiny": 1
+ },
+ "src/components/deck/DeckStages.tsx": {
+  "raw": 20,
+  "dark": 10,
+  "tiny": 1
+ },
+ "src/components/deck/RetentionTarget.tsx": {
+  "raw": 17,
+  "dark": 8
+ },
+ "src/components/deck/WordListWaiting.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/deck/deckPalette.ts": {
+  "dark": 12
+ },
+ "src/components/drawing/DrawingBoard.tsx": {
+  "raw": 12,
+  "dark": 5,
+  "hex": 3
+ },
+ "src/components/drills/DrillLauncher.tsx": {
+  "raw": 8,
+  "dark": 8
+ },
+ "src/components/drills/DrillModal.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/drills/DrillPlayer.tsx": {
+  "raw": 58,
+  "dark": 46
+ },
+ "src/components/evidence/EstimateChart.tsx": {
+  "raw": 20,
+  "dark": 10,
+  "tiny": 3
+ },
+ "src/components/evidence/TopicEvidence.tsx": {
+  "raw": 56,
+  "dark": 30
+ },
+ "src/components/feed/AiSetupCard.tsx": {
+  "raw": 8,
+  "dark": 7
+ },
+ "src/components/feed/ChapterGroup.tsx": {
+  "raw": 16,
+  "dark": 8,
+  "tiny": 1
+ },
+ "src/components/feed/CheckpointCard.tsx": {
+  "raw": 22,
+  "dark": 14,
+  "tiny": 1
+ },
+ "src/components/feed/CourseBlock.tsx": {
+  "raw": 9,
+  "dark": 4
+ },
+ "src/components/feed/FeedCardShell.tsx": {
+  "raw": 12,
+  "dark": 6
+ },
+ "src/components/feed/FeedHeader.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/feed/FeedView.tsx": {
+  "raw": 37,
+  "dark": 18,
+  "tiny": 1
+ },
+ "src/components/feed/FlashcardFeedCard.tsx": {
+  "raw": 12,
+  "dark": 8
+ },
+ "src/components/feed/HeadStartBanner.tsx": {
+  "raw": 12,
+  "dark": 6,
+  "tiny": 1
+ },
+ "src/components/feed/InlineQuestion.tsx": {
+  "raw": 12,
+  "dark": 8
+ },
+ "src/components/feed/LessonCard.tsx": {
+  "raw": 22,
+  "dark": 12,
+  "tiny": 1
+ },
+ "src/components/feed/LessonCardsList.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/feed/LessonPending.tsx": {
+  "raw": 12,
+  "dark": 6
+ },
+ "src/components/feed/LessonPrompts.tsx": {
+  "raw": 22,
+  "dark": 14,
+  "tiny": 1
+ },
+ "src/components/feed/LessonsEnd.tsx": {
+  "raw": 10,
+  "dark": 5
+ },
+ "src/components/feed/LibraryNoticeCard.tsx": {
+  "raw": 10,
+  "dark": 11
+ },
+ "src/components/feed/LookBackCard.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/feed/NoticeCard.tsx": {
+  "raw": 6,
+  "dark": 3
+ },
+ "src/components/feed/OnboardingCard.tsx": {
+  "raw": 13,
+  "dark": 6
+ },
+ "src/components/feed/PracticeCard.tsx": {
+  "raw": 53,
+  "dark": 33,
+  "tiny": 3
+ },
+ "src/components/feed/QuestionCard.tsx": {
+  "raw": 2,
+  "dark": 3,
+  "tiny": 1
+ },
+ "src/components/feed/RevisitCard.tsx": {
+  "raw": 10,
+  "dark": 5
+ },
+ "src/components/feed/SittingReviewView.tsx": {
+  "raw": 10,
+  "dark": 5
+ },
+ "src/components/feed/StartHereCard.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/feed/StreamRoundHeader.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/feed/TodayActivityModal.tsx": {
+  "raw": 27,
+  "dark": 14,
+  "hex": 1,
+  "tiny": 3
+ },
+ "src/components/flashcards/RatingButton.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/flashcards/ratingStyles.ts": {
+  "dark": 28
+ },
+ "src/components/live/MarksLayer.tsx": {
+  "raw": 1,
+  "hex": 2
+ },
+ "src/components/live/TeacherView.tsx": {
+  "raw": 91,
+  "dark": 52
+ },
+ "src/components/mockExam/AddPaperDialog.tsx": {
+  "raw": 14,
+  "dark": 9
+ },
+ "src/components/mockExam/CourseMock.tsx": {
+  "raw": 78,
+  "dark": 40
+ },
+ "src/components/mockExam/ExamFrame.tsx": {
+  "raw": 35,
+  "dark": 23
+ },
+ "src/components/mockExam/MockExamView.tsx": {
+  "raw": 33,
+  "dark": 16
+ },
+ "src/components/mockExam/MockSittingScreen.tsx": {
+  "raw": 87,
+  "dark": 43
+ },
+ "src/components/mockExam/Panel.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/mockExam/PractiseWeakest.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/plan/PaceHistory.tsx": {
+  "raw": 20,
+  "dark": 10
+ },
+ "src/components/plan/PlanStrip.tsx": {
+  "raw": 22,
+  "dark": 11
+ },
+ "src/components/plan/verdict.tsx": {
+  "raw": 10,
+  "dark": 9
+ },
+ "src/components/projects/BehindLine.tsx": {
+  "raw": 8,
+  "dark": 5
+ },
+ "src/components/projects/CompactCard.tsx": {
+  "raw": 13,
+  "dark": 6
+ },
+ "src/components/projects/RecordCard.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/projects/ReorderList.tsx": {
+  "raw": 13,
+  "dark": 6
+ },
+ "src/components/settings/AISettings.tsx": {
+  "raw": 24,
+  "dark": 15
+ },
+ "src/components/settings/AboutSection.tsx": {
+  "raw": 6,
+  "dark": 5
+ },
+ "src/components/settings/AccessibilitySettings.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/settings/ActivityLogPanel.tsx": {
+  "raw": 24,
+  "dark": 12
+ },
+ "src/components/settings/AppIconPanel.tsx": {
+  "raw": 2,
+  "dark": 1,
+  "hex": 16
+ },
+ "src/components/settings/AppearanceControls.tsx": {
+  "raw": 7,
+  "dark": 3,
+  "tiny": 1
+ },
+ "src/components/settings/BackgroundEditor.tsx": {
+  "raw": 66,
+  "dark": 31,
+  "hex": 1
+ },
+ "src/components/settings/ColourFields.tsx": {
+  "raw": 6,
+  "dark": 4
+ },
+ "src/components/settings/FeedSettingsPanel.tsx": {
+  "raw": 14,
+  "dark": 7
+ },
+ "src/components/settings/ImageDescriptionsDialog.tsx": {
+  "raw": 12,
+  "dark": 9
+ },
+ "src/components/settings/JobModelsSection.tsx": {
+  "raw": 20,
+  "dark": 18
+ },
+ "src/components/settings/LabsPanel.tsx": {
+  "raw": 6,
+  "dark": 4
+ },
+ "src/components/settings/LearningSettings.tsx": {
+  "raw": 30,
+  "dark": 16
+ },
+ "src/components/settings/LibrarySettings.tsx": {
+  "raw": 22,
+  "dark": 10
+ },
+ "src/components/settings/ModelJobsSection.tsx": {
+  "raw": 74,
+  "dark": 42
+ },
+ "src/components/settings/PageBackground.tsx": {
+  "raw": 27,
+  "dark": 13
+ },
+ "src/components/settings/ProvingModeCards.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/settings/RecentlyDeletedSection.tsx": {
+  "raw": 14,
+  "dark": 7
+ },
+ "src/components/settings/ServingEndpointsPicker.tsx": {
+  "raw": 30,
+  "dark": 16
+ },
+ "src/components/settings/SettingsParts.tsx": {
+  "raw": 6,
+  "dark": 6
+ },
+ "src/components/settings/SrsTuningPanel.tsx": {
+  "raw": 7,
+  "dark": 4
+ },
+ "src/components/settings/ThinkingSlider.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/settings/ThisComputerSection.tsx": {
+  "raw": 8,
+  "dark": 5
+ },
+ "src/components/settings/VisualKindsPanel.tsx": {
+  "raw": 34,
+  "dark": 18,
+  "hex": 3,
+  "tiny": 1
+ },
+ "src/components/settings/WebAnswersSection.tsx": {
+  "raw": 16,
+  "dark": 9
+ },
+ "src/components/settings/connections/AddConnectionDialog.tsx": {
+  "raw": 14,
+  "dark": 13
+ },
+ "src/components/settings/connections/ConnectionsPanel.tsx": {
+  "raw": 18,
+  "dark": 12
+ },
+ "src/components/settings/connections/ProviderPicker.tsx": {
+  "raw": 10,
+  "dark": 5
+ },
+ "src/components/settings/connections/ProviderTile.tsx": {
+  "raw": 13,
+  "dark": 7
+ },
+ "src/components/settings/patternControls.tsx": {
+  "raw": 4,
+  "dark": 3
+ },
+ "src/components/settings/tuningParts.tsx": {
+  "raw": 14,
+  "dark": 7
+ },
+ "src/components/studyTime/StudyTime.tsx": {
+  "raw": 63,
+  "dark": 32,
+  "hex": 1,
+  "tiny": 4
+ },
+ "src/components/ui/Chip.tsx": {
+  "dark": 2
+ },
+ "src/components/ui/ColorField.tsx": {
+  "raw": 4,
+  "dark": 2,
+  "hex": 51
+ },
+ "src/components/ui/HelpMark.tsx": {
+  "raw": 1
+ },
+ "src/components/ui/Select.tsx": {
+  "dark": 2
+ },
+ "src/components/update/ReleaseNotes.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/update/UpdateControl.tsx": {
+  "raw": 12,
+  "dark": 7
+ },
+ "src/components/update/UpdateDialog.tsx": {
+  "raw": 16,
+  "dark": 10
+ },
+ "src/components/update/UpdateHoverCard.tsx": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/update/UpdateNotice.tsx": {
+  "raw": 10,
+  "dark": 6
+ },
+ "src/components/visuals/ExportVisualModal.tsx": {
+  "raw": 29,
+  "dark": 14
+ },
+ "src/components/visuals/PlotReadoutPanel.tsx": {
+  "raw": 26,
+  "dark": 17
+ },
+ "src/components/visuals/ScrollMeter.tsx": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/visuals/VisualBlock.tsx": {
+  "raw": 64,
+  "dark": 35,
+  "tiny": 2
+ },
+ "src/components/visuals/chartTitle.ts": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/visuals/mermaidTheme.ts": {
+  "hex": 17
+ },
+ "src/components/visuals/palette.ts": {
+  "hex": 47
+ },
+ "src/components/visuals/renderAnimation.ts": {
+  "raw": 2,
+  "dark": 1
+ },
+ "src/components/visuals/renderP5.ts": {
+  "hex": 2
+ },
+ "src/components/visuals/renderWidget.ts": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/components/visuals/sandboxTheme.ts": {
+  "hex": 29
+ },
+ "src/components/visuals/widgetTheme.ts": {
+  "hex": 1
+ },
+ "src/components/welcome/ConnectModel.tsx": {
+  "raw": 14,
+  "dark": 9
+ },
+ "src/components/welcome/OpenRouterReturn.tsx": {
+  "raw": 10,
+  "dark": 5
+ },
+ "src/components/welcome/PrivacyNote.tsx": {
+  "raw": 8,
+  "dark": 4
+ },
+ "src/components/welcome/WelcomeFlow.tsx": {
+  "raw": 46,
+  "dark": 24
+ },
+ "src/store.ts": {
+  "hex": 6
+ },
+ "src/utils/aiStatus.ts": {
+  "raw": 4,
+  "dark": 2
+ },
+ "src/utils/assistantSettings.ts": {
+  "hex": 40
+ },
+ "src/utils/attachImage.ts": {
+  "hex": 1
+ },
+ "src/utils/color.ts": {
+  "hex": 3
+ },
+ "src/utils/modelTiers.ts": {
+  "raw": 8,
+  "dark": 10
+ },
+ "src/utils/pagePattern.ts": {
+  "hex": 5
+ }
+}

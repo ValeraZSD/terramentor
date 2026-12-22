@@ -46,10 +46,21 @@ const tintBody = /export const THEME_TINTS = \[([\s\S]*?)\n\];/.exec(read('src/c
 const TINTS = ['#ffffff', ...[...tintBody.matchAll(/'(#[0-9a-fA-F]{6})'/g)].map((m) => m[1])];
 ok('the 16 theme tints parse', TINTS.length === 17, `${TINTS.length - 1} tints`);
 
-/** `border-slate-500 dark:border-slate-400` → { light: ['500', 1], dark: ['400', 1] }. */
+// An edge token (`border-strong`) holds its light and dark rung in
+// `src/utils/designTokens.ts`: read it there, as the stylesheet does.
+const { BORDER_TOKENS } = await import(pathToFileURL(path.join(ROOT, 'src/utils/designTokens.ts')).href);
+/** `'500/40'` or `'@700'` → ['500', 0.4] / ['700', 1]: the rung and its alpha. */
+const rungOf = (v) => { const [r, a] = v.replace(/^@/, '').split('/'); return [r, a ? Number(a) / 100 : 1]; };
+
+/**
+ * `border-slate-500 dark:border-slate-400` → { light: ['500', 1], dark: ['400', 1] };
+ * `border-strong` → the same pair, out of the token table.
+ */
 function edgeOf(classes) {
     const res = {};
     for (const c of classes.split(/\s+/)) {
+        const token = BORDER_TOKENS[c.match(/^border-([a-z-]+)$/)?.[1]];
+        if (token) { res.light = rungOf(token[0]); res.dark = rungOf(token[1]); continue; }
         const m = c.match(/^(dark:)?border-(slate-(\d+)|white)(?:\/(\d+))?$/);
         if (m) res[m[1] ? 'dark' : 'light'] = [m[3] ?? 'white', m[4] ? Number(m[4]) / 100 : 1];
     }

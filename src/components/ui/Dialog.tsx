@@ -64,7 +64,7 @@ interface FooterProps {
  */
 export function DialogFooter({ children, inset = 'px-5', className = '' }: FooterProps) {
     return (
-        <div className={`flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 py-3 dark:border-slate-700 ${inset} ${className}`}>
+        <div className={`flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line py-3 ${inset} ${className}`}>
             {children}
         </div>
     );
