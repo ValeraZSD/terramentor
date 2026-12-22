@@ -18,19 +18,19 @@ import { SHEET_OVERLAY, SHEET_PANEL } from './ui/Dialog';
 import OwnLine from './ui/OwnLine';
 
 /**
- * What one background task is, where it belongs, and what it is doing — the
- * dock chip's whole story on one screen.
+ * What one background task is, where it belongs, and what it is doing: the
+ * whole story behind its row in the task bar.
  *
- * A chip has room for a label and a number, and the two facts a reader wants
- * from a bar of background work do not fit on it: when this started, and how
- * long it has left. For the jobs the app starts by itself — indexing, region
- * naming, PDF recovery, interval tuning — the chip is the only place they are
- * visible at all, so those two facts have nowhere else to be said.
+ * A row has room for a title and a state, and two facts a reader wants from a
+ * bar of background work do not fit in it: when this started, and how long it
+ * has left. For the jobs the app starts by itself (indexing, region naming,
+ * PDF recovery, interval tuning) the row is the only place they are visible at
+ * all, so those two facts have nowhere else to be said.
  *
- * So a press on a chip opens this, never the task's screen: the dock floats
- * over whatever the reader is doing, and a press that navigated took them off
- * that page. The way to the screen is this dialog's first button. A failed
- * chip with a failure report opens that report instead. The controls come
+ * So a press on a row opens this, never the task's screen: the bar is there
+ * whatever the reader is doing, and a press that navigated took them off that
+ * page. The way to the screen is this dialog's first button. A failed task
+ * with a failure report opens that report instead. The controls come
  * with the facts: a runaway background job is stopped from where you noticed
  * it, not from wherever it was configured.
  */
@@ -45,9 +45,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
     );
 }
 
-export default function TaskDetailModal({ task, onClose, onDismiss }: {
+export default function TaskDetailModal({ task, onClose, onOpen, onDismiss }: {
     task: AITaskSummary;
     onClose: () => void;
+    /** Go to the task's place, for a caller with more than this dialog to close. */
+    onOpen?: () => void;
     /** Clear a settled task THROUGH the dock, so it plays the same exit as the ✕. */
     onDismiss: (id: string) => void;
 }) {
@@ -136,7 +138,8 @@ export default function TaskDetailModal({ task, onClose, onDismiss }: {
     const here = usePlaceIsHere()(place);
 
     const goThere = () => {
-        if (openAiTask(task)) onClose();
+        if (onOpen) onOpen();
+        else if (openAiTask(task)) onClose();
     };
 
     // Portalled to document.body for the same reason the failure record is: the

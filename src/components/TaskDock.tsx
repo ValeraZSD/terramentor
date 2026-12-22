@@ -270,6 +270,11 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
     const accentVars = useTaskAccent(task.projectColor);
     const { kindLabel, title, state, about, own } = useRowWords(task);
     const active = isActive(task);
+    // A row that is taken away (the list closes, a second task arrives) never
+    // hears the keyboard leave it, and would hold its countdown for good.
+    const holdRef = useRef(onHold);
+    holdRef.current = onHold;
+    useEffect(() => () => holdRef.current(false), []);
     // A failure WITH its report opens the report: "why" is the only question
     // left. One without opens the record, which carries the error text.
     const diagnosed = task.status === 'error' && !!task.failure;
@@ -547,6 +552,17 @@ export default function TaskDock() {
         return () => bar.removeEventListener('keydown', onKey);
     }, [listOpen, covered]);
 
+    // A row and the summary take each other's place as tasks come and go. The
+    // keyboard that was on the one taken away goes on from the one now there,
+    // not from the top of the page.
+    const focusInRef = useRef(false);
+    useEffect(() => {
+        if (!focusInRef.current || (document.activeElement && document.activeElement !== document.body)) return;
+        const next = barRef.current?.querySelector<HTMLElement>('[data-task-summary], [data-task-open]');
+        if (next) next.focus();
+        else focusInRef.current = false;
+    });
+
     const readTask = reading && aiTasks.find(t => t.id === reading.id);
     const goTo = (task: AITaskSummary) => {
         if (!openAiTask(task)) return;
@@ -558,7 +574,7 @@ export default function TaskDock() {
     // reaches them. See tools/dock-harness/run.mjs.
     const dialogs = readTask && (reading.what === 'failure' && readTask.failure
         ? <TaskFailureModal failure={readTask.failure} onClose={() => setReading(null)} onOpenOrigin={() => goTo(readTask)} />
-        : <TaskDetailModal task={readTask} onClose={() => { setReading(null); }} onDismiss={beginExit} />);
+        : <TaskDetailModal task={readTask} onClose={() => setReading(null)} onOpen={() => goTo(readTask)} onDismiss={beginExit} />);
 
     if (!shown) return <>{dialogs}</>;
 
@@ -583,7 +599,7 @@ export default function TaskDock() {
         <div
             data-task-list=""
             className={phone
-                ? 'absolute inset-x-0 bottom-full max-h-[50vh] overflow-y-auto overscroll-contain border-t border-popover bg-surface shadow-xl'
+                ? 'absolute inset-x-0 bottom-full -z-10 max-h-[50vh] overflow-y-auto overscroll-contain border-t border-popover bg-surface shadow-xl'
                 : 'max-h-[50vh] overflow-y-auto overscroll-contain'}
         >
             {tasks.map((task, i) => row(task, i === 0))}
@@ -604,6 +620,8 @@ export default function TaskDock() {
                 // A task landing is announced once instead (the effect above).
                 role="group"
                 aria-label={tr("Background AI tasks")}
+                onFocusCapture={() => { focusInRef.current = true; }}
+                onBlurCapture={() => { focusInRef.current = false; }}
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}
                 onPointerLeave={() => { pointerRef.current = false; }}
                 className={phone
@@ -624,11 +642,14 @@ export default function TaskDock() {
                     transition: motionReduced() ? 'none' : `opacity ${EXIT_COLLAPSE_MS}ms ease`,
                 }}
             >
+                {/* The list is drawn over its button and comes after it in the
+                    page, so Tab goes from the button into what it opened. On a
+                    phone it is under it in depth: its shadow is for the page. */}
                 {phone
-                    ? <>{list}{foot}</>
+                    ? <>{foot}{list}</>
                     // Opaque: this floats over lesson prose. Clipped, so the
                     // rows and their progress lines take the card's corners.
-                    : <div className="overflow-hidden rounded-xl border border-popover bg-surface shadow-lg">{list}{foot}</div>}
+                    : <div className="flex flex-col-reverse overflow-hidden rounded-xl border border-popover bg-surface shadow-lg">{foot}{list}</div>}
             </div>
             {dialogs}
         </>

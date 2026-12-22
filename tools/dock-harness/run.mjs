@@ -432,6 +432,45 @@ console.log('\n--- on a phone the bar is a row of the page ---------------------
     globalThis.__pushTasks([]);
 }
 
+console.log('\n--- the open list: its order, the way out of it, and the keyboard ---');
+{
+    const { document } = window;
+    const run = (id, label) => task({ id, label, status: 'running', finishedAt: null });
+    const after = (a, b) => !!(a.compareDocumentPosition(b) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const phone of [false, true]) {
+        await setPhone(phone);
+        globalThis.__pushTasks([run('o1', 'First'), run('o2', 'Second')]);
+        await click(summary());
+        check(`${phone ? 'phone' : 'wide'}: the list follows the button that opens it, so Tab goes into it`, after(summary(), $$('[data-task-list]')[0]), true);
+        globalThis.__pushTasks([]);
+    }
+    await setPhone(false);
+
+    const went = [];
+    act(() => { store.getState().setNavigate((to) => { went.push(String(to)); }); });
+    globalThis.__pushTasks([task({ id: 'o3', label: 'Finished one', finishedAt: ago(0) }), run('o4', 'Going on')]);
+    await click(summary());
+    await click($$('[data-task-open]').find(b => b.textContent.includes('Finished one')));
+    await click($$('[data-task-go]')[0]);
+    check('going to the place from the record closes the list too', [went, $$('[role=dialog]').length, $$('[data-task-list]').length], [['/atlas'], 0, 0]);
+    act(() => { store.getState().setNavigate(null); });
+    globalThis.__pushTasks([]);
+
+    // One row becomes the summary when a second task starts, and back.
+    globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(0) })]);
+    act(() => $$('[data-task-open]')[0].focus());
+    globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(0) }), run('o6', 'Another')]);
+    check('a second task takes the row: the keyboard is on the summary', !!summary() && document.activeElement === summary(), true);
+    globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(11000) }), run('o6', 'Another')]);
+    await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+    check('...and the row it left no longer holds that task', store.getState().aiTasks.map(t => t.id), ['o6']);
+    check('...and it is on the last row once one is left', !!document.activeElement?.hasAttribute('data-task-open'), true);
+    act(() => document.activeElement.blur());
+    globalThis.__pushTasks([run('o6', 'Another'), run('o7', 'Third')]);
+    check('a keyboard that was elsewhere is not pulled in', document.activeElement === document.body, true);
+    globalThis.__pushTasks([]);
+}
+
 globalThis.__pushTasks([queue[1]]);
 // The progress text the chips redraw must not sit inside a live region, or a
 // screen reader reads every redraw out over whatever it was reading.
