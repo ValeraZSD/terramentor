@@ -451,13 +451,16 @@ ok('the store caches them for it',
         const matchMedia = q => ({ matches: dark && q === '(prefers-color-scheme: dark)' });
         new Function('document', 'window', 'localStorage', BOOT)(
             { documentElement: root, querySelector: q => (/theme-color/.test(q) ? { setAttribute: (n, v) => { seen.surface = v; } } : null) },
-            { matchMedia }, { getItem: k => (k === 'terramentor-theme' && cache ? JSON.stringify(cache) : null) });
+            { matchMedia }, { getItem: k => (k === 'terramentor-theme' && cache ? (typeof cache === 'string' ? cache : JSON.stringify(cache)) : null) });
         return seen;
     };
     const first = boot(null, true);
     ok('a first visit on a dark phone starts dark', first.dark === true && first.theme === 'dark', JSON.stringify(first));
     ok('…under the untinted dark header\'s colour', first.surface === themeColorFor('dark', null), `${first.surface}, the ramp says ${themeColorFor('dark', null)}`);
     ok('…and on a light phone light', boot(null, false).dark === false);
+    for (const [what, cache] of [['a damaged cache', '{"theme":'], ['an old theme name', { theme: 'warm' }], ['a cache without a mode', { uiScale: 110 }]]) {
+        ok(`${what} starts in the system's mode, as the store does`, boot(cache, true).theme === 'dark' && boot(cache, false).theme === 'light', JSON.stringify(boot(cache, true)));
+    }
     ok('a light theme this device saw stays light on a dark phone', boot({ theme: 'light', themeChoice: 'light' }, true).dark === false);
     ok('the store starts from the same mode', /cached : resolveTheme\('system'\);/.test(STORE_SRC), 'initialTheme must follow the system when nothing is cached');
 }
