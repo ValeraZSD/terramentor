@@ -21,6 +21,7 @@ import { getUiLanguage } from './language.js';
 import { logActivity } from './activityLog.js';
 import { CALC_INPUT_MAX, calculationText } from './calculator.js';
 import { pastMistakes } from './pastMistakes.js';
+import { toolCallMessage } from './aiWire.js';
 
 /** Lookups one turn may ask for in a single round. */
 const MAX_CALLS_PER_ROUND = 3;
@@ -869,6 +870,7 @@ export async function runNativeAgentTurn({
         let roundText = '';
         let roundThinking = '';
         let roundCalls = null;
+        let roundBy = {};
         for await (const part of startRound(msgs, withTools)) {
             if (!part || !part.type) continue;
             if (part.type === 'thinking' && part.content) {
@@ -887,6 +889,7 @@ export async function runNativeAgentTurn({
                 emit?.({ chunk: piece });
             } else if (part.type === 'tool_calls' && Array.isArray(part.calls) && part.calls.length && withTools) {
                 roundCalls = part.calls;
+                roundBy = { model: part.model, reasoningDetails: part.reasoningDetails };
             }
         }
         if (roundText) fullText += roundText;
@@ -952,21 +955,7 @@ export async function runNativeAgentTurn({
             });
         }
 
-        msgs.push({
-            role: 'assistant',
-            content: roundText.trim() || null,
-            tool_calls: roundCalls.map(rc => ({
-                id: rc.id,
-                type: 'function',
-                function: {
-                    name: rc.name || 'unknown',
-                    arguments: typeof rc.arguments === 'string' && rc.arguments ? rc.arguments : '{}',
-                },
-            })),
-            // DeepSeek and Kimi refuse the next round without the thinking that
-            // chose these calls; aiWire.js drops it for other endpoints.
-            ...(roundThinking.trim() ? { reasoning_content: roundThinking.trim() } : {}),
-        });
+        msgs.push(toolCallMessage({ text: roundText, thinking: roundThinking, calls: roundCalls, ...roundBy }));
         for (const rc of roundCalls) {
             const block = blocks.get(rc.id) ?? notes.get(rc.id)
                 ?? 'Nothing usable came back from that lookup. Say plainly that nothing came back, and answer from what you have.';
