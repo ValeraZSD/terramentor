@@ -18,14 +18,16 @@ import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
  */
 const STACK_BELOW_REM = 28;
 
+type Facts = Awaited<ReturnType<typeof api.getCheckpointFacts>>;
+
 /**
- * Cards this page has already drawn once. The feed keeps its cards while the
- * learner is on another screen, so coming back draws the same facts again, and
- * the topic may have been proven, closed or its answer reported since.
+ * Cards this page has already drawn once, with the last facts each heard. The
+ * feed keeps its cards while the learner is on another screen, so coming back
+ * draws the same card again: it starts from what it last heard, not from what
+ * it was composed with, and asks, because the topic may have been proven,
+ * closed or its answer reported since. `listens`: see the report effect below.
  */
-const DRAWN = new WeakSet<FeedCheckpointCard>();
-/** The ones that have said "your answers prove it": they listen for a report's Undo when drawn again too. */
-const CLAIMED = new WeakSet<FeedCheckpointCard>();
+const DRAWN = new WeakMap<FeedCheckpointCard, { facts: Facts | null; listens: boolean }>();
 
 interface Props {
     card: FeedCheckpointCard;
@@ -65,14 +67,17 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     // topic (`feedSavedByNode`, bumped after the write resolved) asks again,
     // and so does anything that closes the topic.
     const savedHere = useStore(s => s.feedSavedByNode[composed.nodeId] ?? 0);
-    const [live, setLive] = useState<Awaited<ReturnType<typeof api.getCheckpointFacts>> | null>(null);
+    // Kept with the card they are about: a rebuilt feed can hand this place a
+    // newly composed card, whose own facts are the newer ones.
+    const [heard, setHeard] = useState(() => ({ card: composed, facts: DRAWN.get(composed)?.facts ?? null }));
+    const live = heard.card === composed ? heard.facts : null;
     // The check modal closing on THIS topic asks again too: a pass, or a
     // retake of a topic marked done without it, is closed with the modal's own
     // buttons, which tell this card nothing. So does the evidence view, where
     // a reported question leaves the score.
     const gateOnHere = useStore(s => s.masteryGate.isOpen && s.masteryGate.nodeId === composed.nodeId);
     const [asked, setAsked] = useState(() => (DRAWN.has(composed) ? 1 : 0));
-    useEffect(() => { DRAWN.add(composed); }, [composed]);
+    useEffect(() => { if (!DRAWN.has(composed)) DRAWN.set(composed, { facts: null, listens: false }); }, [composed]);
     const askAgain = () => setAsked(n => n + 1);
     const gateWasOnHere = useRef(false);
     useEffect(() => {
@@ -84,7 +89,9 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const evidenceOpen = useRef(false);
     const onEvidenceOpen = (open: boolean) => {
         evidenceOpen.current = open;
-        if (!open) askAgain();
+        // A report made in there can be undone from its toast, after the view is closed.
+        if (open) setListens(true);
+        else askAgain();
     };
     // How this card closed the topic. It stands until facts asked for after it
     // land: the ones it was composed with predate it.
@@ -99,21 +106,24 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         // Fresh facts supersede a refusal: the answers since may have proven it.
         api.getCheckpointFacts(composed.nodeId).then(f => {
             if (stale) return;
-            setLive(f);
+            setHeard({ card: composed, facts: f });
+            const drawn = DRAWN.get(composed);
+            if (drawn) drawn.facts = f;
             setClosedHere(null);
             if (refusals.current === seen) setRefused(null);
         }).catch(() => { });
         return () => { stale = true; };
-    }, [savedHere, asked, done, composed.nodeId]);
+    }, [savedHere, asked, done, composed]);
     const card: FeedCheckpointCard = live ? { ...composed, ...live } : composed;
     // A report anywhere can void the answer a proof rests on, and it is no answer
     // saved here: a card that says "your answers prove it" asks again, once per burst.
     // It keeps listening once the claim is gone, because the report can be undone.
-    const [claimedProof, setClaimedProof] = useState(() => CLAIMED.has(composed));
-    if (!claimedProof && (card.eligible || closedHere === 'proven')) setClaimedProof(true);
+    const [listens, setListens] = useState(() => DRAWN.get(composed)?.listens ?? false);
+    if (!listens && (card.eligible || closedHere === 'proven')) setListens(true);
     useEffect(() => {
-        if (!claimedProof) return;
-        CLAIMED.add(composed);
+        if (!listens) return;
+        const drawn = DRAWN.get(composed);
+        if (drawn) drawn.listens = true;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const changed = () => {
             clearTimeout(timer);
@@ -121,7 +131,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         };
         window.addEventListener(EVIDENCE_CHANGED, changed);
         return () => { clearTimeout(timer); window.removeEventListener(EVIDENCE_CHANGED, changed); };
-    }, [claimedProof, composed]);
+    }, [listens, composed]);
     const addToast = useStore(s => s.addToast);
     const openMasteryGate = useStore(s => s.openMasteryGate);
     const skipNode = useStore(s => s.skipNode);
@@ -160,6 +170,9 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const closed = (how: NonNullable<typeof closedHere>) => {
         setClosedHere(how);
         setRefused(null);
+        // What it heard is from before this: drawn again too soon, it would offer to close the topic twice.
+        const drawn = DRAWN.get(composed);
+        if (drawn) drawn.facts = null;
         askAgain();
         if (!done) onDone(card.key);
     };

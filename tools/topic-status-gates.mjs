@@ -182,18 +182,18 @@ check('the payload carries the answers a topic has', Number(answersRow.attempts)
 const seedRow = rowOf(CASES.seed);
 check('…and a seed is not an answer', 'attempts' in seedRow && Number(seedRow.attempts) === 0, `got ${JSON.stringify(seedRow.attempts)}`);
 
-// What the topic's own Status buttons show pressed. `leafStatus` on the payload
+// What the topic's own Status list shows chosen. `leafStatus` on the payload
 // row is what the panel computes; the tree above went through the rollup, so the
 // two agree only if the leaf rule is the one the rollup starts from.
 if (typeof tree.leafStatus === 'function') {
     for (const [key, id] of Object.entries(CASES)) {
         const shown = tree.leafStatus(rowOf(id));
-        record('Topic panel Status buttons', key, shown);
+        record('Topic panel Status list', key, shown);
         eq(`panel: ${key}`, shown, EXPECTED[key]);
     }
 } else {
     check('tree.ts exports leafStatus, the one leaf rule the panel reads', false);
-    for (const [key, id] of Object.entries(CASES)) record('Topic panel Status buttons', key, rowOf(id).status);
+    for (const [key, id] of Object.entries(CASES)) record('Topic panel Status list', key, rowOf(id).status);
 }
 
 // A press on the Categories row's status icon: the step after what the row

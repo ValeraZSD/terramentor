@@ -97,7 +97,7 @@ const stubs = {
         export function ReportLink() { return null; }
         export function ReportScope({ children }) { return children; }`,
     // Its dialog brings in the markdown renderer; what opens it is finish-topic-gates'.
-    'evidence': `export function EvidenceButton() { return null; }`,
+    'evidence': `export function EvidenceButton({ onOpenChange }) { globalThis.__evidence = onOpenChange; return null; }`,
     'unchecked': `export default function UncheckedKeyNote() { return null; }`,
 };
 const stubPlugin = {
@@ -216,6 +216,46 @@ if (CheckpointCard) {
     });
     ok('drawn a third time and the report undone there: the proof is claimed again', won === undone && undone === 'Your answers prove you know this topic.'
         && dropped === 'To finish this topic, pass its mastery check, a short test.', `${dropped} / ${undone}`);
+    // The server cannot be reached the next time: the card stands by what it last heard.
+    globalThis.__api = { getCheckpointFacts: () => Promise.reject(new Error('offline')) };
+    const offline = await visit(proven);
+    ok('drawn again with no answer from the server: the proof it lost is not claimed again',
+        offline === 'To finish this topic, pass its mastery check, a short test.', offline);
+
+    // Never proven: its evidence view is opened, a report made there, and the report undone from its toast.
+    const unproven = { ...composed, key: 'checkpoint-67', nodeId: 67, evidenceCount: 1, checkFailed: true };
+    const failed = (checkFailed) => { globalThis.__api = { getCheckpointFacts: () => Promise.resolve({ ...afterCheck, eligible: false, evidenceCount: 1, checkFailed, nodeStatus: 'in_progress' }) }; };
+    let reported = '';
+    const back = await visit(unproven, async () => {
+        failed(false);
+        await act(() => { globalThis.__evidence(true); });
+        await act(() => { globalThis.__evidence(false); });
+        await settle();
+        reported = said(document.body);
+        failed(true);
+        await act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); await new Promise(r => setTimeout(r, 500)); });
+        await settle();
+    });
+    ok('a report made in the evidence view and undone after it closed: the card says what is true again',
+        reported === 'To finish this topic, pass its mastery check, a short test.' && back === 'You have not passed the mastery check yet: try again when you are ready.', `${reported} / ${back}`);
+
+    // A rebuilt feed hands the same place a newly composed card.
+    {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const r = createRoot(host);
+        const old = { ...composed, key: 'checkpoint-68', nodeId: 68 };
+        facts(false);
+        await act(() => r.render(h(CheckpointCard, { card: old, done: true, onDone() { } })));
+        await settle();
+        globalThis.__api = { getCheckpointFacts: () => new Promise(() => { }) };
+        await act(() => r.render(h(CheckpointCard, { card: { ...old, eligible: true, nodeStatus: 'in_progress' }, done: false, onDone() { } })));
+        await settle();
+        ok('a newly composed card in the same place speaks for itself, not the facts heard before it',
+            said(host) === 'Your answers prove you know this topic.', said(host));
+        await act(() => r.unmount());
+        host.remove();
+    }
     globalThis.__api = undefined;
 }
 
