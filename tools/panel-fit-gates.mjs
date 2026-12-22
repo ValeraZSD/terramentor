@@ -225,19 +225,21 @@ const SHORT_LINES = `(() => {
         for (let n = walk.nextNode(); n; n = walk.nextNode()) {
             if (e.contains(n)) continue;
             const text = n.nodeType === 3;
-            if (text ? !n.data.trim() || n.parentElement.closest('.sr-only') : !n.matches(CONTROL + ', [role="switch"]') || !shown(n)) continue;
+            if (text ? !n.data.trim() || !shown(n.parentElement) : !n.matches(CONTROL + ', label, [role="switch"]') || !shown(n)) continue;
             let rects = [];
             if (text) { const g = document.createRange(); g.selectNodeContents(n); rects = [...g.getClientRects()]; } else rects = [n.getBoundingClientRect()];
             for (const q of rects) {
-                if (q.width < 1 || q.top > middle || q.bottom < middle) continue;
-                from = Math.min(from, q.left); to = Math.max(to, Math.min(q.right, end));
+                // Anything at the control's height: its middle can fall between two lines of its name.
+                if (q.width < 1 || q.top > r.bottom - 3 || q.bottom < r.top + 3) continue;
+                from = Math.min(from, q.left); to = Math.max(to, q.right);
                 if (text && !n.parentElement.closest(CONTROL)) words = true;
             }
         }
         if (words && r.left > start + 4) continue;   // beside its name: its own width is right there
         lines++;
         const before = Math.round(from - start), after = Math.round(end - to);
-        if (after > 10 || before > 28) short.set(Math.round(middle) + ' ' + after, '"' + (e.getAttribute('aria-label') || e.textContent || e.id || e.type).trim().replace(/\\s+/g, ' ').slice(0, 40) + '": ' + (after > 10 ? after + 'px empty after it' : before + 'px empty before it'));
+        if (after < -3) short.set(Math.round(middle) + ' over', '"' + (e.getAttribute('aria-label') || e.textContent || e.id || e.type).trim().replace(/\\s+/g, ' ').slice(0, 40) + '": ' + -after + 'px past the edge');
+        else if (after > 10 || before > 28) short.set(Math.round(middle) + ' ' + after, '"' + (e.getAttribute('aria-label') || e.textContent || e.id || e.type).trim().replace(/\\s+/g, ' ').slice(0, 40) + '": ' + (after > 10 ? after + 'px empty after it' : before + 'px empty before it'));
     }
     return { lines, short: [...short.values()] };
 })()`;
