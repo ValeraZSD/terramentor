@@ -606,5 +606,26 @@ section('a message sent while the computer cannot be reached goes back to the bo
     p.close();
 }
 
+section('reasoning still waiting to be drawn when the turn ends is kept');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Vectors')]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([]));
+    await p.type('what is a vector?');
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: 't50' });
+    await s.frame({ thinkingChunk: 'It has a size ' });
+    await s.frame({ thinkingChunk: 'and a direction.' });
+    await s.frame({ chunk: 'An arrow.' });
+    await s.frame({ done: true, assistantMessageId: 91, content: 'An arrow.' });
+    const header = p.button(/reasoning|thought/i);
+    check('the finished answer has its reasoning', !!header, p.text().slice(-300));
+    if (header && !p.text().includes('It has a size and a direction.')) await p.fire(header, 'click');
+    check('…the whole of it', p.text().includes('It has a size and a direction.'), p.text().slice(-300));
+    p.close();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

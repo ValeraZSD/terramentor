@@ -7,7 +7,7 @@ import DetailPanel from './DetailPanel';
 import StudyDashboard from './StudyDashboard';
 import DeckDashboard from './deck/DeckDashboard';
 import VaultProjectView from './VaultProjectView';
-import FeedView from './feed/FeedView';
+import FeedScreen from './feed/FeedScreen';
 import DeckStudy from './deck/DeckStudy';
 import PaceIndicator from './PaceIndicator';
 import { LABEL as VERDICT_LABEL, VerdictDot } from './plan/verdict';
@@ -530,7 +530,7 @@ export default function Workspace() {
                         the keys or undo. */}
                     {workspaceView === 'study' && (cardsOnly && currentProjectId != null
                         ? <DeckStudy projectId={currentProjectId} nodeId={studyNodeId} />
-                        : <FeedView studyNodeId={studyNodeId} studyProjectId={studyNodeId == null ? currentProjectId : null} />)}
+                        : <FeedScreen studyNodeId={studyNodeId} studyProjectId={studyNodeId == null ? currentProjectId : null} />)}
                 </div>
 
                 {/* Detail panel: resizable aside on desktop, full-screen overlay on

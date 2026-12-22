@@ -56,6 +56,7 @@ import { takeDraft, type CreationInput } from './creation/creationRuns';
 import { forgetOpenedCourseLink, onOpenedCourseLink, openedCourseLink, openedFileToken } from '../utils/openedCourseLink';
 
 import { projectOrderAfterDrop, type ProjectStatusValue } from '../utils/dragOrder';
+import { taskStateKey } from '../utils/taskList';
 import { endDropFlash, endDropFlashIf, flashAfterDrop } from '../utils/dropFlash';
 
 /**
@@ -101,7 +102,6 @@ export default function ProjectsGrid() {
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
-    const aiTasks = useStore(s => s.aiTasks);
 
     const [showCreate, setShowCreate] = useState(false);
     const [draft, setDraft] = useState<CreationInput | null>(null);
@@ -153,7 +153,7 @@ export default function ProjectsGrid() {
     // A course made from a link or a file is written by a `short_course` task:
     // when that task moves (queued, running, done, failed), its card's state
     // and topics change, so the list is read again.
-    const shortTaskKey = aiTasks.filter(task => task.kind === 'short_course').map(task => `${task.id}:${task.status}`).join(',');
+    const shortTaskKey = useStore(s => taskStateKey(s.aiTasks, 'short_course'));
     useEffect(() => {
         if (!shortTaskKey) return;
         void loadProjects({ silent: true });

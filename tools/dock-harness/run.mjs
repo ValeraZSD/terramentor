@@ -944,5 +944,38 @@ const settleLabels = async () => { await act(async () => { await new Promise(r =
     globalThis.__pushTasks([]);
 }
 
+console.log('\n--- a snapshot that says nothing new ---------------------------------');
+// Four snapshots a second arrive while a model writes, each parsed into new
+// objects. What did not move keeps its object, and a list where nothing moved
+// is not written at all.
+{
+    const copy = (v) => JSON.parse(JSON.stringify(v));
+    const at = (content) => ({ percent: null, content, thinking: 0, phase: '', message: '' });
+    const running = task({ id: 's1', kind: 'today_chat', status: 'running', finishedAt: null, meta: { conversationId: 7 }, progress: at(10) });
+    const waiting = task({ id: 's2', kind: 'short_course', status: 'queued', finishedAt: null, progress: at(0) });
+    globalThis.__pushTasks([running, waiting]);
+    let writes = 0;
+    const stop = store.subscribe(() => { writes++; });
+    const first = store.getState().aiTasks;
+    globalThis.__pushTasks(copy([running, waiting]));
+    check('the same list again writes nothing', [writes, store.getState().aiTasks === first], [0, true]);
+    const moved = { ...running, progress: at(25) };
+    globalThis.__pushTasks(copy([moved, waiting]));
+    const second = store.getState().aiTasks;
+    check('progress on one task is written once', [writes, second[0].progress.content], [1, 25]);
+    check('...and the other keeps its object', second[1] === first[1], true);
+    const { taskStateKey } = globalThis.__taskList;
+    check('counting up does not move the state key', taskStateKey(first, 'today_chat'), taskStateKey(second, 'today_chat'));
+    globalThis.__pushTasks(copy([waiting, moved]));
+    check('a new order is a change', store.getState().aiTasks.map(t => t.id), ['s2', 's1']);
+    globalThis.__pushTasks(copy([waiting, { ...moved, status: 'done', finishedAt: ago(0) }]));
+    check('a finished task moves the key', taskStateKey(store.getState().aiTasks, 'today_chat'), 's1:done:7');
+    check('...of its own kind only', taskStateKey(store.getState().aiTasks, 'short_course'), 's2:queued:');
+    globalThis.__pushTasks(copy([waiting]));
+    check('a task that left is gone', store.getState().aiTasks.map(t => t.id), ['s2']);
+    stop();
+    globalThis.__pushTasks([]);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
