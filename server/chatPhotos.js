@@ -258,8 +258,10 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             let archiveDown = web && archiveBusy;
             // Web search was turned off after a first request had gone out.
             let cutShort = false;
-            // Turned off before the search was done, sent or not.
-            let turnedOff = false;
+            // Turned off before the search was done, sent or not. One never sent
+            // gives its lookup back.
+            let turnedOff = !before && webAtStart && !web;
+            if (turnedOff) lookups--;
             if (before) {
                 // Answered from what this search already found: nothing is sent.
                 archiveDown = before.archiveDown;
@@ -271,7 +273,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                 if (before.error && !staged.length && !already.length) throw before.error;
             } else if (web && !archiveBusy && staged.length < PHOTOS_PER_LOOKUP) {
                 const stats = { requests: 0, waited: 0 };
-                const record = { found: [...(cutBefore?.found ?? [])], archiveDown: false, error: null };
+                const record = { found: [...(cutBefore?.found ?? [])], archiveDown: false, error: null, asked: true };
                 let candidates = [];
                 try {
                     candidates = await searchCommons(query, { signal: archiveSignal, stats, mayAsk });
@@ -349,12 +351,14 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             // On again by now: "turn it on" would be no advice.
             const backOn = (cutShort || turnedOff) && webSearchEnabled();
+            // Off when the answer began: the archive is not asked in it, on by now or not.
+            const onSince = !webAtStart && webSearchEnabled();
             // A search begun afresh and turned off again stands where its first run left it.
             const head = cutShort || (turnedOff && cutBefore) ? 'Web search was turned off while the archive was being asked, so it was not searched in full.\n'
                 : turnedOff && backOn ? 'Web search was turned off for a moment before the archive was asked, so it was not searched this time.\n'
-                : web || before?.found.length
+                : web || before?.asked
                 ? (archiveDown ? 'Wikimedia Commons did not answer in full just now, so these are the photos that could be listed.\n' : '')
-                : 'Web search is off, so only the photos the learner\'s courses keep were searched; nothing was asked of any archive on the internet.\n';
+                : `Web search ${onSince ? 'was off when this answer began' : 'is off'}, so only the photos the learner's courses keep were searched; nothing was asked of any archive on the internet.\n`;
             const named = already.length
                 ? `Already listed for this answer: ${already.map(e => `Photo ${e.n}`).join(', ')}; place one by that number.`
                 : '';
@@ -363,7 +367,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             }
             if (!found.length) {
                 return {
-                    context: `${head}No photo was found for “${query}”. Say so plainly${backOn && lookups < PHOTO_LOOKUPS_PER_TURN ? ', and that asking again may find one' : web || backOn ? '' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
+                    context: `${head}No photo was found for “${query}”. Say so plainly${backOn && lookups < PHOTO_LOOKUPS_PER_TURN ? ', and that asking again may find one' : web || backOn || before?.asked ? '' : onSince ? ', and that web search is on now, so their next message can search freely licensed photos from Wikimedia Commons too' : ', and that with web search on, freely licensed photos from Wikimedia Commons could be searched too'}; never describe a photo you did not find.`,
                     count: 0, summary: 'no results', label: query,
                 };
             }

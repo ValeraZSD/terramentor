@@ -696,6 +696,26 @@ turn = chatPhotos.createPhotoTurn(noSight);
     await turn.tool.run('Dutch give way sign').catch(() => null);
     ok('…and a second search that fails still lists the photo the first one brought', kept1 === 1 && failed === 1 && kept2 === 1 && turn.list.length === 1, JSON.stringify({ kept1, failed, kept2, last: turn.list.length, broken: broken.context.slice(0, 200) }));
     topicPhotos.setPhotoFetchForTest(fakeArchive);
+    // What the model is told stays true when the same words are asked again.
+    const lookUp = (query) => turn.tool.run(query).then(r => r.context, e => e.message);
+    turn = chatPhotos.createPhotoTurn(noSight);
+    setSetting.run('ai_web_search', 'off');
+    archive.requests.length = 0;
+    await lookUp('Dutch give way sign');
+    setSetting.run('ai_web_search', 'on');
+    const really = await lookUp('Dutch give way sign');
+    ok('a search never sent, web search being off, is really run once it is on', archive.requests.length > 0 && /Photo 1:/.test(really), really.slice(0, 200));
+    topicPhotos.setPhotoFetchForTest(async () => new Response(JSON.stringify({ query: { pages: [] } }), { headers: { 'content-type': 'application/json' } }));
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const nothing = await lookUp('unheard of thing');
+    setSetting.run('ai_web_search', 'off');
+    const still = await lookUp('unheard of thing');
+    ok('an archive searched in full is not called unasked after web search goes off', /^No photo was found/.test(nothing) && still === nothing, still);
+    turn = chatPhotos.createPhotoTurn(noSight);
+    setSetting.run('ai_web_search', 'on');
+    const since = await lookUp('unheard of thing');
+    ok('web search turned on after the answer began is not called off', /^Web search was off when this answer began/.test(since) && /web search is on now/.test(since) && !/Web search is off|with web search on/.test(since), since);
+    topicPhotos.setPhotoFetchForTest(fakeArchive);
 }
 setSetting.run('ai_web_search', 'off');
 // A photo placed inside a code block goes after the block, which stays whole.
