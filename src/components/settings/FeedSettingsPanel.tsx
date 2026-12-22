@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Newspaper } from 'lucide-react';
 import { api } from '../../api';
 import { switchSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
 import Switch from '../ui/Switch';
 import Stepper from '../ui/Stepper';
 import { Button } from '../ui/Button';
-import { SettingNote, SettingHelp, GROUP_CAPTION } from '../ui/SettingRow';
+import { SettingNote, SettingHelp, SettingRow, GROUP_CAPTION } from '../ui/SettingRow';
 
 /**
  * Settings → Learning → "Your feed": the dials behind the home stream.
@@ -134,15 +133,11 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
         const step = hi > 100 ? 5 : 1;
         const id = `feed-${key}`;
         return (
-            <div className="flex items-center justify-between gap-4 px-4 py-3">
-                {/* The help sits OUTSIDE the label on purpose: a long one is a
-                    disclosure, and a disclosure inside a <label> is activated by
-                    the label too, so opening it would also drive the control. */}
-                <div className="min-w-0">
-                    <label htmlFor={id} className="block cursor-pointer text-sm font-medium text-slate-900 dark:text-white">{label}</label>
-                    {help && <SettingHelp text={help} />}
-                </div>
-                <Stepper
+            <SettingRow
+                htmlFor={id}
+                label={<span className="block text-sm">{label}</span>}
+                hint={help}
+                control={<Stepper
                     id={id}
                     label={label}
                     value={numberValue(key)}
@@ -150,8 +145,8 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                     max={hi}
                     step={step}
                     onChange={n => void setNumber(key, n)}
-                />
-            </div>
+                />}
+            />
         );
     };
     /**
@@ -175,9 +170,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
 
     return (
         <>
-            <h2 className={`${GROUP_CAPTION} flex items-center gap-2`}>
-                <Newspaper className="w-4 h-4 text-accent-fg" /> {tr("Your feed")}
-            </h2>
+            <h2 className={GROUP_CAPTION}>{tr("Your feed")}</h2>
             <div className="mb-2 px-1">
                 <SettingNote>
                     {tr("Changes apply to the next batch of cards; lessons already written are kept.")}

@@ -96,7 +96,7 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
 
     const shown = items ? (all ? items : items.slice(0, FIRST)) : [];
     return (
-        <section className={active ? 'mb-8' : 'hidden'}>
+        <section className={active ? 'mb-section' : 'hidden'}>
             <h2 className={GROUP_CAPTION}>{tr("Recently deleted")}</h2>
             <div className="mb-2 px-1">
                 <SettingNote>

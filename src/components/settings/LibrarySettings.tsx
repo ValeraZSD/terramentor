@@ -95,7 +95,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
 
     return (
         <>
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <h2 className={GROUP_CAPTION}>{tr("Import & Export")}</h2>
                 <div className="mb-2 px-1">
                     <SettingNote>
@@ -151,30 +151,30 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 people arriving with an existing collection, and
                 burying it next to "export as JSON" would hide the
                 one thing that gives a new user content on day one. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <h2 className={GROUP_CAPTION}>{tr("Coming from Anki?")}</h2>
                 <div className="mb-2 px-1">
                     <SettingNote>
                         {tr("Your review history comes across intact.")}
                     </SettingNote>
                 </div>
-                <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm flex items-center gap-4">
-                    <div className="p-2 bg-accent rounded-lg shrink-0">
-                        <Layers className="w-5 h-5 text-white" />
+                <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm flex flex-wrap items-center gap-x-4 gap-y-3">
+                    <div className={cx('flex items-center gap-4', ACTION_LINE_TEXT)}>
+                        <div className="p-2 bg-accent rounded-lg shrink-0">
+                            <Layers className="w-5 h-5 text-white" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 dark:text-white">{tr("Import an Anki deck")}</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                                {tr(".apkg file · you see a preview before anything is added")}
+                            </p>
+                        </div>
                     </div>
-                    <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-slate-900 dark:text-white">{tr("Import an Anki deck")}</p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            {tr(".apkg file · you see a preview before anything is added")}
-                        </p>
-                    </div>
-                    <Button
-                        onClick={() => openAnkiImport()}
-                        variant="primary"
-                        className="shrink-0"
-                    >
-                        {tr("Choose file")}
-                    </Button>
+                    <ActionLine>
+                        <Button onClick={() => openAnkiImport()} variant="primary">
+                            {tr("Choose file")}
+                        </Button>
+                    </ActionLine>
                 </div>
             </section>
 
@@ -192,7 +192,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 a hairline between the records, each laid out as name
                 (+ switch), what it is, then count left and actions
                 right. No card nested in a card. */}
-            <div className={active ? 'mb-8' : 'hidden'}>
+            <div className={active ? 'mb-section' : 'hidden'}>
                 <ExpandableSection
                     icon={Terminal}
                     title={tr("Records & diagnostics")}

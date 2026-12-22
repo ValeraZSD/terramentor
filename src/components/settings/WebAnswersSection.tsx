@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { api } from '../../api';
-import { Globe, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { SlidersHorizontal, Trash2 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import ActionLine from '../ui/ActionLine';
 import { Field, PasswordInput, TextInput } from '../ui/Field';
@@ -305,8 +305,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                 leaves the machine while it is on, because search terms
                 written from a typed question are more personal than a
                 topic title (SECURITY.md, "Web search for answers"). */}
-            <section className={active ? 'mb-8' : 'hidden'}>
-                <SectionHeader title={tr("Answering with the web")} icon={Globe} />
+            <section className={active ? 'mb-section' : 'hidden'}>
+                <SectionHeader title={tr("Answering with the web")} />
                 <Panel flush className="divide-y divide-slate-100 dark:divide-slate-700/60">
                     {/* ONE SWITCH. It was three states — never, ask
                         each question, whenever it helps — and two of

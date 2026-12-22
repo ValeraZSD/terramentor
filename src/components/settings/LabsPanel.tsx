@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FlaskConical, ScreenShare } from 'lucide-react';
+import { ScreenShare } from 'lucide-react';
 import { api } from '../../api';
 import Modal from '../Modal';
 import Checkbox from '../Checkbox';
@@ -80,8 +80,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     };
 
     return (
-        <section className={active ? 'mb-8' : 'hidden'}>
-            <SectionHeader title={t("Labs")} icon={FlaskConical} />
+        <section className={active ? 'mb-section' : 'hidden'}>
+            <SectionHeader title={t("Labs")} />
             <div className="rounded-xl bg-white shadow-sm dark:bg-slate-800">
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}

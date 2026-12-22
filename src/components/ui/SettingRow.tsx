@@ -98,7 +98,7 @@ const ROW_GAP = 16;
 /** A name needs at least this much of the row, or this much of a line, to read
  *  as a name and not as a ribbon of one-word lines. Whichever is smaller: on a
  *  narrow card the fraction binds, on a wide one the absolute does. */
-const NAME_MIN_FRACTION = 0.45;
+const NAME_MIN_FRACTION = 0.5;
 const NAME_MIN_REM = 12;
 /** How much more room a `fill` row needs before its control comes back
  *  beside the name. Filling its line, a `block="narrow"` switch pads each

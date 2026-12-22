@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { api, OllamaModel } from '../../api';
 import {
-    RefreshCw, Loader2, Search, Database, Workflow,
+    RefreshCw, Loader2, Search, Database,
     Image as ImageIcon, Map as MapIcon, FileText, Camera,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -244,10 +244,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                 control that sets it, so nothing a reader would act on
                 hides behind a closed row. The long paragraphs keep
                 their keys by moving verbatim into the disclosure. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 {/* No intro: each row says its own state, and resource
                     hunting ships on, so no promise that nothing runs unasked. */}
-                <SectionHeader title={tr("Model jobs")} icon={Workflow} />
+                <SectionHeader title={tr("Model jobs")} />
                 {/* A full-strength divider, not the hairline the other lists
                     use: these rows OPEN, and two open neighbours are two grey
                     bodies that a `slate-100` line could not part. */}

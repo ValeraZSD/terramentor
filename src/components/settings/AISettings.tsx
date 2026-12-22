@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { api, OllamaModel, PullProgress, SavedConnection, ServingEndpoint } from '../../api';
 import { AIProvider } from '../../types';
-import { Cpu } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Field, TextInput } from '../ui/Field';
 import ProgressBar from '../ui/ProgressBar';
@@ -546,7 +545,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     return (
         <>
             {/* AI CONNECTION (provider-agnostic) */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 {/* "AI Provider" named the setting, not the section: what
                     is chosen here is the MODEL, and the provider is one of
                     four fields under it. */}
@@ -556,7 +555,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     the caption, on a phone too. */}
                 {/* A client extension's own panel goes first (src/clientExtension.ts). */}
                 {AiPanel && <AiPanel />}
-                <SectionHeader title={tr("The model")} icon={Cpu} />
+                <SectionHeader title={tr("The model")} />
                 <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm space-y-4">
                     {/* Enable AI. Everything below it is configuration for
                         something that is off, so the switch owns it. */}
@@ -788,7 +787,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
 
             {/* VISUALS — every kind the tutor may draw, as a gallery with a switch each
                 (src/components/settings/VisualKindsPanel.tsx). */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <VisualKindsPanel active={active} />
             </section>
 

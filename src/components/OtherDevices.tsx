@@ -178,11 +178,8 @@ export default function OtherDevices({ active }: { active: boolean }) {
         : '';
 
     return (
-        <section className="mb-8">
-            <h2 className={`${GROUP_CAPTION} flex items-center gap-2`}>
-                <Smartphone className="w-4 h-4 text-accent-fg" aria-hidden="true" />
-                {t("Other devices")}
-            </h2>
+        <section className="mb-section">
+            <h2 className={GROUP_CAPTION}>{t("Other devices")}</h2>
 
             <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
                 {/* A setting row like every other: the name on the left, Show

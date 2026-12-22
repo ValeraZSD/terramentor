@@ -218,14 +218,14 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             </section>
 
             {/* YOUR FEED — the home stream's dials (src/components/settings/FeedSettingsPanel.tsx). */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <FeedSettingsPanel active={active} />
             </section>
 
             {/* TYPED ANSWERS — spelling slips forgiven on request
                 (server/answerFormats.js, spellingSlipOf). Off by default:
                 in a language course the spelling is often the skill. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <SettingGroup title={tr("Typed answers")}>
                     <SettingRow
                         label={tr("Forgive spelling slips")}
@@ -238,7 +238,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
 
             {/* CODE ANSWERS — run on this device (src/runner/), or judged by the
                 model as before. One switch: on unless switched off. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <SettingGroup title={tr("Code answers")}>
                     <SettingRow
                         label={tr("Run code answers")}
@@ -259,7 +259,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 Learning tab, so the numbers are there the moment the
                 group is opened. Open, it is ONE card with a hairline
                 between the two engines (`TuningBlock`). */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <ExpandableSection
                     icon={Gauge}
                     title={tr("Fit the engine to your history")}

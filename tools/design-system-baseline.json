@@ -272,7 +272,7 @@
  },
  "src/components/SecuritySettings.tsx": {
   "raw": 12,
-  "dark": 11
+  "dark": 10
  },
  "src/components/SelectionExplain.tsx": {
   "raw": 20,
@@ -832,8 +832,8 @@
   "dark": 4
  },
  "src/components/settings/FeedSettingsPanel.tsx": {
-  "raw": 14,
-  "dark": 7
+  "raw": 12,
+  "dark": 6
  },
  "src/components/settings/ImageDescriptionsDialog.tsx": {
   "raw": 12,
