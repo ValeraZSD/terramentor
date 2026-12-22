@@ -505,15 +505,17 @@ export default function Layout({ children }: { children: ReactNode }) {
             {/* 3.5rem plus the top inset, padded by it: on a phone that draws the app
                 under its status bar the bar's colour runs up behind the clock and
                 its row starts below it, the same 56px as the assistant's header. */}
-            <header ref={headerRef} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
+            <header ref={headerRef} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center ${phoneNav ? (view === 'workspace' ? 'safe-px-1' : 'safe-px-2') : 'gap-2 safe-px-2 sm:safe-px-4'} shrink-0`}>
                 {phoneNav ? (
                     // The phone's top bar: where you are, then the two things
                     // asked from anywhere. Every control in it is a fixed-size
                     // icon that is there from the first frame, so the name
                     // never shortens while something loads; the places are
-                    // at the bottom, and an update is in Settings.
+                    // at the bottom, and an update is in Settings. No gaps
+                    // between them: each icon has its button's padding round it,
+                    // and at a large text size a gap more broke the name mid-word.
                     <>
-                        <div className="flex items-center gap-1 flex-1 min-w-0">
+                        <div className="flex items-center flex-1 min-w-0">
                             {!isGlobalView && (view !== 'settings' || settingsSection) && (
                                 <IconButton onClick={handleBack} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
                             )}
@@ -531,7 +533,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                                 <p aria-hidden="true" className="ps-2 text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">{place}</p>
                             ) : null}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center shrink-0">
                             {view === 'workspace' && isGenerating && currentProjectId != null && (
                                 <Chip
                                     tone="accent"
