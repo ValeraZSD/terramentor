@@ -138,6 +138,8 @@ cpSync(join(repoRoot, 'server'), join(appDir, 'server'), {
         if (!rel) return true;
         if (/^terramentor\.db/.test(rel)) return false;         // the database and its WAL/SHM/backups
         if (rel === 'vault' || rel.startsWith(`vault${sep}`)) return false;
+        // Screen-teacher session records: what was said and pictures of the learner's window.
+        if (/^live-records([\\/]|$)/.test(rel)) return false;
         if (rel.endsWith('.bak')) return false;
         // What a checkout run as a desktop app leaves in `server/` (the legacy
         // layout puts the data directory there): the library's credentials,

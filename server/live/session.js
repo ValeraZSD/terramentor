@@ -162,6 +162,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     const help = { marks: 0, turns: 0 };
     /** What the app saw besides help: the learner's turns, close-ups, notes and dropped links. */
     const counts = { spoke: 0, looks: 0, noted: 0, reconnects: 0 };
+    /** A new help level that changes speaking up reconnects on purpose: that drop is no reconnect to count. */
+    let reconfiguring = false;
     /** Whether the learner is mid-turn: words heard since the teacher last spoke. */
     let hearing = false;
     /** The engine's token counts, summed and priced (server/live/price.js). */
@@ -297,7 +299,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         switch (e.type) {
             case 'link':
                 if (e.up && linkUpAt === null) linkUpAt = now();
-                if (!e.up && linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; if (state === 'live') counts.reconnects++; }
+                if (!e.up && linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; if (state === 'live' && !reconfiguring) counts.reconnects++; }
+                reconfiguring = false;
                 // A link down while live is a reconnect the page shows; a
                 // pause or an end takes it down on purpose and says so itself.
                 // The state goes first, so the page's clock stops (or starts
@@ -471,7 +474,10 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             if (state === 'ended' || next === level) return;
             const before = proactiveVideoFor(level);
             level = next;
-            if (proactiveVideoFor(level) !== before) engine.reconfigure({ instructions: instructions(), proactiveVideo: proactiveVideoFor(level) });
+            if (proactiveVideoFor(level) !== before) {
+                reconfiguring = state === 'live';
+                engine.reconfigure({ instructions: instructions(), proactiveVideo: proactiveVideoFor(level) });
+            }
             else engine.instruct(instructions());
             record({ kind: 'state', level });
             sayState();

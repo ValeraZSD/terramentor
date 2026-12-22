@@ -86,6 +86,14 @@ export function setLiveEngineForTest(/** @type {typeof realEngine | null} */ fn)
 
 /** @type {LiveSession | null} */
 let current = null;
+
+/**
+ * Ends the running session, if there is one, while the database is still open: the server stops
+ * by Quit, Ctrl+C or a closed desktop window, and that session's row and record are kept as on End.
+ */
+export function endLiveSession(/** @type {string} */ reason = 'shutdown') {
+    try { current?.end(reason); } catch (err) { console.error('[live] the session did not end cleanly:', /** @type {Error} */ (err)?.message); }
+}
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null;
 
@@ -380,7 +388,8 @@ const withRecord = (/** @type {any} */ req, /** @type {any} */ res, /** @type {a
 app.get('/api/live/history/:id/record', withRecord, (req, res) => {
     const record = readRecord(/** @type {any} */ (req).recordId);
     if (!record) return res.status(404).json(apiError('no record of that session'));
-    res.json(record);
+    // Never cached, as the pictures: what was said must not outlive "Delete this record" in the browser's cache.
+    res.set('Cache-Control', 'no-store').json(record);
 });
 
 app.get('/api/live/history/:id/pictures/:n', withRecord, (req, res) => {

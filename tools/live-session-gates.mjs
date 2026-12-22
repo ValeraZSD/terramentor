@@ -924,6 +924,23 @@ section('6b. the session: what it costs, and what it counts');
         p.end('learner');
         ok('what the learner says after a pause is a turn of its own', seen.find(e => e.type === 'ended')?.summary?.counts?.spoke === 2, JSON.stringify(seen.find(e => e.type === 'ended')?.summary?.counts));
     }
+    {
+        // A new help level that turns speaking up off reconnects on purpose; a drop after it is a real one.
+        const g = fakeEngine();
+        const p = createLiveSession({ startEngine: g.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
+        await p.start();
+        const seen = [];
+        p.attach((e) => seen.push(e));
+        p.setHelpLevel('ask');
+        g.emit({ type: 'link', up: false });
+        g.emit({ type: 'link', up: true });
+        const asked = g.reconfigs.length === 1;
+        g.emit({ type: 'link', up: false });
+        g.emit({ type: 'link', up: true });
+        p.end('learner');
+        const c = seen.find(e => e.type === 'ended')?.summary?.counts;
+        ok('a help-level reconnect is not counted as a dropped link, a later drop is', asked && c?.reconnects === 1, JSON.stringify(c));
+    }
     ok('the summary names the help level it ended on', ended?.helpLevel === 'stuck');
 }
 
@@ -1292,6 +1309,23 @@ try {
     ok('turned off between two checks, a connect that succeeds still ends before the page is answered', r.status === 409 && r.json?.reason === 'labs-off' && slowClosed === 2 && (await call('GET', '/api/live')).json?.session === null, r.text);
     await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
 
+    {
+        // The server stopping (Quit, Ctrl+C, a closed desktop window) ends the running session
+        // as End does, so it is listed with its cost rather than lost.
+        const { endLiveSession } = await import('../server/routes/live.js');
+        let quitEngine = null;
+        setLiveEngineForTest(() => { quitEngine = fakeEngine(); return quitEngine.factory; });
+        const before = (await call('GET', '/api/live/history')).json?.sessions?.length;
+        r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+        quitEngine?.emit({ type: 'usage', usage: { promptTokenCount: 1000, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1000 }] } });
+        endLiveSession('shutdown');
+        const after = (await call('GET', '/api/live/history')).json?.sessions || [];
+        ok('a session running when the server stops is ended and listed', r.status === 200 && quitEngine?.closed === 1
+            && after.length === before + 1 && after[0]?.why === 'shutdown' && (await call('GET', '/api/live')).json?.session === null, JSON.stringify(after[0]));
+        endLiveSession('shutdown');
+        ok('and with none running, stopping does nothing', (await call('GET', '/api/live/history')).json?.sessions?.length === after.length);
+    }
+
     // The real adapter behind the route, its socket faked: what the engine says
     // on the way out reaches the page without the key, even when it quotes it.
     setLiveEngineForTest((key) => (onEvent) => geminiEngine({ key, onEvent, open: (url, init) => new FakeSocket(url, init), retryDelaysMs: [] }));
@@ -1508,6 +1542,17 @@ section('9. the page: what it shares and sends');
     ok('as 16-bit samples', pcm instanceof Int16Array && Math.abs(pcm[10] - 16384) < 2, pcm[10]);
     const loud = toPcm16(new Float32Array(16).fill(4), 16000);
     ok('a clipped sample stays in range', loud[0] === 32767);
+}
+
+{
+    // A checkout run without a data directory keeps its records in `server/live-records/`: what was
+    // said and pictures of the learner's window never reach git, a Docker image or a desktop zip.
+    const { readFileSync } = await import('node:fs');
+    const repo = fileURLToPath(new URL('..', import.meta.url));
+    const listed = (f) => readFileSync(join(repo, f), 'utf8').split(/\r?\n/).map(l => l.trim());
+    ok('.gitignore leaves session records out at any depth', listed('.gitignore').includes('live-records/'));
+    ok('.dockerignore leaves them out of the build context', listed('.dockerignore').includes('**/live-records/'));
+    ok('the desktop build does not copy them', /\^live-records\(\[\\\\\/\]\|\$\)/.test(readFileSync(join(repo, 'tools/build-desktop.mjs'), 'utf8')));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { }
