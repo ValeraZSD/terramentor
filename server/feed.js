@@ -17,7 +17,7 @@ import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt
 import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
 import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
-import { normalizeQuestionFormat } from './answerFormats.js';
+import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
@@ -32,6 +32,7 @@ import { measureAnswer } from './answerMeasures.js';
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
+import { dueReasks, gapAfter, reaskCard, REASK_GAP, REASK_GUESS, REASK_PER_PAGE } from './reask.js';
 import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
@@ -484,7 +485,7 @@ export function getFocusForNode(nodeId, { maxTotal } = {}) {
  */
 export function checkpointFacts(nodeId, gate) {
     const qRows = db.prepare(`
-        SELECT result FROM feed_items WHERE node_id = ? AND kind = 'question' AND status = 'consumed'
+        SELECT result FROM feed_items WHERE node_id = ? AND kind IN ('question', 'reask') AND status = 'consumed'
     `).all(nodeId);
     let feedCorrect = 0, feedTotal = 0;
     for (const r of qRows) {
@@ -1374,6 +1375,35 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     };
 
     const items = [];
+    // Second goes at questions missed in the feed (server/reask.js), each in its
+    // course's block among the other cards: never close under its miss, at most
+    // REASK_PER_PAGE a page, REASK_GAP cards apart. A finished topic's own page
+    // shows its lesson only.
+    const reasksBy = new Map();
+    try {
+        const nodeIds = scoped ? focus.filter(f => !f.closed).map(f => f.nodeId) : null;
+        for (const miss of dueReasks({ nodeIds, projectId: projectScope, now })) {
+            if (excluded(`reask-${miss.row.id}`)) continue;
+            if (!reasksBy.has(miss.projectId)) reasksBy.set(miss.projectId, []);
+            reasksBy.get(miss.projectId).push(miss);
+        }
+    } catch (err) {
+        console.warn(`[feed] missed questions left out: ${err?.message ?? err}`);
+    }
+    // A lesson part waits for its own question first, one still being written too.
+    const afterLesson = () => {
+        if (items.length) return items.at(-1).kind === 'lesson';
+        const [, held] = /^fi-(\d+)$/.exec([...excludeKeys].at(-1) ?? '') ?? [];
+        return !!held && db.prepare('SELECT kind FROM feed_items WHERE id = ?').get(Number(held))?.kind === 'lesson';
+    };
+    /** The first of a course's second goes that may stand after the cards so far, or -1. */
+    const reaskFor = (pid) => {
+        const list = reasksBy.get(pid);
+        if (!list?.length || afterLesson()) return -1;
+        const above = [...excludeKeys, ...items.map(i => i.key)];
+        if (above.slice(-REASK_GAP).some(k => String(k).startsWith('reask-'))) return -1;
+        return list.findIndex(miss => gapAfter(miss, above, now));
+    };
     // The blocks this page reached; one it stopped before is still to come.
     const visited = new Set();
     for (const pid of blockOrder) {
@@ -1410,10 +1440,22 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             return true;
         };
 
+        const pushReask = (room = limit) => {
+            if (teachingOnly || items.length >= room) return false;
+            if (items.filter(i => i.kind === 'reask').length >= REASK_PER_PAGE) return false;
+            const at = reaskFor(pid);
+            if (at < 0) return false;
+            items.push(reaskCard(reasksBy.get(pid).splice(at, 1)[0]));
+            sinceFlash = 0;
+            return true;
+        };
+
         while (items.length < limit && queueIdx < queues.length) {
             const queue = queues[queueIdx];
             if (queue.cards.length === 0) {
                 if (queue.taughtOut) {
+                    // Inside the chapter, with room left for its checkpoint.
+                    pushReask(limit - 1);
                     // The topic's own new cards come BEFORE its checkpoint, the
                     // chapter's end. Not on a teaching-only pull: they come as the
                     // reader scrolls.
@@ -1430,8 +1472,11 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             }
             items.push(queue.cards.shift());
             sinceFlash++;
-            if (sinceFlash >= flashInterval && (dueHere.length || newsHere.length)) pushFlash();
+            // A part may have more than one question; a second go follows the last.
+            const partOpen = queue.cards[0]?.kind === 'question';
+            if (sinceFlash >= flashInterval && (partOpen || !pushReask()) && (dueHere.length || newsHere.length)) pushFlash();
         }
+        pushReask();
 
         // Teaching exhausted: the rest of this course's cards close its block. A
         // course that teaches opens that run with a marker, once per stream,
@@ -1452,6 +1497,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
         while (items.length < limit && (dueHere.length || newsHere.length)) {
             if (!pushFlash()) break;
+            pushReask();
         }
     }
 
@@ -1551,6 +1597,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     const exhausted = nodeQueues.every(q => q.cards.length === 0)
         && !nodeQueues.some(q => q.taughtOut && !q.reached && !excluded(`checkpoint-${q.f.nodeId}`))
         && poolsEmpty(dueBy) && poolsEmpty(newsBy)
+        && !blockOrder.some(pid => reaskFor(pid) >= 0)
         && !blockOrder.some(pid => !visited.has(pid) && opensHere(pid)
             && ((offerOpen && offerFor(pid)) || roundFor(pid).length > 0));
 
@@ -1731,6 +1778,7 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
         if (saved) logAsked([{ quizId: saved.quizId, ...(bankUuid ? { uuid: bankUuid } : { index: saved.index }), correct: verdict }], kind === 'recall' ? 'recall' : 'feed');
     };
     let row = null;
+    let reaskOf = null;
     if (feedItemId != null) {
         row = db.prepare(`SELECT node_id, kind, meta, content FROM feed_items WHERE id = ?`).get(feedItemId) || null;
         // `NOW_ISO`, not `datetime('now')`: two readers sort the raw `consumed_at`, and a
@@ -1742,7 +1790,15 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
         // An already-consumed row has had its evidence written; a replay must
         // not credit or debit it twice.
         if (changed === 0) return { ok: true, duplicate: true };
+        // A second go at a missed question (server/reask.js): the row says so,
+        // never the client. From here on it is a question like any other,
+        // under the key a report finds its evidence by.
+        if (row.kind === 'reask') {
+            reaskOf = parseJsonText(row.meta)?.missed ?? null;
+            key = `fi-${feedItemId}`;
+        }
     }
+    if (kind === 'reask') kind = 'question';
     // Kept apart from the row, which is a cache: a closed topic's rows are
     // deleted at startup, and an Overview reading card has no row. The
     // first-run checklist reads this.
@@ -1771,6 +1827,7 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
                 if (qType) metadata.questionType = qType;
             } catch { /* meta is advisory; a missing type just uses the default */ }
         }
+        if (reaskOf) metadata.guess = Math.max(REASK_GUESS, GUESS_BY_FORMAT[metadata.questionType] ?? 0);
         const correct = !!(result && result.correct);
         // The answer as given, on its own row (server/answerLog.js), in this
         // transaction, whether or not it is evidence. The question is the
@@ -1791,6 +1848,7 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
                 measures: response == null ? null : measureAnswer(question, response),
                 ...readTiming(timing),
                 help: result?.helped === true ? HELP.explain : HELP.none,
+                facets: reaskOf ? { reaskOf } : null,
                 evidenceId,
             }]);
         };

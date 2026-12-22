@@ -384,6 +384,8 @@ const NOT_DRIVEN = {
     'wordlist.batch': 'a word-list deck: no topic context',
     'feed.bank_map': 'runs only when a topic has a question bank to place',
     'feed.photo_parts': 'runs only when a topic learned by sight has photos and a lesson of several parts: part titles and photo names, covered by tools/topic-photos-gates.mjs',
+    'feed.reask': 'runs only after a question missed in the feed: the prompt of feed.question with the missed one beside it, covered by tools/missed-question-gates.mjs',
+    'verify.same_point': 'reads two questions with their answers and nothing of the topic: tools/missed-question-gates.mjs',
     'verify.visual': 'runs only on a lesson part with a finished visual, and reads only the prose around it',
     'quiz.stream': 'the background-task form of quiz.write: the same prompt builder',
     'cards.stream': 'the background-task form of cards.write: the same prompt builder',

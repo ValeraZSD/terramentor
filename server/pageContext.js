@@ -24,10 +24,11 @@ const PAGE_LESSONS_TOKENS = 2000;
  * every written part.
  */
 function lessonsBefore(feedItem) {
-    if (feedItem?.kind !== 'lesson' && feedItem?.kind !== 'question') return Infinity;
+    if (!['lesson', 'question', 'reask'].includes(feedItem?.kind)) return Infinity;
     let partIndex = null;
     try { partIndex = JSON.parse(feedItem.meta || '{}')?.partIndex ?? null; } catch { /* the slot names the part then */ }
-    if (!Number.isInteger(partIndex)) partIndex = Math.ceil(feedItem.seq / 2);
+    // A reask row's slot is its miss, not a part.
+    if (!Number.isInteger(partIndex)) partIndex = feedItem.kind === 'reask' ? Infinity : Math.ceil(feedItem.seq / 2);
     return feedItem.kind === 'lesson' ? partIndex : partIndex + 1;
 }
 const PAGE_MISSES = 3;
@@ -60,7 +61,7 @@ function recentMisses(nodeId) {
     try {
         rows = db.prepare(`
             SELECT content, result FROM feed_items
-            WHERE node_id = ? AND kind = 'question' AND status = 'consumed' AND result IS NOT NULL
+            WHERE node_id = ? AND kind IN ('question', 'reask') AND status = 'consumed' AND result IS NOT NULL
             ORDER BY consumed_at DESC LIMIT 12
         `).all(nodeId);
     } catch { return ''; }
@@ -310,7 +311,7 @@ export function buildPageContext(context) {
 
             if (feedItem?.kind === 'lesson') {
                 lines.push(`The card they are reading right now (quote and build on THIS, do not re-teach it from scratch):\n${String(feedItem.content).slice(0, PAGE_LESSON_CHARS)}`);
-            } else if (feedItem?.kind === 'question') {
+            } else if (feedItem?.kind === 'question' || feedItem?.kind === 'reask') {
                 let q = null;
                 try { q = JSON.parse(feedItem.content); } catch { /* keep going without it */ }
                 if (q?.question) lines.push(`The question on their screen: ${String(q.question).slice(0, 600)}`);

@@ -879,6 +879,32 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
     }
 }
 
+/**
+ * Do two questions test the same point: one fact, rule or skill that settles
+ * both? Asked of the model, with both keys, for a missed question written again
+ * (feedGen.js `writeReask`). Words cannot settle it: the likest pairs in a bank
+ * are its parallel ones ("a perfect fourth" / "a perfect fifth"), which are two
+ * points. Returns { ok, available, reason }; no readable verdict is
+ * `available: false`, never a yes.
+ */
+export async function samePoint(missed, candidate, { signal } = {}) {
+    try {
+        const { system, user } = AI_PROMPTS.feed_same_point(missed, candidate);
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.same_point' });
+        const parsed = parseObjectOrNull(resp, 'same');
+        const same = parsed?.same === true || parsed?.same === 'true' ? true : parsed?.same === false || parsed?.same === 'false' ? false : null;
+        if (same == null) return { ok: false, available: false, reason: 'no verdict on whether it tests the same point' };
+        const point = (v) => String(v ?? '').replace(/\s+/g, ' ').slice(0, 160);
+        return same ? { ok: true, available: true, reason: 'same point' } : {
+            ok: false, available: true,
+            reason: `it tests another point ("${point(parsed.second_point)}") than the question that was missed ("${point(parsed.first_point)}")`,
+        };
+    } catch (err) {
+        if (err?.name === 'AbortError' || err?.final === true) throw err;
+        return { ok: false, available: false, reason: `same-point check unavailable (${err.message})` };
+    }
+}
+
 // Two giveaway distractors put a four-option item's real guess floor near 0.5
 // while BKT still credits it at 0.25. One is ordinary question writing.
 export const MAX_ELIMINABLE_OPTIONS = 1;

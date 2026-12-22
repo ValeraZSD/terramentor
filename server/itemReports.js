@@ -186,7 +186,7 @@ export function courseWriter(projectId, nodes = []) {
         if (w) return w;
     }
     const inCourse = 'node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)';
-    const row = stmt(`SELECT meta FROM feed_items WHERE ${inCourse} AND kind IN ('lesson', 'question', 'practice') LIMIT 1`).get(projectId);
+    const row = stmt(`SELECT meta FROM feed_items WHERE ${inCourse} AND kind IN ('lesson', 'question', 'reask', 'practice') LIMIT 1`).get(projectId);
     if (row) return { model: stampModel(safeParse(row.meta, {})) };
     for (const table of ['live_quizzes quizzes', 'live_flashcards flashcards']) {
         for (const r of stmt(`SELECT generated_by FROM ${table} WHERE ${inCourse} AND generated_by IS NOT NULL`).iterate(projectId)) {
@@ -294,7 +294,7 @@ export function writtenBy(ref, memo = null) {
     if (p.type === 'fi') {
         // Only feedGen writes the rows a learner reads here, each a model's.
         const row = stmt('SELECT kind, meta FROM feed_items WHERE id = ?').get(p.feedItemId);
-        return row && ['lesson', 'question', 'practice'].includes(row.kind) ? { model: stampModel(safeParse(row.meta, {})) } : null;
+        return row && ['lesson', 'question', 'reask', 'practice'].includes(row.kind) ? { model: stampModel(safeParse(row.meta, {})) } : null;
     }
     if (p.type === 'q') {
         let holders = memo?.banks.get(p.uuid) ?? banksHolding(p.uuid);
@@ -388,7 +388,7 @@ function liveTarget(p) {
     if (p.type === 'fi') {
         const row = stmt('SELECT id, node_id, kind, seq, content, status FROM feed_items WHERE id = ?').get(p.feedItemId);
         if (!row) return null;
-        const kind = row.kind === 'question' ? 'question' : row.kind === 'lesson' ? 'lesson' : row.kind === 'practice' ? 'paper' : null;
+        const kind = row.kind === 'question' || row.kind === 'reask' ? 'question' : row.kind === 'lesson' ? 'lesson' : row.kind === 'practice' ? 'paper' : null;
         if (!kind) return null;
         const content = kind === 'lesson' ? row.content : safeParse(row.content);
         const item = kind === 'question' ? questionView(content)

@@ -1181,12 +1181,20 @@ try {
   // part was written from it yet: Study on a finished topic shows its parts,
   // read or not, the next topic's writer reads the read ones, and a part
   // missing from its slot is written again from that outline. A course update
-  // keeps the same rows (WRITTEN_FROM_OLD_TEXT in server/savedLessons.js).
+  // keeps the same rows (WRITTEN_FROM_OLD_TEXT in server/savedLessons.js). A
+  // question missed in the last two weeks stays as well: it may still be
+  // written again in other words (REASK_DAYS in server/reask.js).
   db.prepare(`
     DELETE FROM feed_items
     WHERE node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped'))
-      AND kind NOT IN ('lesson', 'plan')
+      AND kind NOT IN ('lesson', 'plan', 'reask')
+      AND NOT (kind = 'question' AND status = 'consumed' AND consumed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-14 days')
+               AND json_valid(result) AND json_extract(result, '$.correct') IS NOT 1)
   `).run();
+  // A missed question written again in other words (server/reask.js) is asked
+  // in the next sitting even if its topic closed; one never asked is dropped
+  // long after its miss stopped counting.
+  db.prepare(`DELETE FROM feed_items WHERE kind = 'reask' AND status <> 'consumed' AND created_at < datetime('now', '-30 days')`).run();
 
   // One slot per (node, kind, seq), enforced by the database rather than by
   // check-then-insert: the server is not the only writer
@@ -2716,6 +2724,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_answer_log_node ON answer_log(node_id, id);
   CREATE INDEX IF NOT EXISTS idx_answer_log_item ON answer_log(item_ref);
+  CREATE INDEX IF NOT EXISTS idx_answer_log_surface ON answer_log(surface, created_at);
 `);
 
 // A portable uuid on every synced table (server/syncTables.js), after the

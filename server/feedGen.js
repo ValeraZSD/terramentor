@@ -7,7 +7,7 @@ import { compileWidget, getCachedBuild, specHashOf, extractWidgetSpecs } from '.
 import { generatePaperExercise, paperAuditQuestion } from './paper.js';
 import {
     lessonDefects, questionDefects, citationFaults, questionWeaknesses, stripSelfCertifyingCloser,
-    vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
+    vetLessonVisuals, vetLessonDrills, verifyQuestion, samePoint, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
 import { generateMaterial, writeLessonCards, checkLessons, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
@@ -29,6 +29,7 @@ import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } 
 import { askNewVersion, lessonReading, newVersionPending, replaceLessonPart } from './savedLessons.js';
 import { topicSourceHash } from './topicSource.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
+import { holdReask, pendingReask, sameWords, storeReask } from './reask.js';
 import * as tasks from './tasks.js';
 import { httpStatusOf, rejected } from './failureFacts.js';
 import { parseJsonText } from './jsonRepair.js';
@@ -1425,6 +1426,184 @@ async function givePhotosParts(f, missing, photos, signal) {
     })();
 }
 
+/**
+ * Author one question and take it through the gates every generated question
+ * passes: its shape, the citations, the cold solve, how much it measures.
+ * `plan` lists `[format, attempts]` in order; `prompt(format, fault)` builds
+ * each ask. Returns `{ question, check, weaknesses, veto }`, `question` null
+ * when nothing sound was written (`veto` says why).
+ *
+ * `refuse(candidate)` is one more plain check before the verifier is paid for
+ * and `confirm(candidate)` one more model check after it. `strict` is for a
+ * question nobody waits on: a weak one is dropped, and with no verdict to be
+ * had the return is `{ question: null, undecided: reason }` at once.
+ */
+async function authorQuestion({ nodeId, title, label, plan, prompt, callId, manifest, source, signal, refuse = null, confirm = null, strict = false }) {
+    let question = null;
+    let veto = null;
+    let fault = null;
+    // Best candidate that is CORRECT but measures less than it should. A weak
+    // question is retried, but never discarded in favour of nothing: a skipped
+    // question gives BKT no signal at all, which is worse than a signal that is
+    // easier than advertised. Only a question that would MISLEAD is dropped.
+    let fallback = null;
+    let questionCheck = null; // the verifier's verdict on whichever question is served
+    for (const [type, attempts] of plan) {
+        if (question || fallback) break;
+        if (type !== plan[0][0]) {
+            // A fault about an ordering or a program says nothing to a
+            // multiple-choice rewrite.
+            fault = null;
+            console.warn(`[FeedGen] ${label}: no sound ${plan[0][0]} question in ${plan[0][1]} attempts, falling back to multiple choice`);
+        }
+    for (let attempt = 0; attempt < attempts && !question; attempt++) {
+        const { system, user } = prompt(type, fault);
+        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', callId, manifest });
+        const candidate = normalizeModelQuestion(parseQuestionReply(resp));
+        if (!candidate) {
+            fault = 'the previous attempt did not produce a valid JSON object in the required shape';
+            continue;
+        }
+
+        // Cheap deterministic checks first: a malformed candidate must not cost
+        // a verifier call, and the verifier cannot see these (it is asked the
+        // answer, not whether options are distinct).
+        const defects = [...questionDefects(candidate, nodeId), ...citationFaults(candidate)];
+        if (defects.length) {
+            veto = defects[0];
+            fault = defects.join('; ');
+            console.warn(`[FeedGen] Malformed question for ${label}: ${fault}`);
+            continue;
+        }
+        const refused = refuse?.(candidate);
+        if (refused) {
+            veto = refused;
+            fault = refused;
+            continue;
+        }
+
+        // An independent pass answers it cold: the only gate that catches a
+        // confidently wrong answer key, which no prompting reliably prevents. It
+        // also reports how many options could be discarded without knowing the
+        // subject.
+        let check = await verifyQuestion(title, candidate, { signal, source });
+        // No verdict is not a pass. One more ask; after that the question is
+        // served stamped unverified on its content (questionTrust.js):
+        // practice, never proof, until the re-verification tier confirms it.
+        // Re-authoring would only give another question the same verifier
+        // cannot answer.
+        if (check.available === false) check = await verifyQuestion(title, candidate, { signal, source });
+        if (strict && check.available === false) return { question: null, undecided: check.reason };
+        if (!check.ok) {
+            veto = check.reason;
+            fault = check.reason;
+            console.warn(`[FeedGen] Rejected question for ${label}: ${check.reason}`);
+            continue;
+        }
+
+        // Correct, but is it discriminating? A key that just repeats a number
+        // from the stem, or a set with two free eliminations, is scored by BKT
+        // at a 0.25 guess floor it does not actually have.
+        const weaknesses = questionWeaknesses(candidate);
+        if (check.eliminable != null && check.eliminable > MAX_ELIMINABLE_OPTIONS) {
+            weaknesses.push(`${check.eliminable} of the options can be ruled out without knowing the subject, so the real guess rate is far above what a four-option question should have`);
+        }
+        if (!weaknesses.length) {
+            const agreed = confirm ? await confirm(candidate) : { ok: true };
+            if (agreed.available === false) return { question: null, undecided: agreed.reason };
+            if (agreed.ok) { question = candidate; questionCheck = check; break; }
+            veto = agreed.reason;
+            fault = agreed.reason;
+            console.warn(`[FeedGen] Rejected question for ${label}: ${agreed.reason}`);
+            continue;
+        }
+
+        if (strict) veto = weaknesses[0];
+        else if (!fallback) fallback = { candidate, weaknesses, check };
+        fault = weaknesses.join('; ');
+        console.warn(`[FeedGen] Weak question for ${label}, retrying: ${fault}`);
+    }
+    }
+
+    // Nothing sound was authored, but something correct-if-weak was: serve it
+    // with the weakness recorded rather than leaving the part unchecked.
+    let servedWeaknesses = null;
+    if (!question && fallback) {
+        question = fallback.candidate;
+        questionCheck = fallback.check;
+        servedWeaknesses = fallback.weaknesses;
+        console.warn(`[FeedGen] Serving a weak question for ${label}: ${fallback.weaknesses.join('; ')}`);
+    }
+    return { question, check: questionCheck, weaknesses: servedWeaknesses, veto };
+}
+
+/** Formats another question on the same point cannot be asked in: a coin flip, or the same pieces to order again. */
+const REASKED_AS_CHOICE = new Set(['true_false', 'sequence', 'assemble']);
+/** Tries with no verdict from the checker or the judge before a miss is left alone. */
+const REASK_TRIES = 3;
+
+/**
+ * Write a missed question again in other words (server/reask.js), once per
+ * miss. Every gate of a first question, and two more: not the old words, nor
+ * another question the topic already asks, and the same point (`samePoint`,
+ * asked of the model). Nobody waits on it, so a weak or unchecked one is not
+ * kept: the slot records that nothing good was written.
+ *
+ * Exported for `tools/missed-question-gates.mjs`.
+ */
+export async function writeReask(f, miss, signal, scopeMoved = () => false) {
+    const missed = miss.question;
+    const i = miss.partIndex;
+    const part = i ? db.prepare(
+        `SELECT content, meta FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = ? AND ${NOT_REPORTED()}`,
+    ).get(f.nodeId, i * 2 - 1) : null;
+    const partTitle = parseJsonText(part?.meta)?.partTitle || '';
+    const lessonText = part ? teachingText(part.content).slice(0, LESSON_CONTEXT_CHARS) : '';
+    const { text: context, manifest } = nodeContext(f.nodeId, { call: 'feed.reask', lessons: part ? { before: i } : true });
+    const lang = getNodeLanguage(f.nodeId);
+    const type = REASKED_AS_CHOICE.has(missed.type) ? 'multiple_choice' : missed.type;
+    const asked = [missed, ...bankOf(f.nodeId).map(b => b.question), ...db.prepare(
+        "SELECT content FROM feed_items WHERE node_id = ? AND kind IN ('question', 'reask')",
+    ).all(f.nodeId).map(r => parseJsonText(r.content)).filter(Boolean)];
+    let written;
+    try {
+        written = await authorQuestion({
+            nodeId: f.nodeId, title: f.title, label: `"${f.title}", a missed question again`,
+            plan: type === 'multiple_choice' ? [[type, QUESTION_ATTEMPTS]] : [[type, QUESTION_ATTEMPTS], ['multiple_choice', 2]],
+            prompt: (format, fault) => AI_PROMPTS.feed_question(f.title, partTitle, lessonText, format, {
+                context,
+                partIndex: i,
+                lang,
+                language: format === 'code' ? missed.language ?? codeLanguageIn(lessonText) : null,
+                priorFault: fault,
+                missed: { question: missed, answer: miss.response },
+            }),
+            callId: 'feed.reask', manifest, signal, strict: true,
+            source: part ? feedVerifySource(f.nodeId, partTitle, part.content, i) : questionSource(f.nodeId),
+            refuse: (candidate) => (asked.some(q => sameWords(q, candidate))
+                ? 'it repeats, almost word for word, a question the learner has already been asked' : null),
+            confirm: (candidate) => samePoint(missed, candidate, { signal }),
+        });
+    } catch (err) {
+        // The burst backs off; the next one starts with other work.
+        if (err?.name !== 'AbortError') holdReask(miss, reverifyWait);
+        throw err;
+    }
+    if (scopeMoved()) return;
+    const { question, check, veto, undecided } = written;
+    if (undecided && holdReask(miss, reverifyWait, { undecided: true }) < REASK_TRIES) {
+        console.warn(`[FeedGen] "${f.title}": a missed question waits to be asked again (${undecided})`);
+        return;
+    }
+    if (!question) console.warn(`[FeedGen] "${f.title}": a missed question is not asked again (${undecided || veto || 'unparseable'})`);
+    storeReask(miss, question ? settleFormFlag(question, check) : null, question ? {
+        ...(partTitle ? { partTitle } : {}),
+        questionType: question.type,
+        verified: true,
+        ...aiProvenanceFields({ job: 'questions' }),
+    } : { reason: undecided || veto || 'unparseable' });
+}
+
 async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     // A scope change while the step writes (outlineEdits.js) makes its output
     // stale: store nothing, the next step writes anew.
@@ -1437,6 +1616,10 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     // A second verdict on a question already written: no teaching context.
     if (missing.type === 'verify') {
         await reverifyOne(f, missing.entry, signal);
+        return;
+    }
+    if (missing.type === 'reask') {
+        await writeReask(f, missing.miss, signal, scopeMoved);
         return;
     }
     // A stored lesson due the current checks.
@@ -1930,15 +2113,6 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     const { text: qContext, manifest } = nodeContext(f.nodeId, { call: 'feed.question', lessons: { before: missing.i } });
     const verifySource = feedVerifySource(f.nodeId, partTitle, missing.lesson.content, missing.i);
 
-    let question = null;
-    let veto = null;
-    let fault = null;
-    // Best candidate that is CORRECT but measures less than it should. A weak
-    // question is retried, but never discarded in favour of nothing: a skipped
-    // question gives BKT no signal at all, which is worse than a signal that is
-    // easier than advertised. Only a question that would MISLEAD is dropped.
-    let fallback = null;
-    let questionCheck = null; // the verifier's verdict on whichever question is served
     // A specialised format the model cannot author soundly falls back to
     // multiple choice rather than no question: no check gives BKT nothing.
     // Small models asked for an ordering tend to write outcomes to choose
@@ -1946,83 +2120,18 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     const plan = qType === 'multiple_choice'
         ? [[qType, QUESTION_ATTEMPTS]]
         : [[qType, QUESTION_ATTEMPTS], ['multiple_choice', 2]];
-    for (const [type, attempts] of plan) {
-        if (question || fallback) break;
-        if (type !== qType) {
-            // A fault about an ordering or a program says nothing to a
-            // multiple-choice rewrite.
-            fault = null;
-            console.warn(`[FeedGen] "${f.title}" part ${missing.i}: no sound ${qType} question in ${QUESTION_ATTEMPTS} attempts, falling back to multiple choice`);
-        }
-    for (let attempt = 0; attempt < attempts && !question; attempt++) {
-        const { system, user } = AI_PROMPTS.feed_question(f.title, partTitle, lessonText, type, {
+    const { question, check: questionCheck, weaknesses: servedWeaknesses, veto } = await authorQuestion({
+        nodeId: f.nodeId, title: f.title, label: `"${f.title}" part ${missing.i}`, plan,
+        prompt: (type, fault) => AI_PROMPTS.feed_question(f.title, partTitle, lessonText, type, {
             context: qContext,
             outline: missing.parts,
             partIndex: missing.i,
             lang,
             language: type === 'code' ? qLanguage : null,
             priorFault: fault,
-        });
-        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', callId: 'feed.question', manifest });
-        const candidate = normalizeModelQuestion(parseQuestionReply(resp));
-        if (!candidate) {
-            fault = 'the previous attempt did not produce a valid JSON object in the required shape';
-            continue;
-        }
-
-        // Cheap deterministic checks first: a malformed candidate must not cost
-        // a verifier call, and the verifier cannot see these (it is asked the
-        // answer, not whether options are distinct).
-        const defects = [...questionDefects(candidate, f.nodeId), ...citationFaults(candidate)];
-        if (defects.length) {
-            veto = defects[0];
-            fault = defects.join('; ');
-            console.warn(`[FeedGen] Malformed question for "${f.title}" part ${missing.i}: ${fault}`);
-            continue;
-        }
-
-        // An independent pass answers it cold: the only gate that catches a
-        // confidently wrong answer key, which no prompting reliably prevents. It
-        // also reports how many options could be discarded without knowing the
-        // subject.
-        let check = await verifyQuestion(f.title, candidate, { signal, source: verifySource });
-        // No verdict is not a pass. One more ask; after that the question is
-        // served stamped unverified on its content (questionTrust.js):
-        // practice, never proof, until the re-verification tier confirms it.
-        // Re-authoring would only give another question the same verifier
-        // cannot answer.
-        if (check.available === false) check = await verifyQuestion(f.title, candidate, { signal, source: verifySource });
-        if (!check.ok) {
-            veto = check.reason;
-            fault = check.reason;
-            console.warn(`[FeedGen] Rejected question for "${f.title}" part ${missing.i}: ${check.reason}`);
-            continue;
-        }
-
-        // Correct, but is it discriminating? A key that just repeats a number
-        // from the stem, or a set with two free eliminations, is scored by BKT
-        // at a 0.25 guess floor it does not actually have.
-        const weaknesses = questionWeaknesses(candidate);
-        if (check.eliminable != null && check.eliminable > MAX_ELIMINABLE_OPTIONS) {
-            weaknesses.push(`${check.eliminable} of the options can be ruled out without knowing the subject, so the real guess rate is far above what a four-option question should have`);
-        }
-        if (!weaknesses.length) { question = candidate; questionCheck = check; break; }
-
-        if (!fallback) fallback = { candidate, weaknesses, check };
-        fault = weaknesses.join('; ');
-        console.warn(`[FeedGen] Weak question for "${f.title}" part ${missing.i}, retrying: ${fault}`);
-    }
-    }
-
-    // Nothing sound was authored, but something correct-if-weak was: serve it
-    // with the weakness recorded rather than leaving the part unchecked.
-    let servedWeaknesses = null;
-    if (!question && fallback) {
-        question = fallback.candidate;
-        questionCheck = fallback.check;
-        servedWeaknesses = fallback.weaknesses;
-        console.warn(`[FeedGen] Serving a weak question for "${f.title}" part ${missing.i}: ${fallback.weaknesses.join('; ')}`);
-    }
+        }),
+        callId: 'feed.question', manifest, source: verifySource, signal,
+    });
     if (!question) {
         const meta = parseJsonText(missing.plan.meta) || {};
         meta.skippedQ = [...(meta.skippedQ || []), missing.i];
@@ -2075,6 +2184,14 @@ function pickTarget(list, find, onEmpty) {
     return null;
 }
 
+/** The next missed question to write again, on any course (server/reask.js), as a burst's target. */
+function missedAgain() {
+    const missing = pendingReask({ teachable: nodeIsTeachable });
+    if (!missing) return null;
+    const { nodeId, title, projectId, projectName, projectColor } = missing.miss;
+    return { target: { nodeId, title, projectId, projectName, projectColor }, missing };
+}
+
 async function runBurst() {
     if (!aiConfigured()) return;
     if (Date.now() < backoffUntil) { kickWhenBackoffEnds(); return; }
@@ -2083,6 +2200,7 @@ async function runBurst() {
     let cancelled = false;
     const controller = new AbortController();
     let onTopic = null;
+    let reaskedLast = false;
 
     try {
         while (!cancelled) {
@@ -2138,9 +2256,15 @@ async function runBurst() {
             // so an old library's backlog of undrawn briefs (the far tier
             // below) cannot hold back the lessons themselves.
             if (!hit) hit = pickTarget(teachable, f => pendingVisual(f.nodeId, { near: true }));
+            // A question just missed, in other words: the reader is a few cards
+            // from it, so it goes before the buffer is filled, though never
+            // before a stream with nothing to read, and with a step of teaching
+            // between two of them: several misses do not hold the next lesson up.
+            if (!hit && (buffer.full || (buffer.ready > 0 && !reaskedLast))) hit = missedAgain();
             if (!hit && !buffer.full) {
                 hit = pickTarget(teachable, f => nextMissing(f.nodeId));
             }
+            if (!hit) hit = missedAgain();
             // Then the lessons already WRITTEN for these topics that predate a
             // check (pendingLessonCheck): they are the cards on screen now, so
             // they go before anything that only adds to the stream, and they
@@ -2196,6 +2320,7 @@ async function runBurst() {
             if (!hit) break; // every focus sequence is complete
             const { target, missing } = hit;
             onTopic = target.nodeId;
+            reaskedLast = missing.type === 'reask';
 
             if (!handle) {
                 handle = tasks.registerExternal({
@@ -2221,6 +2346,7 @@ async function runBurst() {
                 : missing.type === 'material' ? (missing.kind === 'flashcards' ? 'flashcards' : 'mastery check')
                 : missing.type === 'verify' ? 'checking a question'
                 : missing.type === 'recheck' ? 'checking a lesson'
+                : missing.type === 'reask' ? 'a missed question again'
                 : missing.type === 'bank-map' ? 'placing questions by part'
                 : `${missing.type} ${missing.i}`;
             // A card already on screen for this brief watches for a task with
