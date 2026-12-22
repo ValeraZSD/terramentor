@@ -25,6 +25,7 @@ import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
+import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
@@ -2903,6 +2904,7 @@ You can embed live visuals with fenced code blocks — the app renders them inli
 - \`\`\`smiles — chemical structures, one SMILES string per line.
 - \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself. Use the lesson's own names and symbols in the brief, and let the prose around it mention only what the drawing shows. The drawer sees only the brief, so its Draw line names every part with the name your prose gives it (the left atrium and the mitral valve; the hastati, principes and triarii), never "a chamber", "three rows of blocks" or a letter code: a name the brief leaves out cannot appear on the picture. To show a threshold or a before and after, have ONE thing move through the states and name in the Moves line where it holds (the angle rises from 30° to 60°, holding at 30°, at the critical angle and at 60°), rather than drawing the cases side by side.
 - \`\`\`p5 — a live SIMULATION, RESERVED for genuinely stochastic or emergent behaviour (diffusing particles, random walks, flocking, cellular automata) — many agents following one simple rule, with the pattern emerging. Anything deterministic that merely moves (a wave, a pendulum, an orbit) is an \`\`\`animation instead. Again you write ONLY a short SCENE BRIEF in plain words; a specialist pass writes the sketch. Never write JavaScript yourself.
+- \`\`\`scene3d — a 3D MODEL the learner turns. A flat drawing is the default; 3D is RESERVED for a shape in space a flat drawing would hide (a double helix, a lattice, a molecule's geometry, a solid cut open). Orbits, seasons and moon phases, a slice through the ground and anything one flat diagram explains are an \`\`\`animation instead. When in doubt, draw it flat. Write ONLY a SCENE BRIEF with a Views: line (two to four viewpoints). Never write JavaScript yourself.
 - \`\`\`widget — an INTERACTIVE widget (sliders/buttons driving a live simulation or calculator). You write ONLY a short functional SPEC in plain text; a builder turns it into a running app after your reply finishes. Reserve it for concepts where the learner CHANGING a parameter and watching the outcome genuinely deepens understanding; at most ONE per reply.
 - \`\`\`drill — a PRACTICE MINI-GAME the learner plays: you supply ONLY a JSON item bank of SHORT prompt→answer pairs (a term, symbol, name, date — never a sentence-long question or a paragraph answer) and the app runs a scored, timed recognition/recall game over it. Reserve it for skills built by REPETITION — recognising symbols/characters/signs, recalling vocabulary/terms/facts/dates, matching names to things — where DOING reps beats reading about them; a conceptual how/why question belongs in prose or a quiz, not a drill. It is data, not code, so it is reliable on any model and cheap (no build step): use it freely whenever a topic is fundamentally a set of items to commit to memory. At most ONE per reply.
 - <Timeline> — a CHRONOLOGY as readable content rather than a picture: a syllabus week by week, a project or revision plan, a reign or a war, the stages of a life-cycle with dates, an exam day hour by hour. NOT a fenced block and NOT a visual (it does not spend your one visual): write the tags directly in the prose. Each <TimelineEvent> takes time="…" (the date, deadline or range — shown as a badge) and title="…", and its BODY is ordinary markdown, so bullets, **bold**, links and $formulas$ all work inside it. Use it instead of a mermaid timeline whenever an entry needs more than a handful of plain words. Attributes carry NO markdown and no math — plain text only.
@@ -2995,6 +2997,14 @@ Draw: about 240 small dots, all starting at the centre of the canvas.
 Moves: every frame, each dot steps a random small distance in a random direction, independently of the others. Dots stay inside the canvas.
 Notice: nothing pushes the dots outward, yet the cloud grows and thins from the middle — diffusion is the sum of independent random walks.
 \`\`\`
+Example — a \`\`\`scene3d SCENE BRIEF:
+\`\`\`scene3d
+Shows: why methane's bonds are 109.5° apart, not 90°.
+Draw: a carbon atom at the centre, four hydrogens at a tetrahedron's corners, each joined to it by a rod.
+Moves: none; the learner turns it.
+Notice: on paper the bonds look 90° apart; in space each pair is 109.5°.
+Views: Side: one bond straight up; Down a bond: three hydrogens in a triangle.
+\`\`\`
 Example — the widget SPEC technique (reuse the Title/Objective/Data/Inputs/Behavior shape for ANY concept a learner should PROBE by changing a parameter — an interest rate, a dosage, a tempo, a tax band, a projectile angle, an epidemic's R number — plain functional text, no code):
 \`\`\`widget
 Title: Why compounding runs away
@@ -3066,7 +3076,7 @@ export function aiConcurrency() {
  * gallery shows them. `timeline` (the <Timeline> tag) is content, not a
  * visual, and is never switched off.
  */
-export const VISUAL_KIND_IDS = ['mermaid', 'vega-lite', 'plot', 'smiles', 'drill', 'animation', 'p5', 'widget'];
+export const VISUAL_KIND_IDS = ['mermaid', 'vega-lite', 'plot', 'smiles', 'drill', 'animation', 'p5', 'scene3d', 'widget'];
 
 /** Kinds the learner switched off in Settings → Advanced visuals (`visual_kinds_off`, comma-separated). */
 export function disabledVisualKinds() {
@@ -3080,13 +3090,13 @@ export function disabledVisualKinds() {
 
 /**
  * May the model be offered this kind right now? A switched-off kind is never
- * offered; p5 and widget additionally need a model the tier gate trusts. What
+ * offered; p5, scene3d and widget additionally need a model the tier gate trusts. What
  * is already generated still RENDERS whatever this says — the gate decides
  * what the model is told about, never what the page can draw.
  */
 export function visualKindAllowed(kind, model) {
     if (disabledVisualKinds().has(kind)) return false;
-    if (kind === 'p5' || kind === 'widget') return p5Allowed(model);
+    if (kind === 'p5' || kind === 'scene3d' || kind === 'widget') return p5Allowed(model);
     return true;
 }
 
@@ -3102,6 +3112,7 @@ const VISUAL_KIND_GUIDE_LINES = {
     drill: { prefixes: ['- ```drill', '- drill:'], examples: ['\nExample — a ```drill'] },
     animation: { prefixes: ['- ```animation'], examples: ['\nExample — an ```animation'] },
     p5: { prefixes: ['- ```p5', '- p5:'], examples: ['\nExample — the p5', '\nExample — a ```p5'] },
+    scene3d: { prefixes: ['- ```scene3d'], examples: ['\nExample — a ```scene3d'] },
     widget: { prefixes: ['- ```widget', '- widget:'], examples: ['\nExample — the widget'] },
 };
 
@@ -3185,7 +3196,7 @@ function dropGuideExample(guide, marker) {
  * every part after the first asks for the guide with `widget: false` rather
  * than tempting the model into a second (expensive) build.
  */
-export function buildVisualsGuide({ p5 = visualKindAllowed('p5'), widget = visualKindAllowed('widget'), off = disabledVisualKinds() } = {}) {
+export function buildVisualsGuide({ p5 = visualKindAllowed('p5'), scene3d = visualKindAllowed('scene3d'), widget = visualKindAllowed('widget'), off = disabledVisualKinds() } = {}) {
     let g = VISUALS_GUIDE;
     const dropPrefixes = [];
     const drop = (kind) => {
@@ -3195,8 +3206,9 @@ export function buildVisualsGuide({ p5 = visualKindAllowed('p5'), widget = visua
         dropPrefixes.push(...spec.prefixes);
     };
     if (!p5) drop('p5');
+    if (!scene3d) drop('scene3d');
     if (!widget) drop('widget');
-    for (const kind of off) if (kind !== 'p5' && kind !== 'widget') drop(kind);
+    for (const kind of off) if (kind !== 'p5' && kind !== 'scene3d' && kind !== 'widget') drop(kind);
     if (!dropPrefixes.length) return g;
     return g
         .split('\n')
@@ -3219,6 +3231,7 @@ const VISUAL_REPAIR_HINTS = {
     widget: 'The block is a functional SPEC in plain labeled text — never code, never JSON. Output ONLY corrected spec lines in exactly this shape: "Title: a few words" · "Objective: one sentence stating what the widget teaches" · "Data: name = value pairs with units" · "Inputs: each control with its range (a slider, a button …)" · "Behavior: the mechanics in chronological order, with the governing formulas, and what changes when each input changes". If anything is drawn to scale, state that its axes stay FIXED over the full range the inputs can reach — a plot re-fitted to its current values looks identical at every setting, so moving a control appears to do nothing. If the error says a build kept failing, SIMPLIFY the spec: fewer controls, one canvas, one core interaction. Describe function only — no JavaScript, no colors, no pixel coordinates, no layout instructions.',
     animation: 'Output ONE complete, well-formed <svg> element with xmlns="http://www.w3.org/2000/svg" and a viewBox that holds everything it draws (for a scene drawn afresh, viewBox="0 0 360 240"). Close every tag, quote every attribute. Animate with SMIL tags only — <animate>, <animateTransform>, <animateMotion> — each with dur (2s–8s) and repeatCount="indefinite". To move/rotate/scale, the tag is <animateTransform attributeName="transform" type="translate" values="0 0; 0 -20; 0 0">, NEVER <animate attributeName="transform"> (transform is not animatable by <animate>; "type" belongs to <animateTransform>) and the values are bare arguments, not translate(...) calls. Keep every drawn coordinate inside the viewBox — never draw off-canvas (negative coordinates) expecting a translate to bring it into view. When a change spreads along a row of elements, animate each element separately with the same dur and a staggered POSITIVE begin increasing along the row ("0s", "0.1s", "0.2s", …) so each LAGS its neighbour and the change travels in that direction; a negative begin makes it lead, running the propagation backwards. Something that cycles about a resting state must pass through it and out the other side (values="60;40;60;80;60" — rest, one way, rest, the other way, rest), never one-sided ("60;40;60;40;60" is a twitch, not a cycle). Any shape you draw around the moving parts (an envelope, a curve, an outline) must itself move: <animateTransform type="translate"> it by exactly one repeat of its pattern over the dur, extended one repeat past each edge — a frozen outline beside moving parts reads as broken. A SMIL animation moves its PARENT element, so put <animateTransform> as a CHILD of the <g>/shape it should transform, NEVER as a child of the root <svg> (that animates nothing). For an orbit, rotate the group about the circle centre: <animateTransform type="rotate" from="0 cx cy" to="360 cx cy">, with the object placed ON the circle. Give every <line>/<path> an explicit stroke="#colour" and stroke-width — never a class= you did not define (undefined class renders invisible) — and marker-end="url(#id)" for arrowheads. No <script>, no on* attributes, no external hrefs, no CSS @import.',
     p5: 'Output plain p5.js JavaScript in GLOBAL mode — this is JavaScript, NOT Processing/Java: use let/const and function setup(){} / function draw(){}, never float/int/void/double. setup() calls createCanvas(600, 340) once; draw() renders one frame and its FIRST line MUST clear the canvas with background(r, g, b) so frames do not smear on top of each other. Fix the reported error. Set fill()/stroke()/strokeWeight() BEFORE the shape they style. Compute positions directly in pixels (e.g. x = 300 + cos(angle) * r) and keep every point inside 0..600 by 0..340 — do NOT rescale by width/r or translate the origin off-screen; call translate() at most once and pair every push() with a pop(). Actually draw every quantity you compute. These helpers are PRE-LOADED — use them instead of writing your own arrowhead/label math: arrow(x1,y1,x2,y2); vec(x,y,dx,dy,len) draws an arrow from (x,y) along direction (dx,dy) normalized to len pixels; legend([["label",r,g,b],...]) draws a fixed top-left legend. Vectors show DIRECTION, not magnitude: draw every vector as vec(x, y, dx, dy, L) with fixed L of 40-60 pixels, NEVER scaled by a physical value (v*v/r pixels flies off-canvas) and NEVER with a constant added to one component; every vector starts at the object it acts on. Label only via legend(), never text() at positions computed from moving quantities. A full circle is ellipse(x,y,d), not arc(). No HTML tags, no import/require, no fetch, no external assets, no document/window DOM calls — p5 drawing functions only.',
+    scene3d: 'Output plain JavaScript that builds the scene with the pre-loaded toolkit, nothing else: shapes sphere/box/cylinder/cone/torus/plane({…, at: [x, y, z], color: \'blue\'}), rod(from, to), arrow(from, to), line(points), tube(points), ring({r}); label(shape, \'name\'); title(\'…\'); caption(\'…\'); views({\'Above\': [0, 1, 0.01], \'Side\': [1, 0.3, 0]}); onFrame((t) => { … }) with every position set from t alone, never accumulated. Fix the reported error. Never make a renderer, camera, light, controls or animation loop: the stage has them. No import, no fetch, no HTML, no document or window calls.',
 };
 
 export function stripCodeFence(text) {
@@ -3294,9 +3307,9 @@ export function reviseVisualPrompt(kind, code, feedback, { brief = false, theme 
     // hint alone produces.
     const specialist = !brief && VISUAL_SPECIALIST_SYSTEM[kind];
     if (specialist) {
-        const what = kind === 'p5' ? 'sketch' : 'animation';
-        const system = `${specialist}\n\nREVISION MODE: you are given a FINISHED ${what} that renders, and a reader's words about what is wrong with it. Make the change they ask for, keep everything they did not mention exactly as it is, and then re-check EVERY rule above against the result — a revision that fixes one thing and breaks the clock, the z-order or a label is worse than no revision. Output the whole revised ${kind === 'p5' ? 'sketch' : '<svg> element'} and nothing else.${drawingLanguage(lang)}`;
-        const user = `A reader looked at this ${what} and said:\n"""\n${note}\n"""\n\n${readerColourNote(theme)}\n\nCurrent ${what}:\n${code}\n\nRevise it as they ask. Output only the ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
+        const what = authoredNoun(kind);
+        const system = `${specialist}\n\nREVISION MODE: you are given a FINISHED ${what} that renders, and a reader's words about what is wrong with it. Make the change they ask for, keep everything they did not mention exactly as it is, and then re-check EVERY rule above against the result — a revision that fixes one thing and breaks the clock, the z-order or a label is worse than no revision. Output the whole revised ${authoredOutput(kind)} and nothing else.${drawingLanguage(lang)}`;
+        const user = `A reader looked at this ${what} and said:\n"""\n${note}\n"""\n\n${readerColourNote(theme)}\n\nCurrent ${what}:\n${code}\n\nRevise it as they ask. Output only the ${authoredOutput(kind)}.`;
         return { system, user };
     }
     const hint = brief ? VISUAL_BRIEF_REVISE_HINT : (VISUAL_REPAIR_HINTS[kind] || 'Output a corrected, valid spec.');
@@ -3486,7 +3499,7 @@ export function finalizeWidgetHtml(raw) {
 // only has to say "describe the scene in words".
 
 /** Kinds authored from a brief rather than written inline. */
-export const VISUAL_BRIEF_KINDS = new Set(['animation', 'p5']);
+export const VISUAL_BRIEF_KINDS = new Set(['animation', 'p5', 'scene3d']);
 
 const ANIMATION_SPECIALIST = `You are an SVG/SMIL animation engineer for a study app. You are given a SCENE BRIEF in plain words and you output ONE complete, animated <svg> element and NOTHING else — no prose, no markdown fences, no comments, no planning notes.
 
@@ -3588,10 +3601,59 @@ HARD RULES (each of these renders WITHOUT throwing, which is why they are listed
 - A HEAT MAP OR DENSITY FIELD CANNOT RAMP FROM NEAR-WHITE. Measured: a twelve-step ramp starting at fill(255, 255, 255) arrives as ONE flat colour, because every step under the contrast floor is pushed onto it; a grey ramp arrives as three levels. If the sketch colours cells or particles by a value, map it into a band that is already dark enough — fill(105 - 85*k, 145 - 110*k, 215 - 120*k) for k in 0..1 works and stays one hue — or encode the value with dot size or count instead of lightness.
 - Self-contained and under ~45 lines: no external images, fonts or sounds, no fetch, no import/require, no document/window DOM calls. p5 drawing functions only.`;
 
+const SCENE3D_SPECIALIST = `You are a 3D scene engineer for a study app. You are given a SCENE BRIEF in plain words and you output ONE short JavaScript program that builds the scene with the TOOLKIT below, and NOTHING else — no prose, no markdown fences, no HTML, no comments explaining your reasoning.
+
+The app runs your code on a stage it has already set up: a camera that frames the whole scene by itself, lights that follow the camera so no side is ever dark, the learner's theme colours, labels pinned to points that stay upright and readable from any angle, a caption line, one button for each view you name, and the reader's own hands (drag to turn, pinch or Ctrl+wheel to zoom). Your job is only the CONTENT: the right shapes in the right places, their names, the viewpoints worth seeing from, and what moves.
+
+TOOLKIT (globals; a position is [x, y, z]; y is UP; build the scene around the origin with sizes of about 0.2 to 5 units; angles in degrees):
+- sphere({r, at, color, opacity}) · box({size: [w, h, d], at, color, opacity, rot: [x, y, z]}) · cylinder({r, h, at, color, opacity, rot}) standing along y · cone({r, h, at, color, rot}) point up · torus({r, tube, at, color, rot}) lying in the x-y plane · plane({size: [w, d], at, color, opacity}) a flat horizontal surface.
+- rod(from, to, {r, color}) a solid stick between two points (a bond, a beam, an axis, a bone) · arrow(from, to, {color}) a 3D arrow with its head at "to" (a vector, a force, a direction of flow) · line(points, {color, dashed}) a thin line through points (a path, a guide, a field line) · tube(points, {r, color, closed}) a smooth solid tube through points (a strand, a vessel, a wire) · ring({r, at, color, dashed, rot}) a circle in the x-z plane (an orbit, an equator).
+- helix({r, height, turns, phase, at}) returns the points of a helix along y, for tube() or line(); along(points, k) is the point a fraction k (0 to 1) along a path.
+- group(a, b, …) holds shapes that move together; pivot(at, a, b, …) does the same and turns about the point at (a hinge, a joint, an axle).
+- label(target, 'name') names a shape (or a point [x, y, z]) with a pinned label; it returns a handle with .text('new words') and .show(true or false).
+- title('A few words') names the scene. caption('One sentence') says what to notice; call it inside onFrame to change it with the stage.
+- views({'Name': [dx, dy, dz], …}) the viewpoints the reader switches between. Each is the DIRECTION to look from: [0, 1, 0.01] from above, [0, 0, 1] from the front, [1, 0.5, 1] from the side and a little above. The camera frames the whole scene from there by itself, so never give a distance. {from: [dx, dy, dz], look: [x, y, z], zoom: 2} looks closer at one point. The FIRST view is where the scene opens.
+- onFrame((t) => { … }) runs every frame with t in seconds; loop(seconds) makes t start again from 0 after that long. fade(shape, k) shows a shape at strength k (0 hidden, 1 full). progress(t, a, b) is 0 before a, 1 after b and smooth between. lerp(a, b, k), ease(k), deg(x) (degrees to radians).
+- Every shape returns a three.js object: place it with .position.set(x, y, z), turn it with .rotation.y = deg(a), size it with .scale.setScalar(s). THREE and scene are there for anything the toolkit lacks.
+
+HARD RULES (each of these renders WITHOUT an error, which is why they are listed):
+- Plain JavaScript only: no import, no require, no fetch, no HTML, no document or window calls, and never a renderer, camera, light, controls or requestAnimationFrame of your own. The stage has all of them, and a second camera or loop draws nothing.
+- POSITIONS COME FROM t ALONE. Inside onFrame, set each moving thing's position, angle or strength directly from t (x = 2 * Math.cos(t * 0.5)), never by adding to it each frame (x += v). The app samples your scene at chosen moments to frame it and to check it, and a scene that accumulates is somewhere else each time.
+- Build every shape ONCE, before onFrame. Never create shapes inside onFrame.
+- Motion only where the brief has motion. A structure to look at (a molecule, a lattice, an organ, a solid) has no onFrame at all: the reader turns it by hand. Never spin the whole scene: a scene that turns by itself is hard to study, and the reader can turn it.
+- What moves moves ENOUGH TO SEE: across at least a tenth of the scene, or through a real angle, never a twitch.
+- What moves stays CLOSE. The camera frames everything at every moment of the loop, so a part that flies in from far away or leaves far the other way shrinks the whole model to a thin strip: what comes in or leaves starts or ends about the model's own size from it, and a guide line is only as long as the motion. A model that is wide and flat opens on a view from the side and a little above, so its depth shows.
+- Every part the brief names gets a label() in the lesson's own words and symbols: at most eight labels, one to three words each. A label is a NAME and stays one: .text() renames a part that becomes something else, and a number that changes or an explanation goes in the caption, never in a label. Never build words out of 3D shapes.
+- Put each label on the copy of its part that stands clearest in the first view, spread over the model: never every name on one end, one rung or one corner, where the words pile up on a phone and the rest of the model is left unnamed.
+- views() gives two to four viewpoints that each SHOW something the others do not (down a bond: the three atoms in a triangle; from the side: the bond angle), each named in one or two plain words ("Above", "Side", "Along the axis"). Use the brief's Views line when it has one. A view down an axis or a bond looks about 20 degrees off it ([-1, 0.35, 0.2], not [-1, 0, 0]), so the part standing at the near end does not hide the middle behind it, and no view looks along a helix, a stack or a row, where the parts lie over each other and read as a tangle.
+- title() once, at most five words. caption() names the idea the brief's Notice line teaches; when the scene goes through stages, the caption changes with the stage, one short sentence at a time.
+- The shape on screen says what its caption says. A caption that calls a line curved, lifted, leaning, bent or cracked shows that line curved, lifted, leaning, bent or cracked enough to see at that moment; a profile that only slopes straight down under "a gentle curve, a slight lift" teaches the wrong shape.
+
+DESIGN RULES:
+- Colours by NAME: blue, red, green, orange, purple, teal, pink, yellow, brown, cyan, grey, ink, night. Night is the unlit side of a body or a shadow and stays dark on every page; ink is the page's text colour and turns white on a dark page, so never draw a dark side in ink. At most four hues, ONE meaning each, the same hue for the same kind of thing (every oxygen red, every force arrow red), and everything structural (axes, guides, floors, rest positions, orbits) grey. The app adapts every colour to the learner's theme, so never guess whether the page is light or dark, and never use white or black.
+- A REGION or MEDIUM (a membrane, glass, water, a zone of a field) is a see-through shape, opacity 0.15 to 0.35, so what is inside it shows. Solid objects are opacity 1.
+- True proportions where they are the idea (an axis tilted 23.4°, a bond angle of 104.5°, a turn of the helix every ten base pairs). Where true sizes would make a part invisible (a planet beside its star, a nucleus beside its atom), enlarge the small part and keep the arrangement true.
+- Thin things are rods and tubes of radius 0.03 to 0.1. Arrows are arrow(), never a rod and a cone placed by hand.
+- Short: under about 80 lines. Build repeated parts (the atoms of a lattice, the rungs of a ladder, the field lines) with a loop or a small function, never the same line copied out.
+
+TECHNIQUES (syntax to reuse, never scenes to copy):
+- A lattice: for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) sphere({r: (x + y + z) % 2 ? 0.2 : 0.32, at: [x * 1.2, y * 1.2, z * 1.2], color: (x + y + z) % 2 ? 'purple' : 'green'});
+- A double strand: const A = helix({r: 1, height: 6, turns: 2}), B = helix({r: 1, height: 6, turns: 2, phase: 180}); tube(A, {r: 0.08, color: 'blue'}); tube(B, {r: 0.08, color: 'orange'}); for (let i = 0; i < A.length; i += 5) rod(A[i], B[i], {r: 0.04, color: 'grey'});
+- A part swinging about a joint: const arm = pivot([0, 2, 0], rod([0, 2, 0], [0, 0, 0], {r: 0.08, color: 'ink'}), sphere({r: 0.25, at: [0, 0, 0], color: 'red'})); onFrame(t => { arm.rotation.z = deg(30 * Math.sin(t * 2)); });
+- Stages on one clock, a caption each: loop(12); onFrame(t => { fade(lid, 1 - progress(t, 3, 4)); caption(t < 3 ? 'The closed box' : 'Opened: what is inside'); });`;
+
+
 const VISUAL_SPECIALIST_SYSTEM = {
     animation: ANIMATION_SPECIALIST,
     p5: P5_SPECIALIST,
+    scene3d: SCENE3D_SPECIALIST,
 };
+
+/** What each authored kind's drawing is called in a prompt, and what the model outputs. */
+const AUTHORED_NOUN = { animation: 'animation', p5: 'sketch', scene3d: 'scene' };
+const AUTHORED_OUTPUT = { animation: '<svg> element', p5: 'sketch', scene3d: 'scene code' };
+const authoredNoun = (kind) => AUTHORED_NOUN[kind] ?? 'animation';
+const authoredOutput = (kind) => AUTHORED_OUTPUT[kind] ?? '<svg> element';
 
 /**
  * Cap on the previous drawing fed back on a fix pass: a runaway scene must not
@@ -3610,8 +3672,8 @@ const VISUAL_PREV_SPEC_CAP = 16000;
 export function visualAuthorPrompt(kind, brief, { error = '', previousSpec = '', readerNote = '', theme = '' } = {}) {
     const system = VISUAL_SPECIALIST_SYSTEM[kind];
     if (!system) throw new Error(`No specialist prompt for visual kind "${kind}".`);
-    const what = kind === 'p5' ? 'sketch' : 'animation';
-    let user = `Scene brief:\n${String(brief).trim()}\n\nBuild the ${what} now. Output only the ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
+    const what = authoredNoun(kind);
+    let user = `Scene brief:\n${String(brief).trim()}\n\nBuild the ${what} now. Output only the ${authoredOutput(kind)}.`;
     if (readerNote) {
         // A PERSON said what was wrong with the previous drawing of this brief.
         // Their words go to the drawer along with the previous drawing: a
@@ -3625,7 +3687,7 @@ export function visualAuthorPrompt(kind, brief, { error = '', previousSpec = '',
             : '';
         user = `Scene brief:\n${String(brief).trim()}\n\nA reader looked at the previous ${what} of this brief and said:\n"""\n${String(readerNote).slice(0, 2000)}\n"""\n\n${readerColourNote(theme)}${prev}\n\n${previousSpec
             ? 'Revise that drawing: make the change the reader asks for, keep everything they did not mention exactly as it is, then re-check every rule against the result. If the previous drawing is beyond saving, rebuild it cleanly from the brief, honouring their note.'
-            : 'Build the drawing from the brief, honouring their note.'} Output only the ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
+            : 'Build the drawing from the brief, honouring their note.'} Output only the ${authoredOutput(kind)}.`;
         return { system, user };
     }
     if (error) {
@@ -3634,7 +3696,7 @@ export function visualAuthorPrompt(kind, brief, { error = '', previousSpec = '',
                 ? previousSpec.slice(0, VISUAL_PREV_SPEC_CAP) + '\n…(truncated)…'
                 : previousSpec}`
             : '';
-        user = `Scene brief:\n${String(brief).trim()}\n\nA previous attempt FAILED with this error:\n${error}${prev}\n\nOutput only the corrected ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
+        user = `Scene brief:\n${String(brief).trim()}\n\nA previous attempt FAILED with this error:\n${error}${prev}\n\nOutput only the corrected ${authoredOutput(kind)}.`;
     }
     return { system, user };
 }
@@ -3671,6 +3733,16 @@ export function finalizeAuthoredSpec(kind, raw) {
         }
         if (!/\b(background|clear)\s*\(/.test(text)) {
             throw new Error('draw() never clears the canvas — call background(r, g, b) as the FIRST line of draw(), or every frame smears on top of the last.');
+        }
+        return text;
+    }
+
+    if (kind === 'scene3d') {
+        if (/^\s*</.test(text) || /<script[\s>]/i.test(text)) {
+            throw new Error('the output is HTML. Return only the JavaScript that builds the scene with the toolkit (sphere(), label(), views() and the rest): no HTML, no <script> tag.');
+        }
+        if (!isSceneCode(text)) {
+            throw new Error('the output does not build a scene. Return JavaScript that calls the toolkit: shapes such as sphere(), box() or rod(), a label() for each named part, title() and views().');
         }
         return text;
     }
