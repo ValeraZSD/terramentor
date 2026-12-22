@@ -951,8 +951,9 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     await put(over4, startOver);
     db.prepare("UPDATE schedule_events SET schedule = json_remove(schedule, '$.uncounted') WHERE card_id = ?").run(over4);
     const first4 = await rateLive(over4, GOOD, now - 30 * MIN);
+    const counted4 = cardOf(over4).review_count;
     const back4 = await put(over4, { undo_review: true, undo_of: first4.body?.last_reviewed });
-    check('after a start-over with no list of the reviews before it, a rating is counted and leaves with its count', back4.status === 200 && logOf(over4).length === 1 && cardOf(over4).review_count === 0 && isNew(cardOf(over4)), `${back4.status} ${logOf(over4).length} ${cardOf(over4).review_count}`);
+    check('after a start-over with no list of the reviews before it, a rating is counted and leaves with its count', counted4 === 1 && back4.status === 200 && logOf(over4).length === 1 && cardOf(over4).review_count === 0 && isNew(cardOf(over4)), `${counted4} ${back4.status} ${logOf(over4).length} ${cardOf(over4).review_count}`);
 
     // Which side of the start a review was given on, when the clock that dated it says the other.
     const sideA = card(grown);
