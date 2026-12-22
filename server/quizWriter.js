@@ -15,9 +15,10 @@
  * the background chain.
  */
 import { firstChoice } from './aiJobs.js';
+import { KeyedError } from './clientError.js';
 import { isLocalNetworkUrl } from './netSafety.js';
 import {
-    appendToQuiz, checkLessons, finalizeQuiz, nothingPassed, questionChecker, questionKey, readQuizQuestion, shapeQuizReply, stemOf, writeVetVerdicts,
+    appendToQuiz, askedKey, checkLessons, finalizeQuiz, nothingPassed, questionChecker, questionKey, readQuizQuestion, shapeQuizReply, writeVetVerdicts,
 } from './studyMaterial.js';
 
 /** How often the failed questions are asked for again before the set is left short. */
@@ -83,8 +84,8 @@ async function canCheckWhileWriting() {
  *   one writer call; hands its text on as it arrives and resolves with all of it
  * @param {boolean} [o.together] check while the writer is still writing; worked out from the models when not given
  * @param {(step: { writing: boolean, written: number, ready: number, total: number, replacing: number }) => void} [o.onStep]
- *   `written` and `ready` never go down and `total` never changes, so a bar never goes back;
- *   `replacing` is how many more are being written in a later round
+ *   `ready` never goes down and `total` never changes; `written` goes down only when a
+ *   later round starts, by the questions that failed, and `replacing` says how many those are
  */
 export async function writeCheckedQuiz({ nodeId, target, questionType, includeGhosts = false, decayDays, fromLessons = false, signal, write, onStep, together = null }) {
     // Ends the checks already under way when the writer itself fails.
@@ -137,7 +138,10 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
             const failed = own.filter(q => verdict(q)?.ok === false).map(q => ({ question: q.question, reason: verdict(q).reason }));
             const missing = target - (own.length - failed.length);
             if (round > 0 && missing <= 0) break;
-            replacing = round > 0 ? missing : 0;
+            // Questions that are only short of the number asked for replace nothing.
+            replacing = Math.min(failed.length, missing);
+            // Only what still stands counts as written: the failed ones are being replaced.
+            written = own.length - failed.length;
             writing = true;
             report();
 
@@ -145,13 +149,13 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
             // A new question may not repeat one the quiz keeps, nor a failed one
             // as it was; a failed one put right is welcome.
             const seen = new Set(own.map(questionKey));
-            const kept = new Set(own.filter(q => verdict(q)?.ok !== false).map(stemOf));
-            const isNew = (q) => !kept.has(stemOf(q)) && !seen.has(questionKey(q)) && !!seen.add(questionKey(q));
+            const kept = new Set(own.filter(q => verdict(q)?.ok !== false).map(askedKey));
+            const isNew = (q) => !kept.has(askedKey(q)) && !seen.has(questionKey(q)) && !!seen.add(questionKey(q));
             const alreadyRead = new Set();
             const onText = (chunk) => {
                 for (const text of read(chunk)) {
                     const question = readQuizQuestion(text, nodeId, allows);
-                    if (!question || kept.has(stemOf(question)) || seen.has(questionKey(question)) || alreadyRead.has(questionKey(question))) continue;
+                    if (!question || kept.has(askedKey(question)) || seen.has(questionKey(question)) || alreadyRead.has(questionKey(question))) continue;
                     // More than were asked for is not checked before it is known to be kept.
                     if (round > 0 && alreadyRead.size >= missing) continue;
                     alreadyRead.add(questionKey(question));
@@ -191,7 +195,7 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
             if (!fresh.length) break;
             own = own.concat(fresh);
             writing = false;
-            written = Math.max(written, own.length);
+            written = Math.max(written, own.length - failed.length);
             report();
 
             const verdicts = await Promise.all(fresh.map(startCheck));
@@ -210,6 +214,6 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
     // pending, and the background chain asks later.
     const outcome = writeVetVerdicts(nodeId, quizId, own, own.map(q => settled.get(questionKey(q))));
     if (failure) throw failure;
-    if (!outcome.questions.some(q => q && !q.isGhost)) throw nothingPassed();
+    if (!outcome.questions.some(q => q && !q.isGhost)) throw outcome.dropped.length ? nothingPassed() : new KeyedError('Quiz not found');
     return { id: quizId, questions: outcome.questions, dropped: outcome.dropped, unverified: outcome.unverified };
 }

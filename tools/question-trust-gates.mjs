@@ -389,7 +389,7 @@ console.log('\n--- 7b. written question by question: a failed one is replaced, a
 const { writeCheckedQuiz } = await import(B + 'quizWriter.js');
 let wseq = 0;
 /** One run against scripted replies: `rounds[i]` is the i-th reply's questions, or the error it ends in. */
-async function writeRun(rounds, { target = 4, together = true, signal, during } = {}) {
+async function writeRun(rounds, { target = 4, together = true, hold = false, signal, during } = {}) {
     const nodeId = mkNode(bankProject, `Written ${++wseq}`, 20 + wseq);
     const asks = [], steps = [];
     let quiz = null, error = null, drawnEarly = 0;
@@ -401,8 +401,14 @@ async function writeRun(rounds, { target = 4, together = true, signal, during } 
                 during?.({ nodeId, round: asks.length });
                 const reply = rounds[asks.length - 1] ?? [];
                 if (reply instanceof Error) throw reply;
-                const text = JSON.stringify(reply.map(s => mc(`${s} [w${wseq}]: what is {2} + "2"?`)));
-                for (let i = 0; i < text.length; i += 37) { ask.onText(text.slice(i, i + 37)); await new Promise(r => setImmediate(r)); }
+                const text = JSON.stringify(reply.map(s => (typeof s === 'string' ? mc(`${s} [w${wseq}]: what is {2} + "2"?`) : s)));
+                for (let i = 0; i < text.length; i += 37) {
+                    // The last words wait until a first check is back, when checks run beside the writing.
+                    const last = i + 37 >= text.length;
+                    for (let n = 0; last && hold && n < 500 && !steps.some(s => s.ready > 0); n++) await new Promise(r => setTimeout(r, 10));
+                    ask.onText(text.slice(i, i + 37));
+                    await new Promise(r => setImmediate(r));
+                }
                 return text;
             },
             onStep: (s) => { steps.push(s); drawnEarly += drawFromNode(nodeId, 10).questions.length; during?.({ nodeId, step: s }); },
@@ -410,24 +416,25 @@ async function writeRun(rounds, { target = 4, together = true, signal, during } 
     } catch (e) { error = e; }
     const row = db.prepare('SELECT questions FROM live_quizzes WHERE node_id = ?').get(nodeId);
     const bank = row ? JSON.parse(row.questions) : null;
-    const back = steps.some((s, i) => i && (s.written < steps[i - 1].written || s.ready < steps[i - 1].ready || s.total !== target || s.written > target || s.ready > target));
+    const back = steps.some((s, i) => i && ((s.written < steps[i - 1].written && !(s.replacing && s.writing && !steps[i - 1].writing)) || s.ready < steps[i - 1].ready || s.total !== target || s.written > target || s.ready > target));
     return { nodeId, asks, steps, quiz, error, bank, drawnEarly, back, counts: asks.map(a => a.count).join(), good: bank?.filter(q => !q.unverified).length ?? 0 };
 }
 const said = (w) => JSON.stringify({ counts: w.counts, bank: w.bank?.map(q => [q.question.slice(0, 12), !!q.unverified]), error: w.error?.message, last: w.steps.at(-1) });
 const GOOD3 = ['CONFIRM a', 'DISPUTE b', 'CONFIRM c', 'CONFIRM d'];
 
-for (const together of [true, false]) {
+// Not said (undefined): worked out from the models, and the stub's is on this computer.
+for (const together of [true, false, undefined]) {
     verifierCalls.clear();
-    const w = await writeRun([GOOD3, ['CONFIRM e']], { together });
+    const w = await writeRun([GOOD3, ['CONFIRM e']], { together: together ?? null, hold: together === true });
     const last = w.steps.at(-1);
-    check(`a failed question is replaced: only the missing one is asked for (checked ${together ? 'while' : 'after'} writing)`,
+    check(`a failed question is replaced: only the missing one is asked for (checked ${together ? 'while' : 'after'} writing${together === undefined ? ', by its own choice' : ''})`,
         w.counts === '4,1' && w.good === 4 && w.bank.length === 4 && !w.bank.some(q => q.question.startsWith('DISPUTE')), said(w));
-    check('...the writer is told what the quiz has and what failed, each question is checked once, and the count never goes back',
+    check('...the writer is told what the quiz has and what failed, each question is checked once, and the count goes back only by the one that failed',
         w.asks[1].more.written.length === 4 && w.asks[1].more.failed.length === 1 && w.asks[1].more.failed[0].question.startsWith('DISPUTE b')
-        && [...verifierCalls.values()].reduce((a, b) => a + b, 0) === 5 && !w.back && last.written === 4 && last.ready === 4, said(w) + JSON.stringify([...verifierCalls]));
+        && [...verifierCalls.values()].reduce((a, b) => a + b, 0) === 5 && !w.back && w.steps.some(s => s.writing && s.replacing === 1 && s.written === 3) && last.written === 4 && last.ready === 4, said(w) + JSON.stringify([...verifierCalls]));
     check('...and not one of them could be drawn before the end', w.drawnEarly === 0 && drawFromNode(w.nodeId, 10).questions.length === 4, String(w.drawnEarly));
     check(together ? '...with the first ones ready before the last is written' : '...with none checked before all are written',
-        w.steps.some(s => s.ready > 0 && s.written < 4) === together, JSON.stringify(w.steps));
+        w.steps.some(s => s.ready > 0 && s.written < 4 && !s.replacing) === !!together, JSON.stringify(w.steps));
 }
 {
     const w = await writeRun([GOOD3, ['DISPUTE e'], ['CONFIRM f']]);
@@ -443,7 +450,7 @@ for (const together of [true, false]) {
     const flaky = await writeRun([['SILENT a', 'DISPUTE b', 'CONFIRM c', 'CONFIRM d'], ['CONFIRM e']]);
     check('...while one missing verdict among others does not stop a replacement', flaky.counts === '4,1' && flaky.good === 3 && flaky.bank.length === 4, said(flaky));
     const few = await writeRun([['CONFIRM a', 'CONFIRM b'], ['CONFIRM c', 'CONFIRM d', 'CONFIRM e']]);
-    check('a writer that stops short is asked for the rest, and one that writes more than the rest is cut', few.counts === '4,2' && few.good === 4 && few.bank.length === 4 && !few.back, said(few));
+    check('a writer that stops short is asked for the rest, and one that writes more than the rest is cut', few.counts === '4,2' && few.good === 4 && few.bank.length === 4 && !few.back && few.steps.every(s => s.replacing === 0), said(few));
     const many = await writeRun([['CONFIRM a', 'CONFIRM b', 'CONFIRM c', 'DISPUTE d', 'CONFIRM e', 'CONFIRM f']]);
     check('one that wrote more at first needs no replacement', many.asks.length === 1 && many.good === 5 && !many.back, said(many));
     const twin = await writeRun([['CONFIRM a', 'CONFIRM a', 'CONFIRM b', 'CONFIRM c'], ['CONFIRM b'], ['CONFIRM d']]);
@@ -457,7 +464,26 @@ for (const together of [true, false]) {
     const r = await writeRun([GOOD3, new Error('aborted')], { signal: late.signal, during: ({ round }) => { if (round === 2) late.abort(); } });
     check('cancelled while a replacement is written: it throws, and the three that passed are kept', !!r.error && r.good === 3 && r.bank.length === 3, said(r));
     const gone = await writeRun([GOOD3, ['CONFIRM e']], { during: ({ nodeId, round }) => { if (round === 2) db.prepare('DELETE FROM quizzes WHERE node_id = ?').run(nodeId); } });
-    check('a quiz deleted meanwhile is not written back', !!gone.error && gone.bank === null, said(gone));
+    check('a quiz deleted meanwhile is not written back', gone.error?.message === 'Quiz not found' && gone.bank === null, said(gone));
+    // The stub answers 5 to a DISPUTE question, so the one whose key is 5 passes.
+    const stem = 'DISPUTE Which statement is true?';
+    const same = await writeRun([[mc(stem, { correct_answer: '5' }), 'DISPUTE b'], [mc(stem)], ['CONFIRM c']], { target: 2 });
+    check('two questions may share their first line: a replacement with another answer is taken and checked',
+        same.counts === '2,1,1' && same.good === 2 && same.asks[2].more.failed.some(f => f.question === stem), said(same));
+}
+{
+    // The question read early is the question stored, in every format whose
+    // choices are shuffled; one put right in a distractor is another question.
+    const { questionKey, readQuizQuestion, shapeQuizReply } = await import(B + 'studyMaterial.js');
+    const shuffled = [
+        mc('What is 2 + 2?'),
+        { question: 'Put these in order.', type: 'sequence', items: ['Boil the water', 'Add the pasta', 'Drain it', 'Serve it'], correct_answer: ['Boil the water', 'Add the pasta', 'Drain it', 'Serve it'], explanation: 'It cooks in hot water.' },
+        { question: 'Build the sentence.', type: 'assemble', template: 'Ich ___ heute ins ___.', correct_answer: ['gehe', 'Kino'], distractors: ['geht', 'Haus'], explanation: 'First person.' },
+    ];
+    const keys = (q) => new Set(Array.from({ length: 12 }, (_, i) => questionKey(i % 2 ? readQuizQuestion(JSON.stringify(q), feedProject) : shapeQuizReply(feedProject, JSON.stringify([q]))[0])));
+    const sizes = shuffled.map(q => keys(q).size);
+    check('one question has one key however its choices were shuffled', sizes.join() === '1,1,1', sizes.join());
+    check('...and another once a distractor is changed', [...keys(shuffled[2])][0] !== [...keys({ ...shuffled[2], distractors: ['gehst', 'Haus'] })][0]);
 }
 
 // ---- 9. a verdict written after the working ---------------------------------------------

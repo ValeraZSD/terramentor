@@ -78,8 +78,8 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
             }
         }, 2000);
 
-        // One reply, streamed: `onText` hands it on as it grows. Counted over
-        // every reply of the run, so the count on screen never goes back.
+        // One reply, streamed: `onText` hands it on as it grows. The characters
+        // are counted over every reply of the run, so that count never goes back.
         let writtenChars = 0;
         // How far it is goes on the phase channel: `written` and `verified` of
         // `verifyTotal` questions, from the first words on.

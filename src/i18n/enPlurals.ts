@@ -456,6 +456,8 @@ const enPlurals: Record<string, string> = {
     "Reading {{count}} files_other": "Reading {{count}} files",
     "Recovered formulas on {{count}} pages via {{method}}_one": "Recovered formulas on {{count}} page via {{method}}",
     "Recovered formulas on {{count}} pages via {{method}}_other": "Recovered formulas on {{count}} pages via {{method}}",
+    "Replacing {{count}} questions that did not pass…_one": "Replacing {{count}} question that did not pass…",
+    "Replacing {{count}} questions that did not pass…_other": "Replacing {{count}} questions that did not pass…",
     "reviews due in the next {{length}} days_one": "review due in the next {{length}} days",
     "reviews due in the next {{length}} days_other": "reviews due in the next {{length}} days",
     "searched the web {{count}} times_one": "searched the web {{count}} time",

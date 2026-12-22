@@ -252,16 +252,20 @@ function shapeQuestion(raw, nodeId, allow) {
     return defects.length ? { question: null, defects } : { question };
 }
 
-/** A stem as two copies of one question share it. */
-export const stemOf = (q) => String(q?.question ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+const stemOf = (q) => String(q?.question ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** What a question asks and the answer it takes: two that share this ask the same thing. */
+export const askedKey = (q) => JSON.stringify([stemOf(q), q?.correct_answer ?? null]);
 
 /**
- * Which question this is, whatever order its choices were shuffled into. Two
- * questions may share a stem ("Which statement is true?") and differ in the rest.
+ * Which question this is, to the last choice, whatever order the choices were
+ * shuffled into: one put right in any of these is another question to check.
  */
 export const questionKey = (q) => {
-    const choices = (list) => (Array.isArray(list) ? [...list].map(String).sort() : null);
-    return JSON.stringify([stemOf(q), q?.type, q?.correct_answer ?? null, q?.template ?? null, choices(q?.options), choices(q?.items)]);
+    // `tokens`, an assembly's shuffled pieces, are its key and distractors again.
+    const lists = ['options', 'items', 'distractors', 'accept'].map(k => (Array.isArray(q?.[k]) ? q[k].map(v => JSON.stringify(v)).sort() : null));
+    const rest = ['type', 'template', 'reuse', 'unit', 'tolerance', 'language', 'tests'].map(k => q?.[k] ?? null);
+    return JSON.stringify([askedKey(q), lists, rest]);
 };
 
 /** One complete question object read out of a reply still being written, or null (`quizWriter.js`). */

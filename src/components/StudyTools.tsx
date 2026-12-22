@@ -246,22 +246,9 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         }
     };
 
-    // Under the section being written to: "Thinking…" until the first words
-    // arrive, then "Writing…", for questions with how many are written and ready.
-    const generationStep = (section: 'questions' | 'cards') => {
-        if (generating !== section || (thinkingChars === 0 && progressChars === 0)) return null;
-        if (section === 'questions' && step) return (
-            <div className="space-y-2">
-                <p className="text-xs text-accent-fg">{stepTitle(step)}</p>
-                <QuestionsProgress step={step} />
-            </div>
-        );
-        return (
-            <p className="text-xs text-accent-fg">
-                {progressChars > 0 ? t("Writing…") : t("Thinking…")}
-            </p>
-        );
-    };
+    // What the section being written to is doing: "Thinking…" until the first
+    // words arrive, then "Writing…".
+    const generationStep = progressChars > 0 ? t("Writing…") : thinkingChars > 0 ? t("Thinking…") : t("Starting…");
 
     // Two sets can read the same: "5 questions", both titled after the topic.
     // Then each says when it was made, on its row, in its buttons' description
@@ -399,7 +386,18 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     </Button>
                 ), t("Study asks a few of these each day."))}
 
-                {showQuizOptions && (
+                {/* In place of the options: they cannot be changed until it is done. */}
+                {generating === 'questions' && (
+                    <div className="p-4 bg-surface border border-line rounded-xl space-y-3">
+                        <p role="status" className="font-medium text-secondary">{step ? stepTitle(step) : generationStep}</p>
+                        {step && <QuestionsProgress step={step} />}
+                        <p className="text-sm text-muted">
+                            {t("Each question is checked before you see it, and one that fails is replaced. You can close this and come back.")}
+                        </p>
+                    </div>
+                )}
+
+                {showQuizOptions && generating !== 'questions' && (
                     <div className="p-4 bg-slate-50 dark:bg-slate-900/40 rounded-xl space-y-4">
                         <Field label={t("Number of Questions")}>
                             {id => (
@@ -439,13 +437,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                                 variant="primary"
                                 className="flex-1"
                                 onClick={handleGenerateQuiz}
-                                busy={generating === 'questions'}
                                 disabled={generating === 'cards'}
                             >
                                 {t("Generate {{count}} questions", { count: questionCount })}
                             </Button>
                         </div>
-                        {generationStep('questions')}
                     </div>
                 )}
 
@@ -453,7 +449,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     <LoadFailed compact title={t("Couldn't load these questions")} waiting={t("Waiting for these questions")} error={failed.questions} onRetry={() => loadData('questions')} />
                 )}
                 {quizzes.length === 0 ? (
-                    !showQuizOptions && failed.questions == null && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No questions yet")}</p>
+                    !showQuizOptions && generating !== 'questions' && failed.questions == null && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No questions yet")}</p>
                 ) : (
                     <ul className="space-y-2">
                         {quizzes.map(quiz => {
@@ -530,7 +526,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 ), runnable.length > 0
                     ? t("Study shows each card on the day it is due. Practise all goes through every one now.")
                     : t("Study shows each card on the day it is due."))}
-                {generationStep('cards')}
+                {generating === 'cards' && <p role="status" className="text-sm text-secondary">{generationStep}</p>}
 
                 {failed.cards != null && (
                     <LoadFailed compact title={t("Couldn't load these cards")} waiting={t("Waiting for these cards")} error={failed.cards} onRetry={() => loadData('cards')} />

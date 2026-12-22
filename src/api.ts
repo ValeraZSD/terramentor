@@ -200,7 +200,6 @@ function noteEvidenceWrite(url: string, method?: string) {
     if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
 }
 
-/** What the server says after a study-clock flush (server/studyTime.js). */
 /** How far a quiz being written and checked is, in questions. */
 export interface QuizSteps {
     written?: number;
@@ -209,6 +208,7 @@ export interface QuizSteps {
     replacing?: number;
 }
 
+/** What the server says after a study-clock flush (server/studyTime.js). */
 export interface StudyTimeFlushResult {
     duplicate: boolean;
     written: number;

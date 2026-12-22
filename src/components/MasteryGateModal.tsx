@@ -814,7 +814,7 @@ export default function MasteryGateModal({
                 <div inert={submitting} className="flex-1 min-h-0 overflow-auto px-6 py-4">
                     {loading && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12">
-                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent" />
+                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent-fg" />
                             <span className="mt-3 text-center text-slate-500 dark:text-slate-200">
                                 {step
                                     ? stepTitle(step)
