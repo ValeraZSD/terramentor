@@ -277,7 +277,7 @@ function doneLine(s: TodayActivity['summary'], t: TFunction): React.ReactNode {
     return (
         <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600 dark:text-slate-300">
             {parts.map(p => (
-                <li key={p.key} className="whitespace-nowrap">
+                <li key={p.key}>
                     <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{p.n}</span> {p.label}{p.extra}
                 </li>
             ))}
