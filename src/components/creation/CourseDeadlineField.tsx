@@ -56,7 +56,7 @@ export default function CourseDeadlineField({ deadline, setDeadline, byDate, set
         if (v !== 'date') setDeadline(LENGTHS.find(l => l.key === v)?.from(today) ?? '');
     };
     return (
-        <Field label={<>{t("Deadline")} <span className="font-normal text-slate-500 dark:text-slate-400">{t("(optional)")}</span></>} hint={said ? <span id={problemId} role="alert">{t(problem.text)}</span> : undefined}>
+        <Field label={<>{t("Deadline")} <span className="font-normal text-muted">{t("(optional)")}</span></>} hint={said ? <span id={problemId} role="alert">{t(problem.text)}</span> : undefined}>
             {id => (
                 // The date shares the select's row, so picking one moves nothing
                 // below; with large text on a phone it takes a row of its own,

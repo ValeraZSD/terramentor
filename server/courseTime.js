@@ -36,7 +36,7 @@ const PER_DAY_BOUNDS = [0.5, 3];
  */
 export function courseTime({ from, deadline, studyDays = DEFAULT_STUDY_DAYS, perWeek = null }) {
     if (!isScheduleDate(from) || !isScheduleDate(deadline) || deadline < from) return null;
-    // Today is a day to study on, even when it is not one of the week's.
+    // At least one day, also when no day before the date is one of the week's.
     const days = Math.max(1, countStudyDays(from, deadline, studyDays));
     const [low, high] = PER_DAY_BOUNDS;
     const perDay = perWeek > 0 ? Math.min(high, Math.max(low, perWeek / studyDays.length)) : TOPICS_PER_STUDY_DAY;

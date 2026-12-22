@@ -428,8 +428,9 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // button to imply.
     const blockedAI = noModel ? t("Connect an AI model to create a course.")
         : reading ? t("Reading your material…")
-        : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
-            : badDate?.said ? t(badDate.text)
+        // Before the name: an empty name shows, a date that will not do does not.
+        : badDate?.said ? t(badDate.text)
+            : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
                 : '';
     // A link pasted into the Name: the learner meant it as material.
     const nameLinks = linksIn(newName);
