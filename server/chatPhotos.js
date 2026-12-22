@@ -191,7 +191,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
     const list = [];
     const add = (e) => { e.n = list.length + 1; list.push(e); return e; };
     const kept = topicKeptPhotos(nodeId).map(add);
-    const web = webSearchEnabled();
+    const webAtStart = webSearchEnabled();
     let lookups = 0;
     // Pictures went to the model (a refusal of them is answered without);
     // the archive asked to slow down (a later lookup this turn does not ask again).
@@ -206,15 +206,18 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
     // again (an answer retried without pictures), it is answered from here,
     // with no request and no lookup spent (SECURITY.md: 2 lookups an answer).
     const fetched = new Map();
-    const tool = (web || libraryKeepsPhotos()) ? {
+    const tool = (webAtStart || libraryKeepsPhotos()) ? {
         name: 'find_photos',
         param: 'query',
         arg: 'what the photo should show, in a few words, as you would search a picture archive: the thing\'s own name, and its kind or country where that tells it apart; never the learner\'s own question or anything about them',
-        why: web
+        why: webAtStart
             ? 'real photos of a thing whose look matters (a sign, a part, a tool, a species, a building, a work of art, a person, a place): first the photos the learner\'s courses keep, then freely licensed photos from Wikimedia Commons, numbered so you can place one in the answer'
             : 'real photos of a thing whose look matters (a sign, a part, a tool, a species, a building, a work of art, a person, a place) among the photos the learner\'s courses keep in their library, numbered so you can place one in the answer',
         note: (q) => `Finding photos of “${q}”`,
         async run(raw) {
+            // The switch as it stands now: one turned off while the answer is
+            // written stops the archive at once (SECURITY.md: "Only while").
+            const web = webAtStart && webSearchEnabled();
             const query = searchWords(raw);
             if (!query) return { context: 'That photo lookup named nothing to search for.', count: 0, summary: 'nothing' };
             const before = fetched.get(query);
@@ -314,6 +317,9 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
             // (the row says so, the model is told it could not check), never
             // "no photo exists".
             if (archiveDown && !staged.length && !already.length) throw new Error('Wikimedia Commons did not hand over its photos just now');
+            // Asking whether the model sees can wait on the endpoint: a Stop does
+            // not, and it leaves nothing numbered that the model was never shown.
+            const sees = staged.length > 0 && await untilAborted(signal, Promise.resolve().then(canSee));
             // Numbered now: a lookup running beside this one may have listed some since.
             const found = [];
             for (const e of staged) {
@@ -336,8 +342,6 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
                     count: 0, summary: 'no results', label: query,
                 };
             }
-            // Asking whether the model sees can wait on the endpoint: a Stop does not.
-            const sees = await untilAborted(signal, Promise.resolve().then(canSee));
             const pictures = sees
                 ? found.filter(e => e.buf.length <= SEEN_MAX_BYTES).map(e => ({ mime: e.mime, base64: e.buf.toString('base64'), label: `Photo ${e.n}` }))
                 : [];
@@ -357,7 +361,7 @@ export function createPhotoTurn({ nodeId = null, signal, canSee = () => chatMode
         },
     } : null;
     return {
-        list, kept, tool, web,
+        list, kept, tool, web: webAtStart,
         /** Did a lookup this turn send the model pictures? */
         get showedPictures() { return showedPictures; },
         /**

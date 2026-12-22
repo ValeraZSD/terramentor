@@ -24,7 +24,12 @@ const ARRIVING = new RegExp(`\\[\\[(?:\\s*p(?:h(?:o(?:t(?:o(?:\\s*:(?:\\s*\\d+)?
 /** The text with every numbered photo marker taken out (and, `streaming`, a half-written one at its end). */
 export function withoutPhotoDrafts(text: string, streaming = false): string {
     if (typeof text !== 'string' || !text.includes('[[')) return text;
-    let out = text.replace(NUMBERED, '');
+    // One written inside a sentence leaves the space it stood between.
+    let out = text.replace(NUMBERED, (m: string, at: number) => {
+        const before = text[at - 1], after = text[at + m.length];
+        const spaced = /^[ \t]|[ \t]$/.test(m);
+        return spaced && before && after && !/\s/.test(before) && !/[\s.,;:!?)]/.test(after) ? ' ' : '';
+    });
     if (streaming) out = out.replace(ARRIVING, '');
     return out === text ? text : out.replace(/\n{3,}/g, '\n\n');
 }

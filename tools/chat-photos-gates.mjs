@@ -616,6 +616,16 @@ turn = chatPhotos.createPhotoTurn(noSight);
     ctl.abort();
     const ended = await Promise.race([ran, sleep(500).then(() => 'still waiting')]);
     ok('Stop ends a lookup waiting to learn whether the model sees', reached && ended === 'AbortError', JSON.stringify({ reached, ended }));
+    ok('and it numbers no photo the model was never shown', waiting.list.length === 0, String(waiting.list.length));
+}
+// Web search turned off while the answer is written: its next lookup asks the archive nothing.
+{
+    turn = chatPhotos.createPhotoTurn(noSight);
+    setSetting.run('ai_web_search', 'off');
+    archive.requests.length = 0;
+    const off = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    setSetting.run('ai_web_search', 'on');
+    ok('web search turned off during the turn stops the archive at once, and the model is told', turn.web && archive.requests.length === 0 && /^Web search is off/.test(off.context), JSON.stringify({ sent: archive.requests.length, off: off.context }));
 }
 setSetting.run('ai_web_search', 'off');
 // A photo placed inside a code block goes after the block, which stays whole.
@@ -818,9 +828,8 @@ r = await ask('Show me the give way sign, please.');
 const afterLeadIn = lastAnswer(r.conversationId);
 ok('a refusal after a lead-in is answered too, without the lead-in twice', r.status === 200 && !r.done.error && /^Here it is\.\n\n\[\[photo:[0-9a-f-]{36}\]\]$/.test((afterLeadIn?.content || '').replace(/^Let me find a photo\.\s*/, ''))
     && (String(afterLeadIn?.content).match(/Let me find/g) || []).length <= 1, JSON.stringify({ done: r.done, content: afterLeadIn?.content }));
-const callsBefore = chatCalls().length;
 r = await ask('And once more?');
-ok('and the endpoint is remembered: the next turn sends it no picture', !chatCalls().slice(callsBefore).some(b => (b.messages || []).some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url'))), '');
+ok('and the endpoint is remembered: the next turn sends it no picture', chatCalls().length > 0 && !chatCalls().some(b => (b.messages || []).some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url'))), '');
 // What the screen builds up from the frames is what gets stored.
 setModel('stub-vision-c');
 r = await ask('The give way sign again, please.');
@@ -897,6 +906,8 @@ if (client) {
     ok('nor do thousands of spaces in one hold the page', performance.now() - tail < 500, `${Math.round(performance.now() - tail)} ms`);
     const side = client.withoutPhotoDrafts('Two: [[photo:1|Sign]] [[photo:2|Street [[src:1]]]] [[photo:3]] end');
     ok('markers side by side all go, one with a citation in its name too', !/photo|\[\[/.test(side) && /^Two: ?end$/.test(side), JSON.stringify(side));
+    const inline = ['Before [[photo:1]] after', 'Before [[photo:1]]\nafter', 'See it [[photo:1|Sign]].', 'One [[photo:1]] two [[photo:2]] three'].map(s => client.withoutPhotoDrafts(s, true));
+    ok('one inside a sentence never joins the words around it', JSON.stringify(inline) === JSON.stringify(['Before after', 'Before\nafter', 'See it.', 'One two three']), JSON.stringify(inline));
     ok('nor does one whose citation is still arriving show', client.withoutPhotoDrafts('Two:\n\n[[photo:1|Street [[src:', true) === 'Two:\n\n');
     ok('a marker broken over lines never shows while the answer arrives', breaks.every(b => client.withoutPhotoDrafts(`See:\n\n[[photo:1|${b}]]\n\nIt drums.`) === 'See:\n\nIt drums.'), JSON.stringify(breaks.map(b => client.withoutPhotoDrafts(`See:\n\n[[photo:1|${b}]]\n\nIt drums.`))));
     ok('a finished stored marker is not a draft', client.withoutPhotoDrafts(storedText, false) === storedText);
