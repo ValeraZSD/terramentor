@@ -133,15 +133,15 @@
                     h('div', { class: 'ratings' }, RATINGS.map(([key, label], i) => h('button', {
                         type: 'button', class: `button rating rating-${key}`, 'data-focus': `rate-${key}`, disabled: state.busy,
                         title: `${t(label)} (${i + 1})`, onClick: () => rate(key),
-                    }, h('span', {}, t(label)), h('span', { class: 'hint' }, (v.intervals && v.intervals[key]) || '')))))
+                    }, h('span', {}, t(label)), h('span', { class: 'hint' }, v.intervals && v.intervals[key] ? comesBackIn(v.intervals[key]) : '')))))
                 : h('footer', { class: 'actions single' },
                     h('button', { type: 'button', class: 'button primary wide', 'data-focus': 'reveal', disabled: state.busy, title: `${t('Reveal answer')} (Space)`, onClick: reveal }, t('Reveal answer'))),
         ];
     }
 
-    /** "in 9 minutes", the phrase the sentence is written around in every language (src/utils/comesBack.ts). */
-    function inMinutes(n) {
-        return new Intl.RelativeTimeFormat(document.documentElement.lang || 'en', { numeric: 'always' }).format(n, 'minute');
+    /** "in 9 minutes", "in 2 months": the app's own phrase (src/utils/comesBack.ts), in the view's language. */
+    function comesBackIn({ n, unit }) {
+        return new Intl.RelativeTimeFormat(document.documentElement.lang || 'en', { numeric: 'always' }).format(n, unit);
     }
 
     function doneScreen(v) {
@@ -157,7 +157,7 @@
                     h('h2', { class: 'outcome-title' }, t('Session complete')),
                     // Cards finished, not ratings: a card rated Again comes back and is rated twice.
                     h('p', {}, t('You reviewed {{count}} flashcards', { count: v.reviewed })),
-                    v.waiting ? h('p', { class: 'muted' }, t('{{count}} cards are still being learned and come back {{readyIn}}.', { count: v.waiting.count, readyIn: inMinutes(v.waiting.readyInMinutes) })) : null)),
+                    v.waiting ? h('p', { class: 'muted' }, t('{{count}} cards are still being learned and come back {{readyIn}}.', { count: v.waiting.count, readyIn: comesBackIn(v.waiting.readyIn) })) : null)),
             v.waiting
                 ? h('footer', { class: 'actions single' },
                     h('button', { type: 'button', class: 'button', 'data-focus': 'anyway', disabled: state.busy, onClick: () => { state.told = false; run('review_next', { anyway: true }); } }, t('Show them now anyway', { count: v.waiting.count })))

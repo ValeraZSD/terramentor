@@ -36,7 +36,7 @@ import { ambiguousProjectText, findProject } from './projectState.js';
 import { writeCard } from './cardWrite.js';
 import { noTopicText, topicFor } from './agentReads.js';
 import {
-    computeNextInterval, computeSrsUpdate, configureSrs, formatInterval, requeueAt, srsSnapshot,
+    computeNextInterval, computeSrsUpdate, configureSrs, plainStep, requeueAt, srsSnapshot,
 } from '../src/utils/srs.ts';
 import { stripCardMarkup } from '../src/utils/cardText.ts';
 
@@ -495,7 +495,7 @@ export function startReview({ project = '' }) {
         return { token: null, ...where, text: `No cards are due in ${scope ? `"${scope.name}"` : 'any active project'} right now.` };
     }
     const token = open({
-        kind: 'review', ...where, queue, reviewed: new Set(), pending: new Map(),
+        kind: 'review', ...where, queue, reviewed: new Set(), gone: 0, pending: new Map(),
         current: null, undo: [], undone: new Map(), rated: new Map(), ratedCount: 0,
     });
     const s = sittings.get(token);
@@ -519,6 +519,7 @@ export function reviewNext(token, { anyway = false } = {}) {
         if (card) return { kind: 'review', ...reviewCounts(s), card: cardFront(card, s.current.presentationId), revealed: s.current.revealed };
         // Deleted since the session opened: it is not owed any more.
         s.reviewed.add(s.current.idx);
+        s.gone++;
         s.pending.delete(s.current.idx);
         const idx = nextIndex(s, now, anyway === true);
         s.current = idx === null ? null : { idx, presentationId: newAttemptId(), revealed: false };
@@ -526,8 +527,9 @@ export function reviewNext(token, { anyway = false } = {}) {
     let soonest = null;
     for (const at of s.pending.values()) if (soonest === null || at < soonest) soonest = at;
     return {
-        kind: 'review', ...reviewCounts(s), done: true,
-        ...(soonest !== null ? { waiting: { count: s.pending.size, readyInMinutes: Math.max(1, Math.ceil((soonest - now) / 60_000)) } } : {}),
+        // A card deleted on the way was not reviewed.
+        kind: 'review', ...reviewCounts(s), reviewed: s.reviewed.size - s.gone, done: true,
+        ...(soonest !== null ? { waiting: { count: s.pending.size, readyIn: plainStep(Math.max(1, Math.ceil((soonest - now) / 60_000)) / 1440) } } : {}),
     };
 }
 
@@ -540,7 +542,7 @@ function currentCard(s, presentationId) {
     return card;
 }
 
-/** The answer side, and what each rating would schedule (the hint under each button). */
+/** The answer side, and what each rating would schedule: `{ unit, n }`, which the view says in words. */
 export function reviewReveal(token, presentationId) {
     const s = find(token, 'review');
     const card = currentCard(s, presentationId);
@@ -548,7 +550,7 @@ export function reviewReveal(token, presentationId) {
     configureScheduler();
     const now = new Date();
     const retention = getRetention(card.project_id);
-    const intervals = Object.fromEntries(RATINGS.map(r => [r, formatInterval(computeNextInterval(card, r, now, retention).intervalDays)]));
+    const intervals = Object.fromEntries(RATINGS.map(r => [r, plainStep(computeNextInterval(card, r, now, retention).intervalDays)]));
     return {
         kind: 'review', ...reviewCounts(s),
         card: { ...cardFront(card, presentationId), back: plain(card.back), ...(card.extra ? { extra: plain(card.extra) } : {}) },
@@ -585,7 +587,7 @@ export function reviewRate(token, presentationId, rating) {
     if (back != null) s.pending.set(idx, back);
     else { s.pending.delete(idx); s.reviewed.add(idx); }
     s.current = null;
-    const result = { kind: 'review', rated: outcome.rating, comesBackIn: back != null ? formatInterval(Math.max(0, back - now.getTime()) / 86_400_000) : null };
+    const result = { kind: 'review', rated: outcome.rating };
     s.rated.set(presentationId, result);
     return { ...result, ...reviewCounts(s), ...(duplicate ? { duplicate: true } : {}) };
 }

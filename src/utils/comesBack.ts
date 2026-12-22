@@ -6,9 +6,7 @@
 // date, and the scheduler's own answer is a day, not a tenth of a month.
 
 import { uiLocale } from './locale';
-import { plainStep } from './srs';
-
-type Unit = 'minutes' | 'hours' | 'days' | 'months' | 'years';
+import { plainStep, type IntervalUnit as Unit } from './srs';
 
 const formats = new Map<string, Intl.RelativeTimeFormat>();
 function relativeFormat(locale: string): Intl.RelativeTimeFormat {

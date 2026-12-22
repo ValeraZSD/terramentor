@@ -30,7 +30,11 @@ interface Props {
     onDelete: (id: number) => void;
 }
 
-export default function FlashcardView({ flashcards, onClose, onDelete }: Props) {
+export default function FlashcardView({ flashcards: given, onClose, onDelete }: Props) {
+    // The run's cards, fixed as it opens: the queue counts by position, and the
+    // caller takes a deleted card out of its own list, which would move every
+    // card after it up one and skip the next.
+    const [flashcards, setFlashcards] = useState(given);
     const { t } = useTranslation();
     const queue = useReviewQueue(flashcards.length);
     /**
@@ -196,13 +200,13 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                         <ThumbsUp className="w-10 h-10 text-green-500" />
                     </div>
                     <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t("Session complete")}</h2>
-                    <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: flashcards.length, length: flashcards.length })}</p>
+                    <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: given.length, length: given.length })}</p>
 
                     <div className="flex gap-3 mt-8 justify-center">
                         <Button variant="quiet" onClick={onClose}>
                             {t("Done")}
                         </Button>
-                        <Button variant="primary" onClick={() => queue.reset()}>
+                        <Button variant="primary" onClick={() => { setFlashcards(given); queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                     </div>

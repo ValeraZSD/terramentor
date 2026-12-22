@@ -1339,7 +1339,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     ok('a card cannot be rated before its answer is shown', isErr(unrevealed));
     const revealed = data(await hostCall('review_reveal', { sitting: rs, presentationId: card?.presentationId }));
     ok('the answer side comes with what each rating would schedule', String(revealed.card?.back || '').length > 0
-        && ['again', 'hard', 'good', 'easy'].every(r => typeof revealed.intervals?.[r] === 'string'), JSON.stringify(revealed).slice(0, 300));
+        && ['again', 'hard', 'good', 'easy'].every(r => Number.isInteger(revealed.intervals?.[r]?.n) && revealed.intervals[r].unit), JSON.stringify(revealed).slice(0, 300));
     const logBefore = reviewRows();
     // Every field a review writes, as it stood before the rating: Undo must
     // put back all of them, not only the ones that are easy to see.
@@ -1376,7 +1376,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // Red: a rating in the view is worth exactly what the same rating is worth
     // in the app — the same evidence row, the same estimate — and never more.
     // A twin topic is rated Easy through the app's own review route.
-    const { computeSrsUpdate, computeNextInterval, formatInterval } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
+    const { computeSrsUpdate, computeNextInterval, plainStep } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
     // Pinned instants, never the clock: a new card's Easy is the same at any
     // instant after it is due, and the re-rating only needs a stamp the view's
     // own rating did not write.
@@ -1444,9 +1444,9 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     ok('a rating in the view schedules at the course\'s recall target, not the standard 90%', storedTarget === 0.8 && targetShown?.cardId === targetCard
         && atTarget.last_interval === wanted && wanted !== standardInterval, `${JSON.stringify(atTarget)}; wanted ${wanted}, standard ${standardInterval}`);
     // The hint on the Easy button is the interval the press writes.
-    const hintAt = (r) => formatInterval(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays);
+    const hintAt = (r) => JSON.stringify(plainStep(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays));
     ok('the revealed card\'s Easy hint is the course\'s target too, not the standard 90%',
-        targetRevealed?.intervals?.easy === hintAt(0.8) && hintAt(0.8) !== hintAt(0.9), `${targetRevealed?.intervals?.easy}; wanted ${hintAt(0.8)}, standard ${hintAt(0.9)}`);
+        JSON.stringify(targetRevealed?.intervals?.easy) === hintAt(0.8) && hintAt(0.8) !== hintAt(0.9), `${JSON.stringify(targetRevealed?.intervals?.easy)}; wanted ${hintAt(0.8)}, standard ${hintAt(0.9)}`);
 
     // The review as a learner takes it in the view: the first card Again (it
     // comes back), the second Easy, the first again Easy. Three ratings, two
@@ -1503,7 +1503,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const stubReview = (name, args) => {
         const card = stubCards[Math.min(stubNext, stubCards.length - 1)];
         if (name === 'review_next') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: stubNext ? 'p0' : 'p-before', card: { presentationId: card.presentationId, front: card.front, topic: card.topic, project: card.project }, revealed: false });
-        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: 'p0', card, revealed: true, intervals: { again: '1m', hard: '5m', good: '1d', easy: '3d' } });
+        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: 'p0', card, revealed: true, intervals: { again: { unit: 'minutes', n: 1 }, hard: { unit: 'minutes', n: 6 }, good: { unit: 'days', n: 1 }, easy: { unit: 'months', n: 2 } } });
         if (name === 'review_rate') { stubNext++; return answerWith({ rated: stubNext }); }
         return answerWith({});
     };
@@ -1528,6 +1528,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         await until(() => calls('review_reveal').length > revealsBefore);
         ok('Space elsewhere still reveals the card', calls('review_reveal').length === revealsBefore + 1, `${calls('review_reveal').length - revealsBefore} reveal(s) from this key`);
         await until(() => doc.querySelector('[data-focus="rate-good"]'));
+        ok('a rating says when the card comes back in words', doc.querySelector('[data-focus="rate-easy"]')?.textContent === 'Easyin 2 months', doc.querySelector('[data-focus="rate-easy"]')?.textContent);
         doc.querySelector('[data-focus="rate-good"]').focus();
         doc.querySelector('[data-focus="rate-good"]').click();
         await until(() => doc.querySelector('.card-front')?.textContent === 'Second front');
@@ -1540,7 +1541,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // so the view says the wait in the learner's language, never as "<9m".
     for (const [language, expected] of [['en', /2 cards are still being learned and come back in 9 minutes\./], ['ko', /9분 후 다시 나와요/]]) {
         const opened = { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': language } } };
-        const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyInMinutes: 9 } }));
+        const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyIn: { unit: 'minutes', n: 9 } } }));
         try {
             await waitingView.until(() => waitingView.doc.querySelector('.outcome-title'));
             const said = waitingView.doc.querySelector('.outcome')?.textContent ?? '';

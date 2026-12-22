@@ -2,7 +2,7 @@
 //
 // The one scheduler behind every review surface (`FlashcardView`,
 // `GlobalFlashcardReview`, `FlashcardFeedCard`), which call `computeSrsUpdate`,
-// `computeNextInterval` and `formatInterval`.
+// `computeNextInterval` and `plainStep`.
 //
 // FSRS models each card's memory and schedules the next review where predicted
 // recall falls to `REQUEST_RETENTION` (0.9). FSRS-7 keeps TWO traces per card, a
@@ -414,7 +414,7 @@ function review(card: CardSrsState, rating: ReviewRating, now: Date, retention: 
  * What a given rating would schedule, without applying it — the "next due in N"
  * hint under each rating button.
  *
- * `intervalDays` is fractional (10 minutes = 0.00694); pass it to `formatInterval`.
+ * `intervalDays` is fractional (10 minutes = 0.00694); pass it to `comesBackIn`.
  * `learning` says the card comes back within the session — a STATE, not an interval
  * threshold, since a Relearning card can be scheduled a day out.
  *
@@ -652,18 +652,6 @@ export function isStaleUndo(error: unknown): boolean {
 }
 
 /**
- * Short label for an interval, e.g. "1d", "16d", "1.5mo", "2y".
- *
- * Two intervals must stay distinguishable, so days print as days up to 30 (Anki's
- * boundary) and coarser units carry one decimal (trailing `.0` dropped). Not weeks:
- * rounded, 11–17 days all print "2w", where the rating buttons sit closest.
- */
-function coarse(value: number): string {
-    const rounded = Math.round(value * 10) / 10;
-    return String(Number.isInteger(rounded) ? rounded : rounded.toFixed(1));
-}
-
-/**
  * Whether a rating in a run through ALL of a topic's cards (the topic panel's
  * Practise all) leaves the card's schedule as it is.
  *
@@ -692,34 +680,9 @@ export function isReportedCard(card: { next_review?: string | null }): boolean {
 }
 
 /**
- * The ladder starts at minutes because (re)learning steps are 1, 6 or 10 minutes out.
- *
- * A sub-day interval is written `<10m` (Anki's notation): a ladder step is the
- * LONGEST the card can wait, since learn-ahead (`LEARN_AHEAD_MS` in useReviewQueue)
- * and the feed serve it early. It is the configured step, identical for every card,
- * not a computed wait. Day-scale intervals are real dates nothing serves early, so
- * they keep the bare number.
- *
- * `days` is fractional, from `computeNextInterval`.
- *
- * This is the compact form a connected AI model is sent. A screen says it in
- * words (`comesBackIn` in `comesBack.ts`).
- */
-export function formatInterval(days: number): string {
-    const { unit, n } = intervalStep(days);
-    switch (unit) {
-        case 'minutes': return `<${n}m`;
-        case 'hours': return `<${n}h`;
-        case 'days': return `${n}d`;
-        case 'months': return `${n}mo`;
-        default: return `${n}y`;
-    }
-}
-
-/**
  * The length of an interval in words, for a sentence that already has its own
- * "in" (a rating button's hint, "next review in 2 months"). The number is the one the rating button
- * shows (`plainStep`), so the button and the line after it never disagree.
+ * "in" (a rating button's hint, "next review in 2 months"). The number is the
+ * one the button shows (`plainStep`), so the two never disagree.
  */
 export function spokenInterval(days: number, t: TFunction): string {
     const { unit, n: count } = plainStep(days);
@@ -732,26 +695,20 @@ export function spokenInterval(days: number, t: TFunction): string {
     }
 }
 
+export type IntervalUnit = 'minutes' | 'hours' | 'days' | 'months' | 'years';
+
 /**
  * An interval as a person says it: a whole number and its unit. Days up to a
  * month, where one day more is a real difference between two ratings; months up
  * to two years, because "in 1 year" for both 12 and 17 months says too little.
  */
-export function plainStep(days: number): { unit: 'minutes' | 'hours' | 'days' | 'months' | 'years'; n: number } {
-    const { unit, n } = intervalStep(days);
-    if (unit === 'minutes' || unit === 'hours' || unit === 'days') return { unit, n: Number(n) };
+export function plainStep(days: number): { unit: IntervalUnit; n: number } {
+    const minutes = days * 1440;
+    if (minutes < 59.5) return { unit: 'minutes', n: Math.max(1, Math.round(minutes)) };
+    if (minutes < 1440) return { unit: 'hours', n: Math.round(minutes / 60) };
+    if (days < 30) return { unit: 'days', n: Math.round(days) };
     const months = Math.round(days / 30.44);
     return months < 24 ? { unit: 'months', n: months } : { unit: 'years', n: Math.round(days / 365.25) };
-}
-
-/** Which unit an interval is written in, and its number as written. */
-function intervalStep(days: number): { unit: 'minutes' | 'hours' | 'days' | 'months' | 'years'; n: string } {
-    const minutes = days * 1440;
-    if (minutes < 59.5) return { unit: 'minutes', n: String(Math.max(1, Math.round(minutes))) };
-    if (minutes < 1440) return { unit: 'hours', n: String(Math.round(minutes / 60)) };
-    if (days < 30) return { unit: 'days', n: String(Math.round(days)) };
-    if (days < 365) return { unit: 'months', n: coarse(days / 30.44) };
-    return { unit: 'years', n: coarse(days / 365) };
 }
 
 /**

@@ -218,7 +218,7 @@ function CardChip({ tone, children }: { tone: ChipTone; children: React.ReactNod
 /**
  * "in 4 minutes" — the only place in this app that counts DOWN.
  *
- * Rounded up on purpose: the exact second is not information the learner can
+ * Rounded up to the minute on purpose: the exact second is not information the learner can
  * act on, and a countdown ticking through 0:03, 0:02 invites them to sit and
  * watch it, which is precisely the behaviour the learn-ahead limit exists to
  * avoid.
