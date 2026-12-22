@@ -6,7 +6,8 @@
 // Asked in three places, so no path is left to remember it:
 //
 //   - where every model request leaves: `wireFetch` (aiWire.js), the Ollama
-//     client (ollamaClient.js) and the live teacher's socket (live/gemini.js).
+//     client (ollamaClient.js) and every message on the live teacher's socket
+//     (live/gemini.js).
 //     A request that carries nothing of the learner's (a model list, a GET) is
 //     let through. This one is the guarantee: a new feature is held by it
 //     without knowing it is there.
@@ -19,21 +20,37 @@
 // tools/model-permission-gates.mjs walks the three: every sender in server/ is
 // one of those above, and every route that reaches a model is in the table.
 import { extension } from './extension.js';
-import { KeyedError, keyed } from './clientError.js';
+import { KeyedError, k, keyed } from './clientError.js';
+import { markedByKey } from './answerTokens.js';
+
+const UNREADABLE = k('Your permission for AI could not be checked, so nothing was sent.');
+/** The hook's last fault, logged once: a broken hook is asked on every request. */
+let faultSaid = '';
 
 /**
  * Why the model `settings` names may not be asked now, as a keyed sentence, or
- * null. A hook that throws, or answers anything but a sentence or null, is an
- * error: the request fails, it never passes the hook by.
+ * null. `settings` may be a function that reads them, so nothing is read where
+ * no hook asks. A hook that throws, or answers anything but a sentence or null,
+ * has not said yes: that is a refusal like any other, never an error of the
+ * caller's.
  */
 export function modelRefusal(settings) {
     const ask = extension().modelPermission;
     if (typeof ask !== 'function') return null;
-    const answer = ask(settings);
-    if (answer === null) return null;
-    if (typeof answer === 'string' && answer) return answer;
-    // Final: asking again would get the same answer.
-    throw Object.assign(new Error('The extension\'s modelPermission hook answered neither a sentence nor null'), { final: true, noRetry: true });
+    let fault;
+    try {
+        const answer = ask(typeof settings === 'function' ? settings() : settings);
+        if (answer === null) return null;
+        if (typeof answer === 'string' && answer) return answer;
+        fault = 'it answered neither a sentence nor null';
+    } catch (e) {
+        fault = String(e?.message || e);
+    }
+    if (fault !== faultSaid) {
+        faultSaid = fault;
+        console.error(`[model-permission] the extension's hook failed, so no model is asked: ${fault}`);
+    }
+    return UNREADABLE;
 }
 
 /** The refusal as an error: final (no other model is asked, nothing retries). */
@@ -69,21 +86,29 @@ export function permitted(send, settings, plain = () => false) {
  * answer. What the learner pressed is sent again by the app itself.
  */
 export async function permissionGiven() {
-    const [{ ensureBuffer }, { scheduleWordListResume }, { scheduleSearchWords }] = await Promise.all([
-        import('./feedGen.js'), import('./wordListDeck.js'), import('./searchWords.js'),
+    const [{ ensureBuffer }, { scheduleWordListResume }, { scheduleSearchWords }, { healDocuments }, { scheduleNodeSync }] = await Promise.all([
+        import('./feedGen.js'), import('./wordListDeck.js'), import('./searchWords.js'), import('./embeddings.js'), import('./nodeEmbeddings.js'),
     ]);
     ensureBuffer();
     scheduleWordListResume();
     scheduleSearchWords();
+    // Files and topics added before the yes are not in the search by meaning yet.
+    healDocuments();
+    scheduleNodeSync();
 }
 
 const notCached = (req) => req.body?.cacheOnly !== true;
+/** An answer the key itself does not mark (routes/quizzes.js check-answer). */
+const keyCannotMark = ({ body }) => typeof body?.correctAnswer !== 'string' || typeof body?.userAnswer !== 'string'
+    || !markedByKey(body.correctAnswer, body.userAnswer, { exact: body.format === 'code' || body.testsForm === true });
 
 /**
  * Every route whose work is a model's: method, path, and where only some of
  * its requests need one, which. A route that does part of its work without a
- * model is not here (a word list becomes cards at once, a link is checked by
- * opening it): the model's part of it is held where it would leave.
+ * model is not here (a word list becomes cards at once, a PDF is read again by
+ * OCR): the model's part of it is held where it would leave. A course made of a
+ * link or a file is here: reading the source is a request of its own, and what
+ * is left is a model's.
  */
 export const MODEL_ROUTES = Object.freeze([
     ['POST', '/api/ai/assistant/stream'],
@@ -96,7 +121,7 @@ export const MODEL_ROUTES = Object.freeze([
     ['POST', '/api/ai/bulk'],
     ['POST', '/api/ai/explain-question'],
     ['POST', '/api/ai/explain-selection'],
-    ['POST', '/api/ai/check-answer'],
+    ['POST', '/api/ai/check-answer', keyCannotMark],
     ['POST', '/api/ai/repair-visual'],
     ['POST', '/api/ai/visual/caption'],
     ['POST', '/api/ai/visual/author', notCached],
@@ -115,14 +140,14 @@ export const MODEL_ROUTES = Object.freeze([
     ['POST', '/api/projects/:projectId/deck/word-list/continue'],
     ['POST', '/api/short-courses'],
     ['POST', '/api/short-courses/:projectId/retry'],
-    ['POST', '/api/documents/:id/recover'],
     ['POST', '/api/live/sessions'],
 ]);
 
 /**
  * Mounts the table on the app, after the sign-in and the body parser: a listed
  * request is refused before its own handler does anything. `settings()` is the
- * model in use; with AI off or none connected the route says so itself.
+ * model in use, and the hook's answer for it stands for whatever model the
+ * route's job would ask (server/extension.js); with AI off or none connected the route says so itself.
  */
 export function mountModelRouteGuard(app, settings) {
     if (typeof extension().modelPermission !== 'function') return;

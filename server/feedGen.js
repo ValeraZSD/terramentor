@@ -325,7 +325,7 @@ export function newVersionState(nodeId) {
  * press, which asks for it. Null when nothing is missing.
  */
 function heldForPermission(nodeId) {
-    const sentence = modelRefusal(getAISettings());
+    const sentence = modelRefusal(getAISettings);
     return sentence ? { nodeId, state: 'failed', reason: sentence, final: true, modelPermission: true, messageKey: sentence } : null;
 }
 

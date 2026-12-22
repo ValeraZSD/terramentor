@@ -504,6 +504,8 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
 }
 
 function failureOf(err) {
+    // Never sent, for want of the learner's yes (modelPermission.js): no verdict on the connection.
+    if (err?.modelPermission === true) return { reason: 'other', detail: err.message, notTried: true };
     return describeConnectionFailure({
         status: err?.httpStatus ?? (Number(/\((\d{3})\)/.exec(err?.message || '')?.[1]) || undefined),
         body: err?.responseBody || '',
@@ -570,7 +572,7 @@ export async function testConnection(id) {
     // newer test's verdict about it, which this one must not replace.
     reconcile();
     const row = getRow(id);
-    if (row && setupOf(row) === setup) {
+    if (row && setupOf(row) === setup && !result.notTried) {
         db.prepare('UPDATE ai_connections SET tested_at = ?, test_ok = ?, test_note = ?, test_setup = ? WHERE id = ?')
             .run(now(), result.ok ? 1 : 0, result.ok ? '' : String(result.reason || 'other'), setup, id);
     }

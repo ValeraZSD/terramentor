@@ -63,7 +63,16 @@
 //                             have the learner's yes first; its client module
 //                             asks for it (src/clientExtension.ts
 //                             `ModelPermission`). Synchronous; asked on every
-//                             request, so a yes taken back holds at once.
+//                             request and every message of a live lesson, so a
+//                             yes taken back holds at once. One that throws
+//                             refuses. `settings` always has `provider` and
+//                             the address (`baseUrl`, or `ollamaUrl` for
+//                             Ollama); model and connection are not always
+//                             there. Before a route starts, and for the
+//                             status, it is asked about the model in use only:
+//                             answer alike for every model a job of the
+//                             deployment may ask, because a refusal that
+//                             comes later is not put to the learner.
 //   rememberStrict            true: a sentence the assistant offers for About
 //                             you (rememberLine.js) is also refused when it
 //                             is about health, religion, origin, sexuality or

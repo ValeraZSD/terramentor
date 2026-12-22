@@ -17,8 +17,10 @@
 //   3. Refused. Every route in the table answers 403 before it does anything;
 //      the calls behind them, the Ollama client, embeddings, the writer a topic
 //      page starts, and work already queued send nothing. A model list (nothing
-//      of the learner's in it) still may.
-//   4. Allowed, the same doors send; taken back, they stop again.
+//      of the learner's in it) still may, and so does work that needs no model:
+//      an answer the key marks, a PDF read by OCR. A hook that throws refuses too.
+//   4. Allowed, the same doors send, and what waited for the yes starts; taken
+//      back, they stop again, the live teacher's open socket included.
 //   5. No hook: nothing is asked and nothing is refused.
 
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -79,7 +81,7 @@ const SENDERS = [
     { what: 'wireFetchOf', re: /\bwireFetchOf\(/g, known: { 'server/aiWire.js': [2, 'under wireFetch, checked there'] } },
     { what: 'a WebSocket', re: /\bsafeWebSocket\b(?=\(|[,;)\s])|new (?:Undici)?WebSocket\(/g, known: {
         'server/netSafety.js': [2, 'the guarded socket itself'],
-        'server/live/gemini.js': [2, 'the live teacher, checked where it opens'],
+        'server/live/gemini.js': [2, 'the live teacher, checked where it opens and at every message'],
     } },
     { what: 'the ollama package', re: /from 'ollama'/g, known: { 'server/ollamaClient.js': [1, 'the one subclass'] } },
     { what: 'undici', re: /from 'undici'/g, known: { 'server/netSafety.js': [1, 'the guarded fetch'] } },
@@ -96,7 +98,7 @@ for (const { what, re, known } of SENDERS) {
     ok(`${what}: every use is known (${Object.keys(found).length} file${Object.keys(found).length === 1 ? '' : 's'})`, wrong.length === 0,
         `${wrong.join('; ')}. Does it carry the learner's text to a model? Then it goes through wireFetch or assertMayAskModel (server/modelPermission.js); if not, say what it sends here`);
 }
-const guarded = { 'server/aiWire.js': /return permitted\(/, 'server/ollamaClient.js': /permitted\(/, 'server/live/gemini.js': /assertMayAskModel\(/ };
+const guarded = { 'server/aiWire.js': /return permitted\(/, 'server/ollamaClient.js': /permitted\(/, 'server/live/gemini.js': /function sendNow\([^)]*\) \{[^}]*refusedNow\(\)/ };
 for (const [file, re] of Object.entries(guarded)) ok(`${file} asks before it sends`, re.test(code(file)));
 
 // --- the stand-in model and the hook ------------------------------------------
@@ -136,6 +138,7 @@ const hook = join(scratch, 'hook.mjs');
 writeFileSync(hook, `globalThis.__asked = [];
 export default { modelPermission(settings) {
     globalThis.__asked.push(settings);
+    if (globalThis.__throws) throw new Error('the hook broke');
     if (globalThis.__odd !== undefined) return globalThis.__odd;
     return globalThis.__allowed ? null : ${JSON.stringify(REFUSAL)};
 } };
@@ -232,6 +235,9 @@ async function through(open) {
     return { sent: carried().length - before, error };
 }
 
+let waiting = 0;
+const embeddingOf = (id) => db.prepare('SELECT embedding_status AS s FROM documents WHERE id = ?').get(id)?.s;
+
 // --- 3. refused --------------------------------------------------------------------
 console.log('\n--- 3. refused ---');
 {
@@ -277,20 +283,50 @@ console.log('\n--- 3. refused ---');
         ok(`a hook that answers ${odd === undefined ? '0' : typeof odd} fails the request, never lets it by`, r.sent === 0 && !!r.error, `${r.sent}`);
     }
     delete globalThis.__odd;
+    globalThis.__throws = true;
+    const broken = await through(doors[0][1]);
+    ok('a hook that throws refuses the request for good: nothing is sent and nothing retries it', broken.sent === 0 && broken.error?.final === true && broken.error?.modelPermission === true, String(broken.error));
+    const brokenStatus = await call('/api/ai/status?fresh=1');
+    ok('...and the status still answers, with the yes missing', brokenStatus.status === 200 && brokenStatus.json?.modelPermission === 'needed', `${brokenStatus.status} ${brokenStatus.text.slice(0, 120)}`);
+    globalThis.__throws = false;
+
+    // Work the server does by itself.
+    const mark = (correctAnswer, userAnswer, more = {}) => call('/api/ai/check-answer', { method: 'POST', body: { question: 'What pulls the sea?', correctAnswer, userAnswer, ...more } });
+    const same = await mark('The Moon and the Sun', 'the moon and the sun');
+    const near = await mark('the moon', 'moon');
+    ok('an answer the key itself marks is marked', same.json?.correct === true && near.json?.correct === true, `${same.status} ${near.status}`);
+    const other = await mark('the moon', 'gravity of the moon');
+    const spelt = await mark('Der Mond', 'der mond', { testsForm: true });
+    ok('...and one it does not mark asks for the yes', [other, spelt].every((x) => x.status === 403 && x.json?.modelPermission === true), `${other.status} ${spelt.status}`);
+    const pdf = Number(db.prepare("INSERT INTO documents (project_id, title, content, file_type, file_hash, status) VALUES (?, 'Tables', 'tides', 'pdf', ?, 'ready')").run(projectId, 'b'.repeat(64)).lastInsertRowid);
+    ok('a PDF is read again by OCR', (await call(`/api/documents/${pdf}/recover`, { method: 'POST' })).status === 200);
+
+    // A test of a connection that was never made says nothing about it.
+    const made = await call('/api/ai/connections', { method: 'POST', body: { kind: 'custom', baseUrl: `${modelAt}/v1`, model: 'stand-in', apiKey: 'sk-x', saveAnyway: true } });
+    const row = () => db.prepare('SELECT id, tested_at, test_ok FROM ai_connections ORDER BY id DESC LIMIT 1').get();
+    const tried = await call(`/api/ai/connections/${row()?.id}/test`, { method: 'POST' });
+    ok('a connection test that was refused is not kept as a failed one', !!row() && tried.json?.ok === false && row().test_ok !== 0, JSON.stringify([made.status, tried.text.slice(0, 160), row()]));
+    waiting = Number(db.prepare("INSERT INTO documents (project_id, title, content, file_type, status) VALUES (?, 'My notes', 'x', 'text', 'ready')").run(projectId).lastInsertRowid);
+    db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(waiting, 'why the harbour empties twice a day');
+    embeddings.indexDocument(waiting);
+    for (let i = 0; i < 100 && embeddingOf(waiting) !== 'unavailable'; i++) await pause(20);
+    ok('a document added now waits for its place in the search', embeddingOf(waiting) === 'unavailable', String(embeddingOf(waiting)));
 }
 
 // --- 4. allowed, then taken back ------------------------------------------------------
 console.log('\n--- 4. allowed, then taken back ---');
 {
     globalThis.__allowed = true;
-    const silent = [];
-    for (const [name, open] of doors) if ((await through(open)).sent === 0) silent.push(name);
-    ok('after the yes every door sends', silent.length === 0, silent.join(', '));
     // Asked for in section 3 and never written: the yes alone starts its writer.
     const before = carried().length;
     await permission.permissionGiven();
     for (let i = 0; i < 150 && carried().length === before; i++) await pause(20);
     ok('...and the topic opened before it is written, with nothing pressed again', carried().slice(before).some((r) => r.body.includes('Spring tides')));
+    for (let i = 0; i < 150 && embeddingOf(waiting) !== 'indexed'; i++) await pause(20);
+    ok('...and the document that waited is indexed', embeddingOf(waiting) === 'indexed', String(embeddingOf(waiting)));
+    const silent = [];
+    for (const [name, open] of doors) if ((await through(open)).sent === 0) silent.push(name);
+    ok('after the yes every door sends', silent.length === 0, silent.join(', '));
     // The routes that would search the web or fetch photos stay shut here: no gate leaves the machine.
     const OUTSIDE = ['/api/ai/nodes/:id/find-resources', '/api/nodes/:id/photos/find', '/api/projects/:id/photos/find', '/api/ai/create-project', '/api/ai/continue-creation', '/api/live/sessions'];
     const answers = [];
@@ -299,7 +335,27 @@ console.log('\n--- 4. allowed, then taken back ---');
     ok('no route is refused any more', still.length === 0, still.map(([p]) => p).join(', '));
     ok('the status says nothing is missing', (await call('/api/ai/status?fresh=1')).json?.modelPermission === undefined);
 
+    // A lesson with the live teacher, its socket open.
+    const live = { sent: [], closed: 0, on: {}, readyState: 1, addEventListener(t, f) { this.on[t] = f; }, send(m) { this.sent.push(m); }, close() { this.closed++; } };
+    const heard = [];
+    let sockets = 0;
+    const teacher = geminiEngine({ key: 'k', onEvent: (e) => heard.push(e), open: async () => { sockets++; return live; }, retryDelaysMs: [0, 0] });
+    const begun = teacher.start({ instructions: text, tools: [], proactiveVideo: false });
+    await pause(10);
+    live.on.message({ data: JSON.stringify({ setupComplete: {}, sessionResumptionUpdate: { resumable: true, newHandle: 'h' } }) });
+    await begun;
+    teacher.audio(Buffer.from([1, 2]));
+    const spoken = live.sent.length;
+
     globalThis.__allowed = false;
+    teacher.audio(Buffer.from([3, 4]));
+    teacher.frame(Buffer.from([5]));
+    teacher.answer('c', 'note', { kept: true });
+    teacher.instruct('more of ' + text);
+    await pause(30);
+    ok('taken back during a live lesson: its open socket gets nothing more and is closed', spoken === 2 && live.sent.length === spoken && live.closed === 1 && sockets === 1, JSON.stringify({ spoken, sent: live.sent.length, closed: live.closed, sockets }));
+    const ends = heard.filter((e) => e.type === 'closed');
+    ok('...and the lesson ends with the sentence, said once', ends.length === 1 && ends[0].error?.kind === 'permission' && ends[0].error.message === REFUSAL, JSON.stringify(ends));
     // What was under way when it was taken back may finish the request it is in.
     for (let last = -1; last !== carried().length;) { last = carried().length; await pause(250); }
     feedGen.requestNode(another);
