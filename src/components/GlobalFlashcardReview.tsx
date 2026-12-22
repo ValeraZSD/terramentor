@@ -16,7 +16,8 @@ import { useStore } from '../store';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, requeueAt, isStaleUndo, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, requeueAt, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
+import { whyRatingStays } from './flashcards/ratingStays';
 import {
     ArrowLeft, RotateCcw, Brain,
     BookOpen, ChevronRight, CheckCircle2, Check,
@@ -454,13 +455,14 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             undoSteps.current.pop();
             queue.back();
         } catch (e: any) {
-            if (isStaleUndo(e)) {
-                // Rated again since, in another tab or on another device: that
-                // rating stands and this one can no longer be taken back, so
-                // the step leaves the undo stack — the one before it still undoes.
+            const stays = whyRatingStays(e);
+            if (stays) {
+                // Rated again or deleted since, in another tab or on another
+                // device: this rating can no longer be taken back, so the step
+                // leaves the undo stack — the one before it still undoes.
                 undoSteps.current.pop();
                 queue.forgetLast();
-                addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
+                addToast('error', t("Couldn't undo that"), t(stays));
             } else {
                 addToast('error', t("Couldn't undo that"), e.message);
             }

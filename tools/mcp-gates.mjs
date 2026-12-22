@@ -1469,6 +1469,37 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     ok('a restored card whose rating is taken back is owed again, and no count goes below zero',
         whileGone.total === 1 && whileGone.finished === 0 && backUndone.undone === true && backUndone.reviewed === 0 && backUndone.finished === 0,
         JSON.stringify({ whileGone, backUndone }));
+    // Rated, then deleted: that rating cannot be taken back, and it must not
+    // stand in the way of the ones before it.
+    const lostTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 3)').run(targetPid, 'Deleted after its rating').lastInsertRowid);
+    for (const i of [1, 2, 3]) db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, 'x', '2026-01-05T09:00:00.000Z')").run(lostTopic, `Lost fact ${i}?`);
+    const lostSitting = sittingOf(await hostCall('review_cards', { project: String(targetPid) }));
+    const lostRated = [];
+    for (let i = 0; i < 3; i++) {
+        const c = data(await hostCall('review_next', { sitting: lostSitting })).card;
+        await hostCall('review_reveal', { sitting: lostSitting, presentationId: c?.presentationId });
+        await hostCall('review_rate', { sitting: lostSitting, presentationId: c?.presentationId, rating: 'easy' });
+        lostRated.push(c);
+    }
+    const trashedAt = '2026-01-06T09:00:00.000Z';
+    const trash = db.prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ?');
+    trash.run(trashedAt, lostRated[2]?.cardId ?? -1);
+    const lostUndo = await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[2]?.presentationId });
+    ok('Undo of a card deleted since its rating says so, takes nothing back and names the rating before it',
+        !isErr(lostUndo) && data(lostUndo).undone === false && data(lostUndo).reason === 'deleted' && /deleted/.test(data(lostUndo).message || '')
+        && data(lostUndo).undoable === lostRated[1]?.presentationId && ratingOf(lostRated[2].cardId) === 1, textOf(lostUndo).slice(0, 300));
+    const lostAgain = await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[2]?.presentationId });
+    ok('…and sent again it gets the same answer', !isErr(lostAgain) && data(lostAgain).undone === false && data(lostAgain).duplicate === true
+        && data(lostAgain).undoable === lostRated[1]?.presentationId, textOf(lostAgain).slice(0, 300));
+    const pastLost = data(await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[1]?.presentationId }));
+    ok('…and the rating before it is still taken back', pastLost.undone === true && pastLost.card?.cardId === lostRated[1]?.cardId
+        && ratingOf(lostRated[1].cardId) === 0, JSON.stringify(pastLost).slice(0, 300));
+    // Deleted and restored before Undo is pressed: an ordinary Undo.
+    trash.run(trashedAt, lostRated[0]?.cardId ?? -1);
+    trash.run(null, lostRated[0]?.cardId ?? -1);
+    const cameBack = data(await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[0]?.presentationId }));
+    ok('a card back from the trash before Undo is pressed is undone as usual', cameBack.undone === true && cameBack.card?.cardId === lostRated[0]?.cardId
+        && ratingOf(lostRated[0].cardId) === 0, JSON.stringify(cameBack).slice(0, 300));
     // The hint on the Easy button is the interval the press writes.
     const hintAt = (r) => JSON.stringify(plainStep(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays));
     ok('the revealed card\'s Easy hint is the course\'s target too, not the standard 90%',
@@ -1561,6 +1592,23 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         ok('after a rating, focus goes to the new card instead of the page', doc.activeElement?.classList.contains('card'), doc.activeElement?.outerHTML.slice(0, 80));
     } finally {
         reviewKeys.close();
+    }
+
+    // A rating that cannot be taken back says why, in the learner's language.
+    for (const [reason, expected] of [['deleted', 'Deze kaart is sindsdien verwijderd, dus die beoordeling blijft staan.'],
+        ['reviewed_since', 'Deze kaart is sindsdien opnieuw herhaald, dus die beoordeling blijft staan.']]) {
+        stubNext = 0;
+        const keptView = await driveView(viewHtmlOf.review_cards, { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': 'nl' } } },
+            (name, args) => (name === 'review_undo' ? answerWith({ kind: 'review', undone: false, reason, message: 'x' }) : stubReview(name, args)), { frameFocused: true });
+        try {
+            await keptView.until(() => keptView.doc.querySelector('[data-focus="undo"]'));
+            keptView.doc.querySelector('[data-focus="undo"]')?.click();
+            await keptView.until(() => keptView.doc.querySelector('.notice'));
+            ok(`an Undo refused because the card was ${reason === 'deleted' ? 'deleted' : 'rated again'} since says so`,
+                keptView.doc.querySelector('.notice')?.textContent === expected, keptView.doc.querySelector('.notice')?.textContent ?? 'no notice');
+        } finally {
+            keptView.close();
+        }
     }
 
     // The sentence is written around a whole phrase ("in 9 minutes", "9분 후"),

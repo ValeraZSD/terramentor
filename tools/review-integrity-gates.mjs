@@ -160,7 +160,31 @@ const http500 = () => Promise.reject(new Error('API error: 500'));
 const offline = () => Promise.reject(new TypeError('Failed to fetch'));
 const staleUndo = () => Promise.reject(Object.assign(new Error('This card was reviewed again after that rating, so the rating can no longer be taken back.'),
     { data: { conflict: 'reviewed_since' } }));
+const deletedUndo = () => Promise.reject(Object.assign(new Error('Flashcard not found'), { data: { conflict: 'deleted' } }));
 const reset = () => { calls.length = 0; toasts.length = 0; };
+
+// ---- an Undo that can never be done -------------------------------------------
+console.log('\n--- a card rated again or deleted elsewhere: its Undo is let go, with the reason ---');
+for (const [surface, why, refuse, said] of ['global', 'view'].flatMap(s => [
+    [s, 'rated again', staleUndo, 'This card was reviewed again since, so that rating stays.'],
+    [s, 'deleted', deletedUndo, 'This card has been deleted since, so that rating stays.'],
+])) {
+    reset();
+    respond = saved;
+    const m = globalThis.__mount(surface, mkCards());
+    await flush();
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); await flush(); }
+    respond = refuse;
+    await key('z');
+    await flush();
+    check(`${surface}: a card ${why} since says so`, toasts.some(x => x.includes(said)), JSON.stringify(toasts));
+    respond = saved;
+    await key('z');
+    await flush();
+    check(`${surface}: …and the rating before it is still taken back`, undoCalls().map(c => c.id).join() === '2,1' && text(window.document.body).includes('Question 1'),
+        `${undoCalls().map(c => c.id).join()} ${text(window.document.body).slice(0, 80)}`);
+    m.unmount();
+}
 
 // ---- FlashcardView ----------------------------------------------------------
 console.log('\n--- FlashcardView: a failed save stays on the card ---');

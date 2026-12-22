@@ -644,14 +644,6 @@ export function retryOrNew(
 }
 
 /**
- * The endpoint's answer to an undo whose card was rated again since (a 409;
- * `request` in api.ts keeps the body on `err.data`, not the status).
- */
-export function isStaleUndo(error: unknown): boolean {
-    return (error as { data?: { conflict?: string } } | null)?.data?.conflict === 'reviewed_since';
-}
-
-/**
  * Whether a rating in a run through ALL of a topic's cards (the topic panel's
  * Practise all) leaves the card's schedule as it is.
  *

@@ -4026,6 +4026,7 @@
   "This browser did not say what was shared, so nothing was sent. Pick one window or one browser tab.": "เบราว์เซอร์นี้ไม่ได้ระบุว่าแชร์อะไร จึงไม่มีอะไรถูกส่งออกไป เลือกหน้าต่างเดียวหรือแท็บเบราว์เซอร์เดียว",
   "This browser would not start a recording.": "เบราว์เซอร์นี้ไม่เริ่มการบันทึก",
   "This cannot be undone.": "การกระทำนี้ไม่สามารถย้อนกลับได้",
+  "This card has been deleted since, so that rating stays.": "การ์ดนี้ถูกลบไปแล้ว คะแนนนั้นจึงคงอยู่",
   "This card is reported. Undo the report or edit the card first.": "การ์ดนี้ถูกรายงานแล้ว เลิกทำรายงานหรือแก้ไขการ์ดก่อน",
   "This card was edited after it was reported, so there is nothing to undo.": "การ์ดนี้ถูกแก้ไขหลังจากถูกรายงาน จึงไม่มีอะไรให้เลิกทำ",
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "การ์ดนี้ถูกทบทวนอีกครั้งหลังการให้คะแนนนั้น จึงเรียกคืนคะแนนไม่ได้อีกแล้ว",
