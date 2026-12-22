@@ -287,6 +287,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         // (flashcard, recall); QuestionCard's `inChapter` prop exists for the
         // same reason. Nor a frame of its own, nor one round a part of it: the
         // chapter is the box, and its hairline parts this from its neighbours.
+        // The one outline inside it is an `Explain` the reader has opened.
         //
         // One item: the flag in the header and the line under a marked
         // result open the same dialog.

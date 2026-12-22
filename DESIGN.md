@@ -140,7 +140,8 @@ Depth is the surface ladder, not shadows: canvas, then a `shadow-sm` card on
 it, then a popover with `border-popover` and a shadow. In dark mode an inset
 goes down toward the page, never toward its parent. No box in a box, no card in
 a card: an item inside a card is parted from its neighbours by a hairline and
-space, never by a frame or a tint of its own.
+space, never by a frame or a tint of its own. The one exception is an `Explain`
+the reader has opened: a thin outline, no fill, one level deep.
 
 ## Shapes
 
