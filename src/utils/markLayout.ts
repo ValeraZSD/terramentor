@@ -1,6 +1,6 @@
 /**
  * Where the marked parts of a picture and their names are drawn: boxes that
- * would cross meet at one shared wall, and every name gets a place of its own.
+ * would cross meet in one shared line, and every name gets a place of its own.
  * Arithmetic only, no page: `MarkedImage` draws what comes out.
  */
 
@@ -22,84 +22,140 @@ export function markLine([x0, y0, x1, y1]: ImageBox, drawn: Drawn): number {
 /** The air between a small part and its line (px): a line laid right against it crowds what it points at. */
 export const markAir = (line: number) => (line < 3 ? 3 : 0);
 
-/** Closer to the picture's edge than this share, the line has no room outside the part. */
-const AT_EDGE = 0.01;
 /** This share of a part inside another, and it is a part of that part: it stays inside, whole. */
 const PART_OF = 0.85;
 /** Outlines nearer than this (px) read as one smudged line, so they are joined too. */
 const NEAR = 2;
+/** Between two ways to part boxes that lose about the same, the one along the line their corners make. */
+const CORNER_FIRST = 0.1;
 
-/** A box as it is drawn: its part, and how far outside each side of it the line ends, in px (`[left, top, right, bottom]`). */
-export interface Outline { box: ImageBox; out: ImageBox }
+export type Point = [number, number];
+/** The middle of the line drawn around a part: its corners in turn, in fractions of the picture. */
+export type Outline = Point[];
+/** The side `x * n[0] + y * n[1] <= at` of a straight line. */
+interface Side { n: Point; at: number }
 
 const area = (b: ImageBox) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 /** How much of `a` lies on `b`. */
 const shared = (a: ImageBox, b: ImageBox) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
 
+const cornersOf = ([l, t, r, b]: ImageBox): Point[] => [[l, t], [r, t], [r, b], [l, b]];
+/** The smallest box around a shape. */
+export const boundsOf = (shape: Point[]): ImageBox => [Math.min(...shape.map(p => p[0])), Math.min(...shape.map(p => p[1])), Math.max(...shape.map(p => p[0])), Math.max(...shape.map(p => p[1]))];
+const areaOf = (shape: Point[]) => Math.abs(shape.reduce((sum, [x, y], i) => { const [u, v] = shape[(i + 1) % shape.length]; return sum + x * v - u * y; }, 0)) / 2;
+const past = (p: Point, { n, at }: Side) => p[0] * n[0] + p[1] * n[1] - at;
+const across = ({ n, at }: Side): Side => ({ n: [-n[0], -n[1]], at: -at });
+/** The piece of a shape on one side of a line. */
+function clip(shape: Point[], side: Side): Point[] {
+    return shape.flatMap((p, i) => {
+        const q = shape[(i + 1) % shape.length], a = past(p, side), b = past(q, side);
+        const kept: Point[] = a <= 1e-6 ? [p] : [];
+        if ((a < -1e-6 && b > 1e-6) || (a > 1e-6 && b < -1e-6)) kept.push([p[0] + (q[0] - p[0]) * a / (a - b), p[1] + (q[1] - p[1]) * a / (a - b)]);
+        return kept;
+    });
+}
+/** What is left of a box within a shape. */
+const within = (shape: Point[], [l, t, r, b]: ImageBox) => [{ n: [-1, 0], at: -l }, { n: [0, -1], at: -t }, { n: [1, 0], at: r }, { n: [0, 1], at: b }].reduce((left, side) => clip(left, side as Side), shape);
+/** The sides of a shape, each as the line it lies on; the shape is on the near side of all of them. */
+const sidesOf = (shape: Point[]): Side[] => shape.flatMap((p, i) => {
+    const q = shape[(i + 1) % shape.length], long = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (long < 1e-6) return [];
+    const n: Point = [(q[1] - p[1]) / long, (p[0] - q[0]) / long];
+    return [{ n, at: p[0] * n[0] + p[1] * n[1] }];
+});
+
+/** What a picture is taken to be drawn at until it is measured. */
+export const sizeOf = (drawn: Drawn, shape = 1) => (drawn && drawn.w > 0 && drawn.h > 0 ? { w: drawn.w, h: drawn.h } : { w: 360, h: 360 * shape });
+
 /**
- * The boxes with none running into another, as soap bubbles meet: two that
- * would cross get one wall between them, on the side where they lose least,
- * and each gives up the same share of itself, so the larger one yields more
- * and neither loses over half to the other. A part that lies inside another stays
- * there whole; where their lines would run side by side they run as one.
+ * The line around each part, with none running into another, as soap bubbles
+ * meet. Two boxes that cross at a corner are parted along the straight line
+ * between the two points where they cross, so each gives up a corner of
+ * itself and keeps the rest. Where that would take much more of one than a
+ * wall straight across takes of both, they get the wall. A part that lies
+ * inside another stays there; where their lines would run side by side they
+ * run as one.
  *
- * A wall is a line both boxes draw in the same place, half of it on each
- * side, so it is one line at every zoom.
+ * Each box keeps its own side of the line that parts it from another, so what
+ * is drawn there is one line, at every zoom, and a third box cannot undo it.
  */
 export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outline[] {
-    const air = markAir(line);
-    const edge = (b: ImageBox): ImageBox => [b[0] < AT_EDGE, b[1] < AT_EDGE, b[2] > 1 - AT_EDGE, b[3] > 1 - AT_EDGE].map(at => (at ? 0 : line + air)) as ImageBox;
-    if (!drawn || drawn.w <= 0 || drawn.h <= 0) return given.map(box => ({ box, out: edge(box) }));
-    const size = [drawn.w, drawn.h, drawn.w, drawn.h];
-    const parts = given.map(box => ({ px: box.map((v, k) => v * size[k]) as ImageBox, out: edge(box) }));
-    type Part = typeof parts[number];
+    const { w, h } = sizeOf(drawn);
+    const parts = given.map(b => [b[0] * w, b[1] * h, b[2] * w, b[3] * h] as ImageBox);
+    // Around the part, never over it; at the picture's edge, on the picture.
+    const off = line / 2 + markAir(line);
+    const on = (v: number, most: number) => Math.max(line / 2, Math.min(most - line / 2, v));
+    const boxes = parts.map(b => [on(b[0] - off, w), on(b[1] - off, h), on(b[2] + off, w), on(b[3] + off, h)] as ImageBox);
     /** Parts of parts: their pairs are never cut apart. */
-    const inside = parts.map((a, i) => parts.map((b, j) => i !== j && shared(a.px, b.px) >= PART_OF * area(a.px) && (area(a.px) < area(b.px) || (area(a.px) === area(b.px) && i > j))));
-    for (const [i, a] of parts.entries()) for (const [j, b] of parts.entries()) {
-        if (!inside[i][j]) continue;
-        for (const k of [0, 1, 2, 3]) {
-            const within = k < 2 ? a.px[k] - b.px[k] : b.px[k] - a.px[k];
-            if (within < a.out[k] + NEAR) { a.px[k] = b.px[k]; a.out[k] = b.out[k]; }
+    const inside = parts.map((a, i) => parts.map((b, j) => i !== j && shared(a, b) >= PART_OF * area(a) && (area(a) < area(b) || (area(a) === area(b) && i > j))));
+    const each = (what: (i: number, j: number) => void) => { for (let i = 0; i < parts.length; i++) for (let j = 0; j < parts.length; j++) if (i !== j) what(i, j); };
+    each((i, j) => {
+        if (!inside[i][j]) return;
+        for (const k of [0, 1, 2, 3]) if ((k < 2 ? boxes[i][k] - boxes[j][k] : boxes[j][k] - boxes[i][k]) < line + NEAR) boxes[i][k] = boxes[j][k];
+    });
+    // Apart, but with their lines touching: one line midway.
+    each((i, j) => {
+        if (inside[i][j] || inside[j][i]) return;
+        const a = boxes[i], b = boxes[j];
+        for (const k of [0, 1]) {
+            const gap = b[k] - a[k + 2], o = 1 - k;
+            if (gap > 0 && gap < line + NEAR && a[o] < b[o + 2] && b[o] < a[o + 2]) a[k + 2] = b[k] = a[k + 2] + gap / 2;
         }
-    }
-    /** How far `a`'s outline runs past the start of `b`'s, along x (0) or y (1). Two sides that are walls touch, and no more. */
-    const past = (a: Part, b: Part, k: number) => (a.px[k + 2] - b.px[k] < 0.01 && a.out[k + 2] === line / 2 && b.out[k] === line / 2 ? -Infinity : a.px[k + 2] + a.out[k + 2] - b.px[k] + b.out[k] + NEAR);
-    // A wall can move a box onto a third one's line: looked at again until nothing moves.
-    for (let pass = 0, moved = true; moved && pass < 6; pass++) {
-        moved = false;
-        for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
-            if (inside[i][j] || inside[j][i]) continue;
-            const a = parts[i], b = parts[j];
-            if ([0, 1].some(k => past(a, b, k) <= 0 || past(b, a, k) <= 0)) continue;
-            // The four ways to part them, by the share each would lose.
-            const [cut] = [0, 1].flatMap(k => [[a, b], [b, a]].map(([p, q]) => {
-                const wide = p.px[k + 2] - p.px[k], other = q.px[k + 2] - q.px[k];
-                return { p, q, k, wide, share: (p.px[k + 2] - q.px[k]) / Math.max(1e-6, wide + other) };
-            })).sort((x, y) => x.share - y.share);
-            // Apart already, only their lines met: the wall stands midway. Later
-            // no box grows again, or a third one's wall would move for ever.
-            if (cut.share > 0) cut.p.px[cut.k + 2] = cut.q.px[cut.k] = cut.p.px[cut.k + 2] - cut.share * cut.wide;
-            else if (pass === 0) cut.p.px[cut.k + 2] = cut.q.px[cut.k] = (cut.p.px[cut.k + 2] + cut.q.px[cut.k]) / 2;
-            cut.p.out[cut.k + 2] = cut.q.out[cut.k] = line / 2;
-            moved = true;
+    });
+    const shapes = boxes.map(cornersOf);
+    const cuts: Side[][] = boxes.map(() => []);
+    for (let i = 0; i < shapes.length; i++) for (let j = i + 1; j < shapes.length; j++) {
+        if (inside[i][j] || inside[j][i]) continue;
+        const p = shapes[i], q = shapes[j];
+        const both = sidesOf(q).reduce(clip, p);
+        if (both.length < 3 || areaOf(both) < 0.5) continue;
+        const ways: { side: Side; less: number }[] = [];
+        // Where the two lines meet: on the edge of both.
+        const onEdge = (c: Point, sides: Side[]) => sides.some(s => Math.abs(past(c, s)) < 0.01);
+        const meet = both.filter((c, k) => onEdge(c, sidesOf(p)) && onEdge(c, sidesOf(q)) && both.findIndex(d => Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.1) === k);
+        if (meet.length < 4) for (const [k, c] of meet.entries()) for (const d of meet.slice(k + 1)) {
+            for (const side of sidesOf([c, d])) ways.push({ side, less: CORNER_FIRST });
         }
-    }
-    // A wall cut into the box a part lies in: the part ends there too, or
-    // begins there where most of it is on the far side.
-    for (const [i, a] of parts.entries()) for (const [j, b] of parts.entries()) {
-        if (!inside[i][j]) continue;
-        const stays = shared(a.px, b.px) >= area(a.px) / 2;
-        for (const k of [0, 1, 2, 3]) {
-            const past = k < 2 ? b.px[k] - a.px[k] : a.px[k] - b.px[k];
-            const side = stays ? k : (k + 2) % 4;
-            if (b.out[k] !== line / 2 || past <= (stays ? -NEAR : 0)) continue;
-            // Wholly on the far side already: nothing to end.
-            if (!stays && (k < 2 ? a.px[side] <= b.px[k] : a.px[side] >= b.px[k])) continue;
-            a.px[side] = b.px[k];
-            a.out[side] = line / 2;
+        // Straight across, each losing the same share of its width or height.
+        const a = boundsOf(p), b = boundsOf(q);
+        for (const k of [0, 1]) for (const [l, r, turn] of [[a, b, false], [b, a, true]] as const) {
+            const wide = l[k + 2] - l[k], cut: Side = { n: k ? [0, 1] : [1, 0], at: l[k + 2] - wide * (l[k + 2] - r[k]) / (wide + r[k + 2] - r[k]) };
+            ways.push({ side: turn ? across(cut) : cut, less: 0 });
         }
+        const lost = (shape: Point[], side: Side, k: number) => 1 - areaOf(clip(shape, side)) / Math.max(1e-6, area(boxes[k]));
+        const [{ side }] = ways.map(({ side, less }) => ({ side, cost: Math.max(lost(p, side, i), lost(q, across(side), j)) - less })).sort((x, y) => x.cost - y.cost);
+        shapes[i] = clip(p, side);
+        shapes[j] = clip(q, across(side));
+        cuts[i].push(side);
+        cuts[j].push(across(side));
     }
-    return parts.map(({ px, out }) => ({ box: px.map((v, k) => v / size[k]) as ImageBox, out }));
+    // The box a part lies in was cut: the part ends there too, or begins there
+    // where most of it is on the far side.
+    each((i, j) => {
+        if (!inside[i][j]) return;
+        for (const cut of cuts[j]) {
+            const side = areaOf(clip(shapes[i], cut)) >= areaOf(shapes[i]) / 2 ? cut : across(cut);
+            shapes[i] = clip(shapes[i], side);
+        }
+    });
+    return shapes.map(shape => shape.map(([x, y]): Point => [x / w, y / h]));
+}
+
+/** How far from a corner its curve begins, in px: a corner of the box, and a softer one where it was cut. */
+const ROUND = 7;
+const SOFT = 16;
+/** An outline as an SVG path on a picture `w` by `h`, its corners rounded. */
+export function outlinePath(outline: Outline, { w, h }: { w: number; h: number }): string {
+    // Corners a hair apart are one.
+    const at = outline.map(([x, y]): Point => [x * w, y * h]).filter((p, i, all) => { const q = all[(i + 1) % all.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.5; });
+    const show = ([x, y]: Point) => `${+x.toFixed(2)} ${+y.toFixed(2)}`;
+    return at.map((p, i) => {
+        const before = at[(i + at.length - 1) % at.length], after = at[(i + 1) % at.length];
+        const long = [before, after].map(q => Math.hypot(q[0] - p[0], q[1] - p[1]));
+        const square = Math.abs((before[0] - p[0]) * (after[0] - p[0]) + (before[1] - p[1]) * (after[1] - p[1])) < 0.01 * long[0] * long[1];
+        const [from, to] = [before, after].map((q, k): Point => { const share = Math.min(square ? ROUND : SOFT, long[k] / 2) / long[k]; return [p[0] + (q[0] - p[0]) * share, p[1] + (q[1] - p[1]) * share]; });
+        return `${i ? 'L' : 'M'}${show(from)}Q${show(p)} ${show(to)}`;
+    }).join('') + 'Z';
 }
 
 /**
@@ -117,6 +173,9 @@ const LABEL_GAP = 1;
 const LABELS_APART = 3;
 /** A label moved along its box still stands over this much of it. */
 const HOLDS = 8;
+/** A name this near the line (px) is seen to belong to it; one that hangs where a corner was cut off does not. */
+const LEAN = 5;
+const OFF_LINE = 3000;
 /** What hiding a whole part costs a label's place, in px of picture covered. */
 const PART_HIDDEN = 1500;
 /** Touching another part's box, or another name, at all: worse than any place that does not. */
@@ -169,13 +228,26 @@ export const guessedWidth = (label: string) => [...label].reduce((sum, c) => sum
  * standing where the picture shows the least (`detail`, see `detailOf`).
  * `rem` is the page's text size (16 px, times the interface scale): labels grow with it.
  */
-export function labelSpots(marks: ImageMark[], size: Drawn, { rem = 16, widthOf = guessedWidth, high = LABEL_PX, outs, detail }: { rem?: number; widthOf?: (label: string) => number; high?: number; outs?: ImageBox[]; detail?: Detail | null } = {}): LabelSpot[] {
+export function labelSpots(marks: ImageMark[], size: Drawn, { rem = 16, widthOf = guessedWidth, high = LABEL_PX, line = 3, outlines, detail }: { rem?: number; widthOf?: (label: string) => number; high?: number; line?: number; outlines?: Outline[]; detail?: Detail | null } = {}): LabelSpot[] {
     // Measured in the label's own terms, so its numbers hold at every text size.
     const k = 16 / rem;
     const drawn = size && { w: size.w * k, h: size.h * k };
     if (!drawn || drawn.w <= 0 || drawn.h <= 0) return marks.map(({ box }) => ({ v: box[1] < 0.08 ? 'top' : 'above', h: box[0] > 0.5 ? 'right' : 'left', slid: '0rem', max: '16rem' }));
-    const boxes = marks.map(({ box }): ImageBox => [box[0] * drawn.w, box[1] * drawn.h, box[2] * drawn.w, box[3] * drawn.h]);
-    const lines = boxes.map((b, i): ImageBox => { const o = outs?.[i] ?? [3, 3, 3, 3]; return [b[0] - o[0] * k, b[1] - o[1] * k, b[2] + o[2] * k, b[3] + o[3] * k]; });
+    const shapes = (outlines ?? joinMarks(marks.map(m => m.box), size, line)).map(o => o.map(([x, y]): Point => [x * drawn.w, y * drawn.h]));
+    const boxes = shapes.map(boundsOf);
+    const half = line / 2 * k;
+    const lines = boxes.map((b): ImageBox => [b[0] - half, b[1] - half, b[2] + half, b[3] + half]);
+    /** How much of a place lies on a part, its line included. */
+    const covers = ([l, t, r, b]: ImageBox, j: number) => areaOf(within(shapes[j], [l - half, t - half, r + half, b + half]));
+    /** How much of the line a name leans on: where a corner was cut off there is none. */
+    const holds = (place: ImageBox, j: number) => {
+        const near = within(shapes[j], [place[0] - LEAN, place[1] - LEAN, place[2] + LEAN, place[3] + LEAN]);
+        if (near.length < 3) return 0;
+        const n = boundsOf(near);
+        return Math.max(Math.min(n[2], place[2]) - Math.max(n[0], place[0]), Math.min(n[3], place[3]) - Math.max(n[1], place[1]));
+    };
+    const cut = shapes.map((s, i) => areaOf(s) < area(boxes[i]) - 1);
+    const inHost = shapes.map(a => shapes.map(b => areaOf(sidesOf(b).reduce(clip, a)) >= 0.99 * areaOf(a)));
     const room = high + 6;
     const between: ImageBox = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])) - room, Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3])) + room];
     // Every place each label could take, with what it covers whatever the others do.
@@ -193,9 +265,10 @@ export function labelSpots(marks: ImageMark[], size: Drawn, { rem = 16, widthOf 
             if (off && !within) return;
             const place: ImageBox = [x, y, x + w, y + high];
             // By the share of a part it hides: a corner of a large one matters less than all of a small one.
-            const cost = boxes.reduce((sum, b, j) => sum + PART_HIDDEN * shared(place, b) / Math.max(1, area(b))
+            const cost = boxes.reduce((sum, _, j) => sum + PART_HIDDEN * covers(place, j) / Math.max(1, areaOf(shapes[j]))
                 // On the box its part lies inside, a name may stand: better there than on the part itself.
-                + (j !== i && shared(place, lines[j]) > 0 ? (shared(boxes[i], b) >= 0.99 * area(boxes[i]) ? ON_WHOLE : ON_BOX) : 0), 0)
+                + (j !== i && covers(place, j) > 0 ? (inHost[i][j] ? ON_WHOLE : ON_BOX) : 0), 0)
+                + (cut[i] && holds(place, i) < HOLDS ? OFF_LINE : 0)
                 + shared(place, between) / 4
                 + (detail ? ON_DETAIL * detail([place[0] / drawn.w - AROUND, place[1] / drawn.h - AROUND, place[2] / drawn.w + AROUND, place[3] / drawn.h + AROUND]) : 0)
                 // Words cut short cost as much as what they would have covered.

@@ -452,12 +452,11 @@ section('6. the arithmetic of it');
     const w = 357, h = 238;
     /** What stands on the picture, in px: the parts, their lines' outsides and their names. Worked out here from what is drawn, not with the module's own sums. */
     const laid = (marks, w, h, rem = 16) => {
-        const px = [w, h, w, h];
         const line = Math.min(...marks.map(m => P.markLine(m.box, { w, h })));
         const outlines = P.joinMarks(marks.map(m => m.box), { w, h }, line);
-        const spots = P.labelSpots(marks.map((m, i) => ({ ...m, box: outlines[i].box })), { w, h }, { rem, outs: outlines.map(o => o.out) });
-        const inner = outlines.map(o => o.box.map((v, k) => v * px[k]));
-        const outer = inner.map((b, i) => b.map((v, k) => v + (k < 2 ? -1 : 1) * outlines[i].out[k]));
+        const spots = P.labelSpots(marks, { w, h }, { rem, line, outlines });
+        const shapes = outlines.map(o => o.map(([x, y]) => [x * w, y * h]));
+        const outer = shapes.map(o => [0, 1].map(k => Math.min(...o.map(p => p[k])) - line / 2).concat([0, 1].map(k => Math.max(...o.map(p => p[k])) + line / 2)));
         const names = spots.map((s, i) => {
             const [l, t, r, b] = outer[i], slid = parseFloat(s.slid) * rem;
             const wide = Math.min((marks[i].label.length * 6 + 12) * rem / 16, 16 * rem, parseFloat(s.max.split(',')[1]) * rem), high = 20 * rem / 16;
@@ -465,8 +464,16 @@ section('6. the arithmetic of it');
             const y = s.v === 'above' ? t - 1 - high : s.v === 'below' ? b + 1 : s.v === 'top' ? t : b - high;
             return [x, y, x + wide, y + high];
         });
-        return { line, inner, outer, names, spots };
+        return { line, shapes, outer, names, spots };
     };
+    /** How deep a point lies inside a shape, in px: below 0 outside it. */
+    const depth = ([x, y], shape) => Math.min(...shape.map(([ax, ay], i) => { const [bx, by] = shape[(i + 1) % shape.length]; return ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.max(1e-9, Math.hypot(bx - ax, by - ay)); }));
+    /** The points of a grid over a box: looked at one by one, whatever the module's own sums say. */
+    const points = ([l, t, r, b], step) => { const all = []; for (let y = t; y <= b; y += Math.min(step, (b - t) / 3 || 1)) for (let x = l; x <= r; x += Math.min(step, (r - l) / 3 || 1)) all.push([x, y]); return all; };
+    /** How far one shape reaches into the other at most, in px. */
+    const into = (a, b, step = 4) => { const box = [0, 1].map(k => Math.min(...a.map(p => p[k]))).concat([0, 1].map(k => Math.max(...a.map(p => p[k])))); return Math.max(...[...points(box, step), ...a].map(p => Math.min(depth(p, a), depth(p, b)))); };
+    /** A name lies on a part's line or in it. */
+    const onPart = (name, shape, line) => points(name, 3).some(p => depth(p, shape) > -line / 2 + 0.6);
     const rects = laid(parts, w, h).names;
     const meet = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
     const boxes = parts.map(p => p.box.map((v, k) => v * (k % 2 ? h : w)));
@@ -495,26 +502,39 @@ section('6. the arithmetic of it');
     const bird = long;
     const close = (a, b) => Math.abs(a - b) < 0.01;
     for (const [bw, bh, rem] of [[351, 234, 16], [357, 238, 16], [351, 234, 24], [284, 189, 24], [720, 480, 16]]) {
-        const { line, outer, names } = laid(bird, bw, bh, rem);
-        const pairs = [[0, 1], [0, 2], [1, 2]];
-        const deep = pairs.map(([i, j]) => Math.min(Math.min(outer[i][2], outer[j][2]) - Math.max(outer[i][0], outer[j][0]), Math.min(outer[i][3], outer[j][3]) - Math.max(outer[i][1], outer[j][1])));
-        ok(`three parts close together, ${bw} px wide at ${rem}: their lines meet in one or stand apart`, deep.every(d => d < 0 || close(d, line)), JSON.stringify(deep));
+        const { line, shapes, names } = laid(bird, bw, bh, rem);
+        const deep = [[0, 1], [0, 2], [1, 2]].map(([i, j]) => into(shapes[i], shapes[j], 1));
+        ok(`three parts close together, ${bw} px wide at ${rem}: none runs into another`, deep.every(d => d < 0.3), JSON.stringify(deep));
         ok('…no name lies on another name', names.every((n, i) => names.every((o, j) => i === j || !meet(n, o))), JSON.stringify(names));
         // At 150% on a phone the longest name is over half the photo's width: it has no place clear of every line.
-        if (rem === 16) ok('…nor on another part\'s line', names.every((n, i) => outer.every((o, j) => i === j || !meet(n, o))), JSON.stringify({ names, outer }));
+        if (rem === 16) ok('…nor on another part\'s line', names.every((n, i) => shapes.every((o, j) => i === j || !onPart(n, o, line))), JSON.stringify({ names, shapes }));
     }
-    const join = (boxes, w = 400, h = 400) => P.joinMarks(boxes, { w, h }, 3);
-    const [wideOne, smallOne] = join([[0.1, 0.1, 0.5, 0.5], [0.4, 0.1, 0.6, 0.5]]);
-    ok('two boxes that cross share one wall, the larger giving up more', close(wideOne.box[2], smallOne.box[0]) && close(wideOne.box[2], 0.5 - 0.1 * 0.4 / 0.6) && wideOne.out[2] === 1.5 && smallOne.out[0] === 1.5, JSON.stringify([wideOne, smallOne]));
-    ok('they part where they lose least, and keep their other sides', close(wideOne.box[3], 0.5) && close(smallOne.box[3], 0.5) && close(smallOne.box[2], 0.6));
+    // In px on a picture 400 by 400, each shape's corners.
+    const join = boxes => P.joinMarks(boxes, { w: 400, h: 400 }, 3).map(o => o.map(p => p.map(v => v * 400)));
+    const has = (shape, x, y) => shape.some(p => close(p[0], x) && close(p[1], y));
+    const spans = shape => [0, 1].map(k => Math.min(...shape.map(p => p[k]))).concat([0, 1].map(k => Math.max(...shape.map(p => p[k]))));
+    const isBox = (shape, box) => shape.length === 4 && spans(shape).every((v, k) => close(v, box[k]));
+    // The line runs 1.5 px outside the part, so its outside ends 3 px from it.
+    const [upper, lower] = join([[0.1, 0.1, 0.5, 0.5], [0.4, 0.4, 0.8, 0.9]]);
+    ok('two boxes that cross at a corner are parted between the points where they cross', [upper, lower].every(s => s.length === 5 && has(s, 201.5, 158.5) && has(s, 158.5, 201.5)), JSON.stringify([upper, lower]));
+    ok('…so each gives up a corner and keeps its full size', [[38.5, 38.5, 201.5, 201.5], [158.5, 158.5, 321.5, 361.5]].every((b, i) => spans([upper, lower][i]).every((v, k) => close(v, b[k]))), JSON.stringify([spans(upper), spans(lower)]));
+    const [left, right] = join([[0.1, 0.1, 0.5, 0.5], [0.4, 0.1, 0.6, 0.5]]);
+    ok('side by side they share one straight wall, the larger giving up more', close(spans(left)[2], spans(right)[0]) && left.length === 4 && right.length === 4 && 201.5 - spans(left)[2] > spans(right)[0] - 158.5, JSON.stringify([left, right]));
     const apart = [[0.1, 0.1, 0.3, 0.3], [0.5, 0.5, 0.7, 0.7]];
-    ok('boxes that do not meet are left as they were marked', join(apart).every((o, i) => o.box.every((v, k) => close(v, apart[i][k])) && o.out.every(v => v === 3)));
+    ok('boxes that do not meet are drawn whole, around their parts', join(apart).every((o, i) => isBox(o, apart[i].map((v, k) => v * 400 + (k < 2 ? -1.5 : 1.5)))));
+    const [near, next] = join([[0.1, 0.1, 0.3, 0.3], [0.305, 0.1, 0.5, 0.3]]);
+    ok('two whose lines would touch share one midway', close(spans(near)[2], 121) && close(spans(next)[0], 121), JSON.stringify([near, next]));
     const [whole, part] = join([[0.1, 0.1, 0.8, 0.8], [0.3, 0.3, 0.5, 0.5]]);
-    ok('a part of a part stays inside it, both whole', close(whole.box[0], 0.1) && close(whole.box[2], 0.8) && close(part.box[0], 0.3) && close(part.box[2], 0.5));
+    ok('a part of a part stays inside it, both whole', isBox(whole, [38.5, 38.5, 321.5, 321.5]) && isBox(part, [118.5, 118.5, 201.5, 201.5]));
     const [round, flush] = join([[0.1, 0.1, 0.8, 0.8], [0.105, 0.3, 0.5, 0.5]]);
-    ok('…and where their lines would run side by side they run as one', close(flush.box[0], round.box[0]) && close(flush.box[2], 0.5), JSON.stringify([round, flush]));
+    ok('…and where their lines would run side by side they run as one', close(spans(flush)[0], spans(round)[0]) && close(spans(flush)[2], 201.5), JSON.stringify([round, flush]));
+    ok('at the photo\'s edge the line stays on the photo', close(spans(join([[0, 0.5, 0.2, 1]])[0])[0], 1.5) && close(spans(join([[0, 0.5, 0.2, 1]])[0])[3], 398.5));
+    // Drawn: on the line between the corners, rounded at each, the cut ones softer.
+    const drawnPath = P.outlinePath(upper.map(p => p.map(v => v / 400)), { w: 400, h: 400 });
+    const curves = [...drawnPath.matchAll(/[ML]([\d.]+) ([\d.]+)Q([\d.]+) ([\d.]+)/g)].map(m => m.slice(1).map(Number)).map(([x, y, u, v]) => Math.hypot(x - u, y - v));
+    ok('every corner is rounded, those of a cut more', curves.length === 5 && drawnPath.endsWith('Z') && curves.filter(d => close(d, 7)).length === 3 && curves.filter(d => d > 12).length === 2, drawnPath);
     const nestedIn = laid([{ box: [0.36, 0.15, 0.62, 0.85], label: 'the whole bird' }, { box: [0.53, 0.185, 0.59, 0.31], label: 'black nape' }], 357, 238);
-    ok('the name of a part of a part does not lie on that part', !meet(nestedIn.names[1], nestedIn.inner[1]) && !meet(nestedIn.names[1], nestedIn.names[0]), JSON.stringify(nestedIn));
+    ok('the name of a part of a part does not lie on that part', !onPart(nestedIn.names[1], nestedIn.shapes[1], nestedIn.line) && !meet(nestedIn.names[1], nestedIn.names[0]), JSON.stringify(nestedIn));
     // A picture plain but for its middle: the name stands on the plain part, not over what is shown.
     const dots = Uint8ClampedArray.from({ length: 96 * 64 * 4 }, (_, i) => { const x = (i >> 2) % 96, y = Math.floor((i >> 2) / 96); return i % 4 === 3 ? 255 : x > 48 && y > 20 && y < 44 && (x + y) % 2 ? 0 : 200; });
     const detail = P.detailOf(dots, 96, 64);
@@ -526,7 +546,7 @@ section('6. the arithmetic of it');
     const chance = () => { at = at + 0x6D2B79F5 | 0; let t = Math.imul(at ^ at >>> 15, 1 | at); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
     const size = b => (b[2] - b[0]) * (b[3] - b[1]);
     const common = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
-    const bad = { nested: [], boxes: [], names: [], off: [] };
+    const bad = { nested: [], boxes: [], names: [], off: [], gone: [] };
     let crossing = 0;
     for (let n = 0; n < 3000; n++) {
         const w = 300 + chance() * 600, h = w * (0.55 + chance() * 0.8), rem = chance() < 0.25 ? 24 : 16, cx = 0.2 + chance() * 0.6, cy = 0.2 + chance() * 0.6;
@@ -535,7 +555,8 @@ section('6. the arithmetic of it');
             const x = Math.max(0, Math.min(1 - bw, cx + (chance() - 0.5) * 0.5 - bw / 2)), y = Math.max(0, Math.min(1 - bh, cy + (chance() - 0.5) * 0.5 - bh / 2));
             return { box: [x, y, x + bw, y + bh], label: 'x'.repeat(3 + Math.floor(chance() * 18)) };
         });
-        const { line, inner, outer, names } = laid(marks, w, h, rem);
+        const { line, shapes, names } = laid(marks, w, h, rem);
+        for (const s of shapes) if (s.length < 3 || !(s.reduce((sum, [x, y], i) => sum + x * s[(i + 1) % s.length][1] - y * s[(i + 1) % s.length][0], 0) / 2 > 60)) bad.gone.push({ marks, w, h });
         for (let i = 0; i < marks.length; i++) {
             const m = names[i];
             if (m[0] < -1 || m[1] < -1 || m[2] > w + 1 || m[3] > h + 1) bad.off.push({ marks, w, h, rem });
@@ -545,17 +566,17 @@ section('6. the arithmetic of it');
                 const a = marks[i].box, b = marks[j].box, both = common(a, b);
                 if (both >= 0.85 * Math.min(size(a), size(b))) {
                     // A part of a part: inside its box, or beside it where a third one's wall runs between.
-                    const small = size(a) < size(b) ? i : j, large = small === i ? j : i, s = inner[small], l = inner[large];
-                    if (common(s, l) > 0.01 && common(s, l) < size(s) - 0.01) bad.nested.push({ marks, w, h });
+                    const small = size(a) < size(b) ? i : j, large = small === i ? j : i;
+                    if (into(shapes[small], shapes[large]) > 0.5 && shapes[small].some(p => depth(p, shapes[large]) < -0.5)) bad.nested.push({ marks, w, h });
                     continue;
                 }
                 if (both > 0) crossing++;
-                const over = Math.min(Math.min(outer[i][2], outer[j][2]) - Math.max(outer[i][0], outer[j][0]), Math.min(outer[i][3], outer[j][3]) - Math.max(outer[i][1], outer[j][1]));
-                if (over > line + 0.01 || (common(inner[i], inner[j]) > 0.01)) bad.boxes.push({ marks, w, h });
+                if (into(shapes[i], shapes[j]) > 0.5) bad.boxes.push({ marks, w, h });
             }
         }
     }
     ok('of three thousand made-up pictures none has a box running into another', crossing > 500 && !bad.boxes.length, `${crossing} crossed as marked; ${bad.boxes.length} ${JSON.stringify(bad.boxes[0])}`);
+    ok('…none a part with nothing left of it', !bad.gone.length, `${bad.gone.length} ${JSON.stringify(bad.gone[0])}`);
     ok('…none a part of a part sticking out of it', !bad.nested.length, `${bad.nested.length} ${JSON.stringify(bad.nested[0])}`);
     ok('…none a name on another name', !bad.names.length, `${bad.names.length} ${JSON.stringify(bad.names[0])}`);
     ok('…and none a name off the picture', !bad.off.length, `${bad.off.length} ${JSON.stringify(bad.off[0])}`);
@@ -579,18 +600,17 @@ section('7. boxed parts');
     const draw = marks => renderToStaticMarkup(React.createElement(P.MarkedImage, { src: '/x', width: 600, height: 400, maxHeight: '18rem', marks }));
     const count = html => (html.match(/data-marked-box/g) || []).length;
     const one = draw([{ box: [0.1, 0.2, 0.3, 0.6], label: 'red patch' }]);
-    ok('a box stands at its share of the photo, with its words', count(one) === 1 && /left:10%;top:20%;width:calc\((?:20|19\.9+\d*)% \* var\(--mark-zoom, 1\) \+ 0px\)/.test(one) && one.includes('red patch'), one);
-    ok('one part dims the rest; several do not dim each other', /9999px/.test(one) && !/9999px/.test(draw([{ box: [0, 0, 0.2, 0.2] }, { box: [0.5, 0.5, 0.7, 0.7] }])));
-    // The line is outside the part, so it hides none of it; only at the photo's edge has it no room there.
-    ok('the line runs around the part', /translate\(-3px, -3px\)/.test(one) && /box-content/.test(one), one);
-    ok('at the photo\'s edge it stays on the photo', /translate\((?:-?0)px, -3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])) && /\+ -3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])), draw([{ box: [0, 0.5, 0.2, 0.7] }]));
-    ok('no width in it is divided by the zoom: a browser draws none thinner than a pixel', !/px \/ var\(--mark-zoom/.test(one), one);
+    // 600 by 400 is drawn at 360 by 240 until measured: the part is 36 to 108 by 48 to 144, its line 1.5 px outside.
+    const corners = html => [...html.matchAll(/data-marked-box="true" d="([^"]+)"/g)].map(m => [...m[1].matchAll(/Q([\d.]+) ([\d.]+)/g)].map(q => [Number(q[1]), Number(q[2])]));
+    ok('a box stands at its share of the photo, with its words', count(one) === 1 && /viewBox="0 0 360 240"/.test(one) && JSON.stringify(corners(one)) === '[[[34.5,46.5],[109.5,46.5],[109.5,145.5],[34.5,145.5]]]' && one.includes('red patch'), one);
+    ok('one part dims the rest; several do not dim each other', /data-marked-dim/.test(one) && !/data-marked-dim/.test(draw([{ box: [0, 0, 0.2, 0.2] }, { box: [0.5, 0.5, 0.7, 0.7] }])));
+    ok('the line keeps its width on the screen at every zoom', /stroke-width:calc\(3px \/ var\(--mark-zoom, 1\)\)/.test(one), one);
     ok('a tiny part gets the thinner line', P.markLine([0.5, 0.5, 0.55, 0.6], { w: 358, h: 236 }) === 2 && P.markLine([0.1, 0.1, 0.6, 0.6], { w: 358, h: 236 }) === 3 && P.markLine([0.1, 0.1, 0.6, 0.6], null) === 3);
     // A wide photo in a 600px frame: 5% of it is a small part, 40% is not.
     const mixed = draw([{ box: [0.5, 0.5, 0.55, 0.6] }, { box: [0.1, 0.1, 0.5, 0.5] }]);
-    const drawnMixed = [...mixed.matchAll(/border-width:(\d)px;padding:(\d)/g)].map(m => m[1] + '/' + m[2]);
-    ok('one picture has one line weight', drawnMixed.length === 2 && drawnMixed[0] === drawnMixed[1], JSON.stringify(drawnMixed));
-    ok('the line has a white rim, seen on a dark photo', /box-shadow:0 0 0 1px rgba\(255, ?255, ?255/.test(one), one);
+    const drawnMixed = [...mixed.matchAll(/data-marked-box[^>]*stroke-width:calc\((\d)px/g)].map(m => m[1]);
+    ok('one picture has one line weight', drawnMixed.length === 2 && drawnMixed[0] === '2' && drawnMixed[1] === '2', JSON.stringify(drawnMixed));
+    ok('the line has a white rim, seen on a dark photo, under every line', /stroke="rgba\(255,255,255,0\.9\)" style="stroke-width:calc\(5px/.test(one) && mixed.lastIndexOf('rgba(255,255,255') < mixed.indexOf('data-marked-box'), mixed);
     const crossed = draw([{ box: [0.1, 0.2, 0.3, 0.6], label: 'first' }, { box: [0.3, 0.2, 0.5, 0.6], label: 'second' }]);
     ok('every name lies over every line: none runs through another part\'s name', count(crossed) === 2 && crossed.lastIndexOf('data-marked-box') < crossed.indexOf('>first<') && crossed.indexOf('>first<') < crossed.indexOf('>second<'), crossed);
     ok('a name hides with its photo: nothing in the frame sets its own visibility', !/class="[^"]*\b(?:in)?visible\b/.test(crossed) && !/visibility/.test(crossed), crossed);
