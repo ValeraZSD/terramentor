@@ -1,3 +1,4 @@
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { SettingNote } from '../ui/SettingRow';
 
 /**
@@ -9,7 +10,8 @@ import { SettingNote } from '../ui/SettingRow';
  * The facts are neither carded nor framed: the opened row is already the
  * block, and even a hairline frame inside it read as a box in a box. They sit
  * on the block's own text edge; a hairline only parts the facts from what
- * follows them.
+ * follows them. On a narrow card the action goes under its precondition and
+ * fills that line (`ActionLine`).
  */
 export function TuningBlock({ title, note, actions, hint, result, children }: {
     title: React.ReactNode;
@@ -27,8 +29,8 @@ export function TuningBlock({ title, note, actions, hint, result, children }: {
                 {children}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="min-w-0 flex-1 basis-48 text-sm text-slate-500 dark:text-slate-400">{hint}</p>
-                <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>
+                <p className={`${ACTION_LINE_TEXT} text-sm text-slate-500 dark:text-slate-400`}>{hint}</p>
+                <ActionLine>{actions}</ActionLine>
             </div>
             {result && <div className="mt-2 text-sm text-slate-600 dark:text-slate-300">{result}</div>}
         </section>

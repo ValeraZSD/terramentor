@@ -6,6 +6,7 @@ import { useStore } from '../store';
 import type { ConnectedDevice, PairingOffer, ServeProblem } from '../types';
 import { uiLocale } from '../utils/locale';
 import { Button, ButtonLink } from './ui/Button';
+import ActionLine from './ui/ActionLine';
 import Switch from './ui/Switch';
 import { PasswordInput } from './ui/Field';
 import { GROUP_CAPTION, SettingRow } from './ui/SettingRow';
@@ -177,11 +178,8 @@ export default function OtherDevices({ active }: { active: boolean }) {
         : '';
 
     return (
-        <section className="mb-8">
-            <h2 className={`${GROUP_CAPTION} flex items-center gap-2`}>
-                <Smartphone className="w-4 h-4 text-accent-fg" aria-hidden="true" />
-                {t("Other devices")}
-            </h2>
+        <section className="mb-section">
+            <h2 className={GROUP_CAPTION}>{t("Other devices")}</h2>
 
             <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
                 {/* A setting row like every other: the name on the left, Show
@@ -191,12 +189,12 @@ export default function OtherDevices({ active }: { active: boolean }) {
                     label={t("Connect a phone")}
                     hint={!offer?.url ? t("Show a code here and scan it with the phone. It works once, for 10 minutes.") : undefined}
                     control={!offer ? (
-                        <div className="flex flex-wrap items-center justify-end gap-2">
+                        <ActionLine>
                             {passwordField}
                             <Button variant="primary" busy={busy} disabled={sharing || (authEnabled && !password)} onClick={showCode} icon={<QrIcon className="w-4 h-4" aria-hidden="true" />}>
                                 {t("Show code")}
                             </Button>
-                        </div>
+                        </ActionLine>
                     ) : undefined}
                     more={offer ? (offer.url ? (
                         // The code on a white tile of its own (a scanner wants a
@@ -234,24 +232,24 @@ export default function OtherDevices({ active }: { active: boolean }) {
                                 {t("Tailscale is on this computer, but Terramentor isn't shared on it yet, so your phone can't open it. Share it and your phone can, at home or away. Only your own Tailscale devices can reach it, never the open internet.")}
                             </p>
                             {offer.failed && <ShareProblemNote problem={offer.problem} command={offer.command ?? null} />}
-                            <div className="flex flex-wrap gap-2">
+                            <ActionLine>
                                 {passwordField}
                                 {offer.failed && <EnableServeLink problem={offer.problem} />}
                                 <Button variant="primary" busy={busy} disabled={authEnabled && !password} onClick={turnOnServe}>
                                     {offer.failed ? t("Try again") : t("Share it on Tailscale")}
                                 </Button>
                                 <Button variant="quiet" onClick={() => setOffer(null)}>{t("Not now")}</Button>
-                            </div>
+                            </ActionLine>
                         </div>
                     ) : (
                         <div className="space-y-3">
                             <p className="text-sm text-slate-600 dark:text-slate-300">
                                 {t("No phone can reach this computer yet. Tailscale (free) connects them, at home or away; then come back here.")}
                             </p>
-                            <div className="flex flex-wrap gap-2">
+                            <ActionLine>
                                 <ButtonLink href={REMOTE_ACCESS_GUIDE} target="_blank" rel="noopener noreferrer">{t("How to set it up")}</ButtonLink>
                                 <Button variant="quiet" onClick={showCode} busy={busy}>{t("Try again")}</Button>
-                            </div>
+                            </ActionLine>
                         </div>
                     )) : undefined}
                 />

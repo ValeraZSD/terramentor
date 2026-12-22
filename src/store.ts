@@ -1062,6 +1062,8 @@ interface AppState {
     /** The phone's bottom bar draws its icons alone, its names kept for a
      *  screen reader (`phone_nav_icons_only`); off, each name sits under its icon. */
     phoneNavIconsOnly: boolean;
+    /** The atlas's map fills the screen, over the header and the bottom bars. */
+    mapFullscreen: boolean;
     /** The atlas VIEWER's own dials — how fast a course replays, how long it
      *  stands on each topic, whether the regions print their names, and the
      *  shape of a video made of it. One object because it is one panel, and a
@@ -1625,6 +1627,7 @@ export const useStore = create<AppState>((set, get) => ({
     atlasColorMode: 'course',
     atlasSurface: 'map',
     phoneNavIconsOnly: readThemeCache().phoneNavIconsOnly === true,
+    mapFullscreen: false,
     atlasSettings: { ...DEFAULT_ATLAS_SETTINGS },
     drillTimeScale: '1',
     codeRunner: true,
