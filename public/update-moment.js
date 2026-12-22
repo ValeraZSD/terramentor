@@ -85,8 +85,8 @@
         '  float c=min(texture2D(W,p*.8+oC.zw).a,texture2D(W,p*.95+oD.xy).a);',
         '  float f=ss(-.9,.7,u.y);col=mix(col,mix(cMid*(.6+.4*lt),col,.2),ss(1.28,.45,length(u))*mk*(lt>.5?.35:.8));',
         '  col*=1.-(lt>.5?.10:.22)*m.b*mk;col+=cGlow*m.g*mk*(lt>.5?-.0:.2);',
-        '  vec3 ink=mix(mix(cSky,cMark*1.05,.35+.65*f)+cSun*c*.8,mix(cMark,cGlow,.3-.3*f+c*.5),lt)+cGlow*clamp(m.r-up,0.,1.)*.4;',
-        '  col=mix(col,ink,m.r*mk*(.8+.2*f));}',
+        '  vec3 ink=mix(mix(cSky,cMark*1.05,.35+.65*f)+cSun*c*.8,mix(cMark,cGlow,.06-.06*f+c*.16),lt)+cGlow*clamp(m.r-up,0.,1.)*.4;',
+        '  col=mix(col,ink,m.r*mk*mix(.8+.2*f,1.,lt));}',
         ' return col;}',
         'vec4 over(vec4 a,vec4 b){return a+b*(1.-a.a);}',
         'vec3 tone(vec3 c){c=mix(c,1.-.25*exp((.75-c)*4.),step(.75,c));return pow(max(c,0.),vec3(.4545));}',
@@ -99,13 +99,13 @@
         ' float n2=texture2D(W,vec2(p.x*1.3-t*.2,.7+t*.16)).b-.5,wv=E.y*(sin(p.x*4.2+E.z)+.45*sin(p.x*9.-E.z*1.4)+2.*n+1.1*n2);',
         ' float Y=E.x+wv,s=Y-p.y,Y2=Y+.05*ss(0.,.05,E.y)*(1.+sin(p.x*6.-E.z*1.7+1.))+.006,s2=Y2-p.y;',
         ' if(s2>0.){float sh=texture2D(W,vec2(p.x*.6,s2*2.5)+oA.xy).b;',
-        '  o=over(ink(mix(cMid,cSky,sh),.62*ss(0.,2.*pxl,s2)),o);o=over(ink(cSun,.38*ss(.3,.8,sh)*ss(.014,0.,abs(s2-.007))),o);}',
+        '  o=over(ink(mix(cMid,cSky,sh),.74*ss(0.,2.*pxl,s2)),o);o=over(ink(cSun,.38*ss(.3,.8,sh)*ss(.014,0.,abs(s2-.007))),o);}',
         ' if(s>0.){vec2 q=p+vec2(0.,max(0.,1.14-E.x-wv*.4));mv=vec3(p-q,0.);float near=exp(-s*s*160.);',
         '  vec2 g=texture2D(W,p*.7-vec2(0.,t*.35)).rg-.5;vec3 c=sea(q+g*.12*E.y/.05*near,1.);',
         '  float bu=motes(p+g*.03,16.,vec2(0.,-t*9.),.03)*ss(.4,.05,s)*ss(1.,.6,t);',
         '  c+=cSun*bu*.7+cGlow*near*.18;c=mix(c,cDark,.35*exp(-s*70.)*ss(1.,.8,t));',
         '  float lc=max(texture2D(F,vec2(p.x*1.4+t*.1,s*1.6+t*.35)).r,texture2D(F,vec2(p.x*3.7-t*.1,s*3.+t*.5)).r*.92);c=mix(c,mix(cGlow,cSun,.45+.6*lc),ss(.78,1.2,lc*.62+.62*exp(-s*17.))*ss(1.02,.75,t)*.95);',
-        '  o=over(ink(c,ss(0.,2.*pxl,s)*mix(.8+.2*ss(0.,.3,s),1.,ss(.6,.85,t))),o);}',
+        '  o=over(ink(c,ss(0.,2.*pxl,s)*mix(.86,1.,ss(0.,.035,s))),o);}',
         ' return o;}',
 
         '#endif',
@@ -193,11 +193,11 @@
       function palette(rgb, dark) {
         var c = lab(rgb), C = Math.min(.17, c.C), h = c.h, deg = Math.PI / 180, H = (h / deg + 360) % 360;
         // light through water leans to cyan in a cool sea and to gold in a warm one, never so far that it is another accent; depth leans the other way
-        var lean = [[0, 3], [25, 15], [60, 12], [85, 0], [125, 10], [150, 26], [198, 0], [245, -26], [270, -24], [300, -10], [330, -5], [361, 3]], i = 1;
+        var lean = [[0, 3], [25, 6], [60, 12], [85, 0], [125, 10], [150, 26], [198, 0], [245, -26], [270, -24], [300, -10], [330, -5], [361, 3]], i = 1;
         while (lean[i][0] < H) i++;
-        var from = lean[i - 1], to = lean[i], sh = from[1] + (to[1] - from[1]) * (H - from[0]) / (to[0] - from[0]), hi = h + sh * deg, lo = h - (sh * .4 + (H > 25 && H < 125 ? ((H - 25) * .5 - sh * .4) * ss(125, 95, H) : 0)) * deg;
+        var from = lean[i - 1], to = lean[i], sh = from[1] + (to[1] - from[1]) * (H - from[0]) / (to[0] - from[0]), hi = h + sh * deg, warm = ss(-30, 5, H > 300 ? H - 360 : H) * ss(115, 85, H > 300 ? H - 360 : H), lo = h - (sh * .4 + (H > 25 && H < 125 ? ((H - 25) * .5 - sh * .4) * ss(125, 95, H) : 0)) * deg;
         return dark
-          ? { cDeep: lch(.16, C * .45, lo), cMid: lch(.39, C * .8, h), cDark: lch(.2, C * .6, lo), cSky: lch(.72, C * 1.05, hi), cSun: lch(.89, C * .34, hi), cGlow: lch(.72, C * 1.1, hi), cMark: lch(.95, C * .2, hi) }
+          ? { cDeep: lch(.16 + .03 * warm, C * (.45 + .1 * warm), lo), cMid: lch(.39 + .07 * warm, C * (.8 + .2 * warm), h), cDark: lch(.2 + .05 * warm, C * (.6 + .15 * warm), lo), cSky: lch(.72, C * 1.05, hi), cSun: lch(.89, C * .34, hi), cGlow: lch(.72, C * 1.1, hi), cMark: lch(.95, C * .2, hi) }
           : { cDeep: lch(.925, C * .3, h), cMid: lch(.84, C * .75, hi), cDark: lch(.62, C * .8, h), cSky: lch(.965, C * .25, hi), cSun: [1.2, 1.2, 1.2], cGlow: lch(.8, C * .8, hi), cMark: lch(.46, C, h) };
       }
 
@@ -292,7 +292,7 @@
         text: {
           color: { dark: '#ffffff', light: '#0b1220' }, out: [0, .22], rest: 2.9,
           // line `i` at `t`: how far under its place, in parts of the screen's height, and how much of it is there
-          at: function (t, i) { t -= .5 + i * .05; return { y: (.15 - i * .01) * (1 - spring(t, 6.2, .5)[0]), a: ss(.06, .38, t) }; }
+          at: function (t, i) { t -= .32 + i * .03; return { y: (.44 - i * .01) * (1 - spring(t, 6, .52)[0]), a: ss(.06, .38, t) }; }
         },
         create: function (canvas, env) {
           var gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: !!env.capture });
@@ -343,7 +343,7 @@
               drift('oD', [.4, -.011], [.1, .012], [.3, .02], [.9, -.015]);
               u('oE', (t * .02) % 4096, (-t * .035) % 4096); u('t', t); u('d', d);
               // the mark comes up faster than the water, goes past its place and swings back to it
-              var k = spring(t - .24, 6.2, .5), sway = t > .24 ? Math.exp(-(t - .24) * 2) * Math.sin((t - .24) * 5.2) : 0;
+              var k = spring(t - .24, 6, .56), sway = t > .24 ? Math.exp(-(t - .24) * 2) * Math.sin((t - .24) * 5.2) : 0;
               u('K', -.62 * (1 - k[0]), .2 * sway, clamp(k[1] * .035, -.12, .12), Math.min(1, Math.abs(k[1]) * .16));
               if (d < 0 && t < ENTER) {
                 var r = ss(.02, 1, t), a = .055 * ss(.05, .3, t) * (1 - .75 * ss(.55, 1, t));
