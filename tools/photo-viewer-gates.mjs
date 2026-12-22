@@ -70,7 +70,7 @@ const cacheDir = mkdtempSync(join(cacheRoot, 'photo-viewer-gates-'));
 process.once('exit', () => rmSync(cacheDir, { recursive: true, force: true }));
 const bundle = join(cacheDir, 'photo.cjs');
 await esbuild.build({
-    stdin: { contents: "export * from './src/components/TopicPhoto.tsx'; export { default as CardFace } from './src/components/CardFace.tsx'; export * from './src/components/attachments/viewerMotion.ts'; export { default as MarkedImage, labelSpots, markLine } from './src/components/attachments/MarkedImage.tsx';", resolveDir: repoRoot, loader: 'ts' },
+    stdin: { contents: "export * from './src/components/TopicPhoto.tsx'; export { default as CardFace } from './src/components/CardFace.tsx'; export * from './src/components/attachments/viewerMotion.ts'; export { default as MarkedImage } from './src/components/attachments/MarkedImage.tsx'; export * from './src/utils/markLayout.ts';", resolveDir: repoRoot, loader: 'ts' },
     bundle: true, format: 'cjs', platform: 'node', outfile: bundle, jsx: 'automatic', packages: 'external', logLevel: 'silent',
     plugins: [{
         name: 'stubs',
@@ -382,6 +382,14 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     const room = dialog()?.querySelector('[data-album-strip] > div')?.style.paddingInline ?? dialog()?.querySelector('[data-album-strip] > div')?.getAttribute('style');
     // 1200 x 800 at 48 px high: 72 px each, 6 between.
     ok('the strip\'s ends are reckoned from the thumbnails\' own width, in rem as their classes are', /4\.6875rem|9\.375rem/.test(room) && !/px/.test(room), room);
+    // A finger holds the picture while another turns the strip: the hold was on the picture before.
+    await act(async () => { picture().dispatchEvent(ev('pointerdown', { clientX: 500, clientY: 400 })); });
+    await act(async () => { stage().dispatchEvent(ev('pointermove', { clientX: 500, clientY: 440 })); });
+    await act(async () => { dialog().querySelector('[data-album-strip]').dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -200 })); });
+    const turned = title();
+    await act(async () => { stage().dispatchEvent(ev('pointermove', { clientX: 500, clientY: 700 })); stage().dispatchEvent(ev('pointerup', { clientX: 500, clientY: 700 })); });
+    await settle(200);
+    ok('the next picture is neither dragged nor closed by it', turned !== 'Second' && !!dialog() && title() === turned && !picture()?.style.transform, `${turned} ${title()} ${picture()?.style.transform}`);
     if (dialog()) await key(dialog(), 'Escape');
 
     // The arrow that had the focus goes away as the picture zooms.
@@ -442,32 +450,103 @@ section('6. the arithmetic of it');
         { box: [0.388, 0.51, 0.462, 0.725], label: 'red under tail' },
     ];
     const w = 357, h = 238;
-    const rects = P.labelSpots(parts, { w, h }).map((s, i) => {
-        const [x0, y0, x1, y1] = parts[i].box.map((v, k) => v * (k % 2 ? h : w));
-        const lw = parts[i].label.length * 7, y = s.at === 'above' ? y0 - 24 : s.at === 'below' ? y1 + 2 : y0;
-        return s.right ? [x1 - lw, y, x1, y + 22] : [x0, y, x0 + lw, y + 22];
-    });
+    /** What stands on the picture, in px: the parts, their lines' outsides and their names. Worked out here from what is drawn, not with the module's own sums. */
+    const laid = (marks, w, h, rem = 16) => {
+        const px = [w, h, w, h];
+        const line = Math.min(...marks.map(m => P.markLine(m.box, { w, h })));
+        const outlines = P.joinMarks(marks.map(m => m.box), { w, h }, line);
+        const spots = P.labelSpots(marks.map((m, i) => ({ ...m, box: outlines[i].box })), { w, h }, { rem, outs: outlines.map(o => o.out) });
+        const inner = outlines.map(o => o.box.map((v, k) => v * px[k]));
+        const outer = inner.map((b, i) => b.map((v, k) => v + (k < 2 ? -1 : 1) * outlines[i].out[k]));
+        const names = spots.map((s, i) => {
+            const [l, t, r, b] = outer[i], slid = parseFloat(s.slid) * rem;
+            const wide = Math.min((marks[i].label.length * 6 + 12) * rem / 16, 16 * rem, parseFloat(s.max.split(',')[1]) * rem), high = 20 * rem / 16;
+            const x = s.h === 'before' ? l - 1 - wide : s.h === 'after' ? r + 1 : s.h === 'left' ? l - slid : r + slid - wide;
+            const y = s.v === 'above' ? t - 1 - high : s.v === 'below' ? b + 1 : s.v === 'top' ? t : b - high;
+            return [x, y, x + wide, y + high];
+        });
+        return { line, inner, outer, names, spots };
+    };
+    const rects = laid(parts, w, h).names;
     const meet = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
     const boxes = parts.map(p => p.box.map((v, k) => v * (k % 2 ? h : w)));
     ok('labels of parts close together cover neither another part nor each other',
         rects.every((r, i) => boxes.every((b, j) => i === j || !meet(r, b)) && rects.every((o, j) => i === j || !meet(r, o))), JSON.stringify(rects.map(r => r.map(Math.round))));
     ok('and none leaves the photo', rects.every(r => r[0] >= 0 && r[1] >= 0 && r[2] <= w && r[3] <= h), JSON.stringify(rects.map(r => r.map(Math.round))));
     // The bird's face is left of the nape and above the shoulder: a longer name hung over it.
-    const long = P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w, h });
-    ok('nor lies on what is between the parts', long[1].at === 'below' && !long[1].right, JSON.stringify(long));
-    ok('the outer ones point away from the rest', long[0].at === 'above' && !long[0].right && long[2].right, JSON.stringify(long));
+    const long = [{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }];
+    const between = [0.388 * w, 0.185 * h, 0.59 * w, 0.725 * h];
+    ok('nor lies on what is between the parts, more than at a corner', laid(long, w, h).names.every(n => Math.max(0, Math.min(n[2], between[2]) - Math.max(n[0], between[0])) * Math.max(0, Math.min(n[3], between[3]) - Math.max(n[1], between[1])) < 0.2 * (n[2] - n[0]) * (n[3] - n[1])), JSON.stringify(laid(long, w, h).names));
+    const [nape, , tail] = laid(long, w, h).names;
+    ok('the outer ones point away from the rest', nape[0] >= 0.58 * w && tail[2] <= 0.39 * w, JSON.stringify([nape, tail]));
     // Larger text: the same picture has room for less, and the words are told so in rem.
-    const roomIn = (rem) => parseFloat(P.labelSpots([{ box: [0.5, 0.4, 0.6, 0.6], label: 'x' }], { w: 300, h: 200 }, rem)[0].max.split(',')[1]) * rem;
-    ok('at a larger interface a label still ends on the picture', roomIn(16) <= 180 && roomIn(24) <= 180 && P.labelSpots([{ box: [0.5, 0.16, 0.6, 0.6], label: 'x' }], { w: 300, h: 200 }, 24)[0].at === 'below', `${roomIn(16)} ${roomIn(24)}`);
+    const roomIn = (rem) => parseFloat(P.labelSpots([{ box: [0.5, 0.4, 0.6, 0.6], label: 'x' }], { w: 300, h: 200 }, { rem })[0].max.split(',')[1]) * rem;
+    ok('at a larger interface a label still ends on the picture', roomIn(16) <= 180 && roomIn(24) <= 180 && P.labelSpots([{ box: [0.5, 0.16, 0.6, 0.6], label: 'x' }], { w: 300, h: 200 }, { rem: 24 })[0].v !== 'above', `${roomIn(16)} ${roomIn(24)}`);
     // A narrow phone at 150%: a name longer than the room beside its box slides along, whole.
-    const slidden = P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w: 351, h: 234 }, 24);
-    ok('a long name slides along rather than being cut or covering another part', parseFloat(slidden[1].slid) > 0 && parseFloat(slidden[1].max.split(',')[1]) >= 134 / 16 && slidden[1].at === 'below', JSON.stringify(slidden));
+    const slidden = P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w: 351, h: 234 }, { rem: 24 });
+    ok('a long name slides along rather than being cut or covering another part', parseFloat(slidden[1].slid) > 0 && parseFloat(slidden[1].max.split(',')[1]) >= 134 / 16 && slidden[1].v === 'below', JSON.stringify(slidden));
     // The page measures its words: capitals take twice the guess, and get it.
-    const caps = P.labelSpots([{ box: [0.45, 0.4, 0.55, 0.6], label: 'MAXIMUM SPEED' }], { w: 160, h: 200 }, 16, () => 100)[0];
+    const caps = P.labelSpots([{ box: [0.45, 0.4, 0.55, 0.6], label: 'MAXIMUM SPEED' }], { w: 160, h: 200 }, { widthOf: () => 100 })[0];
     ok('a label is given the width its words measure', parseFloat(caps.max.split(',')[1]) * 16 >= 114, JSON.stringify(caps));
     // A pixel more or less of picture moves no name.
-    const sizes = [341, 342, 345, 351, 357].map(px => P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w: px, h: px * 2 / 3 }, 24).map(s => s.at + s.right).join(' '));
+    const sizes = [341, 342, 345, 351, 357].map(px => P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w: px, h: px * 2 / 3 }, { rem: 24 }).map(s => s.v + s.h).join(' '));
     ok('names keep their places at nearly the same size', new Set(sizes).size === 1, JSON.stringify(sizes));
+    // Boxes that would cross meet at one wall; the photo is the woodpecker's, as a phone shows it.
+    const bird = long;
+    const close = (a, b) => Math.abs(a - b) < 0.01;
+    for (const [bw, bh, rem] of [[351, 234, 16], [357, 238, 16], [351, 234, 24], [284, 189, 24], [720, 480, 16]]) {
+        const { line, outer, names } = laid(bird, bw, bh, rem);
+        const pairs = [[0, 1], [0, 2], [1, 2]];
+        const deep = pairs.map(([i, j]) => Math.min(Math.min(outer[i][2], outer[j][2]) - Math.max(outer[i][0], outer[j][0]), Math.min(outer[i][3], outer[j][3]) - Math.max(outer[i][1], outer[j][1])));
+        ok(`three parts close together, ${bw} px wide at ${rem}: their lines meet in one or stand apart`, deep.every(d => d < 0 || close(d, line)), JSON.stringify(deep));
+        ok('…no name lies on another name', names.every((n, i) => names.every((o, j) => i === j || !meet(n, o))), JSON.stringify(names));
+        // At 150% on a phone the longest name is over half the photo's width: it has no place clear of every line.
+        if (rem === 16) ok('…nor on another part\'s line', names.every((n, i) => outer.every((o, j) => i === j || !meet(n, o))), JSON.stringify({ names, outer }));
+    }
+    const join = (boxes, w = 400, h = 400) => P.joinMarks(boxes, { w, h }, 3);
+    const [wideOne, smallOne] = join([[0.1, 0.1, 0.5, 0.5], [0.4, 0.1, 0.6, 0.5]]);
+    ok('two boxes that cross share one wall, the larger giving up more', close(wideOne.box[2], smallOne.box[0]) && close(wideOne.box[2], 0.5 - 0.1 * 0.4 / 0.6) && wideOne.out[2] === 1.5 && smallOne.out[0] === 1.5, JSON.stringify([wideOne, smallOne]));
+    ok('they part where they lose least, and keep their other sides', close(wideOne.box[3], 0.5) && close(smallOne.box[3], 0.5) && close(smallOne.box[2], 0.6));
+    const apart = [[0.1, 0.1, 0.3, 0.3], [0.5, 0.5, 0.7, 0.7]];
+    ok('boxes that do not meet are left as they were marked', join(apart).every((o, i) => o.box.every((v, k) => close(v, apart[i][k])) && o.out.every(v => v === 3)));
+    const [whole, part] = join([[0.1, 0.1, 0.8, 0.8], [0.3, 0.3, 0.5, 0.5]]);
+    ok('a part of a part stays inside it, both whole', close(whole.box[0], 0.1) && close(whole.box[2], 0.8) && close(part.box[0], 0.3) && close(part.box[2], 0.5));
+    const [round, flush] = join([[0.1, 0.1, 0.8, 0.8], [0.105, 0.3, 0.5, 0.5]]);
+    ok('…and where their lines would run side by side they run as one', close(flush.box[0], round.box[0]) && close(flush.box[2], 0.5), JSON.stringify([round, flush]));
+    const nestedIn = laid([{ box: [0.36, 0.15, 0.62, 0.85], label: 'the whole bird' }, { box: [0.53, 0.185, 0.59, 0.31], label: 'black nape' }], 357, 238);
+    ok('the name of a part of a part does not lie on that part', !meet(nestedIn.names[1], nestedIn.inner[1]) && !meet(nestedIn.names[1], nestedIn.names[0]), JSON.stringify(nestedIn));
+    // Any three boxes on any picture: a fixed run of made-up ones.
+    let at = 7;
+    const chance = () => { at = at + 0x6D2B79F5 | 0; let t = Math.imul(at ^ at >>> 15, 1 | at); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    const size = b => (b[2] - b[0]) * (b[3] - b[1]);
+    const common = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+    const bad = { boxes: [], names: [], off: [] };
+    let crossing = 0;
+    for (let n = 0; n < 3000; n++) {
+        const w = 300 + chance() * 600, h = w * (0.55 + chance() * 0.8), rem = chance() < 0.25 ? 24 : 16, cx = 0.2 + chance() * 0.6, cy = 0.2 + chance() * 0.6;
+        const marks = Array.from({ length: 1 + Math.floor(chance() * 3) }, () => {
+            const bw = 0.03 + chance() * chance() * 0.5, bh = 0.03 + chance() * chance() * 0.5;
+            const x = Math.max(0, Math.min(1 - bw, cx + (chance() - 0.5) * 0.5 - bw / 2)), y = Math.max(0, Math.min(1 - bh, cy + (chance() - 0.5) * 0.5 - bh / 2));
+            return { box: [x, y, x + bw, y + bh], label: 'x'.repeat(3 + Math.floor(chance() * 18)) };
+        });
+        const { line, inner, outer, names } = laid(marks, w, h, rem);
+        for (let i = 0; i < marks.length; i++) {
+            const m = names[i];
+            if (m[0] < -1 || m[1] < -1 || m[2] > w + 1 || m[3] > h + 1) bad.off.push({ marks, w, h, rem });
+            for (let j = i + 1; j < marks.length; j++) {
+                // Beside a name over half as wide as the picture there may be no room for the rest.
+                if (meet(m, names[j]) && names.every(o => o[2] - o[0] < w / 2)) bad.names.push({ marks, w, h, rem });
+                const a = marks[i].box, b = marks[j].box, both = common(a, b);
+                if (both >= 0.85 * Math.min(size(a), size(b))) continue;
+                if (both > 0) crossing++;
+                const over = Math.min(Math.min(outer[i][2], outer[j][2]) - Math.max(outer[i][0], outer[j][0]), Math.min(outer[i][3], outer[j][3]) - Math.max(outer[i][1], outer[j][1]));
+                if (over > line + 0.01 || (common(inner[i], inner[j]) > 0.01)) bad.boxes.push({ marks, w, h });
+            }
+        }
+    }
+    ok('of three thousand made-up pictures none has a box running into another', crossing > 500 && !bad.boxes.length, `${crossing} crossed as marked; ${bad.boxes.length} ${JSON.stringify(bad.boxes[0])}`);
+    ok('…none a name on another name', !bad.names.length, `${bad.names.length} ${JSON.stringify(bad.names[0])}`);
+    ok('…and none a name off the picture', !bad.off.length, `${bad.off.length} ${JSON.stringify(bad.off[0])}`);
     const fit = { left: 200, top: 200, width: 600, height: 400 };
     const z = P.zoomAt({ s: 1, x: 0, y: 0 }, 2, 300, 300, fit);
     // The part at (300, 300) is 200 left of and 100 above the centre; twice as large it would be 400 and 200 away.
@@ -488,11 +567,11 @@ section('7. boxed parts');
     const draw = marks => renderToStaticMarkup(React.createElement(P.MarkedImage, { src: '/x', width: 600, height: 400, maxHeight: '18rem', marks }));
     const count = html => (html.match(/data-marked-box/g) || []).length;
     const one = draw([{ box: [0.1, 0.2, 0.3, 0.6], label: 'red patch' }]);
-    ok('a box stands at its share of the photo, with its words', count(one) === 1 && /left:10%;top:20%;width:calc\((?:20|19\.9+\d*)% \* var\(--mark-zoom, 1\) - 0px\)/.test(one) && one.includes('red patch'), one);
+    ok('a box stands at its share of the photo, with its words', count(one) === 1 && /left:10%;top:20%;width:calc\((?:20|19\.9+\d*)% \* var\(--mark-zoom, 1\) \+ 0px\)/.test(one) && one.includes('red patch'), one);
     ok('one part dims the rest; several do not dim each other', /9999px/.test(one) && !/9999px/.test(draw([{ box: [0, 0, 0.2, 0.2] }, { box: [0.5, 0.5, 0.7, 0.7] }])));
     // The line is outside the part, so it hides none of it; only at the photo's edge has it no room there.
     ok('the line runs around the part', /translate\(-3px, -3px\)/.test(one) && /box-content/.test(one), one);
-    ok('at the photo\'s edge it stays on the photo', /translate\(0px, -3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])) && /- 3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])), draw([{ box: [0, 0.5, 0.2, 0.7] }]));
+    ok('at the photo\'s edge it stays on the photo', /translate\((?:-?0)px, -3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])) && /\+ -3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])), draw([{ box: [0, 0.5, 0.2, 0.7] }]));
     ok('no width in it is divided by the zoom: a browser draws none thinner than a pixel', !/px \/ var\(--mark-zoom/.test(one), one);
     ok('a tiny part gets the thinner line', P.markLine([0.5, 0.5, 0.55, 0.6], { w: 358, h: 236 }) === 2 && P.markLine([0.1, 0.1, 0.6, 0.6], { w: 358, h: 236 }) === 3 && P.markLine([0.1, 0.1, 0.6, 0.6], null) === 3);
     // A wide photo in a 600px frame: 5% of it is a small part, 40% is not.

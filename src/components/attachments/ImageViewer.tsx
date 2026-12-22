@@ -13,6 +13,7 @@ import { motionReduced } from '../../utils/accessibility';
 import { inlineArrow, isRtl } from '../../utils/direction';
 import { IconButton, IconLink } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
+import OwnLine from '../ui/OwnLine';
 import MarkedImage, { type ImageMark } from './MarkedImage';
 import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } from './albumSwipe';
 import {
@@ -368,7 +369,8 @@ function Viewer({ items, start, albumLabel, onClose }: {
         if (i < 0 || i === shown.current) return;
         shown.current = i;
         scrubbedTo.current = i;
-        forgetTap();
+        // A finger still down on the picture was pressing the one before.
+        forgetTap(); dropHold(); setHeld(false);
         setView({ at: i, cut: true });
     };
     const takeStrip = () => { stripBy.current = 'hand'; };
@@ -398,7 +400,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
             if (Math.abs(travel) < WHEEL_STEP_PX) return;
             const step = Math.sign(travel);
             travel = 0;
-            forgetTap();
+            forgetTap(); dropHold(); setHeld(false);
             setView(v => {
                 const from = albumIndex(v.at, count);
                 const to = albumIndex(from + step, count);
@@ -691,7 +693,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                             )}
                             {under
                                 ? many && <span className="sr-only">{current.name}</span>
-                                : <h2 id={titleId} className={cx('truncate', many ? 'text-xs text-white/75' : 'text-sm font-medium')} title={current.name}>{current.name}</h2>}
+                                : <h2 id={titleId} className={cx('truncate', many ? 'text-xs text-white/75' : 'text-sm font-medium')} title={current.name}><OwnLine>{current.name}</OwnLine></h2>}
                         </div>
                         {current.download && (
                             <IconLink
