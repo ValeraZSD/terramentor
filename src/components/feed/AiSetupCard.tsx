@@ -125,7 +125,7 @@ export default function AiSetupCard() {
                     {info.connect ? (
                         <ConnectAIActions returnTo="/" />
                     ) : (
-                        <Button variant="primary" onClick={() => navigate('/settings#ai')}>
+                        <Button variant="primary" onClick={() => navigate('/settings#connections')}>
                             {t("Set up AI")}
                         </Button>
                     )}

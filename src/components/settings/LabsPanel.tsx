@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FlaskConical, ScreenShare } from 'lucide-react';
+import { ScreenShare } from 'lucide-react';
 import { api } from '../../api';
 import Modal from '../Modal';
 import Checkbox from '../Checkbox';
 import Switch from '../ui/Switch';
 import { Button } from '../ui/Button';
 import { SettingRow } from '../ui/SettingRow';
-import { SectionHeader } from './SettingsParts';
+import { ListSection } from '../ui/List';
 import { switchSaver } from '../../utils/switchSaver';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
@@ -79,9 +79,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     };
 
     return (
-        <section className={active ? 'mb-8' : 'hidden'}>
-            <SectionHeader title={t("Labs")} icon={FlaskConical} />
-            <div className="rounded-xl bg-white shadow-sm dark:bg-slate-800">
+        <section className={active ? '' : 'hidden'}>
+            <ListSection heading={t("Labs")}>
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
@@ -93,8 +92,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         </div>
                     ) : null}
                 />
-                {failed && <p role="alert" className="px-4 pb-3 text-sm text-red-700 dark:text-red-300">{t("That was not saved. Try again.")}</p>}
-            </div>
+                {failed && <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>}
+            </ListSection>
 
             <Modal
                 isOpen={asking}
@@ -108,11 +107,11 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     </>
                 )}
             >
-                <div className="space-y-3 text-slate-700 dark:text-slate-300">
+                <div className="space-y-3 text-normal">
                     <p>{t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
                     <p>{t("It does not know which fields are private: keep passwords and private things out of that window while it watches. Pause, End or the browser's Stop sharing stops it at once.")}</p>
                     <p>{t("Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).", { low: fmt(LIVE_HOUR_USD.low), high: fmt(LIVE_HOUR_USD.high), month: monthOf(LIVE_HOUR_USD.pricedAt) })}</p>
-                    <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/40">
+                    <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-inset p-3">
                         <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
                         <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use what it sees and hears to improve its products.")}</span>
                     </label>

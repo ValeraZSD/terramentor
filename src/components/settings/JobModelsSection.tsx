@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { settingTargetId } from '../../utils/settingTarget';
+import { SettingNote } from '../ui/SettingRow';
 import {
-    MessageSquare, BookOpen, ListChecks, ShieldCheck, Image as ImageIcon, Tag, LifeBuoy, Route, Plus,
+    MessageSquare, BookOpen, ListChecks, ShieldCheck, Image as ImageIcon, Tag, Route, Plus,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../../store';
@@ -191,10 +191,10 @@ export default function JobModelsSection({ active }: { active: boolean }) {
                     <span key={i} className="inline-flex flex-wrap items-baseline gap-x-1">
                         {i > 0 && <span aria-hidden="true">→</span>}
                         {c ? (<>
-                            <span className="font-medium text-slate-700 dark:text-slate-200 break-all">{modelOf(e) || tr("its saved model")}</span>
+                            <span className="font-medium text-normal break-all">{modelOf(e) || tr("its saved model")}</span>
                             <span>· {connName(c)}{onThisComputer(c) ? ` · ${tr("this computer")}` : ''}</span>
                         </>) : (
-                            <span className="text-red-700 dark:text-red-300">{tr("a removed connection")}</span>
+                            <span className="text-danger">{tr("a removed connection")}</span>
                         )}
                     </span>
                 );
@@ -207,12 +207,12 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     // One connection and nothing chosen: one line and a button.
     if (!opened && !anyChosen && conns.length < 2) {
         return (
-            <section id={settingTargetId('job-models')} className="mb-8">
-                <SectionHeader title={tr("Which model does each job")} icon={Route}>
+            <section>
+                <SettingNote className="mb-stack px-1">
                     {tr("Every job uses the main model.")}
-                </SectionHeader>
+                </SettingNote>
                 <Panel>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
+                    <p className="text-sm text-muted mb-3">
                         {tr("You can give some jobs another model, for example a cheaper one for work that runs in the background, and add backups that are tried when a model fails. Nothing changes until you choose one.")}
                     </p>
                     <Button onClick={() => setOpened(true)}>{tr("Choose models per job")}</Button>
@@ -252,9 +252,9 @@ export default function JobModelsSection({ active }: { active: boolean }) {
                             ? (i === 0 ? tr("First backup") : tr("If that fails"))
                             : (i === 0 ? tr("First choice") : tr("If that fails"));
                         return (
-                            <li key={i} className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+                            <li key={i} className="rounded-lg border border-line p-3 space-y-2">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="text-sm font-medium text-slate-700 dark:text-slate-200">{i + 1}. {heading}</span>
+                                    <span className="text-sm font-medium text-normal">{i + 1}. {heading}</span>
                                     <span className="flex gap-1.5">
                                         <Button size="sm" variant="quiet" disabled={i === 0} onClick={() => move(i, -1)} aria-label={tr("Move place {{n}} of {{job}} up", at)}>{tr("Up")}</Button>
                                         <Button size="sm" variant="quiet" disabled={i === list.length - 1} onClick={() => move(i, 1)} aria-label={tr("Move place {{n}} of {{job}} down", at)}>{tr("Down")}</Button>
@@ -305,17 +305,17 @@ export default function JobModelsSection({ active }: { active: boolean }) {
                     })}
                 </ol>
                 <div role="alert">
-                    {problem && <p className="text-sm text-red-700 dark:text-red-300">{problem}</p>}
+                    {problem && <p className="text-sm text-danger">{problem}</p>}
                 </div>
                 {leaves && (
-                    <p role="status" className="rounded-lg px-3 py-2 text-sm bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                    <p role="status" className="rounded-lg px-3 py-2 text-sm bg-warning-soft text-warning">
                         {tr("If the model on this computer fails, this job's text goes to {{name}}.", { name: connName(leaves) })}
                     </p>
                 )}
                 <Button icon={<Plus className="w-4 h-4" aria-hidden="true" />} disabled={list.length >= maxRoute} onClick={add}>
                     {backups ? tr("Add a backup model") : tr("Add a backup")}
                 </Button>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
+                <p className="text-sm text-muted">
                     {tr("The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.")}
                 </p>
             </div>
@@ -360,11 +360,11 @@ export default function JobModelsSection({ active }: { active: boolean }) {
 
     const backupList = drafts[backupsName] ?? [];
     return (
-        <section id={settingTargetId('job-models')} className="mb-8">
-            <SectionHeader title={tr("Which model does each job")} icon={Route}>
+        <section>
+            <SettingNote className="mb-stack px-1">
                 {tr("A job uses the main model unless you give it its own. Its own list is tried in order: the next model only when the one before it fails.")}
-            </SectionHeader>
-            <Panel flush className="divide-y divide-slate-200 dark:divide-slate-700">
+            </SettingNote>
+            <Panel flush className="divide-y divide-line">
                 {JOB_IDS.map(id => {
                     const text = JOB_TEXT[id];
                     const title = tr(text.title);
@@ -383,9 +383,9 @@ export default function JobModelsSection({ active }: { active: boolean }) {
                                 {tr(text.desc)}
                                 <span className="mt-1 block">
                                     {stopped
-                                        ? <span className="text-red-700 dark:text-red-300">{tr("Stopped: its connection was removed. Choose another.")}</span>
+                                        ? <span className="text-danger">{tr("Stopped: its connection was removed. Choose another.")}</span>
                                         : was.length ? chainText(was) : mainText}
-                                    {unsaved && <span className="ms-1.5 text-amber-700 dark:text-amber-300">{tr("Changes not saved yet")}</span>}
+                                    {unsaved && <span className="ms-1.5 text-warning">{tr("Changes not saved yet")}</span>}
                                 </span>
                                 {fallbacks[id] && <FallbackNoteText note={fallbacks[id]} />}
                             </>}
@@ -404,7 +404,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
                                 {own
                                     ? editor(id, title, list, false)
                                     : parked.current[id] && (
-                                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                                        <p className="text-sm text-muted">
                                             {tr("Its own list is kept until you leave Settings: choose Its own models to bring it back.")}
                                         </p>
                                     )}
@@ -415,13 +415,13 @@ export default function JobModelsSection({ active }: { active: boolean }) {
             </Panel>
 
             <div className="mt-6">
-                <SectionHeader title={tr("If the main model fails")} icon={LifeBuoy}>
+                <SectionHeader title={tr("If the main model fails")}>
                     {tr("Tried in order for every job that uses the main model. A job with its own list uses only that list.")}
                 </SectionHeader>
                 <Panel>
                     {backupList.length === 0 ? (
                         <div className="space-y-3">
-                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                            <p className="text-sm text-muted">
                                 {tr("None yet. Without one, a job that fails says so and you can try again.")}
                             </p>
                             <Button
@@ -448,7 +448,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
 function PriceText({ price }: { price: NonNullable<ModelFacts['price']> }) {
     const { t: tr } = useTranslation();
     return (
-        <span className="text-sm text-slate-500 dark:text-slate-400">
+        <span className="text-sm text-muted">
             {price.input === 0 && price.output === 0
                 ? tr("Free on this provider")
                 : tr("${{input}} in, ${{output}} out per million tokens", { input: num(price.input, { decimals: priceDecimals(price.input) }), output: num(price.output, { decimals: priceDecimals(price.output) }) })}
@@ -462,7 +462,7 @@ function PriceText({ price }: { price: NonNullable<ModelFacts['price']> }) {
 function CannotSeeNote() {
     const { t: tr } = useTranslation();
     return (
-        <p className="rounded-lg px-3 py-2 text-sm bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+        <p className="rounded-lg px-3 py-2 text-sm bg-warning-soft text-warning">
             {tr("This model does not read pictures, so it cannot do this job. Choose one that does.")}
         </p>
     );
@@ -529,7 +529,7 @@ function EffortSelect({ levels, shown, label, onChange }: { levels: string[]; sh
     const { t: tr } = useTranslation();
     return (
         <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-slate-500 dark:text-slate-400" aria-hidden="true">{tr("Reasoning level")}</span>
+            <span className="text-sm text-muted" aria-hidden="true">{tr("Reasoning level")}</span>
             <Select fit size="sm" aria-label={label} value={shown} onChange={onChange}>
                 <option value="">{tr("Automatic")}</option>
                 {levels.map(l => <option key={l} value={l}>{tr(EFFORT_LABEL[l] ?? l)}</option>)}

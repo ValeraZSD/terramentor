@@ -1,6 +1,12 @@
 import type { ComponentType } from 'react';
 import { Accessibility, BookOpen, Cpu, Globe, Library, Palette, ShieldCheck } from 'lucide-react';
 import { k } from '../../i18n';
+import { SETTINGS_SUBPAGES, settingEntry } from '../../../server/settingsIndex.js';
+import { parseSettingsHash } from '../../utils/settingTarget';
+
+export { SETTINGS_SUBPAGES };
+/** A page inside a section (`SubPage.tsx`), an address of its own: `/settings#colours`. */
+export type SettingsSubPage = keyof typeof SETTINGS_SUBPAGES;
 
 /**
  * The seven parts of Settings, in the order a phone lists them and a wide window
@@ -20,11 +26,11 @@ export const SETTINGS_SECTIONS: {
 }[] = [
     { id: 'general', label: k("General"), summary: k("Theme, colours, text size, language"), icon: Palette },
     { id: 'accessibility', label: k("Accessibility"), summary: k("Contrast, motion, spacing, read aloud"), icon: Accessibility },
-    { id: 'learning', label: k("Learning"), summary: k("Mastery checks, your feed, your profile"), icon: BookOpen },
+    { id: 'learning', label: k("Learning"), summary: k("Quizzes and proof, your feed, about you"), icon: BookOpen },
     { id: 'ai', label: k("AI & Models"), summary: k("Connect an AI, choose its model"), icon: Cpu },
     { id: 'web', label: k("Web & research"), summary: k("Answers from the web, search links"), icon: Globe },
-    { id: 'devices', label: k("Devices & security"), summary: k("Your phone, other devices, password"), icon: ShieldCheck },
-    { id: 'library', label: k("Library & about"), summary: k("Import, export, version, updates"), icon: Library },
+    { id: 'devices', label: k("Devices & security"), summary: k("Your phone, other devices, password lock"), icon: ShieldCheck },
+    { id: 'library', label: k("Library & about"), summary: k("Backup, import, version, updates"), icon: Library },
 ];
 
 /** Addresses from before these sections, still followed: a bookmark, a link in an
@@ -51,3 +57,25 @@ export function isRenamedSection(tab: string): boolean {
  * a narrow desktop window gets the list, a phone on its side gets the rail.
  */
 export const TWO_PANE_REM = 45;
+
+/**
+ * Where an address leads: the section, and the page inside it when it names one.
+ * A row's own name settles it first (`#general/background`), so a link made
+ * before the row moved to another page still opens the page it is on now.
+ */
+export function placeOf(tab: string, target: string | null): { section: SettingsSection | null; sub: SettingsSubPage | null; address: string } {
+    const entry = target ? settingEntry(target) : null;
+    const named = entry ? entry.sub ?? entry.page : tab;
+    if (Object.prototype.hasOwnProperty.call(SETTINGS_SUBPAGES, named)) {
+        const sub = named as SettingsSubPage;
+        return { section: SETTINGS_SUBPAGES[sub].page, sub, address: sub };
+    }
+    const section = sectionOf(named);
+    return { section, sub: null, address: section ?? '' };
+}
+
+/** The same, from the address's whole hash. */
+export function settingsPlaceOf(hash: string) {
+    const { tab, target } = parseSettingsHash(hash);
+    return { tab, target, ...placeOf(tab, target) };
+}

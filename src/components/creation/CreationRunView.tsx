@@ -164,7 +164,7 @@ export default function CreationRunView() {
     };
     const retry = canRetry(run);
     const retryFirst = retryMayHelp(run.failure);
-    const setUpAI = () => { closeCreationView(); navigate('/settings#ai'); };
+    const setUpAI = () => { closeCreationView(); navigate('/settings#connections'); };
     // What the foot holds; the head's ✕ reads the same value. A foot of Close
     // (live: "Close — creation carries on") is the one way out, so the head
     // draws no ✕ beside it.

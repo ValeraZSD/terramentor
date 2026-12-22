@@ -178,13 +178,10 @@ export default function OtherDevices({ active }: { active: boolean }) {
         : '';
 
     return (
-        <section className="mb-8">
-            <h2 className={`${GROUP_CAPTION} flex items-center gap-2`}>
-                <Smartphone className="w-4 h-4 text-accent-fg" aria-hidden="true" />
-                {t("Other devices")}
-            </h2>
+        <section className="mb-section">
+            <h2 className={GROUP_CAPTION}>{t("Other devices")}</h2>
 
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
+            <div className="bg-surface rounded-xl shadow-sm divide-y divide-hairline">
                 {/* A setting row like every other: the name on the left, Show
                     code on the right of it (under it only when the card is too
                     narrow for both), and whatever the press opened underneath. */}
@@ -217,7 +214,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                                         t("On the phone, press Scan code in Terramentor, or open the camera app."),
                                         t("Point it at this code. The phone is in, and stays connected."),
                                     ].map((step, i) => (
-                                        <li key={i} className="flex items-start gap-3 text-slate-700 dark:text-slate-200">
+                                        <li key={i} className="flex items-start gap-3 text-normal">
                                             <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-semibold text-white" aria-hidden="true">{i + 1}</span>
                                             <span>{step}</span>
                                         </li>
@@ -225,14 +222,14 @@ export default function OtherDevices({ active }: { active: boolean }) {
                                 </ol>
                                 <ExpiresIn at={offer.expiresAt} />
                                 <Explain summary={t("Can't scan? Open this address on the phone")}>
-                                    <p className="font-mono text-sm break-all text-slate-700 dark:text-slate-200 select-all">{offer.url}</p>
+                                    <p className="font-mono text-sm break-all text-normal select-all">{offer.url}</p>
                                 </Explain>
                                 <Button variant="quiet" onClick={() => setOffer(null)}>{t("Hide code")}</Button>
                             </div>
                         </div>
                     ) : offer.tailscale ? (
                         <div className="space-y-3">
-                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                            <p className="text-sm text-secondary">
                                 {t("Tailscale is on this computer, but Terramentor isn't shared on it yet, so your phone can't open it. Share it and your phone can, at home or away. Only your own Tailscale devices can reach it, never the open internet.")}
                             </p>
                             {offer.failed && <ShareProblemNote problem={offer.problem} command={offer.command ?? null} />}
@@ -247,7 +244,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                         </div>
                     ) : (
                         <div className="space-y-3">
-                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                            <p className="text-sm text-secondary">
                                 {t("No phone can reach this computer yet. Tailscale (free) connects them, at home or away; then come back here.")}
                             </p>
                             <div className="flex flex-wrap gap-2">
@@ -261,7 +258,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                 {/* With a password set, Tailscale lets nobody in (server/devices.js),
                     so the switch goes and one line says why. */}
                 {tailscale?.login && authEnabled && (
-                    <p className="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">
+                    <p className="px-4 py-3 text-sm text-muted">
                         {t("Tailscale: while a password is set, your Tailscale devices need it too, or a code from here.")}
                     </p>
                 )}
@@ -279,16 +276,16 @@ export default function OtherDevices({ active }: { active: boolean }) {
                         // tailnet so they can get to it. Both are said here, with
                         // the press and its answer, in this row.
                         detail={sharedAt && tailscale.on && tailscale.served ? (
-                            <span ref={sharedLine} tabIndex={-1} className="mt-1 block text-emerald-700 dark:text-emerald-300 outline-none">
+                            <span ref={sharedLine} tabIndex={-1} className="mt-1 block text-success outline-none">
                                 {t("Shared. Your Tailscale devices open it at this address:")}
-                                <code className="mt-1 block w-fit max-w-full break-all select-all text-slate-700 dark:text-slate-200">{sharedAt}</code>
+                                <code className="mt-1 block w-fit max-w-full break-all select-all text-normal">{sharedAt}</code>
                             </span>
                         ) : tailscale.on && !tailscale.served && !offer ? (
                             // After a failed press the reason comes before the
                             // buttons, so they read in the order they are used.
                             <span className="mt-1 block space-y-2">
                                 <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                                    <span className="text-amber-700 dark:text-amber-300">{t("Your Tailscale devices are let in, but can't open the app until it is shared on Tailscale.")}</span>
+                                    <span className="text-warning">{t("Your Tailscale devices are let in, but can't open the app until it is shared on Tailscale.")}</span>
                                     {!shareFailed && <Button size="sm" busy={sharing} disabled={busy} onClick={shareFromRow}>{t("Share it on Tailscale")}</Button>}
                                 </span>
                                 {shareFailed && (
@@ -308,23 +305,23 @@ export default function OtherDevices({ active }: { active: boolean }) {
 
                 {devices && devices.length > 0 && (
                     <div>
-                    <p className="px-4 pt-4 text-sm font-medium text-slate-500 dark:text-slate-400">{t("Connected devices")}</p>
+                    <p className="px-4 pt-4 text-sm font-medium text-muted">{t("Connected devices")}</p>
                     {/* Said once, where Remove is missing from a row: how to get it. */}
                     {devices.some(d => !d.removable) && (
-                        <p className="px-4 pt-1 text-sm text-slate-500 dark:text-slate-400">
+                        <p className="px-4 pt-1 text-sm text-muted">
                             {t("Remove another device on the computer itself, or after signing in with the password.")}
                         </p>
                     )}
-                    <ul className="divide-y divide-slate-100 dark:divide-slate-700/60" aria-label={t("Connected devices")}>
+                    <ul className="divide-y divide-hairline" aria-label={t("Connected devices")}>
                         {devices.map(d => (
                             <li key={d.id} className="p-4 flex items-center gap-3">
-                                <Smartphone className="w-5 h-5 shrink-0 text-slate-400" aria-hidden="true" />
+                                <Smartphone className="w-5 h-5 shrink-0 text-faint" aria-hidden="true" />
                                 <div className="min-w-0 flex-1">
-                                    <p className="font-medium text-slate-900 dark:text-white truncate">
+                                    <p className="font-medium text-strong truncate">
                                         {d.name}
-                                        {d.current && <span className="ms-2 text-sm font-normal text-slate-500 dark:text-slate-400">{t("(this device)")}</span>}
+                                        {d.current && <span className="ms-2 text-sm font-normal text-muted">{t("(this device)")}</span>}
                                     </p>
-                                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                                    <p className="text-sm text-muted">
                                         {t("Connected {{date}}", { date: date(d.createdAt) })}
                                         {d.lastSeenAt && date(d.lastSeenAt) !== date(d.createdAt) && <> · {t("last used {{date}}", { date: date(d.lastSeenAt) })}</>}
                                     </p>
@@ -366,13 +363,13 @@ function ShareProblemNote({ problem, command }: { problem?: ServeProblem | null;
     }[kind];
     const showCommand = !!command && (kind === 'denied' || kind === 'other');
     return (
-        <span role="alert" className="block space-y-1 text-sm text-slate-700 dark:text-slate-200">
+        <span role="alert" className="block space-y-1 text-sm text-normal">
             {problem?.reason && (
-                <span className="block text-slate-500 dark:text-slate-400 break-words">{t("Tailscale said: {{reason}}", { reason: problem.reason })}</span>
+                <span className="block text-muted break-words">{t("Tailscale said: {{reason}}", { reason: problem.reason })}</span>
             )}
             <span className="block">{line}</span>
             {showCommand && (
-                <code className="block w-fit max-w-full px-1 rounded bg-slate-100 dark:bg-slate-700 break-words select-all">{command}</code>
+                <code className="block w-fit max-w-full px-1 rounded bg-fill break-words select-all">{command}</code>
             )}
         </span>
     );
@@ -394,7 +391,7 @@ function ExpiresIn({ at }: { at?: string }) {
         return () => clearInterval(timer);
     }, []);
     const left = at ? Math.max(0, Date.parse(at) - now) : 0;
-    const tone = left < 60_000 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300';
+    const tone = left < 60_000 ? 'text-warning' : 'text-secondary';
     if (!at || left === 0) return <p className={`text-sm font-medium ${tone}`}>{t("Expired")}</p>;
     const sec = Math.ceil(left / 1000);
     return (

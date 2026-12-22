@@ -373,8 +373,10 @@ html:not(.dark) body::after {
    from the thumb's position. `--fill` is the only thing JS writes.
    --------------------------------------------------------------------------- */
 .app-slider {
-  /* The INPUT is the 44px target; the visible track is 6px inside it. */
-  height: 2.75rem;
+  /* The INPUT is the target; the visible track is 6px inside it. As tall as
+     the stepper and the button beside it (`h-10 touch:h-11`), so a line of the
+     three is one height. */
+  height: 2.5rem;
   width: 100%;
   min-width: 0;
   appearance: none;
@@ -382,6 +384,10 @@ html:not(.dark) body::after {
   cursor: pointer;
   touch-action: manipulation;
   outline: none;
+}
+
+@media (hover: none) {
+  .app-slider { height: 2.75rem; }
 }
 
 .app-slider:disabled {

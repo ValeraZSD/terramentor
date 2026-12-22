@@ -80,6 +80,14 @@ function nameIn(code: string, locale: string): string {
     }
 }
 
+/** The language's name in the interface's language, for the end of its row in
+ *  the list; '' where the two would say the same word twice. */
+export function languageNameIn(code: string, interfaceLocale: string): string {
+    const own = LANGUAGES.find((l) => l.code === code)?.name ?? code;
+    const local = code === interfaceLocale ? '' : nameIn(code, interfaceLocale);
+    return local.toLocaleLowerCase(interfaceLocale) === own.toLocaleLowerCase(code) ? '' : local;
+}
+
 /**
  * How the picker names a language: in its own name first, so a reader finds
  * theirs whatever the screen is in, then in the interface's language, so a
@@ -89,9 +97,8 @@ function nameIn(code: string, locale: string): string {
  */
 export function languageLabel(code: string, interfaceLocale: string): string {
     const own = LANGUAGES.find((l) => l.code === code)?.name ?? code;
-    if (code === interfaceLocale) return own;
-    const local = nameIn(code, interfaceLocale);
-    return !local || local.toLocaleLowerCase(interfaceLocale) === own.toLocaleLowerCase(code) ? own : `${own} — ${local}`;
+    const local = languageNameIn(code, interfaceLocale);
+    return local ? `${own} — ${local}` : own;
 }
 
 /** The interface language a name means: its own name ("Nederlands"), its

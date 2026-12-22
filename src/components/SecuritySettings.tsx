@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Shield, ShieldCheck, KeyRound, Copy, Check, RefreshCw, Trash2 } from 'lucide-react';
+import { Shield, KeyRound, Copy, Check, RefreshCw, Trash2 } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { clientExtension } from '../clientExtension';
@@ -156,16 +156,11 @@ function PasswordSecurity() {
     };
 
     return (
-        <section className="mb-8">
+        <section className="mb-section">
             {/* The same caption every other section on the page draws. This one
                 was `text-lg` in near-black, the only section heading on the Data
                 tab that announced itself as loudly as the page title. */}
-            <h2 className={`${GROUP_CAPTION} flex items-center gap-2`}>
-                {authEnabled
-                    ? <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                    : <Shield className="w-4 h-4 text-accent-fg" aria-hidden="true" />}
-                {t("Security")}
-            </h2>
+            <h2 className={GROUP_CAPTION}>{t("Security")}</h2>
             <div className="mb-2 px-1">
                 <SettingNote>
                     {t("Optional: a phone connected above needs none. While a password is set, Tailscale alone lets no device in.")}
@@ -176,14 +171,14 @@ function PasswordSecurity() {
                 <div
                     role="status"
                     className={`mb-3 text-sm rounded-lg px-4 py-2.5 ${msg.kind === 'ok'
-                        ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300'}`}
+                        ? 'bg-success-soft text-success'
+                        : 'bg-danger-soft text-danger'}`}
                 >
                     {msg.text}
                 </div>
             )}
 
-            <div id={settingTargetId('password')} className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
+            <div id={settingTargetId('password')} className="bg-surface rounded-xl shadow-sm divide-y divide-hairline">
                 {!authEnabled ? (
                     <Block
                         title={t("Set a password")}
@@ -237,7 +232,7 @@ function PasswordSecurity() {
                         <Block
                             id={settingTargetId('api-key')}
                             title={<span className="flex items-center gap-2"><KeyRound className="w-4 h-4" aria-hidden="true" /> {t("API key")}</span>}
-                            hint={<>{t("For scripts and bots. Send it as")}{' '}<code className="px-1 rounded bg-slate-100 dark:bg-slate-700">Authorization: Bearer &lt;key&gt;</code>.</>}
+                            hint={<>{t("For scripts and bots. Send it as")}{' '}<code className="px-1 rounded bg-fill">Authorization: Bearer &lt;key&gt;</code>.</>}
                         >
                             {apiKey ? (
                                 <div className="flex items-center gap-2">
@@ -258,11 +253,11 @@ function PasswordSecurity() {
                                         variant="neutral"
                                         onClick={copyKey}
                                         label={t("Copy key")}
-                                        icon={copied ? <Check className="w-4 h-4 text-emerald-500" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
+                                        icon={copied ? <Check className="w-4 h-4 text-success" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
                                     />
                                 </div>
                             ) : (
-                                <p className="text-sm text-slate-500 dark:text-slate-400">{t("No API key yet.")}</p>
+                                <p className="text-sm text-muted">{t("No API key yet.")}</p>
                             )}
                             {/* Two different questions, so two controls.
                                 Regenerate answers "this leaked"; Delete answers
@@ -301,8 +296,8 @@ function PasswordSecurity() {
 function Block({ id, title, hint, children }: { id?: string; title: ReactNode; hint: ReactNode; children: ReactNode }) {
     return (
         <div id={id} className="p-4">
-            <p className="font-medium text-slate-900 dark:text-white">{title}</p>
-            <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{hint}</p>
+            <p className="font-medium text-strong">{title}</p>
+            <p className="mt-0.5 text-sm text-muted">{hint}</p>
             <div className="mt-3">{children}</div>
         </div>
     );

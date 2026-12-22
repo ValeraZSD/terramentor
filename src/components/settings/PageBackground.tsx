@@ -27,7 +27,7 @@ import { cx, FOCUS_RING } from '../ui/vocabulary';
 import { k } from '../../i18n';
 
 /** A card's narrowest width and the gap between cards, in rem. */
-const CARD_MIN_REM = 6.5;
+const CARD_MIN_REM = 5.75;
 const GAP_REM = 0.75;
 /** A card's least height, in rem (`min-h-[5.5rem]`): the shorter side your design's card is drawn for. */
 const CARD_MIN_H_REM = 5.5;
@@ -63,7 +63,7 @@ function columnsFor(width: number, rootPx: number): number {
 }
 
 /**
- * Settings → General → Appearance → Background: which drawing fills the page
+ * Settings → General → Colours and background: which drawing fills the page
  * around a screen's content, how strongly, how large, how far apart, and in
  * what colour.
  *
@@ -315,7 +315,7 @@ export function PageBackground() {
                     void takePhoto(file, back);
                 }}
             />
-            {photoError && <p role="alert" className="px-0.5 text-sm text-red-700 dark:text-red-400">{photoError}</p>}
+            {photoError && <p role="alert" className="px-0.5 text-sm text-danger">{photoError}</p>}
             {chosen !== 'none' && contrastMore && (
                 <SettingNote className="px-0.5">{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
             )}
@@ -508,27 +508,27 @@ function PictureCard({ selected, name, picture, empty = false, icon, busy = fals
             aria-busy={busy || undefined}
             {...rest}
             className={cx(
-                'relative flex items-end p-1.5 text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900',
+                'relative flex items-end p-1 text-start rounded-xl border-2 overflow-hidden transition bg-canvas',
                 FOCUS_RING,
                 selected
                     ? 'border-accent-fg ring-2 ring-accent-fg/30'
-                    : cx(empty && 'border-dashed', 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600'),
+                    : cx(empty && 'border-dashed', 'border-line can-hover:hover:border-strong'),
                 className,
             )}
             style={picture}
         >
             {busy ? (
-                <span aria-hidden="true" className="absolute inset-0 m-auto h-fit w-fit -translate-y-2 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
-                    <Loader2 className="h-5 w-5 animate-spin text-slate-500 dark:text-slate-300" />
+                <span aria-hidden="true" className="absolute inset-0 m-auto h-fit w-fit -translate-y-2 rounded-md bg-surface p-1 shadow-sm">
+                    <Loader2 className="h-5 w-5 animate-spin text-secondary" />
                 </span>
             ) : icon && (
-                <span aria-hidden="true" className="absolute inset-0 m-auto h-6 w-6 -translate-y-2 text-slate-400 dark:text-slate-500">{icon}</span>
+                <span aria-hidden="true" className="absolute inset-x-0 top-2 mx-auto h-6 w-6 text-faint">{icon}</span>
             )}
-            <span className="min-w-0 rounded-md bg-white dark:bg-slate-800 px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-slate-900 dark:text-slate-50 shadow-sm">
+            <span className="min-w-0 rounded-md bg-surface px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-strong shadow-sm">
                 {name}
             </span>
             {selected && (
-                <span aria-hidden="true" className="absolute top-1.5 end-1.5 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
+                <span aria-hidden="true" className="absolute top-1.5 end-1.5 rounded-md bg-surface p-1 shadow-sm">
                     <Check className="w-3.5 h-3.5 text-accent-fg" />
                 </span>
             )}
@@ -563,7 +563,7 @@ function GradientCorners({ colour, onChange }: { colour: PatternColour; onChange
         <div className="space-y-3">
             {/* Left to right as the page is, so the arrows match what they move between;
                 as wide as the rows above it, like the page it stands for. */}
-            <div dir="ltr" role="radiogroup" aria-label={tr("Gradient corners")} className="relative h-36 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700" style={{ background: bottom }}>
+            <div dir="ltr" role="radiogroup" aria-label={tr("Gradient corners")} className="relative h-36 w-full rounded-xl overflow-hidden border border-line" style={{ background: bottom }}>
                 <TopLayer paint={top} />
                 {CORNERS.map((c, i) => {
                     const on = pick === i;
@@ -584,7 +584,7 @@ function GradientCorners({ colour, onChange }: { colour: PatternColour; onChange
                             )}
                             style={{ background: colour.corners[c.corner] }}
                         >
-                            {on && <span className="rounded-md bg-white dark:bg-slate-800 p-0.5 shadow-sm"><Check aria-hidden="true" className="w-3.5 h-3.5 text-accent-fg" /></span>}
+                            {on && <span className="rounded-md bg-surface p-0.5 shadow-sm"><Check aria-hidden="true" className="w-3.5 h-3.5 text-accent-fg" /></span>}
                         </button>
                     );
                 })}

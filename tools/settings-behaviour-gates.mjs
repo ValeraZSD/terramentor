@@ -480,6 +480,8 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
     const deferred = () => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
     const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     const kindSwitch = (el, id) => el.querySelector(`#visual-kind-${id}`);
+    const isOn = (el, id) => kindSwitch(el, id)?.getAttribute('aria-checked') === 'true';
+    const isOff = (el, id) => kindSwitch(el, id)?.getAttribute('aria-checked') === 'false';
     const realRaf = globalThis.requestAnimationFrame;
     let rafCalls = 0;
     globalThis.requestAnimationFrame = (f) => { rafCalls++; return realRaf(f); };
@@ -508,13 +510,13 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         await mounted('VisualKindsPanel (saves refused)', () => h(VisualKindsPanel, { active: true }), async (el) => {
             await settle();
             check('control: the saved list is shown (Simulations and Widgets off, Diagrams on)',
-                kindSwitch(el, 'p5')?.checked === false && kindSwitch(el, 'widget')?.checked === false && kindSwitch(el, 'mermaid')?.checked === true);
+                isOff(el, 'p5') && isOff(el, 'widget') && isOn(el, 'mermaid'));
             check('control: once it is read the switches are live', !kindSwitch(el, 'mermaid')?.disabled);
             await act(async () => { kindSwitch(el, 'mermaid')?.click(); });
             await settle();
             check('control: the save was tried and refused', sets.length === 1 && __toasts.length === 1, `${sets.length} write(s), ${__toasts.length} toast(s)`);
-            check('a refused save puts the card back on (what is stored)', kindSwitch(el, 'mermaid')?.checked === true);
-            check('…and leaves the saved ones as they were', kindSwitch(el, 'p5')?.checked === false && kindSwitch(el, 'widget')?.checked === false);
+            check('a refused save puts the card back on (what is stored)', isOn(el, 'mermaid'));
+            check('…and leaves the saved ones as they were', isOff(el, 'p5') && isOff(el, 'widget'));
         });
 
         // Two quick presses: the writes go one after the other, the last press last.

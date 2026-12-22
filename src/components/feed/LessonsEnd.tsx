@@ -96,6 +96,6 @@ function FailureActions({ next, onRetry }: { next: FailedNext; onRetry: () => Pr
         try { await onRetry(); } finally { setBusy(false); }
     };
     const tryAgain = <Button key="retry" size="sm" onClick={retry} busy={busy}>{t("Try again")}</Button>;
-    const setUpAI = <Button key="ai" size="sm" onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>;
+    const setUpAI = <Button key="ai" size="sm" onClick={() => navigate('/settings#connections')}>{t("Set up AI")}</Button>;
     return <>{retryFirst ? [setUpAI, tryAgain] : [tryAgain, setUpAI]}</>;
 }

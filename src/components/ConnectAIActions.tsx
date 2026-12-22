@@ -31,7 +31,7 @@ export default function ConnectAIActions({ returnTo, onLeave, onChatbot, confirm
     const navigate = useAppNavigate();
     const [connecting, setConnecting] = useState(false);
 
-    const toSettings = () => { onLeave?.(); navigate('/settings#ai'); };
+    const toSettings = () => { onLeave?.(); navigate('/settings#connections'); };
     const settings = async () => { if (!confirmLeave || await confirmLeave()) toSettings(); };
     const connect = async () => {
         if (confirmLeave && !(await confirmLeave())) return;

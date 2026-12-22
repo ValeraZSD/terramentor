@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
-import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
+import { SettingNote } from '../ui/SettingRow';
+import { ListSection } from '../ui/List';
+import { MainPage, SubPage, SubPageRow } from './SubPage';
 import SearchProvidersPanel from '../SearchProvidersPanel';
 import WebAnswersSection from './WebAnswersSection';
 import type { SettingsSnapshot } from './settingsSnapshot';
@@ -12,18 +14,21 @@ export default function WebSettings({ active, snapshot }: { active: boolean; sna
     const { t: tr } = useTranslation();
     return (
         <>
-            <WebAnswersSection active={active} snapshot={snapshot} />
+            <MainPage active={active}>
+                <WebAnswersSection active snapshot={snapshot} />
+                <ListSection>
+                    <SubPageRow to="search-links" hint={tr("Where a topic or a wrong answer can send you to read more")} />
+                </ListSection>
+            </MainPage>
 
-            {/* SEARCH LINKS */}
-            <section id={settingTargetId('search-links')} className={active ? 'mb-8' : 'hidden'}>
-                <h2 className={GROUP_CAPTION}>{tr("Search links")}</h2>
-                <div className="mb-2 px-1">
-                    <SettingNote>
+            <SubPage id="search-links" active={active}>
+                <section id={settingTargetId('search-links')}>
+                    <SettingNote className="mb-stack px-1">
                         {tr("Turned-on links appear on topics and on answers you got wrong. The AI never reads them.")}
                     </SettingNote>
-                </div>
-                <SearchProvidersPanel />
-            </section>
+                    <SearchProvidersPanel />
+                </section>
+            </SubPage>
         </>
     );
 }

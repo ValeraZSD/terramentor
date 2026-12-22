@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
-import { ArrowRight, Play, RotateCcw } from 'lucide-react';
+import { Play, RotateCcw } from 'lucide-react';
 import { useStore } from '../../store';
 import { MOD_KEY, usePhysicalKeyboard, usePointerVerb } from '../../utils/platform';
 import {
@@ -19,6 +19,8 @@ import Slider from '../ui/Slider';
 import Stepper from '../ui/Stepper';
 import Switch from '../ui/Switch';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
+import { ListRow, ListSection } from '../ui/List';
+import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
 
 /** The system's answer to the two questions a choice of "System" defers to,
  *  kept live: the OS setting can change while this page is open. */
@@ -77,19 +79,21 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
     const navigate = useAppNavigate();
     const system = useSystemPreferences();
     const canSpeak = speechAvailable();
-    const voices = useVoiceLanguages(active && a11y.readAloud);
+    // The page with the voices on it.
+    const onVoices = useSubPage() === 'listening' && active;
+    const voices = useVoiceLanguages(onVoices && a11y.readAloud);
 
     // Stop a test sentence when the page is left: unmounted, or another
-    // Settings tab chosen (the tabs stay mounted, hidden). `shown` is read
+    // Settings page opened (they stay mounted, hidden). `shown` is read
     // after the voices wait, so a tab left during it starts nothing.
-    const shown = useRef(active);
+    const shown = useRef(onVoices);
     const testing = useRef(false);
     useEffect(() => {
-        shown.current = active;
+        shown.current = onVoices;
         const stopTest = () => { if (currentSpeaker() === 'settings-test') stopSpeaking(); };
-        if (!active) stopTest();
+        if (!onVoices) stopTest();
         return () => { shown.current = false; stopTest(); };
-    }, [active]);
+    }, [onVoices]);
 
     const followLabel = tr("System");
     const motionHint = a11y.motion === 'system'
@@ -115,12 +119,13 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                 try { return new Intl.DisplayNames([i18n.language], { type: 'language' }).of(i18n.language) ?? i18n.language; }
                 catch { return i18n.language; }
             })();
-            addToast('info', tr("This computer has no {{language}} voice installed. Add one in your system's speech settings, then reload the app.", { language: name }));
+            addToast('info', tr("This device has no {{language}} voice installed. Add one in its speech settings, then reload the app.", { language: name }));
         }
     };
 
     return (
-        <section className={active ? '' : 'hidden'}>
+        <>
+        <MainPage active={active}>
             {/* SEEING — what the page looks like. The theme stays in General
                 with the colours; its "System" card follows the OS the way
                 these two rows do. */}
@@ -167,49 +172,14 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                 spacing WCAG 1.4.12 asks a page to survive, so nothing here
                 may clip at it. Text size stays in General, one control; the
                 first row is the way there, because this is where people look. */}
-            <SettingGroup title={tr("Reading")}>
-                <SettingRow
+            <SettingGroup title={tr("Reading and listening")}>
+                <ListRow
                     label={tr("Text size")}
-                    hint={tr("Set in General, for the whole app.")}
-                    control={
-                        <Button
-                            variant="neutral"
-                            onClick={() => navigate('/settings#general/text-size')}
-                            aria-label={tr("Open text size in General")}
-                            icon={<ArrowRight className="w-4 h-4" aria-hidden="true" />}
-                        >
-                            {tr("Open")}
-                        </Button>
-                    }
+                    hint={tr("In General, with the larger buttons.")}
+                    onOpen={() => navigate('/settings#general/text-size')}
                 />
-                <SettingRow
-                    id={settingTargetId('larger-ui')}
-                    label={tr("Larger text and buttons")}
-                    hint={tr("Small text grows to normal size, and every button gets bigger so it is easier to press.")}
-                    control={<Switch checked={a11y.largerUi} onChange={on => void setA11y('largerUi', on)} label={tr("Larger text and buttons")} />}
-                />
-                {([
-                    ['letterSpacing', tr("Letter spacing"), tr("Space between the letters of a word."), settingTargetId('letter-spacing')],
-                    ['wordSpacing', tr("Word spacing"), tr("Space between words."), settingTargetId('word-spacing')],
-                    ['lineSpacing', tr("Line spacing"), tr("Space between lines and paragraphs."), settingTargetId('line-spacing')],
-                ] as const).map(([field, label, hint, target]) => (
-                    <SettingRow
-                        key={field}
-                        id={target}
-                        label={label}
-                        hint={hint}
-                        fill
-                        control={
-                            <SegmentedControl<SpacingLevel>
-                                label={label}
-                                block="narrow"
-                                value={a11y[field]}
-                                onChange={v => void setA11y(field, v)}
-                                options={spacingOptions}
-                            />
-                        }
-                    />
-                ))}
+                <SubPageRow to="spacing" hint={tr("Between letters, words and lines")} />
+                <SubPageRow to="listening" hint={tr("Read aloud, reading speed, card recordings")} />
                 <SettingRow
                     id={settingTargetId('reading-line')}
                     label={tr("Reading line")}
@@ -218,14 +188,57 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                 />
             </SettingGroup>
 
-            {/* LISTENING — read aloud with the computer's own voices, and the
+            {/* TIME AND ANSWERS — the clock, and how a press becomes a grade. */}
+            <SettingGroup title={tr("Time and answers")}>
+                <SettingRow
+                    id={settingTargetId('time-limits')}
+                    label={tr("Time limits")}
+                    hint={drillTimeScale === 'off' ? tr("Timed drills and mock exams run without a clock.") : tr("More time on every timed drill and mock exam, or no clock at all.")}
+                    fill
+                    control={
+                        <SegmentedControl<DrillTimeScale>
+                            label={tr("Time limits")}
+                            block="narrow"
+                            value={drillTimeScale}
+                            onChange={v => void setDrillTimeScale(v)}
+                            options={DRILL_TIME_SCALES.map(s => ({
+                                value: s,
+                                label: s === '1' ? tr("Normal")
+                                    : s === 'off' ? tr("No clock")
+                                    : tr("×{{n}}", { n: Number(s) }),
+                            }))}
+                        />
+                    }
+                />
+                <SettingRow
+                    id={settingTargetId('confirm-answers')}
+                    label={tr("Confirm before grading")}
+                    hint={hasKeyboard
+                        ? tr("The first press on an answer or a rating, or on its key, selects it. The second grades it.")
+                        : tr("{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.", { pointerVerb })}
+                    control={<Switch checked={a11y.confirmAnswers} onChange={on => void setA11y('confirmAnswers', on)} label={tr("Confirm before grading")} />}
+                />
+            </SettingGroup>
+
+            {/* KEYBOARD — only where there are keys to press. Input capability
+                is not a width breakpoint: this is a whole page of unusable
+                instructions on a phone. */}
+            {hasKeyboard && (
+                <ListSection>
+                    <SubPageRow to="shortcuts" value={keyShortcuts ? undefined : tr("Off")} />
+                </ListSection>
+            )}
+        </MainPage>
+
+        <SubPage id="listening" active={active}>
+            {/* LISTENING — read aloud with the device's own voices, and the
                 card clips. No voice is fetched from anywhere. */}
-            <SettingGroup title={tr("Listening")}>
+            <ListSection>
                 <SettingRow
                     id={settingTargetId('read-aloud')}
                     label={tr("Read aloud")}
                     hint={canSpeak
-                        ? tr("Adds a speaker button to cards, questions, lessons, notes and assistant replies. Uses this computer's voices.")
+                        ? tr("Adds a speaker button to cards, questions, lessons, notes and assistant replies. Uses this device's voices.")
                         : tr("This browser cannot speak text.")}
                     control={<Switch checked={a11y.readAloud && canSpeak} onChange={on => void setA11y('readAloud', on)} label={tr("Read aloud")} disabled={!canSpeak} />}
                 />
@@ -235,8 +248,8 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                             id={settingTargetId('reading-speed')}
                             label={tr("Reading speed")}
                             hint={voices === null ? undefined
-                                : voices.length === 0 ? tr("No voices are installed on this computer. Add one in your system's speech settings.")
-                                : tr("Voices on this computer: {{languages}}", { languages: listFormat(voices) })}
+                                : voices.length === 0 ? tr("No voices are installed on this device. Add one in its speech settings.")
+                                : tr("Voices on this device: {{languages}}", { languages: listFormat(voices) })}
                             block
                             control={
                                 <div className="flex flex-wrap items-center gap-3 w-full">
@@ -290,45 +303,41 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                         : tr("A recording that came with a card waits for its play button.")}
                     control={<Switch checked={a11y.cardAudioAutoplay} onChange={on => void setA11y('cardAudioAutoplay', on)} label={tr("Play card recordings by themselves")} />}
                 />
-            </SettingGroup>
+            </ListSection>
+        </SubPage>
 
-            {/* TIME AND ANSWERS — the clock, and how a press becomes a grade. */}
-            <SettingGroup title={tr("Time and answers")}>
-                <SettingRow
-                    id={settingTargetId('time-limits')}
-                    label={tr("Time limits")}
-                    hint={drillTimeScale === 'off' ? tr("Timed drills and mock exams run without a clock.") : tr("More time on every timed drill and mock exam, or no clock at all.")}
-                    fill
-                    control={
-                        <SegmentedControl<DrillTimeScale>
-                            label={tr("Time limits")}
-                            block="narrow"
-                            value={drillTimeScale}
-                            onChange={v => void setDrillTimeScale(v)}
-                            options={DRILL_TIME_SCALES.map(s => ({
-                                value: s,
-                                label: s === '1' ? tr("Normal")
-                                    : s === 'off' ? tr("No clock")
-                                    : tr("×{{n}}", { n: Number(s) }),
-                            }))}
-                        />
-                    }
-                />
-                <SettingRow
-                    id={settingTargetId('confirm-answers')}
-                    label={tr("Confirm before grading")}
-                    hint={hasKeyboard
-                        ? tr("The first press on an answer or a rating, or on its key, selects it. The second grades it.")
-                        : tr("{{pointerVerb}} an answer or a rating once to choose it, and again to grade it.", { pointerVerb })}
-                    control={<Switch checked={a11y.confirmAnswers} onChange={on => void setA11y('confirmAnswers', on)} label={tr("Confirm before grading")} />}
-                />
-            </SettingGroup>
+        <SubPage id="spacing" active={active}>
+            {/* "Widest" is the spacing WCAG 1.4.12 asks a page to survive, so
+                nothing in the app may clip at it. */}
+            <ListSection>
+                {([
+                    ['letterSpacing', tr("Letter spacing"), tr("Space between the letters of a word."), settingTargetId('letter-spacing')],
+                    ['wordSpacing', tr("Word spacing"), tr("Space between words."), settingTargetId('word-spacing')],
+                    ['lineSpacing', tr("Line spacing"), tr("Space between lines and paragraphs."), settingTargetId('line-spacing')],
+                ] as const).map(([field, label, hint, target]) => (
+                    <SettingRow
+                        key={field}
+                        id={target}
+                        label={label}
+                        hint={hint}
+                        fill
+                        control={
+                            <SegmentedControl<SpacingLevel>
+                                label={label}
+                                block="narrow"
+                                value={a11y[field]}
+                                onChange={v => void setA11y(field, v)}
+                                options={spacingOptions}
+                            />
+                        }
+                    />
+                ))}
+            </ListSection>
+        </SubPage>
 
-            {/* KEYBOARD — only where there are keys to press. Input capability
-                is not a width breakpoint: this is a whole section of unusable
-                instructions on a phone. */}
+        <SubPage id="shortcuts" active={active}>
             {hasKeyboard && (
-                <SettingGroup title={tr("Keyboard shortcuts")}>
+                <ListSection>
                     <SettingRow
                         id={settingTargetId('shortcuts')}
                         label={tr("Single-key shortcuts")}
@@ -338,7 +347,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                     <div className="px-4 py-3">
                         {/* Keycaps follow the platform (⌘ on Apple, Ctrl elsewhere) — the
                             handlers always accepted both. */}
-                        <ul aria-label={tr("Keyboard shortcuts")} className="space-y-2.5 text-sm text-slate-600 dark:text-slate-400">
+                        <ul aria-label={tr("Keyboard shortcuts")} className="space-y-2.5 text-sm text-secondary">
                             {[
                                 [tr("Open search"), `${MOD_KEY} + K`],
                                 [tr("Open the assistant"), 'A'],
@@ -350,13 +359,20 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                             ].map(([label, combo]) => (
                                 <li key={label} className="flex items-center justify-between gap-3">
                                     <span>{label}</span>
-                                    <kbd className="bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 rounded text-xs whitespace-nowrap">{combo}</kbd>
+                                    <kbd className="bg-fill px-1.5 py-0.5 rounded text-xs whitespace-nowrap">{combo}</kbd>
                                 </li>
                             ))}
                         </ul>
                     </div>
-                </SettingGroup>
+                </ListSection>
             )}
-        </section>
+            {/* Only an address typed by hand leads here without a keyboard. */}
+            {!hasKeyboard && (
+                <ListSection>
+                    <ListRow label={tr("No keyboard here")} hint={tr("The shortcuts are listed on a device that has one.")} />
+                </ListSection>
+            )}
+        </SubPage>
+        </>
     );
 }

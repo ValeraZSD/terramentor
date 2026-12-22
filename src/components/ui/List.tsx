@@ -3,12 +3,14 @@
  *
  * The shape every phone settings screen is built from (iOS's inset grouped
  * table, Android's preference category): a quiet caption, one surface, and rows
- * that are a name on the left and what it is or does on the right. Two kinds of
+ * that are a name on the left and what it is or does on the right. Three kinds of
  * row live in it:
  *
  *   ListRow     a row that OPENS something (a page, a section: it ends in a
  *               chevron) or SHOWS something (a value on the right). The whole
  *               row is the target.
+ *   ChoiceRow   one of a list to choose from (the interface languages): the
+ *               whole row chooses it, and the one in use carries the tick.
  *   SettingRow  a row with a CONTROL on the right (`ui/SettingRow.tsx`), which
  *               measures whether the control still fits beside its name.
  *
@@ -22,7 +24,7 @@
  * phone's touch target, whatever the text inside it.
  */
 import React, { createContext, useContext } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { Check, ChevronRight } from 'lucide-react';
 import { cx } from './vocabulary';
 
 /**
@@ -62,6 +64,13 @@ const ITEM_CORNERS = '[li:first-child>&]:rounded-t-xl [li:last-child>&]:rounded-
 /** A row's hint and value. Muted on the card; on the hover or press fill muted
  *  drops to 3.4:1 under a tint in dark, so there they step up a tier. */
 const ROW_NOTE = 'text-help text-muted can-hover:group-hover/row:text-secondary group-active/row:text-secondary';
+
+/** Every row's box: at least a thumb tall, name first. */
+const ROW_BOX = 'flex w-full min-h-11 items-center gap-3.5 px-gutter text-start';
+const ROW_SHAPE = cx(ROW_BOX, 'py-row');
+
+/** A row that is one big button: its fill under the pointer, its focus ring. */
+const ROW_PRESS = 'group/row transition-colors can-hover:hover:bg-hover active:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus';
 
 /** Inside a `list` section the rows are `<li>`s of a `<ul>`. */
 const InList = createContext(false);
@@ -119,8 +128,9 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
     /** A Lucide icon, drawn in a tile of the accent. Every row of a list has
      *  one or none does. */
     icon?: React.ReactNode;
-    /** What the thing is now, on the right, when the row does not open a page
-     *  (a version number, a count). */
+    /** What the thing is now, on the right (a language, a version number, a
+     *  count). It wraps in under half the row, so a long one never squeezes
+     *  the name. */
     value?: React.ReactNode;
     /** The row opens a page or a section: the whole row is a button and ends
      *  in a chevron. */
@@ -140,26 +150,50 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
                 {hint && <span className={cx('block', ROW_NOTE)}>{hint}</span>}
             </span>
             {value !== undefined && value !== null && (
-                <span className={cx('shrink-0', ROW_NOTE)}>{value}</span>
+                <span className={cx('max-w-[45%] text-end', ROW_NOTE)}>{value}</span>
             )}
             {/* Mirrored in right to left by index.css, with every chevron. */}
             {onOpen && <ChevronRight className="h-5 w-5 shrink-0 text-faint" aria-hidden="true" />}
         </>
     );
-    const shape = 'flex w-full min-h-11 items-center gap-3.5 px-gutter py-row text-start';
     const row = onOpen ? (
         <button
             type="button"
             id={id}
             onClick={onOpen}
-            className={cx(shape, inList ? ITEM_CORNERS : ROW_CORNERS, 'group/row transition-colors can-hover:hover:bg-hover active:bg-fill',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus')}
+            className={cx(ROW_SHAPE, inList ? ITEM_CORNERS : ROW_CORNERS, ROW_PRESS)}
             {...data}
         >
             {body}
         </button>
     ) : (
-        <div id={id} className={shape} {...data}>{body}</div>
+        <div id={id} className={ROW_SHAPE} {...data}>{body}</div>
+    );
+    return inList ? <li>{row}</li> : row;
+}
+
+/** One of a list to choose from, applied as it is pressed. The tick's place is
+ *  kept on every row, so choosing one moves nothing. Tighter than a setting's
+ *  row: a list of twenty is scanned, and each is one line. */
+export function ChoiceRow({ label, value, selected, onChoose }: {
+    label: React.ReactNode;
+    /** The same thing said another way, at the end of the row. */
+    value?: React.ReactNode;
+    selected: boolean;
+    onChoose: () => void;
+}) {
+    const inList = useContext(InList);
+    const row = (
+        <button
+            type="button"
+            aria-current={selected || undefined}
+            onClick={onChoose}
+            className={cx(ROW_BOX, 'py-2', inList ? ITEM_CORNERS : ROW_CORNERS, ROW_PRESS)}
+        >
+            <span className="min-w-0 flex-1 text-body font-medium text-strong">{label}</span>
+            {value && <span className={ROW_NOTE}>{value}</span>}
+            <Check className={cx('h-5 w-5 shrink-0 text-accent-fg', !selected && 'invisible')} aria-hidden="true" />
+        </button>
     );
     return inList ? <li>{row}</li> : row;
 }

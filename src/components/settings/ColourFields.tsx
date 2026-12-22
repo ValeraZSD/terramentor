@@ -23,16 +23,16 @@ function Dot({ hex, page = false }: { hex: string; page?: boolean }) {
     return (
         <span
             aria-hidden="true"
-            className="relative w-4 h-4 rounded overflow-hidden shrink-0 shadow-[inset_0_0_0_1px_rgb(0_0_0/0.35)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)]"
+            className="relative w-4 h-4 rounded overflow-hidden shrink-0 ring-1 ring-inset ring-strong"
             style={{ background: hex }}
         >
-            {page && <span className="absolute inset-x-0 top-0 h-1 bg-black/35 dark:bg-white/40" />}
+            {page && <span className="absolute inset-x-0 top-0 h-1 bg-mark" />}
         </span>
     );
 }
 
 /**
- * Settings → General → Appearance → Colours: the page, the accent and the app
+ * Settings → General → Colours and background: the page, the accent and the app
  * icon's tile, chosen in ONE palette.
  *
  * They were three palettes, two open and one inside a disclosure, which spent
@@ -90,10 +90,10 @@ export function ColourChooser() {
                 options={[
                     { value: 'page', title: name.page, label: <span className="inline-flex items-center gap-2"><Dot page hex={tintSwatch(theme, themeTint)} />{tr("Page")}</span> },
                     { value: 'accent', title: name.accent, label: <span className="inline-flex items-center gap-2"><Dot hex={accentColor} />{tr("Accent")}</span> },
-                    { value: 'icon', title: name.icon, label: <span className="inline-flex items-center gap-2"><span className="inline-flex rounded ring-1 ring-black/35 dark:ring-white/40"><IconPreview icon={appIcon} size={16} variant="tile" /></span>{tr("Icon")}</span> },
+                    { value: 'icon', title: name.icon, label: <span className="inline-flex items-center gap-2"><span className="inline-flex rounded ring-1 ring-strong"><IconPreview icon={appIcon} size={16} variant="tile" /></span>{tr("Icon")}</span> },
                 ]}
             />
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">{line}</p>
+            <p className="text-sm text-muted mt-2">{line}</p>
             {/* Padding held out by negative margins: the flash ring of a link
                 to the app icon is drawn in it, clear of the swatches. */}
             <div id={target === 'icon' ? settingTargetId('app-icon') : undefined} className="mt-2 -mx-2 -mb-2 p-2" role="group" aria-label={name[target]}>

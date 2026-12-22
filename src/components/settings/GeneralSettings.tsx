@@ -6,8 +6,10 @@ import { Select } from '../ui/Field';
 import Stepper from '../ui/Stepper';
 import Slider from '../ui/Slider';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
-import { Explain } from '../ui/Disclosure';
-import { ThemeCards, LanguageRow } from './AppearanceControls';
+import { ListSection } from '../ui/List';
+import { MainPage, SubPage, SubPageRow } from './SubPage';
+import { languageLabel } from '../../i18n';
+import { ThemeCards, LanguageList } from './AppearanceControls';
 import { ColourChooser } from './ColourFields';
 import { PageBackground } from './PageBackground';
 import { NUMBER_STYLES, AUTO as NUMBER_AUTO, formatNumber } from '../../utils/numberFormat';
@@ -20,13 +22,15 @@ import { usePhoneNav } from '../../hooks/usePhoneNav';
 
 /** Settings → General: appearance, language and region. */
 export default function GeneralSettings({ active }: { active: boolean }) {
-    const { t: tr } = useTranslation();
+    const { t: tr, i18n } = useTranslation();
     // Theme, the colours and UI language are their own components (ThemeCards,
-    // ColourChooser, LanguageRow), which read the store themselves.
+    // ColourChooser, LanguageList), which read the store themselves.
     const uiScale = useStore(s => s.uiScale);
     const setUiScale = useStore(s => s.setUiScale);
     const numberFormat = useStore(s => s.numberFormat);
     const setNumberFormat = useStore(s => s.setNumberFormat);
+    const largerUi = useStore(s => s.a11y.largerUi);
+    const setA11y = useStore(s => s.setA11y);
     const phoneNav = usePhoneNav();
     const phoneNavIconsOnly = useStore(s => s.phoneNavIconsOnly);
     const setPhoneNavIconsOnly = useStore(s => s.setPhoneNavIconsOnly);
@@ -42,7 +46,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                 icon is the exception, because it is the one choice
                 whose effect is somewhere else — so it keeps its
                 line, under the palette while the icon is chosen. */}
-            <section className={active ? '' : 'hidden'}>
+            <MainPage active={active}>
                 <SettingGroup title={tr("Appearance")}>
                     <SettingRow id={settingTargetId('theme')} label={tr("Theme")} block control={<ThemeCards />} />
                     {/* UI SCALE. Not a font-size preference — it moves the
@@ -97,25 +101,16 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                             </div>
                         }
                     />
-                    {/* …and what colour it is: the page, the accent and
-                        the app's own icon, in one palette with a switch
-                        (ColourChooser). The theme answers light or dark;
-                        this answers the other half. */}
+                    {/* The other half of "these letters are too small": the
+                        size moves everything, this one lifts what is smaller
+                        than the rest and makes every button bigger. */}
                     <SettingRow
-                        id={settingTargetId('colours')}
-                        label={tr("Colours")}
-                        block
-                        control={<ColourChooser />}
+                        id={settingTargetId('larger-ui')}
+                        label={tr("Larger text and buttons")}
+                        hint={tr("Small text grows to normal size, and every button gets bigger so it is easier to press.")}
+                        control={<Switch checked={largerUi} onChange={on => void setA11y('largerUi', on)} label={tr("Larger text and buttons")} />}
                     />
-                    {/* …and what is drawn on it: the page around a screen's
-                        content, plain or patterned (PageBackground). Last,
-                        because it is drawn in the colours chosen above. */}
-                    <SettingRow
-                        id={settingTargetId('background')}
-                        label={tr("Background")}
-                        block
-                        control={<PageBackground />}
-                    />
+                    <SubPageRow to="colours" hint={tr("Page colour, accent, app icon, pattern or photo")} />
                     {/* Only where the bar is: a phone. A name that does not
                         fit drops all four to their icons anyway. */}
                     {phoneNav && (
@@ -127,7 +122,6 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         />
                     )}
                 </SettingGroup>
-            </section>
 
             {/* LANGUAGE & REGION — the interface language and how numbers
                 are written. They are one group for the same reason every
@@ -139,25 +133,10 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                 the reverse. 'auto' follows the browser's language list,
                 and the choice is applied before the round trip, like the
                 theme. */}
-            <section className={active ? '' : 'hidden'}>
                 <SettingGroup title={tr("Language & region")}>
-                    <SettingRow
-                        id={settingTargetId('language')}
-                        label={tr("Interface language")}
-                        hint={tr("Lessons and questions follow each course's own language.")}
-                        htmlFor="ui-language"
-                        control={<LanguageRow id="ui-language" />}
-                        more={
-                            <Explain summary={tr("About the translations")}>
-                                {/* What is TRUE here is that English is the
-                                    source the other eleven were made from.
-                                    It said "the only language written by a
-                                    person", which claims an authorship the
-                                    English text does not have either. */}
-                                {tr("English is the app’s original language. The rest were translated from it by machine and then corrected by hand where mistakes were found. If you spot a sentence that reads wrong, corrections are welcome: each language is a single file in the app’s source.")}
-                            </Explain>
-                        }
-                    />
+                    {/* The language is chosen from a list behind the row: each
+                        in its own name, twenty of them. */}
+                    <SubPageRow to="language" value={languageLabel(i18n.language, i18n.language)} />
                     {/* The options carry NO labels, in any language: the
                         example IS the option. "1.234,5" says what it does to
                         anyone who reads a number, where "point group, comma
@@ -184,7 +163,20 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         }
                     />
                 </SettingGroup>
-            </section>
+            </MainPage>
+
+            {/* What colour the app is, and what is drawn behind it: one page,
+                because the drawing is drawn in the colours chosen above it. */}
+            <SubPage id="colours" active={active}>
+                <ListSection>
+                    <SettingRow id={settingTargetId('colours')} label={tr("Colours")} block control={<ColourChooser />} />
+                    <SettingRow id={settingTargetId('background')} label={tr("Background")} block control={<PageBackground />} />
+                </ListSection>
+            </SubPage>
+
+            <SubPage id="language" active={active}>
+                <LanguageList />
+            </SubPage>
         </>
     );
 }

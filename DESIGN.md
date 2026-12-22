@@ -131,6 +131,9 @@ caption and its card), `row` 0.75rem (a row's top and bottom padding),
 screen's (`useElementWidth`). Sides are `start`/`end`
 (`ms-`, `pe-`, `text-start`), never left/right (`rtl-gates.mjs`).
 
+A settings section is about one and a half phone screens at most; the rest waits
+behind a row on its own page (`settings/SubPage.tsx`), never in a longer page.
+
 Places: Today `/`, Projects `/projects`, Atlas `/atlas`, Teacher `/teacher`,
 Settings `/settings` (`src/App.tsx`).
 
@@ -155,6 +158,7 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 |---|---|---|
 | `Button`, `IconButton`, `ButtonLink`, `IconLink` | every action: `primary` (once a screen), `neutral`, `subtle`, `quiet` (a dismissal), `danger` | a link inside text |
 | `ListSection` + `ListRow` (`ui/List.tsx`) | a grouped list of rows that open a page (chevron) or show a value | a row holding a control |
+| `ChoiceRow` in a `ListSection` | one of many on a page of its own (a language), the chosen one ticked | two to four short options: `SegmentedControl` |
 | `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper) | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
 | `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |

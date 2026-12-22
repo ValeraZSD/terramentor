@@ -13,7 +13,7 @@ import {
 } from '../../utils/appIcon';
 
 /**
- * Settings → General → Appearance → Colours → "App icon".
+ * Settings → General → Colours and background → "App icon".
  *
  * Three choices over one picture: which cut of the mark, what colour its tile
  * is, and how round that tile is. There is no fourth control for the INK — the
@@ -168,7 +168,7 @@ export function AppIconShape() {
                 then track, stepper and reset across the full width), so its
                 stepper and reset stand under that row's. */}
             <div className="mt-4">
-                <span className="block text-sm font-medium text-slate-900 dark:text-white mb-3">{tr("Corners")}</span>
+                <span className="block text-sm font-medium text-strong mb-3">{tr("Corners")}</span>
                 <div className="flex flex-wrap items-center gap-3 w-full">
                     <Slider
                         min={MIN_RADIUS}

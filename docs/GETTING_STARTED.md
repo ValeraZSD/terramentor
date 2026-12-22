@@ -28,7 +28,7 @@ lessons, more slowly. For most people a hosted model is the quicker start.
 
 A new library opens on four short steps before anything else:
 
-1. **Language and theme.** Later, Settings → General → Appearance → *Background* puts a pattern
+1. **Language and theme.** Later, Settings → General → *Colours and background* puts a pattern
    behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
    own (*Your photo*).
 2. **About you**: what the app should call you, what you do, what you already know and where

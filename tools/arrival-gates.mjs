@@ -791,12 +791,12 @@ console.log('\n--- a switched-off animation stands still at the top of its arc -
     check('a redraw of a switched-off card, or any draw with less movement asked for, goes straight to the still (not the renderer\'s empty frame 0)',
         drawn > 0 && reheld > drawn);
 
-    // The card is a column whose text row takes the slack: the grid stretches
-    // a card to its row-mate's height, and a block card showed the rest as a
-    // bare strip under the row's hover tint.
-    check('a kind card is a column, and its text row fills it',
-        /<label[\s\S]{0,200}?className=\{`group flex flex-col /.test(panel)
-        && /className="flex flex-1 items-start gap-3 px-4 py-3 border-t/.test(panel));
+    // A kind is one row: its picture, its name and what it does, its switch. The
+    // picture is drawn at the size it is made for and shown small, so the words
+    // in it shrink with it instead of being cut.
+    check('a kind is one row, its picture drawn whole and shown small',
+        /<label[\s\S]{0,200}?className="flex [^"]*items-center[^"]*px-gutter/.test(panel)
+        && /w-64 origin-top-left rtl:origin-top-right" style=\{\{ transform: `scale\(\$\{THUMB_SCALE\}\)` \}\}/.test(panel));
 }
 
 console.log(`\narrival gates: ${pass} passed, ${fail} failed`);

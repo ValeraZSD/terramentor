@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { Check, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../store';
 import { SearchProvider, providerName, providerDescription, providerHost } from '../utils/searchProviders';
 import { useTranslation } from 'react-i18next';
 import { iconFor, PROVIDER_ICON_NAMES } from './ExternalSearchButton';
-import { Button } from './ui/Button';
+import { Button, IconButton } from './ui/Button';
+import { ListRow, ListSection } from './ui/List';
+import { SettingRow } from './ui/SettingRow';
+import Switch from './ui/Switch';
 import { TextInput, TextArea, Field } from './ui/Field';
 import { cx, FOCUS_RING } from './ui/vocabulary';
-import { GROUP_CAPTION } from './ui/SettingRow';
 import { k } from '../i18n';
 
 /**
@@ -19,21 +21,12 @@ import { k } from '../i18n';
  * list of search engines, not an extension marketplace, and the UI should make
  * it feel as small as it is.
  *
- * A stack of near-identical full-width rows, each an unticked box, a sentence
- * and a URL template, would make the reader parse every paragraph to find the
- * word "YouTube". So each provider is a CARD carrying the thing that
- * identifies it: the destination's own icon and its own name (`name`, not the
- * link's `label` — see `server/searchProviders.js`), the sentence, and the host
- * it sends you to. The grid is `auto-fill`, never a breakpoint: Settings is also
- * read in a narrow window, and a `sm:`/`md:` rule there would promise two
- * columns and deliver two squeezed ones.
- *
- * THE CARD IS THE SWITCH. A tickbox in the corner of a card is a second control
- * for the thing the card already is — floating, unattached, the only square on
- * the screen that is not a picture. The state is the card:
- * an accent border, the destination's icon lit rather than grey, and a tick on
- * the icon itself. Under it is a real `role="switch"` button, so the keyboard
- * and a screen reader get a switch and its state, not a mystery card.
+ * Each is a row of the grouped list every settings page is made of: the
+ * destination's own icon and its own name (`name`, not the link's `label` —
+ * see `server/searchProviders.js`), the host it sends you to, and the app's one
+ * Switch at the end. They were cards that were themselves the switch, lit when
+ * on; the only page in Settings where on and off looked like that, and each
+ * card spent a second and third line on the way.
  *
  * No card saying "these are links, not plugins" above the list and no sample
  * topic under it: a list of Google, Wikipedia and YouTube with a tick needs
@@ -151,106 +144,60 @@ export default function SearchProvidersPanel() {
     return (
         <>
             {providers.length === 0 ? (
-                <p className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm text-sm text-slate-500 dark:text-slate-400">
-                    {t("No search providers yet.")}
-                </p>
+                <ListSection><ListRow label={t("No search providers yet.")} /></ListSection>
             ) : (
-                <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(17rem,1fr))]">
+                <ListSection>
                     {providers.map(provider => {
                         const Icon = iconFor(provider.icon);
-                        const on = provider.enabled;
                         const host = providerHost(provider);
+                        const id = `search-link-${provider.id}`;
                         return (
-                            <div
+                            <SettingRow
                                 key={provider.id}
-                                className={cx(
-                                    'relative rounded-xl shadow-sm border transition-colors',
-                                    on
-                                        ? 'border-accent bg-accent/5 dark:bg-accent/10'
-                                        : 'border-transparent bg-white dark:bg-slate-800',
-                                )}
-                            >
-                                <button data-tile="search-provider"
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={on}
-                                    aria-label={providerName(provider)}
-                                    aria-describedby={provider.description ? `provider-desc-${provider.id}` : undefined}
-                                    onClick={() => setSearchProviderEnabled(provider.id, !on)}
-                                    className={cx('w-full text-start p-4 flex items-start gap-3 rounded-xl', FOCUS_RING)}
-                                >
-                                    <span className="relative shrink-0">
-                                        <span
-                                            aria-hidden="true"
-                                            className={cx(
-                                                'grid place-items-center w-9 h-9 rounded-lg transition-colors',
-                                                on
-                                                    ? 'bg-accent text-white'
-                                                    : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300',
-                                            )}
-                                        >
-                                            <Icon className="w-5 h-5" />
+                                id={`search-provider-${provider.id}`}
+                                htmlFor={id}
+                                label={
+                                    <span className="flex items-center gap-3">
+                                        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-fill text-secondary" aria-hidden="true">
+                                            <Icon className="h-5 w-5" />
                                         </span>
-                                        {/* The tick rides ON the icon, so the state belongs to
-                                            the thing it describes instead of floating in a
-                                            corner of the card. */}
-                                        {on && (
-                                            <span
-                                                aria-hidden="true"
-                                                className="absolute -end-1 -bottom-1 grid place-items-center w-4 h-4 rounded-full bg-accent text-white ring-2 ring-white dark:ring-slate-800"
-                                            >
-                                                <Check className="w-2.5 h-2.5" strokeWidth={4} />
-                                            </span>
-                                        )}
-                                    </span>
-                                    <span className="min-w-0 flex-1">
-                                        <span className="flex items-center gap-2 flex-wrap">
-                                            <span className={cx('font-medium', on ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-300')}>
+                                        <span className="min-w-0">
+                                            <span className="block">
                                                 {providerName(provider)}
+                                                {provider.builtin && hasCustom && (
+                                                    <span className="ms-2 rounded bg-fill px-1.5 py-0.5 text-xs font-normal text-secondary">{t("built in")}</span>
+                                                )}
                                             </span>
-                                            {provider.builtin && hasCustom && (
-                                                <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
-                                                    {t("built in")}
-                                                </span>
-                                            )}
+                                            {/* What it is good for where that is not
+                                                obvious from the name, else the host: "where
+                                                does this send me" is the question. The
+                                                template is one hover away. */}
+                                            <span className="block text-help font-normal text-muted" title={provider.urlTemplate}>
+                                                {provider.description ? providerDescription(provider) : host}
+                                            </span>
                                         </span>
-                                        {provider.description && (
-                                            <span id={`provider-desc-${provider.id}`} className="block text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                                                {providerDescription(provider)}
-                                            </span>
-                                        )}
-                                        {/* The host, not the template: "where does this send
-                                            me" is the question, and the query string is noise
-                                            six times over. The template is one hover away. */}
-                                        {host && (
-                                            <span
-                                                className="block text-xs text-slate-600 dark:text-slate-300 mt-1 truncate"
-                                                title={provider.urlTemplate}
-                                            >
-                                                {host}
-                                            </span>
-                                        )}
                                     </span>
-                                </button>
-                                {!provider.builtin && (
-                                    <div className="flex justify-end px-4 pb-3 -mt-1">
-                                        <Button
-                                            size="sm"
-                                            variant="quiet"
-                                            onClick={() => handleRemove(provider)}
-                                            icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}
-                                        >
-                                            {t("Remove")}
-                                        </Button>
-                                    </div>
-                                )}
-                            </div>
+                                }
+                                control={
+                                    <span className="flex items-center gap-2">
+                                        {!provider.builtin && (
+                                            <IconButton
+                                                size="sm"
+                                                onClick={() => handleRemove(provider)}
+                                                label={t("Remove search provider")}
+                                                icon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+                                            />
+                                        )}
+                                        <Switch id={id} label={providerName(provider)} checked={provider.enabled} onChange={on => void setSearchProviderEnabled(provider.id, on)} />
+                                    </span>
+                                }
+                            />
                         );
                     })}
-                </div>
+                </ListSection>
             )}
 
-            <div className="mt-4">
+            <div>
                 {!showAdd ? (
                     <Button
                         variant="primary"
@@ -260,8 +207,8 @@ export default function SearchProvidersPanel() {
                         {t("Add one")}
                     </Button>
                 ) : (
-                    <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm">
-                        <p className="font-medium text-slate-900 dark:text-white mb-1">{t("Add a place to search")}</p>
+                    <div className="bg-surface rounded-xl p-4 shadow-sm">
+                        <p className="font-medium text-strong mb-1">{t("Add a place to search")}</p>
 
                         {advanced ? (
                             <>
@@ -321,7 +268,7 @@ export default function SearchProvidersPanel() {
                                     rather than two. The placeholder demonstrates
                                     the shape; the sentence says the one part a
                                     person could not guess. */}
-                                <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
+                                <p className="text-sm text-muted mb-3">
                                     <CodeSentence
                                         text={t("Its name, and that site's own search page with {{token}} where the words go.", { token: '{query}' })}
                                         code={['{query}']}
@@ -346,7 +293,7 @@ export default function SearchProvidersPanel() {
                                         label={t("Search address")}
                                         className="flex-[2_1_20rem]"
                                         hint={url && !urlLooksRight
-                                            ? <span className="text-amber-600 dark:text-amber-400">{t("Put {query} where the search words belong.")}</span>
+                                            ? <span className="text-warning">{t("Put {query} where the search words belong.")}</span>
                                             : undefined}
                                     >
                                         {id => (
@@ -362,7 +309,7 @@ export default function SearchProvidersPanel() {
                                     </Field>
                                 </div>
 
-                                <p className="text-sm font-medium text-slate-900 dark:text-white mt-4 mb-2">{t("Icon")}</p>
+                                <p className="text-sm font-medium text-strong mt-4 mb-2">{t("Icon")}</p>
                                 <div role="radiogroup" aria-label={t("Icon")} className="flex flex-wrap gap-1.5">
                                     {PROVIDER_ICON_NAMES.map(nameOfIcon => {
                                         const Icon = iconFor(nameOfIcon);
@@ -378,8 +325,8 @@ export default function SearchProvidersPanel() {
                                                 className={cx(
                                                     'grid place-items-center w-9 h-9 rounded-lg transition-colors',
                                                     chosen
-                                                        ? 'bg-accent text-white'
-                                                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300 can-hover:hover:bg-slate-200 dark:can-hover:hover:bg-slate-600',
+                                                        ? 'bg-accent text-on-accent'
+                                                        : 'bg-fill text-secondary can-hover:hover:bg-fill-strong',
                                                     FOCUS_RING,
                                                 )}
                                             >
