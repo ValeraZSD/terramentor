@@ -4174,6 +4174,7 @@
   "This computer is connected": "Máy tính này đã được kết nối",
   "This computer is connected already.": "Máy tính này đã kết nối rồi.",
   "This computer is offline. Connect to the internet, then try again.": "Máy tính này đang ngoại tuyến. Hãy kết nối internet, rồi thử lại.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "Máy tính này giữ những gì đang có, và tài khoản của bạn tại {{host}} cũng vậy. Những gì chưa được đồng bộ chỉ nằm ở một bên. Các thay đổi sẽ không còn qua lại giữa hai nơi.",
   "This computer lost its connection before it could finish. Press Connect again.": "Máy tính này mất kết nối trước khi hoàn tất. Nhấn “Kết nối lại”.",
   "This computer lost its connection before it could finish. Turn sync on again.": "Máy tính này mất kết nối trước khi hoàn tất. Hãy bật lại đồng bộ.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "Máy tính này mất kết nối internet trước khi hoàn tất. Hãy kiểm tra kết nối, rồi thử lại trong Terramentor.",

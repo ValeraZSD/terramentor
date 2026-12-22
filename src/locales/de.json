@@ -4438,6 +4438,7 @@
   "This computer is connected": "Dieser Computer ist verbunden",
   "This computer is connected already.": "Dieser Computer ist bereits verbunden.",
   "This computer is offline. Connect to the internet, then try again.": "Dieser Computer ist offline. Verbinde dich mit dem Internet und versuch es dann noch einmal.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "Dieser Computer behält, was er jetzt enthält, und dein Konto unter {{host}} ebenso. Was noch nicht synchronisiert ist, bleibt nur auf einer Seite. Änderungen gehen nicht mehr zwischen beiden hin und her.",
   "This computer lost its connection before it could finish. Press Connect again.": "Dieser Computer hat die Verbindung verloren, bevor er fertig war. Drücke „Erneut verbinden“.",
   "This computer lost its connection before it could finish. Turn sync on again.": "Dieser Computer hat die Verbindung verloren, bevor er fertig war. Schalte die Synchronisierung wieder ein.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "Dieser Computer hat die Internetverbindung verloren, bevor er fertig war. Prüfe die Verbindung und versuch es dann in Terramentor noch einmal.",

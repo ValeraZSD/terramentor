@@ -4174,6 +4174,7 @@
   "This computer is connected": "Komputer ini terhubung",
   "This computer is connected already.": "Komputer ini sudah terhubung.",
   "This computer is offline. Connect to the internet, then try again.": "Komputer ini offline. Sambungkan ke internet, lalu coba lagi.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "Komputer ini tetap menyimpan isinya saat ini, begitu juga akun Anda di {{host}}. Apa pun yang belum disinkronkan hanya ada di satu sisi. Perubahan berhenti berpindah di antara keduanya.",
   "This computer lost its connection before it could finish. Press Connect again.": "Komputer ini kehilangan koneksi sebelum selesai. Tekan “Hubungkan lagi”.",
   "This computer lost its connection before it could finish. Turn sync on again.": "Komputer ini kehilangan koneksi sebelum selesai. Aktifkan sinkronisasi lagi.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "Komputer ini kehilangan koneksi internet sebelum selesai. Periksa koneksi, lalu coba lagi di Terramentor.",

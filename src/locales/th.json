@@ -4174,6 +4174,7 @@
   "This computer is connected": "คอมพิวเตอร์เครื่องนี้เชื่อมต่อแล้ว",
   "This computer is connected already.": "คอมพิวเตอร์เครื่องนี้เชื่อมต่ออยู่แล้ว",
   "This computer is offline. Connect to the internet, then try again.": "คอมพิวเตอร์เครื่องนี้ออฟไลน์อยู่ เชื่อมต่ออินเทอร์เน็ต แล้วลองอีกครั้ง",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "คอมพิวเตอร์เครื่องนี้จะเก็บสิ่งที่มีอยู่ตอนนี้ไว้ และบัญชีที่ {{host}} ก็เช่นกัน สิ่งที่ยังไม่ได้ซิงค์จะอยู่เพียงฝั่งเดียว การเปลี่ยนแปลงจะไม่ส่งไปมาระหว่างกันอีก",
   "This computer lost its connection before it could finish. Press Connect again.": "คอมพิวเตอร์เครื่องนี้ขาดการเชื่อมต่อก่อนที่จะทำเสร็จ กด “เชื่อมต่ออีกครั้ง”",
   "This computer lost its connection before it could finish. Turn sync on again.": "คอมพิวเตอร์เครื่องนี้ขาดการเชื่อมต่อก่อนที่จะทำเสร็จ เปิดการซิงค์อีกครั้ง",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "คอมพิวเตอร์เครื่องนี้ขาดการเชื่อมต่ออินเทอร์เน็ตก่อนที่จะทำเสร็จ ตรวจสอบการเชื่อมต่อ แล้วลองอีกครั้งใน Terramentor",

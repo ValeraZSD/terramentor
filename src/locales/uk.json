@@ -4966,6 +4966,7 @@
   "This computer is connected": "Цей комп'ютер під'єднано",
   "This computer is connected already.": "Цей комп'ютер уже під'єднано.",
   "This computer is offline. Connect to the internet, then try again.": "Цей комп'ютер не в мережі. Під'єднайтеся до інтернету й спробуйте знову.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "На цьому комп'ютері залишається те, що є зараз, і у вашому обліковому записі на {{host}} теж. Усе, що ще не синхронізовано, залишається лише з одного боку. Зміни перестають передаватися між ними.",
   "This computer lost its connection before it could finish. Press Connect again.": "Цей комп'ютер утратив зв'язок, не встигнувши закінчити. Натисніть «Під'єднати знову».",
   "This computer lost its connection before it could finish. Turn sync on again.": "Цей комп'ютер утратив зв'язок, не встигнувши закінчити. Увімкніть синхронізацію знову.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "Цей комп'ютер утратив підключення до інтернету, не встигнувши закінчити. Перевірте підключення й спробуйте знову в Terramentor.",

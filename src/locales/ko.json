@@ -4174,6 +4174,7 @@
   "This computer is connected": "이 컴퓨터가 연결됐어요",
   "This computer is connected already.": "이 컴퓨터는 이미 연결되어 있어요.",
   "This computer is offline. Connect to the internet, then try again.": "이 컴퓨터가 오프라인이에요. 인터넷에 연결한 다음 다시 시도해 주세요.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "이 컴퓨터와 {{host}}의 계정에는 각각 지금 있는 내용이 그대로 남아요. 아직 동기화되지 않은 내용은 한쪽에만 남아요. 둘 사이에 변경 내용이 더 이상 오가지 않아요.",
   "This computer lost its connection before it could finish. Press Connect again.": "이 컴퓨터가 마치기 전에 연결이 끊겼어요. '다시 연결'을 눌러 주세요.",
   "This computer lost its connection before it could finish. Turn sync on again.": "이 컴퓨터가 마치기 전에 연결이 끊겼어요. 동기화를 다시 켜 주세요.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "이 컴퓨터가 마치기 전에 인터넷 연결이 끊겼어요. 연결을 확인한 다음 Terramentor에서 다시 시도해 주세요.",

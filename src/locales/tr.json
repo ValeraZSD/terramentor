@@ -4438,6 +4438,7 @@
   "This computer is connected": "Bu bilgisayar bağlandı",
   "This computer is connected already.": "Bu bilgisayar zaten bağlı.",
   "This computer is offline. Connect to the internet, then try again.": "Bu bilgisayar çevrimdışı. İnternete bağlanın, sonra yeniden deneyin.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "Bu bilgisayar şu an içindekileri korur, hesabınız da öyle (adres: {{host}}). Henüz eşitlenmemiş olanlar yalnızca bir tarafta kalır. Değişiklikler artık aralarında gidip gelmez.",
   "This computer lost its connection before it could finish. Press Connect again.": "Bu bilgisayar bitirmeden önce bağlantısını kaybetti. “Yeniden bağlan” düğmesine basın.",
   "This computer lost its connection before it could finish. Turn sync on again.": "Bu bilgisayar bitirmeden önce bağlantısını kaybetti. Eşitlemeyi yeniden açın.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "Bu bilgisayar bitirmeden önce internet bağlantısını kaybetti. Bağlantıyı denetleyin, sonra Terramentor'da yeniden deneyin.",

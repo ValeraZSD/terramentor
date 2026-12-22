@@ -78,10 +78,17 @@ export default function DetailPanel() {
     // open: the field starts from the title as it is now, or leaving it
     // untouched would write the old name back.
     const titleAtEdit = useRef<string | null>(null);
+    // Counts the times the field was opened: a save that fails late must not
+    // write over what was typed since.
+    const titleEdits = useRef(0);
     const openTopic = useRef(selectedNodeId);
     openTopic.current = selectedNodeId;
     useEffect(() => {
-        if (editingTitle) { titleAtEdit.current ??= node?.title ?? ''; return; }
+        if (editingTitle) {
+            if (titleAtEdit.current == null) titleEdits.current++;
+            titleAtEdit.current ??= node?.title ?? '';
+            return;
+        }
         titleAtEdit.current = null;
         if (node) setTitle(node.title);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- only when editing starts or ends, or the title moved
@@ -130,7 +137,8 @@ export default function DetailPanel() {
         }
         setTitle(next);
         // Not saved: the field opens again on what was typed, not on the old name.
-        if (!await updateNode(selectedNodeId, { title: next }) && openTopic.current === selectedNodeId) setTitle(next);
+        const edit = titleEdits.current;
+        if (!await updateNode(selectedNodeId, { title: next }) && openTopic.current === selectedNodeId && titleEdits.current === edit) setTitle(next);
     };
 
     const cancelTitleEdit = () => {

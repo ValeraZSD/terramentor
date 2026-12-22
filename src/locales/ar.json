@@ -5494,6 +5494,7 @@
   "This computer is connected": "هذا الحاسوب متصل",
   "This computer is connected already.": "هذا الحاسوب متصل بالفعل.",
   "This computer is offline. Connect to the internet, then try again.": "هذا الحاسوب غير متصل بالإنترنت. يرجى الاتصال بالإنترنت، ثم المحاولة مجددا.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "يحتفظ هذا الحاسوب بما فيه الآن، وكذلك حسابك على {{host}}. وما لم تتم مزامنته بعد يبقى في جهة واحدة فقط. ويتوقف تبادل التغييرات بينهما.",
   "This computer lost its connection before it could finish. Press Connect again.": "انقطع اتصال هذا الحاسوب قبل أن يكتمل الأمر. يرجى الضغط على «الاتصال مجددا».",
   "This computer lost its connection before it could finish. Turn sync on again.": "انقطع اتصال هذا الحاسوب قبل أن يكتمل الأمر. يرجى تشغيل المزامنة مرة أخرى.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "انقطع اتصال هذا الحاسوب بالإنترنت قبل أن يكتمل الأمر. يرجى التحقق من الاتصال، ثم المحاولة مجددا في Terramentor.",

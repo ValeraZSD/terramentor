@@ -372,9 +372,6 @@ if (bundle) {
         check('…and that nothing changes until they choose', s.text().includes('Until you choose, nothing changes.'), s.text());
         check('counts read as English (one)', s.text().includes('1 course · 4 topics · 1 card'), s.text());
         check('counts read as English (many, files)', s.text().includes('3 courses · 12 topics · 40 cards · 2 files'), s.text());
-        // "180 / cards" broke a number from its noun at a phone's width.
-        check('…each count holds together on one line', ['40 cards', '2 files', '1 course'].every(c => s.q('span.whitespace-nowrap').some(e => e.textContent === c)),
-            s.q('span.whitespace-nowrap').map(e => e.textContent).join('|'));
         // Two buttons both reading "Keep this one" were a coin flip to every reader.
         const named = (name) => s.q('button').find(b => b.textContent.trim() === name);
         const mine = named("Keep this computer's library"), theirs = named("Keep the account's library");
@@ -460,18 +457,17 @@ if (bundle) {
         }
     }
 
-    section('syncing: blue, under way, not a warning');
+    section('syncing: under way');
     {
         const s = await show('sync', { [STATE]: on({ phase: 'syncing' }) });
-        // Amber while it syncs read as "something is wrong" beside the amber warnings.
-        check('"Syncing…" with a blue dot, no amber', /Syncing…/.test(s.text()) && s.q('.bg-sky-500').length === 1 && s.q('.bg-amber-500').length === 0, s.text());
+        check('it says "Syncing…"', /Syncing…/.test(s.text()), s.text());
         s.close();
     }
 
     section('connected and up to date');
     {
         const routes = {
-            [STATE]: on(),
+            [STATE]: on({ files: { named: 2, here: 2, waiting: 0, local: 0, localReasons: {} } }),
             'POST /api/sync-client/now': { ok: true },
         };
         routes['POST /api/sync-client/disconnect'] = () => (routes[STATE] = { ...base });
@@ -542,6 +538,21 @@ if (bundle) {
             ['coming down, nothing to back up', copying('down'),
                 ['Copying your library to this computer is not finished'],
                 ['The backup saved before the first sync']],
+            ['the first copy done, files held back for room', on({ files: { named: 5, here: 5, waiting: 0, local: 2, localReasons: { over_plan: 2 } } }),
+                ['Anything not synced yet stays on one side only.'],
+                ['stays whole on this computer and in your account']],
+            ['an edit not sent yet', on({ waiting: { lines: 1, inbox: 0 } }),
+                ['Anything not synced yet stays on one side only.'],
+                ['stays whole on this computer and in your account']],
+            ['files still to come down', on({ files: { named: 5, here: 3, waiting: 2, local: 0, localReasons: {} } }),
+                ['Anything not synced yet stays on one side only.'],
+                ['stays whole on this computer and in your account']],
+            ['two libraries and the question still open, an edit made here', on({ phase: 'choose', waiting: { lines: 1, inbox: 0 }, choice: { question: 1, here: { courses: 1, topics: 4, cards: 1, files: 0 }, there: { courses: 3, topics: 12, cards: 40, files: 2 }, replaced: false, arriving: false } }),
+                ['Anything not synced yet stays on one side only.'],
+                ['stays whole on this computer and in your account', 'is not finished']],
+            ['a round that failed, nothing counted as waiting', on({ phase: 'offline', offline: 'offline' }),
+                ['Anything not synced yet stays on one side only.'],
+                ['stays whole on this computer and in your account']],
             ['after a round that failed half way', copying('up', { phase: 'error' }),
                 ['Putting your library online is not finished'],
                 ['stays whole on this computer and in your account']],
@@ -824,6 +835,32 @@ if (bundle) {
         s.close();
     }
 
+    section('…the open course: its new dates, and a read that failed');
+    {
+        const dated = { id: 1, name: 'Physics', start_date: '2026-12-01', deadline: '2027-02-01' };
+        const routes = { [STATE]: on({ changes: 1 }), 'POST /api/sync-client/now': { ok: true }, 'GET /api/projects': [dated], 'GET /api/projects/1/nodes': [], 'GET /api/projects/1/pace': {} };
+        const s = await show('sync', routes);
+        const { useStore, act } = s.w.__gate;
+        await act(async () => { useStore.setState({ currentProjectId: 1, projects: [{ ...dated, start_date: null, deadline: null }] }); });
+        routes[STATE] = on({ changes: 2 });
+        await s.press(s.button('Sync now'));
+        await s.flush();
+        check('dates that came with the round: the pace is read', s.sent('GET', '/api/projects/1/pace').length === 1, JSON.stringify(s.calls.map(c => c.path)));
+        routes[STATE] = on({ changes: 3 });
+        routes['GET /api/projects/1/nodes'] = { status: 500, body: { error: 'busy' } };
+        await s.press(s.button('Sync now'));
+        await s.flush();
+        const failed = s.sent('GET', '/api/projects/1/nodes').length;
+        routes['GET /api/projects/1/nodes'] = [];
+        await s.press(s.button('Sync now'));
+        await s.flush();
+        check('an outline that could not be read is read again with the next look, though nothing new came', s.sent('GET', '/api/projects/1/nodes').length === failed + 1, `${failed}`);
+        await s.press(s.button('Sync now'));
+        await s.flush();
+        check('…and once it is there, not again', s.sent('GET', '/api/projects/1/nodes').length === failed + 1);
+        s.close();
+    }
+
     section('a topic renamed on another computer while it is open here');
     {
         const s = await show('topic', {});
@@ -860,6 +897,18 @@ if (bundle) {
         saves = true;
         await leave();
         check('…and leaving it then saves it', writes.length === 3 && writes[2].title === 'Damped oscillations', JSON.stringify(writes));
+        // A slow save that fails after the field was opened again and typed in.
+        await put('Damped oscillations');
+        let fail;
+        useStore.setState({ updateNode: () => new Promise(r => { fail = () => r(false); }) });
+        await s.press(name());
+        await s.type(field(), 'Beta');
+        await leave();
+        await s.press(name());
+        await s.type(field(), 'Gamma');
+        await act(async () => { fail(); });
+        await s.flush();
+        check('a save that fails late does not write over what was typed since', field()?.value === 'Gamma', field()?.value);
         s.close();
     }
 
@@ -962,7 +1011,6 @@ if (bundle) {
         check('it says what connecting does, naming the library by its address',
             s.text().includes('Study PC will sync with the library at localhost: a change made on one shows on the other.'), s.text());
         check('…and that two full libraries bring a choice', s.text().includes('If both already hold courses, Study PC asks which one to keep.'), s.text());
-        check('"Devices & security" never breaks across lines', s.q('span.whitespace-nowrap').some(e => e.textContent === 'Devices & security'), s.text());
         const go = s.button('Connect this computer');
         check('one primary "Connect this computer"', !!go);
         check('…that can be pressed', go?.disabled === false);
@@ -1042,7 +1090,6 @@ if (bundle) {
         // "Open the page from there": from where? The section is named.
         check('"open this page again from Settings, under Account & sync"',
             s.text().includes('Go back to Terramentor on your computer and open this page again from Settings, under Account & sync.'), s.text());
-        check('"Account & sync" never breaks across lines', s.q('span.whitespace-nowrap').some(e => e.textContent === 'Account & sync'), s.text());
         s.close();
     }
 

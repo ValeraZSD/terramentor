@@ -4438,6 +4438,7 @@
   "This computer is connected": "यह कंप्यूटर कनेक्ट है",
   "This computer is connected already.": "यह कंप्यूटर पहले से कनेक्ट है।",
   "This computer is offline. Connect to the internet, then try again.": "यह कंप्यूटर ऑफ़लाइन है। इंटरनेट से कनेक्ट करें, फिर दोबारा कोशिश करें।",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "इस कंप्यूटर पर अभी जो है वह बना रहता है, और {{host}} पर आपके खाते में भी। जो अभी सिंक नहीं हुआ है, वह केवल एक तरफ़ रहता है। उनके बीच बदलाव आना-जाना बंद हो जाता है।",
   "This computer lost its connection before it could finish. Press Connect again.": "पूरा होने से पहले इस कंप्यूटर का कनेक्शन टूट गया। “फिर से कनेक्ट करें” दबाएँ।",
   "This computer lost its connection before it could finish. Turn sync on again.": "पूरा होने से पहले इस कंप्यूटर का कनेक्शन टूट गया। सिंक दोबारा चालू करें।",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "पूरा होने से पहले इस कंप्यूटर का इंटरनेट कनेक्शन टूट गया। कनेक्शन जाँचें, फिर Terramentor में दोबारा कोशिश करें।",

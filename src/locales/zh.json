@@ -4174,6 +4174,7 @@
   "This computer is connected": "这台电脑已连接",
   "This computer is connected already.": "这台电脑已经连接。",
   "This computer is offline. Connect to the internet, then try again.": "这台电脑处于离线状态。请连接互联网，然后再试一次。",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "这台电脑会保留现有的内容，你在 {{host}} 的账户也一样。尚未同步的内容只保留在其中一边。两者之间不再同步更改。",
   "This computer lost its connection before it could finish. Press Connect again.": "这台电脑在完成之前断开了连接。请按“重新连接”。",
   "This computer lost its connection before it could finish. Turn sync on again.": "这台电脑在完成之前断开了连接。请重新打开同步。",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "这台电脑在完成之前断开了网络连接。请检查网络，然后在 Terramentor 中再试一次。",

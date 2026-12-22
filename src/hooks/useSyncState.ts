@@ -33,6 +33,11 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let reading: Promise<void> | null = null;
 let started = false;
 let seenChanges: number | null = null;
+// A reload that failed is tried again with the next reads, a few times.
+const RELOAD_TRIES = 4;
+let triesLeft = 0;
+let reloadOwed = false;
+let reloadSeq = 0;
 // Reads that went unanswered in a row while the state is still unknown.
 let failedReads = 0;
 const UNKNOWN_RETRY_MS = [2000, 5000, 15_000, 60_000];
@@ -72,13 +77,27 @@ function noticeRound(s: SyncState) {
     if (typeof n !== 'number') return;
     const before = seenChanges;
     seenChanges = n;
-    if (before == null || n === before) return;
-    void useStore.getState().loadProjects({ silent: true });
-    const { currentProjectId, selectedNodeId, loadSettings, loadResources } = useStore.getState();
+    if (before != null && n !== before) triesLeft = RELOAD_TRIES;
+    else if (!reloadOwed) return;
+    void reloadScreens();
+}
+
+async function reloadScreens() {
+    const seq = ++reloadSeq;
+    reloadOwed = false;
+    triesLeft--;
+    const { currentProjectId, selectedNodeId, loadSettings, loadResources, loadProjects } = useStore.getState();
     void loadSettings();
-    if (currentProjectId) void refreshCourse().catch(() => undefined);
-    if (selectedNodeId != null) void loadResources(selectedNodeId).catch(() => undefined);
+    // The course list first: the open course's pace is read only when the
+    // list says it has dates, and those may be what just arrived.
+    const course = loadProjects({ silent: true }).then(async () => {
+        if (currentProjectId) await refreshCourse();
+        if (useStore.getState().projectsLoadError) throw new Error('the course list did not load');
+    });
+    const resources = selectedNodeId != null ? loadResources(selectedNodeId) : null;
     window.dispatchEvent(new Event(EVIDENCE_CHANGED));
+    const done = await Promise.allSettled([course, resources]);
+    if (seq === reloadSeq && triesLeft > 0) reloadOwed = done.some(d => d.status === 'rejected');
 }
 
 /**

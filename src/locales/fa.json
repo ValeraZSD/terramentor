@@ -4438,6 +4438,7 @@
   "This computer is connected": "این رایانه وصل است",
   "This computer is connected already.": "این رایانه از قبل وصل است.",
   "This computer is offline. Connect to the internet, then try again.": "این رایانه آفلاین است. به اینترنت وصل شوید، سپس دوباره تلاش کنید.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "این رایانه آنچه را اکنون دارد نگه می‌دارد و حساب شما در {{host}} نیز همین‌طور. هرچه هنوز همگام نشده باشد فقط در یک طرف می‌ماند. تغییرات دیگر بین آن‌ها جابه‌جا نمی‌شوند.",
   "This computer lost its connection before it could finish. Press Connect again.": "اتصال این رایانه پیش از پایان کار قطع شد. «اتصال دوباره» را بزنید.",
   "This computer lost its connection before it could finish. Turn sync on again.": "اتصال این رایانه پیش از پایان کار قطع شد. همگام‌سازی را دوباره روشن کنید.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "اتصال اینترنت این رایانه پیش از پایان کار قطع شد. اتصال را بررسی کنید، سپس در Terramentor دوباره تلاش کنید.",

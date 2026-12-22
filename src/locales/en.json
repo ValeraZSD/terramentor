@@ -4438,6 +4438,7 @@
   "This computer is connected": "This computer is connected",
   "This computer is connected already.": "This computer is connected already.",
   "This computer is offline. Connect to the internet, then try again.": "This computer is offline. Connect to the internet, then try again.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.",
   "This computer lost its connection before it could finish. Press Connect again.": "This computer lost its connection before it could finish. Press Connect again.",
   "This computer lost its connection before it could finish. Turn sync on again.": "This computer lost its connection before it could finish. Turn sync on again.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.",

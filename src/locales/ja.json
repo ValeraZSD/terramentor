@@ -4174,6 +4174,7 @@
   "This computer is connected": "このコンピューターは接続されました",
   "This computer is connected already.": "このコンピューターはすでに接続されています。",
   "This computer is offline. Connect to the internet, then try again.": "このコンピューターはオフラインです。インターネットに接続してから、もう一度お試しください。",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "このコンピューターと {{host}} のアカウントには、それぞれ今ある内容がそのまま残ります。まだ同期されていないものは、片方にだけ残ります。両者の間で変更がやり取りされなくなります。",
   "This computer lost its connection before it could finish. Press Connect again.": "このコンピューターは完了する前に接続が切れました。「もう一度接続」を押してください。",
   "This computer lost its connection before it could finish. Turn sync on again.": "このコンピューターは完了する前に接続が切れました。同期をもう一度オンにしてください。",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "このコンピューターは完了する前にインターネット接続が切れました。接続を確認してから、Terramentor でもう一度お試しください。",

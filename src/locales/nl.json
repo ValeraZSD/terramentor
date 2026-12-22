@@ -4438,6 +4438,7 @@
   "This computer is connected": "Deze computer is verbonden",
   "This computer is connected already.": "Deze computer is al verbonden.",
   "This computer is offline. Connect to the internet, then try again.": "Deze computer is offline. Maak verbinding met internet en probeer het dan opnieuw.",
+  "This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.": "Deze computer houdt wat er nu op staat, en je account op {{host}} ook. Wat nog niet gesynchroniseerd is, blijft aan één kant staan. Wijzigingen gaan niet meer tussen de twee heen en weer.",
   "This computer lost its connection before it could finish. Press Connect again.": "Deze computer verloor de verbinding voordat hij klaar was. Druk op ‘Opnieuw verbinden’.",
   "This computer lost its connection before it could finish. Turn sync on again.": "Deze computer verloor de verbinding voordat hij klaar was. Zet synchroniseren weer aan.",
   "This computer lost its internet connection before it could finish. Check the connection, then try again in Terramentor.": "Deze computer verloor de internetverbinding voordat hij klaar was. Controleer de verbinding en probeer het dan opnieuw in Terramentor.",
