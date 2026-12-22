@@ -1,7 +1,6 @@
 import type { VisualContext } from './registry';
 import { api } from '../../api';
 import i18n from '../../i18n';
-import { num } from '../../utils/numberFormat';
 
 /**
  * Turn a SCENE BRIEF into a finished spec, or pass a finished spec straight
@@ -49,8 +48,8 @@ function progressReporter(onProgress?: (message: string) => void, onBuildKey?: (
         } else if (evt.status === 'running') {
             onProgress(i18n.t("Drawing…"));
         }
-        if (typeof evt.thinking === 'number') onProgress(i18n.t("Planning the scene… {{chars}} chars of reasoning", { count: evt.thinking, chars: num(evt.thinking) }));
-        if (typeof evt.progress === 'number') onProgress(i18n.t("Drawing… {{chars}} chars", { count: evt.progress, chars: num(evt.progress) }));
+        if (typeof evt.thinking === 'number') onProgress(i18n.t("Planning the scene…"));
+        if (typeof evt.progress === 'number') onProgress(i18n.t("Drawing…"));
     };
 }
 

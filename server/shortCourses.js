@@ -634,7 +634,7 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
         origin: { ...origin, projectId },
         run: async ({ emit, signal }) => {
             try {
-                emit({ phase: 'outline', message: 'Writing the topics…', percent: 10 });
+                emit({ phase: 'outline', message: 'Writing the topics…', messageKey: 'Writing the topics…', percent: 10 });
                 const sources = src ? shortBlock(src) : null;
                 const prompt = AI_PROMPTS.short_course(promptTitle(title), {
                     topics: count, proposed, fromTopic, lang, sources,

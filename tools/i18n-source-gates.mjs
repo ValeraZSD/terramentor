@@ -29,11 +29,16 @@
  *     projects', e.message)` is the shape 48 of the store's 50 toasts had: a
  *     bare literal, never a key, never in en.json, never translated.
  *
+ * And two about the words themselves (.claude/docs/i18n-and-language.md, "Plain words"):
+ * a screen a learner meets says what they wait for, never how the model works;
+ * and a job's step carries its key, or the dock says it in English.
+ *
  * Run: node tools/i18n-source-gates.mjs
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { collectAppKeys } from './lib/i18nKeys.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -687,6 +692,56 @@ console.log('--- what a screen says when something failed ---');
     } finally {
         rmSync(scratch, { recursive: true, force: true });
     }
+}
+
+console.log('\n--- plain words: what a learner reads while something is made ---');
+{
+    // The model's workings, and second names for the mastery check.
+    const WORKINGS = /\b(?:chars?|tokens?|embeddings?|model slots?|endpoints?|VRAM|context window|warming up|reasoning models?|reasoned|characters (?:of reasoning|generated)|mastery (?:gate|gating)|quiz questions|placement check|raw reply)\b|\bcheckpoint\b/i;
+    // Where those words are the subject: connecting and choosing a model, the
+    // report made to be copied into an issue, the Atlas (which explains its one).
+    const TECHNICAL = [
+        /^src\/components\/settings\//, /^src\/components\/(?:ModelPicker|TaskFailureModal|AtlasView|SearchProvidersPanel)\.tsx$/,
+        /^src\/components\/welcome\/ConnectModel\.tsx$/, /^src\/utils\/aiStatus\.ts$/,
+        /^server\/(?:ai|aiConnections|aiJobs|searchProviders|embeddings|providers)\.js$/, /^server\/routes\/(?:connections|providers|settings)\.js$/,
+    ];
+    // One string each, for a reason of its own.
+    const KEPT = new Map([
+        ['{{value}} chars', 'the length of a file the learner added, in its row'],
+    ]);
+    // A connection test's answer, shown in Settings under the address it tried.
+    const connectionTest = (key) => /^The endpoint (?:timed out|answered HTTP|could not (?:connect|be reached))/.test(key);
+    const name = (f) => relative(root, f).replace(/\\/g, '/');
+    const worded = [];
+    let read = 0;
+    for (const [key, { files: users }] of collectAppKeys(root)) {
+        const seen = [...users].map(name).filter(f => !TECHNICAL.some(re => re.test(f)));
+        if (!seen.length || KEPT.has(key) || connectionTest(key)) continue;
+        read++;
+        const word = key.replace(/\{\{[^}]*\}\}/g, '').match(WORKINGS)?.[0];
+        if (word) worded.push(`${seen[0]}  "${word}" in ${JSON.stringify(key.slice(0, 90))}`);
+    }
+    check(`no learner screen names the model's workings (${read} strings read)`, read > 1000 ? worded : [`only ${read} strings read`, ...worded]);
+
+    // A step a job writes on its task: `message` in an update/emit/send call's object.
+    const unkeyed = [];
+    let steps = 0;
+    for (const f of readdirSync(join(root, 'server'), { recursive: true }).map(String).filter(f => /\.js$/.test(f) && !/node_modules/.test(f))) {
+        const src = decomment(readFileSync(join(root, 'server', f), 'utf8'));
+        for (const m of src.matchAll(/(?:\bhandle\??\.update|\bemit|\bsend)\(\{/g)) {
+            let depth = 0, end = m.index;
+            for (let i = m.index + m[0].length - 1; i < src.length; i++) {
+                if (src[i] === '{') depth++;
+                if (src[i] === '}' && --depth === 0) { end = i; break; }
+            }
+            const body = src.slice(m.index, end);
+            // The screen teacher's socket errors are said by their `kind`.
+            if (!/\bmessage\s*[:,]/.test(body) || /\btype: 'error'/.test(body)) continue;
+            steps++;
+            if (!/\bmessageKey\b|\bkeyed\(/.test(body)) unkeyed.push(`server/${f.replace(/\\/g, '/')}:${src.slice(0, m.index).split('\n').length}`);
+        }
+    }
+    check(`every step a job reports carries its key (${steps} found)`, steps > 15 ? unkeyed : [`only ${steps} found`, ...unkeyed]);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

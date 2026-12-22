@@ -8,7 +8,7 @@ import { useStore } from '../store';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
-import { storedError } from '../utils/serverText';
+import { progressLine, progressWord, storedError } from '../utils/serverText';
 import { taskPlace, placeRoute, taskEta, durationParts, originSentence, KIND_LABEL, taskTitle } from '../utils/taskPlace';
 import { useOriginTitle } from '../hooks/useOriginTitle';
 import { Button, IconButton } from './ui/Button';
@@ -234,7 +234,7 @@ export default function TaskDetailModal({ task, onClose, onDismiss }: {
                         <Row label={t("Started")}>
                             {task.startedAt
                                 ? <>{since(task.startedAt)}<span className="text-slate-500 dark:text-slate-400"> · {clock(task.startedAt)}</span></>
-                                : t("not yet — it is still waiting for the model")}
+                                : t("not yet — it is waiting its turn")}
                         </Row>
                         {/* Only once it is over. While a task runs, how long it
                             has been running is the line above it said backwards,
@@ -252,12 +252,12 @@ export default function TaskDetailModal({ task, onClose, onDismiss }: {
                         {/* What it is doing right now: which topic, which part of
                             the batch. The chip has no room for it and the tooltip
                             does not exist on a phone. */}
-                        <Row label={t("Now")}>{active ? (task.progress.message || null) : null}</Row>
-                        <Row label={t("Written")}>
-                            {task.progress.content > 0
-                                // The dock's own key, so the number reads the
-                                // same way here as it does on the chip.
-                                ? t("{{chars}} chars", { count: task.progress.content, chars: task.progress.content })
+                        <Row label={t("Now")}>
+                            {active
+                                ? (progressLine(task.progress)
+                                    // A job with no step of its own says what
+                                    // its chip says; one with a percentage has the bar.
+                                    ?? (task.status === 'running' && percent == null ? progressWord(task.progress) : null))
                                 : null}
                         </Row>
                     </dl>

@@ -482,7 +482,13 @@ function absorb(task, evt) {
     if (typeof evt.etaMs === 'number') task.progress.etaMs = Math.max(0, Math.round(evt.etaMs));
     else if (evt.etaMs === null) task.progress.etaMs = null;
     if (typeof evt.phase === 'string') task.progress.phase = evt.phase;
-    if (typeof evt.message === 'string') task.progress.message = evt.message;
+    // A step is English with its key and values beside it, so the dock can say
+    // it in the interface language; a step without a key clears the last one's.
+    if (typeof evt.message === 'string') {
+        task.progress.message = evt.message;
+        task.progress.messageKey = typeof evt.messageKey === 'string' ? evt.messageKey : null;
+        task.progress.params = task.progress.messageKey && evt.params ? evt.params : null;
+    }
     if (typeof evt.chunk === 'string' && evt.chunk) {
         if (task.content.length < CONTENT_CAP) task.content += evt.chunk;
         task.progress.content = task.content.length;

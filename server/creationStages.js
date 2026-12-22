@@ -527,6 +527,9 @@ export function sendBatchDone(ctx, category, batched) {
         message: batched > 0
             ? `${category.title}: ${batched} topics expanded`
             : `${category.title}: expanding topics one by one`,
+        ...(batched > 0
+            ? { messageKey: '{{label}}: topics for {{count}} sections', params: { label: category.title, count: batched } }
+            : { messageKey: 'Writing topics section by section…' }),
     });
 }
 

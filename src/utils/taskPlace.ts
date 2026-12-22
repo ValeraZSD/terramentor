@@ -232,7 +232,7 @@ export function originSentence(origin: AITaskOrigin | null | undefined, title?: 
             }
         case 'project':
             if (origin.detail === 'bulk') return { key: k("Started from “Generate study material” on the course's page.") };
-            if (origin.detail === 'placement') return { key: k("Started from the placement check on the course's page.") };
+            if (origin.detail === 'placement') return { key: k("Started from Placement on the course's page.") };
             return { key: k("Started from the course's page.") };
         case 'projects':
             return { key: k("Started from the courses page, when you created a course.") };

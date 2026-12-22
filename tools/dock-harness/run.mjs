@@ -631,6 +631,21 @@ const press = async (over) => {
     return out;
 };
 
+// What it is doing, never how much the model has written: a count that climbs
+// tells a learner nothing they wait for (Settings → Activity log keeps it).
+{
+    const said = {};
+    for (const [name, progress] of Object.entries({
+        loading: { phase: 'loading_model' }, thinking: { thinking: 5120 }, writing: { thinking: 5120, content: 12400 }, nothing: {},
+    })) {
+        const { text } = await press({ kind: 'quiz', progress: { percent: null, content: 0, thinking: 0, phase: null, message: null, ...progress } });
+        said[name] = [liveChips()[0]?.match(/(?:starting|thinking|writing|up)…$/)?.[0] ?? liveChips()[0], text?.match(/Now([a-z]+…)/)?.[1] ?? 'no word', /\bchars\b|5\.1k|12\.4k|12400/.test(text + liveChips()[0])];
+    }
+    check('a task with no percentage says its step on the chip and in the record, with no count', said, {
+        loading: ['starting…', 'starting…', false], thinking: ['thinking…', 'thinking…', false], writing: ['writing…', 'writing…', false], nothing: ['starting…', 'starting…', false],
+    });
+}
+
 const deadPresses = [];
 const jumps = [];
 for (const kind of [...serverKinds].sort()) {
@@ -774,6 +789,11 @@ console.log('\n--- every task records where it came from -----------------------
     ext.setOrigin({ surface: 'app', job: 'feed', nodeId: 42, projectId: 7 });
     check('a job that walks many topics says which one it is on now',
         tasksMod.listTasks().find(t => t.id === ext.id)?.origin, { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 });
+    const stepOf = () => { const p = tasksMod.listTasks().find(t => t.id === ext.id).progress; return [p.message, p.messageKey ?? null, p.params ?? null]; };
+    ext.update({ message: 'Page 2 of 9', messageKey: 'Page {{page}} of {{total}}', params: { page: 2, total: 9 } });
+    check('a step keeps its key and values, for the dock to say in the interface language', stepOf(), ['Page 2 of 9', 'Page {{page}} of {{total}}', { page: 2, total: 9 }]);
+    ext.update({ message: 'a line with no key' });
+    check('…and a step without one does not keep the last step\'s', stepOf(), ['a line with no key', null, null]);
     ext.fail('model refused');
     check('…and the failure record carries it too', tasksMod.listTasks().find(t => t.id === ext.id)?.failure?.origin, { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 });
 }

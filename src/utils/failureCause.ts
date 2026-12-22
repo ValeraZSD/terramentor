@@ -115,53 +115,53 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: OUT_OF_CREDIT };
     }
     if (f.looped) {
-        return { messageKey: k('The model went round in circles in its reasoning — the same few lines over and over — and was stopped. Local models do this most on long lists of instructions; a shorter question, or a different model in Settings → AI & Models, usually avoids it.') };
+        return { messageKey: k('The model went round in circles, saying the same thing over and over, and was stopped. Try again, or pick another model in Settings → AI & Models.') };
     }
     if (f.emptyReply) {
         // The message already carries the numbers (emptyReplyReason in
         // server/ai.js); this says what kind of failure they add up to, which
         // is the part that reads as an app fault when it is not one.
         if (f.reasoningTokens || f.produced?.thinkingChars) {
-            return { messageKey: k('The endpoint answered, but the answer was empty: the model spent the reply thinking and never wrote any of it down. Reasoning-first models do this when their budget runs out mid-thought — ask for less thinking, or pick a model that answers directly.') };
+            return { messageKey: k('The model spent its whole reply on thinking and never wrote an answer. Choose less thinking in Settings → AI & Models, or pick another model there.') };
         }
-        return { messageKey: k('The endpoint answered with an empty reply. Nothing was generated, and nothing about the request explains why — if it repeats, the model or the endpoint is the thing to change.') };
+        return { messageKey: k('The model sent back an empty reply. Try again; if it keeps happening, pick another model in Settings → AI & Models.') };
     }
     if (f.httpStatus === 401 || f.httpStatus === 403) {
-        return { messageKey: k('The endpoint rejected the API key. Check the key in Settings → AI & Models.') };
+        return { messageKey: k('The provider did not accept the API key. Check the key in Settings → AI & Models.') };
     }
     if (f.httpStatus === 402) {
         return { messageKey: k('The provider refused the request for billing reasons — the account is out of credit or the model is not on your plan.') };
     }
     if (f.httpStatus === 404) {
         if (f.model) {
-            return { messageKey: k('The endpoint does not know the model "{{model}}". It may have been renamed, unloaded, or never installed.'), params: { model: f.model } };
+            return { messageKey: k('The model "{{model}}" was not found. It may have been renamed or removed, or was never installed. Pick another in Settings → AI & Models.'), params: { model: f.model } };
         }
-        return { messageKey: k('The endpoint does not know the model. It may have been renamed, unloaded, or never installed.') };
+        return { messageKey: k('The model was not found. It may have been renamed or removed, or was never installed. Pick another in Settings → AI & Models.') };
     }
     if (TOO_LONG.test(msg)) {
-        return { messageKey: k('What was sent was longer than the model can read at once (its context window). Send less — fewer or shorter files, a shorter conversation — or pick a model with a larger context in Settings → AI & Models.') };
+        return { messageKey: k('What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.') };
     }
     if (f.httpStatus === 429) {
         // The server already backs off and retries a 429 (see aiFetchWithRetry
         // in server/ai.js), so saying "retrying usually works" after several
         // attempts is advice that has already been taken and failed.
         if ((f.attempts ?? 1) > 1) {
-            return { messageKey: k('The provider rate-limited the request and was still refusing after {{attempts}} attempts — the quota is spent rather than momentarily busy. Wait for the window to reset, or switch model in Settings → AI & Models.'), params: { attempts: f.attempts } };
+            return { messageKey: k('The provider is limiting requests and still refused after {{attempts}} tries. Wait a while, or pick another model in Settings → AI & Models.'), params: { attempts: f.attempts } };
         }
-        return { messageKey: k('The provider rate-limited the request. Waiting and retrying usually works.') };
+        return { messageKey: k('The provider is limiting requests right now. Wait a moment and try again.') };
     }
     if (f.httpStatus != null && f.httpStatus >= 500) {
-        return { messageKey: k('The endpoint itself errored. With a local server this usually means the model failed to load — often not enough free VRAM.') };
+        return { messageKey: k('The model failed on its side. Try again in a moment. If it runs on this computer, it may need more video memory than is free.') };
     }
     if (/econnrefused|failed to fetch|fetch failed|networkerror/i.test(msg)) {
-        return { messageKey: k('Nothing answered at the endpoint. The model server is probably not running.') };
+        return { messageKey: k('The model could not be reached. If it runs on this computer, check that it is started.') };
     }
     if (/abort|timeout|timed out|did not answer in time/i.test(msg)) {
         // A timeout reads as a dead endpoint, and the commonest one here is the
         // opposite: a model that talked the whole time without answering. The
         // record distinguishes them, so let it.
         if ((f.produced?.thinkingChars ?? 0) > 0 && !f.produced?.contentChars) {
-            return { messageKey: k('The request ran out of time, and everything the model sent before it did was reasoning — it never began the answer. Ask for less thinking in Settings → AI & Models, or pick a model that answers directly.') };
+            return { messageKey: k('The time ran out while the model was still thinking, before it began the answer. Choose less thinking in Settings → AI & Models, or pick another model there.') };
         }
         return { messageKey: k('The request took too long and was given up on.') };
     }
@@ -170,9 +170,9 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     }
     if (/json|parse|unexpected token/i.test(msg)) {
         if (!rawShown) {
-            return { messageKey: k('The model replied, but not in the shape this step needs. Smaller models do this more often.') };
+            return { messageKey: k('The model replied, but its reply could not be used. Smaller models do this more often.') };
         }
-        return { messageKey: k('The model replied, but not in the shape this step needs. Smaller models do this more often; the raw reply is below.') };
+        return { messageKey: k('The model replied, but its reply could not be used. Smaller models do this more often; the reply is below.') };
     }
     return null;
 }

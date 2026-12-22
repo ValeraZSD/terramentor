@@ -96,7 +96,7 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
         // actionable message and surface the reasoning as raw output.
         if (!aiResponse.trim()) {
             throw Object.assign(
-                new KeyedError('The AI model returned no answer text — it may have spent its whole budget "thinking". Try again, lower the question count, or switch to a model that emits a final answer.'),
+                new KeyedError('The model wrote no questions. Try again, ask for fewer questions, or pick another model in Settings → AI & Models.'),
                 { rawResponse: thinkingText || null }
             );
         }

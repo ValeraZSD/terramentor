@@ -143,6 +143,28 @@ section('1. One frame, one render of each piece');
     s.close();
 }
 
+section('1b. The head names the topic being written');
+{
+    const s = open({ act: true });
+    const track = { stage: 'build', stageTimes: {}, phases: 4, phaseIndex: 0, topicsDone: 2, topicsKnown: 20, topicsTotal: 20, topicsExact: true, linksOn: true, etaMs: null, etaFloorMs: null, etaMeasured: false, fraction: 0.1, activeMs: 0, at: 0 };
+    const head = async (over, runOver = {}) => {
+        const el = s.doc.body.appendChild(s.doc.createElement('div'));
+        const run = { status: 'live', phase: 'generating_sub_elements', queuePosition: null, tree: [], shape: 'phased', trackAt: Date.now(), ...runOver, track: { ...track, ...over } };
+        const r = s.status(el, run);
+        await s.act(async () => { });
+        const text = el.textContent;
+        s.act(() => r.unmount());
+        return text;
+    };
+    const three = await head({});
+    check('two topics done of 20: "Writing topic 3 of 20", and the phase once under it', /Writing topic 3 of 20/.test(three) && /Phase 1 of 4/.test(three) && !/2 of 20 topics/.test(three), three);
+    check('an estimated total is said as one', /Writing topic 3 of about 20/.test(await head({ topicsExact: false })));
+    check('the last topic written does not become number 21', /Writing topic 20 of 20/.test(await head({ topicsDone: 20 })));
+    const waiting = await head({ stage: 'queued' }, { queuePosition: 1 });
+    check('a run in line waits for another course', /Waiting for another course to be written/.test(waiting), waiting);
+    s.close();
+}
+
 section('2. A burst of frames, fed as the stream reader feeds them, does not throw #185');
 {
     const s = open({ act: false });

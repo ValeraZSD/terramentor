@@ -749,7 +749,7 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             }
             done++;
             const pct = Math.round((done / nodes.length) * 100);
-            handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found` });
+            handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found`, messageKey: '{{count}} photos found', params: { count: run.stats.found } });
             await new Promise(r => setImmediate(r));
         }
         if (run.signal.aborted) outcome = 'cancelled';

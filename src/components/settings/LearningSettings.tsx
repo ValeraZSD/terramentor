@@ -81,7 +81,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         setGateMode(mode);
         try {
             await api.setSetting('mastery_gate_mode', mode);
-            addToast('success', tr("Saved"), tr("Mastery gating updated."));
+            addToast('success', tr("Saved"), tr("Mastery check settings updated."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
@@ -186,7 +186,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         onBlur={() => saveGateNumber('mastery_threshold', masteryThreshold)}
                                     />
                                     <SettingNote>
-                                        {tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this clears the check without a fresh quiz.")}
+                                        {tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.")}
                                     </SettingNote>
                                 </label>
                                 <label className="block">
@@ -198,7 +198,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         onBlur={() => saveGateNumber('mastery_check_pass', checkPass)}
                                     />
                                     <span className="block text-sm text-slate-500 dark:text-slate-400 mt-1">
-                                        {tr("One quiz at this score proves the topic on the spot, whatever the estimate says.")}
+                                        {tr("One mastery check at this score proves the topic on the spot, whatever the estimate says.")}
                                     </span>
                                 </label>
                                 <label className="block">

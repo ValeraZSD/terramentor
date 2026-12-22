@@ -301,7 +301,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                                 onClick={() => toggleKind('mastery_check')}
                                 icon={<ShieldCheck className="w-4 h-4" />}
                                 label={t("Mastery check")}
-                                blurb={t("Questions that prove the topic. Fills the mastery gate, so it opens instantly instead of generating while you wait.")}
+                                blurb={t("Questions that prove the topic. Written now, so the check opens at once when you want it.")}
                                 countLabel={t("questions")}
                                 choices={QUESTION_CHOICES}
                                 value={questionCount}
@@ -356,7 +356,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
 
                         {capped && (
                             <p className="text-sm text-amber-600 dark:text-amber-400">
-                                {t("Capped at {{max}} topics per run — generate the rest in a second pass.", { max })}
+                                {t("At most {{max}} topics at a time. Make the rest afterwards.", { max })}
                             </p>
                         )}
                     </section>
@@ -434,7 +434,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                                 : t("Nothing missing in the topics you picked.")
                             : <>
                                 <span className="font-medium text-slate-700 dark:text-slate-200">
-                                    {t("{{count}} topics", { count: plan.topics })} {t("· {{count}} generations", { count: plan.calls })}
+                                    {t("{{count}} topics", { count: plan.topics })}
                                 </span>
                                 {plan.skipped > 0 && <> {t("· {{skipped}} already covered", { skipped: plan.skipped })}</>}
                                 <span className="block">{t("Runs in the background and pauses while you use the assistant.")}</span>
@@ -469,7 +469,7 @@ function RunPanel({ job, running, onCancel }: { job: BulkJobStatus; running: boo
                 </span>
                 <span className="text-slate-500 dark:text-slate-400 truncate">
                     {job.waiting
-                        ? t("paused while you use the model")
+                        ? t("paused while you use the assistant")
                         : job.current
                             ? `${job.current.title} — ${job.current.kind === 'mastery_check' ? t("mastery check") : t("flashcards")}`
                             : job.status === 'cancelled' ? t("stopped — everything finished is saved")

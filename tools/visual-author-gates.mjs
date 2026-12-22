@@ -345,12 +345,6 @@ check('a zero estimate is a number, not Infinity', Number.isFinite(pct({ phase: 
 check('an unknown phase falls back to the whole bar', pct({ chars: 500, est: 500 }) > 0);
 check('nothing is ever negative', pct({ phase: 'spec', chars: -5, thinking: -5, est: 100 }) >= 0);
 
-check('the counter text names what is being counted while it reasons',
-    /^thinking 1.234 chars$/.test(prog.progressCounter({ phase: 'draw', chars: 0, thinking: 1234 })));
-check('and switches to the answer once it starts writing',
-    /^2.140 chars$/.test(prog.progressCounter({ phase: 'draw', chars: 2140, thinking: 1234 })));
-check('with nothing to count it says nothing', prog.progressCounter({ phase: 'draw', chars: 0, thinking: 0 }) === '');
-
 
 // The endpoint writes these four field names and the client reads them; nothing
 // at runtime notices a rename, the bar just stops moving. Text parity, the same

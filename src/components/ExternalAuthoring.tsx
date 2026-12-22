@@ -341,7 +341,7 @@ export function OutlineBriefPanel({
     return (
         <div className="space-y-5">
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {tr("A chat model writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.")}
+                {tr("A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.")}
             </p>
 
             <Step n={1} title={tr("Describe the course")}>
@@ -381,7 +381,7 @@ export function OutlineBriefPanel({
 
             <Step n={3} title={tr("Paste the reply back")}>
                 <ReplyBox
-                    label={tr("The model's reply")}
+                    label={tr("The chatbot's reply")}
                     placeholder={tr("{ \"project\": { … }, \"nodes\": [ … ] }")}
                     busy={busy}
                     error={error}
@@ -486,7 +486,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
     return (
         <div className="space-y-5">
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {tr("One phase per reply. A chat model cannot write a whole course's teaching in one go. Come back and do the next phase whenever you like.")}
+                {tr("One phase per reply. A chatbot cannot write a whole course's teaching in one go. Come back and do the next phase whenever you like.")}
             </p>
 
             {/* The phase list could not be read again (after a merge, say): the
@@ -537,7 +537,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
 
             <Step n={3} title={tr("Paste the reply back")}>
                 <ReplyBox
-                    label={tr("The model's reply")}
+                    label={tr("The chatbot's reply")}
                     placeholder={tr("{ \"leaves\": [ { \"title\": \"…\", \"overview\": \"…\" } ] }")}
                     busy={busy}
                     error={error}

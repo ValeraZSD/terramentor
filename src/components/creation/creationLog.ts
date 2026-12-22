@@ -43,6 +43,7 @@ export const SERVER_CREATION_MESSAGE_KEYS = [
     k("Picking up where it stopped"),
     k("Choosing the course size"),
     k("Writing the topics"),
+    k("Waiting for another course to be written"),
 ];
 
 // ACTIVITY LOG

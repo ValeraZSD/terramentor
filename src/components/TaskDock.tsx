@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { motionReduced } from '../utils/accessibility';
-import { storedError } from '../utils/serverText';
+import { progressLine, progressWord, storedError } from '../utils/serverText';
 import { announce } from '../utils/a11y';
 
 /**
@@ -108,7 +108,7 @@ function reducedMotion(): boolean {
  *
  * Each chip: a breathing dot in the owning project's colour while running
  * (grey while queued), the task label, and live progress (percent where a
- * real total exists, character counts otherwise). Clicking a chip opens the
+ * real total exists, what the model is doing otherwise). Clicking a chip opens the
  * task's record, whose first button goes to the surface the task belongs to;
  * ✕ dismisses a finished task at once; on an active one it asks first, since
  * one slip on a small button threw away a long job. Navigating away never
@@ -116,13 +116,9 @@ function reducedMotion(): boolean {
  * its own.
  */
 
-
-function formatChars(n: number): string {
-    return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-}
-
 /** The number or word on the chip. Module-level, so it reads the language from
- *  i18next directly — these eight words were the dock's other English half. */
+ *  i18next directly — these words were the dock's other English half. How much
+ *  the model has written so far is in Settings → Activity log, not here. */
 function progressText(task: AITaskSummary): string {
     // Queue position, counting the running task as #1 (so the first queued
     // chip reads #2). Falls back to a plain "queued" if position is unknown.
@@ -133,10 +129,7 @@ function progressText(task: AITaskSummary): string {
     // running
     const p = task.progress;
     if (p.percent != null) return `${p.percent}%`;
-    if (p.phase === 'loading_model') return i18n.t("warming up…");
-    if (p.content > 0) return i18n.t("{{chars}} chars", { count: p.content, chars: formatChars(p.content) });
-    if (p.thinking > 0) return i18n.t("thinking {{chars}}", { chars: formatChars(p.thinking) });
-    return i18n.t("starting…");
+    return progressWord(p);
 }
 
 /**
@@ -315,7 +308,7 @@ const TaskChip = memo(function TaskChip({ task, onHold, onDismiss }: TaskChipPro
     // topic, which part, how many of the batch are ready) goes in the tooltip.
     const tooltip = `${kindLabel}: ${title}` +
         (task.projectName ? ` · ${task.projectName}` : '') +
-        (active && task.progress.message ? `\n${task.progress.message}` : '') +
+        (active && progressLine(task.progress) ? `\n${progressLine(task.progress)}` : '') +
         (task.error ? ` — ${storedError(task)}` : '') +
         `\n${tr("Tap for details")}`;
 
@@ -452,10 +445,12 @@ const TaskChip = memo(function TaskChip({ task, onHold, onDismiss }: TaskChipPro
         // Decides what a press opens (report or record) and the chip's name.
         && !!x.failure === !!y.failure
         && x.progress.percent === y.progress.percent
-        && x.progress.content === y.progress.content
-        && x.progress.thinking === y.progress.thinking
+        // The chip says that the model thinks or writes, never how much.
+        && x.progress.content > 0 === y.progress.content > 0
+        && x.progress.thinking > 0 === y.progress.thinking > 0
         && x.progress.phase === y.progress.phase
         && x.progress.message === y.progress.message
+        && x.progress.messageKey === y.progress.messageKey
         // The feed generator moves its origin from topic to topic as it works,
         // and the open dialog says which one — and opens it.
         && JSON.stringify(x.origin ?? null) === JSON.stringify(y.origin ?? null);

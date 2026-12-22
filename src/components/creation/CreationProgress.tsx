@@ -80,7 +80,7 @@ function useRunProgress(run: CreationRun) {
 
     const label = (s: StageKey, done: boolean): string => {
         switch (s) {
-            case 'queued': return done ? t("Waited for a free model slot") : t("Waiting for a free model slot");
+            case 'queued': return done ? t("Waited its turn") : t("Waiting its turn");
             case 'think': return run.phase === 'sizing' ? t("Choosing the course size") : t("Understanding the request");
             case 'prepare': return t("Setting up the course");
             case 'outline':
@@ -93,19 +93,23 @@ function useRunProgress(run: CreationRun) {
         }
     };
 
-    const buildCount = (): string | null => {
+    /** "Writing topic 3 of 20": the topic in hand, not the ones done. */
+    const topicInHand = (): string | null => {
+        if (!track?.topicsTotal || track.topicsTotal < 1) return null;
+        const values = { n: fmt(Math.min(track.topicsDone + 1, track.topicsTotal)), total: fmt(track.topicsTotal) };
+        return track.topicsExact
+            ? t("Writing topic {{n}} of {{total}}", values)
+            : t("Writing topic {{n}} of about {{total}}", values);
+    };
+
+    /** Where the run is, in phases and topics; `phaseOnly` when the headline counts the topics. */
+    const buildCount = (phaseOnly: boolean): string | null => {
         if (!track) return null;
         const parts: string[] = [];
         if (track.phases && track.phaseIndex != null) {
             parts.push(t("Phase {{n}} of {{total}}", { n: fmt(track.phaseIndex + 1), total: fmt(track.phases) }));
         }
-        if (track.topicsTotal != null && track.topicsTotal > 0) {
-            const done = fmt(track.topicsDone);
-            const n = fmt(track.topicsTotal);
-            parts.push(track.topicsExact
-                ? t("{{done}} of {{n}} topics", { count: track.topicsTotal, done, n })
-                : t("{{done}} of about {{n}} topics", { count: track.topicsTotal, done, n }));
-        } else if (track.topicsDone > 0) {
+        if (!phaseOnly && track.topicsDone > 0) {
             parts.push(t("{{n}} topics written", { count: track.topicsDone, n: fmt(track.topicsDone) }));
         }
         return parts.length ? parts.join(' · ') : null;
@@ -119,7 +123,7 @@ function useRunProgress(run: CreationRun) {
     // What the run made of the input, said once it has judged it.
     const shapeLine = sizeLine(run.shape, run.shapeBy, run.sizeChoice);
 
-    return { t, fmt, live, track, span, stages, current, failed, label, buildCount, activeMs, eta, serverNow, short, shapeLine };
+    return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, buildCount, activeMs, eta, serverNow, short, shapeLine };
 }
 
 /**
@@ -130,7 +134,7 @@ function useRunProgress(run: CreationRun) {
  * a line less of the list.
  */
 export function RunStatus({ run }: { run: CreationRun }) {
-    const { t, fmt, track, span, current, label, buildCount, activeMs, eta, short, shapeLine } = useRunProgress(run);
+    const { t, fmt, track, span, current, label, topicInHand, buildCount, activeMs, eta, short, shapeLine } = useRunProgress(run);
 
     let headline: string;
     let right: string | null = null;
@@ -168,15 +172,18 @@ export function RunStatus({ run }: { run: CreationRun }) {
     } else if (run.status === 'error') {
         headline = run.failure?.noModel ? t("No AI model connected") : t("An error occurred");
     } else if (current === 'queued') {
-        headline = t("Waiting for another generation to finish");
+        headline = t("Waiting for another course to be written");
         detail = run.queuePosition != null ? t("Place in line: {{n}}", { n: fmt(run.queuePosition) }) : null;
     } else {
         // The stage by name is the headline: "running for 3 min" said how long,
         // never what — and "what" is the first thing a reader wants.
-        headline = label(current, false);
+        // While topics are written it names the one in hand, once the run knows
+        // how many there are.
+        const writing = current === 'build' && !short ? topicInHand() : null;
+        headline = writing ?? label(current, false);
         // A short course is one call: no estimate to wait for.
         right = eta != null ? t("~{{duration}} left", { duration: span(eta) }) : short ? null : t("Estimating time left…");
-        detail = current === 'build' && !short ? buildCount() : shapeLine;
+        detail = current === 'build' && !short ? buildCount(writing != null) : shapeLine;
         bar = current === 'build' && track?.topicsTotal ? Math.min(1, track.topicsDone / track.topicsTotal) : null;
     }
 

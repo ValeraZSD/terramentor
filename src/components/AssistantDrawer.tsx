@@ -62,7 +62,6 @@ import type { FailureFacts } from '../utils/failureCause';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
 import { serverText, storedError } from '../utils/serverText';
-import { useNumberFormat } from '../hooks/useNumberFormat';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { speechAvailable } from '../utils/readAloud';
 import { questionHash } from '../utils/questionHash';
@@ -649,7 +648,6 @@ function DestinationButtons({ destinations, onGo }: { destinations: Destination[
 export default function AssistantDrawer({ open, onClose, docked, width, onResize }: Props) {
     const { t: tr } = useTranslation();
     const navigate = useAppNavigate();
-    const num = useNumberFormat();
     const view = useStore(s => s.view);
     const currentProjectId = useStore(s => s.currentProjectId);
     const selectedNodeId = useStore(s => s.selectedNodeId);
@@ -2546,7 +2544,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                         // — no absence to report there.
                                         <p className="text-sm italic text-slate-500 dark:text-slate-400">
                                             {reasoningByMsg[m.id]
-                                                ? tr("The model reasoned for {{chars}} characters and gave no answer.", { count: reasoningByMsg[m.id].length, chars: num(reasoningByMsg[m.id].length) })
+                                                ? tr("The model thought it over but gave no answer.")
                                                 : tr("The model gave no answer.")}
                                         </p>
                                     )}
