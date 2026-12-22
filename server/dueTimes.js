@@ -1,18 +1,25 @@
-// When reviews come due, over every active course: what a phone's reminder and
-// widget count from with no connection, and what the all-courses review screen
-// (/review) opens with.
+// When reviews come due and how many topics each day holds, over every active
+// course: what a phone's reminder and widget count from with no connection. And
+// what the all-courses review screen (/review) opens with.
 //
-// The rule is Today's: `reviewDue` (server/decks.js) over active courses. New
-// cards are never in it. A card set aside after a report is due in the year
-// 9999, so it is past every horizon here.
+// The rules are Today's. A review is `reviewDue` (server/decks.js) over active
+// courses. New cards are never in it. A card set aside after a report is due in
+// the year 9999, so it is past every horizon here. A topic is planned for a day
+// when its dates hold that day (`PLANNED_WORK`, server/today.js).
 import db from './database.js';
 import { reviewDue, SESSION_CARDS } from './decks.js';
-import { ACTIVE_PROJECT_JOIN, dueReviewCounts } from './today.js';
+import { layTopicDates } from './scheduling.js';
+import { studyToday } from './studyDay.js';
+import { addDays } from './studyWeek.js';
+import { ACTIVE_PROJECT_JOIN, dueReviewCounts, PLANNED_WORK } from './today.js';
 
 /** How far ahead the list looks. */
 const AHEAD_DAYS = 60;
 /** At most this many moments; a longer list ends at the last one kept. */
 const MAX_MOMENTS = 4000;
+
+/** The days the plan is read for: a phone shows a number for 26 hours after the site last answered, so on three dates at most. */
+const PLAN_DAYS = 3;
 
 const minuteUp = (ms) => Math.ceil(ms / 60_000) * 60;
 
@@ -33,8 +40,42 @@ const momentsSql = `
 `;
 
 /**
- * `{ v, at, owed, due: [[epoch seconds, count], …], until }`: how many reviews
- * are owed at `at`, and the later moments more come due, up to `until`.
+ * `{ from, days }`: how many topics the plan has for the learner's today, then
+ * for each day after it if nothing is studied until then.
+ */
+function topicsPlanned(now) {
+    const from = studyToday({ now: now.getTime() });
+    const days = Array(PLAN_DAYS).fill(0);
+    const courses = new Map();
+    for (const topic of db.prepare(`
+        SELECT n.id, n.project_id, n.scheduled_start, n.scheduled_end
+        FROM live_nodes n
+        ${ACTIVE_PROJECT_JOIN}
+        WHERE ${PLANNED_WORK}
+    `).all()) {
+        if (!courses.has(topic.project_id)) courses.set(topic.project_id, []);
+        courses.get(topic.project_id).push(topic);
+    }
+    for (const [course, topics] of courses) {
+        for (let d = 0; d < PLAN_DAYS; d++) {
+            const day = addDays(from, d);
+            let laid = null;
+            // As on Today, a plan that cannot be laid leaves the dates in the rows.
+            try { laid = layTopicDates(course, day); } catch { /* said by topicDates.js */ }
+            for (const topic of topics) {
+                const start = laid ? laid.get(topic.id)?.start : topic.scheduled_start;
+                const end = laid ? laid.get(topic.id)?.end : topic.scheduled_end;
+                if (start && end && start <= day && end >= day) days[d]++;
+            }
+        }
+    }
+    return { from, days };
+}
+
+/**
+ * `{ v, at, owed, due: [[epoch seconds, count], …], until, topics }`: how many
+ * reviews are owed at `at`, the later moments more come due, up to `until`, and
+ * the topics planned for the next days.
  */
 export function dueTimes({ now = new Date() } = {}) {
     const at = now.toISOString();
@@ -51,7 +92,7 @@ export function dueTimes({ now = new Date() } = {}) {
         due.length = MAX_MOMENTS;
         until = due[MAX_MOMENTS - 1][0];
     }
-    return { v: 1, at, owed, due, until };
+    return { v: 1, at, owed, due, until, topics: topicsPlanned(now) };
 }
 
 /** How SQLite reads that query, for the check that it uses the due-date index. */

@@ -1699,9 +1699,22 @@ export interface ProjectStudyTime {
     predates: boolean;
 }
 
+/** A topic the plan has for today, in the order its course teaches them. */
+export interface TodayTopic {
+    nodeId: number;
+    title: string;
+    projectId: number;
+    /** Its course's name. */
+    project: string;
+}
+
 export interface FeedHeaderData {
     date: string;
     stats: FeedStats;
+    /** Absent while the server is one version behind the page. */
+    topics?: TodayTopic[];
+    /** Reviews owed now over every active course, as the phone counts them. Absent like `topics`. */
+    reviews?: number;
     catchUp: FeedCatchUp;
     deadline: FeedDeadline | null;
 }

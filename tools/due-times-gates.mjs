@@ -17,7 +17,10 @@
  *   4. after a session it shows what is left, with nothing left when the next
  *      review is due, and a refused load is never "nothing to review"; it
  *      looks again when that review comes due, until it is there;
- *   5. the list is capped and read through the due-date index.
+ *   5. the topics the plan has for each day are Today's too: its number now,
+ *      and for a later day what Today says once that day has come; the top of
+ *      Today names those same topics;
+ *   6. the list is capped and read through the due-date index.
  *
  * The real app over HTTP and the real screen in jsdom, on a scratch library.
  * No model, no network.
@@ -241,6 +244,96 @@ console.log('\nthe review screen');
     same('…and a card set aside is not a next one', (await get('/api/review')).next, null);
 }
 
+console.log('\nthe topics planned for each day');
+{
+    const ZONE = 'Pacific/Kiritimati'; // Always a day or more ahead of UTC-10, so a wrong zone shows.
+    const as = async (path, zone = ZONE) => (await fetch(`http://127.0.0.1:${srv.address().port}${path}`, { headers: { 'X-Time-Zone': zone } })).json();
+    const dateIn = (zone, ms = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(ms);
+    const plus = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+    const today = dateIn(ZONE);
+    const setPlan = db.prepare('UPDATE projects SET start_date = ?, deadline = ?, study_days = ? WHERE id = ?');
+    const setDates = db.prepare('UPDATE nodes SET scheduled_start = ?, scheduled_end = ? WHERE id = ?');
+    const ALL_WEEK = [1, 2, 3, 4, 5, 6, 7];
+    /** A course of `n` equal topics, planned from `from` to `to` days from today. */
+    const planned = (name, n, from, to, { days = ALL_WEEK, status = 'active' } = {}) => {
+        const id = Number(db.prepare('INSERT INTO projects (name, status) VALUES (?, ?)').run(name, status).lastInsertRowid);
+        const topics = Array.from({ length: n }, (_, i) => Number(db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, ?)').run(id, `${name} ${i}`, i).lastInsertRowid));
+        const plan = { id, topics, from, to, days };
+        setPlan.run(plus(today, from), plus(today, to), JSON.stringify(days), id);
+        return plan;
+    };
+    const days = async () => (await as('/api/due-times')).topics;
+    const none = await days();
+    same('no course with dates: a zero for each day from the learner\'s today', [none?.from, new Set(none?.days).size, none?.days?.[0]], [today, 1, 0]);
+    const LAST = (none?.days?.length ?? 1) - 1;
+    // The phone's own number for it: FRESH_SECONDS in DueCount.java.
+    check('…for the three dates that the 26 hours a phone shows a number can touch', LAST === 2, String(LAST + 1));
+    same('…which is another date in another zone', (await as('/api/due-times', 'Pacific/Honolulu')).topics?.from, dateIn('Pacific/Honolulu'));
+
+    const even = planned('Even', 10, 0, 4);
+    same('ten topics over five days: two today', (await days())?.days[0], 2);
+    db.prepare("INSERT INTO nodes (project_id, parent_id, title, is_note) VALUES (?, ?, 'A note', 1)").run(even.id, even.topics[0]);
+    planned('Archived plan', 10, 0, 4, { status: 'archived' });
+    same('…a note and an archived course add none', (await days())?.days[0], 2);
+
+    const weekday = ((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+    const later = planned('From tomorrow', 6, 1, 3);
+    const gaps = planned('Not today', 4, -3, 20, { days: ALL_WEEK.filter((d) => d !== weekday) });
+    const over = planned('Over', 5, -20, -2);
+    // Dates of its own and no window, as an import has them: one for today and tomorrow, one that was yesterday's.
+    const own = planned('Own dates', 3, 0, 1);
+    setPlan.run(null, null, null, own.id);
+    const ownDates = [[0, 1], [-4, -1], [1, 1]];
+    const shiftOwn = (by) => own.topics.forEach((id, i) => setDates.run(...ownDates[i].map((d) => plus(today, d - by)), id));
+    shiftOwn(0);
+    db.prepare("UPDATE nodes SET status = 'completed', completed_at = ? WHERE id = ?").run(new Date(Date.now() - 3 * DAY).toISOString(), even.topics[0]);
+
+    const got = await days();
+    same('today is what Today says', got?.days[0], (await as('/api/today')).totals.today);
+    // The page opened from the phone's "3 topics for today" says the same three, by name.
+    const onToday = async () => (await as('/api/feed/header')).topics;
+    const shown = await onToday();
+    const listed = (await as('/api/today')).projects.flatMap((p) => p.todayTasks.map((t) => ({ nodeId: t.id, title: t.title, projectId: p.id, project: p.name })));
+    const byId = (list) => [...(list ?? [])].sort((a, b) => a.nodeId - b.nodeId);
+    same('…and the top of Today has those topics, each with its course', byId(shown), byId(listed));
+    const review = Number(put.run(even.topics[1], 'Q', 'A', new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() - 3 * DAY).toISOString(), 1).lastInsertRowid);
+    const [counted, due] = [(await as('/api/feed/header')).reviews, (await as('/api/due-times')).owed];
+    same('…and as many cards to review as the phone counts', [counted, due], [1, 1]);
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(review);
+    // The day is moved by moving every plan the other way, its days of the week with it.
+    for (let ahead = 1; ahead <= LAST; ahead++) {
+        for (const p of [even, later, gaps, over]) {
+            setPlan.run(plus(today, p.from - ahead), plus(today, p.to - ahead), JSON.stringify(p.days.map((d) => ((d - ahead + 13) % 7) + 1).sort()), p.id);
+        }
+        shiftOwn(ahead);
+        same(`${ahead} day${ahead > 1 ? 's' : ''} on, with nothing studied, it is what Today says then`, got?.days[ahead], (await as('/api/today')).totals.today);
+    }
+    for (const p of [even, later, gaps, over]) setPlan.run(plus(today, p.from), plus(today, p.to), JSON.stringify(p.days), p.id);
+    shiftOwn(0);
+    check('…and those days differ', new Set(got?.days).size > 2, JSON.stringify(got));
+
+    // Two sections that share a day: the one before comes first, whatever a topic's place inside its own.
+    const inOrder = planned('In order', 0, 0, 0);
+    const section = (title, position) => Number(db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, ?)').run(inOrder.id, title, position).lastInsertRowid);
+    const [second, first] = [section('Section 2', 1), section('Section 1', 0)];
+    for (const [parent, title, position] of [[second, 'Third', 0], [first, 'Second', 1], [first, 'First', 0]]) {
+        db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, ?, ?, ?)').run(inOrder.id, parent, title, position);
+    }
+    same('…a course\'s topics in the order it teaches them', (await onToday())?.filter((t) => t.projectId === inOrder.id).map((t) => t.title), ['First', 'Second', 'Third']);
+    const many = planned('Many', 12, 0, 0);
+    same('…all of them, with more in one course than a short list holds', (await onToday())?.length, (await days())?.days[0]);
+    for (const p of [inOrder, many]) setPlan.run(null, null, null, p.id);
+    same('…and none from a course whose dates were taken away', byId(await onToday()), byId(listed));
+
+    const before = (await days())?.days[0];
+    const open = (await as('/api/today')).projects.flatMap((p) => p.todayTasks)[0].id;
+    db.prepare("UPDATE nodes SET status = 'completed', completed_at = ? WHERE id = ?").run(new Date().toISOString(), open);
+    same('a topic finished today is one less, and none of tomorrow\'s comes in its place', (await days())?.days[0], before - 1);
+    check('…and gone from the top of Today', shown?.some((t) => t.nodeId === open) && (await onToday()).length === before - 1 && !(await onToday()).some((t) => t.nodeId === open), JSON.stringify(await onToday()));
+    db.prepare('DELETE FROM nodes WHERE project_id IN (SELECT id FROM projects WHERE id >= ?)').run(even.id);
+    db.prepare('DELETE FROM projects WHERE id >= ?').run(even.id);
+}
+
 console.log('\na large library');
 {
     const base = Math.ceil(Date.now() / MIN) * MIN + HOUR;
@@ -253,6 +346,20 @@ console.log('\na large library');
     if (dueTimes) {
         const times = Array.from({ length: 20 }, () => { const t = performance.now(); dueTimes(); return performance.now() - t; }).sort((a, b) => a - b);
         console.log(`  info  20,000 cards: median ${times[10].toFixed(1)} ms, slowest of 20 ${times[19].toFixed(1)} ms`);
+        // Twelve planned courses of 150 topics: far more than anyone studies at once.
+        const day = new Date().toISOString().slice(0, 10), end = new Date(Date.now() + 90 * DAY).toISOString().slice(0, 10);
+        db.transaction(() => {
+            for (let c = 0; c < 12; c++) {
+                const id = Number(db.prepare("INSERT INTO projects (name, status, start_date, deadline, study_days) VALUES (?, 'active', ?, ?, '[1,2,3,4,5,6,7]')").run(`Planned ${c}`, day, end).lastInsertRowid);
+                for (let s = 0; s < 15; s++) {
+                    const section = Number(db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, ?)').run(id, `S${s}`, s).lastInsertRowid);
+                    for (let n = 0; n < 10; n++) db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, ?, ?, ?)').run(id, section, `T${n}`, n);
+                }
+            }
+        })();
+        const planned = Array.from({ length: 9 }, () => { const t = performance.now(); dueTimes(); return performance.now() - t; }).sort((a, b) => a - b);
+        check('…and twelve courses of 150 planned topics in under two seconds', planned[4] < 2000, `${planned[4].toFixed(0)} ms`);
+        console.log(`  info  1,800 planned topics: median ${planned[4].toFixed(1)} ms, slowest of 9 ${planned[8].toFixed(1)} ms`);
     }
 }
 
