@@ -421,7 +421,7 @@ globalThis.__pushTasks([]);
 console.log('\n--- on a phone the bar is a row of the page -------------------------');
 {
     const root = window.document.documentElement.style;
-    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches('[data-task-list]') ? 200 : this.matches('[data-task-bar]') ? 56 + (this.querySelector('[data-task-list]') ? 200 : 0) : 0; } });
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches('[data-task-list]') ? 200 : this.matches('[data-task-bar]') ? 56 + (this.className.includes('safe-pb-0') ? 34 : 0) + (this.querySelector('[data-task-list]') ? 200 : 0) : 0; } });
     globalThis.__pushTasks([task({ finishedAt: ago(0) })]);
     const bar = () => $$('[data-task-bar]')[0];
     globalThis.__pushTasks([]);
@@ -467,8 +467,11 @@ console.log('\n--- on a phone the bar is a row of the page ---------------------
     const nav = { view: store.getState().view, selectedNodeId: store.getState().selectedNodeId };
     await act(async () => { store.setState({ view: 'workspace', selectedNodeId: 9 }); });
     check('over an open topic it stands at the foot of the screen', /\bfixed\b.*\bbottom-0\b/.test(bar().className), true);
+    // Its own padding takes the home indicator's strip there, and padding is
+    // a change of size the browser's observer does not report.
+    check('...and publishes its height with the strip under it, for the topic to end above', root.getPropertyValue('--phone-task-h'), '90px');
     await act(async () => { store.setState(nav); });
-    check('...and goes back into the page with the topic closed', /\bfixed\b/.test(bar().className), false);
+    check('...and goes back into the page with the topic closed', [/\bfixed\b/.test(bar().className), root.getPropertyValue('--phone-task-h')], [false, '56px']);
     await setPhone(false);
     delete window.HTMLElement.prototype.offsetHeight;
     globalThis.__pushTasks([]);

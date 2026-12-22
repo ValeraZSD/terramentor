@@ -74,10 +74,13 @@ check('on a phone the task bar is a row of the page between main and the places,
     /<\/main>[\s\S]*?<TaskDock \/>[\s\S]*?<PhoneNavBar \/>/.test(layout) && layout.split('<TaskDock />').length === 2
     && /className=\{phone\s[\s\S]*?overTopic \? 'fixed inset-x-0 bottom-0[^']*' : 'relative'/.test(dock));
 // An open topic fills a phone's screen, so there the bar stands at its foot
-// and the topic ends above it: neither hides the other.
+// and the topic ends above it: neither hides the other. The topic is stacked
+// over the bar at rest, so a dialog opened inside it covers the bar, and under
+// the bar's open list.
 check('...and over an open topic it is at the foot of the screen, with the topic ending above it',
     /const overTopic = useStore\(s => s\.view === 'workspace' && s\.selectedNodeId != null\) && phone;/.test(dock)
-    && /fixed inset-0 z-40 safe-p-0[^>]*?bottom: 'var\(--phone-task-h, 0px\)'/.test(workspace));
+    && /fixed inset-0 z-\[41\] safe-p-0[^>]*?bottom: 'var\(--phone-task-h, 0px\)'/.test(workspace)
+    && /expanded \? 'z-\[42\]'/.test(dock));
 check('a bottom sheet menu stands on the bar and on the task row above it (Popover counts both)',
     /max\(var\(--safe-bottom\), (?:calc\()?var\(--phone-nav-h, 0px\) \+ var\(--phone-task-h, 0px\)\)?\)/.test(read('src/components/ui/Popover.tsx')));
 check('a course on a phone has one row of views (the wide bar hides)',

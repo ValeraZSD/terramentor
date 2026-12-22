@@ -577,7 +577,7 @@ export default function TaskDock() {
         const ro = new ResizeObserver(publish);
         ro.observe(el);
         return () => { ro.disconnect(); clear(); };
-    }, [shown, phone]);
+    }, [shown, phone, overTopic]);
 
     // The open list closes on Escape, on the phone's Back, and on a phone (where
     // it lies over the page) on a press outside it.
@@ -689,7 +689,7 @@ export default function TaskDock() {
                 onPointerLeave={() => { pointerRef.current = false; }}
                 className={phone
                     // In the page flow above the places, `fixed` only over a topic.
-                    ? cx('shrink-0 bg-surface safe-px-0', overTopic ? 'fixed inset-x-0 bottom-0 z-40 safe-pb-0' : 'relative', expanded && 'z-40')
+                    ? cx('shrink-0 bg-surface safe-px-0', overTopic ? 'fixed inset-x-0 bottom-0 safe-pb-0' : 'relative', expanded ? 'z-[42]' : overTopic && 'z-40')
                     : 'fixed left-1/2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]'}
                 // Centred on the *app column*, not the viewport: `--assistant-w`
                 // is the width of the docked assistant (0 when closed), and a
