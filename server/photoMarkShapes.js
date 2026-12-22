@@ -20,6 +20,9 @@ export const LABEL_MAX = 48;
 /** ...and a label sent longer than this is no part's name even before it is
  *  cleaned: the patterns below never run on more. */
 const RAW_LABEL_MAX = 300;
+/** A stored list holds at most MAX_MARKS; of a longer one (a course file may
+ *  carry anything) only this many entries are read, usable or not. */
+const MAX_READ = 24;
 /** A box narrower or shorter than this part of the photo marks nothing a learner can find. */
 const MIN_SIDE = 0.02;
 /** ...and one over more than this much of it marks the whole photo, not a part. */
@@ -74,10 +77,15 @@ export function markLabel(raw) {
 /** One pass of the cleaning. It only takes characters away or makes them spaces, so repeating it ends. */
 function plainWords(text) {
     const kept = text.replace(/\p{Cf}/gu, (ch) => (JOINERS.has(ch) ? ch : ''));
-    // A link is looked for with the joiners out too: one inside it would hide it.
-    const bare = kept.replace(/\p{Cf}/gu, '');
-    const unlinked = withoutLinks(bare);
-    return (unlinked === bare ? kept : unlinked)
+    // A link is looked for with the joiners out too: one inside it would hide
+    // it. No link holds a space, so each word is looked at on its own, and the
+    // words beside a link keep their joiners.
+    return kept.replace(/\S+/g, (word) => {
+        const bare = word.replace(/\p{Cf}/gu, '');
+        const unlinked = withoutLinks(bare);
+        // A joiner standing alone joins nothing, and goes.
+        return bare && unlinked === bare ? word : unlinked;
+    })
         .replace(/[\u0000-\u001f\u007f-\u009f<>[\]{}`*_#|\\]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -370,7 +378,7 @@ export function storedMarks(raw) {
     if (!Array.isArray(list)) return null;
     const out = [];
     const names = new Set();
-    for (const m of list) {
+    for (const m of list.slice(0, MAX_READ)) {
         if (out.length >= MAX_MARKS) break;
         if (!m || typeof m !== 'object' || !MARK_KINDS.includes(m.kind)) continue;
         const label = markLabel(m.label);
@@ -390,6 +398,6 @@ export function storedMarks(raw) {
 /** What a stored list is held to, for the sync wire's digest (server/syncWire.js):
  *  two builds that hold marks to different rules speak different declarations. */
 export const STORED_MARK_RULES = Object.freeze({
-    kinds: MARK_KINDS, max: MAX_MARKS, labelMax: LABEL_MAX, minSide: MIN_SIDE, maxArea: MAX_AREA,
+    kinds: MARK_KINDS, max: MAX_MARKS, maxRead: MAX_READ, labelMax: LABEL_MAX, minSide: MIN_SIDE, maxArea: MAX_AREA,
     read: storedMarks, label: markLabel, words: plainWords, links: withoutLinks, bounds: boundsOk, name: nameKey,
 });

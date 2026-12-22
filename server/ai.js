@@ -1514,13 +1514,11 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
             return json?.choices?.[0]?.message?.content?.trim() || '';
         }
         // Ollama: images ride on the message as an array of base64 strings.
-        // The SDK has no per-request signal, but this client is created per call,
-        // so client.abort() cancels exactly this request — without it a timed-out
-        // page keeps grinding on the model behind the next page's call.
-        const ollama = new Ollama({ host: settings.ollamaUrl });
-        timeoutController.signal.addEventListener('abort', () => {
-            try { ollama.abort(); } catch { /* already settled */ }
-        }, { once: true });
+        // The client carries this call's signal, so a stop or the timeout closes
+        // the request itself (the SDK's own `abort()` reaches streamed requests
+        // only): without it a timed-out page keeps grinding on the model behind
+        // the next page's call.
+        const ollama = createOllamaClient(settings, timeoutController.signal);
         const messages = [{ role: 'user', content: instruction, images: [base64] }];
         // A stop or the timeout ends the wait at once, the capability probe's
         // too: its `show` is sent with this call's signal and so ends with it,

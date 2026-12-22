@@ -42,6 +42,8 @@ let onShowDropped = null;
 /** Every model an Ollama picture call was sent to, and told of each. */
 const chatted = [];
 let onChat = null;
+/** Told of a picture call its asker dropped before the answer came. */
+let onChatDropped = null;
 const server = createServer((req, res) => {
     const m = /^\/v1\/models\/(.+)\/endpoints$/.exec(req.url);
     const model = m ? decodeURIComponent(m[1]) : req.url;
@@ -70,7 +72,9 @@ const server = createServer((req, res) => {
         req.on('end', () => {
             const asked = JSON.parse(raw || '{}').model;
             chatted.push(asked);
+            res.on('close', () => { if (!res.writableEnded) onChatDropped?.(asked); });
             onChat?.(asked);
+            if (asked === 'slow-eye') return;
             json(500, { error: 'the model failed' });
         });
         return;
@@ -163,6 +167,20 @@ try {
     const thinks = await Promise.race([ai.modelSupportsThinking('stall', { ...ollama, model: 'stall' }, again.signal),
         new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
     onShow = null;
+    // The picture is with the model, which is still at work when the run stops:
+    // the request is closed, so the model does not work on for nobody.
+    setting.run('ai_model', 'slow-eye');
+    const leave = new AbortController();
+    const chatDropped = new Promise((r) => { onChatDropped = (asked) => { if (asked === 'slow-eye') r('dropped'); }; });
+    onChat = (asked) => { if (asked === 'slow-eye') leave.abort(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); };
+    const left = await Promise.race([
+        ai.transcribeImageToText(Buffer.from('a page'), { signal: leave.signal }).then(() => 'answered', (e) => e?.name || 'failed'),
+        new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
+    const chatHungUp = await Promise.race([chatDropped, new Promise((r) => setTimeout(() => r('still open'), 5000).unref())]);
+    onChat = null;
+    onChatDropped = null;
+    chatted.length = 0;
+    check('...and a picture call stopped while the model works on it closes its request', left === 'AbortError' && chatHungUp === 'dropped', `${left}, ${chatHungUp}`);
     setting.run('ai_provider', 'openai');
     check('...and nothing is kept of the stopped question: the next call asks the model again',
         thinks === false && shown.filter((m) => m === 'stall').length === askedBefore + 1, `${thinks}, asked ${shown.filter((m) => m === 'stall').length - askedBefore} more time(s)`);

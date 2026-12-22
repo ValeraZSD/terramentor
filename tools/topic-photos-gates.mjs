@@ -1989,6 +1989,9 @@ choiceReply = undefined;
     const split = ['www\u200c.evil.example', 'Cap w\u200dww.evil.example'].map(markLabel);
     ok('...and one split by a joiner goes too, while a word spelled with a joiner keeps it',
         split.every(l => !/evil/.test(l ?? '')) && markLabel('\u0645\u06cc\u200c\u0634\u0648\u062f') === '\u0645\u06cc\u200c\u0634\u0648\u062f', JSON.stringify(split));
+    const petal = '\u06af\u0644\u200c\u0628\u0631\u06af';
+    const nextToLink = [`${petal} www.example.org`, `www.exam\u200cple.org ${petal}`].map(markLabel);
+    ok('...and a word beside a link keeps its joiner when the link goes', same(nextToLink, [petal, petal]), JSON.stringify(nextToLink));
     const sun = labels(cleanMarks({ marks: [{ kind: 'box', left: 100, top: 100, right: 200, bottom: 200, label: 'Great tit \u2600\ufe0f' }] }, { subject: 'Great tit' }));
     ok('the subject\'s own name with an emoji after it is still the subject\'s name', same(sun, []), JSON.stringify(sun));
     // Marks only where the learner needs one.
@@ -2052,6 +2055,14 @@ choiceReply = undefined;
     const brackets = markLabel(`${'<'.repeat(20000)}Cap`);
     ok('a label far longer than a part\'s name is refused before any pattern reads it', brackets === null, String(brackets));
     const storedOf = shapes?.storedMarks ?? (() => null);
+    // A course file may carry a list of any length: entries with no usable name
+    // count too, or each of them would be cleaned with the server waiting.
+    let looked = 0;
+    const junk = Array.from({ length: 5000 }, () => ({ kind: 'box', at: [0.1, 0.1, 0.2, 0.2], get label() { looked++; return '...'; } }));
+    const longList = storedOf(junk);
+    const afterJunk = storedOf([{ kind: 'star' }, { kind: 'box', at: [0.1, 0.1, 0.2, 0.2], label: 'Cap' }]);
+    ok('a stored list far longer than a photo\'s marks is read only at its start', same(longList, []) && looked > 0 && looked <= 100 && afterJunk?.[0]?.label === 'Cap',
+        JSON.stringify({ longList, looked, afterJunk }));
     const wideArrow = cleanMarks({ marks: [{ kind: 'arrow', x: 100, y: 500, label: 'Beak' }] }, { width: 2500, height: 100 });
     ok('an arrow placed on a photo far wider than tall is kept when stored, and one of no length is not',
         wideArrow?.length === 1 && same(storedOf(wideArrow), wideArrow) && same(storedOf([{ kind: 'arrow', at: [0.3, 0.3, 0.3, 0.3], label: 'Nowhere' }]), []),
