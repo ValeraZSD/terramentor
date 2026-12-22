@@ -215,6 +215,16 @@ export function buildSceneDoc(code: string, token: string, palette: VisualPalett
         var last = height();
         new ResizeObserver(function () { var h = height(); if (Math.abs(h - last) > 1) { last = h; send('size', { h: h }); } }).observe(document.getElementById('s3-root'));
     };
+    // Held under the host's Play again, which runs it on from here: a key on
+    // the host's stage asks by message, a tap on the running model (a press
+    // that turns nothing, the kit's tap) asks here.
+    function pause() {
+        if (!PAUSABLE || held || !window.__s3moves || !window.__s3moves()) return;
+        held = true;
+        window.__s3hold();
+        send('paused');
+    }
+    window.__s3tap = function () { try { pause(); } catch (err) { fail(err && err.message ? err.message : err); } };
     window.addEventListener('message', function (e) {
         if (!e.data || e.data.__p5 !== TOKEN) return;
         try {
@@ -223,10 +233,7 @@ export function buildSceneDoc(code: string, token: string, palette: VisualPalett
                 playAsked = true; held = false;
                 if (window.__s3play) window.__s3play();
             } else if (e.data.type === 'pause') {
-                if (!PAUSABLE || held || !window.__s3moves || !window.__s3moves()) return;
-                held = true;
-                window.__s3hold();
-                send('paused');
+                pause();
             } else if (e.data.type === 'mute') {
                 document.documentElement.classList.toggle('s3-muted', !!e.data.on);
             } else if (e.data.type === 'nudge') {
@@ -246,10 +253,10 @@ ${sceneCsp()}
 <script>${bootstrap}<\/script>
 </head><body>
 <div id="s3-root">
-<p id="s3-title" hidden></p>
+<p id="s3-title" dir="auto" hidden></p>
 <div id="s3-stage" tabindex="0" role="img" aria-label="${stageLabel}"><div id="s3-labels"></div></div>
 <div id="s3-key" hidden></div>
-<p id="s3-caption" aria-live="polite"></p>
+<p id="s3-caption" dir="auto" aria-live="polite"></p>
 <div id="s3-views" role="group" hidden></div>
 </div>
 <script>${SCENE3D_KIT_JS}<\/script>
@@ -312,13 +319,14 @@ function webgl2Missing(): boolean {
 }
 
 const renderScene3d: VisualRenderer = async (el: HTMLElement, code: string, ctx: VisualContext) => {
+    // Asked first: a brief is not sent to the model for a scene this browser cannot draw.
+    if (webgl2Missing()) throw new Error('NOWEBGL: this device or browser cannot draw 3D here (WebGL 2 is unavailable).');
     const scene = (await resolveVisualSpec('scene3d', code, ctx)).trim();
     if (!scene) throw new Error('empty scene.');
     if (scene !== code.trim()) ctx.onResolved?.(scene);
 
     const leaving = leavesTheFrame(scene);
     if (leaving) throw new Error(`the scene contains ${leaving}.`);
-    if (webgl2Missing()) throw new Error('NOWEBGL: this device or browser cannot draw 3D here (WebGL 2 is unavailable).');
     await loadThree();
 
     const token = Math.random().toString(36).slice(2);

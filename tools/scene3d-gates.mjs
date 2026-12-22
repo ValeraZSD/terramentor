@@ -343,6 +343,10 @@ try {
         ['calls with a space before the bracket', "const ball = sphere ({r: 1}); label (ball, 'Ball');", true],
         ['a brief whose line ends in a bracket and a semicolon', 'Draw: a sphere (the solid) and a plane (the cut face);\nNotice: the circular cross-section.\nViews: front, above.', false],
         ['calls one to a line, no declaration', "title('Ball');\nsphere ({r: 1});\nviews({\n  Front: [0, 0, 1],\n});", true],
+        // JavaScript needs no semicolons, and a call may carry a comment.
+        ['calls with no semicolons and no declaration', "title('Water')\nsphere({r: 1})\nlabel([0, 0, 0], 'O')\nviews({Front: [0, 0, 1], Above: [0, 1, 0.01]})", true],
+        ['call lines that end in a comment', "title('Ball'); // the name\nsphere({r: 1}); // the ball\nlabel([0, 0, 0], 'Ball'); // its name", true],
+        ['a brief whose lines open with a shape and a bracket', 'Shows: the Earth and its orbit.\nsphere (the Earth) beside a ring (its orbit)\nlabel (each part)', false],
     ];
     for (const [name, text, want] of texts) {
         const c = client.isSceneCode(text), s = server.isSceneCode(text);
@@ -367,6 +371,9 @@ try {
         [`views({Front: [0, 0, 1], 'Front': [1, 0, 0]})`, 1],
         // An escaped key may spell one already counted (a unicode escape that spells Front): not counted.
         [`views({ Front: [0, 0, 1], 'Fr\\u006fnt': [1, 0, 0] })`, null],
+        // A caption's words are not the call: the views() after it is counted, and none is none.
+        [`caption('Compare the two views (front and side)'); views({Front: [0, 0, 1]});`, 1],
+        [`caption('Compare the two views (front and side)');`, 0],
     ];
     for (const [text, want] of views) check(`viewCount ${want}: ${text.slice(0, 48)}…`, server.viewCount(text) === want, `got ${server.viewCount(text)}`);
     check('a good scene has no problems to send back', server.sceneProblems(WATER).length === 0 && server.sceneProblems(ORBIT).length === 0,
@@ -395,6 +402,9 @@ try {
     }
     const census = server.sceneCensus(WATER);
     check(`the census counts shapes and labels (${JSON.stringify(census)})`, census.shapes === 5 && census.labels === 3);
+    // A caption's bracket is words: the scene still has no loop, and can be sent back.
+    const captioned = server.sceneCensus(WATER + "\ncaption('What it is for (and why)');");
+    check(`a caption's "(and why)" is no loop (${captioned.repeats} repeats)`, captioned.repeats === 0);
     // A loop of three spheres is one call site, so its parts cannot be counted
     // from the text: neither a redraw that unrolls it into one sphere nor one
     // that shortens its bound (i < 3 to i < 1) is kept.
@@ -574,7 +584,7 @@ async function inBrowser(browserPath, threeCode) {
     // and three.js, which Vite would serve as a virtual module.
     const stubs = {
         i18n: 'export default { t: (k) => k };',
-        resolveBrief: 'export const resolveVisualSpec = async (_kind, code) => code;',
+        resolveBrief: 'export const resolveVisualSpec = async (_kind, code) => { window.__resolved = (window.__resolved || 0) + 1; return code; };',
         three: `export default ${JSON.stringify(threeCode)};`,
     };
     await esbuild.build({
@@ -835,6 +845,15 @@ async function inBrowser(browserPath, threeCode) {
             const m0 = await shot(b.stage); await sleep(700);
             const moving = await pixels(m0, await shot(b.stage));
             check(`after Play the Earth moves along its orbit (${pct(moving.changed)} changed in 0.7 s)`, moving.changed > 0.002);
+            // A tap on the running scene stops it, as a tap on a video does:
+            // a real mouse press and release where it is drawn, not a drag.
+            const tx = b.stage.vx + b.stage.w / 2, ty = b.stage.vy + b.stage.h / 2;
+            for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: tx, y: ty, button: 'left', clickCount: 1 });
+            await sleep(400);
+            const t0 = await shot(b.stage); await sleep(700);
+            const tapped = await pixels(t0, await shot(b.stage));
+            const paused = await evaluate('!!window.__paused');
+            check(`a tap on the moving scene pauses it, with Play to go on (${paused}; ${pct(tapped.changed)} changed in 0.7 s)`, paused && tapped.changed < 0.002);
         }
         // The reader asked for less motion: a moving scene waits on a Play of its own.
         await open({ reduce: true });
@@ -1155,6 +1174,55 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
         const ends = await inkOf(`title('Bob'); const a = sphere({r: 0.5, at: [2, 0, 0]}); const b = sphere({r: 0.5, at: [-2, 0, 0]}); label(a, 'Bob'); label(b, 'Bob');`);
         check(`a swing is framed round its peaks (${pct(swinging ?? 0)} of the stage, ${pct((ends ?? 0) / 2)} for one ball at its ends)`,
             ends !== null && swinging !== null && swinging < ends / 2 * 1.2);
+        // A shape the drawing makes with THREE and puts in with scene.add is
+        // framed like the toolkit's own: framed round the toolkit's ball alone,
+        // the pair would be drawn far larger, the raw ball off the stage.
+        const kitPair = await inkOf(`title('Pair'); const a = sphere({r: 0.5}); const b = sphere({r: 0.5, at: [4, 0, 0]}); label(a, 'A'); label(b, 'B');`);
+        const rawPair = await inkOf(`title('Pair'); const a = sphere({r: 0.5}); const b = new THREE.Mesh(new THREE.SphereGeometry(0.5, 48, 32), new THREE.MeshStandardMaterial({color: 'teal'})); b.position.x = 4; scene.add(b); label(a, 'A'); label(b, 'B');`);
+        check(`a ball put in with scene.add is framed as a toolkit ball is (${pct(rawPair ?? 0)} of the stage, ${pct(kitPair ?? 0)} with two toolkit balls)`,
+            kitPair !== null && rawPair !== null && Math.abs(rawPair / kitPair - 1) < 0.25);
+        // A wave drawn by rewriting its line's points each frame moves.
+        const wave = await draw(`title('Wave'); const at = (t) => Array.from({length: 40}, (_, i) => new THREE.Vector3(i * 0.15 - 3, Math.sin(i * 0.4 - t * 3), 0)); const w = line(at(0).map((p) => [p.x, p.y, p.z]), {color: 'blue'}); const s = sphere({r: 0.2, at: [-3, 0, 0]}); label(s, 'Source'); loop(6); onFrame((t) => { w.geometry.setFromPoints(at(t)); });`, { width: 720, dark: false });
+        check(`a wave whose line is rewritten each frame is moving (${String(wave).slice(0, 110)})`, wave === 'ok');
+        // A path drawn bit by bit through its draw range, its buffer written up to
+        // the point reached: the points past it are not drawn and do not count.
+        const reveal3 = await draw(`title('Path'); const N = 60; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)); const path = new THREE.Line(g, new THREE.LineBasicMaterial({color: 'blue'})); scene.add(path); const s = sphere({r: 0.2}); label(s, 'Start'); views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]}); loop(6); onFrame((t) => { const n = Math.max(2, Math.round(N * progress(t, 0, 5))); const p = g.attributes.position; for (let i = 0; i < n; i++) p.setXYZ(i, i * 0.05 - 1.5, Math.sin(i * 0.2 + t), 0); p.needsUpdate = true; g.setDrawRange(0, n); });`, { width: 720, dark: false });
+        check(`a path drawn bit by bit through its draw range is moving and the same at the same moment (${String(reveal3).slice(0, 110)})`, reveal3 === 'ok');
+        // A name made inside onFrame piles up one more each frame.
+        const piled = await draw(`title('Names'); const s = sphere({r: 1}); label(s, 'Ball'); loop(5); onFrame((t) => { s.position.x = Math.sin(t); label([0, 1.5, 0], 'here'); });`, { width: 720, dark: false });
+        check(`a name made each time onFrame runs is sent back (${String(piled).slice(0, 110)})`, typeof piled === 'string' && /makes new shapes or names/.test(piled));
+        // ...and so is a line taken off and made again each frame, though the stage holds one at a time.
+        const remade = await draw(`title('Hand'); const s = sphere({r: 1}); label(s, 'Ball'); let w = line([[0, 0, 0], [1.5, 0, 0]]); loop(5); onFrame((t) => { scene.remove(w); w = line([[0, 0, 0], [1.5 * Math.cos(t), 1.5 * Math.sin(t), 0]]); });`, { width: 720, dark: false });
+        check(`a line made again each frame is sent back (${String(remade).slice(0, 110)})`, typeof remade === 'string' && /makes new shapes or names/.test(remade));
+        // A Sun hung under the light that moves it is still a shape that moves.
+        const sun = await draw(`title('Sun'); const l = new THREE.PointLight('white', 2); scene.add(l); const s = sphere({r: 0.5, color: 'orange'}); l.add(s); label(s, 'Sun'); loop(5); onFrame((t) => { l.position.x = 2 * Math.sin(t); });`, { width: 720, dark: false });
+        check(`a part hung under a light that moves is moving (${String(sun).slice(0, 110)})`, sun === 'ok');
+        // A floor grid is scaffolding: framed, a 40-unit grid shrank the ball to a dot.
+        const ball = await inkOf(`title('Ball'); const s = sphere({r: 0.5}); label(s, 'Ball');`);
+        // Drawn in the page's own colour, so it is framed if anything frames it but adds no ink.
+        const pageInk = await evaluate('window.__bg');
+        const gridded = await inkOf(`title('Ball'); const s = sphere({r: 0.5}); label(s, 'Ball'); scene.add(new THREE.GridHelper(40, 40, '${pageInk}', '${pageInk}'));`);
+        check(`a grid put in with scene.add leaves the model its size (${pct(gridded ?? 0)} of the stage, ${pct(ball ?? 0)} without it)`,
+            ball !== null && gridded !== null && gridded > ball * 0.8);
+        // The browser takes the drawing's WebGL away and gives it back (a
+        // driver reset, a tab long in the background): a still scene draws again.
+        if (await draw(WATER, { width: 720, dark: false }) === 'ok') {
+            const run = await frame();
+            const b = await boxes(run);
+            const before = await pixels(await shot(b.stage));
+            await run(`new Promise((done) => { const x = document.querySelector('#s3-stage canvas').getContext('webgl2').getExtension('WEBGL_lose_context'); x.loseContext(); setTimeout(() => { x.restoreContext(); setTimeout(() => done(true), 700); }, 300); })`);
+            const after = await pixels(await shot(b.stage));
+            check(`a still scene draws again once its WebGL comes back (${pct(after.inked)} of the stage drawn, ${pct(before.inked)} before)`, after.inked > before.inked * 0.8);
+        } else check('the molecule draws for the WebGL loss check', false);
+
+        // ---- a browser that cannot draw 3D ----
+        section('a browser without WebGL 2');
+        await open();
+        await evaluate(`(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : get.call(this, kind, ...rest); }; })()`);
+        const noGl = await draw('Shows: a water molecule.\nViews: front, above.', { width: 720, dark: false });
+        const resolved = await evaluate('window.__resolved || 0');
+        check(`it says the device cannot draw 3D, before a brief goes to the model (${String(noGl).slice(0, 90)}; ${resolved} resolved)`,
+            typeof noGl === 'string' && /^ERR NOWEBGL\b/.test(noGl) && resolved === 0);
 
         // ---- the settings gallery's thumbnail ----
         section('a thumbnail in the settings gallery, 144px tall');

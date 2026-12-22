@@ -100,6 +100,9 @@ export const SCENE3D_KIT_JS = String.raw`
     renderer.setClearColor(0x000000, 0);
     stageEl.insertBefore(renderer.domElement, labelsEl);
     var canvas = renderer.domElement;
+    // A context the browser takes back (a GPU reset, a phone back from the
+    // background) comes back empty: a scene that sleeps draws itself again.
+    canvas.addEventListener('webglcontextrestored', function () { dirty = true; wake(); });
     var scene = new T.Scene();
     // A narrow lens, as a textbook drawing is nearly flat: framed tight at
     // 35°, the near ball of a ring stood twice the size of the far ones.
@@ -357,6 +360,8 @@ export const SCENE3D_KIT_JS = String.raw`
         // as a list, its dots as nobody's. Thin and in the words' colour, not
         // the part's: a bright line in a part's colour reads as a part.
         var lead = document.createElement('b');
+        // Each name reads in its own direction (an Arabic name on an English page).
+        span.dir = 'auto';
         span.textContent = String(text == null ? '' : text);
         el.appendChild(lead);
         el.appendChild(dot);
@@ -433,6 +438,7 @@ export const SCENE3D_KIT_JS = String.raw`
             if (on) labels.forEach(function (l) {
                 var item = document.createElement('span'), dot = document.createElement('i');
                 dot.style.background = l.hue;
+                item.dir = 'auto';
                 item.appendChild(dot);
                 item.appendChild(document.createTextNode(l.text));
                 keyEl.appendChild(item);
@@ -605,8 +611,10 @@ export const SCENE3D_KIT_JS = String.raw`
     function active() { if (window.__s3active) window.__s3active(); }
     canvas.addEventListener('pointerdown', function (e) {
         if (e.pointerType === 'mouse' && e.button !== 0) return;
-        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, far: 0, at: performance.now(), type: e.pointerType });
         try { canvas.setPointerCapture(e.pointerId); } catch (err) { }
+        // A second finger makes this a pinch: no finger of it is a tap any more.
+        if (pointers.size > 1) pointers.forEach(function (q) { q.many = true; });
         if (pointers.size === 2) {
             var ps = Array.from(pointers.values());
             pinch = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
@@ -619,6 +627,8 @@ export const SCENE3D_KIT_JS = String.raw`
         if (!p) return;
         var dx = e.clientX - p.x, dy = e.clientY - p.y;
         p.x = e.clientX; p.y = e.clientY;
+        // How far it ever got from where it went down: a drag out and back is no tap.
+        p.far = Math.max(p.far, Math.hypot(p.x - p.x0, p.y - p.y0));
         var turn = 4.2 / Math.max(240, canvas.clientWidth);
         if (pointers.size === 1) {
             // One finger turns the model sideways only: up and down belong to
@@ -635,7 +645,14 @@ export const SCENE3D_KIT_JS = String.raw`
         }
         freeView(); turned(); place(); wake(); active();
     });
-    var lift = function (e) { pointers.delete(e.pointerId); pinch = 0; };
+    var lift = function (e) {
+        var p = pointers.get(e.pointerId), alone = pointers.size === 1;
+        pointers.delete(e.pointerId); pinch = 0;
+        // A tap on the running model, one finger or button that turned nothing,
+        // pauses it under the host's Play, as a click in a running sketch does.
+        if (e.type === 'pointerup' && p && alone && !p.many && playing && frames.length && window.__s3tap
+            && Math.max(p.far, Math.hypot(e.clientX - p.x0, e.clientY - p.y0)) < 6 && performance.now() - p.at < 500) window.__s3tap();
+    };
     canvas.addEventListener('pointerup', lift);
     canvas.addEventListener('pointercancel', lift);
     // A plain wheel scrolls the page; Ctrl or Cmd with it zooms the model.
@@ -1056,6 +1073,7 @@ export const SCENE3D_KIT_JS = String.raw`
         viewList.forEach(function (v, i) {
             var b = document.createElement('button');
             b.type = 'button';
+            b.dir = 'auto';
             b.textContent = v.name;
             b.addEventListener('click', function () { goTo(i); turned(); active(); });
             viewsEl.appendChild(b);
@@ -1064,22 +1082,85 @@ export const SCENE3D_KIT_JS = String.raw`
     }
 
     /* ── checks the hidden probe makes, so a broken drawing goes back to be fixed ── */
+    // Every shape on the stage, the toolkit's and those the drawing made with
+    // THREE and put in with scene.add, each once (a shape in a group is
+    // reached from the group); the lights and the camera hold none.
+    // A shape hung under a light (a glowing Sun) is still a shape. Three's
+    // scaffolding (a grid, axes, a box drawn round something) is not part of
+    // the model: framed, a 40-unit grid shrank a 2-unit model to a dot. Its
+    // arrow is a shape like any other.
+    var SCAFFOLD = /^(GridHelper|PolarGridHelper|AxesHelper|BoxHelper|Box3Helper|PlaneHelper|CameraHelper|SkeletonHelper|\w+LightHelper)$/;
+    function eachShape(fn) {
+        var seen = new Set();
+        (function walk(list) {
+            list.forEach(function (x) {
+                if (x === camera || SCAFFOLD.test(x.type)) return;
+                if ((x.isMesh || x.isLine) && !seen.has(x)) { seen.add(x); fn(x); }
+                walk(x.children);
+            });
+        })(scene.children);
+    }
+    // A shape's own outline, for a drawing that moves by rewriting it (a wave's
+    // line set from points each frame) rather than by moving it.
+    // three.js keeps a geometry's box from when it was first asked for:
+    // measured again once its points are rewritten (a new list, or the same
+    // list marked changed).
+    function freshBox(g) {
+        var pa = g && g.attributes && g.attributes.position;
+        if (!pa) return null;
+        if (!g.boundingBox || g.userData.s3pts !== pa || g.userData.s3ver !== pa.version) {
+            g.computeBoundingBox();
+            g.userData.s3pts = pa; g.userData.s3ver = pa.version;
+        }
+        return g.boundingBox;
+    }
+    // Its box, then up to 16 of its own points spread along it: a travelling
+    // wave keeps its box while every point of it moves.
+    // Only the points it draws (a line revealed by its draw range keeps last
+    // moment's points past the end), in the scene's units, as the gap is
+    // read against the scene's size.
+    function outlineOf(x) {
+        var g = x.geometry, b = freshBox(g);
+        if (!b) return null;
+        var k0 = x.matrixWorld.getMaxScaleOnAxis();
+        // A draw range counts indices where the shape has them (a tube), points where it does not.
+        var pa = g.attributes.position, ix = g.index, all = ix ? ix.count : pa.count, dr = g.drawRange || { start: 0, count: Infinity };
+        var lo = Math.max(0, dr.start), n = Math.max(0, Math.min(all, lo + dr.count) - lo), k = Math.min(16, n), v = new T.Vector3();
+        // The box spans the whole buffer, undrawn points too: kept only when all of it is drawn.
+        var out = n === all ? [b.min.x * k0, b.min.y * k0, b.min.z * k0, b.max.x * k0, b.max.y * k0, b.max.z * k0] : [0, 0, 0, 0, 0, 0];
+        out.push(lo, n);
+        for (var i = 0; i < k; i++) {
+            var j = lo + (k > 1 ? Math.round(i * (n - 1) / (k - 1)) : 0);
+            v.fromBufferAttribute(pa, ix ? ix.getX(j) : j).multiplyScalar(k0);
+            out.push(v.x, v.y, v.z);
+        }
+        return out;
+    }
+    function outlineGap(a, b) {
+        if (!a || !b) return 0;
+        // A shape that gained or lost points has changed.
+        if (a.length !== b.length) return 1e6;
+        var d = 0;
+        for (var i = 0; i < a.length; i++) {
+            var e = Math.abs(a[i] - b[i]);
+            // A point that is not a number must not hide every other change
+            // (Math.max with NaN is NaN); one that turns into one has changed.
+            if (isFinite(e)) d = Math.max(d, e);
+            else if (isFinite(a[i]) !== isFinite(b[i])) d = Math.max(d, 1e6);
+        }
+        return d;
+    }
     function sample(time) {
         at(time);
         scene.updateMatrixWorld(true);
-        var out = [], seen = new Set();
-        made.forEach(function (o) {
-            o.traverse(function (x) {
-                // A shape put in a group is reached from both: once each.
-                if (!(x.isMesh || x.isLine) || seen.has(x)) return;
-                seen.add(x);
-                var p = new T.Vector3(), q = new T.Quaternion(), s = new T.Vector3();
-                x.matrixWorld.decompose(p, q, s);
-                var ms = Array.isArray(x.material) ? x.material : [x.material];
-                out.push({ p: p, q: q, s: s, v: visibleUp(x), m: !!x.isMesh, o: ms.reduce(function (a, m) { return a + (m ? m.opacity : 1); }, 0),
-                    // Each channel apart: red (1,0,0) turning blue (0,0,1) has the same sum.
-                    c: ms.reduce(function (a, m) { return m && m.color ? [a[0] + m.color.r, a[1] + m.color.g, a[2] + m.color.b] : a; }, [0, 0, 0]) });
-            });
+        var out = [];
+        eachShape(function (x) {
+            var p = new T.Vector3(), q = new T.Quaternion(), s = new T.Vector3();
+            x.matrixWorld.decompose(p, q, s);
+            var ms = Array.isArray(x.material) ? x.material : [x.material];
+            out.push({ p: p, q: q, s: s, v: visibleUp(x), m: !!x.isMesh, b: outlineOf(x), o: ms.reduce(function (a, m) { return a + (m ? m.opacity : 1); }, 0),
+                // Each channel apart: red (1,0,0) turning blue (0,0,1) has the same sum.
+                c: ms.reduce(function (a, m) { return m && m.color ? [a[0] + m.color.r, a[1] + m.color.g, a[2] + m.color.b] : a; }, [0, 0, 0]) });
         });
         return out;
     }
@@ -1101,11 +1182,12 @@ export const SCENE3D_KIT_JS = String.raw`
         var pts = [], guides = [], seen = new Map(), p = new T.Vector3();
         function push(into, x, y, z, r) { if (isFinite(x) && isFinite(y) && isFinite(z)) into.push(x, y, z, r); }
         function cornersOf(x, into) {
-            var last = seen.get(x);
-            if (last && last.equals(x.matrixWorld)) return;
-            seen.set(x, x.matrixWorld.clone());
             var g = x.geometry;
             if (!g) return;
+            // Again where the shape moved, or where its outline was rewritten.
+            var pos0 = g.attributes && g.attributes.position, last = seen.get(x);
+            if (last && last.m.equals(x.matrixWorld) && last.a === pos0 && last.v === (pos0 && pos0.version)) return;
+            seen.set(x, { m: x.matrixWorld.clone(), a: pos0, v: pos0 && pos0.version });
             if (g.type === 'SphereGeometry') {
                 if (!g.boundingSphere) g.computeBoundingSphere();
                 p.copy(g.boundingSphere.center).applyMatrix4(x.matrixWorld);
@@ -1123,13 +1205,12 @@ export const SCENE3D_KIT_JS = String.raw`
         times.forEach(function (time) {
             if (frames.length) at(time);
             scene.updateMatrixWorld(true);
-            made.forEach(function (o) {
-                o.traverse(function (x) {
-                    if (!(x.isMesh || x.isLine) || !visibleUp(x)) return;
-                    var b = new T.Box3().setFromObject(x);
-                    if (!b.isEmpty() && isFinite(b.min.x) && isFinite(b.max.y)) (x.userData.guide ? guide : box).union(b);
-                    cornersOf(x, x.userData.guide ? guides : pts);
-                });
+            eachShape(function (x) {
+                if (!visibleUp(x)) return;
+                freshBox(x.geometry);
+                var b = new T.Box3().setFromObject(x);
+                if (!b.isEmpty() && isFinite(b.min.x) && isFinite(b.max.y)) (x.userData.guide ? guide : box).union(b);
+                cornersOf(x, x.userData.guide ? guides : pts);
             });
             labels.forEach(function (l) {
                 if (l.shown === false || (l.target && l.target.isObject3D && !visibleUp(l.target))) return;
@@ -1180,6 +1261,7 @@ export const SCENE3D_KIT_JS = String.raw`
         }
         if (frames.length) {
             var moved = 0, span = Math.max(fit.r, 1e-6), words0 = wordChanges;
+            var shapes0 = first.length, names0 = labels.length, made0 = made.length;
             for (var i = 1; i < times.length; i++) {
                 var next = sample(times[i]);
                 for (var j = 0; j < Math.min(first.length, next.length); j++) {
@@ -1190,7 +1272,7 @@ export const SCENE3D_KIT_JS = String.raw`
                     var turn = 1 - Math.abs(a.q.dot(b.q));
                     var grow = Math.abs(a.s.x - b.s.x) + Math.abs(a.s.y - b.s.y) + Math.abs(a.s.z - b.s.z);
                     var shown = a.v !== b.v || Math.abs(a.o - b.o) > 0.2 || hueGap(a.c, b.c) > 0.15;
-                    moved = Math.max(moved, shift, turn * 4, grow, shown ? 1 : 0);
+                    moved = Math.max(moved, shift, turn * 4, grow, outlineGap(a.b, b.b) / span, shown ? 1 : 0);
                 }
             }
             // The same moment twice is the same picture: a scene that adds to
@@ -1202,7 +1284,8 @@ export const SCENE3D_KIT_JS = String.raw`
                 var ds = first[g].s, as = again[g].s;
                 if (first[g].v !== again[g].v || Math.abs(first[g].o - again[g].o) > 1e-3 || hueGap(first[g].c, again[g].c) > 1e-3
                     || first[g].p.distanceTo(again[g].p) / span > 1e-4 || 1 - Math.abs(first[g].q.dot(again[g].q)) > 1e-6
-                    || Math.abs(ds.x - as.x) + Math.abs(ds.y - as.y) + Math.abs(ds.z - as.z) > 1e-4) {
+                    || Math.abs(ds.x - as.x) + Math.abs(ds.y - as.y) + Math.abs(ds.z - as.z) > 1e-4
+                    || outlineGap(first[g].b, again[g].b) / span > 1e-4) {
                     report('the scene is somewhere else each time the same moment is drawn, or shows other parts: inside onFrame set every position, angle, visibility, fade and colour from t alone (x = 2 * Math.cos(t)), never by adding to it (x += v, rotateY(dt)).');
                     break;
                 }
@@ -1239,6 +1322,10 @@ export const SCENE3D_KIT_JS = String.raw`
                 }
             }
             if (moved < 0.04 && wordChanges === words0) report('onFrame() is set but nothing visibly changes: over the loop no shape moves more than a few hundredths of the scene. Make the motion the brief describes big enough to see, set from t.');
+            // Shapes or names made inside onFrame pile up a new copy every
+            // frame, until the page stalls.
+            // made[] counts a shape made and then taken off the stage again too.
+            if (sample(times[0]).length > shapes0 || labels.length > names0 || made.length > made0) report('onFrame() makes new shapes or names each time it runs: make every shape and label() once, outside onFrame, and inside it only set their positions, angles, visibility, fades and colours.');
         }
     }
     function blank() {
