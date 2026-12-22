@@ -672,15 +672,14 @@ const ROWS = `<style>.row{display:flex;align-items:center}</style>
 console.log('\nleaving the frame');
 {
     // 1. The app's own enforced policy governs where its frames may go.
-    const appSrc = readFileSync(join(root, 'server/app.js'), 'utf8');
-    const enforced = appSrc.slice(appSrc.indexOf('const CSP_ENFORCED = ['), appSrc.indexOf("].join('; ');", appSrc.indexOf('const CSP_ENFORCED = [')));
-    check('the ENFORCED header limits frames to this app — not even a blob the frame made itself: frame-src \'self\'', enforced.includes(`"frame-src 'self'",`), enforced);
-    const reportOnly = appSrc.slice(appSrc.indexOf('const CSP_REPORT_ONLY = ['), appSrc.indexOf("].join('; ');", appSrc.indexOf('const CSP_REPORT_ONLY = [')));
-    check('the REPORT-ONLY policy lists frame-src without blob: too, so promoting it cannot widen frames', reportOnly.includes(`"frame-src 'self'",`) && !/frame-src[^"]*blob:/.test(reportOnly), reportOnly);
+    const { CSP_ENFORCED, CSP_REPORT_ONLY } = await import(pathToFileURL(join(root, 'server/pageHeaders.js')).href);
+    const enforced = CSP_ENFORCED.split('; ');
+    check('the ENFORCED header limits frames to this app — not even a blob the frame made itself: frame-src \'self\'', enforced.includes("frame-src 'self'"), CSP_ENFORCED);
+    check('the REPORT-ONLY policy lists frame-src without blob: too, so promoting it cannot widen frames', CSP_REPORT_ONLY.split('; ').includes("frame-src 'self'"), CSP_REPORT_ONLY);
     // The page itself talks only to its own server (every outbound request is
     // the server's), and runs workers only from its own files.
     check('the ENFORCED header limits fetches and workers to this app: connect-src \'self\', worker-src \'self\' blob:',
-        enforced.includes(`"connect-src 'self'"`) && enforced.includes(`"worker-src 'self' blob:"`), enforced);
+        enforced.includes("connect-src 'self'") && enforced.includes("worker-src 'self' blob:"), CSP_ENFORCED);
     // Steps toward an enforced script-src: a chart is evaluated by vega's
     // interpreter instead of compiled with new Function, and the page has no
     // inline script (the theme boot is a file).
