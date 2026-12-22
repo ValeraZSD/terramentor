@@ -1538,9 +1538,8 @@ console.log('\n--- the planet draws what shows ---');
         nFar > 10 && nFar < nNear * 0.9,
         `${nFar.toFixed(1)} points a coast at k ${k0.toFixed(2)}, ${nNear.toFixed(1)} at ${(k0 * 2.5).toFixed(2)}`);
     // A country is its cities at every zoom: the same cells in the same colours
-    // far out and close up. It used to be one flat colour until the reader came
-    // close, with the topics as dots on it. A city is a fill one clip deeper than
-    // the land; its dot would be a small arc.
+    // far out and close up. A city is a fill one clip deeper than the land; a dot
+    // on it would be a small arc.
     const cityColours = (snap) => {
         const land = snap.fills.filter(f => f.rule === 'evenodd' && f.n > 8);
         const depth = Math.min(...land.map(f => f.clips));
