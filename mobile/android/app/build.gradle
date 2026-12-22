@@ -15,6 +15,15 @@ def siteHost = { String fallback ->
     return "\"${host}\""
 }
 
+// The keys that sign newer builds of the client (mobile/tools/publish.mjs): one, or two while the app is
+// on its way from one to the next. Public halves only. A debug build without its file takes no newer client.
+def buildKeyFile = { String type -> file("${type}-build-key.pem") }
+def buildKeys = { String type ->
+    def pem = buildKeyFile(type)
+    def keys = pem.isFile() ? (pem.text =~ /-----BEGIN PUBLIC KEY-----([^-]+)-----END PUBLIC KEY-----/).collect { it[1].replaceAll(/\s/, '') } : []
+    return "\"${keys.join(' ')}\""
+}
+
 // The release key is described by a properties file outside the repository
 // (storeFile, storePassword, keyAlias, keyPassword), named by -PtmSigning=<path>
 // or by tmSigning in the user's own gradle.properties.
@@ -71,9 +80,11 @@ android {
         debug {
             applicationIdSuffix = '.dev'
             buildConfigField 'String', 'TM_HOST', siteHost('tm-phone.test')
+            buildConfigField 'String', 'BUILD_KEYS', buildKeys('debug')
         }
         release {
             buildConfigField 'String', 'TM_HOST', siteHost('learn.terramentor.com')
+            buildConfigField 'String', 'BUILD_KEYS', buildKeys('release')
             minifyEnabled = true
             shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -88,15 +99,36 @@ tasks.register('requireReleaseKey') {
         if (problem != null) throw new GradleException("This release build cannot be signed: ${problem}")
     }
 }
+tasks.register('requireBuildKey') {
+    def missing = buildKeys('release') == '""'
+    def pem = buildKeyFile('release')
+    doLast {
+        if (missing) throw new GradleException("This release could never get a newer client: there is no public key in ${pem} (mobile/README.md)")
+    }
+}
 tasks.register('requireClient') {
     def list = file('src/main/assets/app-shell.json')
     doLast {
-        if (!list.isFile()) throw new GradleException('The web client is missing. Run: node mobile/tools/prepare.mjs --dist <built client>')
+        if (!list.isFile() || !new JsonSlurper().parse(list).number) throw new GradleException('The web client is missing, or an older prepare.mjs put it there. Run: node mobile/tools/prepare.mjs --dist <built client>')
     }
 }
 tasks.configureEach { task ->
-    if (task.name == 'preReleaseBuild') task.dependsOn 'requireReleaseKey'
+    if (task.name == 'preReleaseBuild') task.dependsOn 'requireReleaseKey', 'requireBuildKey'
     if (task.name in ['mergeDebugAssets', 'mergeReleaseAssets']) task.dependsOn 'requireClient'
+}
+
+// On a computer the phone's JSON reader is empty, so the tests bring a small one. It is compiled apart from
+// them, without the Android platform, which has its package already.
+def compileTestJson = tasks.register('compileTestJson', JavaCompile) {
+    source = fileTree('src/testJson/java')
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('test-json/classes')
+    options.release = 21
+}
+def testJson = tasks.register('testJson', Jar) {
+    from compileTestJson
+    archiveFileName = 'test-json.jar'
+    destinationDirectory = layout.buildDirectory.dir('test-json')
 }
 
 dependencies {
@@ -108,5 +140,6 @@ dependencies {
     implementation "androidx.core:core:$rootProject.ext.androidxCoreVersion"
     implementation "androidx.core:core-splashscreen:$rootProject.ext.coreSplashScreenVersion"
     implementation "androidx.webkit:webkit:$rootProject.ext.androidxWebkitVersion"
+    testImplementation files(testJson)
     testImplementation "junit:junit:$rootProject.ext.junitVersion"
 }
