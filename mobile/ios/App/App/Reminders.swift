@@ -1,0 +1,51 @@
+import PhoneLogic
+import UserNotifications
+
+/// The daily reminder: the next two weeks, one notice for each day, with its text written now.
+/// Set anew whenever the app learns something, so a learner who stays away longer hears no more.
+@MainActor
+enum Reminders {
+
+    enum Permission: String {
+        case granted, denied, ask
+    }
+
+    private static let center = UNUserNotificationCenter.current()
+    private static let names = (0..<ReminderClock.days).map { "reviews-\($0)" }
+
+    static func permission() async -> Permission {
+        switch await center.notificationSettings().authorizationStatus {
+        case .notDetermined: return .ask
+        case .denied: return .denied
+        default: return .granted
+        }
+    }
+
+    static func askPermission() async {
+        _ = try? await center.requestAuthorization(options: [.alert, .sound])
+    }
+
+    static func plan() async {
+        let allowed = await permission() == .granted
+        let now = Int64.now
+        let record = PhoneStore.app.record
+        let moments = ReminderClock.moments(from: now, zone: .current, time: record.reminderTime)
+        let notices = allowed ? record.notices(from: now, moments: moments) : []
+        center.removePendingNotificationRequests(withIdentifiers: Array(names.dropFirst(notices.count)))
+        for (name, notice) in zip(names, notices) {
+            let content = UNMutableNotificationContent()
+            content.title = Words.of(notice.count)
+            if notice.count.words == .signInAgain { content.body = String(localized: "signed_out") }
+            content.sound = .default
+            // The clock on the phone, wherever it is by then.
+            let trigger = UNCalendarNotificationTrigger(dateMatching: notice.moment.clock, repeats: false)
+            try? await center.add(UNNotificationRequest(identifier: name, content: content, trigger: trigger))
+        }
+        PhoneStore.app.change { $0.planned(notices, now: now) }
+    }
+
+    /// With the app in front of the learner there is nothing to remind of.
+    static func takeDown() {
+        center.removeAllDeliveredNotifications()
+    }
+}

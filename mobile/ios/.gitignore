@@ -1,0 +1,8 @@
+/App/App/Client/
+/App/Config/Local.xcconfig
+/App/build/
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+Package.resolved
