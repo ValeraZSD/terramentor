@@ -70,6 +70,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     const timing = useRef<AnswerTiming | null>(null);
 
     const isRecall = card.kind === 'recall';
+    const isSecondTry = card.kind === 'reask';
 
     // Half right and not marked are kept as such on the answer's row; the
     // evidence still reads `correct` alone.
@@ -176,19 +177,21 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                     {isRecall
                         ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
                             : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))
-                        : card.kind === 'reask' ? t("You missed this point earlier. Here it is asked another way.")
+                        : isSecondTry ? t("You got this wrong earlier. Here it is, asked another way.")
                             : t("Check your understanding")}
                 </>
             )}
             // Said once per run: a recall in the round that opens the stream sits
             // under the round's own header, which already names it.
-            badge={isRecall && !card.review ? (
+            badge={(isRecall && !card.review) || isSecondTry ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
                     <History className="w-3 h-3" />
-                    {t("Recall")}
+                    {isSecondTry ? t("Second try") : t("Recall")}
                 </span>
             ) : undefined}
-            done={done && !kept}
+            // A second try can end wrong, and a green tick over a second miss
+            // says it is fixed: the verdict under the question speaks alone.
+            done={done && !kept && !isSecondTry}
             onOpenNode={() => openProjectNode(card.projectId, card.nodeId)}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}

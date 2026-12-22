@@ -166,9 +166,14 @@ console.log('--- a feed question ---');
     check('...once answered, the question is no longer unanswered', !helped.host.querySelector('[data-explain-unanswered]'));
     // A missed question asked again (server/reask.js) is this same card.
     const again = { ...COMMON, key: 'reask-40', kind: 'reask', feedItemId: 40, question: MCQ(3) };
-    const second2 = p.mount(p.h(p.g.M.QuestionCard, { card: again, done: false, onDone() { } }));
+    const second2 = p.mount(p.h(p.g.M.QuestionCard, { card: again, done: true, onDone() { } }));
     await p.wait();
-    check('a missed question asked again says so', second2.host.textContent.includes('You missed this point earlier. Here it is asked another way.'));
+    check('a missed question asked again says so', second2.host.textContent.includes('You got this wrong earlier. Here it is, asked another way.')
+        && second2.host.textContent.includes('Second try'), second2.host.textContent.slice(0, 200));
+    check('...with no tick of its own, which would read as "passed" over a second miss', !second2.host.querySelector('[aria-label="Done"]'));
+    const ticked = p.mount(p.h(p.g.M.QuestionCard, { card: { ...QCARD(4), key: 'q-ticked' }, done: true, onDone() { } }));
+    await p.wait();
+    check('control: an ordinary answered card has its tick', !!ticked.host.querySelector('[aria-label="Done"]'), ticked.host.innerHTML.slice(0, 300));
     await p.click(p.buttons(second2.host, '4')[0]);
     await p.wait(300);
     const third = p.sent(CONSUME)[2]?.body;
