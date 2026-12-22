@@ -66,7 +66,8 @@ const coveredStmt = db.prepare(`
 
 // A card the learner reported (server/itemReports.js) counts neither way: none
 // of its ratings while the report stands, and once they have edited it, none
-// made of the version they reported (`reviewsThrough`, the newest rating then).
+// made of the version they reported (`reviewsThrough`, the newest rating then,
+// and any given before the edit that arrived after it).
 const pendingStmt = db.prepare(`
     SELECT rl.id AS id, rl.uuid AS uuid, rl.rating AS rating
     FROM review_log rl JOIN live_flashcards f ON f.id = rl.card_id
@@ -75,7 +76,8 @@ const pendingStmt = db.prepare(`
         SELECT 1 FROM item_reports r
         WHERE r.item_key = 'card:' || f.id AND r.undone_at IS NULL
           AND (r.rewrite IS NULL OR json_extract(r.rewrite, '$.state') IS NOT 'edited'
-               OR rl.id <= COALESCE(json_extract(r.undo, '$.reviewsThrough'), 0))
+               OR rl.id <= COALESCE(json_extract(r.undo, '$.reviewsThrough'), 0)
+               OR rl.reviewed_at <= json_extract(r.rewrite, '$.at'))
       )
     ORDER BY rl.reviewed_at ASC, rl.uuid ASC
 `);
