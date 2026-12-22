@@ -9,21 +9,27 @@
 // address cannot finish the connection with an account of its own and be sent
 // this library. Windows shows a command line to its own account only.
 //
-// Asked while the request is open, so its socket is still there. A system
-// that cannot be asked at all (no /proc, no lsof) answers yes: the state, the
-// loopback address and the Host are then what the caller is judged by.
+// Asked while the request is open, so its socket is still there; one closed
+// since belongs to nobody and is refused. A system that cannot be asked at all
+// (no /proc, no lsof) answers yes: the state, the loopback address and the
+// Host are then what the caller is judged by. One that can be asked and did
+// not answer in time is refused: opening the page again asks again.
 
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 
-const read = (file) => readFile(file, 'utf8').catch(() => null);
+/** Not there, or not ours to use: this system cannot be asked (null). Any other failure is an answer that names nobody. */
+const noAnswer = (err) => (['ENOENT', 'EACCES', 'EPERM'].includes(err?.code) ? null : '');
+const read = (file) => readFile(file, 'utf8').catch(noAnswer);
 const LSOF = '/usr/sbin/lsof';
+
+/** What lsof said. Nothing found ends with 1, which is an answer; one stopped by the time limit is not. */
+export const lsofAnswer = (err, out) => (err && typeof err.code !== 'number' ? noAnswer(err) : String(out ?? ''));
 const lsofHere = (port) => new Promise((resolve) => {
-    execFile(LSOF, ['-nP', `-iTCP:${port}`, '-Fn'], { timeout: 5000 }, (err, out) => {
-        // Nothing found ends with 1, which is an answer; not started at all is none.
-        resolve(err && typeof err.code !== 'number' ? null : String(out ?? ''));
-    });
+    execFile(LSOF, ['-nP', `-iTCP:${port}`, '-Fn'], { timeout: 5000 }, (err, out) => resolve(lsofAnswer(err, out)));
 });
+
+const ESTABLISHED = '01';
 
 /** An IPv4 loopback address as /proc/net/tcp writes it (bytes reversed), and mapped into IPv6. */
 function procNames(address) {
@@ -44,9 +50,13 @@ export async function sameAccount(socket, { platform = process.platform, uid = p
         if (!tables.length) return true;
         const port = (n) => n.toString(16).toUpperCase().padStart(4, '0');
         const mine = new Set(procNames(remoteAddress).map(a => `${a}:${port(remotePort)}`));
+        // Inside WSL a browser on Windows arrives through a relay that runs as root.
+        const wsl = /microsoft/i.test(await readProc('/proc/sys/kernel/osrelease') ?? '');
         // sl local_address rem_address st tx:rx tr:when retrnsmt uid …
+        // Only an open socket has an owner: a closed one is listed under uid 0.
         return tables.join('\n').split('\n').map(l => l.trim().split(/\s+/))
-            .some(f => mine.has(f[1]) && f[2]?.endsWith(`:${port(localPort)}`) && Number(f[7]) === uid);
+            .some(f => mine.has(f[1]) && f[2]?.endsWith(`:${port(localPort)}`) && f[3] === ESTABLISHED
+                && (Number(f[7]) === uid || (wsl && Number(f[7]) === 0)));
     }
     if (platform === 'darwin') {
         // Without root it lists this account's sockets only. This server's own

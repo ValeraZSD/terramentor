@@ -28,7 +28,7 @@ const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
 const { createSyncDriver, CONNECTION_SECRET } = await import(B + 'syncDriver.js');
 const { deviceId, enableSync, syncIsOn } = await import(B + 'syncChanges.js');
 const { enableMaster, isMaster, masterHello, masterPull, masterPush, restartMaster } = await import(B + 'syncMaster.js');
-const { sameAccount } = await import(B + 'callerAccount.js');
+const { lsofAnswer, sameAccount } = await import(B + 'callerAccount.js');
 const { masterFiles } = await import(B + 'syncFiles.js');
 const { backupName, emptyLibrary, libraryBytes, librarySummary, takeBackup } = await import(B + 'syncLibrary.js');
 
@@ -403,18 +403,28 @@ console.log('--- whose program came back from the browser ---');
 {
     const HEAD = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode';
     // The browser at 127.0.0.1:50000 (C350) to this server at 3001 (0BB9), and the server's own end.
-    const row = (local, remote, uid) => `   0: ${local} ${remote} 01 00000000:00000000 00:00000000 00000000  ${uid}        0 1 1 0`;
-    const linux = (tcp, tcp6 = HEAD) => sameAccount({ remoteAddress: '::ffff:127.0.0.1', remotePort: 50000, localPort: 3001 },
-        { platform: 'linux', uid: 1000, readProc: async (f) => (f.endsWith('6') ? tcp6 : tcp) });
+    const row = (local, remote, uid, st = '01') => `   0: ${local} ${remote} ${st} 00000000:00000000 00:00000000 00000000  ${uid}        0 1 1 0`;
+    const linux = (tcp, tcp6 = HEAD, { uid = 1000, kernel = '6.8.0-49-generic' } = {}) => sameAccount({ remoteAddress: '::ffff:127.0.0.1', remotePort: 50000, localPort: 3001 },
+        { platform: 'linux', uid, readProc: async (f) => (f.endsWith('osrelease') ? kernel : f.endsWith('6') ? tcp6 : tcp) });
     const server = row('0100007F:0BB9', '0100007F:C350', 1000);
     check('Linux: this account\'s browser', await linux([HEAD, server, row('0100007F:C350', '0100007F:0BB9', 1000)].join('\n')), true);
     check('…another account\'s program', await linux([HEAD, server, row('0100007F:C350', '0100007F:0BB9', 1001)].join('\n')), false);
     check('…one that opened an IPv6 socket', await linux(HEAD, [HEAD, row('0000000000000000FFFF00000100007F:C350', '0000000000000000FFFF00000100007F:0BB9', 1001)].join('\n')), false);
     check('…no /proc to ask', await linux(null, null), true);
+    // A closed socket is listed under uid 0 whoever had it: FIN_WAIT2 and TIME_WAIT.
+    const browser = (uid, st) => [HEAD, server, row('0100007F:C350', '0100007F:0BB9', uid, st)].join('\n');
+    check('…a server run as root: a program that asked and hung up is nobody\'s',
+        [await linux(browser(0, '05'), HEAD, { uid: 0 }), await linux(browser(0, '06'), HEAD, { uid: 0 }), await linux(browser(0, '01'), HEAD, { uid: 0 })], [false, false, true]);
+    const wsl = { kernel: '5.15.167.4-microsoft-standard-WSL2' };
+    check('…inside WSL: the browser on Windows comes through root\'s relay', await linux(browser(0, '01'), HEAD, wsl), true);
+    check('…not one that hung up, nor another account there', [await linux(browser(0, '06'), HEAD, wsl), await linux(browser(1001, '01'), HEAD, wsl)], [false, false]);
+    check('…and on any other kernel root is another account', await linux(browser(0, '01')), false);
     const mac = (list) => sameAccount({ remoteAddress: '127.0.0.1', remotePort: 50000, localPort: 3001 }, { platform: 'darwin', lsof: async () => list });
     const mine = 'p10\nf20\nn127.0.0.1:3001->127.0.0.1:50000\n';
     check('macOS: this account\'s browser', await mac(`${mine}p11\nf30\nn127.0.0.1:50000->127.0.0.1:3001\n`), true);
     check('…another account\'s: only this server\'s end is listed', await mac(mine), false);
+    check('…lsof: nothing found is an answer, not installed is none, stopped by the time limit lets nobody in',
+        [lsofAnswer({ code: 1 }, ''), lsofAnswer({ code: 'ENOENT' }, ''), lsofAnswer({ code: null, killed: true }, ''), lsofAnswer(null, mine)], ['', null, '', mine]);
     check('Windows does not show a command line to other accounts', await sameAccount({}, { platform: 'win32' }), true);
 }
 
