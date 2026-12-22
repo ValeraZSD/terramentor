@@ -21,7 +21,7 @@
  * No model, no network, no database.
  */
 
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -40,7 +40,7 @@ const ok = (name, cond, detail = '') => check(name + (detail ? ` — ${detail}` 
 
 const { buildId } = await import('../server/buildId.js');
 const { compressJson, precompressedStatic } = await import('../server/httpCompression.js');
-const { serviceWorkerPlugin } = await import('./vite-plugin-sw.mjs');
+const { serviceWorkerPlugin, ON_DEMAND } = await import('./vite-plugin-sw.mjs');
 const { buildIdPlugin } = await import('./vite-plugin-build-id.mjs');
 
 console.log('\n--- build identity -------------------------------------------------');
@@ -185,6 +185,41 @@ console.log('\n--- the service worker is a build artefact ----------------------
     ok('a lazy route chunk is NOT precached',
         !precache.includes('/assets/lazy-route-1.js'),
         'it is cached the first time it is opened');
+
+    // The cards and the frame's overlays are not in the first load, so the
+    // worker's install is what brings them to a device that goes offline.
+    {
+        const src = (f) => readFileSync(join(repoRoot, 'src', 'components', f), 'utf8');
+        const imported = [
+            ...[...src('feed/feedCards.tsx').matchAll(/await import\('\.\/([\w/]+)'\)/g)].map(m => `feed/${m[1]}`),
+            ...[...src('overlays.tsx').matchAll(/=> withFonts\(import\('\.\/([\w/]+)'\)\)/g)].map(m => m[1]),
+        ].sort();
+        check('every on-demand import is on the worker\'s list, and nothing else',
+            ON_DEMAND.map(f => f.replace(/^src\/components\/|\.tsx?$/g, '')).sort(), imported);
+        const css = (...files) => ({ importedCss: new Set(files) });
+        const real = {
+            'assets/index-9.js': { type: 'chunk', isEntry: true, imports: [], moduleIds: ['Z:/app/src/main.tsx'], viteMetadata: css() },
+            'assets/vendor-katex-9.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ['Z:/app/node_modules/katex/k.js'], viteMetadata: css('assets/vendor-katex-9.css') },
+            'assets/lazy-route-9.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ['Z:/app/src/views/X.tsx'], viteMetadata: css() },
+            'assets/KaTeX_Main-Regular-9.ttf': { type: 'asset' },
+        };
+        for (const font of readdirSync(join(repoRoot, 'node_modules/katex/dist/fonts')).filter(n => n.endsWith('.woff2'))) real[`assets/${font.replace('.woff2', '-9.woff2')}`] = { type: 'asset' };
+        // The faces a page waits for before it draws a formula: offline has the same ones.
+        const waited = [...readFileSync(join(repoRoot, 'src/utils/mathFonts.ts'), 'utf8').matchAll(/'(italic )?1em (KaTeX_\w+)'/g)].map(m => `/assets/${m[2]}-${m[1] ? 'Italic' : 'Regular'}-9.woff2`);
+        ok('a formula waits for the faces of its large signs too', ['Main', 'Math', 'Size1', 'Size2', 'Size3', 'Size4'].every(n => waited.some(w => w.includes(`KaTeX_${n}-`))), waited.join(' '));
+        ON_DEMAND.forEach((f, i) => {
+            real[`assets/od-${i}.js`] = { type: 'chunk', isEntry: false, imports: ['assets/vendor-katex-9.js'], facadeModuleId: `Z:\\app\\${f.replaceAll('/', '\\')}`, moduleIds: [], viteMetadata: css(`assets/od-${i}.css`) };
+        });
+        const listed = JSON.parse(emit(real).source.match(/const PRECACHE = (\[.*?\]);/s)[1]);
+        ok('the on-demand code is precached with its stylesheet', ON_DEMAND.every((_, i) => listed.includes(`/assets/od-${i}.js`) && listed.includes(`/assets/od-${i}.css`)));
+        ok('...and what it imports, KaTeX with its stylesheet', listed.includes('/assets/vendor-katex-9.js') && listed.includes('/assets/vendor-katex-9.css'));
+        check('...and the faces a page waits for, as woff2 only', listed.filter(f => f.includes('KaTeX_')).sort(), waited.sort());
+        ok('a lazy route is still not precached', !listed.includes('/assets/lazy-route-9.js'));
+        delete real['assets/od-0.js'];
+        let refused = '';
+        try { emit(real); } catch (e) { refused = e.message; }
+        ok('a build without one of them fails, naming it', refused.includes(ON_DEMAND[0]), refused);
+    }
 
     const same = emit(bundleOf('assets/index-1.js'));
     check('an unchanged build emits an identical worker', same.source, first.source);
