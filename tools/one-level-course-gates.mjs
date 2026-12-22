@@ -445,10 +445,11 @@ check('…and a top row the Outline draws as a topic is not drawn as a phase',
 const workspace = src('src/components/Workspace.tsx');
 // Over an Outline that draws topic rows, one row's Study is the filled button:
 // Set Schedule beside it is quiet, in a course of topics and a mixed one alike.
+// It is never the filled button anywhere: a course can be studied without a date.
 check('the workspace reads the Outline\'s shape', /const shape = useStore\(s => outlineShape\(s\.tree, project\)\);/.test(workspace));
 check('…and an Outline with topic rows quiets Set Schedule',
     /const studyIsPrimary = shape !== 'phases' && workspaceView === 'tree';/.test(workspace)
-    && /variant=\{[^}]*\bstudyIsPrimary\b[^}]*\? 'quiet' : 'primary'\}/.test(workspace));
+    && /variant=\{[^}]*\bstudyIsPrimary\b[^}]*\? 'quiet' : 'neutral'\}/.test(workspace));
 
 // ---- no screen says "category" ------------------------------------------------------
 // The board's old word for both. A placeholder's NAME is never shown, so

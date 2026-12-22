@@ -75,6 +75,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const studying = studyNodeId != null;
     const courseStudying = !studying && studyProjectId != null;
     const scoped = studying || courseStudying;
+    const openProject = useStore(s => s.openProject);
     const feedScope = useStore(s => s.feedScope);
     const tree = useStore(s => s.tree);
     const currentProjectId = useStore(s => s.currentProjectId);
@@ -397,6 +398,18 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const groups = useMemo(() => groupCards(shownCards), [shownCards]);
     // Today: one course at a time, each under its own header (courseBlocks.ts).
     const blocks = useMemo(() => courseBlocks(groups), [groups]);
+
+    // The tallest course heading on the page: a long name wraps, and what
+    // scrolls into view must stop below whichever heading is pinned.
+    const [courseHeading, setCourseHeading] = useState(0);
+    useEffect(() => {
+        const headings = [...(scrollerRef.current?.querySelectorAll<HTMLElement>('[data-course-heading]') ?? [])];
+        const measure = () => setCourseHeading(Math.max(0, ...headings.map(h => h.offsetHeight)));
+        const observer = new ResizeObserver(measure);
+        headings.forEach(h => observer.observe(h));
+        measure();
+        return () => observer.disconnect();
+    }, [blocks, scoped, lookBack]);
     // Where each checklist step can be done: over the cards as Today draws
     // them (course by course), less a lesson drawn as "being written".
     const onboardingTargets = useMemo(() => {
@@ -449,7 +462,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     <span className="hidden sm:inline">{tr("Back to the whole course")}</span>
                 </Button>
                 <div className="min-w-0 flex-1">
-                    <p className="text-2xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-caption font-medium text-slate-500 dark:text-slate-400 truncate">
                         <OwnLine>{[studyProject?.name, ...studyPath.map(n => n.title)].filter(Boolean).join(' › ')}</OwnLine>
                     </p>
                     <h1 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
@@ -711,7 +724,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             className="h-full overflow-y-auto page-canvas"
             // On Today a course header is pinned at the top: a control that
             // takes focus scrolls into view below it, not under it.
-            style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : '3.25rem' } as CSSProperties}
+            style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : `calc(${courseHeading}px + 0.5rem)` } as CSSProperties}
         >
             <div ref={headerWrapRef}>
                 {/* The scoped header REPLACES the activity strip. Keeping the
@@ -755,6 +768,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                             color={color}
                             icon={projects.find(p => p.id === block.course)?.icon}
                             continued={block.continued}
+                            onOpen={() => openProject(block.course!)}
                         >
                             {block.groups.map(renderGroup)}
                         </CourseBlock>
