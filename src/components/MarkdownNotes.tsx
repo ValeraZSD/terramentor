@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { countWords } from '../utils/wordCount';
+import { isSaveShortcut } from '../utils/escapeKey';
 import { explainRegion } from '../utils/lessonSelection';
 import { kindInSentence } from '../utils/inSentence';
 
@@ -214,6 +215,13 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                 e.stopPropagation();
                 e.preventDefault();
                 void keysRef.current.save();
+            }
+            // Ctrl/⌘+S saves as Ctrl+Enter does: this box has no save on
+            // leaving it, so the app-wide Ctrl+S (App.tsx) alone would save
+            // nothing here. Once per press, not on key repeat.
+            if (isSaveShortcut(e)) {
+                e.preventDefault();
+                if (!e.repeat) void keysRef.current.save();
             }
         };
 
