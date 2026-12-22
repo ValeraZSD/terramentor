@@ -865,8 +865,9 @@ const E = desktop('E');
     const restarted = H.net.requests.length;
     H.driver.syncNow();
     await H.idle();
-    check('…the app restarted before an answer, the account empty: asked again, nothing sent',
-        [H.status().phase, H.status().choice?.replaced, H.status().choice?.there.courses, H.net.requests.slice(restarted).includes('POST /api/sync/push')], ['choose', true, 0, false]);
+    check('…the app restarted before an answer, the account empty: asked again before anything else',
+        [H.status().phase, H.status().choice?.replaced, H.status().choice?.there.courses, H.net.requests.slice(restarted), readdirSync(H.dir)],
+        ['choose', true, 0, ['POST /api/sync/hello', 'GET /api/sync/summary'], []]);
     // The account's side moves to another version while it asks.
     H.net.hook = async (url, o) => url.endsWith('/api/sync/hello')
         ? new Response(JSON.stringify({ refused: 'update_needed', side: 'sender' }), { headers: { 'content-type': 'application/json' } })
