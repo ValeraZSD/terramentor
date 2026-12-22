@@ -836,7 +836,7 @@ export default function MasteryGateModal({
                                     {t("Working out good questions can take a couple of minutes on a hard topic. You can close this and come back.")}
                                 </p>
                             )}
-                            {generating === 'timeout' && !loadingModel && charCount > 0 && (
+                            {generating === 'timeout' && !loadingModel && !verifying && charCount > 0 && (
                                 <p className="mt-3 text-sm text-slate-500 dark:text-slate-400 max-w-sm text-center">
                                     {t("Writing all the questions can take another minute or two. You can close this and come back.")}
                                 </p>

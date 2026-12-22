@@ -122,7 +122,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         // server/ai.js); this says what kind of failure they add up to, which
         // is the part that reads as an app fault when it is not one.
         if (f.reasoningTokens || f.produced?.thinkingChars) {
-            return { messageKey: k('The model spent its whole reply on thinking and never wrote an answer. Choose less thinking in Settings → AI & Models, or pick another model there.') };
+            return { messageKey: k('The model spent its whole reply on thinking and never wrote an answer. Pick another model in Settings → AI & Models, or choose less thinking there if the model offers it.') };
         }
         return { messageKey: k('The model sent back an empty reply. Try again; if it keeps happening, pick another model in Settings → AI & Models.') };
     }
@@ -161,7 +161,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         // opposite: a model that talked the whole time without answering. The
         // record distinguishes them, so let it.
         if ((f.produced?.thinkingChars ?? 0) > 0 && !f.produced?.contentChars) {
-            return { messageKey: k('The time ran out while the model was still thinking, before it began the answer. Choose less thinking in Settings → AI & Models, or pick another model there.') };
+            return { messageKey: k('The time ran out while the model was still thinking, before it began the answer. Pick another model in Settings → AI & Models, or choose less thinking there if the model offers it.') };
         }
         return { messageKey: k('The request took too long and was given up on.') };
     }

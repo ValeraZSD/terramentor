@@ -44,6 +44,8 @@ export function progressLine(p: { message?: unknown; messageKey?: unknown; param
 /** What the model is doing for a job that reports no step and no percentage. */
 export function progressWord(p: { phase?: string | null; content: number; thinking: number }): string {
     if (p.phase === 'loading_model') return i18n.t("starting…");
+    // A quiz's second pass: everything is written, each answer is worked out again.
+    if (p.phase === 'verifying') return i18n.t("checking…");
     if (p.content > 0) return i18n.t("writing…");
     if (p.thinking > 0) return i18n.t("thinking…");
     return i18n.t("starting…");

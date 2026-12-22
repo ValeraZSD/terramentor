@@ -697,7 +697,7 @@ console.log('--- what a screen says when something failed ---');
 console.log('\n--- plain words: what a learner reads while something is made ---');
 {
     // The model's workings, and second names for the mastery check.
-    const WORKINGS = /\b(?:chars?|tokens?|embeddings?|model slots?|endpoints?|VRAM|context window|warming up|reasoning models?|reasoned|characters (?:of reasoning|generated)|mastery (?:gate|gating)|quiz questions|placement check|raw reply)\b|\bcheckpoint\b/i;
+    const WORKINGS = /\b(?:chars?|tokens?|embeddings?|model slots?|endpoints?|VRAM|context window|warming up|reasoning models?|reasoned|characters (?:of reasoning|generated)|mastery (?:gate|gating)|quiz questions|placement checks?|raw reply)\b|\bcheckpoints?\b/i;
     // Where those words are the subject: connecting and choosing a model, the
     // report made to be copied into an issue, the Atlas (which explains its one).
     const TECHNICAL = [
@@ -736,7 +736,7 @@ console.log('\n--- plain words: what a learner reads while something is made ---
             }
             const body = src.slice(m.index, end);
             // The screen teacher's socket errors are said by their `kind`.
-            if (!/\bmessage\s*[:,]/.test(body) || /\btype: 'error'/.test(body)) continue;
+            if (!/\bmessage\s*(?:[:,]|$)/.test(body) || /\btype: 'error'/.test(body)) continue;
             steps++;
             if (!/\bmessageKey\b|\bkeyed\(/.test(body)) unkeyed.push(`server/${f.replace(/\\/g, '/')}:${src.slice(0, m.index).split('\n').length}`);
         }

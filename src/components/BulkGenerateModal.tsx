@@ -469,7 +469,7 @@ function RunPanel({ job, running, onCancel }: { job: BulkJobStatus; running: boo
                 </span>
                 <span className="text-slate-500 dark:text-slate-400 truncate">
                     {job.waiting
-                        ? t("paused while you use the assistant")
+                        ? t("paused until the model is free")
                         : job.current
                             ? `${job.current.title} — ${job.current.kind === 'mastery_check' ? t("mastery check") : t("flashcards")}`
                             : job.status === 'cancelled' ? t("stopped — everything finished is saved")

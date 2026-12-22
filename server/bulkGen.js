@@ -182,7 +182,7 @@ export function cancelBulk() {
 async function waitForModel(j) {
     if (!tasks.interactiveActive(['bulk'])) return;
     j.waiting = true;
-    j.handle?.update({ message: 'Paused while you use the assistant', messageKey: 'Paused while you use the assistant', percent: j.percent() });
+    j.handle?.update({ message: 'Paused until the model is free', messageKey: 'Paused until the model is free', percent: j.percent() });
     while (tasks.interactiveActive(['bulk']) && !j.cancelled) {
         await new Promise(r => setTimeout(r, YIELD_POLL_MS));
     }
