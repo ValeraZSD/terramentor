@@ -150,7 +150,7 @@ const stubs = {
     // The fields the components read, and a `hideConfirm` the gate supplies.
     'store': `import { useSyncExternalStore } from 'react';
         const g = globalThis;
-        g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true } }, subs: new Set() };
+        g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true }, appIcon: { style: 'full' } }, subs: new Set() };
         g.__setState = (patch) => { g.__st.state = { ...g.__st.state, ...patch }; g.__st.subs.forEach(f => f()); };
         export const useStore = (sel) => useSyncExternalStore(
             (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
@@ -700,6 +700,45 @@ section('What\'s new: "Got it" takes the header\'s note away, closing keeps it')
     place.remove();
     if (laidOut) Object.defineProperty(window.HTMLElement.prototype, 'offsetParent', laidOut);
     else delete window.HTMLElement.prototype.offsetParent;
+}
+
+// Restart to update from the header, and the old version comes back: the button
+// that opened the dialog is gone by then (the header does not offer a version
+// that just failed), and the dialog still has to say why.
+section('an update that was put back says why in the dialog it was started from');
+{
+    const failed = { ok: false, failed: '9.9.10', to: '9.9.9', step: 'start', at: 'now' };
+    const status = (install) => ({
+        repoUrl: 'https://example.invalid/app', current: '9.9.9', available: true, latest: { version: '9.9.10', url: '' },
+        install: { supported: true, received: 0, total: 0, ...install },
+    });
+    globalThis.__setState({
+        updateStatus: status({ phase: 'ready', version: '9.9.10', result: null }), aiTasks: [], appVersion: { version: '9.9.9' },
+        addToast() { }, downloadUpdate() { },
+        refreshUpdates: async () => globalThis.__setState({ updateStatus: status({ phase: 'idle', result: failed }) }),
+    });
+    const was = { fetch: globalThis.fetch, api: globalThis.__api };
+    let over = false;
+    window.terramentorMoment = { active: false, record: null, ready() { }, start() { this.active = true; }, say() { }, leave: async () => { over = true; }, carry() { }, finish() { }, drop() { } };
+    globalThis.__api = { ...was.api, restartToUpdate: async () => ({ before: null }) };
+    globalThis.fetch = async (path) => ({ ok: true, status: 200, json: async () => (path === '/api/version' ? { version: '9.9.9' } : { install: { result: failed } }) });
+    const place = doc.createElement('div'); doc.body.append(place);
+    const headerRoot = createRoot(place);
+    act(() => headerRoot.render(h(surfaces.UpdateControl)));
+    const click = (el) => act(() => { el?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+    const turn = () => act(async () => { await new Promise(r => setTimeout(r, 40)); });
+    const dialog = () => doc.querySelector('[role="dialog"]');
+    click(place.querySelector('button[aria-label="Restart to update"]'));
+    const opened = dialog();
+    click([...(opened?.querySelectorAll('button') ?? [])].find(b => b.textContent === 'Restart now'));
+    for (let i = 0; i < 50 && !over; i++) await turn();
+    await turn();
+    check('the header\'s own button is gone, the dialog is not', over && !place.querySelector('button') && !!dialog(), `film left ${over}, ${place.querySelectorAll('button').length} button(s)`);
+    check('it is the same dialog, not a new one in its place', !!opened && dialog() === opened);
+    check('it says the update did not start', /did not start, so Terramentor went back/.test(dialog()?.querySelector('[role="alert"]')?.textContent ?? ''), dialog()?.textContent);
+    act(() => headerRoot.unmount());
+    place.remove();
+    globalThis.fetch = was.fetch; globalThis.__api = was.api; delete window.terramentorMoment;
 }
 
 // ---------------------------------------------------------------------------
