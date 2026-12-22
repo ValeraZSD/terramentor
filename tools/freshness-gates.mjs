@@ -1062,21 +1062,31 @@ console.log('\n--- installing an update ends in one load of the new version ---'
         plugins: [{
             name: 'stubs', setup(b) {
                 b.onResolve({ filter: /(\/i18n|useDesktop)$/ }, (a) => ({ path: a.path, namespace: 'stub' }));
-                b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default { t: (s) => s }; export const pingNow = () => {};' }));
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default { t: (s) => s }; export const pingNow = () => globalThis.__pinged?.();' }));
             },
         }],
     });
     const realTimeout = globalThis.setTimeout;
     const realNow = Date.now;
     /** Press Restart on a page that knows `from`; `server(n)` is the n-th answer to "which version?" (null: away, an object: that body with a 403).
-     *  `resumed`: the page was loaded by hand in the middle of it instead, or (`phase` 'reloading') is the new version's own. */
-    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing' }) => {
-        const seen = { asked: 0, last: undefined, reloadedOn: [], film: [], said: [], queued: [] };
+     *  `resumed`: the page was loaded by hand in the middle of it instead, or (`phase` 'reloading') is the new version's own.
+     *  `hidden`: nobody is looking at the tab until the film has been waiting for them. `oldFilm`: it cannot do `finish` yet. */
+    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing', hidden = false, oldFilm = false }) => {
+        const seen = { pings: 0, whileHidden: null, asked: 0, last: undefined, reloadedOn: [], film: [], said: [], queued: [] };
         const film = {
             active: false, record: null, ready() { },
             start() { film.active = true; seen.film.push('start'); }, say(line) { if (seen.said.at(-1) !== line) seen.said.push(line); }, carry() { seen.film.push('carry'); }, finish(title, line) { seen.film.push(`${title}: ${line}`); },
             leave: async () => { film.active = false; seen.film.push('leave'); }, drop() { },
         };
+        if (oldFilm) delete film.finish;
+        let filmLeft = () => { };
+        const left = new Promise((r) => { filmLeft = r; });
+        const leave = film.leave;
+        film.leave = async () => { await leave(); filmLeft('left'); };
+        const looks = new Set();
+        const page = { visibilityState: hidden ? 'hidden' : 'visible', addEventListener: (_, f) => looks.add(f), removeEventListener: (_, f) => looks.delete(f) };
+        globalThis.document = page;
+        globalThis.__pinged = () => { seen.pings++; };
         let loaded = () => { };
         const load = new Promise((r) => { loaded = r; });
         globalThis.window = { terramentorMoment: film, location: { reload: () => { seen.reloadedOn.push(seen.last); loaded('loaded'); } } };
@@ -1101,10 +1111,17 @@ console.log('\n--- installing an update ends in one load of the new version ---'
             } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, simple: false, stayed: async () => { seen.film.push('window brought up to date'); } });
             // What UpdatePrompt does when it sees the new build by itself.
             afterUpdateMoment(() => seen.queued.push('ran'));
-            seen.end = await Promise.race([stayed, load, new Promise((r) => realTimeout(() => r('HUNG'), phase === 'reloading' ? 400 : 5000))]);
+            if (hidden) {
+                // Until it waits for the person, or has left without them.
+                while (!looks.size && film.active) await new Promise((r) => realTimeout(r, 5));
+                seen.whileHidden = [...seen.film];
+                page.visibilityState = 'visible';
+                [...looks].forEach((f) => f());
+            }
+            seen.end = await Promise.race([stayed, load, ...(phase === 'reloading' ? [left] : []), new Promise((r) => realTimeout(() => r('HUNG'), 5000))]);
             // A second load would come within the next polls: ten seconds of them.
             await new Promise((r) => realTimeout(r, 100));
-        } finally { globalThis.setTimeout = realTimeout; Date.now = realNow; }
+        } finally { globalThis.setTimeout = realTimeout; Date.now = realNow; delete globalThis.document; delete globalThis.__pinged; }
         return seen;
     };
     const around = (n) => (n <= 2 ? '1.10.0' : n <= 4 ? null : '1.11.0');
@@ -1118,6 +1135,10 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     check('the new version says it is there before the film leaves, and loads nothing more', [after.reloadedOn, after.film], [[], ['Updated: Terramentor 1.11.0', 'leave']]);
     const other = await install({ from: '1.10.0', server: () => '1.10.0', resumed: true, phase: 'reloading' });
     check('...but not while another version is the one answering', other.film, ['leave']);
+    const away = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', hidden: true });
+    check('...and to someone in another tab once they are back', [away.whileHidden, away.film], [[], ['Updated: Terramentor 1.11.0', 'leave']]);
+    const older = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', oldFilm: true });
+    check('a film from an older version that cannot say it still leaves, and what was held back runs', [older.film, older.queued], [['leave'], ['ran']]);
     const refused = await install({ from: '1.10.0', server: (n) => (n > 4 && n < 8 ? { error: 'no' } : around(n)) });
     check('an answer with no version in it is not a new version', refused.reloadedOn, ['1.11.0']);
     // Open since before an earlier update: the server still running is already
@@ -1125,8 +1146,9 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     const old = await install({ from: '1.9.0', server: around });
     check('a tab that knows an even older version waits for the new one too', old.reloadedOn, ['1.11.0']);
     const back = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
-    check('an update that was put back loads nothing, and says why under the film before it leaves', [back.reloadedOn, back.film, back.end?.reason], [[], ['start', 'window brought up to date', 'leave'], 'why']);
+    check('an update that was put back loads nothing, brings the window up to date under the film, then leaves', [back.reloadedOn, back.film, back.end?.reason], [[], ['start', 'window brought up to date', 'leave'], 'why']);
     check('...and what was held back runs then', back.queued, ['ran']);
+    check('...and the launcher hears from the window as soon as the old version answers again', back.pings, 1);
     const oldBack = await install({ from: '1.9.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
     check('...also in a tab that knows an even older version', [oldBack.reloadedOn, oldBack.end?.reason], [[], 'why']);
     const silent = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null) });

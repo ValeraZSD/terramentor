@@ -30,7 +30,7 @@ interface UpdateFilm {
     start(o: { version: string; from: string | null; before: string | null; title: string; line: string; simple: boolean }): void;
     say(line: string, label?: string, press?: () => void): void;
     carry(): void;
-    finish(title: string, line: string): void;
+    finish?(title: string, line: string): void;
     leave(quiet?: boolean): Promise<void>;
     drop(): void;
 }
@@ -54,6 +54,16 @@ const LEAST_MS = 3_200;
 /** How long "it worked" stands before the wave: two short lines, read once. */
 const DONE_MS = 1_500;
 
+/** Resolves when someone can see the page. */
+const looking = () => new Promise<void>((r) => {
+    const seen = () => {
+        if (document.visibilityState === 'hidden') return;
+        document.removeEventListener('visibilitychange', seen);
+        r();
+    };
+    document.addEventListener('visibilitychange', seen);
+    seen();
+});
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
     Promise.race([work.catch(() => null), pause(ms).then(() => null)]);
@@ -137,6 +147,8 @@ async function follow({ version, from, before, started, givenUp }: { version: st
         else if (who === 'locked') { if (wentAway || Date.now() - started > STAYED_MS) return { arrived: true }; }
         else if (who.version === version) return { arrived: true };
         else {
+            // Back as it was: its launcher waits to hear from this window too.
+            if (wentAway && !sameSince) pingNow();
             const result = await lastResult();
             if (result && (result.at ?? null) !== before) return result.ok === false ? { arrived: false, result } : { arrived: true };
             if (wentAway) {
@@ -225,8 +237,8 @@ export function finishUpdateMoment(shown: Promise<void>): void {
     running = true;
     gaveUp = false;
     const { phase, version, from, before, started } = film.record;
+    let quiet = false;
     void (async () => {
-        let quiet = false;
         if (phase === 'installing') {
             const outcome = await follow({ version, from, before, started, givenUp: () => gaveUp });
             if (outcome.arrived) {
@@ -241,11 +253,11 @@ export function finishUpdateMoment(shown: Promise<void>): void {
         // Said only when the server that answers IS the version asked for.
         const who = quiet ? 'away' : await within(ANSWER_MS, whoAnswers());
         const done = typeof who === 'object' && who?.version === version;
-        if (done) film.finish(i18n.t("Updated"), `Terramentor ${version}`);
+        await looking();
+        // `?.`: a page can be given the film of the version before.
+        if (done) film.finish?.(i18n.t("Updated"), `Terramentor ${version}`);
         await pause(Math.max(done ? DONE_MS : 0, started + LEAST_MS - Date.now()));
-        await film.leave(quiet);
-        over();
-    })();
+    })().catch(() => { /* the film still leaves */ }).then(() => film.leave(quiet)).then(over);
 }
 
 /** Whether this page is the one after an update, still behind its film. */

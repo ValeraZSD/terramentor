@@ -604,6 +604,7 @@
     function film(from, first) {
         function lost() {
             if (canvas) canvas.style.display = 'none';
+            if (reel) reel.end();
             canvas = null; reel = null;
             if (box && !leaving) { box.style.background = backdrop(); emblem(); }
             first();
@@ -844,6 +845,11 @@
             setTimeout(resolve, 3000);
         });
         // Whatever happens to the app behind it, the film does not stay.
-        if (record.phase === 'reloading') shut = setTimeout(function () { api.leave(true); }, NEW_PAGE_CAP_MS);
+        // Counted while someone is looking: in another tab it covers nothing.
+        if (record.phase === 'reloading') (function cap() {
+            shut = setTimeout(function () {
+                if (document.visibilityState === 'hidden') cap(); else api.leave(true);
+            }, NEW_PAGE_CAP_MS);
+        })();
     }
 })();

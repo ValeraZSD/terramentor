@@ -249,8 +249,8 @@ let appProfile = null;
 let windowStays = false;
 /** Given to the next version's launcher: a window is already waiting for it. */
 const WINDOW_STAYS_FLAG = '--window-stays';
-/** How long that window gets to speak up. Its page asks for the server about
- *  every second; past this it is taken for gone or stuck. */
+/** How long that window gets to speak up. Its page does so as soon as a server
+ *  answers it again (pingNow); past this it is taken for gone or stuck. */
 const WINDOW_STAYS_MS = 15_000;
 /** The window's saved pages this start set aside (lib.js clearStaleWindowContent). */
 let staleAsides = [];
