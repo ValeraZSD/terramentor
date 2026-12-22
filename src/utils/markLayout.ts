@@ -82,6 +82,12 @@ export const sizeOf = (drawn: Drawn, shape = 1) => (drawn && drawn.w > 0 && draw
  * is drawn there is one line, at every zoom, and a third box cannot undo it.
  */
 export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outline[] {
+    // One part marked twice has one line.
+    const first = given.map(b => given.findIndex(c => c.every((v, k) => v === b[k])));
+    if (first.some((at, i) => at !== i)) {
+        const once = first.filter((at, i) => at === i), joined = joinMarks(once.map(i => given[i]), drawn, line);
+        return first.map(at => joined[once.indexOf(at)]);
+    }
     const { w, h } = sizeOf(drawn);
     const parts = given.map(b => [b[0] * w, b[1] * h, b[2] * w, b[3] * h] as ImageBox);
     // Around the part, never over it; at the picture's edge, on the picture.
@@ -135,9 +141,11 @@ export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outlin
         }
         // The part counts, then the air around it.
         const lost = (side: Side, k: number) => 1 - areaOf(clip(held[k], side)) / Math.max(1e-6, area(parts[k])) + (1 - areaOf(clip(shapes[k], side)) / Math.max(1e-6, area(boxes[k]))) / 10;
+        /** A part of one of the two ends at this line as well, and keeps its larger piece. */
+        const halved = (side: Side) => Math.max(0, ...parts.map((b, k) => (k !== i && k !== j && (inside[k][i] || inside[k][j]) ? 1 - Math.max(areaOf(clip(held[k], side)), areaOf(clip(held[k], across(side)))) / Math.max(1e-6, areaOf(held[k])) : 0)));
         const shaves = (side: Side, k: number) => Math.max(...held[k].map(c => past(c, side)));
         const [{ side }] = ways.filter(({ side }, at) => !clear || at === 0 || Math.max(shaves(side, i), shaves(across(side), j)) <= SHAVED)
-            .map(({ side, less }) => ({ side, cost: Math.max(lost(side, i), lost(across(side), j)) - less })).sort((x, y) => x.cost - y.cost);
+            .map(({ side, less }) => ({ side, cost: Math.max(lost(side, i), lost(across(side), j), halved(side)) - less })).sort((x, y) => x.cost - y.cost);
         for (const [k, own] of [[i, side], [j, across(side)]] as const) {
             shapes[k] = clip(shapes[k], own);
             held[k] = clip(held[k], own);
@@ -145,18 +153,6 @@ export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outlin
         cuts[i].push(side);
         cuts[j].push(across(side));
     }
-    // A cut can leave a line close beside a third box's: both draw back until they read as two.
-    each((i, j) => {
-        if (inside[i][j] || inside[j][i] || !shapes[i].length || !shapes[j].length) return;
-        const a = boundsOf(shapes[i]), b = boundsOf(shapes[j]);
-        for (const k of [0, 1]) {
-            const gap = b[k] - a[k + 2], o = 1 - k, back = (line + NEAR - gap) / 2;
-            if (gap < 0.05 || back <= 0 || a[o] >= b[o + 2] || b[o] >= a[o + 2]) continue;
-            const n: Point = k ? [0, 1] : [1, 0];
-            shapes[i] = clip(shapes[i], { n, at: a[k + 2] - back });
-            shapes[j] = clip(shapes[j], across({ n, at: b[k] + back }));
-        }
-    });
     // The box a part lies in was cut: the part ends there too, or begins there
     // where most of it is on the far side.
     each((i, j) => {
@@ -164,6 +160,29 @@ export function joinMarks(given: ImageBox[], drawn: Drawn, line: number): Outlin
         for (const cut of cuts[j]) {
             const side = areaOf(clip(shapes[i], cut)) >= areaOf(shapes[i]) / 2 ? cut : across(cut);
             shapes[i] = clip(shapes[i], side);
+        }
+    });
+    // A cut can leave a line close beside a third box's: they draw back until
+    // they read as two. A line that two boxes share stays, and the other moves.
+    const shares = (i: number, not: number, k: number, far: boolean) => shapes.some((other, m) => {
+        if (m === i || m === not || !other.length) return false;
+        const a = boundsOf(shapes[i]), b = boundsOf(other), o = 1 - k, at = far ? a[k + 2] : a[k];
+        const facing = Math.abs((far ? b[k] : b[k + 2]) - at) < 0.05, along = (inside[i][m] || inside[m][i]) && Math.abs((far ? b[k + 2] : b[k]) - at) < 0.05;
+        return (facing || along) && a[o] < b[o + 2] && b[o] < a[o + 2];
+    });
+    each((i, j) => {
+        if (inside[i][j] || inside[j][i] || !shapes[i].length || !shapes[j].length) return;
+        for (const k of [0, 1]) {
+            const a = boundsOf(shapes[i]), b = boundsOf(shapes[j]);
+            const gap = b[k] - a[k + 2], o = 1 - k, back = line + NEAR - gap;
+            if (gap < 0.05 || back <= 0 || a[o] >= b[o + 2] || b[o] >= a[o + 2]) continue;
+            const stay = [shares(i, j, k, true), shares(j, i, k, false)];
+            if (stay[0] && stay[1]) continue;
+            const n: Point = k ? [0, 1] : [1, 0], [mine, its] = stay[0] ? [0, back] : stay[1] ? [back, 0] : [back / 2, back / 2];
+            const drawnBack = [clip(shapes[i], { n, at: a[k + 2] - mine }), clip(shapes[j], across({ n, at: b[k] + its }))];
+            // Not at the price of a small part.
+            if (areaOf(drawnBack[0]) < areaOf(shapes[i]) / 2 || areaOf(drawnBack[1]) < areaOf(shapes[j]) / 2) continue;
+            [shapes[i], shapes[j]] = drawnBack;
         }
     });
     return shapes.map(shape => shape.map(([x, y]): Point => [x / w, y / h]));
