@@ -181,8 +181,8 @@ const SAME_SINCE_PLURAL_SWEEP = {
         'Writing search words for {{count}} courses',
         // "mois" is the same word in the plural.
         '{{count}} months',
-        // "fois" and "cours" are the same word in the plural.
-        'listed documents {{count}} times', 'looked up {{count}} projects'],
+        // "fois" is the same word in the plural.
+        'listed documents {{count}} times'],
     it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,',
         'A message may carry at most', 'Attach at most', 'Reading {{count}} files'],
     nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links', 'It moved on {{count}} times',

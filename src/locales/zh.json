@@ -2467,7 +2467,7 @@
   "Nothing answered at that address. Is the server running?": "该地址没有任何响应。服务器在运行吗？",
   "Nothing answered at the endpoint. The model server is probably not running.": "端点没有任何响应。模型服务器很可能没有在运行。",
   "Nothing answered on this topic yet.": "这个主题还没有任何作答。",
-  "Nothing archived. A course you archive leaves Active and waits here.": "没有已归档的课程。归档的课程会离开“活跃”并在这里等候。",
+  "Nothing archived. A course you archive leaves Active and waits here.": "没有已归档的课程。归档的课程会离开“进行中”并在这里等候。",
   "Nothing closed for {{n}} weeks._other": "已有{{n}}周没有完成任何主题。",
   "Nothing deleted": "没有已删除的内容",
   "Nothing finished here yet — this course's topics are the lit ones.": "这里还没有完成任何内容——高亮显示的就是本课程的主题。",
