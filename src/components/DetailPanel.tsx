@@ -440,6 +440,7 @@ export default function DetailPanel() {
                                         which has no hover to read their names with. */}
                                     <Select
                                         fit
+                                        typingOpens
                                         aria-labelledby="topic-status-label"
                                         value={shownStatus}
                                         onChange={value => handleStatusChange(value as typeof status)}
