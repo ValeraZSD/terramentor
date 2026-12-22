@@ -447,7 +447,9 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     <div className="flex items-center justify-between gap-3">
                                         <p className="text-sm text-slate-600 dark:text-slate-300 flex items-center gap-2">
                                             <Loader2 className="w-4 h-4 animate-spin" />
-                                            {mediaStats.done ?? 0} {tr("done,")}{' '}{mediaStats.failed ?? 0} {tr("failed of")}{' '}{mediaStats.total ?? 0}
+                                            {/* One sentence, not "done," and "failed of" glued around
+                                                the numbers: no language could order those pieces. */}
+                                            {tr("{{done}} done, {{failed}} failed of {{total}}", { done: num(mediaStats.done ?? 0), failed: num(mediaStats.failed ?? 0), total: num(mediaStats.total ?? 0) })}
                                         </p>
                                         <Button
                                             onClick={async () => { await api.cancelMediaDescriptions().catch(() => { }); loadMediaStats(); }}
