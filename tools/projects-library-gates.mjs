@@ -195,6 +195,8 @@ async function page(path, lib = LIB, overview = []) {
         text, radios, radio, find, fill, el, grid, card, press, asked, doc: w.document, where: () => w.__where, store: () => useStore.getState(),
         /** The library changes under the page (a course deleted, moved, finished). */
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
+        /** The list comes back from the server: what is on screen is then known. */
+        load: async () => { await act(async () => { await useStore.getState().loadProjects(); }); await settle(act); },
         /** Names from `names` on screen, in the order they are drawn. */
         order: (names) => names.filter(n => text().includes(n)).sort((a, b) => text().indexOf(a) - text().indexOf(b)),
         count: (word) => Number((radio(word)?.textContent ?? '').replace(/\D+/g, '') || NaN),
@@ -643,6 +645,20 @@ section('the page stays usable when the library changes under it');
         check(`${locale}: "${label}" breaks once, after its separator`,
             breaks.length === 1 && ['–', '—', '~', '～', '-'].includes(before) && same, JSON.stringify(wrapped));
     }
+}
+
+// ---- an empty library ----------------------------------------------------------
+section('No courses yet: New course stands where the reader is told so');
+{
+    const pg = await page('/projects', []);
+    const creates = () => [...pg.el.querySelectorAll('button')].filter(b => b.textContent.trim() === 'New course');
+    check('before the list has come, New course keeps its place unseen', creates().length === 1 && creates()[0].classList.contains('invisible'), creates()[0]?.className);
+    await pg.load();
+    const line = [...pg.el.querySelectorAll('p')].find(p => p.textContent === 'No courses yet');
+    check('the empty page has one New course button, under "No courses yet"', creates().length === 1 && !!line?.parentElement.contains(creates()[0]), `${creates().length} buttons`);
+    await pg.setLib([LIB[0]]);
+    check('…and with a course, one again, in the heading row', creates().length === 1 && !/No courses yet/.test(pg.text()), `${creates().length} buttons`);
+    pg.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed${BASE ? ` (the page and its cards at ${BASE})` : ''}`);

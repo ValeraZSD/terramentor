@@ -395,6 +395,10 @@ export default function ProjectsGrid() {
     if (unloaded) {
         return <LoadFailedPage title={t("Couldn't load your courses")} waiting={t("Waiting for your courses")} error={projectsLoadError} onRetry={() => loadProjects()} />;
     }
+    // Nothing here yet: New course stands under the line that says so, and the
+    // heading row holds none, so the page has one. Until the list has come it is
+    // not known which, and the button keeps its place unseen.
+    const empty = projects.length === 0 && projectsLoaded && !serverDown;
     return (
         <>
             {/* The classes are the widest column and its veil; a smaller library
@@ -417,9 +421,11 @@ export default function ProjectsGrid() {
                             so a wrapped label is two lines pressed into 40px.
                             The heading beside it wraps instead. `ms-auto`
                             keeps it at the end where the heading is hidden. */}
-                        <Button variant="primary" className="shrink-0 whitespace-nowrap ms-auto" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
-                            {t("New course")}
-                        </Button>
+                        {!empty && (
+                            <Button variant="primary" className={cx('shrink-0 whitespace-nowrap ms-auto', !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                {t("New course")}
+                            </Button>
+                        )}
                     </div>
 
                     {hasRecords && (
@@ -523,12 +529,15 @@ export default function ProjectsGrid() {
                     {/* With the computer unreachable the list is unknown, not empty: the
                         line under the header says so, and "No courses yet" would be false.
                         So it is before any load has brought the list back. */}
-                    {projects.length === 0 && projectsLoaded && !serverDown && (
+                    {empty && (
                         <div className="text-center py-16">
                             <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No courses yet")}</p>
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
                                 {t("Create your first course to get started")}
                             </p>
+                            <Button variant="primary" size="lg" className="mt-5" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                {t("New course")}
+                            </Button>
                         </div>
                     )}
                 </div>
