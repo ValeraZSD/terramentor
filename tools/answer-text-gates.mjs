@@ -337,7 +337,12 @@ done.`);
     // Under an answer that opens in Latin letters, an Arabic list still has its
     // bullets beside its words; one that goes on after a break keeps its count.
     const own = (md, tag) => blocks(md).querySelector(tag);
-    check('...on the side each list reads from', ['- \u0627\u0644\u062f\u0648\u0627\u0644', '1. a'].every((l, i) => own(`JavaScript:\n\n${l}`, i ? 'ol' : 'ul')?.getAttribute('dir') === 'auto'));
+    const sideOf = (md, tag = 'ul') => own(md, tag)?.style.direction;
+    const [functions, react] = ['\u0627\u0644\u062f\u0648\u0627\u0644', 'React \u0645\u0643\u062a\u0628\u0629'];
+    check('...on the side most of its items read from', sideOf(`JavaScript:\n\n- ${functions}`) === 'rtl' && sideOf('1. a', 'ol') === 'ltr'
+        && sideOf(`- ${react}\n- ${functions}\n- ${functions}`) === 'rtl' && sideOf(`- a\n- b\n- ${functions}`) === 'ltr');
+    check('...a formula or a number is no word: the list then takes the answer\'s side', sideOf('1. 2020\n2. 2021', 'ol') === '' && sideOf(`- $x$ ${functions}`) === 'rtl');
+    check('...and the answer still counts the list\'s words for its own side', !own(`- ${functions}`, 'ul').hasAttribute('dir'));
     check('a list that starts at 3 is numbered from 3', own('3. c\n4. d', 'ol')?.getAttribute('start') === '3' && !own('1. a', 'ol').hasAttribute('start'), own('3. c', 'ol')?.outerHTML);
     rmSync(mdScratch, { recursive: true, force: true });
 }
