@@ -179,7 +179,7 @@ export default function WelcomeFlow() {
                             nothing for a translator to get wrong. Not drawn
                             before the server says whether there is a model step. */}
                         {asked && (
-                            <span role="img" className="text-sm tabular-nums text-muted" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
+                            <span role="img" className="shrink-0 whitespace-nowrap text-sm tabular-nums text-muted" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
                                 <span dir="ltr">{step + 1} / {fixed ? 2 : 3}</span>
                             </span>
                         )}
