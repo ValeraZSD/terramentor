@@ -162,6 +162,8 @@ section('1b. The head names the topic being written');
     check('the last topic written does not become number 21', /Writing topic 20 of 20/.test(await head({ topicsDone: 20 })));
     const links = await head({ topicsDone: 8 }, { phase: 'finding_resources' });
     check('while links are looked for it says so, not that a topic is written', /Finding links for topic 9 of 20/.test(links) && !/Writing topic/.test(links), links);
+    const linksAbout = await head({ topicsDone: 8, topicsExact: false }, { phase: 'finding_resources' });
+    check('and an estimated total is said as one there too', /Finding links for topic 9 of about 20/.test(linksAbout), linksAbout);
     const waiting = await head({ stage: 'queued' }, { queuePosition: 1 });
     check('a run in line waits for another course', /Waiting for another course to be written/.test(waiting), waiting);
     s.close();

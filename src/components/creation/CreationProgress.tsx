@@ -98,7 +98,11 @@ function useRunProgress(run: CreationRun) {
         if (!track?.topicsTotal || track.topicsTotal < 1) return null;
         const values = { n: fmt(Math.min(track.topicsDone + 1, track.topicsTotal)), total: fmt(track.topicsTotal) };
         // A topic is written before its links are looked for, and counts once they are in.
-        if (run.phase === 'finding_resources') return t("Finding links for topic {{n}} of {{total}}", values);
+        if (run.phase === 'finding_resources') {
+            return track.topicsExact
+                ? t("Finding links for topic {{n}} of {{total}}", values)
+                : t("Finding links for topic {{n}} of about {{total}}", values);
+        }
         return track.topicsExact
             ? t("Writing topic {{n}} of {{total}}", values)
             : t("Writing topic {{n}} of about {{total}}", values);

@@ -177,7 +177,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
     }, [candidates, max, today, needs]);
 
     const toggle = (nodeId: number) => {
-        // A tick past the cap is refused, and the "Capped at …" line is what
+        // A tick past the cap is refused, and the "At most …" line is what
         // says why: without it the box just does not tick.
         if (!selected.has(nodeId) && selected.size >= max) { setCapped(true); return; }
         setSelected(prev => {
@@ -437,7 +437,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                                     {t("{{count}} topics", { count: plan.topics })}
                                 </span>
                                 {plan.skipped > 0 && <> {t("· {{skipped}} already covered", { skipped: plan.skipped })}</>}
-                                <span className="block">{t("Runs in the background and pauses while you use the assistant.")}</span>
+                                <span className="block">{t("Runs in the background and pauses while other work is running.")}</span>
                             </>}
                     </p>
                     <Button variant="quiet" onClick={onClose}>
@@ -469,7 +469,7 @@ function RunPanel({ job, running, onCancel }: { job: BulkJobStatus; running: boo
                 </span>
                 <span className="text-slate-500 dark:text-slate-400 truncate">
                     {job.waiting
-                        ? t("paused until the model is free")
+                        ? t("paused until other work is done")
                         : job.current
                             ? `${job.current.title} — ${job.current.kind === 'mastery_check' ? t("mastery check") : t("flashcards")}`
                             : job.status === 'cancelled' ? t("stopped — everything finished is saved")
