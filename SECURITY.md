@@ -1153,10 +1153,43 @@ you set it up and under every message box while it is on.
   address), and a model name that looks like a key, or is not a plain name, is withheld. A
   search engine's address is read only as set or not set. Free text such as your learner
   profile is read as one line of at most 400 characters. Both only read; the
-  answer may carry a button that opens the setting, and changing it stays yours
+  answer may carry a button that opens the setting
   (`tools/settings-search-gates.mjs` seeds fake credentials in every place they live and fails
   if any comes out).
-- **Nothing the model says writes to your library.** What the assistant proposes is a button
+- **The assistant can change a setting you ask it to change, from a written list, and no other**
+  (`server/settingsGuide.js`, one line per setting with what it does and who may change it).
+  Three levels:
+  - **At once, with Undo:** how the app looks, reads and is operated (theme, text, spacing,
+    motion, language, read aloud, single-key shortcuts, icon, background), adding a search link
+    and turning one on or off.
+  - **Prepared, for you to press Apply:** removing a search link you added, and every change to
+    how you are scheduled, measured or taught, to the AI switch, to whether answers may use the
+    web, or to the activity log.
+  - **Never:** passwords, keys, pairing, devices, network settings, AI connections and which
+    model is used, updates, import, export and restore. It says where they are and gives you
+    the button.
+
+  Every value is judged by the server under the rules your own edits pass, and compared with
+  what is stored at that moment: a press on a change that no longer fits writes nothing and shows
+  what is there now. Every change is recorded with what it replaced
+  (`server/settingChanges.js`, `tools/setting-changes-gates.mjs`).
+- **"At once" needs your own typed words.** An answer reads web pages, documents, attachments
+  and old conversations, and any of them can hold a sentence that asks for a change. So before a
+  change is made without a press, one separate model call is shown only what you typed (this
+  message and up to two before it, without anything pasted, dropped in or tapped) and the change,
+  and says whether you asked for exactly that (`server/askedFor.js`). No typed words, no clear
+  yes, an error or a timeout: it waits for your press. An appearance setting named in an answer
+  that read any such text is held to the same check. The call is a model's verdict and not a
+  proof, which is why everything it opens can be undone and why no deletion and nothing that
+  schedules, measures or grades you is behind it. Two things it does not see: an answer you got earlier in the same
+  conversation may have been written from library excerpts that left no lookup on record, and the
+  names of your courses and topics are always in front of the model. Neither can stand in for
+  your typed words.
+- **A search link sends what you look up to its site, so its address is held to more.** It must
+  be https with a public host, it is shown whole in the box under the answer, and it is added at
+  once only when you typed that site yourself, or typed the name of a site well known at
+  that address. Any other address waits for your press.
+- **Nothing else the model says writes to your library.** What the assistant proposes is a button
   under its answer, and only your press adds it: a mastery check, a flashcard, a problem report,
   and also changes to what you already have: a course's name, icon,
   colour, description, status (including archiving it) or daily new cards, a topic's title, a
@@ -1164,10 +1197,8 @@ you set it up and under every message box while it is on.
   topic, and a new course, which only fills in the New course dialog for you to create. A change
   shows its before and after, Apply writes only if the fields still hold what the preview
   showed, and Undo puts back what was there (`server/assistantEdits.js`). Each value passes the
-  same rules as your own edits, never the model's word. The one thing it changes by itself is a short list of
-  appearance and locale settings (theme, tint, accent, interface size, week start, interface
-  language, number format), each shown at once with an Undo; it can never change the AI,
-  sign-in or learning settings.
+  same rules as your own edits, never the model's word. What it may change without a press is the
+  list above, each shown with an Undo.
 
 ## Photos for topics learned by sight
 
