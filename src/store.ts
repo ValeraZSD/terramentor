@@ -704,7 +704,8 @@ let routeSeq = 0;
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
 /** How many plan changes asked for Today's header again. Of two, the later one's
- *  header stays, and a feed page asked for before one keeps the header on screen. */
+ *  header stays, and a feed page asked for before one keeps the deadline and
+ *  catch-up on screen. */
 let feedHeaderSeq = 0;
 const headerAfter = (asked: number, shown: FeedHeaderData | null, page: FeedHeaderData) =>
     shown && asked !== feedHeaderSeq ? { ...page, deadline: shown.deadline, catchUp: shown.catchUp } : page;

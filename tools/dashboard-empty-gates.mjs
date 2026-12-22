@@ -268,7 +268,7 @@ for (const [label, go] of [['the next page', (st) => st.extendFeed()], ['a backg
     s.window.fetch = (url) => {
         const reply = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
         if (String(url).includes('/feed/header')) return Promise.resolve(reply(plan(null, 1)));
-        if (/\/feed(\?|$)/.test(String(url))) return new Promise(res => { landPage = () => res(reply({ items: [], header: plan('removed', 7), exhausted: true })); });
+        if (/\/feed(\?|$)/.test(String(url))) return new Promise(res => { landPage = () => res(reply({ items: [], header: { ...plan('removed', 7), catchUp: { active: true } }, exhausted: true })); });
         return Promise.resolve(reply({ success: true }));
     };
     useStore.setState({ currentProjectId: null, loadProjects: async () => { }, feedCards: [], feedLoading: false, feedExhausted: false, feedHeader: plan('removed', 1) });
@@ -277,7 +277,7 @@ for (const [label, go] of [['the next page', (st) => st.extendFeed()], ['a backg
     await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
     await s.act(async () => { landPage?.(); await asked; await settle(); });
     const h = useStore.getState().feedHeader;
-    check(`${label} asked for before a date was removed does not bring it back, and its counts are taken`, !!landPage && h.deadline === null && h.stats.itemsDoneToday === 7, JSON.stringify(h));
+    check(`${label} asked for before a date was removed does not bring it back, and its counts are taken`, !!landPage && h.deadline === null && !h.catchUp.active && h.stats.itemsDoneToday === 7, JSON.stringify(h));
     s.close();
 }
 
