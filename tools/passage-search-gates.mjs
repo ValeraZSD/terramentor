@@ -74,6 +74,8 @@ for (const q of ['"', "'", '?', 'AND', 'NEAR(', 'osmosis AND', 'NEAR(osmosis mem
 ok('a name in capitals is no filler word', questionWords('What does the IT department do?').some(w => w.text === 'it') && !questionWords('What does it do?').length);
 ok('an accent typed apart is the same word', questionWords('Wie heißt der Zöllner?'.normalize('NFD')).some(w => w.text === 'zöllner'));
 ok('a word said before the question and in it belongs to the question', questionWords('I read about osmosis. What does osmosis do?').find(w => w.text === 'osmosis')?.asks === true);
+ok('with no question mark the last sentence asks, words said before included',
+    questionWords('Water moves by osmosis. Our canteen served pizza. Tell me about osmosis and water.').filter(w => w.asks).map(w => w.text).join() === 'water,osmosis');
 ok('a full-width question mark asks', questionWords('\u6E17\u900F\uFF1F')[0]?.asks === true);
 for (const q of [undefined, null, '', '   ', 42]) ok(`${JSON.stringify(q)} is no error`, Array.isArray(await searchDocuments(q)));
 ok('a German article is a word of an English question', questionWords('What started the war?').some(w => w.text === 'war'));
@@ -114,10 +116,11 @@ console.log('\nthe open course first, and its weak match gives way');
         const { buildSourceContext } = await import('../server/chatTurn.js');
         const topic = db.prepare("INSERT INTO nodes (project_id, title, position) VALUES (?, 'Tides', 0)").run(a).lastInsertRowid;
         const sources = async (q) => (await buildSourceContext(topic, a, q, { native: true })).items.map(i => keyOf.get(i.content));
-        ok('with a topic open, the file elsewhere that answers is still read', (await sources('When do neap tides happen compared with spring tides?'))[0] === 'b-tide');
+        const both = await sources('When do neap tides happen compared with spring tides?');
+        ok('with a topic open, the file elsewhere that answers is handed over too', both.includes('b-tide') && both[0] === 'a-tide', both);
         ok('...a turn that names nothing reads the topic', (await sources('Explain this again?'))[0] === 'a-tide');
         addDocument('Contract.pdf', [['b-contract', 'The tenancy may continue for one more time period if the tenant still agrees to follow the rules.']], { projectId: b });
-        for (const q of ['I still do not get it', 'continue', 'one more time please', 'I do not follow']) ok(`..."${q}" reads the topic too`, (await sources(q))[0] === 'a-tide');
+        for (const q of ['I still do not get it', 'continue', 'one more time please', 'I do not follow this part', 'Can you make it simpler?', 'Why is this so hard?']) ok(`..."${q}" reads the topic too`, (await sources(q))[0] === 'a-tide');
         ok('...and so does a question no file answers', (await sources('Who composed the Goldberg variations?'))[0] === 'a-tide');
     }
     db.prepare("UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(b);

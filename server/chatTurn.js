@@ -75,23 +75,20 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
         // The open topic's documents and its course's first: a question asked
         // inside a topic is usually about it.
         chunks = await searchDocuments(message, nodeId, projectId, limit);
-        // A short turn ("explain this again", "I still don't follow") is about the
-        // open topic, so the topic's title is asked instead. One word names
-        // something only in a question ("What is osmosis?").
-        const byTitle = async () => {
-            const node = nodeId == null ? null : db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
-            return node?.title ? searchDocuments(node.title, nodeId, projectId, limit) : [];
-        };
-        const named = questionWords(message).length;
-        const namesNothing = !named || (named === 1 && !/[?\uFF1F\u061F]/.test(message));
-        if (chunks.length === 0 && namesNothing) chunks = await byTitle();
-        // Then the whole library: standing in one course does not mean the
-        // question is about it, and the answer may be in another one's files.
+        // Nothing there: the turn is about the open topic without naming it ("can
+        // you go over that again?"), or it is a question another course's files
+        // answer. Its wording does not tell which, so both are handed over: the
+        // topic's own passages, found by its title, then the library's best.
         if (chunks.length === 0 && (nodeId != null || projectId != null)) {
-            chunks = await searchDocuments(message, null, null, limit);
+            const node = nodeId == null ? null : db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
+            const topic = node?.title ? await searchDocuments(node.title, nodeId, projectId, limit) : [];
+            // A turn of filler alone names nothing the library could answer.
+            const library = topic.length && !questionWords(message).length ? [] : await searchDocuments(message, null, null, limit);
+            const own = topic.slice(0, library.length ? Math.max(1, limit - 1) : limit);
+            const at = (c) => `${c.document_id}:${c.chunk_index}`;
+            const seen = new Set(own.map(at));
+            chunks = [...own, ...library.filter(c => !seen.has(at(c)))].slice(0, limit);
         }
-        // Last, for a question no file answers, what the topic's own files say.
-        if (chunks.length === 0 && !namesNothing) chunks = await byTitle();
     } catch (e) {
         console.error('[sources] vault search failed:', e.message);
     }

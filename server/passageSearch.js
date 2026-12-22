@@ -23,6 +23,8 @@ const QUESTION_CHARS = 1000;
 const MAX_WORDS = 16;
 /** A word met by its beginning only counts for this much of the word itself. */
 const BY_BEGINNING = 0.8;
+/** ...and a Korean word read as a shorter noun and its particle for this much. */
+const BY_SPLIT = 0.6;
 /** What a passage gains in order, never towards the floor, for holding the question's neighbouring words side by side. */
 const SIDE_BY_SIDE = 0.25;
 /** The share is measured against at most this many words, the most telling: a long message is mostly not its question. */
@@ -42,7 +44,7 @@ const OF_THE_BEST = 0.5;
 // "war" is German for "was" and must not drop out of an English question.
 // Words of scripts without spaces are as Intl.Segmenter cuts them.
 const FILLER = {
-    en: 'the a an and or but if then than so of to in on at by for from with without into onto over under about as is are was were be been being am do does did done doing don doesn didn isn aren wasn weren won can cannot could would should will shall may might must have has had having not no nor what when where which who whom whose why how that this these those there here it its i me my mine we us our you your he him she her they them their one some any all also just only very more most much many get gets got let ve re ll explain tell show give describe please help understand mean means again say says said know want think thing things happen happens happened called put too enough come comes take takes during between define definition describes summarise summarize summary briefly brief short simple simply terms example examples difference differences different compare compared comparison purpose mentioned mention totally really forgot forget remember confused stuck teacher lesson hi hello hey thanks thank ok okay yes still continue need revise study before after while until because',
+    en: 'the a an and or but if then than so of to in on at by for from with without into onto over under about as is are was were be been being am do does did done doing don doesn didn isn aren wasn weren won can cannot could would should will shall may might must have has had having not no nor what when where which who whom whose why how that this these those there here it its i me my mine we us our you your he him she her they them their one some any all also just only very more most much many get gets got let ve re ll explain tell show give describe please help understand mean means again say says said know want think thing things happen happens happened called put too enough come comes take takes during between define definition describes summarise summarize summary briefly brief short simple simply terms example examples difference differences different compare compared comparison purpose mentioned mention totally really forgot forget remember confused stuck teacher lesson hi hello hey thanks thank ok okay yes still need revise study before after until because make makes made',
     de: 'der die das den dem des ein eine einen einem einer eines und oder aber wenn dann als so von zu zum zur in im an am auf bei für mit ohne aus über unter um durch nach vor ist sind war waren sein bin bist wird werden wurde wurden kann können konnte soll sollte muss müssen hat haben hatte nicht kein keine was wann wo welche welcher welches wer wen wem warum wieso weshalb wie dass dieser diese dieses es ich mir mich mein wir uns du dein er ihn sie ihr ihre man auch nur noch mal mehr viel erkläre erklären bitte bedeutet heißt passiert definiere definition fasse zusammen kurz einfach einfachen worten beispiel beispiele unterschied unterschiede vergleiche hallo danke lehrer lehrerin vergessen',
     nl: 'de het een en of maar als dan dus van te tot in op aan bij voor met zonder uit over onder om door naar na is zijn was waren ben bent wordt worden werd werden kan kunnen kon zou moet moeten heeft hebben had doet doen deed niet geen wat wanneer waar welke welk wie waarom hoe dat die dit deze er het ik mij me mijn wij we ons je jij jouw u hij hem zij ze hun men ook nog maar eens meer veel eigenlijk leg uit uitleggen alsjeblieft betekent gebeurt definieer definitie samenvatting samenvatten vat samen kort simpel simpele eenvoudig woorden voorbeeld voorbeelden verschil verschillen vergelijk tussen hallo hoi bedankt docent leraar vergeten',
     fr: 'le la les un une des du de d l et ou mais si alors que qu quoi qui quand où quel quelle quels quelles pourquoi comment dans en sur sous à au aux par pour avec sans vers chez est sont était étaient être suis es sera a ai as ont avait avoir fait faire font peut peuvent pouvoir doit ne n pas plus aucun ce c cet cette ces ça cela il elle ils elles on je j me m moi mon ma mes nous notre vous votre tu te ton se s son sa ses y lui leur aussi très explique expliquer signifie passe passé définis définir définition résume résumer résumé bref brièvement simple simplement termes exemple exemples différence différences compare entre bonjour salut merci professeur prof oublié',
@@ -175,16 +177,18 @@ export function questionWords(question) {
             pair: words.length && words.at(-1).at === at - 1 && words.at(-1).exact ? `"${words.at(-1).text} ${start || word}"${start ? '*' : ''}` : null,
             at,
             exact: spellings(word).map(s => `"${s}"`).join(' OR '),
-            begins: start && [...spellings(start).map(s => `"${s}"*`), ...(oneSyllable(word) || []).map(s => `"${s}"`)].join(' OR '),
+            begins: start && spellings(start).map(s => `"${s}"*`).join(' OR '),
+            split: word.length > 1 && oneSyllable(word)?.flatMap(s => [s, s.normalize('NFD')]).map(s => `"${s}"`).join(' OR '),
         });
         seen.set(word, words.at(-1));
     }
-    if (!words.some(w => w.asks)) for (const w of words) w.asks = w.sentence === words.at(-1).sentence;
+    const last = Math.max(...words.map(w => w.sentence));
+    if (!words.some(w => w.asks)) for (const w of words) w.asks = w.sentence === last;
     return words.length <= MAX_WORDS ? words : [...words.filter(w => w.asks), ...words.filter(w => !w.asks)].slice(0, MAX_WORDS);
 }
 
 /**
- * For each word, the chunks that hold it: Map(chunk id → 1, or BY_BEGINNING).
+ * For each word, the chunks that hold it: Map(chunk id → 1, BY_BEGINNING or BY_SPLIT).
  * The index answers for words it can hold; the rest are looked for in the text,
  * all in one pass.
  */
@@ -195,6 +199,7 @@ function holders(words) {
         if (w.inside) return scan.push([i, w.inside]);
         try {
             const ids = stmt('SELECT rowid AS id FROM documents_fts WHERE documents_fts MATCH ?');
+            if (w.split) for (const { id } of ids.all(w.split)) maps[i].set(id, BY_SPLIT);
             if (w.begins) for (const { id } of ids.all(w.begins)) maps[i].set(id, BY_BEGINNING);
             for (const { id } of ids.all(w.exact)) maps[i].set(id, 1);
         } catch {
@@ -203,8 +208,10 @@ function holders(words) {
         }
     });
     if (scan.length) {
-        const cols = scan.map((_, k) => `(instr(lower(content), ?) > 0 OR instr(lower(content), ?) > 0) AS w${k}`).join(', ');
-        for (const row of stmt(`SELECT id, ${cols} FROM document_chunks`).iterate(...scan.flatMap(([, t]) => [t, t.normalize('NFD')]))) {
+        // Kana and Hangul stored with their marks apart are another text; Chinese never is.
+        const forms = scan.map(([, t]) => [...new Set([t, t.normalize('NFD')])]);
+        const cols = forms.map((f, k) => `(${f.map(() => 'instr(lower(content), ?) > 0').join(' OR ')}) AS w${k}`).join(', ');
+        for (const row of stmt(`SELECT id, ${cols} FROM document_chunks`).iterate(...forms.flat())) {
             scan.forEach(([i], k) => { if (row[`w${k}`]) maps[i].set(row.id, 1); });
         }
     }
