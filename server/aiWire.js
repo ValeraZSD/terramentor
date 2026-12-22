@@ -50,7 +50,7 @@ const HOST_WIRES = {
  *  call that is not streamed, so it is left to each model's default. */
 export const LAB_RULES = {
     deepseek: { efforts: ['low', 'high', 'max'], thinkingBack: true },
-    zai: { efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], maxTemperature: 1 },
+    zai: { efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], maxTemperature: 1, thinkingKept: true },
     qwen: { efforts: [] },
     kimi: { efforts: ['low', 'high', 'max'], thinkingBack: true, noTemperature: true },
 };
@@ -179,12 +179,79 @@ function bodyFetch(fetchImpl, fix) {
     };
 }
 
-// The assistant's tool loop keeps each round's thinking on the assistant
-// message it sends back (aiTools.js runNativeAgentTurn), because DeepSeek and
-// Kimi refuse a tool conversation without it. No other endpoint asked for the
-// field and a strict one refuses unknown ones, so it goes no further.
+/**
+ * The assistant message a tool loop sends back for a round that made calls
+ * (aiTools.js runNativeAgentTurn, instruments/builder.js), with the reasoning
+ * that chose them. `model` is the id the round ran on. What each endpoint gets
+ * of it is decided below, at the transport.
+ */
+export function toolCallMessage({ text = '', thinking = '', calls, reasoningDetails, model }) {
+    return {
+        role: 'assistant',
+        content: text.trim() || null,
+        tool_calls: calls.map(c => ({
+            id: c.id,
+            type: 'function',
+            function: { name: c.name || 'unknown', arguments: typeof c.arguments === 'string' && c.arguments ? c.arguments : '{}' },
+        })),
+        ...(thinking.trim() ? { reasoning_content: thinking.trim() } : {}),
+        ...(reasoningDetails?.length ? { reasoning_details: reasoningDetails } : {}),
+        ...(model ? { reasoning_model: model } : {}),
+    };
+}
+
+/**
+ * Puts streamed `delta.reasoning_details` back into their blocks, in `blocks`.
+ * OpenRouter cuts one block into pieces that share an `index` with the next
+ * block, so pieces are joined by type (as its own AI SDK provider does): a
+ * signature closes a text block, and an encrypted block is never joined.
+ */
+export function addReasoningDetails(blocks, pieces) {
+    for (const piece of Array.isArray(pieces) ? pieces : []) {
+        if (!piece || typeof piece !== 'object') continue;
+        const last = blocks[blocks.length - 1];
+        const field = piece.type === 'reasoning.text' ? 'text' : piece.type === 'reasoning.summary' ? 'summary' : null;
+        if (!field || last?.type !== piece.type || last.signature) { blocks.push({ ...piece }); continue; }
+        last[field] = (last[field] || '') + (piece[field] || '');
+        for (const key of ['signature', 'format']) if (!last[key] && piece[key]) last[key] = piece[key];
+    }
+}
+
+/** Does this wire send a round's reasoning back only because it was asked to (a refusal over it can go without)? */
+export const keepsReasoning = (wire) => wire === 'openrouter' || !!LAB_RULES[wire]?.thinkingKept;
+
+const assistantMessages = (body) => (Array.isArray(body.messages) ? body.messages : []).filter(m => m?.role === 'assistant');
+
+/** The same messages with no reasoning in them, or null when there was none. */
+export function withoutReasoning(messages) {
+    let found = false;
+    const plain = messages.map(m => {
+        if (!m?.reasoning_content && !m?.reasoning_details) return m;
+        found = true;
+        const { reasoning_content: _text, reasoning_details: _blocks, reasoning_model: _by, ...rest } = m;
+        return rest;
+    });
+    return found ? plain : null;
+}
+
+// An endpoint that never asked for a round's reasoning gets none: a strict one
+// refuses fields it does not know.
 function dropThinkingBack(body) {
-    for (const m of Array.isArray(body.messages) ? body.messages : []) if (m && typeof m === 'object') delete m.reasoning_content;
+    if (Array.isArray(body.messages)) body.messages = withoutReasoning(body.messages) || body.messages;
+    for (const m of assistantMessages(body)) delete m.reasoning_model;
+}
+
+// Z.ai and OpenRouter ask for the reasoning back beside the tool results.
+// Without it the model sees its own call with no reason given for it. Only to
+// the model that wrote it: after a fall-over the blocks are another model's,
+// some of them signed.
+function keepThinkingBack(body, { details = false } = {}) {
+    for (const m of assistantMessages(body)) {
+        const own = m.reasoning_model === body.model;
+        if (!own || !details) delete m.reasoning_details;
+        if (!own || m.reasoning_details) delete m.reasoning_content;
+        delete m.reasoning_model;
+    }
 }
 
 // DeepSeek: "the reasoning_content of all previous turns should be passed back"
@@ -194,6 +261,8 @@ function giveThinkingBack(body) {
     const tools = Array.isArray(body.tools) && body.tools.length > 0;
     for (const m of Array.isArray(body.messages) ? body.messages : []) {
         if (m?.role !== 'assistant') continue;
+        delete m.reasoning_details;
+        delete m.reasoning_model;
         if ((tools || m.tool_calls) && !(typeof m.reasoning_content === 'string' && m.reasoning_content)) m.reasoning_content = ' ';
     }
 }
@@ -212,6 +281,7 @@ function labFetch(fetchImpl, rules) {
         if (rules.noTemperature) delete body.temperature;
         if (rules.maxTemperature != null && typeof body.temperature === 'number') body.temperature = Math.min(body.temperature, rules.maxTemperature);
         if (rules.thinkingBack) giveThinkingBack(body);
+        else if (rules.thinkingKept) keepThinkingBack(body);
         else dropThinkingBack(body);
     });
 }
@@ -297,6 +367,7 @@ function wireFetchOf(settings, { fetchImpl = fetch } = {}) {
             accessToken: async () => (await import('./chatgptAuth.js')).accessTokenFor(settings.connectionId),
         });
         case 'openai': return openAIFetch(send);
+        case 'openrouter': return bodyFetch(send, (body) => keepThinkingBack(body, { details: true }));
         default: {
             const rules = LAB_RULES[wireOf(settings)];
             return rules ? labFetch(send, rules) : bodyFetch(send, dropThinkingBack);
