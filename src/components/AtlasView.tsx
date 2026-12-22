@@ -1046,6 +1046,8 @@ export default function AtlasView() {
         <section
             key="stage"
             aria-label={tr("Topic map")}
+            // Over the docked assistant too, so the search does not offer it here.
+            data-covers-page={fullscreen ? '' : undefined}
             // Full screen lifts the map out of the page entirely. Below the
             // TaskDock's z-40 on purpose: a background generation must stay
             // visible and clickable rather than being buried by the thing the

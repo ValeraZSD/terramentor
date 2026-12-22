@@ -17,6 +17,7 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -76,7 +77,7 @@ const resource = (over = {}) => ({
 const node = { type: 'node', projectId: 1, nodeId: 6, title: 'Limits at infinity', matchField: 'title', snippet: '', matchRanges: [], score: 0.5 };
 
 /** `results`: the library's answer, or a function that gives it (or never does). */
-async function open(results, { typed = 'lim', state } = {}) {
+async function open(results, { typed = 'lim', state, under = '' } = {}) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -95,6 +96,8 @@ async function open(results, { typed = 'lim', state } = {}) {
     const doc = w.document;
     mount(doc.getElementById('root'));
     const opener = doc.querySelector('button[aria-label^="Search…"]');
+    // What is on screen already when the search opens over it.
+    doc.body.insertAdjacentHTML('beforeend', under);
     await act(async () => { opener.focus(); opener.click(); });
     const input = doc.querySelector('input[type="text"]');
     await act(async () => {
@@ -112,7 +115,7 @@ async function open(results, { typed = 'lim', state } = {}) {
         searchOpen: () => !!doc.querySelector('input[type="text"]'),
         mainButton: (row) => row.querySelector('button:not([aria-label*="new tab" i])'),
         externalButton: (row) => row?.querySelector('button[aria-label*="new tab" i]'),
-        enter: () => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }),
+        enter: (props) => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...props })); }),
         down: () => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); }),
         ask: () => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.includes('Ask the assistant')),
         assistant: () => { const { assistantOpen, assistantPrefill, assistantPrefillSends } = w.__gate.useStore.getState(); return { open: assistantOpen, prefill: assistantPrefill, sends: assistantPrefillSends }; },
@@ -256,6 +259,28 @@ section('a search that finds nothing offers the sentence to the assistant');
         const drawn = !!s.ask();
         await s.enter();
         check(`no offer ${when}`, !drawn && !s.assistant().open, JSON.stringify(s.assistant()));
+        s.close();
+    }
+    // Ctrl+K opens search over a surface that covers the page; the assistant
+    // would open behind it, out of reach. Over the assistant itself it is fine.
+    for (const [over, html, offered] of [
+        ['a review session', '<div data-owns-keyboard=""></div>', false],
+        ['the full-screen map', '<section data-covers-page=""></section>', false],
+        ['another dialog', '<div role="dialog" aria-modal="true"></div>', false],
+        ['the assistant', '<div data-assistant-overlay="" role="dialog" aria-modal="true"></div>', true],
+    ]) {
+        const s = await open(answer([]), { typed: 'lim', under: html });
+        const drawn = !!s.ask();
+        await s.enter();
+        check(`${offered ? 'an' : 'no'} offer over ${over}`, drawn === offered && s.assistant().open === offered, `${drawn} ${JSON.stringify(s.assistant())}`);
+        s.close();
+    }
+    check('…and the full-screen map says it covers the page', /data-covers-page=\{fullscreen \? '' : undefined\}/.test(readFileSync(resolve(root, 'src/components/AtlasView.tsx'), 'utf8')));
+    {
+        // Safari ends the composition before the Enter that confirmed it.
+        const s = await open(answer([]), { typed: 'lim' });
+        await s.enter({ keyCode: 229 });
+        check('the Enter that confirms an IME conversion asks nothing', !!s.ask() && !s.assistant().open, JSON.stringify(s.assistant()));
         s.close();
     }
 }

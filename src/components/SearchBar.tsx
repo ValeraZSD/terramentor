@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
@@ -406,6 +406,16 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, []);
 
+    // Ctrl+K opens the search over anything, a review session, a dialog or the
+    // full-screen map too; the assistant would open behind that, or on a page
+    // made inert.
+    const [overCover, setOverCover] = useState(false);
+    useLayoutEffect(() => {
+        if (!isOpen) return;
+        setOverCover([...document.querySelectorAll('[data-owns-keyboard], [data-covers-page], [aria-modal="true"]')]
+            .some(el => el !== panelRef.current && !el.matches('[data-assistant-overlay]')));
+    }, [isOpen]);
+
     // Focus input when opening
     useEffect(() => {
         if (isOpen) {
@@ -462,7 +472,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     const foundNothing = trimmedQuery.length >= 2 && !searchFailed && searchResults !== null && allResults.length === 0;
     // A mock exam puts the assistant away until it ends (Layout), and Ctrl+K
     // still opens the search there.
-    const offersAssistant = foundNothing && !examFocus;
+    const offersAssistant = foundNothing && !examFocus && !overCover;
 
     // Asks the assistant the typed words: it sends them itself where it can, and
     // keeps them in its box where it cannot (no model, a draft waiting). The
@@ -476,8 +486,9 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
 
     // Keyboard navigation within results (walks display/grouped order)
     const handleKeyDown = (e: React.KeyboardEvent) => {
-        // Keys inside an IME composition (Enter confirms the conversion) are the IME's.
-        if (e.nativeEvent.isComposing) return;
+        // Keys inside an IME composition (Enter confirms the conversion) are the IME's;
+        // Safari has already ended it by then, and says 229.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
             setSelectedIndex(i => Math.min(i + 1, displayResults.length - 1));
