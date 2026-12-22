@@ -33,7 +33,8 @@ import {
  *    shown lit and in the middle; a press on one shows it, and scrolling the
  *    strip shows each picture as its thumbnail passes the middle, so one
  *    continuous swipe there looks through them all (a mouse wheel over it
- *    turns one picture a notch).
+ *    turns one picture a notch). A few that all fit stand in the middle
+ *    together, with nothing to scroll.
  *
  * A finger swipes to the next or the previous picture, the picture following
  * it; at the first and the last the album stops (it gives a little and springs
@@ -139,12 +140,13 @@ function thumbOf(src: string, dialog: Element | null, opener: Element | null): H
  * The room at each end of the strip. Half its width, so the first and the last
  * thumbnail can be scrolled to the middle; or, where all of them fit, what is
  * left over, halved. In CSS, so it follows the screen: the first term counts
- * while the thumbnails (`all`) fit, the other as soon as they do not.
+ * while the thumbnails (`all`) fit, the other as soon as they do not; in rem,
+ * as their classes size them, so it follows the interface scale too.
  */
 function stripPadding(items: ViewerPicture[]): string {
     const wide = items.map(a => (a.width && a.height ? Math.min(96, Math.max(24, 48 * a.width / a.height)) : NaN));
-    const all = Math.ceil(wide.reduce((sum, w) => sum + w, 6 * (items.length - 1)));
-    return Number.isFinite(all) ? `max((100% - ${all}px) / 2, min(50%, (100% - ${all}px) * -9999))` : '50%';
+    const all = Math.ceil(wide.reduce((sum, w) => sum + w, 6 * (items.length - 1))) / 16;
+    return Number.isFinite(all) ? `max((100% - ${all}rem) / 2, min(50%, (100% - ${all}rem) * -9999))` : '50%';
 }
 
 /** How far a finger may move before it counts as a drag, not a tap (CSS px). */
@@ -797,7 +799,8 @@ function Viewer({ items, start, albumLabel, onClose }: {
                         // Scrolls sideways, the lit thumbnail in the middle: half
                         // the strip's width of room at each end lets the first and
                         // the last reach it, and it settles with a thumbnail there.
-                        // Thumbnails that all fit stand in the middle together.
+                        // Thumbnails that all fit stand in the middle together, and
+                        // a swipe there then moves nothing: they are pressed.
                         // A tap below the thumbnails closes, as anywhere beside the picture.
                         <div
                             ref={stripRef}

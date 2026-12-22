@@ -370,7 +370,7 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     ok('a tap is forgotten once the strip turns the album', title() === 'Second', String(title()));
     const room = dialog()?.querySelector('[data-album-strip] > div')?.style.paddingInline ?? dialog()?.querySelector('[data-album-strip] > div')?.getAttribute('style');
     // 1200 x 800 at 48 px high: 72 px each, 6 between.
-    ok('two thumbnails stand in the middle together; more than fit scroll', /(?:150|75)px/.test(room), room);
+    ok('the strip\'s ends are reckoned from the thumbnails\' own width, in rem as their classes are', /4\.6875rem|9\.375rem/.test(room) && !/px/.test(room), room);
     if (dialog()) await key(dialog(), 'Escape');
 
     // The arrow that had the focus goes away as the picture zooms.
@@ -445,6 +445,9 @@ section('6. the arithmetic of it');
     const long = P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w, h });
     ok('nor lies on what is between the parts', long[1].at === 'below' && !long[1].right, JSON.stringify(long));
     ok('the outer ones point away from the rest', long[0].at === 'above' && !long[0].right && long[2].right, JSON.stringify(long));
+    // Larger text: the same picture has room for less, and the words are told so in rem.
+    const roomIn = (rem) => parseFloat(P.labelSpots([{ box: [0.5, 0.4, 0.6, 0.6], label: 'x' }], { w: 300, h: 200 }, rem)[0].max.split(',')[1]) * rem;
+    ok('at a larger interface a label still ends on the picture', roomIn(16) <= 180 && roomIn(24) <= 180 && P.labelSpots([{ box: [0.5, 0.16, 0.6, 0.6], label: 'x' }], { w: 300, h: 200 }, 24)[0].at === 'below', `${roomIn(16)} ${roomIn(24)}`);
     const fit = { left: 200, top: 200, width: 600, height: 400 };
     const z = P.zoomAt({ s: 1, x: 0, y: 0 }, 2, 300, 300, fit);
     // The part at (300, 300) is 200 left of and 100 above the centre; twice as large it would be 400 and 200 away.
@@ -472,6 +475,11 @@ section('7. boxed parts');
     ok('at the photo\'s edge it stays on the photo', /translate\(0px, -3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])) && /- 3px\)/.test(draw([{ box: [0, 0.5, 0.2, 0.7] }])), draw([{ box: [0, 0.5, 0.2, 0.7] }]));
     ok('no width in it is divided by the zoom: a browser draws none thinner than a pixel', !/px \/ var\(--mark-zoom/.test(one), one);
     ok('a tiny part gets the thinner line', P.markLine([0.5, 0.5, 0.55, 0.6], { w: 358, h: 236 }) === 2 && P.markLine([0.1, 0.1, 0.6, 0.6], { w: 358, h: 236 }) === 3 && P.markLine([0.1, 0.1, 0.6, 0.6], null) === 3);
+    // A wide photo in a 600px frame: 5% of it is a small part, 40% is not.
+    const mixed = draw([{ box: [0.5, 0.5, 0.55, 0.6] }, { box: [0.1, 0.1, 0.5, 0.5] }]);
+    const drawnMixed = [...mixed.matchAll(/border-width:(\d)px;padding:(\d)/g)].map(m => m[1] + '/' + m[2]);
+    ok('one picture has one line weight', drawnMixed.length === 2 && drawnMixed[0] === drawnMixed[1], JSON.stringify(drawnMixed));
+    ok('the line has a white rim, seen on a dark photo', /box-shadow:0 0 0 1px rgba\(255, ?255, ?255/.test(one), one);
     ok('no parts, no box', count(draw(undefined)) === 0 && count(draw([])) === 0);
 }
 

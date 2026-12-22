@@ -6,7 +6,7 @@ export type ImageBox = [number, number, number, number];
 /** A part of a picture, boxed, with the few words drawn beside the box. */
 export interface ImageMark { box: ImageBox; label?: string | null }
 
-/** The label's height above the box, gap included, in px (text-xs + padding). */
+/** The label's height above the box, gap included, in px at the usual text size (text-xs + padding). */
 const LABEL_ROOM_PX = 26;
 
 /** Where a box's label stands: above the box, under it or inside its top edge; from which end it hangs, how wide it may be. */
@@ -22,8 +22,11 @@ const shared = (a: ImageBox, b: ImageBox) => Math.max(0, Math.min(a[2], b[2]) - 
  * labels already placed and of what lies between the boxes (the thing whose
  * parts they are: a name on a bird's face hides the bird) or just above and
  * below them, so it points away from the rest; never wider than its room.
+ * `rem` is the page's text size (16 px, times the interface scale): labels grow with it.
  */
-export function labelSpots(marks: ImageMark[], drawn: { w: number; h: number } | null): LabelSpot[] {
+export function labelSpots(marks: ImageMark[], size: { w: number; h: number } | null, rem = 16): LabelSpot[] {
+    // Measured in the label's own terms, so its numbers hold at every text size.
+    const drawn = size && { w: size.w * 16 / rem, h: size.h * 16 / rem };
     if (!drawn || drawn.w <= 0 || drawn.h <= 0) return marks.map(({ box }) => ({ at: box[1] < 0.08 ? 'inside' : 'above', right: box[0] > 0.5, max: '16rem' }));
     const boxes = marks.map(({ box }): ImageBox => [box[0] * drawn.w, box[1] * drawn.h, box[2] * drawn.w, box[3] * drawn.h]);
     const between: ImageBox = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])) - LABEL_ROOM_PX, Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3])) + LABEL_ROOM_PX];
@@ -47,7 +50,7 @@ export function labelSpots(marks: ImageMark[], drawn: { w: number; h: number } |
                     + shared(place, between) / 4
                     // Words cut short cost as much as what they would have covered.
                     + (wants - w) * LABEL_ROOM_PX * 2;
-                if (!best || cost < best.cost) best = { cost, spot: { at, right, max: `min(16rem, ${room}px)` }, place };
+                if (!best || cost < best.cost) best = { cost, spot: { at, right, max: `min(16rem, ${room / 16}rem)` }, place };
             }
         }
         if (label) labels.push(best!.place);
@@ -61,6 +64,8 @@ const SMALL_PART_PX = 48;
 export function markLine([x0, y0, x1, y1]: ImageBox, drawn: { w: number; h: number } | null): number {
     return drawn && Math.min((x1 - x0) * drawn.w, (y1 - y0) * drawn.h) < SMALL_PART_PX ? 2 : 3;
 }
+/** The air between a small part and its line (px): a line laid right against it crowds what it points at. */
+const SMALL_PART_AIR_PX = 3;
 /** Closer to the picture's edge than this share, the line has no room outside the part. */
 const AT_EDGE = 0.01;
 
@@ -74,7 +79,9 @@ const AT_EDGE = 0.01;
  */
 function Mark({ mark: { box, label }, spot, line, alone }: { mark: ImageMark; spot: LabelSpot; line: number; alone: boolean }) {
     const [inLeft, inTop, inRight, inBottom] = [box[0] < AT_EDGE, box[1] < AT_EDGE, box[2] > 1 - AT_EDGE, box[3] > 1 - AT_EDGE].map(Number);
-    const side = (share: number, inside: number) => `calc(${share * 100}% * var(--mark-zoom, 1) - ${inside * line}px)`;
+    const air = line < 3 ? SMALL_PART_AIR_PX : 0;
+    const out = line + air;
+    const side = (share: number, inside: number) => `calc(${share * 100}% * var(--mark-zoom, 1) - ${inside * out}px)`;
     return (
         <span
             aria-hidden="true"
@@ -82,14 +89,16 @@ function Mark({ mark: { box, label }, spot, line, alone }: { mark: ImageMark; sp
             className="absolute box-content rounded-md border-solid border-accent"
             style={{
                 borderWidth: line,
-                // One part alone dims the rest of the picture. Several would each
-                // dim the others, so they get a dark rim that reads on any photo.
-                boxShadow: alone ? '0 0 0 calc(9999px * var(--mark-zoom, 1)) rgba(15,23,42,0.16)' : '0 0 0 1px rgba(15,23,42,0.6), inset 0 0 0 1px rgba(15,23,42,0.6)',
+                padding: air,
+                // The white rim shows the line on a dark photo, its own colour on a
+                // light one. One part alone also dims the rest of the picture;
+                // several would each dim the others.
+                boxShadow: `0 0 0 1px rgba(255,255,255,0.9)${alone ? ', 0 0 0 calc(9999px * var(--mark-zoom, 1)) rgba(15,23,42,0.16)' : ''}`,
                 left: `${box[0] * 100}%`,
                 top: `${box[1] * 100}%`,
                 width: side(box[2] - box[0], inLeft + inRight),
                 height: side(box[3] - box[1], inTop + inBottom),
-                transform: `scale(calc(1 / var(--mark-zoom, 1))) translate(${(inLeft - 1) * line}px, ${(inTop - 1) * line}px)`,
+                transform: `scale(calc(1 / var(--mark-zoom, 1))) translate(${(inLeft - 1) * out}px, ${(inTop - 1) * out}px)`,
                 transformOrigin: '0 0',
             }}
         >
@@ -138,11 +147,11 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
     const [loaded, setLoaded] = useState<{ src: string; w: number; h: number } | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
     const frameRef = useRef<HTMLSpanElement>(null);
-    const [drawn, setDrawn] = useState<{ w: number; h: number } | null>(null);
+    const [drawn, setDrawn] = useState<{ w: number; h: number; rem: number } | null>(null);
     useEffect(() => {
         const el = frameRef.current;
         if (!el || !marked) return;
-        const measure = () => setDrawn({ w: el.clientWidth, h: el.clientHeight });
+        const measure = () => setDrawn({ w: el.clientWidth, h: el.clientHeight, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16 });
         measure();
         const ro = new ResizeObserver(measure);
         ro.observe(el);
@@ -165,7 +174,9 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
             </span>
         );
     }
-    const spots = marks?.length ? labelSpots(marks, drawn) : [];
+    const spots = marks?.length ? labelSpots(marks, drawn, drawn?.rem) : [];
+    // One weight on one picture, the smallest part's.
+    const line = Math.min(...(marks ?? []).map(m => markLine(m.box, drawn)));
     return (
         // A picture is not mirrored in right to left, so the box's position is
         // in the picture's own left-to-right space; the label reads its own way.
@@ -180,7 +191,7 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
                 className={w && h ? 'absolute inset-0 block w-full h-full' : 'block max-w-full h-auto'}
                 style={w && h ? undefined : { maxHeight }}
             />
-            {marks?.map((m, i) => <Mark key={i} mark={m} spot={spots[i]} line={markLine(m.box, drawn)} alone={marks.length === 1} />)}
+            {marks?.map((m, i) => <Mark key={i} mark={m} spot={spots[i]} line={line} alone={marks.length === 1} />)}
         </span>
     );
 }
