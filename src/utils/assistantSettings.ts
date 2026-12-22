@@ -187,7 +187,9 @@ export function settingValueName(key: SettingKey, value: string | number): strin
     if (key === 'ui_language') return v === 'auto' ? i18n.t("Automatic") : LANGUAGES.find(l => l.code === v)?.name ?? v;
     const table = key === 'accent_color' ? ACCENT_NAMES : { ...TINT_NAMES, warm: TINT_WORDS.warm };
     const word = Object.keys(table).find(name => sameSettingValue(key, table[name], v));
-    return word ? i18n.t(COLOUR_WORDS[word]) : v.toUpperCase();
+    if (word) return i18n.t(COLOUR_WORDS[word]);
+    const hex = v.toUpperCase();
+    return hex;
 }
 
 /** One value in both hands: a colour compares as a colour, `120` as `"120"`. */
