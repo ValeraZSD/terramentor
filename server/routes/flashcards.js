@@ -10,7 +10,9 @@ import { buildFlashcardPrompt, finalizeFlashcards, taughtLanguage } from '../stu
 import * as tasks from '../tasks.js';
 import { globalStudyQueue, studyQueue } from '../decks.js';
 import { dueReviews } from '../dueTimes.js';
+import { answerIsKept } from '../answerTime.js';
 import { writeCard } from '../cardWrite.js';
+import { lateCardWrite } from '../lateRating.js';
 import { lessonCardsOf } from '../lessonCards.js';
 import { attachTaskStream, nodeTaskInfo, requestOrigin } from './taskStream.js';
 import { requireProject } from './projectRows.js';
@@ -121,8 +123,11 @@ app.get('/api/ai/flashcards/:nodeId/from-lesson', (req, res) => {
 
 app.put('/api/ai/flashcards/:id', (req, res) => {
     // Write logic is in server/cardWrite.js, shared with the agent host's card
-    // review.
-    const { status, json } = writeCard(req.params.id, req.body || {});
+    // review. A rating the page kept, and an undo that names one, go through
+    // server/lateRating.js.
+    const body = req.body || {};
+    const kept = answerIsKept() || body.undo_answer !== undefined;
+    const { status, json } = kept ? lateCardWrite(Number(req.params.id), body) : writeCard(req.params.id, body);
     res.status(status).json(json);
 });
 

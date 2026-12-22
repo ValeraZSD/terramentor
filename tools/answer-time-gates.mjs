@@ -307,6 +307,8 @@ section('4. the same answer sent twice counts once, for every kind of answer');
     const n = topic('Everything on one topic');
     const b = bank(n);
     const q1 = feedRow(n), l1 = lessonRow(n), l2 = lessonRow(n, 2), pr = paperRow(n), pre = topic('Asked first'), plain = topic('Marked done by hand');
+    const deck = topic('Cards');
+    const [rated, flagged] = ['Rated', 'Wrong'].map(front => Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, ?, 'Back')").run(deck, front).lastInsertRowid));
     const pq = feedRow(pre);
     const hour = new Date(Date.now() - 2 * DAY).toISOString().slice(0, 13);
     // `body` names no attempt of its own wherever the page's request does not: the header's id does then.
@@ -322,12 +324,14 @@ section('4. the same answer sent twice counts once, for every kind of answer');
         ['an explanation', 'POST', `/api/feed/lessons/${l2}/explain`, { text: 'It is the article for most words.' }],
         ['work marked by its writer', 'POST', `/api/paper/${pr}/self-grade`, { metCount: 3 }],
         ['a topic marked done', 'PUT', `/api/nodes/${plain}`, { status: 'completed' }],
+        ['a card rated', 'PUT', `/api/ai/flashcards/${rated}`, { rating: 3 }],
+        ['a card reported', 'POST', '/api/item-reports', { ref: `card:${flagged}`, reason: 'wrong' }],
     ];
     // A photo is sent as a form: section 12.
     const sent = [...kinds.map(([, method, path]) => [method, path]), ['POST', '/api/paper/1/grade']];
     check('every request an answer may be late in is sent twice here', LATE_ANSWERS.every(([method, path]) => sent.some(([m, p]) => m === method && path.test(p.slice(4)))),
         String(LATE_ANSWERS.filter(([method, path]) => !sent.some(([m, p]) => m === method && path.test(p.slice(4))))));
-    const TABLES = ['mastery_evidence', 'answer_log', 'quiz_attempts', 'question_log', 'sitting_reviews', 'pre_questions', 'explain_backs', 'paper_attempts'];
+    const TABLES = ['mastery_evidence', 'answer_log', 'quiz_attempts', 'question_log', 'sitting_reviews', 'pre_questions', 'explain_backs', 'paper_attempts', 'review_log', 'item_reports', 'schedule_events'];
     const everything = () => ({
         ...Object.fromEntries(TABLES.map(t => [t, count(t, '1')])),
         minutes: db.prepare('SELECT COALESCE(SUM(active_ms), 0) AS ms FROM study_time').get().ms,
@@ -343,7 +347,7 @@ section('4. the same answer sent twice counts once, for every kind of answer');
         const calls = modelCalls;
         const second = await call(method, path, body, headers);
         const two = everything();
-        check(`${name}: recorded, and said so both times`, first.outcome === 'recorded' && second.outcome === 'recorded' && first.status === 200 && second.status === 200 && JSON.stringify(zero) !== JSON.stringify(one),
+        check(`${name}: recorded, and said so both times`, first.outcome === 'recorded' && second.outcome === 'recorded' && (first.status === 200 || (first.status === 201 && path === '/api/item-reports')) && second.status === 200 && JSON.stringify(zero) !== JSON.stringify(one),
             `${first.status} ${first.outcome} / ${second.status} ${second.outcome} ${first.text.slice(0, 100)}`);
         check('  …once', JSON.stringify(one) === JSON.stringify(two), `${JSON.stringify(one)} → ${JSON.stringify(two)}`);
         if (name === 'an explanation' || name.startsWith('work marked')) {
@@ -354,6 +358,8 @@ section('4. the same answer sent twice counts once, for every kind of answer');
     const dates = {
         'the round of first questions': db.prepare('SELECT created_at AS t FROM pre_questions WHERE node_id = ?').get(pre)?.t,
         'the explanation': db.prepare('SELECT created_at AS t FROM explain_backs WHERE node_id = ?').get(n)?.t,
+        'the rating': db.prepare('SELECT reviewed_at AS t FROM review_log WHERE card_id = ?').get(rated)?.t,
+        'the report': db.prepare('SELECT created_at AS t FROM item_reports WHERE item_key = ?').get(`card:${flagged}`)?.t,
         'the mark of one\'s own': db.prepare('SELECT created_at AS t FROM paper_attempts WHERE node_id = ?').get(n)?.t,
     };
     for (const [name, t] of Object.entries(dates)) check(`${name} is of then, not of now`, near(t, 2 * DAY) && (name.startsWith('the mark') ? SQL_SHAPE : ISO_SHAPE).test(t), String(t));
@@ -736,7 +742,7 @@ section('14. a request that is not a late answer is unchanged');
     const read = await call('GET', '/api/build', undefined, late(DAY));
     const sameAddress = await call('GET', `/api/nodes/${n}`, undefined, late(DAY));
     check('a read carries no outcome, at the address of a late answer either', read.outcome == null && sameAddress.outcome == null, `${read.outcome} / ${sameAddress.status} ${sameAddress.outcome}`);
-    check('the server says that it dates late answers', read.body?.answerTimes === 1, read.text);
+    check('the server says that it dates late answers', read.body?.answerTimes === 2, read.text);
     // A request that is not in the list could count twice, so it is never told "recorded".
     const q = topic('A quiz with the header');
     const b = bank(q);

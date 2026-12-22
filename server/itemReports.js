@@ -22,7 +22,8 @@
 // rewrite's prompt, never written to the activity log (metadata only).
 
 import db, { NOW_ISO } from './database.js';
-import { getNodeMastery, rescoreNode } from './mastery.js';
+import { answerId, answerIso, answerIsOn } from './answerTime.js';
+import { getNodeMastery, recordOnce, rescoreNode } from './mastery.js';
 import { logActivity } from './activityLog.js';
 import { getProbeById, applyProbeSeeds } from './placement.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
@@ -863,6 +864,7 @@ const reportTx = db.transaction(({ ref, reason, note, surface, visual }) => {
     const parsed = parseRef(ref);
     const target = parsed.type === 'vis' ? visualTarget(parsed, visual) : resolveTarget(ref);
     if (!target) throw new ReportError(404, 'That item is not here any more.');
+    if (!answerIsOn(target.nodeId)) throw new ReportError(409, 'This answer belongs to something that is no longer in this library.');
 
     const undo = { evidence: [], mastery: [], banks: [], moved: {}, ...(target.messageId ? { messageId: target.messageId } : {}) };
     const touched = new Set([target.nodeId].filter(n => n != null));
@@ -894,20 +896,27 @@ const reportTx = db.transaction(({ ref, reason, note, surface, visual }) => {
 
     const info = stmt(`
         INSERT INTO item_reports (kind, item_key, node_id, project_id, reason, note, surface, item, undo, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${NOW_ISO})
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(target.kind, target.ref, target.nodeId, target.projectId, reason, note, surface,
-        JSON.stringify({ view: target.item }), JSON.stringify(undo));
+        JSON.stringify({ view: target.item }), JSON.stringify(undo), answerIso());
     return { report: publicReport(reportById(Number(info.lastInsertRowid))), existing: false };
 });
 
 /**
  * File a report, or return the one already standing on that item (a second
- * press, the assistant preparing one the flag already sent). Throws a
+ * press, the assistant preparing one the flag already sent). One a page kept
+ * (server/answerTime.js) is filed once by its id, dated when it was made: sent
+ * again it is that report, also when the learner has undone it since. Throws a
  * ReportError for a bad body (400) or an item that is gone (404).
  */
 export function fileReport(body) {
     const clean = readReportBody(body);
-    const out = reportTx.immediate(clean);
+    let out = null;
+    const { duplicate, outcome } = recordOnce('item_report', answerId(), () => {
+        out = reportTx(clean);
+        return { report: reportById(out.report.id).uuid };
+    }, `report|${clean.ref}|`);
+    if (duplicate) return { report: publicReport(stmt('SELECT * FROM item_reports WHERE uuid = ?').get(outcome.report)), existing: true };
     if (!out.existing) {
         // Three closed vocabularies: the kind, one of REPORT_REASONS (readReportBody
         // refuses any other word) and one of REPORT_SURFACES. The note is the

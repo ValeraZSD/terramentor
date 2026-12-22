@@ -62,6 +62,9 @@ function fittedWeights() {
     return w;
 }
 
+/** Put the shared scheduler (src/utils/srs.ts) on the learner's fitted weights, before the server computes with it. */
+export const useFittedWeights = () => configureSrs({ w: fittedWeights() });
+
 // One scheduler per weight set in use: the defaults and the current fit. A
 // refit adds a key, so the cache is emptied when it holds more than a few.
 const algorithms = new Map();
