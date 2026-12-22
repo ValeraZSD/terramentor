@@ -586,7 +586,7 @@ function replayOwnEvidence(nodeId, start, { provingOnly = false, claims: withCla
  * What each proving answer did to the estimate the gate reads: evidence id → `{
  * before, after }`, by the proving-only replay `gateScoreOf` runs, from the
  * seed the row holds now. The steps end at `shown_score` unless practice moved
- * it: cards lifted it, or missed practice or a trailing wrong agent claim
+ * it: cards lifted it, or wrong practice answers or a trailing wrong agent claim
  * lowered it (`gate_score` under the last step). Practice and placement rows
  * are not in the trail. Reads only; the rates are today's.
  */
