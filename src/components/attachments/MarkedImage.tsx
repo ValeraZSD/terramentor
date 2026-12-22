@@ -20,13 +20,13 @@ const shared = (a: ImageBox, b: ImageBox) => Math.max(0, Math.min(a[2], b[2]) - 
  * box, else under it, else inside its top edge, hanging from either end. The
  * one that stays on the picture and covers the least of the boxes, of the
  * labels already placed and of what lies between the boxes (the thing whose
- * parts they are: a name on a bird's face hides the bird); never wider than
- * the room it has.
+ * parts they are: a name on a bird's face hides the bird) or just above and
+ * below them, so it points away from the rest; never wider than its room.
  */
 export function labelSpots(marks: ImageMark[], drawn: { w: number; h: number } | null): LabelSpot[] {
     if (!drawn || drawn.w <= 0 || drawn.h <= 0) return marks.map(({ box }) => ({ at: box[1] < 0.08 ? 'inside' : 'above', right: box[0] > 0.5, max: '16rem' }));
     const boxes = marks.map(({ box }): ImageBox => [box[0] * drawn.w, box[1] * drawn.h, box[2] * drawn.w, box[3] * drawn.h]);
-    const between: ImageBox = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
+    const between: ImageBox = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])) - LABEL_ROOM_PX, Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3])) + LABEL_ROOM_PX];
     const labels: ImageBox[] = [];
     return marks.map(({ label }, i) => {
         const [x0, y0, x1, y1] = boxes[i];

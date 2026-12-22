@@ -444,6 +444,7 @@ section('6. the arithmetic of it');
     // The bird's face is left of the nape and above the shoulder: a longer name hung over it.
     const long = P.labelSpots([{ box: [0.54, 0.185, 0.59, 0.31], label: 'black nape' }, { box: [0.482, 0.3, 0.537, 0.57], label: 'white shoulder patch' }, { box: [0.388, 0.515, 0.46, 0.725], label: 'red under tail' }], { w, h });
     ok('nor lies on what is between the parts', long[1].at === 'below' && !long[1].right, JSON.stringify(long));
+    ok('the outer ones point away from the rest', long[0].at === 'above' && !long[0].right && long[2].right, JSON.stringify(long));
     const fit = { left: 200, top: 200, width: 600, height: 400 };
     const z = P.zoomAt({ s: 1, x: 0, y: 0 }, 2, 300, 300, fit);
     // The part at (300, 300) is 200 left of and 100 above the centre; twice as large it would be 400 and 200 away.
