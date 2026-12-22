@@ -26,7 +26,9 @@ import { WORK_LEAF, OPEN_WORK_LEAF } from './today.js';
 import { projectCountsInCards } from './progress.js';
 import { probeAvailability } from './placement.js';
 import { dayBounds, learnerTimeZone, localDate, mondayOf, studyToday } from './studyDay.js';
-import { OFFERS, STRIP_BANDS, judgeDate, learnerPace, weeklyTarget } from './paceModel.js';
+import { OFFERS, RANGE_FROM_WEEKS, STRIP_BANDS, judgeDate, learnerPace, weeklyTarget } from './paceModel.js';
+import { courseTime } from './courseTime.js';
+import { readStudyDays } from './studyWeek.js';
 
 const BURST_SECONDS = 2;
 // julianday() carries about a tenth of a millisecond of float error: two rows
@@ -88,6 +90,11 @@ function statements() {
         `),
         firstReview: db.prepare(`SELECT ${AS_ISO('MIN(julianday(reviewed_at))')} AS at FROM review_log`),
         project: db.prepare('SELECT id, deadline, deadline_fixed, status FROM live_projects projects WHERE id = ?'),
+        // The study week the learner last chose, by the newest dated course.
+        lastWeek: db.prepare(`
+            SELECT study_days FROM live_projects projects
+            WHERE start_date IS NOT NULL AND deadline IS NOT NULL ORDER BY id DESC LIMIT 1
+        `),
         projectStart: db.prepare('SELECT start_date FROM live_projects projects WHERE id = ?'),
         // When each unit of one course was done: its closed topics, and its
         // cards met by CARD_MET's rule (the "this week" line's), among the
@@ -175,6 +182,29 @@ export function libraryPace({ now = Date.now(), timeZone = learnerTimeZone() } =
             return cards ??= learnerPace(toDays(s.cardsMet.all(), timeZone), { since: recordSince('cards', { timeZone }), today });
         },
     };
+}
+
+/**
+ * What a new course is sized with when it has a date: the study week of the
+ * learner's newest dated course (Monday to Friday before one), and their best
+ * run of topics a week once there is a month of record, else null.
+ *
+ * @returns {{ today: string, studyDays: number[], perWeek: number|null }}
+ */
+export function newCoursePace(opts = {}) {
+    const { today, topics } = libraryPace(opts);
+    return {
+        today,
+        studyDays: readStudyDays(statements().lastWeek.get()?.study_days),
+        perWeek: topics.weeksOfData >= RANGE_FROM_WEEKS && topics.best > 0 ? topics.best : null,
+    };
+}
+
+/** The time a course made today has until `deadline` (courseTime.js), or null without one. */
+export function newCourseTime(deadline) {
+    if (!deadline) return null;
+    const { today, studyDays, perWeek } = newCoursePace();
+    return courseTime({ from: today, deadline, studyDays, perWeek });
 }
 
 /**

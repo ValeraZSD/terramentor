@@ -20,10 +20,13 @@ export function DashboardSection({ icon: Icon, title, action, children }: {
         // `h-full`: in a band of the course page the cells stretch to the
         // tallest one, and the panel has to fill its cell for neighbours to
         // share a bottom edge. Stacked, 100% of an auto height is auto.
-        <section className="h-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 sm:p-6 shadow-sm">
-            <div className="mb-4 flex items-center gap-2 min-h-8">
-                <Icon className="w-5 h-5 shrink-0 text-accent-fg" aria-hidden="true" />
-                <h3 className="min-w-0 flex-1 text-sm font-semibold text-slate-900 dark:text-white">{title}</h3>
+        <section className="h-full rounded-2xl border border-line bg-surface p-gutter sm:p-6 shadow-sm">
+            {/* The action drops under the title when both no longer fit. */}
+            <div className="mb-4 flex flex-wrap items-center gap-x-2 min-h-8">
+                <h2 className="flex min-w-0 flex-[1_1_auto] items-center gap-2 text-body font-semibold text-strong">
+                    <Icon className="w-5 h-5 shrink-0 text-accent-fg" aria-hidden="true" />
+                    <span className="min-w-0">{title}</span>
+                </h2>
                 {action}
             </div>
             {children}
@@ -69,7 +72,7 @@ export function ToolRow({ icon: Icon, title, hint, onClick, busy = false }: {
             // the full width of the page, divided rows left their middle
             // empty (title at the left, arrow at the far right, nothing
             // between). Tiles wrap and GROW to fill each row (see `ToolGrid`).
-            className="min-w-0 flex items-center gap-3 px-3 py-3 rounded-xl border border-slate-200 dark:border-slate-700 enabled:hover:bg-slate-50 dark:enabled:hover:bg-slate-700/40 disabled:cursor-default transition text-start group"
+            className="min-w-0 flex items-center gap-3 px-3 py-3 rounded-xl border border-line enabled:hover:bg-hover disabled:cursor-default transition text-start group"
         >
             <span className="p-1.5 rounded-lg bg-accent/10 shrink-0" aria-hidden="true">
                 {busy
@@ -77,10 +80,10 @@ export function ToolRow({ icon: Icon, title, hint, onClick, busy = false }: {
                     : <Icon className="w-4 h-4 text-accent-fg" />}
             </span>
             <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-slate-900 dark:text-white">{title}</span>
-                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-0.5">{hint}</span>
+                <span className="block text-sm font-semibold text-strong">{title}</span>
+                <span className="block text-xs text-muted mt-0.5">{hint}</span>
             </span>
-            {!busy && <ArrowRight className="w-4 h-4 text-slate-400 shrink-0 group-hover:text-accent-fg transition" aria-hidden="true" />}
+            {!busy && <ArrowRight className="w-4 h-4 text-faint shrink-0 group-hover:text-accent-fg transition" aria-hidden="true" />}
         </button>
     );
 }
