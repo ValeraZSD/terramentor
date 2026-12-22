@@ -2496,6 +2496,9 @@ export const api = {
         return request<FeedResponse>(`/feed?${params.toString()}`);
     },
 
+    // The day's header without its stream: a plan changed from Today redraws its deadline.
+    getFeedHeader: () => request<FeedResponse['header']>('/feed/header'),
+
     // A finished or skipped topic's lesson written again (or, with none kept,
     // for the first time), from its page's "Write a new version".
     writeClosedLesson: (nodeId: number) =>
