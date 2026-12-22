@@ -2503,6 +2503,7 @@
   "Nothing to show just yet": "ยังไม่มีอะไรให้แสดงในตอนนี้",
   "Nothing to study here yet": "ยังไม่มีเนื้อหาให้เรียนที่นี่",
   "Nothing to study in this course yet": "ยังไม่มีเนื้อหาให้เรียนในคอร์สนี้",
+  "Nothing was applied: the course changed after the assistant wrote this, and none of these changes can be made any more.": "ยังไม่ได้นำการเปลี่ยนแปลงไปใช้ เนื่องจากคอร์สมีการแก้ไขหลังจากผู้ช่วยสอนเขียนข้อเสนอนี้ และตอนนี้ไม่สามารถทำการเปลี่ยนแปลงเหล่านี้ได้แล้วแม้แต่รายการเดียว",
   "Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again.": "ยังไม่ได้นำการเปลี่ยนแปลงไปใช้ เนื่องจากคอร์สมีการแก้ไขหลังจากผู้ช่วยสอนเขียนข้อเสนอนี้ รายการตอนนี้แสดงสิ่งที่จะเกิดขึ้นเมื่อกดนำไปใช้ กรุณาตรวจสอบแล้วกด \"นำไปใช้\" อีกครั้ง",
   "Nothing was changed: this was edited after the assistant wrote its suggestion. The box now shows it as it is now; press the button again to replace that.": "ยังไม่มีการเปลี่ยนแปลง เนื่องจากส่วนนี้ถูกแก้ไขหลังจากผู้ช่วยสอนเขียนคำแนะนำ ช่องนี้แสดงเนื้อหาปัจจุบัน กดปุ่มอีกครั้งหากต้องการแทนที่ด้วยคำแนะนำ",
   "Nothing was printed.": "ไม่มีข้อความแสดงผล",

@@ -2724,6 +2724,7 @@
   "Nothing to show just yet": "Şimdilik gösterilecek bir şey yok",
   "Nothing to study here yet": "Burada henüz çalışılacak bir şey yok",
   "Nothing to study in this course yet": "Bu kursta henüz çalışılacak bir şey yok",
+  "Nothing was applied: the course changed after the assistant wrote this, and none of these changes can be made any more.": "Hiçbir şey uygulanmadı: asistan bunu yazdıktan sonra kurs değişti ve bu değişikliklerin hiçbiri artık yapılamıyor.",
   "Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again.": "Hiçbir şey uygulanmadı: asistan bunu yazdıktan sonra kurs değişti. Liste artık Uygula’nın ne yapacağını gösteriyor; kontrol edin, sonra Uygula’ya yeniden basın.",
   "Nothing was changed: this was edited after the assistant wrote its suggestion. The box now shows it as it is now; press the button again to replace that.": "Hiçbir şey değiştirilmedi: asistan önerisini yazdıktan sonra burası düzenlendi. Kutu şimdi onun güncel hâlini gösteriyor; onu değiştirmek için düğmeye yeniden basın.",
   "Nothing was printed.": "Hiçbir şey yazdırılmadı.",

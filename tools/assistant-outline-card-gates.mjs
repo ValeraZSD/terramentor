@@ -250,6 +250,20 @@ console.log('--- 3. a course that changed since the preview ---');
     m.done();
 }
 
+console.log('--- 3a. a course that changed so that nothing can be applied any more ---');
+{
+    const GONE = { ...PLAN, stamp: 'stamp-3', steps: PLAN.steps.filter(s => !s.ok) };
+    globalThis.__api = {
+        previewAssistantOutline: async () => PLAN,
+        applyAssistantOutline: async () => { const e = new Error('changed'); e.status = 409; e.data = { preview: GONE }; throw e; },
+    };
+    const m = await mount('504');
+    await press(m.host, 'Apply');
+    check('the card says none of it can be made, and never "press Apply again" with no Apply to press',
+        GONE.steps.length > 0 && !button(m.host, 'Apply') && /none of these changes can be made any more/.test(m.host.textContent) && !/press Apply again/.test(m.host.textContent), m.host.textContent.slice(-300));
+    m.done();
+}
+
 console.log('--- 3b. a course that changed after an Undo ---');
 {
     const NEW = { ...PLAN, stamp: 'stamp-4', steps: [PLAN.steps[0], PLAN.steps[1]] };

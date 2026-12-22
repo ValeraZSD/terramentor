@@ -2503,6 +2503,7 @@
   "Nothing to show just yet": "まだ表示するものはありません",
   "Nothing to study here yet": "まだここで学べるものはありません",
   "Nothing to study in this course yet": "このコースにはまだ学ぶものがありません",
+  "Nothing was applied: the course changed after the assistant wrote this, and none of these changes can be made any more.": "何も適用されていません: アシスタントが書いた後にコースが変わり、これらの変更はどれも行えなくなりました。",
   "Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again.": "何も適用されていません: アシスタントが書いた後にコースが変わりました。「適用」で行われる内容を一覧に表示しています。確認してから、もう一度「適用」を押してください。",
   "Nothing was changed: this was edited after the assistant wrote its suggestion. The box now shows it as it is now; press the button again to replace that.": "何も変更していません：アシスタントが提案を書いた後に編集されています。いまの内容を表示しているので、置き換えるにはもう一度ボタンを押してください。",
   "Nothing was printed.": "何も出力されませんでした。",

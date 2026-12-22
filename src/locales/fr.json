@@ -2945,6 +2945,7 @@
   "Nothing to show just yet": "Rien à afficher pour le moment",
   "Nothing to study here yet": "Rien à réviser ici pour l'instant",
   "Nothing to study in this course yet": "Rien à étudier dans ce cours pour l'instant",
+  "Nothing was applied: the course changed after the assistant wrote this, and none of these changes can be made any more.": "Rien n’a été appliqué : le cours a changé après que l’assistant a écrit ceci, et aucune de ces modifications n’est plus possible.",
   "Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again.": "Rien n’a été appliqué : le cours a changé après que l’assistant a écrit ceci. La liste montre maintenant ce que fera Appliquer ; vérifiez-la, puis appuyez de nouveau sur Appliquer.",
   "Nothing was changed: this was edited after the assistant wrote its suggestion. The box now shows it as it is now; press the button again to replace that.": "Rien n'a été modifié : ceci a été édité après que l'assistant a écrit sa suggestion. Le cadre le montre maintenant tel qu'il est ; appuyez de nouveau sur le bouton pour le remplacer.",
   "Nothing was printed.": "Rien n'a été affiché.",

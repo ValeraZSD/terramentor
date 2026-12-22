@@ -1096,7 +1096,9 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
                 // The course moved since the preview was drawn: show what Apply
                 // would do now, and let the learner decide again.
                 setPlan(err.data.preview);
-                setNote(t("Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again."));
+                setNote(err.data.preview.steps.some(s => s.ok)
+                    ? t("Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again.")
+                    : t("Nothing was applied: the course changed after the assistant wrote this, and none of these changes can be made any more."));
             } else {
                 addToast('error', t("Could not apply the change"), e instanceof Error ? e.message : String(e));
             }

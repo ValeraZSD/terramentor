@@ -3608,6 +3608,7 @@
   "Nothing to show just yet": "لا شيء لعرضه بعد",
   "Nothing to study here yet": "لا شيء للدراسة هنا بعد",
   "Nothing to study in this course yet": "لا شيء للدراسة في هذه الدورة بعد",
+  "Nothing was applied: the course changed after the assistant wrote this, and none of these changes can be made any more.": "لم يُطبَّق شيء: تغيّرت الدورة بعد أن كتب المساعد هذا، ولم يعد من الممكن إجراء أيٍّ من هذه التغييرات.",
   "Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again.": "لم يُطبَّق شيء: تغيّرت الدورة بعد أن كتب المساعد هذا. تعرض القائمة الآن ما سيفعله «تطبيق»؛ راجعها ثم اضغط «تطبيق» مرة أخرى.",
   "Nothing was changed: this was edited after the assistant wrote its suggestion. The box now shows it as it is now; press the button again to replace that.": "لم يتغير شيء: عدل هذا بعد أن كتب المساعد اقتراحه. يعرض المربع الآن حالته الحالية، والضغط على الزر مرة أخرى يستبدلها.",
   "Nothing was printed.": "لم يطبع شيء.",
