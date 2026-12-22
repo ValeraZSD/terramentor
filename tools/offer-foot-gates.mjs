@@ -484,6 +484,59 @@ console.log('--- a topic rename the assistant offers ---');
     m.done();
 }
 
+console.log('--- a pair in a narrow box: side by side when both sides fit on one line ---');
+{
+    // jsdom lays nothing out: 8px a letter, a given box, and a side's natural
+    // width only while it is asked for unwrapped. Names held invisibly count.
+    const proto = window.HTMLElement.prototype;
+    const kept = ['clientWidth', 'getBoundingClientRect'].map(n => [n, Object.getOwnPropertyDescriptor(proto, n)]);
+    let box = 0, loose = 0;
+    const lines = (el) => [...el.querySelectorAll('p, [dir="auto"]')].flatMap(e => [e.textContent.replace(/(Added|Removed): /g, ''), e.dataset.other ?? '']);
+    Object.defineProperty(proto, 'clientWidth', { configurable: true, get() { return this.hasAttribute('data-change-pair') ? box : 0; } });
+    proto.getBoundingClientRect = function () {
+        const asked = this.hasAttribute('data-change-text') && this.style.width === 'max-content';
+        if (asked && !this.closest('[data-change-pair]').style.height) loose++;
+        const w = asked ? 8 * Math.max(...lines(this).map(s => s.length)) : 0;
+        return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: 0, width: w, height: 0 };
+    };
+    const sideBySide = (host) => /\bgrid-cols-/.test(host.querySelector('[data-change-pair]')?.className ?? '');
+    const rename = async (width, from, to) => {
+        box = width;
+        globalThis.__api = {
+            getAssistantTarget: async () => ({ title: from }),
+            applyAssistantEdit: async () => ({ current: { title: to }, id: 9 }),
+            undoAssistantEdit: async () => ({ current: { title: from }, kept: [] }),
+        };
+        const m = await mount(h(TopicChangeProposals, { topics: [{ projectId: 3, nodeId: 11, title: to }], labels, turnKey: `t${++turn}` }));
+        const seen = [sideBySide(m.host)];
+        let pressed = 0;
+        for (const label of ['Rename', 'Undo', 'Apply again']) {
+            await act(async () => { const b = button(m.host, label); if (b) { b.click(); pressed++; } });
+            await wait(20);
+            seen.push(sideBySide(m.host));
+        }
+        check(`(${width}px: applied, undone and applied again)`, pressed === 3 && !!button(m.host, 'Undo'), m.host.textContent);
+        m.done();
+        return seen.join(' ');
+    };
+    const LONG = 'Ordering coffee and cake in a busy café';
+    let got = await rename(326, 'Koffie', 'Koffie kopen');
+    check('a short rename on a phone is side by side, through Undo and back', got === 'true true true true', got);
+    got = await rename(326, 'Koffie', LONG);
+    check('a title that would wrap keeps the whole width, one above the other', got === 'false false false false', got);
+    got = await rename(326, LONG, 'Koffie');
+    check('...whichever side is the long one', got === 'false false false false', got);
+    got = await rename(500, 'Koffie', LONG);
+    check('a wide box is side by side whatever the length', got === 'true true true true', got);
+    // "After" would fit where "After you apply" does not: the press must not turn the pair.
+    got = await rename(260, 'Thee', 'Koffie');
+    check('a press never turns the pair, though its names get shorter', got === 'false false false false', got);
+    got = await rename(0, 'Koffie', 'Koffie kopen');
+    check('a box not measured yet is one above the other', got === 'false false false false', got);
+    check('the box keeps its height while it is measured, so the chat does not scroll', loose === 0, loose);
+    for (const [n, d] of kept) { if (d) Object.defineProperty(proto, n, d); else delete proto[n]; }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 try { rmSync(dirname(out), { recursive: true, force: true }); } catch { /* Windows may hold the file a moment */ }
 process.exit(fail ? 1 : 0);

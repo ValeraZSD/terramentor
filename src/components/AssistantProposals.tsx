@@ -531,9 +531,10 @@ interface PairRow { key: string; label?: string; before: ReactNode; after: React
  * fix (CompareCard.tsx): "Now" beside "After you apply" with the arrow line
  * between them, only what changes in it, and only the words that change
  * marked (struck red on the left, green on the right), so both sides read
- * alike and the difference is the marks. Side by side where the box has room,
- * one above the other where it does not (a phone's drawer); measured on the
- * box, never the window.
+ * alike and the difference is the marks. Side by side where the box has room
+ * for two columns of text, or where both sides fit on one line each however
+ * narrow it is (a short title on a phone); one above the other where they do
+ * not. Measured on the box, never the window.
  */
 function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     const { t } = useTranslation();
@@ -541,21 +542,49 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     const id = useId();
     const width = useElementWidth(ref);
     const rootPx = useRootFontSize();
-    // About 10rem of text in each column once the padding, the line and the
-    // room beside the arrow are taken: a tile and a short name side by side.
-    const wide = width > 0 && width >= 26 * rootPx;
+    // What the wider side takes with nothing wrapped, whichever way it is drawn now.
+    const [need, setNeed] = useState(0);
+    useLayoutEffect(() => {
+        const box = ref.current;
+        if (!box) return;
+        const sides = [...box.querySelectorAll<HTMLElement>('[data-change-text]')];
+        // Unwrapped text is shorter, and a chat scrolled to its end would jump
+        // up by the difference: the box keeps its height while it is measured.
+        box.style.height = `${box.getBoundingClientRect().height}px`;
+        const widths = sides.map(el => {
+            el.style.width = 'max-content';
+            const w = el.getBoundingClientRect().width;
+            el.style.width = '';
+            return w;
+        });
+        box.style.height = '';
+        setNeed(Math.ceil(Math.max(0, ...widths)));
+    });
+    // A column's text is half the box less its padding (px-3 and pe-5 / ps-5) and the line.
+    const fits = need > 0 && need <= (width - 1) / 2 - 2 * rootPx;
+    // Or about 10rem of text in each column, enough to wrap well: a tile and a short name.
+    const wide = width > 0 && (width >= 26 * rootPx || fits);
     // Once applied, the box is a record: "Before" and "After", never "Now".
+    // The other state's words keep their room, so a press never turns the pair.
     const names = applied ? [t("Before"), t("After")] : [t("Now"), t("After you apply")];
+    const otherNames = applied ? [t("Now"), t("After you apply")] : [t("Before"), t("After")];
     const side = (i: 0 | 1, className: string) => (
         <div role="group" aria-labelledby={`${id}-side-${i}`} data-change-side={i} className={`min-w-0 ${className}`}>
-            <p id={`${id}-side-${i}`} className="flex min-h-8 items-center text-xs font-medium text-muted">{names[i]}</p>
-            <div className="space-y-2">
-                {rows.map(r => (
-                    <div key={r.key} className="min-w-0 break-words text-help text-strong">
-                        {r.label && <p className="text-xs text-muted">{r.label}</p>}
-                        {i === 0 ? r.before : r.after}
-                    </div>
-                ))}
+            <div data-change-text>
+                <p
+                    id={`${id}-side-${i}`} data-other={otherNames[i]}
+                    className="grid min-h-8 items-center text-xs font-medium text-muted after:invisible after:content-[attr(data-other)] after:[grid-area:1/1]"
+                >
+                    <span className="[grid-area:1/1]">{names[i]}</span>
+                </p>
+                <div className="space-y-2">
+                    {rows.map(r => (
+                        <div key={r.key} className="min-w-0 break-words text-help text-strong">
+                            {r.label && <p className="text-xs text-muted">{r.label}</p>}
+                            {i === 0 ? r.before : r.after}
+                        </div>
+                    ))}
+                </div>
             </div>
         </div>
     );
