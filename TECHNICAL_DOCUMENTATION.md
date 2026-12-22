@@ -875,7 +875,16 @@ welcomed by a migration and never sees the flow.
 
 `searchDocuments` (**async**; callers must `await`) fuses FTS5 keyword ranking
 and sqlite-vec KNN via Reciprocal Rank Fusion (`RRF_K = 60`, keyed by chunk id).
-Without vectors it silently equals plain FTS5.
+Without vectors it silently equals the keyword side.
+
+The keyword side (`server/passageSearch.js`) never hands a question to FTS5 as
+typed, where `?`, `'`, `-` and a bare AND are syntax. It takes the words that say
+what the question is about (filler of the interface languages left out), asks for
+each one quoted and by its beginning, so another ending still matches, and looks
+inside the text for the words of scripts written without spaces. A passage scores
+by the share of the question it holds, rare words counting for more; below
+`FLOOR`, or below half of what the library's best passage holds, it is not
+returned.
 
 Indexing (`server/embeddings.js`) runs on its own serial chain (a large PDF must
 not freeze the assistant), mirrored to the TaskDock for visibility only.
