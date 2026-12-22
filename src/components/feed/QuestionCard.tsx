@@ -165,8 +165,9 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     // Said once per run: a recall in the round that opens the stream sits
     // under the round's own header, which already names it.
+    const label = isSecondTry ? t("Second try") : isRecall && !card.review ? t("Recall") : null;
     // A reported question is no longer asked, so it is no try either.
-    const pill = standing ? null : isSecondTry ? t("Second try") : isRecall && !card.review ? t("Recall") : null;
+    const pill = standing ? null : label;
 
     return (
         <ReportScope>
@@ -178,7 +179,9 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             // flashcard: floated into the stem it read as part of the question.
             // Under a pill the line takes the card's full width, so the flag
             // keeps its place at the card's edge.
-            wideSubtitle={!!pill}
+            // The same line before and after a report: a line that moved would
+            // mount the flag anew, and Undo would lose the focus it is given.
+            wideSubtitle={!!label}
             subtitle={(
                 <>
                     {report && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
