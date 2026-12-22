@@ -82,7 +82,7 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                             {s.recorded && (
                                 <div className="flex justify-end ps-3">
                                     {/* One element in both shapes, so focus stays on it when the width changes. */}
-                                    <Button size="sm" variant="neutral" aria-label={t("Open record")} title={words ? undefined : t("Open record")} onClick={() => setOpen(s)}>
+                                    <Button size="sm" variant="neutral" className={words ? undefined : 'touch:min-w-11'} aria-label={t("Open record")} title={words ? undefined : t("Open record")} onClick={() => setOpen(s)}>
                                         {words ? t("Open record") : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
                                     </Button>
                                 </div>
