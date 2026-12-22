@@ -13,7 +13,7 @@ import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
 import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, retryOrNew, isStaleUndo, ReviewRating, UnsentRating } from '../../utils/srs';
-import { comesBackIn, longestComesBack } from '../../utils/comesBack';
+import { comesBackIn } from '../../utils/comesBack';
 import { useServerDown } from '../../hooks/useServerDown';
 import { RateLaterNote } from '../ConnectionLine';
 import { lostWithServer, serverDown } from '../../utils/serverReach';
@@ -320,7 +320,6 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                                 key={rating}
                                 rating={rating}
                                 when={next.learning ? t("soon") : comesBackIn(next.intervalDays)}
-                                reserve={longestComesBack()}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 disabled={!flipped || saving || down}

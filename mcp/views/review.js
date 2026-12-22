@@ -57,8 +57,8 @@
             if (tool === 'review_undo' && view.undone === true && state.told && !view.done) {
                 state.told = false;
                 tellModel(`The learner took back their last rating and is reviewing again: ${view.rated} rating${view.rated === 1 ? '' : 's'} so far, `
-                    + `${view.reviewed} of ${view.total} cards done.`,
-                { rated: view.rated, reviewed: view.reviewed, total: view.total, done: false });
+                    + `${view.finished} of ${view.total} cards done.`,
+                { rated: view.rated, reviewed: view.finished, total: view.total, done: false });
             }
             if (view.done && !state.told) {
                 state.told = true;

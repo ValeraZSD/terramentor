@@ -440,11 +440,12 @@ const cardRow = (id) => (cardRowStatement ??= db.prepare(`
 
 /**
  * Session counts; `undoable` is the presentationId `reviewUndo` wants, or null
- * when none.
+ * when none. `reviewed` is how far the session is; a card deleted on the way is
+ * behind the learner but was not reviewed, so what is said counts `finished`.
  */
 function reviewCounts(s) {
     return {
-        total: s.queue.length, reviewed: s.reviewed.size, comingBack: s.pending.size, rated: s.ratedCount,
+        total: s.queue.length, reviewed: s.reviewed.size, finished: s.reviewed.size - s.gone, comingBack: s.pending.size, rated: s.ratedCount,
         undoable: s.undo.length ? s.undo[s.undo.length - 1].presentationId : null,
     };
 }
@@ -527,9 +528,7 @@ export function reviewNext(token, { anyway = false } = {}) {
     let soonest = null;
     for (const at of s.pending.values()) if (soonest === null || at < soonest) soonest = at;
     return {
-        // `reviewed` is how far the session is; a card deleted on the way is
-        // behind the learner but was not reviewed, so the sentence counts `finished`.
-        kind: 'review', ...reviewCounts(s), finished: s.reviewed.size - s.gone, done: true,
+        kind: 'review', ...reviewCounts(s), done: true,
         ...(soonest !== null ? { waiting: { count: s.pending.size, readyIn: plainStep(Math.max(1, Math.ceil((soonest - now) / 60_000)) / 1440) } } : {}),
     };
 }

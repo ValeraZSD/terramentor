@@ -623,9 +623,11 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // Nothing came, or everything that came was deleted or reported unanswered.
         const nothingDue = cards.length === 0 || (!stoppedShort && finished === 0 && totalReviewed === 0);
         return (
-            <SessionSurface label={sessionLabel} onBack={onClose} className="items-center justify-center safe-p-8 overflow-y-auto">
-                <div className="max-w-md w-full text-center space-y-6">
-                    <div className={`w-24 h-24 mx-auto rounded-full flex items-center justify-center ${totalReviewed > 0 && !stoppedShort ? 'bg-emerald-100 dark:bg-emerald-900/30' : 'bg-slate-100 dark:bg-slate-700'}`}>
+            <SessionSurface label={sessionLabel} onBack={onClose} className="items-center safe-p-8 overflow-y-auto">
+                {/* Centred by its margins: on a phone on its side this is taller than the
+                    screen, and `justify-center` puts its top out of reach of the scroll. */}
+                <div className="my-auto max-w-md w-full text-center space-y-6">
+                    <div className={`[@media(max-height:30rem)]:hidden w-24 h-24 mx-auto rounded-full flex items-center justify-center ${totalReviewed > 0 && !stoppedShort ? 'bg-emerald-100 dark:bg-emerald-900/30' : 'bg-slate-100 dark:bg-slate-700'}`}>
                         {stoppedShort ? (
                             <CircleStop className="w-12 h-12 text-slate-400" />
                         ) : totalReviewed > 0 ? (
@@ -651,18 +653,23 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                     </div>
 
                     {totalReviewed > 0 && (
-                        <div className="flex flex-wrap justify-center gap-3">
-                            {RATING_ORDER.map(rating => {
-                                const config = DIFFICULTY_CONFIG[rating];
-                                const count = results[rating];
-                                if (count === 0) return null;
-                                return (
-                                    <div key={rating} className={`w-24 p-3 rounded-xl border ${config.border} ${config.bg}`}>
-                                        <p className={`text-2xl font-bold ${config.color}`}>{count}</p>
-                                        <p className={`text-xs font-medium ${config.color} mt-1`}>{t(config.label)}</p>
-                                    </div>
-                                );
-                            })}
+                        <div>
+                            {/* Named: a card asked twice is two answers, so these can add up to
+                                more than the cards in the sentence above. */}
+                            <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">{t("Your answers")}</p>
+                            <div className="flex flex-wrap justify-center gap-2 sm:gap-3">
+                                {RATING_ORDER.map(rating => {
+                                    const config = DIFFICULTY_CONFIG[rating];
+                                    const count = results[rating];
+                                    if (count === 0) return null;
+                                    return (
+                                        <div key={rating} className={`flex-1 min-w-14 max-w-24 px-1 py-3 rounded-xl border ${config.border} ${config.bg}`}>
+                                            <p className={`text-2xl font-bold ${config.color}`}>{count}</p>
+                                            <p className={`text-xs font-medium ${config.color} mt-1`}>{t(config.label)}</p>
+                                        </div>
+                                    );
+                                })}
+                            </div>
                         </div>
                     )}
 
@@ -670,14 +677,19 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         {/* Resuming is not "Review again": the queue still holds
                             its position and its history, so going back in must
                             not reload and restart at card 1. */}
-                        {stoppedShort ? (
+                        {stoppedShort && (
                             <Button {...SESSION_ACTION} variant="primary" onClick={() => setEndedEarly(false)}>
                                 {t("Resume session")}
                             </Button>
-                        ) : totalReviewed > 0 && (
+                        )}
+                        {/* The way on from a finished run is out: another round
+                            holds only what has come due since. */}
+                        <Button {...SESSION_ACTION} variant={stoppedShort ? undefined : 'primary'} onClick={onComplete}>
+                            {t("Done")}
+                        </Button>
+                        {!stoppedShort && totalReviewed > 0 && (
                             <Button
                                 {...SESSION_ACTION}
-                                variant="primary"
                                 // An undo landing in the new round would open it on the old card.
                                 disabled={undoing}
                                 onClick={() => {
@@ -694,9 +706,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 {t("Review again")}
                             </Button>
                         )}
-                        <Button {...SESSION_ACTION} onClick={onComplete}>
-                            {t("Done")}
-                        </Button>
                         {/* A mis-tap on the last card: with keys, Z takes it back
                             from here; without them this is the only way. */}
                         {undoFromComplete && !hasKeyboard && (
@@ -859,11 +868,13 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 scroll region inside a scroll region on a phone means the
                 browser guessing which one a drag meant, and it guesses wrong
                 near the boundary. */}
-            <div className="flex-1 min-h-0 flex justify-center p-2 sm:p-6">
+            {/* A phone on its side: the answer has to fit under its question, so the
+                line naming the course and the wide margins give way. */}
+            <div className="flex-1 min-h-0 flex justify-center p-2 sm:p-6 [@media(max-height:30rem)]:sm:p-2">
                 <div className="w-full max-w-2xl min-h-0 flex flex-col">
                     {/* Category context */}
                     {((!placeHidden && currentCard.categoryTitle) || currentCard.project_name) && (
-                        <div className={`items-center justify-center gap-1.5 mb-3 flex-wrap ${projectId != null ? 'hidden sm:flex' : 'flex'}`}>
+                        <div className={`items-center justify-center gap-1.5 mb-3 flex-wrap [@media(max-height:30rem)]:hidden ${projectId != null ? 'hidden sm:flex' : 'flex'}`}>
                             <span className="text-xs text-slate-500 dark:text-slate-400">{t("From:")}</span>
                             {currentCard.project_name && (
                                 <>
@@ -972,7 +983,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 which leaves no free space to distribute — so
                                 centring quietly stops applying instead of
                                 pushing content out of both ends. */}
-                            <div data-card-scroll className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-10 sm:py-6">
+                            <div data-card-scroll className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-10 sm:py-6 [@media(max-height:30rem)]:py-1 [@media(max-height:30rem)]:sm:py-1">
                                 {/* Polite live region: each new card, and its
                                     answer on the flip, is read out once.
                                     Explain on its words, the front too: before

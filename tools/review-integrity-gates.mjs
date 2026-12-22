@@ -211,6 +211,9 @@ console.log('\n--- FlashcardView: a deleted card takes no other card with it ---
     respond = saved;
     for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
     check('and the run ends counting the two that are left', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
+    await click(button(doc.body, 'Study again'));
+    for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
+    check('Study again takes the list as it is now and counts all of it', text(doc.body).includes('You reviewed all 3 flashcards'), text(doc.body).slice(0, 160));
     m.unmount();
 }
 
@@ -226,6 +229,8 @@ console.log('\n--- FlashcardView: a save in flight locks the ratings ---');
     const easy = button(doc.body, 'Easy');
     if (easy) await click(easy);
     await key('2');
+    await click(button(doc.body, 'Edit this card'));
+    check('and the editor does not open on a card about to change', !doc.querySelector('button[aria-label="Delete this card"]'));
     check('a second press (button or key) sends nothing while the first is in flight', ratingCalls().length === 1, `${ratingCalls().length} requests`);
     await act(async () => { release(); });
     await flush();

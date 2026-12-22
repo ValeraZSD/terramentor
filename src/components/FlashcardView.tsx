@@ -209,11 +209,11 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     )}
 
                     <div className="flex gap-3 mt-8 justify-center">
-                        <Button variant="quiet" onClick={onClose}>
-                            {t("Done")}
-                        </Button>
-                        <Button variant="primary" onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
+                        <Button onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
                             {t("Study again")}
+                        </Button>
+                        <Button variant="primary" onClick={onClose}>
+                            {t("Done")}
                         </Button>
                     </div>
                 </div>
@@ -360,7 +360,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             {/* Fix it where you met it — editing and deleting are the same
                 door, because a card you want gone and a card you want corrected
                 are noticed at the same moment and by the same glance. */}
-            <Button size="sm" variant="quiet" onClick={() => setEditing(true)} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className="self-center">
+            <Button size="sm" variant="quiet" onClick={() => { if (!writing.current) setEditing(true); }} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className="self-center">
                 {t("Edit this card")}
             </Button>
 
