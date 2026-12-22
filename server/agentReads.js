@@ -161,7 +161,7 @@ const EVIDENCE_NAMES = {
  */
 function lastCheck(nodeId, checkPass) {
     const row = db.prepare(`
-        SELECT id FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check' ORDER BY id DESC LIMIT 1
+        SELECT id FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check' ORDER BY julianday(created_at) DESC, id DESC LIMIT 1
     `).get(nodeId);
     const review = row ? getSittingReview(row.id) : null;
     if (!review || !review.total) return null;
@@ -199,7 +199,7 @@ export function agentMastery(topic) {
     ).all(node.id).map(r => [r.type, r.n]));
     const recent = db.prepare(`
         SELECT evidence_type AS type, score, total, created_at FROM mastery_evidence
-        WHERE node_id = ? ORDER BY id DESC LIMIT ${RECENT_EVIDENCE}
+        WHERE node_id = ? ORDER BY julianday(created_at) DESC, id DESC LIMIT ${RECENT_EVIDENCE}
     `).all(node.id);
     const claims = claimSummary(node.id);
     const status = node.status || 'not_started';

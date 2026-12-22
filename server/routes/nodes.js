@@ -5,7 +5,8 @@
 // order. A new route goes in the block it belongs with.
 import db from '../database.js';
 import { aiProvenance } from '../ai.js';
-import { checkMasteryEligibility } from '../mastery.js';
+import { answerId, answerIso } from '../answerTime.js';
+import { AttemptReusedError, checkMasteryEligibility, recordOnce, recordedOnce } from '../mastery.js';
 import { COMPLETED_AT_ON_COMPLETE, LEAF_NODE, OPEN_WORK_LEAF, WORK_LEAF, nodeLabels } from '../today.js';
 import { canProve } from '../readyToProve.js';
 import { getProjectLanguage } from '../language.js';
@@ -389,8 +390,26 @@ const insertTopicStmt = db.prepare(`
 const insertTopic = (projectId, parentId, title, position) => Number(
     insertTopicStmt.run(projectId, parentId, title, '', '', position).lastInsertRowid);
 
+const completedLaterStmt = lazyStatement(`
+    SELECT 1 FROM live_nodes nodes WHERE id = ? AND status = 'completed' AND julianday(completed_at) > julianday(?)`);
+
 app.put('/api/nodes/:id', (req, res) => {
     const { title, description, notes, status, position, parent_id, is_note, estimated_weight } = req.body;
+    // A status a page kept (server/answerTime.js) is set once. Asked before the
+    // gate, which may have moved on since the first send.
+    const keptId = status === undefined ? null : answerId();
+    const keptSubject = `node:${Number(req.params.id)}`;
+    if (keptId) {
+        try {
+            if (recordedOnce('status', keptId, keptSubject)) {
+                const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
+                return node ? res.json(node) : res.status(404).json(keyed('Node not found'));
+            }
+        } catch (err) {
+            if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
+            throw err;
+        }
+    }
     // Checked first: a missing id must 404, not run the UPDATE or reach the
     // gate's foreign key.
     const current = nodeExistsStmt.get(req.params.id);
@@ -423,13 +442,16 @@ app.put('/api/nodes/:id', (req, res) => {
             if (refusal) return res.status(400).json(refusal);
         }
 
-        setClauses.push('status = ?');
-        values.push(status);
         // Only a verified 'completed' stamps completed_at, and an already
         // completed node keeps its date (COMPLETED_AT_ON_COMPLETE); skipped is
-        // explicitly null.
-        setClauses.push(status === 'completed' ? `completed_at = ${COMPLETED_AT_ON_COMPLETE}` : 'completed_at = ?');
-        values.push(status === 'completed' ? new Date().toISOString() : null);
+        // explicitly null. A kept press from before the topic was completed
+        // does not take that back.
+        if (!(keptId && status !== 'completed' && completedLaterStmt().get(current.id, answerIso()))) {
+            setClauses.push('status = ?');
+            values.push(status);
+            setClauses.push(status === 'completed' ? `completed_at = ${COMPLETED_AT_ON_COMPLETE}` : 'completed_at = ?');
+            values.push(status === 'completed' ? answerIso() : null);
+        }
     }
     if (position !== undefined) { setClauses.push('position = ?'); values.push(position); }
     if (parent_id !== undefined) {
@@ -464,6 +486,7 @@ app.put('/api/nodes/:id', (req, res) => {
     if (estimated_weight !== undefined) { setClauses.push('estimated_weight = ?'); values.push(estimated_weight); }
 
     if (setClauses.length === 0) {
+        if (keptId) recordOnce('status', keptId, () => ({ ok: true }), keptSubject);
         const existing = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
         return res.json(existing);
     }
@@ -473,12 +496,14 @@ app.put('/api/nodes/:id', (req, res) => {
 
     const before = nodeAuthoredStmt.get(req.params.id);
     const moved = parent_id !== undefined && parent_id !== current.parent_id;
-    const removed = db.transaction(() => {
+    let removed = [];
+    recordOnce('status', keptId, () => {
         db.prepare(`UPDATE nodes SET ${setClauses.join(', ')} WHERE id = ?`).run(...values);
         // The kind the row had when it left: a topic that leaves as a note
         // still empties its phase, a note that leaves as a topic empties nothing.
-        return moved && !before.is_note ? removeEmptied([current.parent_id], () => [current.id]) : [];
-    })();
+        if (moved && !before.is_note) removed = removeEmptied([current.parent_id], () => [current.id]);
+        return { ok: true };
+    }, keptSubject);
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
     // Learner edits: a course update touching these fields asks first
     // (server/courseUpdate.js). Only fields this save changed count; an editor
