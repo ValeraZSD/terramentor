@@ -302,7 +302,8 @@ if (bundle) {
         const NOTE = 'It holds nothing yet. The other computer may still be sending its library.';
         const s = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { question: 5, here: counts(1, 4, 1), there: counts(0, 0, 0), replaced: true, arriving: true } } });
         check('the empty side says why it may be empty', s.text().includes(NOTE), s.text());
-        const said = s.q('p').find(p => p.textContent === NOTE);
+        const said = s.q('p').find(p => p.textContent.startsWith(NOTE));
+        check('…and that waiting is fine', s.text().includes('You can wait: the counts here update by themselves.'), s.text());
         check('…as a warning, not one more grey line', /text-warning/.test(said?.className ?? ''), said?.className ?? 'not found');
         s.close();
         const full = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { question: 5, here: counts(1, 4, 1), there: counts(2, 4, 1), replaced: true, arriving: true } } });
@@ -374,7 +375,7 @@ if (bundle) {
         // Keeping this computer's replaces the account's: every other computer's
         // next round is refused `master_changed` and asks again (syncDriver `survey`).
         check('keeping this computer\'s says the other computers then ask too', s.text().includes('Other computers on your account then ask which one to keep.'), s.text());
-        check('an account nobody is filling: no word about sending', !s.text().includes('may still be sending'), s.text());
+        check('an account nobody is filling: no word about sending', !s.text().includes('may still be sending') && !s.text().includes('You can wait'), s.text());
         check('no "Open" link while choosing', !s.button('Open'));
         if (theirs) await s.press(theirs);
         const sent = s.sent('POST', '/api/sync-client/choose');

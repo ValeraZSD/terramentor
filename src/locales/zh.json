@@ -4755,6 +4755,7 @@
   "You can keep studying. Stopping keeps what has arrived, and nothing restarts without asking you.": "你可以继续学习。停止后，已下载的部分会保留，未经你同意也不会重新开始。",
   "You can keep using Terramentor meanwhile.": "在此期间你可以继续使用 Terramentor。",
   "You can remove it later in Settings, under {{place}}.": "之后可以在设置的 {{place}} 中移除它。",
+  "You can wait: the counts here update by themselves.": "你可以等一等：这里的数量会自动更新。",
   "You deleted it": "你删除了它",
   "You edited this card after reporting it, so there is nothing to undo.": "你在报告后编辑了这张卡片，所以没有可撤销的内容。",
   "You finished {{days}} days before the date you set._other": "比设定的日期提前了 {{days}} 天完成。",

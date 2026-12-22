@@ -4755,6 +4755,7 @@
   "You can keep studying. Stopping keeps what has arrived, and nothing restarts without asking you.": "계속 학습할 수 있어요. 중지해도 이미 도착한 내용은 유지되며, 묻지 않고 다시 시작되는 일은 없어요.",
   "You can keep using Terramentor meanwhile.": "그동안 Terramentor를 계속 쓸 수 있어요.",
   "You can remove it later in Settings, under {{place}}.": "나중에 설정의 {{place}}에서 제거할 수 있어요.",
+  "You can wait: the counts here update by themselves.": "기다려도 돼요. 여기 숫자는 저절로 업데이트돼요.",
   "You deleted it": "삭제함",
   "You edited this card after reporting it, so there is nothing to undo.": "신고한 뒤에 이 카드를 수정해서 되돌릴 내용이 없어요.",
   "You finished {{days}} days before the date you set._other": "설정한 날짜보다 {{days}}일 일찍 끝냈어요.",

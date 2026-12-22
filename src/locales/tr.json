@@ -5031,6 +5031,7 @@
   "You can keep studying. Stopping keeps what has arrived, and nothing restarts without asking you.": "Çalışmaya devam edebilirsiniz. Durdurmak gelenleri korur ve size sormadan hiçbir şey yeniden başlamaz.",
   "You can keep using Terramentor meanwhile.": "Bu arada Terramentor'u kullanmaya devam edebilirsiniz.",
   "You can remove it later in Settings, under {{place}}.": "Bunu daha sonra Ayarlar'da, şu bölümden kaldırabilirsiniz: {{place}}.",
+  "You can wait: the counts here update by themselves.": "Bekleyebilirsiniz: buradaki sayılar kendiliğinden güncellenir.",
   "You deleted it": "Siz sildiniz",
   "You edited this card after reporting it, so there is nothing to undo.": "Bu kartı bildirdikten sonra düzenlediniz, bu yüzden geri alınacak bir şey yok.",
   "You finished {{days}} days before the date you set._one": "Belirlediğiniz tarihten {{days}} gün önce bitirdiniz.",

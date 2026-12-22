@@ -4755,6 +4755,7 @@
   "You can keep studying. Stopping keeps what has arrived, and nothing restarts without asking you.": "学習はそのまま続けられます。停止しても、ここまでに届いた分は残り、確認なしに再開されることはありません。",
   "You can keep using Terramentor meanwhile.": "その間も Terramentor を使い続けられます。",
   "You can remove it later in Settings, under {{place}}.": "あとで「設定」の {{place}} から削除できます。",
+  "You can wait: the counts here update by themselves.": "待っても大丈夫です。ここの数は自動で更新されます。",
   "You deleted it": "あなたが削除しました",
   "You edited this card after reporting it, so there is nothing to undo.": "報告した後にこのカードを編集したため、取り消すものはありません。",
   "You finished {{days}} days before the date you set._other": "設定した日付の {{days}} 日前に完了しました。",

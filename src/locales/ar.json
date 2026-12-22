@@ -6135,6 +6135,7 @@
   "You can keep studying. Stopping keeps what has arrived, and nothing restarts without asking you.": "يمكنك مواصلة الدراسة. الإيقاف يحتفظ بما وصل، ولا يعاد تشغيل شيء دون سؤالك.",
   "You can keep using Terramentor meanwhile.": "يمكنك مواصلة استخدام Terramentor في هذه الأثناء.",
   "You can remove it later in Settings, under {{place}}.": "يمكنك إزالته لاحقا من الإعدادات، ضمن {{place}}.",
+  "You can wait: the counts here update by themselves.": "يمكنك الانتظار: تتحدث الأعداد هنا تلقائيا.",
   "You deleted it": "حذفته",
   "You edited this card after reporting it, so there is nothing to undo.": "عدلت هذه البطاقة بعد الإبلاغ عنها، لذا لا يوجد ما يمكن التراجع عنه.",
   "You finished {{days}} days before the date you set._few": "انتهيت قبل الموعد الذي حددته بـ{{days}} أيام.",
