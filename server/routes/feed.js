@@ -36,7 +36,7 @@ app.get('/api/feed/header', (_req, res) => {
     try {
         res.json(buildFeedHeader());
     } catch (error) {
-        apiError(res, error);
+        res.status(500).json(errorBody(error));
     }
 });
 

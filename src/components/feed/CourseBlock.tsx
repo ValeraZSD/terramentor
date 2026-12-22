@@ -42,6 +42,7 @@ export default function CourseBlock({ name, color, icon, continued, onOpen, chil
         <div role="group" aria-labelledby={headingId} className="space-y-5 [&:not(:first-child)]:pt-6">
             <h2
                 id={headingId}
+                data-course-heading=""
                 style={accent as CSSProperties | undefined}
                 className="sticky top-0 z-[5] -mx-3 sm:-mx-4 bg-canvas after:absolute after:bottom-0 after:inset-x-3 sm:after:inset-x-4 after:border-b after:border-line"
             >

@@ -283,6 +283,20 @@ await block('2. paging through the whole visit', async () => {
             check(`over HTTP, a feed works each course's pace out at most once (${dated} dated courses)`,
                 fresh > 0 && fresh <= dated, `${fresh}`);
             check('...and the next feed, with nothing written, works none out again', computed() - before === fresh, `${computed() - before - fresh}`);
+
+            // A header that cannot be built answers with an error: with no
+            // answer the page waits on it for as long as the connection lives.
+            const prepare = db.prepare;
+            db.prepare = function (sql) {
+                if (sql.includes('"source":"feed"')) throw new Error('the header cannot be read');
+                return prepare.call(this, sql);
+            };
+            const status = await new Promise((ok) => {
+                const req = http.get({ host: '127.0.0.1', port, path: '/api/feed/header' }, (res) => { res.resume(); ok(res.statusCode); });
+                req.setTimeout(3000, () => { ok('no answer'); req.destroy(); });
+                req.on('error', () => ok('no answer'));
+            }).finally(() => { db.prepare = prepare; });
+            check('over HTTP, a header that fails is answered with a 500', status === 500, String(status));
         } finally {
             await new Promise(ok => server.close(ok));
         }

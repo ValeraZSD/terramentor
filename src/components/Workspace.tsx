@@ -228,8 +228,9 @@ export default function Workspace() {
     // null until the row is first measured.
     const [paceFull, setPaceFull] = useState<boolean | null>(null);
     // The Dashboard says the verdict itself, beside the next step
-    // (`CourseStanding`); the row says it on the other views.
-    const dashboardSays = workspaceView === 'dashboard' && !cardsOnly;
+    // (`CourseStanding`); the row says it on the other views, and where a
+    // topic's panel stands in the Dashboard's place.
+    const dashboardSays = workspaceView === 'dashboard' && !cardsOnly && fit.center;
     const paceShown = paceFull === true && !dashboardSays;
     // Where the pill is not shown, a date that will be missed is a dot on the
     // plan button. A phone has no pill, whatever the wide row last measured.

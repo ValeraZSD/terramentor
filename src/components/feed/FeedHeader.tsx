@@ -145,7 +145,7 @@ export default function FeedHeader({ header, loading }: Props) {
                             >
                                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: deadline.color }} aria-hidden="true" />
                                 {/* On a narrow row it breaks between its parts; nothing is cut. */}
-                                <span className="min-w-0 whitespace-normal text-start">
+                                <span className="min-w-0 whitespace-normal break-words text-start">
                                     <bdi>{shortProjectName(deadline.name)}</bdi>
                                     {parts.map(part => <Fragment key={part}> · <span className="inline-block">{part}</span></Fragment>)}
                                 </span>

@@ -704,12 +704,17 @@ let routeSeq = 0;
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
 /** Today's deadline chip after its plan changed. The stream and the reader's
- *  place in it are left alone; a feed loaded meanwhile brought its own header. */
+ *  place in it are left alone; a feed loaded meanwhile brought its own header.
+ *  A plan changes none of the day's counts, and an answer given meanwhile has
+ *  newer ones: they are kept while the day is the same. */
 async function refreshFeedHeader() {
     if (!useStore.getState().feedHeader) return;
     const seq = feedSeq;
     const header = await api.getFeedHeader().catch(() => null);
-    if (header && seq === feedSeq) useStore.setState({ feedHeader: header });
+    if (!header || seq !== feedSeq) return;
+    useStore.setState(({ feedHeader: shown }) => ({
+        feedHeader: shown && shown.date === header.date ? { ...header, stats: shown.stats } : header,
+    }));
 }
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
