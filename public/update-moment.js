@@ -330,7 +330,7 @@
               if (d >= 0) {
                 // the front leaves the lower corner slowly, gathering, and crosses at one speed; the last sheet follows
                 var x = clamp((d + .1) / 1.34, 0, 1.3), y = clamp((d - .12) / 1.24, 0, 1);
-                u('G', -L - .16 + (2 * L + .7) * (.25 * x + .75 * x * x * (1.6 - .6 * Math.min(x, 1))), -L - .72 + (2 * L + 1.07) * (y * y * (3 - 2 * y) * .6 + y * .4), 1.25, .15);
+                u('G', -L - .24 + (2 * L + .78) * (.25 * x + .75 * x * x * (1.6 - .6 * Math.min(x, 1))), -L - .72 + (2 * L + 1.07) * (y * y * (3 - 2 * y) * .6 + y * .4), 1.25, .15);
                 u('H', 1, .55 + .45 * ss(.15, .7, d), ss(0, .45, d), 1 - ss(LEAVE - .08, LEAVE - .01, d));
               }
               gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -583,7 +583,7 @@
         function lost() {
             if (canvas) canvas.style.display = 'none';
             canvas = null; reel = null;
-            if (box && !leaving) box.style.background = backdrop();
+            if (box && !leaving) { box.style.background = backdrop(); emblem(); }
             first();
             if (gone) gone();
         }
@@ -609,6 +609,25 @@
     function threaded() {
         try { return typeof Worker === 'function' && !!HTMLCanvasElement.prototype.transferControlToOffscreen && !!new OffscreenCanvas(1, 1).getContext('webgl'); } catch (e) { return false; }
     }
+    /** The app's mark, drawn once and still: where the film cannot play, or
+     *  must not. */
+    function emblem() {
+        var n = Math.min(self.innerHeight * 0.24, self.innerWidth * 0.42), c = document.createElement('canvas'), x = c.getContext('2d'), s = c.style;
+        if (!x) return;
+        c.width = c.height = Math.round(n * 2);
+        c.setAttribute('aria-hidden', 'true');
+        s.position = 'absolute'; s.left = '50%'; s.top = '34.5%'; s.width = s.height = n + 'px'; s.margin = -n / 2 + 'px 0 0 ' + -n / 2 + 'px';
+        x.setTransform(c.width / 400, 0, 0, c.width / 400, c.width * (0.5 - 186.5 / 400), c.width * (0.5 - 189.6 / 400));
+        x.strokeStyle = record.dark ? '#ffffff' : css(record.colors.accent); x.lineWidth = 19; x.lineJoin = x.lineCap = 'round';
+        x.beginPath();
+        [368, 5].forEach(function (side) { x.moveTo(side, 8); x.lineTo(186.5, 99); x.lineTo(186.5, 280); x.lineTo(side, 190); x.closePath(); });
+        x.moveTo(186.5, 8); x.lineTo(186.5, 371); x.stroke();
+        // The globe behind it: only where the pages leave it open.
+        x.beginPath(); x.rect(-60, -60, 500, 500);
+        x.moveTo(368, 8); x.lineTo(186.5, 99); x.lineTo(5, 8); x.lineTo(5, 190); x.lineTo(186.5, 280); x.lineTo(368, 190); x.closePath(); x.clip('evenodd');
+        x.beginPath(); x.arc(186.5, 189.6, 181.5, 0, 7); x.stroke();
+        box.insertBefore(c, words);
+    }
     function fade(el, to, ms, wait) {
         el.style.transition = 'opacity ' + ms + 'ms ease ' + (wait || 0) + 'ms';
         void el.offsetWidth;
@@ -619,6 +638,7 @@
         lay();
         if (record.calm) {
             box.style.background = backdrop();
+            emblem();
             box.style.opacity = '0'; fade(box, '1', 200);
             fade(words, '1', 200);
         } else {
@@ -751,7 +771,7 @@
         lay();
         words.style.opacity = '1';
         box.style.background = backdrop();
-        if (!record.calm) opened = new Promise(function (resolve) {
+        if (record.calm) emblem(); else opened = new Promise(function (resolve) {
             // The worker takes a moment to start, and the browser keeps the
             // page before on view only until this one paints. So the moment
             // that page ended on is drawn here first, under the film.
