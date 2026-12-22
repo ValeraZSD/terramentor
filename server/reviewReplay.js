@@ -42,7 +42,7 @@ const rewriteStmt = db.prepare(`UPDATE review_log SET state_before = @state_befo
     stability_fast_before = @stability_fast_before, stability_fast_after = @stability_fast_after WHERE id = @id`);
 const removeStmt = db.prepare('DELETE FROM review_log WHERE id = ?');
 // A row's number says when it came here, `reviewed_at` when it was given.
-const cameBeforeStmt = db.prepare('SELECT 1 FROM review_log WHERE card_id = ? AND id > ? AND julianday(reviewed_at) < julianday(?)');
+const cameSinceStmt = db.prepare('SELECT 1 FROM review_log WHERE card_id = ? AND id > ?');
 
 /** The card's reviews in the order they were given, `t` the time of each in milliseconds. */
 const reviewsOf = (cardId) => rowsStmt.all(cardId)
@@ -84,8 +84,8 @@ export function isNewest(card, at) {
     return !(last > at && last <= believable()) && !setSince(card, at);
 }
 
-/** Did a review given before this one come here after it? */
-export const cameBefore = (row) => !!cameBeforeStmt.get(row.card_id, row.id, row.reviewed_at);
+/** Did another review of the card come here after this one? */
+export const cameSince = (row) => !!cameSinceStmt.get(row.card_id, row.id);
 
 // ---- reading the log ------------------------------------------------------------
 

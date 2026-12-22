@@ -663,6 +663,18 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const lessOff = offFrom(fewer, expected(none, []));
     check('an earlier rating taken back meanwhile stays taken back', lessUndo.status === 200 && lessOff === null, `${lessUndo.status} ${lessOff}`);
 
+    // One came and another left: the card counts as many as the page expects, and they are not the same ones.
+    const swapped = card(grown);
+    const bottom = cardOf(swapped);
+    await rateLate(swapped, AGAIN, now - 3 * DAY, 'open-8');
+    const swapCopy = cardOf(swapped);
+    const onTop = await rateLive(swapped, GOOD, now);
+    await rateLate(swapped, EASY, now - 2 * DAY, 'open-9');
+    await takeBack(swapped, 'open-8');
+    const swapUndo = await put(swapped, srsSnapshot(swapCopy, onTop.body?.last_reviewed));
+    const swapOff = offFrom(swapped, expected(bottom, [{ t: timeOf('open-9'), rating: EASY }]));
+    check('one that came while another left: the one that came stays', swapUndo.status === 200 && swapOff === null, `${swapUndo.status} ${swapOff}`);
+
     // The page's clock is half an hour ahead: by the times alone the older one left before the newer was given.
     const fast = card(grown);
     const untouched = cardOf(fast);
@@ -735,11 +747,20 @@ section('11. a page or an agent that takes back its rating after an earlier one 
         check('…for good: sent once more, it stays taken back', logOf(id).length === 0, String(logOf(id).length));
     }
 
-    // The rating itself never arrived.
-    const unsent = card(grown);
+    // The rating itself never arrived; one of another card did, given at the same moment.
+    const [unsent, sent] = [card(grown), card(grown)];
+    await put(sent, computeSrsUpdate(cardOf(sent), 'good', new Date(now)), late(now - 5000, 'stamp-other'));
     const asWas = JSON.stringify(cardOf(unsent));
     const nothing = await put(unsent, srsSnapshot(cardOf(unsent), iso(now)));
-    check('an undo of a rating that never arrived finds the card as it should be', nothing.status === 200 && JSON.stringify(cardOf(unsent)) === asWas && eventsOf(unsent, 'undo').length === 0, `${nothing.status} ${nothing.text.slice(0, 120)}`);
+    check('an undo of a rating that never arrived finds the card as it should be', nothing.status === 200 && JSON.stringify(cardOf(unsent)) === asWas && eventsOf(unsent, 'undo').length === 0 && logOf(sent).length === 1, `${nothing.status} ${nothing.text.slice(0, 120)}`);
+
+    // The card was put back to an older schedule, and the rating is still in the log.
+    const older = card(grown);
+    const olderCopy = cardOf(older);
+    const kept = await rateLive(older, GOOD);
+    db.prepare('UPDATE flashcards SET last_reviewed = ? WHERE id = ?').run(olderCopy.last_reviewed, older);
+    const stands = await put(older, srsSnapshot(olderCopy, kept.body?.last_reviewed));
+    check('an undo that finds its rating in the log and the card elsewhere is not said to be done', stands.status === 409 && logOf(older).length === 1, `${stands.status} ${logOf(older).length}`);
     await rateLive(unsent, GOOD);
     const rated = JSON.stringify([cardOf(unsent), logOf(unsent)]);
     for (const undo_of of ['garbage', '']) {

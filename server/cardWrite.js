@@ -5,7 +5,7 @@
 import db from './database.js';
 import { logScheduleEvent, writesSchedule } from './softDelete.js';
 import { hasAppReview, logReview, normalizeRating, reviewSentAs, undoLastReview, undoReview } from './reviewLog.js';
-import { cameBefore, removeReview } from './reviewReplay.js';
+import { cameSince, removeReview } from './reviewReplay.js';
 import { recordCardEvidence } from './cardEvidence.js';
 import { cardEdited, parkedByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
@@ -79,7 +79,7 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
     // card no longer counts one review more than the copy. Then the review is
     // taken out of the log as it now is (server/reviewReplay.js), and the copy is
     // used only if it is whole and its memory is still the one logged.
-    const outdated = !!taken && (cameBefore(taken) || Number(review_count) !== (before.review_count ?? 0) - 1);
+    const outdated = !!taken && (cameSince(taken) || Number(review_count) !== (before.review_count ?? 0) - 1);
     const rewritten = outdated && ((stability ?? null) !== (taken.stability_before ?? null) || SRS_STATE_FIELDS.some(f => body[f] === undefined));
     // The schedule is the client's arithmetic. One no scheduler could have set
     // is refused before anything is written (server/scheduleBounds.js), and the
