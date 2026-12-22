@@ -1562,6 +1562,7 @@
   "Choose photo": "Выбрать фото",
   "Choose topics": "Выбрать темы",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "Выберите, откуда берётся модель. Можно подключить несколько и переключаться между ними; используется одно подключение за раз.",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "Выберите, какую библиотеку оставить. Другая будет заменена, а перед этим сохраняется её резервная копия. Пока вы не выберете, ничего не меняется.",
   "Choosing the course size": "Выбираем размер курса",
   "Circle": "Круг",
   "Claude, with your own Anthropic API key and its credit.": "Claude, с вашим собственным API-ключом Anthropic и его кредитом.",

@@ -1172,6 +1172,7 @@
   "Choose photo": "फ़ोटो चुनें",
   "Choose topics": "विषय चुनें",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "चुनें कि मॉडल कहाँ से आएगा। आप कई कनेक्शन जोड़ सकते हैं और उनके बीच बदल सकते हैं; एक समय में एक ही उपयोग होता है।",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "चुनें कि कौन-सी लाइब्रेरी रखनी है। दूसरी बदल दी जाती है, और पहले उसका बैकअप सहेजा जाता है। जब तक आप चुनते नहीं, कुछ नहीं बदलता।",
   "Choosing the course size": "कोर्स का आकार चुनना",
   "Circle": "वृत्त",
   "Claude, with your own Anthropic API key and its credit.": "Claude, आपकी अपनी Anthropic API कुंजी और उसके क्रेडिट के साथ।",

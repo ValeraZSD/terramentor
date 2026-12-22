@@ -1367,6 +1367,7 @@
   "Choose photo": "Escolher foto",
   "Choose topics": "Escolher tópicos",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "Escolha de onde vem o modelo. Pode ligar vários e alternar entre eles; usa-se um de cada vez.",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "Escolha qual biblioteca manter. A outra é substituída, e antes é guardada uma cópia de segurança dela. Até escolher, nada muda.",
   "Choosing the course size": "Escolhendo o tamanho do curso",
   "Circle": "Círculo",
   "Claude, with your own Anthropic API key and its credit.": "Claude, com a sua própria chave de API da Anthropic e o respetivo crédito.",

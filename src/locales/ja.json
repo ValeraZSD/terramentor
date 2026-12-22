@@ -977,6 +977,7 @@
   "Choose photo": "写真を選ぶ",
   "Choose topics": "トピックを選ぶ",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "モデルの提供元を選んでください。複数を接続して切り替えられます。使われるのは一度に一つです。",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "残すライブラリを選んでください。もう一方は置き換えられ、その前にバックアップが保存されます。 選ぶまで何も変わりません。",
   "Choosing the course size": "コースの規模を決めています",
   "Circle": "円",
   "Claude, with your own Anthropic API key and its credit.": "Claude を、ご自身の Anthropic API キーとそのクレジットで。",

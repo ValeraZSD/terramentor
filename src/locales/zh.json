@@ -977,6 +977,7 @@
   "Choose photo": "选择照片",
   "Choose topics": "选择主题",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "选择模型的来源。可以连接多个并在其间切换；每次只使用一个。",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "请选择要保留的课程库。另一个会被替换，替换前会先保存它的备份。 在你选择之前，什么都不会改变。",
   "Choosing the course size": "正在决定课程规模",
   "Circle": "圆形",
   "Claude, with your own Anthropic API key and its credit.": "Claude，使用你自己的 Anthropic API 密钥及其额度。",

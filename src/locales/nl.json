@@ -1172,6 +1172,7 @@
   "Choose photo": "Foto kiezen",
   "Choose topics": "Onderwerpen kiezen",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "Kies waar het model vandaan komt. Je kunt er meerdere verbinden en wisselen; er wordt er één tegelijk gebruikt.",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "Kies welke bibliotheek je houdt. De andere wordt vervangen, en daarvan wordt eerst een back-up opgeslagen. Tot je kiest, verandert er niets.",
   "Choosing the course size": "De omvang van de cursus kiezen",
   "Circle": "Cirkel",
   "Claude, with your own Anthropic API key and its credit.": "Claude, met je eigen Anthropic-API-sleutel en het tegoed daarvan.",

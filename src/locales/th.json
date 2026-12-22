@@ -977,6 +977,7 @@
   "Choose photo": "เลือกภาพถ่าย",
   "Choose topics": "เลือกหัวข้อ",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "เลือกแหล่งที่มาของโมเดล คุณสามารถเชื่อมต่อได้หลายแหล่งและสลับใช้งานกันได้ โดยจะใช้ทีละหนึ่งแหล่ง",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "เลือกห้องสมุดที่จะเก็บไว้ อีกอันจะถูกแทนที่ โดยบันทึกข้อมูลสำรองไว้ก่อน ไม่มีอะไรเปลี่ยนจนกว่าจะเลือก",
   "Choosing the course size": "การเลือกขนาดคอร์ส",
   "Circle": "วงกลม",
   "Claude, with your own Anthropic API key and its credit.": "Claude โดยใช้คีย์ Anthropic API และเครดิตของคุณเอง",

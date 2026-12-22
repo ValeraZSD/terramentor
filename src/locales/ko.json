@@ -977,6 +977,7 @@
   "Choose photo": "사진 선택",
   "Choose topics": "주제 선택",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "모델을 가져올 곳을 선택하세요. 여러 개를 연결해 두고 전환할 수 있으며, 한 번에 하나가 사용돼요.",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "남길 라이브러리를 선택해 주세요. 다른 쪽은 대체되며, 그 전에 백업이 저장돼요. 선택하기 전까지는 아무것도 바뀌지 않아요.",
   "Choosing the course size": "코스 크기 선택",
   "Circle": "원",
   "Claude, with your own Anthropic API key and its credit.": "직접 보유한 Anthropic API 키와 크레딧으로 Claude를 사용해요.",

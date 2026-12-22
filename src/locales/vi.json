@@ -977,6 +977,7 @@
   "Choose photo": "Chọn ảnh",
   "Choose topics": "Chọn chủ đề",
   "Choose where the model comes from. You can connect several and switch between them; one is used at a time.": "Chọn nguồn cung cấp mô hình. Bạn có thể kết nối nhiều nguồn và chuyển đổi qua lại; mỗi lần ứng dụng dùng một mô hình.",
+  "Choose which library to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes.": "Hãy chọn thư viện để giữ. Thư viện kia sẽ bị thay thế, và một bản sao lưu của nó được lưu trước. Cho đến khi bạn chọn, không có gì thay đổi.",
   "Choosing the course size": "Chọn quy mô khóa học",
   "Circle": "Hình tròn",
   "Claude, with your own Anthropic API key and its credit.": "Claude, sử dụng khóa API Anthropic và số dư của riêng bạn.",
