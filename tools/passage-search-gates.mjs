@@ -116,6 +116,8 @@ console.log('\nthe open course first, and its weak match gives way');
         const sources = async (q) => (await buildSourceContext(topic, a, q, { native: true })).items.map(i => keyOf.get(i.content));
         ok('with a topic open, the file elsewhere that answers is still read', (await sources('When do neap tides happen compared with spring tides?'))[0] === 'b-tide');
         ok('...a turn that names nothing reads the topic', (await sources('Explain this again?'))[0] === 'a-tide');
+        addDocument('Contract.pdf', [['b-contract', 'The tenancy may continue for one more time period if the tenant still agrees to follow the rules.']], { projectId: b });
+        for (const q of ['I still do not get it', 'continue', 'one more time please', 'I do not follow']) ok(`..."${q}" reads the topic too`, (await sources(q))[0] === 'a-tide');
         ok('...and so does a question no file answers', (await sources('Who composed the Goldberg variations?'))[0] === 'a-tide');
     }
     db.prepare("UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(b);
@@ -129,6 +131,12 @@ console.log('\nthe open course first, and its weak match gives way');
 console.log('\na request in other words, and words the index cuts');
 for (const [title, passages] of Object.entries(WORDING_DOCUMENTS)) addDocument(title, passages);
 for (const [q, right] of WORDING_QUESTIONS) { const got = await found(q); ok(q, got[0] === right, got.join(', ') || 'nothing'); }
+
+ok('a short Hindi word is not every word with its first letter', String(await found('माँ का दूध क्यों ज़रूरी है?')) === 'hi-mother');
+{
+    const got = await found('Osmosis, membrane, timetable. And protons?');
+    ok('a one-word closing question leaves the rest of the message its passage', got.includes('en-osmosis') && got.includes('en-atp'), got);
+}
 
 console.log('\nthe topic earlier in the course that is not proven yet');
 {

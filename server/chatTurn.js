@@ -75,13 +75,15 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
         // The open topic's documents and its course's first: a question asked
         // inside a topic is usually about it.
         chunks = await searchDocuments(message, nodeId, projectId, limit);
-        // A short turn ("explain this again", "why?") names nothing to look for:
-        // it is about the open topic, so the topic's title is asked instead.
+        // A short turn ("explain this again", "I still don't follow") is about the
+        // open topic, so the topic's title is asked instead. One word names
+        // something only in a question ("What is osmosis?").
         const byTitle = async () => {
             const node = nodeId == null ? null : db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
             return node?.title ? searchDocuments(node.title, nodeId, projectId, limit) : [];
         };
-        const namesNothing = questionWords(message).length === 0;
+        const named = questionWords(message).length;
+        const namesNothing = !named || (named === 1 && !/[?\uFF1F\u061F]/.test(message));
         if (chunks.length === 0 && namesNothing) chunks = await byTitle();
         // Then the whole library: standing in one course does not mean the
         // question is about it, and the answer may be in another one's files.
