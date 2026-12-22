@@ -795,7 +795,10 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
 
             <SubPage id="job-models" active={active}>
                 <div id={settingTargetId('job-models')}>
-                    {aiEnabled && activeConnection && !modelFixed
+                    {/* Switched off, a connection that does not answer is not the reason. */}
+                    {!aiEnabled
+                        ? <ListSection><SettingRow label={tr("Use AI features")} control={aiSwitch} /></ListSection>
+                        : activeConnection && !modelFixed
                         ? <JobModelsSection active={active && sub === 'job-models'} />
                         : (
                             <ListSection footer={tr("Each job can have a model of its own once an AI is connected.")}>
