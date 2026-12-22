@@ -419,8 +419,8 @@ export async function writeSections(ctx, catIdx, category) {
     checkCancelled(ctx);
     send({
         phase: 'generating_elements',
-        message: `Writing topics for ${category.title}...`,
-        messageKey: 'Writing topics for "{{category}}"…',
+        message: `Writing the sections of ${category.title}...`,
+        messageKey: 'Writing the sections of “{{title}}”…',
         params: { category: category.title },
         currentCategory: category.title,
         categoryIndex: catIdx,
@@ -547,7 +547,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
         send({
             phase: 'generating_sub_elements',
             message: `Generating sub-elements for ${element.title}...`,
-            messageKey: 'Writing details for "{{title}}"…',
+            messageKey: 'Writing the topics of “{{title}}”…',
             params: { title: element.title },
             currentElement: element.title,
             currentCategory: category.title,
