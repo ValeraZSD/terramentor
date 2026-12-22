@@ -619,7 +619,7 @@ export function questionWeaknesses(question) {
  * needs two independent signals, so a stray date or constant does not bring the
  * arithmetic rule in.
  */
-export const SPEC_FENCE_RE = /^```(?:mermaid|vega-lite|vega|plot|animation|p5|scene3d|3d|scene-3d|widget|drill|smiles|svg)(?![\w-])[\s\S]*?^```/gim;
+export const SPEC_FENCE_RE = /^```(?:mermaid|vega-lite|vega|plot|animation|svg-animation|svg-anim|p5|p5-js|scene3d|3d|scene-3d|widget|drill|smiles|svg)(?![\w-])[\s\S]*?^```/gim;
 
 /** A `<Timeline>` / `<TimelineEvent …>` tag, opening or closing (see src/utils/timeline.ts). */
 const TIMELINE_TAG_RE = /<\/?timeline(?:-?event)?(\s[^<>]*)?>/gi;

@@ -497,6 +497,12 @@ for (const lang of ['scene3d', '3d', 'scene-3d']) {
     check(`a ${lang} fence is taken out before the audit reads the prose`, !lesson.replace(SPEC_FENCE_RE, '').includes('const a'));
     check(`a ${lang} fence reads back as a figure`, !specFencesForReading(lesson).includes('const a'), specFencesForReading(lesson));
 }
+// Hyphenated spellings the reader draws as an animation or a sketch stay figures too.
+for (const lang of ['p5-js', 'svg-anim', 'svg-animation']) {
+    const lesson = `Some prose.\n\n\`\`\`${lang}\nconst a = 2 * 3;\n\`\`\`\n\nMore prose.`;
+    check(`a ${lang} fence is taken out before the audit reads the prose`, !lesson.replace(SPEC_FENCE_RE, '').includes('const a'));
+    check(`a ${lang} fence reads back as a figure`, !specFencesForReading(lesson).includes('const a'), specFencesForReading(lesson));
+}
 check('a three.js fence stays code', codeLanguageIn('```threejs\nconst r = new THREE.WebGLRenderer();\n```') === 'threejs');
 check('three numbered steps read as a procedure', countsProcedure('1. Melt\n2. Whisk\n3. Cook\n'));
 check('two do not', !countsProcedure('1. Melt\n2. Whisk\n'));
