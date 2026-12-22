@@ -957,7 +957,7 @@ function planFor(el: HTMLElement, kind?: string): Step[] {
         case 'vega': return planVega(el);
         case 'plot': return planPlot(el);
         case 'smiles': return planSmiles(el);
-        case 'animation': case 'p5': case 'widget': case 'math': case 'drill': return [];
+        case 'animation': case 'p5': case 'scene3d': case 'widget': case 'math': case 'drill': return [];
     }
     if (el.querySelector('svg.marks')) return planVega(el);
     if (el.querySelector('svg.function-plot')) return planPlot(el);
