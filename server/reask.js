@@ -68,11 +68,12 @@ function questionOf(nodeId, itemRef) {
 /**
  * Answered right since, wherever it was asked: a quiz or the mastery check
  * settles a miss too. By when it was given, as a miss can arrive after the
- * answer that settled it (server/answerTime.js).
+ * answer that settled it (server/answerTime.js). Not one given with Explain
+ * pressed, which is asked and not judged.
  */
 const rightSince = (r) => !!db.prepare(`
     SELECT 1 FROM answer_log
-    WHERE item_ref = ? AND node_id = ? AND (created_at, id) > (?, ?) AND verdict = 'right' AND voided_at IS NULL
+    WHERE item_ref = ? AND node_id = ? AND (created_at, id) > (?, ?) AND verdict = 'right' AND help = 0 AND voided_at IS NULL
 `).get(r.item_ref, r.node_id, r.created_at, r.id);
 
 /**
@@ -95,7 +96,7 @@ const withQuestion = (miss) => ({ ...miss, ...questionOf(miss.nodeId, miss.itemR
 /** `openMisses` before the question's text is loaded, which a caller may not need. */
 function bareMisses({ nodeId = null, nodeIds = nodeId != null ? [nodeId] : null, projectId = null, now = new Date() } = {}) {
     const rows = db.prepare(`
-        SELECT a.id, a.uuid, a.node_id, a.item_ref, a.verdict, a.response, a.facets, a.voided_at, a.created_at,
+        SELECT a.id, a.uuid, a.node_id, a.item_ref, a.verdict, a.response, a.facets, a.help, a.voided_at, a.created_at,
                n.title, n.status, n.project_id, p.name AS project_name, p.color AS project_color,
                s.status AS slot,
                (json_extract(e.metadata, '$.ghost') IS NOT NULL AND ${SLIPPED_TOPIC}) AS slipping
@@ -113,13 +114,15 @@ function bareMisses({ nodeId = null, nodeIds = nodeId != null ? [nodeId] : null,
     const asked = new Set();
     for (const r of rows) {
         const { reaskOf, repeat } = parseJsonOrNull(r.facets) ?? {};
-        if (reaskOf) { asked.add(reaskOf); r.second = true; }
         r.repeat = repeat === true;
+        r.second = !!reaskOf;
+        if (reaskOf && !r.repeat) asked.add(reaskOf);
     }
     const judged = new Set();
     const out = [];
     for (const r of rows) {
         const key = `${r.node_id}|${r.item_ref}`;
+        if (r.verdict === 'right' && r.help) continue;
         if (r.second || !r.item_ref || r.repeat || r.voided_at || judged.has(key) || !['right', 'partly', 'wrong'].includes(r.verdict)) continue;
         judged.add(key);
         if (r.verdict === 'right' || r.slipping || r.slot === 'consumed' || asked.has(r.uuid) || rightSince(r)) continue;
