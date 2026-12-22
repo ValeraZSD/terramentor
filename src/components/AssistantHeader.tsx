@@ -50,6 +50,8 @@ export default function AssistantHeader({ status, loading, children }: {
                     </span>
                     <div ref={slotRef} className="relative min-w-0 flex-1">
                         <h2 className="font-semibold text-strong truncate leading-tight">{t("Assistant")}</h2>
+                        {/* Its line is kept while the status is read: the title does not move when the name comes. */}
+                        {!status && loading && <div aria-hidden="true" className="text-caption">&nbsp;</div>}
                         {fits && <AiModelBadge status={status} loading={loading} className="whitespace-nowrap" />}
                         {/* The line at its full length, to compare with the room. */}
                         <div aria-hidden="true" className="invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
