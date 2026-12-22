@@ -138,7 +138,9 @@ const button = (root, label) => $$(root, 'button').find(b => (b.textContent || '
 const undoButton = (doc) => doc.querySelector('button[aria-label="Undo the last rating"]');
 const ratingCalls = () => calls.filter(c => c.data.rating != null);
 const undoCalls = () => calls.filter(c => c.data.undo_answer);
-const NOT_SAVED = 'Not saved yet';
+/** What a review session says under the next card and on its summary, while ratings before it wait to be sent. */
+const KEPT = ["Your ratings aren't saved yet. You can go on.", 'Your ratings will be saved once your computer is back.'];
+const saysKept = (root) => KEPT.some(words => text(root).includes(words));
 
 const mkCards = () => [1, 2, 3].map(id => ({
     id, node_id: 1, front: `Question ${id}`, back: `Answer ${id}`, difficulty: 0,
@@ -282,10 +284,10 @@ console.log('\n--- GlobalFlashcardReview: the same rules ---');
     await key('4');
     check('a rating with no connection is kept, the session goes on, no toast',
         text(doc.body).includes('Question 2') && globalThis.__kept().filter(a => a.kind === 'rating').length === 1 && toasts.length === 0, JSON.stringify(toasts));
-    check('…and says it is not saved yet', text(doc.body).includes(NOT_SAVED), text(doc.body).slice(-300));
+    check('…and says that the ratings are still to be saved', saysKept(doc.body), text(doc.body).slice(-300));
     for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
     check('…on the summary too, with every rating kept once',
-        text(doc.body).includes('Session Complete') && text(doc.body).includes(NOT_SAVED) && globalThis.__kept().filter(a => a.kind === 'rating').length === 3,
+        text(doc.body).includes('Session Complete') && saysKept(doc.body) && globalThis.__kept().filter(a => a.kind === 'rating').length === 3,
         `${globalThis.__kept().length} kept`);
     m.unmount();
 }

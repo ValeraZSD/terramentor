@@ -43,8 +43,10 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
  * can be reached, or at the next try of one that is there and slow or failing.
  * With an answer this device could not store, the page must stay open for it.
+ * `many`: a review session, where it stands under the next card and speaks of
+ * the ratings before it.
  */
-export function KeptNote({ className = '' }: { className?: string }) {
+export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
     const { t } = useTranslation();
     const down = useServerDown();
     const onlyHere = useWaiting(waiting => waiting.some(a => isOnlyHere(a.id)));
@@ -52,9 +54,9 @@ export function KeptNote({ className = '' }: { className?: string }) {
         <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
-                {onlyHere ? t("Not saved yet. Keep this page open until it is.")
-                    : down ? t("Not saved yet. It will be saved when your computer can be reached again.")
-                        : t("Not saved yet. You can go on: it will be saved by itself.")}
+                {onlyHere ? (many ? t("Your ratings aren't saved yet. Keep this page open.") : t("Not saved yet. Keep this page open until it is."))
+                    : down ? (many ? t("Your ratings will be saved once your computer is back.") : t("Not saved yet. It will be saved when your computer can be reached again."))
+                        : (many ? t("Your ratings aren't saved yet. You can go on.") : t("Not saved yet. You can go on: it will be saved by itself."))}
             </span>
         </p>
     );
