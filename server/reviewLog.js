@@ -77,6 +77,9 @@ export function reviewValues({ before, after, now }) {
     };
 }
 
+/** The time of the review before `row`, in milliseconds, as `row` tells it; its own time when it knows of none. */
+export const reviewBefore = (row) => Date.parse(row.reviewed_at) - (row.elapsed_days ?? 0) * DAY_MS;
+
 /**
  * Record one review performed in this app. Returns its row number.
  * @param before  the flashcard row as it was BEFORE the update

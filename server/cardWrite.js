@@ -4,7 +4,7 @@
 // against a double write and turned into evidence alike.
 import db from './database.js';
 import { logScheduleEvent, writesSchedule } from './softDelete.js';
-import { hasAppReview, logReview, normalizeRating, reviewSentAs, undoLastReview, undoReview } from './reviewLog.js';
+import { hasAppReview, logReview, normalizeRating, reviewBefore, reviewSentAs, undoLastReview, undoReview } from './reviewLog.js';
 import { cameSince, removeReview } from './reviewReplay.js';
 import { recordCardEvidence } from './cardEvidence.js';
 import { cardEdited, parkedByReport } from './itemReports.js';
@@ -76,11 +76,14 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
     // An undo sends the card as it was before its rating. That copy is out of
     // date once other ratings have arrived or were taken back since it was made,
     // here or on another device. Three things tell: the rating found the card
-    // with another memory than the copy's, a review came in after that rating,
-    // or the card no longer counts one review more than the copy. Then the review
-    // is taken out of the log as it now is (server/reviewReplay.js), and the copy
-    // is used only if it is whole and its memory is the one the rating found.
-    const strange = !!taken && (stability ?? null) !== (taken.stability_before ?? null);
+    // with another stability than the copy's, or at another review; a review came
+    // in after that rating; or the card no longer counts one review more than the
+    // copy. Then the review is taken out of the log as it now is
+    // (server/reviewReplay.js), and the copy is used only if it is whole and of
+    // the card the rating found. A rating dated by a slow clock, before the review
+    // it followed, says nothing of which that was.
+    const strange = !!taken && ((stability ?? null) !== (taken.stability_before ?? null)
+        || (taken.elapsed_days > 0 && !(Math.abs(Date.parse(last_reviewed) - reviewBefore(taken)) <= 1)));
     const outdated = !!taken && (strange || cameSince(taken) || Number(review_count) !== (before.review_count ?? 0) - 1);
     const rewritten = strange || (outdated && SRS_STATE_FIELDS.some(f => body[f] === undefined));
     // The schedule is the client's arithmetic. One no scheduler could have set

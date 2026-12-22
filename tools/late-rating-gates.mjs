@@ -688,7 +688,50 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const mendedUndo = await put(mended, srsSnapshot(slip, blind.body?.last_reviewed));
     const easyAlone = expected(sound, [{ t: timeOf('open-11'), rating: EASY }]);
     const mendedOff = offFrom(mended, { ...easyAlone, card: { ...easyAlone.card, lapses: slip.lapses } });
-    check('…and before it: the rating taken back does not return with the page\'s copy', mendedUndo.status === 200 && mendedOff === null, `${mendedUndo.status} ${mendedOff}`);
+    check('…and before it: the memory of the rating taken back does not return with the page\'s copy', mendedUndo.status === 200 && mendedOff === null, `${mendedUndo.status} ${mendedOff}`);
+
+    // The same rating both times, on a card without a history: the copy has the right memory, from the review that left.
+    const pressed = card();
+    const unpressed = cardOf(pressed);
+    await rateLate(pressed, GOOD, now - 2 * HOUR, 'open-12');
+    const firstPress = cardOf(pressed);
+    await takeBack(pressed, 'open-12');
+    await rateLate(pressed, GOOD, now - HOUR, 'open-13');
+    const upon = await put(pressed, computeSrsUpdate(firstPress, 'good', new Date(now)));
+    const pressedUndo = await put(pressed, srsSnapshot(firstPress, upon.body?.last_reviewed));
+    const pressedOff = offFrom(pressed, expected(unpressed, [{ t: timeOf('open-13'), rating: GOOD }]));
+    check('…nor the time of one that was given again', pressedUndo.status === 200 && pressedOff === null, `${pressedUndo.status} ${pressedOff}`);
+
+    // A card on a learning step whose earlier reviews are in no log: the review itself says what it found.
+    const unlogged = card({ stability: 2, stability_fast: 1.5, fsrs_difficulty: 6, state: 1, learning_steps: 1, review_count: 2, last_interval: 0, last_reviewed: iso(now - 3 * DAY), next_review: iso(now - 3 * DAY + 10 * MIN) });
+    await rateLate(unlogged, AGAIN, now - 2 * HOUR, 'open-14');
+    const step = cardOf(unlogged);
+    await takeBack(unlogged, 'open-14');
+    await rateLate(unlogged, HARD, now - HOUR, 'open-15');
+    const stepBefore = cardOf(unlogged);
+    const guessed = await put(unlogged, computeSrsUpdate(step, 'good', new Date(now)));
+    const stepUndo = await put(unlogged, srsSnapshot(step, guessed.body?.last_reviewed));
+    const stepOff = FIELDS.find(f => !['learning_steps', 'next_review'].includes(f) && !near(cardOf(unlogged)[f], stepBefore[f]));
+    check('a rating leaves a card whose earlier reviews are not in the log as well', stepUndo.status === 200 && !stepOff && logOf(unlogged).length === 1 && Date.parse(cardOf(unlogged).next_review) <= Date.now(), `${stepUndo.status} ${stepOff} ${cardOf(unlogged)[stepOff]} ${cardOf(unlogged).next_review}`);
+
+    // The page's clock is five minutes behind: its rating is dated before the one it was given after.
+    for (const [what, from, copies, older] of [
+        ['which its copy of the card lacks', grown, 'stale', false], ['which its copy has', grown, 'fresh', false], ['and a third arrives', grown, 'fresh', true],
+        ['and it sends no copy', grown, 'none', false], ['on a card without a history', {}, 'none', false],
+    ]) {
+        const id = card(from);
+        const bottomed = cardOf(id);
+        await rateLate(id, copies === 'stale' ? GOOD : AGAIN, Date.now() - MIN);
+        const phoned = cardOf(id);
+        const copy = copies === 'stale' ? bottomed : phoned;
+        const slowly = await put(id, computeSrsUpdate(copy, copies === 'stale' ? 'easy' : 'hard', new Date(Date.now() - 5 * MIN)));
+        if (older) await rateLate(id, GOOD, Date.now() - 30 * DAY);
+        const undo = await put(id, copies === 'none' ? { undo_review: true, undo_of: slowly.body?.last_reviewed } : srsSnapshot(copy, slowly.body?.last_reviewed));
+        const got = cardOf(id);
+        const want = { ...phoned, review_count: phoned.review_count + (older ? 1 : 0) };
+        const wrong = FIELDS.find(f => !near(got[f] ?? null, want[f] ?? null));
+        check(`a rating dated before the one it followed leaves the card at that one, ${what}`, slowly.status === 200 && undo.status === 200 && !wrong && logOf(id).length === (older ? 2 : 1), `${slowly.status} ${slowly.text.slice(0, 90)} ${undo.status} ${wrong} ${got[wrong]} not ${want[wrong]} ${logOf(id).length}`);
+    }
 
     // The page's clock is half an hour ahead: by the times alone the older one left before the newer was given.
     const fast = card(grown);
@@ -769,8 +812,37 @@ section('11. a page or an agent that takes back its rating after an earlier one 
         await put(id, { next_review: due });
         await rateLate(id, AGAIN, now - DAY);
         const back = await put(id, srsSnapshot(copy, given.body?.last_reviewed));
-        check(`a due date set by hand after the rating stays through its undo, clock ${skew} minutes off`, back.status === 200 && cardOf(id).next_review === due && logOf(id).length === 1, `${back.status} ${cardOf(id).next_review} ${logOf(id).length}`);
+        check(`a due date set by hand after the rating stays through its undo when an older one arrived, clock ${skew} minutes off`, back.status === 200 && cardOf(id).next_review === due && logOf(id).length === 1, `${back.status} ${cardOf(id).next_review} ${logOf(id).length}`);
     }
+
+    // Set between two ratings that are both taken back by name, the newer first. A page may write its time without the milliseconds.
+    for (const [how, from, stamp] of [
+        ['', grown, iso], ['on a learning step', {}, iso], ['a time written the short way', grown, (ms) => iso(Math.floor(ms / 1000) * 1000).replace('.000Z', 'Z')],
+    ]) {
+        const id = card(from);
+        const at = stamp(now - 3 * DAY);
+        const one = { ...computeSrsUpdate(cardOf(id), 'good', new Date(at)), last_reviewed: at };
+        await put(id, one);
+        await put(id, { next_review: iso(now + 3 * DAY) });
+        const between = cardOf(id);
+        const two = computeSrsUpdate(between, 'good', new Date(now - HOUR));
+        await put(id, two);
+        // The replies were lost, and both went again under a name.
+        const [first, second] = [randomUUID(), randomUUID()];
+        await put(id, one, late(Date.parse(at), first));
+        await put(id, two, late(now - HOUR, second));
+        const back = await takeBack(id, second);
+        const same = () => FIELDS.find(f => (f === 'last_reviewed' ? Date.parse(cardOf(id)[f]) !== Date.parse(between[f]) : f !== 'review_count' && !near(cardOf(id)[f] ?? null, between[f] ?? null)));
+        const off = same();
+        check(`a due date set by hand between two ratings is back once the newer is taken back by name${how && `, ${how}`}`, back.status === 200 && !off && logOf(id).length === 1 && cardOf(id).review_count === between.review_count, `${back.status} ${off} ${cardOf(id)[off]} not ${between[off]}`);
+        const both = await takeBack(id, first);
+        check('…and stays when the older one is too', both.status === 200 && !same() && logOf(id).length === 0 && cardOf(id).review_count === between.review_count - 1, `${both.status} ${same()} ${cardOf(id).next_review}`);
+    }
+    const planned = card();
+    const dated = await put(planned, { next_review: iso(now + 12 * HOUR) });
+    await rateLate(planned, GOOD, Date.now() + 5, 'open-16');
+    await takeBack(planned, 'open-16');
+    check('a due date set on a card never reviewed is back when its first rating is taken back by name', dated.status === 200 && cardOf(planned).next_review === iso(now + 12 * HOUR) && cardOf(planned).stability === null && cardOf(planned).review_count === 0, `${dated.status} ${cardOf(planned).next_review} ${cardOf(planned).stability}`);
 
     // Started over, then rated on the clock that is behind: its reviews count from there.
     const over2 = card(grown);
@@ -780,6 +852,12 @@ section('11. a page or an agent that takes back its rating after an earlier one 
     const back2 = await put(over2, { undo_review: true, undo_of: first2.body?.last_reviewed });
     const off2 = offFrom(over2, expected(begun2, []));
     check('a card started over and rated on a slow clock has no reviews once that one is taken back', back2.status === 200 && off2 === null, `${back2.status} ${off2}`);
+    const early2 = computeSrsUpdate(cardOf(over2), 'good', new Date(now - 31 * MIN));
+    await put(over2, early2);
+    await rateLive(over2, GOOD, now - 30 * MIN);
+    await put(over2, early2, late(now, 'over-1'));
+    await takeBack(over2, 'over-1');
+    check('…and one once the older of two is', logOf(over2).length === 1 && cardOf(over2).review_count === 1, `${logOf(over2).length} ${cardOf(over2).review_count}`);
 
     // The first send was lost, and it went again under a name, dated by the server. The page knows its own stamp only.
     for (const [clock, skew] of [['ahead', 5000], ['behind', -5000]]) {

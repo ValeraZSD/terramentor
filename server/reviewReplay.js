@@ -15,11 +15,13 @@
 // point), and goes no further unless every review since links to the next and
 // the card still stands where the last one left it. A schedule set by hand or
 // by an import since, a review missing from the log, another program's reviews:
-// the schedule stands as it is, and only the log and the counters change.
+// the schedule stands as it is, and only the log and the counters change. The
+// review a card stands at can be taken back all the same, unless the schedule was
+// set on top of it: its own row says what it found.
 
 import db from './database.js';
 import { getRetention } from './decks.js';
-import { logReview, reviewValues } from './reviewLog.js';
+import { logReview, reviewBefore, reviewValues } from './reviewLog.js';
 import { CLOCK_SKEW_MS, useFittedWeights } from './scheduleBounds.js';
 import { logScheduleEvent } from './softDelete.js';
 import { CARD_STATE, SRS_STATE_FIELDS, appDifficultyFromFsrs, computeSrsUpdate } from '../src/utils/srs.ts';
@@ -33,7 +35,9 @@ const cardStmt = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id =
 const targetStmt = db.prepare('SELECT project_id FROM live_nodes WHERE id = ?');
 const setSinceStmt = db.prepare(`SELECT 1 FROM schedule_events
     WHERE card_id = ? AND kind = 'set' AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
-const setOnTopStmt = db.prepare("SELECT 1 FROM schedule_events WHERE card_id = ? AND kind = 'set' AND json_extract(schedule, '$.last_reviewed') IS ?");
+const setOnTopStmt = db.prepare(`SELECT schedule FROM schedule_events
+    WHERE card_id = ? AND kind = 'set' AND julianday(json_extract(schedule, '$.last_reviewed')) IS julianday(?)
+    ORDER BY julianday(created_at) DESC, id DESC LIMIT 1`).pluck();
 const startedOverStmt = db.prepare(`SELECT 1 FROM schedule_events
     WHERE card_id = ? AND kind = 'set' AND json_extract(schedule, '$.review_count') = 0 AND json_extract(schedule, '$.next_review') IS NULL
       AND julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?)`);
@@ -73,11 +77,13 @@ const believable = () => Date.now() + CLOCK_SKEW_MS;
 /** Was the card's schedule set without a rating after `at`? */
 const setSince = (card, at) => !!setSinceStmt.get(card.id, new Date(at).toISOString(), new Date(believable()).toISOString());
 /**
- * Was the card's schedule set without a rating since the review it stands at?
- * Such a write leaves `last_reviewed` as it was, which tells the order of the
- * two without a clock: the one that dated the review may be half an hour out.
+ * The schedule last set without a rating on a card that stood at the review of
+ * `lastReviewed` (null: at none), or null. Such a write leaves `last_reviewed`
+ * as it was, or clears it when the card is started over, which tells the order
+ * of the two without a clock: the one that dated the review may be half an hour
+ * out.
  */
-const setOnTop = (card) => !!setOnTopStmt.get(card.id, card.last_reviewed);
+const setOnTop = (cardId, lastReviewed) => JSON.parse(setOnTopStmt.get(cardId, lastReviewed) ?? 'null');
 /**
  * Was the card started over after `at`? Its counters then count from there: a
  * review given before is not in them. A due date set on a card never reviewed
@@ -123,10 +129,13 @@ function cardBefore(card, rows, k) {
     if (stateBefore(row) === CARD_STATE.new) {
         return { ...start, state: CARD_STATE.new, stability: null, stability_fast: null, fsrs_difficulty: null, review_count: 0, last_reviewed: null, next_review: null };
     }
-    // An older row keeps the days between two reviews to a tenth of a second:
-    // the review it means is taken by its own time.
-    const since = row.t - (row.elapsed_days ?? 0) * DAY_MS;
-    const last = Math.abs((rows[k - 1]?.t ?? NaN) - since) < 1000 ? rows[k - 1].t : Math.round(since);
+    // An older row keeps the days between two reviews to a tenth of a second: the
+    // review it means is taken by its own time. One dated by a slow clock, before
+    // the review it followed, keeps no days: that one is known by its memory.
+    const since = reviewBefore(row);
+    const previous = rows[k - 1];
+    const known = previous && (row.elapsed_days > 0 ? Math.abs(previous.t - since) < 1000 : same(memoryAfter(previous), memoryBefore(row)));
+    const last = known ? previous.t : Math.round(since);
     return {
         // As logged: New with a memory is what an import left, and is told apart by that memory.
         ...start, state: row.state_before ?? CARD_STATE.review, stability: row.stability_before, stability_fast: row.stability_fast_before,
@@ -238,20 +247,33 @@ export function removeReview(card, row, held = null) {
     const rows = reviewsOf(card.id);
     const i = rows.findIndex(r => r.id === row.id);
     const review = rows[i];
-    // A card still at this review was not started over after it.
-    const gone = Date.parse(card.last_reviewed) !== review.t && startedOver(card, review.t);
+    const others = rows.filter(r => r !== review);
+    // A card started over after this review is at none, or at one that began it
+    // anew. The time alone is no proof: a slow clock dates a review too early.
+    const gone = startedOver(card, review.t) && (!card.last_reviewed || rows.slice(i + 1).some(r => stateBefore(r) === CARD_STATE.new));
     const counts = gone ? { reviews: 0, lapses: 0 } : { reviews: -1, lapses: lapsed(review) ? -1 : 0 };
     let fields = {};
-    if (!setOnTop(card)) {
+    if (!setOnTop(card.id, card.last_reviewed)) {
+        const last = standsAt(card, review);
         // Nothing came between, before or after: the card as it was, to the letter.
-        if (held && i === rows.length - 1 && standsAt(card, review) && same(memoryOf(held), memoryBefore(review))) fields = held;
+        if (held && last && i === rows.length - 1 && same(memoryOf(held), memoryBefore(review))) fields = held;
         else {
-            const plan = workOut(card, rows, i, rows.filter(r => r !== review));
+            // The review a card stands at came last, whatever the clock said that dated it.
+            const inOrder = last ? [...others, review] : rows;
+            const plan = workOut(card, inOrder, inOrder.indexOf(review), others);
             if (plan) {
                 for (const p of plan.placed) rewrite(p);
-                fields = scheduleOf(plan.at);
-                if (i < rows.length - 1) delete fields.last_reviewed;
+                fields = { ...scheduleOf(plan.at), last_reviewed: last ? plan.at.last_reviewed : undefined };
                 counts.lapses = plan.lapses;
+            } else if (last) {
+                // The log does not go back far enough, and this review says what it
+                // found: all but the learning step, which starts again.
+                fields = scheduleOf(cardBefore(card, inOrder, others.length));
+            }
+            if (last) {
+                // Set by hand before this review: that is what the review found.
+                const set = setOnTop(card.id, fields.last_reviewed);
+                if (set && same(memoryOf(set), memoryOf(fields))) fields = { ...fields, ...set, last_reviewed: fields.last_reviewed };
             }
         }
     }
