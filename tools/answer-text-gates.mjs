@@ -341,7 +341,8 @@ done.`);
     const [functions, react] = ['\u0627\u0644\u062f\u0648\u0627\u0644', 'React \u0645\u0643\u062a\u0628\u0629'];
     check('...on the side most of its items read from', sideOf(`JavaScript:\n\n- ${functions}`) === 'rtl' && sideOf('1. a', 'ol') === 'ltr'
         && sideOf(`- ${react}\n- ${functions}\n- ${functions}`) === 'rtl' && sideOf(`- a\n- b\n- ${functions}`) === 'ltr');
-    check('...a formula or a number is no word: the list then takes the answer\'s side', sideOf('1. 2020\n2. 2021', 'ol') === '' && sideOf(`- $x$ ${functions}`) === 'rtl');
+    check('...a formula, code or a number is no word: the list then takes the answer\'s side', sideOf('1. 2020\n2. 2021', 'ol') === '' && sideOf(`- $x$ ${functions}`) === 'rtl'
+        && sideOf(`- \`map\` ${functions}\n- \`filter\` ${functions}`) === 'rtl');
     check('...and the answer still counts the list\'s words for its own side', !own(`- ${functions}`, 'ul').hasAttribute('dir'));
     check('a list that starts at 3 is numbered from 3', own('3. c\n4. d', 'ol')?.getAttribute('start') === '3' && !own('1. a', 'ol').hasAttribute('start'), own('3. c', 'ol')?.outerHTML);
     rmSync(mdScratch, { recursive: true, force: true });

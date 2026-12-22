@@ -2,11 +2,12 @@
 interface TextNode { type: string; value?: string; tagName?: string; properties?: { className?: unknown }; children?: TextNode[] }
 
 const LETTER = /\p{L}/u;
-const RTL_LETTER = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+const RTL_LETTER = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 
-/** The first letter of a node's text; a formula's are not words. */
+/** The first letter of a node's text. A formula's and code's are not words: both stand apart from the line's own direction (index.css). */
 function firstLetter(node: TextNode): string | undefined {
     if (node.type === 'text') return LETTER.exec(node.value ?? '')?.[0];
+    if (node.tagName === 'code' || node.tagName === 'pre') return undefined;
     if ([node.properties?.className].flat().some(c => String(c).startsWith('katex'))) return undefined;
     for (const child of node.children ?? []) {
         const letter = firstLetter(child);
