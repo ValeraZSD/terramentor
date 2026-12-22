@@ -124,15 +124,16 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         <span className="min-w-0 break-words">
                             <span className="text-slate-600 dark:text-slate-300">{verb}</span>
                             {' '}
-                            {/* The dot and the count with its word wrap as one
-                                (never "· 7" ending a line and "wrong answers"
-                                starting the next), and the mark wraps with
-                                whatever ends the row, never alone. */}
+                            {/* The count and its word wrap as one (never "7"
+                                ending a line and "wrong answers" starting the
+                                next), and the mark wraps with whatever ends the
+                                row, never alone. A colon, which stays with the
+                                name: a dot between them began the next line. */}
                             {outcome ? (
                                 <>
-                                    <span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>
+                                    <span className="text-slate-500 dark:text-slate-400">“{quoted}”:</span>
                                     {' '}
-                                    <span className="whitespace-nowrap">· {outcome}{mark}</span>
+                                    <span className="whitespace-nowrap">{outcome}{mark}</span>
                                 </>
                             ) : (
                                 <span className="text-slate-500 dark:text-slate-400">
