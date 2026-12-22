@@ -18,6 +18,13 @@ import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
  */
 const STACK_BELOW_REM = 28;
 
+/**
+ * Cards this page has already drawn once. The feed keeps its cards while the
+ * learner is on another screen, so coming back draws the same facts again, and
+ * the topic may have been proven, closed or its answer reported since.
+ */
+const DRAWN = new WeakSet<FeedCheckpointCard>();
+
 interface Props {
     card: FeedCheckpointCard;
     done: boolean;
@@ -61,7 +68,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     // buttons, which tell this card nothing. So does the evidence view, where
     // a reported question leaves the score.
     const gateOnHere = useStore(s => s.masteryGate.isOpen && s.masteryGate.nodeId === composed.nodeId);
-    const [asked, setAsked] = useState(0);
+    const [asked, setAsked] = useState(() => (DRAWN.has(composed) ? 1 : 0));
+    useEffect(() => { DRAWN.add(composed); }, [composed]);
     const askAgain = () => setAsked(n => n + 1);
     const gateWasOnHere = useRef(false);
     useEffect(() => {
@@ -233,9 +241,9 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                 )}
             </div>
 
-            {/* Keyed: an alert is announced when it appears, not when a status turns into one. */}
+            {/* Keyed by role: an alert is announced when it appears, a status when its text changes. */}
             <p
-                key={end.tone}
+                key={end.tone === 'warning' ? 'alert' : 'status'}
                 data-topic-end={state}
                 role={end.tone === 'warning' ? 'alert' : 'status'}
                 className={`flex items-start gap-2 text-body font-medium ${end.tone === 'success' ? 'text-success' : end.tone === 'warning' ? 'text-warning' : 'text-strong'}`}

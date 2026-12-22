@@ -15,7 +15,8 @@
 //   1. a card nobody has answered on yet does not ask (no request per card);
 //   2. a card marked done asks the server for its facts again, and says what
 //      they prove;
-//   3. a drill round played above it is asked about once its write resolved.
+//   3. a drill round played above it is asked about once its write resolved;
+//   4. a card drawn again after another screen asks again, done or not.
 //
 // The paper exercise card beside it in the feed (Retake opens the file picker;
 // the worked solution stays on screen after a self-mark) is mounted the same
@@ -176,6 +177,31 @@ if (CheckpointCard) {
     globalThis.__api = undefined;
 } else ok('the card bundles and mounts', false);
 
+// The feed keeps its cards while another screen is open. Coming back mounts the
+// same card anew, and what it was composed with may be untrue by then.
+if (CheckpointCard) {
+    const asked = [];
+    globalThis.__api = { getCheckpointFacts: (id) => { asked.push(id); return Promise.resolve({ ...afterCheck, eligible: false, nodeStatus: 'in_progress' }); } };
+    const card = { ...composed, key: 'checkpoint-65', nodeId: 65, eligible: true };
+    const visit = async () => {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const r = createRoot(host);
+        await act(() => r.render(h(CheckpointCard, { card, done: false, onDone() { } })));
+        await settle();
+        const text = said(host);
+        await act(() => r.unmount());
+        host.remove();
+        return text;
+    };
+    const first = await visit();
+    ok('first drawn: the composed facts, and no request', first === 'Your answers prove you know this topic.' && asked.length === 0, `${first}, ${asked.length} request(s)`);
+    const second = await visit();
+    ok('drawn again after another screen: it asks, and drops a proof that is gone',
+        asked.length > 0 && second === 'To finish this topic, pass its mastery check, a short test.', `${second}, ${asked.length} request(s)`);
+    globalThis.__api = undefined;
+}
+
 // 3. A drill round played in a lesson above the card changes what the card
 //    says: once its write resolved (not before), the card asks again.
 if (CheckpointCard && DrillModal) {
@@ -194,7 +220,7 @@ if (CheckpointCard && DrillModal) {
     await act(() => r.render(h(CheckpointCard, { card, done: false, onDone() { } })));
     await settle();
     const spec = { nodeId: 64, key: 'drill-1', modes: ['choice'], items: [] };
-    await act(() => r.render(h('div', null, h(CheckpointCard, { card, done: false, onDone() { } }), h(DrillModal, { spec, onClose() { } }))));
+    await act(() => r.render(h('div', null, h(CheckpointCard, { card: { ...card }, done: false, onDone() { } }), h(DrillModal, { spec, onClose() { } }))));
     await settle();
     ok('a drill round is written, and the card does not ask before the write resolved', typeof saveDrill === 'function' && asked.length === 0, `${asked.length} request(s)`);
     await act(async () => { saveDrill?.({ mastery_score: 0.99 }); });
