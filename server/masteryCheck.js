@@ -4,6 +4,7 @@
 // One body, so a check taken in Claude's window is the same evidence, the same
 // pass bar and the same "written once" as one taken in the app.
 import db, { NOW_ISO } from './database.js';
+import { answerIso, answerSql } from './answerTime.js';
 import { MIN_GATE_QUESTIONS, recordOnce, updateMasteryFromAttempt } from './mastery.js';
 import { logAsked } from './questionLog.js';
 import { provenSitting } from './questionTrust.js';
@@ -68,10 +69,10 @@ let completeStmt = null;
 let statusStmt = null;
 const completeProvenTopic = (nodeId) => {
     completeStmt ??= db.prepare(`
-        UPDATE nodes SET status = 'completed', completed_at = ${NOW_ISO}, updated_at = ${NOW_ISO}
+        UPDATE nodes SET status = 'completed', completed_at = ?, updated_at = ${NOW_ISO}
         WHERE id IN (SELECT n.id FROM live_nodes n WHERE n.id = ? AND n.status != 'completed' AND ${WORK_LEAF})
     `);
-    completeStmt.run(nodeId);
+    completeStmt.run(answerIso(), nodeId);
 };
 const topicStatus = (nodeId) => (statusStmt ??= db.prepare('SELECT status FROM live_nodes nodes WHERE id = ?')).get(nodeId)?.status;
 
@@ -131,8 +132,8 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         try {
             const quiz = db.prepare('SELECT id FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id DESC LIMIT 1').get(nodeId);
             if (quiz) {
-                db.prepare('INSERT INTO quiz_attempts (quiz_id, score, total, answers) VALUES (?, ?, ?, ?)')
-                    .run(quiz.id, score, total, JSON.stringify({ source: 'mastery_check' }));
+                db.prepare('INSERT INTO quiz_attempts (quiz_id, score, total, answers, created_at) VALUES (?, ?, ?, ?, ?)')
+                    .run(quiz.id, score, total, JSON.stringify({ source: 'mastery_check' }), answerSql());
             }
         } catch (e) {
             console.error('[mastery-check] failed to record quiz attempt:', e.message);
