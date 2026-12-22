@@ -78,7 +78,7 @@ export default function DeckBar({ totals, matureDays }: { totals: DeckData['tota
                         <dd className={`mt-0.5 text-lg font-semibold tabular-nums ${s.text}`}>
                             {fmt(totals[s.key] ?? 0)}
                         </dd>
-                        <dd className="text-2xs leading-tight text-slate-500 dark:text-slate-400">
+                        <dd className="text-caption leading-tight text-muted">
                             {s.key === 'mature' ? t("{{matureDays}}+ days between reviews", { matureDays }) : t(s.hint)}
                         </dd>
                     </div>
