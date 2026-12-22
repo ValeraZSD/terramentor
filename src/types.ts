@@ -3069,10 +3069,12 @@ export interface SyncState {
     /** Other computers sync with this library: it is a server, not a computer that connects. */
     isMaster?: boolean;
     connection?: { url: string; host: string; label: string | null; name: string; connectedAt: string } | null;
-    handover?: { page: string; host: string; startedAt: number; expiresAt: number } | null;
+    /** `page` is null for a reader that is not on the computer: only its own browser can use it. */
+    handover?: { page: string | null; host: string; startedAt: number; expiresAt: number } | null;
     connectError?: SyncConnectError | null;
     choice?: { here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean } | null;
-    firstCopy?: { way: 'up' | 'down'; up: { left: number; total: number }; down: { done: number; total: number } } | null;
+    /** `replacing`: this computer's own library is still here, and goes once the copy is whole. `files`: the rows are done, stored files follow. */
+    firstCopy?: { way: 'up' | 'down'; replacing?: boolean; files?: boolean; up: { left: number; total: number }; down: { done: number; total: number } } | null;
     lastRound?: { at: number; sent: number; accepted: number; merged: number; refused: number; held: number; pulled: number; applied: number; waiting: number; filesUp: number; filesDown: number } | null;
     /** Rounds that brought rows from the account since the app started: moves whenever the library changed. */
     changes?: number;

@@ -170,7 +170,7 @@ export default function App() {
     if (isOpenRouterReturn()) return <RouteChunk name={k("Connect OpenRouter")} load={importOpenRouterReturn} />;
     // A computer connecting to this library opened its page here: it is about
     // that computer, whatever this library's own welcome still has to ask.
-    if (isSyncConnectPage()) return <RouteChunk name={k("Connect this computer")} load={importSyncConnectPage} />;
+    if (isSyncConnectPage()) return <><RouteChunk name={k("Connect this computer")} load={importSyncConnectPage} /><PasswordAgainDialog /></>;
     // A new library is set up before the app is shown; until the settings say
     // which it is, nothing is drawn rather than the wrong one (store `welcome`).
     if (welcome === 'unknown') return null;

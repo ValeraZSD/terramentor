@@ -61,7 +61,8 @@ function schedule() {
 
 /**
  * Rounds that brought changes: the open screens read the library again (the
- * course list, the open course's outline, plan and dashboard). Counted by the
+ * course list, the library's settings, the open course's outline, plan and
+ * dashboard, the open topic's resources). Counted by the
  * computer (`changes`), so rounds between two reads (a hidden window reads
  * nothing) still count, and the first round after this screen's first read
  * does too; the first read itself is what the screens already show.
@@ -73,7 +74,10 @@ function noticeRound(s: SyncState) {
     seenChanges = n;
     if (before == null || n === before) return;
     void useStore.getState().loadProjects({ silent: true });
-    if (useStore.getState().currentProjectId) void refreshCourse().catch(() => undefined);
+    const { currentProjectId, selectedNodeId, loadSettings, loadResources } = useStore.getState();
+    void loadSettings();
+    if (currentProjectId) void refreshCourse().catch(() => undefined);
+    if (selectedNodeId != null) void loadResources(selectedNodeId).catch(() => undefined);
     window.dispatchEvent(new Event(EVIDENCE_CHANGED));
 }
 

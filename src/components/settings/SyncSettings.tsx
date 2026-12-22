@@ -90,7 +90,9 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     };
 
     // A connect refused at the click is about that click: it goes when the state moves on.
-    useEffect(() => { if (phase !== 'off') setRefusal(null); }, [phase]);
+    // "Connect again" is pressed on a removed computer, which stays removed until it works.
+    const connectable = phase === 'off' || phase === 'removed';
+    useEffect(() => { if (!connectable) setRefusal(null); }, [connectable]);
 
     if (state.isMaster) {
         return (
@@ -179,9 +181,14 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                     // one thing made readers wonder how they differ.
                     <SettingRow
                         label={t("Finish in your browser")}
-                        detail={<p>{t("Sign in or create an account at {{host}}, then press Connect this computer. Your browser did not open? Press Open the page.", { host: state.handover.host })}</p>}
+                        detail={<p>{state.handover.page
+                            ? t("Sign in or create an account at {{host}}, then press Connect this computer. Your browser did not open? Press Open the page.", { host: state.handover.host })
+                            // Read on a phone: the page is open on the computer, and only its browser can end this.
+                            : t("Turn sync on at the computer itself: its browser opens for the sign-in.")}</p>}
                         alignTop
-                        control={<ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>}
+                        control={state.handover.page
+                            ? <ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>
+                            : null}
                     />
                 )}
 
@@ -196,11 +203,13 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                 {connected && phase !== 'choose' && phase !== 'copying' && (
                     <StatusRow state={state} host={host} locale={locale} press={press} pending={pending}
                         onNow={() => void syncNow()} onConnect={() => void connect()} canConnect={canConnect}
-                        onUpdates={() => navigate('/settings#library')} />
+                        onUpdates={() => navigate('/settings#library')}
+                        problem={phase === 'removed' && pending !== 'connect'
+                            ? <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} /> : null} />
                 )}
 
                 {/* Not while the first copy runs (half a library), nor offline (a press that can only fail). */}
-                {connected && state.connection && !['choose', 'copying', 'offline'].includes(phase) && (
+                {connected && state.connection && !state.firstCopy && !['choose', 'copying', 'offline'].includes(phase) && (
                     <SettingRow
                         label={t("Your library online")}
                         // What a person came for: the cards on the phone. Nothing said how.
@@ -237,8 +246,11 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
             >
                 <div className="space-y-3 text-slate-700 dark:text-slate-300">
                     {/* A first copy cut short leaves part of the library on the side it was going
-                        to: the account was replaced, or this computer emptied, before it began. */}
-                    {state.firstCopy?.way === 'up' ? (
+                        to, unless it takes the place of this computer's: that one stays
+                        until the whole copy is here (server/syncDevice.js replaceRound). */}
+                    {state.firstCopy?.replacing ? (
+                        <p>{t("The library from your account is not here yet. This computer's library is as it was.")}</p>
+                    ) : state.firstCopy?.way === 'up' ? (
                         <p>{t("Putting your library online is not finished: your account at {{host}} holds only part of it. This computer keeps the whole library.", { host })}</p>
                     ) : state.firstCopy?.way === 'down' ? (
                         <p>{state.backup
@@ -393,6 +405,8 @@ function ChooseRows({ choice, host, disabled, onChoose }: {
                 alignTop
                 detail={<>
                     <p><Counts counts={choice.there} /></p>
+                    {choice.there.courses === 0 && choice.there.cards === 0
+                        && <p className="mt-0.5">{t("It holds nothing yet. The other computer may still be sending its library.")}</p>}
                     <p className="mt-0.5">{t("Keeping this one replaces this computer's library; a backup of that one is saved on this computer.")}</p>
                 </>}
                 control={<Button disabled={disabled} onClick={() => onChoose('account')}>{t("Keep the account's library")}</Button>}
@@ -425,24 +439,30 @@ function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; 
     return (
         <div className="px-4 py-3" role="status">
             <p className="font-medium text-slate-900 dark:text-white">{label}</p>
-            <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0} minVisible={3} label={label} />
+            <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0 || !!copy.files} minVisible={3} label={label} />
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-                {percent ? t("{{percent}} done", { percent }) : t("Starting…")}
-                {' · '}{t("You can keep using Terramentor meanwhile.")}
+                {copy.files ? t("Copying the files…") : percent ? t("{{percent}} done", { percent }) : t("Starting…")}
+                {!copy.replacing && <>{' · '}{t("You can keep using Terramentor meanwhile.")}</>}
             </p>
+            {copy.replacing && <SettingNote className="mt-1">{t("This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.")}</SettingNote>}
         </div>
     );
 }
 
-function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onConnect, onUpdates }: {
+function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onConnect, onUpdates, problem }: {
     state: SyncState; host: string; locale: string; press: boolean; pending: Pending; canConnect: boolean;
     onNow: () => void; onConnect: () => void; onUpdates: () => void;
+    /** Why the last "Connect again" did not work. */
+    problem: React.ReactNode;
 }) {
     const { t } = useTranslation();
     const phase = state.phase;
     const last = state.lastRound?.at ? t("Last synced {{when}}.", { when: ago(state.lastRound.at, locale, (key) => t(key)) }) : null;
     const next = state.retryAt ? t("Next try at {{time}}.", { time: clock(state.retryAt, locale) }) : null;
     const tryNow = press ? <Button onClick={onNow} busy={pending === 'now'}>{t("Try now")}</Button> : null;
+
+    // Cut short, a first copy is what the person waits for, not their changes.
+    const resumes = state.firstCopy ? t("The first copy goes on from where it stopped.") : null;
 
     if (phase === 'removed') {
         // Connecting again to the same account goes on where it stopped: the
@@ -451,7 +471,7 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
         return (
             <SettingRow
                 label={<Status tone="bad">{t("This computer was removed from your account")}</Status>}
-                detail={<p>{t("It was removed in your account, on the website or on another of your devices. Nothing here was deleted, and changes made here since are kept. Connect again and they go up.")}</p>}
+                detail={<>{problem}<p>{t("It was removed in your account, on the website or on another of your devices. Nothing here was deleted, and changes made here since are kept. Connect again and they go up.")}</p></>}
                 alignTop
                 control={canConnect ? <Button variant="primary" busy={pending === 'connect'} onClick={onConnect}>{t("Connect again")}</Button> : null}
             />
@@ -462,9 +482,9 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
         return (
             <SettingRow
                 label={<Status tone="idle">{later ? t("{{host}} is busy", { host }) : t("Offline")}</Status>}
-                detail={<p>{[later
+                detail={<p>{[resumes ?? (later
                     ? t("Your changes are kept on this computer and go up when it answers again.")
-                    : t("Your changes are kept on this computer and go up when the connection is back."), next].filter(Boolean).join(' ')}</p>}
+                    : t("Your changes are kept on this computer and go up when the connection is back.")), next].filter(Boolean).join(' ')}</p>}
                 alignTop
                 control={tryNow}
             />
@@ -499,7 +519,7 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
                 label={<Status tone="bad">{t("Sync did not finish")}</Status>}
                 detail={<p>{[theirs
                     ? t("{{host}} answered with an error. Your changes are kept on this computer.", { host })
-                    : t("Something went wrong on the way to {{host}}. Your changes are kept on this computer.", { host }), next].filter(Boolean).join(' ')}</p>}
+                    : t("Something went wrong on the way to {{host}}. Your changes are kept on this computer.", { host }), resumes, next].filter(Boolean).join(' ')}</p>}
                 alignTop
                 control={tryNow}
             />
@@ -637,8 +657,8 @@ function BackupRow({ backup, locale, onComputer }: { backup: { file: string; at:
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     // No file name: every reader called it noise, and at a phone's width it
-    // took four lines on every screen. The folder holds one before-sync copy
-    // (server/syncLibrary.js `backupLibrary`), and its name says what it is.
+    // took four lines on every screen. The folder holds the newest three
+    // before-sync copies (server/syncLibrary.js `backupLibrary`), each named by its time.
     return (
         <SettingRow
             label={t("Backup before syncing")}
@@ -660,7 +680,8 @@ const TABLE_WORD: Record<string, string> = {
 };
 /** A kept field under the name its editor gives it (server/syncDriver.js `WRITTEN_COLUMNS`). */
 const FIELD_WORD: Record<string, string> = {
-    name: k("Name"), title: k("Title"), part_title: k("Title"), front: k("Front"), back: k("Back"),
+    // A card's two sides as its editor names them: "Back" is the word of a Back button in most languages.
+    name: k("Title"), title: k("Title"), part_title: k("Title"), front: k("Question"), back: k("Answer"),
     description: k("Description"), summary: k("Summary"), notes: k("My notes"), content: k("Text"), url: k("Link"),
 };
 const KEPT_REASON: Record<string, string> = {
@@ -673,6 +694,7 @@ const KEPT_REASON: Record<string, string> = {
 /** Versions the account did not take, kept here so nothing is lost. */
 function KeptList({ active, press, count, locale }: { active: boolean; press: boolean; count: number; locale: string }) {
     const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
     const [items, setItems] = useState<SyncKeptItem[] | null>(null);
     // A list that did not load is not an empty list: the section stays, with Try again.
     const [failed, setFailed] = useState(false);
@@ -692,7 +714,7 @@ function KeptList({ active, press, count, locale }: { active: boolean; press: bo
     const dismiss = async (id: number) => {
         setGone(s => new Set(s).add(id));
         let done = false;
-        try { await api.forgetSyncKept(id); done = true; } catch { /* it stays listed */ }
+        try { await api.forgetSyncKept(id); done = true; } catch { addToast('error', t("That did not go through. Try again.")); }
         if (done) setItems(list => list?.filter(i => i.id !== id) ?? list);
         setGone(s => { const n = new Set(s); n.delete(id); return n; });
         void refreshSyncState();

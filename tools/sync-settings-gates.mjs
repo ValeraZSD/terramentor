@@ -48,7 +48,9 @@ try {
             contents: `
                 import SyncSettings from './src/components/settings/SyncSettings';
                 import SyncConnectPage from './src/components/SyncConnectPage';
+                import DetailPanel from './src/components/DetailPanel';
                 import { sectionShown } from './src/components/settings/sections';
+                import { useStore } from './src/store';
                 import { go } from './src/utils/syncConnectPage';
                 import { MemoryRouter } from 'react-router-dom';
                 import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
@@ -56,10 +58,10 @@ try {
                 go.reload = () => { window.__reloaded = (window.__reloaded ?? 0) + 1; };
                 const mount = (el, what) => {
                     const r = createRoot(el);
-                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : h(SyncSettings, { active: true }))));
+                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : what === 'topic' ? h(DetailPanel) : h(SyncSettings, { active: true }))));
                     return r;
                 };
-                window.__gate = { mount, act, sectionShown };`,
+                window.__gate = { mount, act, sectionShown, useStore, toasts: () => useStore.getState().toasts.map(t => t.message) };`,
             resolveDir: root, loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -255,6 +257,41 @@ if (bundle) {
         s.close();
     }
 
+    section('"Connect again" on a removed computer: a connect that failed says why there too');
+    {
+        const WORDS = `${HOST} cannot be reached right now, so nothing was changed. Try again in a few minutes.`;
+        const s = await show('sync', { [STATE]: on({ phase: 'removed' }), 'POST /api/sync-client/connect': { refused: 'unreachable' } });
+        check('nothing is said before the press', !/cannot be reached/.test(s.text()), s.text());
+        await s.press(s.button('Connect again'));
+        check('refused at the press: said, above what happened to the changes', s.text().includes(WORDS)
+            && s.text().indexOf(WORDS) < s.text().indexOf('It was removed in your account'), s.text());
+        check('…and Connect again is still there', s.button('Connect again')?.disabled === false);
+        s.close();
+        const late = await show('sync', { [STATE]: on({ phase: 'removed', connectError: 'expired' }) });
+        check('the browser came back too late: said', late.text().includes('Connecting took too long, so it stopped.'), late.text());
+        late.close();
+    }
+
+    section('read away from the computer while its browser is open: no page to open');
+    {
+        // The server leaves the address out for every reader but the computer.
+        const s = await show('sync', { [STATE]: { ...base, onComputer: false, phase: 'waiting', handover: { page: null, host: HOST, startedAt: NOW, expiresAt: NOW + 1_800_000 } } });
+        check('it says where it is finished', s.text().includes('Finish in your browser') && s.text().includes('Turn sync on at the computer itself: its browser opens for the sign-in.'), s.text());
+        check('…with no "Open the page", which could not work here', !s.button('Open the page') && !s.text().includes('Press Open the page'), s.text());
+        s.close();
+    }
+
+    section('the account replaced from another computer, and empty so far');
+    {
+        const NOTE = 'It holds nothing yet. The other computer may still be sending its library.';
+        const s = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(0, 0, 0), replaced: true } } });
+        check('the empty side says why it may be empty', s.text().includes(NOTE), s.text());
+        s.close();
+        const full = await show('sync', { [STATE]: { ...base, phase: 'choose', connection, choice: { here: counts(1, 4, 1), there: counts(2, 4, 1), replaced: true } } });
+        check('…a full one does not', !full.text().includes(NOTE), full.text());
+        full.close();
+    }
+
     section('not on the computer: the switch is the computer\'s');
     {
         const s = await show('sync', { [STATE]: { ...base, onComputer: false, mayPress: true } });
@@ -339,6 +376,33 @@ if (bundle) {
         const near = await show('sync', { [STATE]: { ...base, phase: 'copying', connection, firstCopy: { way: 'down', up: { left: 0, total: 0 }, down: { done: 999, total: 1000 } } } });
         check('…999 of 1000 reads 99%, never 100% while it still copies', /99% done/.test(near.text()) && !/100%/.test(near.text()), near.text());
         near.close();
+    }
+
+    section('the first copy: files after the rows, and a library that waits to be replaced');
+    {
+        const copy = (more, state = {}) => ({ ...base, phase: 'copying', connection, firstCopy: { way: 'down', replacing: false, files: false, up: { left: 0, total: 0 }, down: { done: 40, total: 100 }, ...more }, ...state });
+        // Every row done, a gigabyte of files to go: "100% done" stood there for the whole of it.
+        const files = await show('sync', { [STATE]: copy({ way: 'up', files: true, up: { left: 0, total: 100 } }) });
+        const bar = files.q('[role="progressbar"]')[0];
+        check('files on their way: said so, no share and no full bar', files.text().includes('Copying the files…') && !/% done/.test(files.text()) && !bar?.hasAttribute('aria-valuenow'), `${files.text()} ${bar?.outerHTML.slice(0, 160)}`);
+        files.close();
+        const KEEP = "This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.";
+        const r = await show('sync', { [STATE]: copy({ replacing: true }) });
+        check('replacing: this library stays until then, and what a change made now is worth', r.text().includes(KEEP) && r.text().includes('40% done'), r.text());
+        check('…and never the plain "keep using it"', !r.text().includes('You can keep using Terramentor meanwhile'), r.text());
+        await r.press(r.sw());
+        const says = r.dialog()?.textContent ?? '';
+        check('…turning it off then: this library is as it was, not half a copy', says.includes("The library from your account is not here yet. This computer's library is as it was.") && !says.includes('holds only part of it'), says);
+        r.close();
+        const plain = await show('sync', { [STATE]: copy({}) });
+        check('a computer that held nothing: no such note', !plain.text().includes(KEEP), plain.text());
+        plain.close();
+        for (const [phase, more] of [['offline', { offline: 'offline' }], ['error', { error: { kind: 'failed', status: null } }]]) {
+            const s = await show('sync', { [STATE]: copy({}, { phase, ...more }) });
+            check(`cut short, ${phase}: the copy goes on from there`, s.text().includes('The first copy goes on from where it stopped.'), s.text());
+            check('…and half a library is not offered to open', !s.text().includes('Your library online') && !s.button('Open'), s.text());
+            s.close();
+        }
     }
 
     section('syncing: blue, under way, not a warning');
@@ -626,8 +690,14 @@ if (bundle) {
         check('an item with no title names its kind once', meta.some(m => m.startsWith('Its course or topic was deleted on another device'))
             && !meta.some(m => m.startsWith('Topic · ')), meta.join(' | '));
         check('the kept text can be read', /What makes ATP\?/.test(s.text()));
-        check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Front', s.q('dt').map(d => d.textContent).join('|'));
-        const dismiss = s.q('button').filter(b => b.textContent.trim() === 'Dismiss');
+        check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Question', s.q('dt').map(d => d.textContent).join('|'));
+        // Refused by the computer: the item comes back, and the screen says so.
+        const dismissals = () => s.q('button').filter(b => b.textContent.trim() === 'Dismiss');
+        routes['DELETE /api/sync-client/kept/8'] = { status: 500, body: { error: 'locked' } };
+        await s.press(dismissals()[1]);
+        check('a Dismiss that failed leaves the item and says it did not go through',
+            dismissals().length === 2 && s.w.__gate.toasts().some(m => m.includes('That did not go through')), JSON.stringify(s.w.__gate.toasts()));
+        const dismiss = dismissals();
         check('a Dismiss per item', dismiss.length === 2, String(dismiss.length));
         // As the computer answers once the item is forgotten.
         routes[STATE] = on({ kept: 1 });
@@ -680,6 +750,42 @@ if (bundle) {
         check('…a later read after rows came reloads the courses, even when the newest round was empty', s.sent('GET', '/api/projects').length === 1);
         await s.press(s.button('Sync now'));
         check('…and the same count again reloads nothing', s.sent('GET', '/api/projects').length === 1);
+        // Settings travel too, and so do the open topic's resources: saving from
+        // a settings screen that still shows the old value would send it back.
+        s.w.__gate.useStore.setState({ selectedNodeId: 7 });
+        const before = [s.sent('GET', '/api/settings').length, s.sent('GET', '/api/nodes/7/resources').length];
+        routes[STATE] = on({ changes: 4 });
+        await s.press(s.button('Sync now'));
+        check('…rows that came read the settings and the open topic\'s resources again',
+            [s.sent('GET', '/api/settings').length - before[0], s.sent('GET', '/api/nodes/7/resources').length - before[1]].join() === '1,1', JSON.stringify(s.calls.map(c => c.path)));
+        s.close();
+    }
+
+    section('a topic renamed on another computer while it is open here');
+    {
+        const s = await show('topic', {});
+        const { useStore, act } = s.w.__gate;
+        const topic = (title) => ({ id: 7, project_id: 1, parent_id: null, title, status: 'not_started', is_note: 0, position: 0, children: [], cards: 0 });
+        const put = async (title) => { await act(async () => { useStore.setState({ tree: [topic(title)], selectedNodeId: 7, currentProjectId: 1 }); }); await s.flush(); };
+        const writes = [];
+        useStore.setState({ updateNode: async (id, u) => { writes.push(u); } });
+        const name = () => s.q('button[data-row="title"]')[0];
+        const field = () => s.q('input[aria-label="Topic title"]')[0];
+        const leave = async () => { await act(async () => { field().dispatchEvent(new s.w.FocusEvent('focusout', { bubbles: true })); }); await s.flush(); };
+        await put('Waves');
+        await put('Waves and sound');
+        await s.press(name());
+        check('the field opens on the name as it is now', field()?.value === 'Waves and sound', field()?.value);
+        await leave();
+        check('…and leaving it untouched writes nothing', writes.length === 0, JSON.stringify(writes));
+        await s.press(name());
+        await put('Waves, sound and light');
+        await leave();
+        check('renamed there while the field is open and untouched here: the old name is not written back', writes.length === 0, JSON.stringify(writes));
+        await s.press(name());
+        await s.type(field(), 'Oscillations');
+        await leave();
+        check('a name typed here is written', writes.length === 1 && writes[0].title === 'Oscillations', JSON.stringify(writes));
         s.close();
     }
 

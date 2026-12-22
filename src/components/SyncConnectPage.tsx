@@ -35,6 +35,13 @@ export default function SyncConnectPage() {
         return () => { live = false; };
     }, [ask]);
 
+    // Back from the computer's page: the browser shows this one as it was left, a button still turning.
+    useEffect(() => {
+        const shown = (e: PageTransitionEvent) => { if (e.persisted) setPending(null); };
+        window.addEventListener('pageshow', shown);
+        return () => window.removeEventListener('pageshow', shown);
+    }, []);
+
     const cancel = () => {
         if (!ask) return;
         setPending('cancel');
