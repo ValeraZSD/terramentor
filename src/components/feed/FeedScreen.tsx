@@ -1,9 +1,9 @@
-import type { ComponentProps } from 'react';
+import { useEffect, type ComponentProps } from 'react';
 import { useStore } from '../../store';
 import { ChunkFailure } from '../RouteChunk';
 import BuildingFeed from './BuildingFeed';
 import FeedView from './FeedView';
-import { useCardCode } from './feedCards';
+import { cardCode, useCardCode } from './feedCards';
 
 /**
  * The stream, once it can be drawn: `FeedView` with cards on it is mounted only
@@ -17,6 +17,10 @@ import { useCardCode } from './feedCards';
  */
 export default function FeedScreen(props: ComponentProps<typeof FeedView>) {
     const { waiting, error } = useCardCode(useStore(s => s.feedCards));
+    // With a course there will be cards: their code comes beside the stream
+    // rather than after it.
+    const hasCourse = useStore(s => s.projects.length > 0);
+    useEffect(() => { if (hasCourse) void cardCode.preload(); }, [hasCourse]);
     if (error) return <ChunkFailure error={error} />;
     if (waiting) return <BuildingFeed />;
     return <FeedView {...props} />;
