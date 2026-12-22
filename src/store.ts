@@ -1532,7 +1532,7 @@ async function refreshCourse() {
     await refreshNodes();
     if (!currentProjectId) return;
     const project = projects.find(p => p.id === currentProjectId);
-    if (project?.start_date && project?.deadline) loadPaceData(currentProjectId);
+    if (project?.deadline) loadPaceData(currentProjectId);
     loadDashboard(currentProjectId);
 }
 
@@ -1729,7 +1729,7 @@ export const useStore = create<AppState>((set, get) => ({
                     get().addToast('success', i18n.t('"{{title}}" completed', { title: gate.nodeTitle }));
                 }
                 const project = get().projects.find(p => p.id === gate.projectId);
-                if (project?.start_date && project?.deadline) get().loadPaceData(gate.projectId!);
+                if (project?.deadline) get().loadPaceData(gate.projectId!);
                 get().loadDashboard(gate.projectId!);
             } else {
                 get().addToast('success', i18n.t('"{{title}}" completed', { title: gate.nodeTitle }));
@@ -3306,7 +3306,7 @@ export const useStore = create<AppState>((set, get) => ({
             const projectId = get().currentProjectId;
             if (projectId) {
                 const project = get().projects.find(p => p.id === projectId);
-                if (project?.start_date && project?.deadline) {
+                if (project?.deadline) {
                     get().loadPaceData(projectId);
                 }
                 get().loadDashboard(projectId);
@@ -3343,7 +3343,7 @@ export const useStore = create<AppState>((set, get) => ({
             const projectId = get().currentProjectId;
             if (projectId) {
                 const project = get().projects.find(p => p.id === projectId);
-                if (project?.start_date && project?.deadline) get().loadPaceData(projectId);
+                if (project?.deadline) get().loadPaceData(projectId);
                 get().loadDashboard(projectId);
             }
             get().addToast('info', i18n.t('Marked as skipped'), i18n.t('Counted apart from the topics you completed.'));

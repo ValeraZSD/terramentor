@@ -93,7 +93,8 @@ export function ActivitySplit({ byActivity }: { byActivity: StudyTimeByActivity 
 }
 
 /** A day's bar says something from a minute of study up: fourteen days with
- *  nothing longer are one sentence, not a chart scaled to a few seconds. */
+ *  nothing longer draw no chart scaled to a few seconds, and fourteen with
+ *  nothing at all are one sentence. */
 const BAR_MS = 60_000;
 
 /**

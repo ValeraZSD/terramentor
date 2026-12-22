@@ -13,8 +13,8 @@ import { VerdictPill, verdictLine } from './plan/verdict';
  * by the row this sits in (`Workspace` measures whether it fits beside the view
  * tabs), never by the window: at a 1280px window the sidebar leaves the
  * workspace ~900px, and an `xl:` switch shows it exactly where it cuts the tab
- * rail short. Where it does not fit, the verdict is a dot on the plan button
- * (`VerdictDot`), and its word is in that button's name.
+ * rail short. Where it does not fit, a date that will be missed is a dot on the
+ * plan button (`VerdictDot`), and its word is in that button's name.
  */
 export default function PaceIndicator({ full }: { full: boolean }) {
     const { t } = useTranslation();
