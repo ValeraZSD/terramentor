@@ -2,7 +2,7 @@
 // today, or a date. Whatever is picked is ONE date, the course's own deadline
 // (`projects.deadline`): a length only fills it in, and the date stays on show
 // beside it, so "in 2 months" is never a promise about an unseen day.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
 import { Field, TextInput } from '../ui/Field';
@@ -45,6 +45,8 @@ export default function CourseDeadlineField({ deadline, setDeadline, today, fit 
     // select names the length the date came from.
     const [byDate, setByDate] = useState(false);
     const problem = deadlineProblem(deadline, today);
+    const problemId = useId();
+    const said = explain && !!problem?.said;
     const length = LENGTHS.find(l => l.from(today) === deadline)?.key;
     const value = byDate || (deadline && !length) ? 'date' : length ?? '';
     const pick = (v: string) => {
@@ -52,7 +54,7 @@ export default function CourseDeadlineField({ deadline, setDeadline, today, fit 
         if (v !== 'date') setDeadline(LENGTHS.find(l => l.key === v)?.from(today) ?? '');
     };
     return (
-        <Field label={t("Deadline")} hint={explain && problem?.said ? t(problem.text) : undefined}>
+        <Field label={t("Deadline")} hint={said ? <span id={problemId} role="alert">{t(problem.text)}</span> : undefined}>
             {id => (
                 // The date shares the select's row, so picking one moves nothing below.
                 <div className={fit ? 'flex gap-3' : value ? 'grid grid-cols-2 gap-3' : ''}>
@@ -65,7 +67,8 @@ export default function CourseDeadlineField({ deadline, setDeadline, today, fit 
                         <div className={fit ? 'w-44' : 'min-w-0'}>
                             <TextInput
                                 type="date"
-                                aria-label={t("Deadline")}
+                                aria-label={t("Choose a date")}
+                                aria-describedby={said ? problemId : undefined}
                                 value={deadline}
                                 min={today}
                                 aria-invalid={!!problem || undefined}

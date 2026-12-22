@@ -4081,12 +4081,13 @@ const phasesWithin = (size, time) => (time ? rangesWithin(size, time.fit) : COUR
 /**
  * The course has a date: how much room there is, and what to do with too
  * little or too much of it. '' without one, so a course with no date sends the
- * prompts it always sent. `size`: one the learner picked, which stands even
- * when the date leaves room for less than its fewest topics.
+ * prompts it always sent. `fewest`: the fewest topics this course can have,
+ * which stands even when the date leaves room for less; `picked`: because the
+ * learner chose the size.
  */
-function timeRule(time, size = null) {
+function timeRule(time, { fewest = 0, picked = false } = {}) {
     if (!time) return '';
-    return `TIME: the learner needs this by ${time.deadline}. They start on ${time.from} and study ${time.studyDays.length} days a week: ${time.days} study days, room for about ${time.fit} topics in the WHOLE course, every phase together. Fit the course in that room: teach what matters most for the goal first and leave out what there is no room for. The room is a limit, not a target: a small request stays small however far off the date is.${size && topicRange(size)[0] > time.fit ? ' The learner asked for this size all the same: keep every count at its fewest.' : ''}\n`;
+    return `TIME: the learner needs this by ${time.deadline}. They start on ${time.from} and study ${time.studyDays.length} days a week: ${time.days} study days, room for about ${time.fit} topics in the WHOLE course, every phase together. Fit the course in that room: teach what matters most for the goal first and leave out what there is no room for. The room is a limit, not a target: a small request stays small however far off the date is.${fewest > time.fit ? ` ${picked ? 'The learner asked for this size all the same: keep' : 'Keep'} every count at its fewest.` : ''}\n`;
 }
 const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
 `;
@@ -4103,26 +4104,26 @@ export function courseSizeRule(choice, time = null) {
     if (choice === 'short') {
         return {
             keys: 'small',
-            rule: `SIZE: the learner asked for the smallest course: write ${rangeText(phasesWithin('small', time))} phases, and put "small" in "size". Cover the core of what was asked for in that room.\n${timeRule(time, 'small')}${PHASE_SCOPE_RULE}`,
+            rule: `SIZE: the learner asked for the smallest course: write ${rangeText(phasesWithin('small', time))} phases, and put "small" in "size". Cover the core of what was asked for in that room.\n${timeRule(time, { fewest: topicRange('small')[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
     if (choice === 'medium') {
         return {
             keys: 'medium',
-            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(phasesWithin('medium', time))} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${timeRule(time, 'medium')}${PHASE_SCOPE_RULE}`,
+            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(phasesWithin('medium', time))} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${timeRule(time, { fewest: topicRange('medium')[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
     if (choice === 'full') {
         const sizes = sizesFor(choice, time);
         return {
             keys: sizes.join(' or '),
-            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${sizeLines(sizes, time)}\n${timeRule(time, sizes[0])}${PHASE_SCOPE_RULE}`,
+            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${sizeLines(sizes, time)}\n${timeRule(time, { fewest: topicRange(sizes[0])[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
     const sizes = sizesFor('auto', time);
     return {
         keys: sizes.join(', ').replace(/, (\w+)$/, ' or $1'),
-        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${sizeLines(sizes, time)}\n${timeRule(time)}${PHASE_SCOPE_RULE}`,
+        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${sizeLines(sizes, time)}\n${timeRule(time, { fewest: topicRange(sizes[0])[0] })}${PHASE_SCOPE_RULE}`,
     };
 }
 
@@ -5556,7 +5557,7 @@ Rules:
 4. "name" names the course after what it teaches, in a few words. "description" is one or two sentences: what the learner can do after it.
 5. ${fromTopic ? 'There is no source material: write the topics from what the subject itself needs. Name no video, channel, website or author.' : 'Teach the subject of the source, not the source: never "In this video" or "the article says".'}
 ${String(goal || '').trim() ? '6. Choose and order the topics for the learner\'s GOAL.\n' : ''}${String(goal || '').trim() ? '7' : '6'}. ${comparisonTopicRule(proposed.length > 0)}
-${timeRule(time)}${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+${timeRule(time, { fewest: SHORT_TOPICS[0] })}${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `${fromTopic ? 'SUBJECT' : 'SOURCE TITLE'}: ${String(title || '').replace(/\s+/g, ' ').trim().slice(0, 300)}${String(goal || '').trim() ? `\nGOAL: ${String(goal).replace(/\s+/g, ' ').trim().slice(0, 600)}` : ''}${proposed.length ? `\n\nPROPOSED TOPICS:\n${proposed.map((t, i) => `${i + 1}. ${String(t).replace(/\s+/g, ' ').trim().slice(0, 200)}`).join('\n')}\n\n` : ''}${sources?.user || ''}`,
     }),
     generate_sub_elements: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, allElements, elementTitle, elementDescription, { lang = null, sources = null, size = null, earlier = null } = {}) => ({

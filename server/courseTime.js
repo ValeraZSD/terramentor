@@ -36,7 +36,8 @@ const PER_DAY_BOUNDS = [0.5, 3];
  */
 export function courseTime({ from, deadline, studyDays = DEFAULT_STUDY_DAYS, perWeek = null }) {
     if (!isScheduleDate(from) || !isScheduleDate(deadline) || deadline < from) return null;
-    const days = countStudyDays(from, deadline, studyDays);
+    // Today is a day to study on, even when it is not one of the week's.
+    const days = Math.max(1, countStudyDays(from, deadline, studyDays));
     const [low, high] = PER_DAY_BOUNDS;
     const perDay = perWeek > 0 ? Math.min(high, Math.max(low, perWeek / studyDays.length)) : TOPICS_PER_STUDY_DAY;
     return { from, deadline, studyDays, days, fit: Math.max(1, Math.floor(days * perDay)) };
@@ -59,10 +60,13 @@ export function shortTopicsWithin(planned, time) {
  *
  * Cut by trying every count each level may have and keeping the largest course
  * under the cap; among equals, the one nearest its size's own proportions.
+ *
+ * `made`: how many phases are already written, for a course continued after a
+ * stop. They are all filled, so they are what the room is shared between.
  */
-export function rangesWithin(size, fit) {
-    const base = COURSE_SIZES[size];
-    const [fewest, most] = topicRange(size);
+export function rangesWithin(size, fit, made = 0) {
+    const base = made ? { ...COURSE_SIZES[size], phases: [made, made] } : COURSE_SIZES[size];
+    const [fewest, most] = [0, 1].map(i => base.phases[i] * base.sections[i] * base.topics[i]);
     const cap = Math.max(fit, fewest);
     if (most <= cap) return base;
     const upTo = ([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
@@ -120,6 +124,8 @@ export function fewestTopics(choice) {
 export function topicsByDate(choice, time) {
     if (choice === 'short') return shortTopicsWithin(SHORT_TOPICS[1], time);
     if (choice === 'auto') return Math.max(SHORT_TOPICS[0], time.fit);
-    const r = rangesWithin(sizesFor(choice, time).at(-1), time.fit);
-    return r.phases[1] * r.sections[1] * r.topics[1];
+    return Math.max(...sizesFor(choice, time).map(size => {
+        const r = rangesWithin(size, time.fit);
+        return r.phases[1] * r.sections[1] * r.topics[1];
+    }));
 }

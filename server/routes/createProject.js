@@ -311,7 +311,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         }
         if (data.failure) s.failure = data.failure;
         if (data.shape === 'short' || data.shape === 'phased') s.shape = data.shape;
-        if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner') s.shapeBy = data.by;
+        if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner' || data.by === 'date') s.shapeBy = data.by;
         if (data.phase === 'sized' && SIZE_CHOICES.includes(data.size)) s.sizeChoice = data.size;
         if (data.phase === 'topics_written' && Array.isArray(data.topics)) s.topicsWritten = data.topics.length;
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
@@ -1289,6 +1289,9 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // any section or topic. The learner's Size row holds as for the first
         // run (Medium stays medium, Long never drops to small).
         ctx.size ??= sizeFromChoice(ctx.sizeChoice, sizeForPhaseCount(phases.length));
+        // A size read back that way may expect fewer phases than there are, so a
+        // dated course shares its room between the phases it really has.
+        ctx.phasesMade = phases.length;
         ctx.plan ??= phases.map(p => ({ title: p.title }));
         phases.forEach((p, ci) => rememberWritten(ctx, ci, p, kids(p.id), s => kids(s.id)));
 

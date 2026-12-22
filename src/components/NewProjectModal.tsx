@@ -204,8 +204,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const [newSize, setNewSize] = useState<SizeChoice>(draft?.size ?? 'auto');
     // The day it is needed by: the course's own deadline, and a bound on its
     // size. The study week and pace it is counted with are the learner's own,
-    // read once a date is picked; until then, or when that fails, a five-day
-    // week at a topic a day, which is what the server falls back to as well.
+    // read once a date is picked; until they arrive, a five-day week at a
+    // topic a day, which is what they are before there is a record.
     const [deadline, setDeadline] = useState(draft?.deadline ?? '');
     const today = useToday();
     const [pace, setPace] = useState<{ studyDays?: number[]; perWeek?: number | null }>({});

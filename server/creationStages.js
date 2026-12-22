@@ -92,7 +92,7 @@ function validateCategories(data) {
 /** The ranges this run's course keeps to (server/courseSize.js), cut to its date when it has one (courseTime.js). */
 function shapeOf(ctx) {
     const size = COURSE_SIZES[ctx.size] ? ctx.size : DEFAULT_COURSE_SIZE;
-    return ctx.time ? rangesWithin(size, ctx.time.fit) : COURSE_SIZES[size];
+    return ctx.time ? rangesWithin(size, ctx.time.fit, ctx.phasesMade) : COURSE_SIZES[size];
 }
 
 /**

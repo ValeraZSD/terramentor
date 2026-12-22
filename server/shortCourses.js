@@ -529,16 +529,17 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
         explicit: typeof explicit === 'string' ? explicit : '',
     });
     const sources = withText ? shortBlock(src) : null;
+    const most = shortTopicsWithin(SHORT.maxTopics, time);
     const prompt = AI_PROMPTS.short_course(promptTitle(title), {
         // With a date, no more than fit before it; `fill`: the subject is
         // bigger than that, so the course takes the whole room (courseTime.js).
-        topics: fill ? shortTopicsWithin(SHORT.maxTopics, time) : shortTopicsWithin(withText ? topicCountFor(words) : 4, time),
+        topics: fill ? most : shortTopicsWithin(withText ? topicCountFor(words) : 4, time),
         proposed: [], fromTopic: !withText, lang: language.lang, sources, goal, time,
     });
     const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.write_now' });
     if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     const parsed = parseCreationJson(text);
-    const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown });
+    const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown, most });
     // Under three topics is not a short course; the run builds it in phases.
     if (items.length < SHORT.minTopics) throw new Error(`The model wrote ${items.length} topics for this short course.`);
 
@@ -674,12 +675,12 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
     return task.id;
 }
 
-/** The topics from the model's answer: titles clean of § marks, cut to SHORT.maxTopics,
+/** The topics from the model's answer: titles clean of § marks, cut to `most`,
  *  each citing parts of the source (in order, when the model cited none).
  *  A topic that compares others comes last and carries `compares`
  *  (comparisonTopics.js `placeComparison`).
  *  `shown`: the § ids the model was shown, when the source was cut short. */
-function topicsFrom(parsed, { src, proposed, shown }) {
+function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopics }) {
     const raw = Array.isArray(parsed?.topics) ? parsed.topics : Array.isArray(parsed) ? parsed : [];
     let items = raw.map((t, i) => ({
         n: i + 1,
@@ -712,7 +713,7 @@ function topicsFrom(parsed, { src, proposed, shown }) {
             return { n: i + 1, title: p, description: match?.description || '', sections: match?.sections || [], compares };
         });
     }
-    items = placeComparison(items, SHORT.maxTopics);
+    items = placeComparison(items, most);
     if (hasSources(src)) {
         // A topic that cites nothing is given the parts at its place in the
         // reading order, so its lesson is still taught from the source: only

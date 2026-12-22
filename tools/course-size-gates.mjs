@@ -78,7 +78,7 @@ function answer(st, user) {
     if (st === 'identity') return JSON.stringify({ keep_name: true, name: '', keep_description: true, description: '', reason: 'both are good' });
     if (st === 'thinking') return 'Plan: one chapter.';
     if (st === 'summary') return 'A course on one chapter.';
-    // As many topics as it is asked for.
+    // Twelve topics, whatever it is asked for.
     if (st === 'short') return JSON.stringify({ name: 'S', description: 'D', topics: Array.from({ length: 12 }, (_, i) => ({ title: `Step ${i + 1} of it`, description: 'd' })) });
     if (st === 'categories') {
         // Six phases, the last a repeat of the first's title.
@@ -310,7 +310,8 @@ ok('…and without files nothing is added', keepFiled?.(null, all.map(x => ({ ..
 // ---- 7. a course with a date ----------------------------------------------------
 console.log('\n=== the learner names the day they need it by ===');
 const DAY = 86400e3;
-const inDays = (n) => new Date(Date.now() + n * DAY).toLocaleDateString('en-CA');
+// The server has been sent no time zone here, so its day is UTC's.
+const inDays = (n) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10);
 const rowOf = (id) => db.prepare('SELECT start_date, deadline, study_days FROM projects WHERE id = ?').get(id);
 const topicCount = (id) => { const t = outlineOf(id); return t.flatMap(p => p.sections).flatMap(s => s.topics).length; };
 const catsOf = (run) => run.bodies.find(b => b.stage === 'categories')?.system || '';
@@ -346,6 +347,7 @@ const near = await dated('Two weeks', 11);
 const nearRoom = weekdays(inDays(0), inDays(11));
 ok('two weeks are too short for phases: Auto writes a short course that uses the room',
     near.frames.some(f => f.phase === 'sized' && f.shape === 'short' && f.by === 'date') && new RegExp(`Write ${nearRoom} topics`).test(near.bodies.find(b => b.stage === 'short')?.system), near.bodies.find(b => b.stage === 'short')?.system.slice(0, 500));
+ok('…and keeps no more than that of a reply with twelve', db.prepare('SELECT COUNT(*) AS n FROM nodes WHERE project_id = ?').get(near.id).n === nearRoom, nearRoom);
 ok('…with the same date on it', rowOf(near.id).deadline === inDays(11) && rowOf(near.id).start_date === inDays(0));
 const long = await dated('Long, soon', 11, { size: 'full' });
 ok('a Long course for the same day is still made, at its smallest', long.frames.some(f => f.phase === 'complete') && sectionsAsked(long) === '3 to 3' && topicCount(long.id) <= 27 && /keep every count at its fewest/.test(catsOf(long)), topicCount(long.id));
@@ -359,6 +361,17 @@ const cut = await dated('Dated, continued', 61);
 brokenPhase = null;
 const resumed = await stream('/api/ai/continue-creation', { projectId: cut.id });
 ok('a dated course continued after a stop keeps to its room', resumed.frames.some(f => f.phase === 'complete') && topicCount(cut.id) <= room, topicCount(cut.id));
+
+// Stopped right after the phase plan: four phases read back as a small course,
+// which is a size of two phases with more in each.
+sizeAnswer = 'standard';
+const bare = await dated('Dated, only its phases', 61);
+db.prepare('DELETE FROM nodes WHERE project_id = ? AND parent_id IS NOT NULL').run(bare.id);
+db.prepare('UPDATE projects SET creation_finished = 0 WHERE id = ?').run(bare.id);
+const barePhases = outlineOf(bare.id).length;
+const filled = await stream('/api/ai/continue-creation', { projectId: bare.id });
+ok('…and so does one stopped with nothing but its phases', filled.frames.some(f => f.phase === 'complete') && barePhases >= 4 && topicCount(bare.id) > 12 && topicCount(bare.id) <= room, JSON.stringify([filled.status, barePhases, topicCount(bare.id), room, filled.frames.map(f => f.phase + (f.error || "")).join()]));
+sizeAnswer = 'full';
 
 const hand = await (await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'By hand', deadline: inDays(61) }) })).json();
 ok('a course made without a model takes the date too', hand.start_date === inDays(0) && hand.deadline === inDays(61), JSON.stringify([hand.start_date, hand.deadline]));
@@ -379,6 +392,11 @@ const span = (over) => T?.courseTime({ from: '2026-01-05', deadline: '2026-03-01
 ok('eight weeks of five days are 40 topics, of three days 24', span({})?.fit === 40 && span({ studyDays: [1, 3, 6] })?.fit === 24);
 ok('a record moves that within bounds: ten a week 80, one a week 20, a hundred a week 120',
     span({ perWeek: 10 })?.fit === 80 && span({ perWeek: 1 })?.fit === 20 && span({ perWeek: 100 })?.fit === 120, [10, 1, 100].map(perWeek => span({ perWeek })?.fit).join());
+ok('phases already written share the room between them', T && [2, 4, 7, 12].every(made => ['small', 'standard', 'full'].every(size => {
+    const least = { small: 6, standard: 9, full: 9 }[size] * made;
+    return [10, 44, 90, 300].every(fit => { const r = T.rangesWithin(size, fit, made); return r.phases[1] === made && made * r.sections[1] * r.topics[1] <= Math.max(fit, least); });
+})));
+ok('the form\'s count for a long course is the most any long size may hold by then', T?.topicsByDate('full', { fit: 50 }) === 48, T?.topicsByDate('full', { fit: 50 }));
 ok('no cut course holds more than fits, down to its size\'s fewest', T && ['small', 'standard', 'full', 'medium'].every(size => {
     const [fewest] = [{ small: 12, standard: 27, full: 45, medium: 12 }[size]];
     return Array.from({ length: 400 }, (_, i) => i + 1).every(fit => {

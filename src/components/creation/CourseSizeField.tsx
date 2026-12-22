@@ -25,13 +25,12 @@ export default function CourseSizeField({ size, setSize, time = null }: {
         if (!time) return null;
         const date = shortDay(time.deadline, time.from);
         const count = topicsByDate(choice, time);
-        const say = { count, n: fmt(count), date };
         if (choice === 'auto') return onlyShortFits(time)
-            ? t("About {{n}} topics fit by {{date}}: the course will cover what matters most.", say)
-            : t("About {{n}} topics fit by {{date}}. The AI keeps the course within that.", say);
+            ? t("About {{n}} topics fit by {{date}}: the course will cover what matters most.", { count, n: fmt(count), date })
+            : t("About {{n}} topics fit by {{date}}. The AI keeps the course within that.", { count, n: fmt(count), date });
         const fewest = fewestTopics(choice);
         if (fewest > time.fit) return t("About {{n}} topics fit by {{date}}. This size starts at {{min}}, so the course is kept to that.", { count: time.fit, n: fmt(time.fit), date, min: fmt(fewest) });
-        return count < topicsByDate(choice, { ...time, fit: Infinity }) ? t("Up to {{n}} topics, to fit by {{date}}.", say) : null;
+        return count < topicsByDate(choice, { ...time, fit: Infinity }) ? t("Up to {{n}} topics, to fit by {{date}}.", { count, n: fmt(count), date }) : null;
     };
     const [mediumMin, mediumMax] = topicRange('medium');
     const meaning: Record<SizeChoice, string> = {
