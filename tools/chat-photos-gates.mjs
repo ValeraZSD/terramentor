@@ -75,30 +75,44 @@ const STORED = /\[\[photo:([0-9a-f-]{36})\]\]/g;
 // find_photos; the round after the tool (or the only round) answers
 // `script.answer`.
 const requests = [];
-const script = { query: null, answer: 'A stub answer.', refusePictures: false };
+const script = { query: null, answer: 'A stub answer.', refusePictures: false, leadIn: '', reasoning: '', failAfterRefusal: false, dieAfterTool: false };
+let refusals = 0;
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', () => {
         if (req.url.endsWith('/models')) {
             res.writeHead(200, { 'content-type': 'application/json' });
-            return res.end(JSON.stringify({ data: [{ id: 'stub-vision' }, { id: 'stub-text' }] }));
+            return res.end(JSON.stringify({ data: [{ id: 'stub-vision' }, ...['b', 'c', 'd', 'e'].map(k => ({ id: `stub-vision-${k}` })), { id: 'stub-text' }] }));
         }
         const endpoints = req.url.match(/\/models\/([^/]+)\/endpoints$/);
         if (endpoints) {
             res.writeHead(200, { 'content-type': 'application/json' });
-            return res.end(JSON.stringify({ data: { architecture: { input_modalities: endpoints[1] === 'stub-vision' ? ['text', 'image'] : ['text'] } } }));
+            return res.end(JSON.stringify({ data: { architecture: { input_modalities: endpoints[1].startsWith('stub-vision') ? ['text', 'image'] : ['text'] } } }));
         }
         const body = JSON.parse(raw || '{}');
         requests.push(body);
         const msgs = body.messages || [];
         if (script.refusePictures && msgs.some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url'))) {
+            refusals += 1;
             res.writeHead(400, { 'content-type': 'application/json' });
             return res.end(JSON.stringify({ error: { message: 'This model does not support image input.' } }));
+        }
+        if (script.failAfterRefusal && refusals) {
+            res.writeHead(401, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ error: { message: 'No such key.' } }));
+        }
+        if (script.dieAfterTool && msgs.some(m => m.role === 'tool')) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(`data: ${JSON.stringify({ error: { message: 'The vision worker went away.' } })}\n\n`);
+            return res.end();
         }
         const toolRound = script.query && body.tools?.length && !msgs.some(m => m.role === 'tool');
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         if (toolRound) {
+            if (script.reasoning) res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: script.reasoning } }] })}\n\n`);
+            // As a real model does, it goes on from a lead-in it is told it wrote.
+            if (script.leadIn && !JSON.stringify(msgs.at(-1)).includes(script.leadIn)) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: script.leadIn } }] })}\n\n`);
             const call = { index: 0, id: 'call_photos', type: 'function', function: { name: 'find_photos', arguments: JSON.stringify({ query: script.query }) } };
             res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [call] } }] })}\n\n`);
             res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] })}\n\n`);
@@ -603,6 +617,42 @@ setSetting.run('ai_web_search', 'off');
     });
     ok('no place maps inside a photo when the spaces around it are dropped', spaced.every(x => x.from >= 0 && x.bad === -1 && x.after), JSON.stringify(spaced));
 }
+// What stands beside a marker: the line the screen looks for stays a line of its own.
+{
+    const id = '00000000-0000-4000-8000-00000000000a';
+    const two = [{ n: 1, title: 'one' }, { n: 2, title: 'two' }];
+    const ids = () => { let k = 0; return () => (k++ ? '00000000-0000-4000-8000-00000000000b' : id); };
+    const put = (t) => chatPhotos.placeChatPhotos(t, two, { uuid: ids() });
+    const { resolveCitations } = await import('../server/citations.js');
+    const sources = [{ n: 1, title: 'Signs', kind: 'document' }];
+    const alone = (t) => new RegExp(`(^|\\n)\\[\\[photo:${id}\\]\\](\\n|$)`).test(t);
+    const cited = ['The sign.\n\n[[photo:1]]\n[[src:1]] It is red.', 'The sign. [[photo:1]] [[src:1]][[src:1]]\n\nIt is red.', 'The sign.\n\n[[photo:1]] [[src:9]] It is red.', '- [[photo:1]] [[src:1]]\n\nIt is red.']
+        .map(t => resolveCitations(put(t).text, sources).text);
+    ok('a citation right after a photo leaves the photo alone on its line', cited.every(t => alone(t) && /(^|\n)It is red\./.test(t)), JSON.stringify(cited));
+    const raw = 'The sign.\n\n[[photo:1]]\n[[src:1]] It is red.';
+    const p = put(raw);
+    const at = p.mapOffset(raw.indexOf('It is'));
+    ok('and what follows the citation is measured behind the photo', p.text.slice(at).startsWith('It is') && at > p.text.indexOf('[[photo:') && p.text.indexOf('[[src:1]]') < p.text.indexOf('[[photo:'), JSON.stringify(p.text));
+    const half = resolveCitations(put('A.\n\n[[photo:1]] [[src:1').text, sources).text;
+    ok('a citation cut off after a photo never shows', half === `A.\n\n[[photo:${id}]]`, JSON.stringify(half));
+    const words = ['When did it end?\n\n1945.\n\n[[photo:1]]', 'It ended in\n1945.\n[[photo:1]]', 'A.\n\n* * *\n\n[[photo:1]]'].map(t => put(t).text);
+    ok('a line of its own above a photo stays', words[0].includes('\n1945.\n') && words[1].includes('\n1945.\n') && words[2].includes('\n* * *\n'), JSON.stringify(words));
+    const bare = ['Look here:\n- [[photo:9]]', 'Look here:\n- [ ] [[photo:9]]', 'Look here:\n\n### [[photo:9]]', 'Look here:\n> - [[photo:9]]'].map(t => put(t).text);
+    ok('a dropped photo takes its bare list, task, quote or heading marker along', bare.every(t => t === 'Look here:'), JSON.stringify(bare));
+    const listed = put('The two birds:\n- [[photo:1]]\n- [[photo:2]]\n\nBoth sing.').text;
+    ok('photos in a list leave no lone list marker behind', listed === `The two birds:\n\n[[photo:${id}]]\n\n[[photo:00000000-0000-4000-8000-00000000000b]]\n\nBoth sing.`, JSON.stringify(listed));
+    const table = '| Sign | Photo |\n| --- | --- |\n| Give way |  |\n| Stop | none |';
+    const tabled = put('Signs:\n\n' + table.replace('|  |', '| [[photo:1]] |') + '\n\nAfter.').text;
+    ok('a photo in a table goes after it, the table whole', tabled === `Signs:\n\n${table}\n\n[[photo:${id}]]\n\nAfter.`, JSON.stringify(tabled));
+    const windows = put(table.replace('|  |', '| [[photo:1]] |').replace(/\n/g, '\r\n')).text;
+    ok('and one with Windows line ends', /\| Stop \| none \|\s+\[\[photo:/.test(windows), JSON.stringify(windows));
+    const codeUnder = '```\nx = 1\n\ny = 2\n```';
+    const both = put(`${table.replace('|  |', '| [[photo:1]] |')}\n${codeUnder}`).text;
+    ok('a code block right under the table stays whole', both.includes(codeUnder), JSON.stringify(both));
+    const code = '```py\na = 1  \n\n\n\nb = 2\n```';
+    const kept = put(`${code}\n\nOne line  \nand the next.\n\n[[photo:1]]`).text;
+    ok('a code block and a line break elsewhere in the answer stay as written', kept === `${code}\n\nOne line  \nand the next.\n\n[[photo:${id}]]`, JSON.stringify(kept));
+}
 // A read that fails after the first bytes went ends the response, cut short, never left hanging.
 {
     const mid = join(scratch, 'mid.bin');
@@ -668,6 +718,45 @@ const retryTool = textOf((chatCalls().at(-1)?.messages || []).find(m => m.role =
 ok('the retry is shown its photos afresh, by number, not as already listed', /Photo 1:/.test(retryTool) && !/Already listed/.test(retryTool), retryTool);
 ok('the retry was not shown a picture', chatCalls().some(b => (b.messages || []).some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url')))
     && !chatCalls().at(-1).messages.some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url')), '');
+
+// The same refusal once the model has reasoned and written a lead-in: its
+// endpoint is not remembered yet, so another model name asks afresh.
+setModel('stub-vision-b');
+script.leadIn = 'Let me find a photo.';
+script.reasoning = 'A photo would help here.';
+script.refusePictures = true;
+r = await ask('Show me the give way sign, please.');
+const afterLeadIn = lastAnswer(r.conversationId);
+ok('a refusal after a lead-in is answered too, without the lead-in twice', r.status === 200 && !r.done.error && /^Here it is\.\n\n\[\[photo:[0-9a-f-]{36}\]\]$/.test((afterLeadIn?.content || '').replace(/^Let me find a photo\.\s*/, ''))
+    && (String(afterLeadIn?.content).match(/Let me find/g) || []).length <= 1, JSON.stringify({ done: r.done, content: afterLeadIn?.content }));
+const callsBefore = chatCalls().length;
+r = await ask('And once more?');
+ok('and the endpoint is remembered: the next turn sends it no picture', !chatCalls().slice(callsBefore).some(b => (b.messages || []).some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url'))), '');
+// What the screen builds up from the frames is what gets stored.
+setModel('stub-vision-c');
+r = await ask('The give way sign again, please.');
+const live = r.frames.filter(f => typeof f.chunk === 'string').map(f => f.chunk).join('');
+ok('the answer grows on screen as it is stored, the lead-in once and a paragraph of its own', live === 'Let me find a photo.\n\nHere it is.\n\n[[photo:1]]'
+    && /^Let me find a photo\.\n\nHere it is\.\n\n\[\[photo:[0-9a-f-]{36}\]\]$/.test(lastAnswer(r.conversationId)?.content || ''), JSON.stringify({ live, stored: lastAnswer(r.conversationId)?.content }));
+// The retry fails too: the question and what was shown stay.
+setModel('stub-vision-d');
+refusals = 0;
+script.failAfterRefusal = true;
+r = await ask('And the stop sign?');
+ok('a retry that fails keeps the question and what was shown', !!r.frames.find(f => f.error) && lastAnswer(r.conversationId)?.content === 'Let me find a photo.'
+    && !!db.prepare("SELECT 1 FROM chat_messages WHERE conversation_id = ? AND role = 'user'").get(r.conversationId), JSON.stringify(lastAnswer(r.conversationId)));
+script.failAfterRefusal = false;
+script.refusePictures = false;
+// An error that only mentions pictures, after the answer began, is no refusal.
+setModel('stub-vision-e');
+script.dieAfterTool = true;
+r = await ask('And the yield sign?');
+const toolRoundsRun = chatCalls().filter(b => !(b.messages || []).some(m => m.role === 'tool')).length;
+ok('a broken-off answer is not answered again over a word in the error', !!r.frames.find(f => f.error) && toolRoundsRun === 1 && lastAnswer(r.conversationId)?.content === 'Let me find a photo.', JSON.stringify({ toolRoundsRun, content: lastAnswer(r.conversationId)?.content }));
+script.dieAfterTool = false;
+script.leadIn = '';
+script.reasoning = '';
+setModel('stub-vision');
 
 server.close();
 stub.close();

@@ -320,7 +320,7 @@ const sizeWords = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
 const what = (row) => (row.kind === 'image' ? 'picture' : KIND_WORDS[row.file_type] || row.file_type);
 
 /** "photo.jpg (picture, id 12)" — how a file is named in a block or a history line. */
-const fileLabel = (row) => `${promptTitle(row.name)} (${what(row)}, attachment id ${row.id})`;
+export const fileLabel = (row) => `${promptTitle(row.name)} (${what(row)}, attachment id ${row.id})`;
 
 /** Share a character budget across documents, smallest first, so a short note is never cut for a long book. */
 function shareBudget(rows, total) {

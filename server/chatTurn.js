@@ -26,10 +26,16 @@ import { getGateConfig, getSetting } from './settingsStore.js';
 import { activeGenerations } from './creationRuns.js';
 import {
     ATTACH_HINT, ATTACHMENTS_GUIDE, PICTURES_PER_REQUEST, chatModelKnownToSee, chatModelSees, claimAttachments, conversationHasAttachments, endpointKey,
-    getAttachment, historyAttachmentNote, hotPictureMessages, openAttachmentTool, pictureFor, rememberPicturesRefused,
+    fileLabel, getAttachment, historyAttachmentNote, hotPictureMessages, openAttachmentTool, pictureFor, rememberPicturesRefused,
     releaseAttachments, rowsByMessage, turnAttachmentsBlock, warmChatVision,
 } from './chatAttachments.js';
 import { createPhotoTurn, keepChatPhotos, photosAsWords, photosGuide, placeChatPhotos, placeKeptOnly } from './chatPhotos.js';
+
+/** Said when the endpoint turned a lookup's pictures down: the lookup's own words say they are attached. */
+const PICTURES_REFUSED_NOTE = 'None of the pictures named above is attached after all: this model takes no pictures. Go by their names and descriptions only, and never describe what one shows beyond those words.';
+
+/** Said to a retry whose first attempt had already written something: it goes on from there. */
+const alreadySaidNote = (said) => `You have already written this at the start of this same answer, and the learner has it on screen:\n"""\n${said}\n"""\nGo on after it: never write it again, and do not mention that you were interrupted.`;
 
 /** A request an endpoint refused BECAUSE it carried a picture. */
 function isPictureRefusal(err) {
@@ -469,7 +475,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // This message's pictures, then any a lookup before the answer reopened.
     // The cap is the whole request's: the history's pictures count against it.
     const pictureRoom = () => Math.max(0, PICTURES_PER_REQUEST - history.reduce((n, h) => n + (h.images?.length || 0), 0));
-    let images = sees ? [...attached.map(pictureFor).filter(Boolean), ...ragImages].slice(0, pictureRoom()) : [];
+    const own = attached.flatMap(a => { const p = pictureFor(a); return p ? [{ ...p, label: fileLabel(a) }] : []; });
+    let images = sees ? [...own, ...ragImages] : [];
+    // The words above say every one is attached: what did not fit is named.
+    const overRoom = images.splice(pictureRoom());
+    if (overRoom.length) user = `${user}\n\n${picturesLeftOutNote(overRoom)}`;
 
     let fullResponse = '';
     let thinkingChars = 0;
@@ -554,6 +564,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         return messageId;
     };
 
+    // What a refused attempt had shown before its retry (the catch below). It
+    // stays in the answer, on screen and stored, and the retry goes on after it.
+    let said = { content: '', reasoning: '' };
+
     // One pass over a model stream, through the lookup-tail guard: a reply
     // that ends by asking for a lookup never flashes the request lines on the
     // screen (server/aiTools.js createTailGuard). fullResponse keeps everything
@@ -561,6 +575,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // the answer and its continuation — each pass gets a fresh guard.
     const streamPass = async (userPrompt, hist, think) => {
         const guard = createTailGuard({ tools: ragTools, onChunk: t => emit({ chunk: t }) });
+        // After what a refused attempt already showed, a new paragraph.
+        let opening = true;
         for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation', callId: 'assistant.answer' })) {
             let chunkText = '';
             if (typeof part === 'string') {
@@ -576,6 +592,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     emit({ thinking: thinkingChars, thinkingChunk: part.content });
                 }
             }
+            if (chunkText && opening) { chunkText = paragraphBreak(said.content, chunkText); opening = false; }
             if (chunkText) {
                 fullResponse += chunkText;
                 guard.feed(chunkText);
@@ -623,8 +640,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         let nativeHandled = false;
         // Not again after a refusal this turn: a picture retry loops back here.
         if (tryNativeTools && !nativeRefusedNow && ragTools.length) {
-            let nativePartial = '';
-            let nativeThinking = '';
+            let nativePartial = said.content;
+            let nativeThinking = said.reasoning;
             let nativeSawOutput = false;
             const emitNative = frame => {
                 if (frame?.chunk) { nativePartial += frame.chunk; nativeSawOutput = true; }
@@ -635,7 +652,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 const res = await runNativeAgentTurn({
                     // `user`: the question with its files' block; `images`: its pictures.
                     system, history, message: user, images, pictureCap: PICTURES_PER_REQUEST,
-                    tools: ragTools, items: ragItems, context: ragLooked, calls: toolCalls, spent: spentBeforeRetry,
+                    tools: ragTools, items: ragItems, context: ragLooked, calls: toolCalls, spent: spentBeforeRetry, said,
                     startRound: (msgs, withTools) => streamResponse(msgs, '', [], {
                         callId: 'assistant.native',
                         temperature: CHAT_TEMPERATURE,
@@ -680,10 +697,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         if (!nativeHandled) try {
             await attempt(true);
         } catch (error) {
-            // Retry only when nothing of the ANSWER has been shown — a second
+            // Retry only when nothing of this ANSWER has been shown — a second
             // pass would otherwise splice two replies together. The note goes
             // into the reasoning panel, where the loop it explains is.
-            if (!isReasoningLoop(error) || fullResponse.trim() || signal.aborted) throw error;
+            if (!isReasoningLoop(error) || fullResponse.length > said.content.length || signal.aborted) throw error;
             const note = `\n\n[The model was repeating itself and was stopped after ${thinkingChars.toLocaleString('en-US')} characters. Answering again without extended reasoning.]\n\n`;
             thinkingChars += note.length;
             thinkingText += note;
@@ -717,7 +734,20 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                         // Its first words open a new paragraph, live and stored,
                         // or the two messages read as one line.
                         let opening = true;
-                        for await (const part of streamResponse(contUser, system, contHistory, { temperature: CHAT_TEMPERATURE, think: false, signal, images, job: 'conversation', callId: 'assistant.continue' })) {
+                        const pass = (ask, pictures, hist = contHistory) => streamResponse(ask, system, hist, { temperature: CHAT_TEMPERATURE, think: false, signal, images: pictures, job: 'conversation', callId: 'assistant.continue' });
+                        // An endpoint that refuses the pictures the lookup
+                        // brought is asked once more without them.
+                        const parts = async function* () {
+                            let began = false;
+                            try {
+                                for await (const part of pass(contUser, images)) { began = true; yield part; }
+                            } catch (e) {
+                                if (began || signal.aborted || !(images.length || contHistory.some(h => h.images)) || !isPictureRefusal(e)) throw e;
+                                rememberPicturesRefused(endpointKey(e.failedOn || aiSettings));
+                                yield* pass(`${contUser}\n\n${PICTURES_REFUSED_NOTE}`, [], contHistory.map(({ role, content }) => ({ role, content })));
+                            }
+                        };
+                        for await (const part of parts()) {
                             let chunkText = '';
                             if (typeof part === 'string') chunkText = part;
                             else if (part && typeof part === 'object' && part.type === 'content' && part.content) chunkText = part.content;
@@ -742,7 +772,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         }
         break;
     } catch (error) {
-        if (!retriedWithoutPictures && !signal.aborted && !fullResponse.trim() && !thinkingText.trim()
+        // Once something is on screen only an endpoint's own refusal (it has a
+        // status) counts: an error that merely mentions pictures keeps the
+        // partial answer it broke off, as any other does.
+        const shown = !!(fullResponse.trim() || thinkingText.trim());
+        if (!retriedWithoutPictures && !signal.aborted && (!shown || Number(error?.httpStatus))
             && sees && (images.length || history.some(h => h.images) || photoTurn.showedPictures) && isPictureRefusal(error)) {
             console.log('[attachments] the endpoint refused a picture; answering again without them');
             rememberPicturesRefused(endpointKey(error.failedOn || aiSettings));
@@ -750,6 +784,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             images = [];
             history = buildHistory(false);
             user = `${question}${turnAttachmentsBlock(attached, { sees: false })}`;
+            // A lookup before the answer said its pictures are attached.
+            if (ragImages.length) user = `${user}\n\n${PICTURES_REFUSED_NOTE}`;
+            // What was written before the lookup stays, less its markers: the
+            // retry numbers its sources and photos afresh.
+            fullResponse = fullResponse.trim() ? resolveCitations(placeChatPhotos(fullResponse, []).text, []).text : '';
+            thinkingChars = thinkingText.length;
+            said = { content: fullResponse, reasoning: thinkingText };
+            if (said.content) user = `${user}\n\n${alreadySaidNote(said.content)}`;
             retriedWithoutPictures = true;
             spentBeforeRetry += Math.max(0, toolCalls.length - lookupsBefore.calls);
             toolCalls.length = lookupsBefore.calls;
