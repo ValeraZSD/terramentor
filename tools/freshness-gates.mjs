@@ -1022,8 +1022,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 return [slot, w];
             }));
             Object.assign(tab.registration, { active: null, waiting: null, installing: null }, all);
-            if (!registered) { tab.container.getRegistration = async () => undefined; tab.container.ready = new Promise(() => { }); }
-            if (registered === 'soon') tab.container.ready = new Promise((r) => real(() => r(tab.registration), 5));
+            if (registered !== true) tab.container.getRegistration = async () => undefined;
+            tab.container.ready = registered ? new Promise((r) => real(() => r(tab.registration), 5)) : new Promise(() => { });
             const waits = [];
             globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
             try {
