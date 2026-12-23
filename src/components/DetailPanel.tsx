@@ -16,9 +16,11 @@ import TopicEvidence from './evidence/TopicEvidence';
 import TopicLesson from './TopicLesson';
 import StatusBadge from './StatusBadge';
 import ExternalSearchButton from './ExternalSearchButton';
-import { FileText, Circle, CircleDot, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck, Loader2 } from 'lucide-react';
+import { FileText, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
+import { Select } from './ui/Select';
+import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
 import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
@@ -27,6 +29,13 @@ import { useNodeText } from '../utils/nodeText';
 import { fromDevice } from '../offline/fromDevice';
 
 type Tab = 'details' | 'questions';
+
+const TOPIC_STATUSES = [
+    { value: 'not_started', label: k("Not started") },
+    { value: 'in_progress', label: k("In progress") },
+    { value: 'completed', label: k("Completed") },
+    { value: 'skipped', label: k("Skipped") },
+] as const;
 
 function formatDateShort(dateStr: string): string {
     const d = parseDate(dateStr);
@@ -75,6 +84,25 @@ export default function DetailPanel() {
             setEditingTitle(false);
         }
     }, [node?.id]);
+    // Renamed elsewhere (another computer, the assistant) while the topic is
+    // open: the field starts from the title as it is now, or leaving it
+    // untouched would write the old name back.
+    const titleAtEdit = useRef<string | null>(null);
+    // Counts the times the field was opened: a save that fails late must not
+    // write over what was typed since.
+    const titleEdits = useRef(0);
+    const openTopic = useRef(selectedNodeId);
+    openTopic.current = selectedNodeId;
+    useEffect(() => {
+        if (editingTitle) {
+            if (titleAtEdit.current == null) titleEdits.current++;
+            titleAtEdit.current ??= node?.title ?? '';
+            return;
+        }
+        titleAtEdit.current = null;
+        if (node) setTitle(node.title);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- only when editing starts or ends, or the title moved
+    }, [editingTitle, node?.title]);
 
     // The Overview and notes are not in the outline: they are read when the
     // topic opens (utils/nodeText.ts). The editors open only on the text read
@@ -116,12 +144,14 @@ export default function DetailPanel() {
     const commitTitle = async () => {
         setEditingTitle(false);
         const next = title.trim();
-        if (!selectedNodeId || !node || !next || next === node.title) {
+        if (!selectedNodeId || !node || !next || next === node.title || next === titleAtEdit.current) {
             setTitle(node?.title ?? '');
             return;
         }
         setTitle(next);
-        await updateNode(selectedNodeId, { title: next });
+        // Not saved: the field opens again on what was typed, not on the old name.
+        const edit = titleEdits.current;
+        if (!await updateNode(selectedNodeId, { title: next }) && openTopic.current === selectedNodeId && titleEdits.current === edit) setTitle(next);
     };
 
     const cancelTitleEdit = () => {
@@ -185,10 +215,10 @@ export default function DetailPanel() {
         ? (node.effectiveStatus || node.status)
         : 'not_started';
     const isClosed = effectiveNodeStatus === 'completed' || effectiveNodeStatus === 'skipped';
-    // The Status buttons show the status the tree beside them shows: a stored
-    // "Not started" under seven answers would press the one button that is false.
+    // The Status list shows the status the tree beside it shows: a stored
+    // "Not started" under seven answers would name the one status that is false.
     const shownStatus = leafStatus({ status, seen: node?.seen, attempts: node?.attempts });
-    // And for the same reason "Not started" cannot be pressed on such a topic:
+    // And for the same reason "Not started" is not offered on such a topic:
     // it would store a value that reads straight back as In progress.
     const hasOwnWork = (node?.seen ?? 0) > 0 || (node?.attempts ?? 0) > 0;
     const isOverdue = node
@@ -215,7 +245,7 @@ export default function DetailPanel() {
 
     // Leafness ignores note children: they're the topic's material, not
     // sub-work. A topic with only notes under it is still something you prove,
-    // so it gets the status buttons rather than a rolled-up progress badge.
+    // so it gets the status list rather than a rolled-up progress badge.
     const isLeaf = isLeafNode(node);
     const hasChildren = structuralChildren(node).length > 0;
     // A note holds no topics (the server refuses both of these). A section
@@ -431,27 +461,20 @@ export default function DetailPanel() {
                         <div className="flex items-center gap-4 flex-wrap">
                             {isLeaf && !isNote && (
                                 <div className="flex items-center gap-2">
-                                    <span className="text-sm text-slate-600 dark:text-slate-400">{t("Status:")}</span>
-                                    <div className="flex gap-1">
-                                        {[
-                                            { value: 'not_started', icon: Circle, color: 'text-slate-400', title: hasOwnWork ? t("Not started — not while it has your answers or cards met") : t("Not started") },
-                                            { value: 'in_progress', icon: CircleDot, color: 'text-blue-500', title: t("In progress") },
-                                            { value: 'completed', icon: CheckCircle, color: 'text-green-500', title: t("Completed") },
-                                            { value: 'skipped', icon: MinusCircle, color: 'text-slate-500 dark:text-slate-400', title: t("Skipped — moved on without proving it") }
-                                        ].map(({ value, icon: Icon, color, title }) => (
-                                            <IconButton
-                                                key={value}
-                                                size="sm"
-                                                variant={shownStatus === value ? 'subtle' : 'quiet'}
-                                                label={title}
-                                                aria-pressed={shownStatus === value}
-                                                disabled={value === 'not_started' && hasOwnWork}
-                                                className={value === 'not_started' && hasOwnWork ? 'opacity-45' : undefined}
-                                                onClick={() => handleStatusChange(value as typeof status)}
-                                                icon={<Icon className={`w-5 h-5 ${color}`} />}
-                                            />
+                                    <span id="topic-status-label" className="text-sm text-secondary">{t("Status:")}</span>
+                                    {/* In words, one list: four glyphs said nothing to a finger,
+                                        which has no hover to read their names with. */}
+                                    <Select
+                                        fit
+                                        typingOpens
+                                        aria-labelledby="topic-status-label"
+                                        value={shownStatus}
+                                        onChange={value => handleStatusChange(value as typeof status)}
+                                    >
+                                        {TOPIC_STATUSES.filter(({ value }) => value !== 'not_started' || !hasOwnWork).map(({ value, label }) => (
+                                            <option key={value} value={value}>{t(label)}</option>
                                         ))}
-                                    </div>
+                                    </Select>
                                 </div>
                             )}
 

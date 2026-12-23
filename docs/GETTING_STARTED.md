@@ -28,7 +28,7 @@ lessons, more slowly. For most people a hosted model is the quicker start.
 
 A new library opens on four short steps before anything else:
 
-1. **Language and theme.** Later, Settings → General → Appearance → *Background* puts a pattern
+1. **Language and theme.** Later, Settings → General → *Background pattern or photo* puts a pattern
    behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
    own (*Your photo*).
 2. **About you**: what the app should call you, what you do, what you already know and where
@@ -155,15 +155,15 @@ to move it, and neither the card nor Remove schedule can change it until the tic
 
 ## Proving it: the mastery gate
 
-A topic's last part ends on a card that offers its **mastery check**: a short quiz on that topic
-alone. Passing it completes the topic.
+A topic's last part ends on a card that says in one sentence how the topic stands, and offers its
+**mastery check**: a short quiz on that topic alone. Passing it completes the topic.
 
 Three modes, in Settings → Learning → *Proving a topic*:
 
 - **Just track**: the card offers **Complete topic**, and no check.
 - **Ask me**: until the topic is proven, the check leads and **Mark done without the check** sits
-  beside it. A topic closed that way says *Completed, not proven yet* and keeps the check on offer.
-  Once it is proven, **Complete topic** leads and the check stays beside it.
+  beside it. A topic closed that way says *Completed, but not proven yet* and keeps the check on offer.
+  Once it is proven, **Complete topic** is the only button.
 - **Require proof** (the default, marked *Recommended*): completion needs proof.
 
 **Skip** is available in every mode. Skipped means *"I moved on without proving it"*: it counts as

@@ -3,16 +3,17 @@
  *
  * The shape every phone settings screen is built from (iOS's inset grouped
  * table, Android's preference category): a quiet caption, one surface, and rows
- * that are a name on the left and what it is or does on the right. Two kinds of
+ * that are a name on the left and what it is or does on the right. Three kinds of
  * row live in it:
  *
  *   ListRow     a row that OPENS something (a page, a section: it ends in a
  *               chevron) or SHOWS something (a value on the right). The whole
  *               row is the target.
+ *   AddRow      the last row of a list the reader can add to.
  *   SettingRow  a row with a CONTROL on the right (`ui/SettingRow.tsx`), which
  *               measures whether the control still fits beside its name.
  *
- * Both own their look: a caller passes words, an icon and a handler, never a
+ * All three own their look: a caller passes words, an icon and a handler, never a
  * colour, a padding or a class. A screen that needs a list that looks
  * different needs a new primitive here, not a `className`.
  *
@@ -22,7 +23,7 @@
  * phone's touch target, whatever the text inside it.
  */
 import React, { createContext, useContext } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Plus } from 'lucide-react';
 import { cx } from './vocabulary';
 
 /**
@@ -54,6 +55,11 @@ export const NOTE_TEXT = 'text-help text-muted';
  *  their own corners instead (`ROW_CORNERS`, `ITEM_CORNERS`). */
 const LIST_CARD = 'divide-y divide-hairline rounded-xl bg-surface shadow-sm';
 
+/** One item of a `tiles` section: the list's surface with a line round it, since
+ *  a picture's ground can be the page's own colour in dark. An odd last item takes
+ *  the whole line. */
+export const TILE = 'rounded-xl border bg-surface shadow-sm last:odd:col-span-2';
+
 /** A row's own fill (hover, press) follows the card's rounded corners: the
  *  row is the card's child, or its `<li>` is. */
 const ROW_CORNERS = 'first:rounded-t-xl last:rounded-b-xl';
@@ -63,10 +69,18 @@ const ITEM_CORNERS = '[li:first-child>&]:rounded-t-xl [li:last-child>&]:rounded-
  *  drops to 3.4:1 under a tint in dark, so there they step up a tier. */
 const ROW_NOTE = 'text-help text-muted can-hover:group-hover/row:text-secondary group-active/row:text-secondary';
 
+/** Every row's box: at least a thumb tall, name first. */
+const ROW_SHAPE = 'flex w-full min-h-11 items-center px-gutter py-row text-start';
+
+/** A row that is one big button: its fill under the pointer, its focus ring. */
+const ROW_PRESS = 'group/row transition-colors can-hover:hover:bg-hover active:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus';
+
 /** Inside a `list` section the rows are `<li>`s of a `<ul>`. */
 const InList = createContext(false);
 
-export function ListSection({ heading, intro, footer, list = false, className, children }: {
+export function ListSection({ id, heading, intro, footer, list = false, tiles = false, className, children }: {
+    /** For a link into Settings (`utils/settingTarget.ts`) to find it. */
+    id?: string;
     /** The caption over the card, an `<h2>`. Leave it out when the page's own
      *  title already names the list (a page that is only this list). */
     heading?: React.ReactNode;
@@ -78,6 +92,10 @@ export function ListSection({ heading, intro, footer, list = false, className, c
      *  the card is a `<ul>`, each row an `<li>`, so a screen reader says how
      *  many there are. */
     list?: boolean;
+    /** The items stand as cards two across, not as rows of one card: for items
+     *  that ARE a picture, where the section has room to show it large. Each item
+     *  then draws its own surface (`TILE`). */
+    tiles?: boolean;
     /** Spacing from the page around it, never colour or padding: those are
      *  the list's own. It REPLACES the default `mb-section` (`mb-0` for the
      *  last section): two margin classes on one element are settled by the
@@ -87,7 +105,7 @@ export function ListSection({ heading, intro, footer, list = false, className, c
 }) {
     const Card = list ? 'ul' : 'div';
     return (
-        <section className={className || 'mb-section'}>
+        <section id={id} className={className || 'mb-section'}>
             {/* A caption, not a headline: it labels the card below it rather
                 than announcing a chapter. Still an h2: the page's outline is
                 what a screen reader navigates by. */}
@@ -98,7 +116,7 @@ export function ListSection({ heading, intro, footer, list = false, className, c
                 </div>
             )}
             <InList.Provider value={list}>
-                <Card className={LIST_CARD}>{children}</Card>
+                <Card className={tiles ? 'grid grid-cols-2 gap-3' : LIST_CARD}>{children}</Card>
             </InList.Provider>
             {footer && <p className={cx('mt-stack px-1', NOTE_TEXT)}>{footer}</p>}
         </section>
@@ -117,8 +135,8 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
     /** A Lucide icon, drawn in a tile of the accent. Every row of a list has
      *  one or none does. */
     icon?: React.ReactNode;
-    /** What the thing is now, on the right, when the row does not open a page
-     *  (a version number, a count). */
+    /** What the thing is now, on the right (a version number, a count). It
+     *  wraps in under half the row, so a long one never squeezes the name. */
     value?: React.ReactNode;
     /** The row opens a page or a section: the whole row is a button and ends
      *  in a chevron. */
@@ -138,26 +156,44 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
                 {hint && <span className={cx('block', ROW_NOTE)}>{hint}</span>}
             </span>
             {value !== undefined && value !== null && (
-                <span className={cx('shrink-0', ROW_NOTE)}>{value}</span>
+                <span className={cx('max-w-[45%] text-end', ROW_NOTE)}>{value}</span>
             )}
             {/* Mirrored in right to left by index.css, with every chevron. */}
             {onOpen && <ChevronRight className="h-5 w-5 shrink-0 text-faint" aria-hidden="true" />}
         </>
     );
-    const shape = 'flex w-full min-h-11 items-center gap-3.5 px-gutter py-row text-start';
     const row = onOpen ? (
         <button
             type="button"
             id={id}
             onClick={onOpen}
-            className={cx(shape, inList ? ITEM_CORNERS : ROW_CORNERS, 'group/row transition-colors can-hover:hover:bg-hover active:bg-fill',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus')}
+            className={cx(ROW_SHAPE, 'gap-3.5', inList ? ITEM_CORNERS : ROW_CORNERS, ROW_PRESS)}
             {...data}
         >
             {body}
         </button>
     ) : (
-        <div id={id} className={shape} {...data}>{body}</div>
+        <div id={id} className={cx(ROW_SHAPE, 'gap-3.5')} {...data}>{body}</div>
+    );
+    return inList ? <li>{row}</li> : row;
+}
+
+/** The last row of a list the reader can add to: the whole row adds one, and
+ *  its plus stands where the rows above it have their icons. Its words name
+ *  what is added ("Add a search link"), since the row is read on its own. */
+export function AddRow({ label, onAdd, buttonRef }: {
+    label: React.ReactNode;
+    onAdd: () => void;
+    buttonRef?: React.Ref<HTMLButtonElement>;
+}) {
+    const inList = useContext(InList);
+    const row = (
+        <button ref={buttonRef} type="button" onClick={onAdd} className={cx(ROW_SHAPE, 'gap-3', inList ? ITEM_CORNERS : ROW_CORNERS, ROW_PRESS)}>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-fill text-accent-fg" aria-hidden="true">
+                <Plus className="h-5 w-5" />
+            </span>
+            <span className="min-w-0 flex-1 text-body font-medium text-accent-fg">{label}</span>
+        </button>
     );
     return inList ? <li>{row}</li> : row;
 }

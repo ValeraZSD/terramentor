@@ -292,7 +292,7 @@ function completionGateRefusal(nodeId, override) {
                 : keyed('Not proven yet. Take a quiz or mastery check to verify mastery.')),
         mastery_gate: true,
         advisory: gate.mode === 'advisory',
-        // The number the end card prints (`shown_score`).
+        // The number the evidence view prints (`shown_score`).
         mastery_score: eligibility.shown_score,
         threshold: eligibility.threshold,
         evidence_count: eligibility.evidence_count,

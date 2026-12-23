@@ -56,6 +56,9 @@ const read = (rel) => {
     catch { return ''; }
 };
 
+/** The pages inside a section, in the tree under test. */
+const subPages = read('src/components/settings/SubPage.tsx') !== '';
+
 // Every section component, old names included, becomes a stub: a <section> that is
 // hidden unless it is the active one, so the gate sees which one is showing.
 const stubs = {
@@ -67,6 +70,14 @@ const stubs = {
             loader: 'tsx', resolveDir: root,
             contents: args.path === 'settingsSnapshot'
                 ? 'export const useSettingsSnapshot = () => null;'
+                // One section carries pages inside it, through the app's own parts.
+                : subPages && args.path === 'LibrarySettings' ? `
+                    import { MainPage, SubPage, SubPageRow } from './src/components/settings/SubPage';
+                    export default function S({ active }) { return <section data-stub="LibrarySettings" hidden={!active}>
+                        <MainPage active={active}><div id="setting-anki" data-main="library">anki</div><SubPageRow to="deleted" /><SubPageRow to="records" /></MainPage>
+                        <SubPage id="deleted" active={active}><div id="setting-recently-deleted">deleted</div></SubPage>
+                        <SubPage id="records" active={active}>records</SubPage>
+                    </section>; }`
                 : `export default function S({ active }) { return <section data-stub="${args.path}" hidden={!active}>${args.path}</section>; }`,
         }));
         if (!BASE) return;
@@ -153,6 +164,12 @@ async function show(width, url, before = []) {
         frame: async () => { await act(async () => { await new Promise(r => w.setTimeout(r, 60)); await settle(w); }); },
         rows: () => q('[data-row][data-section]'),
         tabs: () => q('[data-tab][data-section]'),
+        subs: () => q('[data-subpage]').filter(e => !e.closest('[hidden]')).map(e => e.dataset.subpage),
+        main: () => q('[data-main]').filter(e => !e.closest('[hidden]')).length === 1,
+        opener: (id) => q(`[data-opens="${id}"]`).find(e => !e.closest('[hidden]')),
+        scroller: () => w.document.querySelector('[data-settings-root]'),
+        paneTitle: () => w.document.querySelector('[data-subpage-title]')?.textContent.trim(),
+        up: () => w.document.querySelector('[data-up]'),
         visible: () => q('[data-stub]').filter(e => !e.hidden).map(e => e.dataset.stub),
         title: () => w.document.querySelector('h1')?.textContent.trim(),
         press: async (el) => { await act(async () => { el.click(); await settle(w); }); },
@@ -253,7 +270,51 @@ if (bundle) {
         check('#ai/embeddings typed in opens AI & Models and flashes that setting',
             JSON.stringify(s.visible()) === '["AISettings"]' && field.classList.contains('setting-flash'),
             `${JSON.stringify(s.visible())} flash=${field.classList.contains('setting-flash')}`);
-        check('…then the setting leaves the address (#ai)', s.hash() === '#ai', s.hash());
+        check('…then the setting leaves the address, which is the page it is on now (#jobs)', s.hash() === '#jobs', s.hash());
+        s.close();
+    }
+    {
+        // A row inside a closed Collapse is laid out but `inert`: the jump
+        // lands on the row holding it (the model waits for a connection).
+        const s = await show(PC, '/settings#ai');
+        const doc = s.w.document;
+        const page = doc.querySelector('[data-stub="AISettings"]');
+        const holder = doc.createElement('div'); holder.id = 'setting-ai-connections';
+        const shut = doc.createElement('div'); shut.setAttribute('inert', '');
+        const inner = doc.createElement('div'); inner.id = 'setting-ai-model';
+        shut.appendChild(inner); page?.append(holder, shut);
+        await s.type('#ai/ai-model');
+        await s.act(async () => { await new Promise(r => s.w.setTimeout(r, 1300)); });
+        check('a row inside an inert Collapse is passed over for the row holding it',
+            holder.classList.contains('setting-flash') && !inner.classList.contains('setting-flash'),
+            `holder=${holder.classList.contains('setting-flash')} inner=${inner.classList.contains('setting-flash')}`);
+        s.close();
+    }
+    {
+        // Focus goes to a control that is drawn: a hidden file input ahead of
+        // the buttons is skipped, and a row of links is a row of controls.
+        const s = await show(PC, '/settings#library');
+        const doc = s.w.document;
+        const page = doc.querySelector('[data-stub="LibrarySettings"]');
+        const row = doc.createElement('div'); row.id = 'setting-import-export';
+        const file = doc.createElement('input'); file.type = 'file';
+        file.checkVisibility = () => false;
+        const exportBtn = doc.createElement('button'); exportBtn.textContent = 'Export';
+        const importBtn = doc.createElement('button'); importBtn.textContent = 'Import';
+        let firstFocused = null;
+        for (const el of [file, exportBtn, importBtn]) el.addEventListener('focus', () => { firstFocused ??= el; });
+        row.append(file, exportBtn, importBtn);
+        const links = doc.createElement('div'); links.id = 'setting-source-code';
+        const link = doc.createElement('a'); link.href = 'https://example.invalid/'; link.textContent = 'Source';
+        links.append(link);
+        page?.append(row, links);
+        await s.type('#library/import-export');
+        await s.frame();
+        check('a jump skips a hidden control and focuses the first one drawn', firstFocused === exportBtn,
+            firstFocused ? `${firstFocused.tagName} ${firstFocused.type ?? ''}` : 'nothing focused');
+        await s.type('#library/source-code');
+        await s.frame();
+        check('a row holding only a link focuses that link', s.focused() === link, s.focused()?.tagName);
         s.close();
     }
     {
@@ -286,6 +347,87 @@ if (bundle) {
         s.close();
     }
 
+    // -----------------------------------------------------------------------
+    // What is long or rare is a page INSIDE its section, one row down, with an
+    // address of its own (`#deleted`): the same moves as list -> section, one
+    // level deeper, on both shapes.
+    section('a page inside a section, on a phone');
+    {
+        const s = await show(PHONE, '/settings');
+        const press = async (el) => { if (el) await s.press(el); return !!el; };
+        await press(s.rows().find(r => r.dataset.section === 'library'));
+        check('the section shows its own rows, no inner page', s.main() && s.subs().length === 0, JSON.stringify(s.subs()));
+        if (s.scroller()) s.scroller().scrollTop = 300;
+        const depth = s.depth();
+        check('a row opens the inner page', await press(s.opener('deleted')) && s.hash() === '#deleted', s.hash());
+        check('…as a NEW history entry', s.depth() === depth + 1, `${depth} -> ${s.depth()}`);
+        check('only that page shows, inside its section', JSON.stringify(s.subs()) === '["deleted"]' && !s.main()
+            && JSON.stringify(s.visible()) === '["LibrarySettings"]', `${JSON.stringify(s.subs())} main=${s.main()}`);
+        check('the title is the page\'s name', s.title() === 'Recently deleted', s.title());
+        check('focus moves to that title', s.focused()?.tagName === 'H1', s.focused()?.tagName);
+        check('it opens at its top', s.scroller()?.scrollTop === 0, String(s.scroller()?.scrollTop));
+        await s.back();
+        check('the phone\'s back returns to the section', s.hash() === '#library' && s.main() && s.subs().length === 0, s.hash());
+        check('…where the reader left it', s.scroller()?.scrollTop === 300, String(s.scroller()?.scrollTop));
+        check('…with focus on the row just left', s.focused()?.dataset?.opens === 'deleted', s.focused()?.tagName);
+        await press(s.opener('records'));
+        const i = s.idx();
+        const took = await s.appBack();
+        check('the header arrow goes up ONE level, by going back', took === true && s.hash() === '#library' && s.idx() === i - 1, `${s.hash()} ${i} -> ${s.idx()}`);
+        const took2 = await s.appBack();
+        check('…and once more to the list', took2 === true && s.hash() === '' && s.rows().length === 7, s.hash());
+        s.close();
+    }
+    section('a link straight to a page inside a section');
+    {
+        const s = await show(PHONE, '/settings#records', ['/projects']);
+        check('the page opens', JSON.stringify(s.subs()) === '["records"]' && s.title() === 'Records & diagnostics', `${JSON.stringify(s.subs())} ${s.title()}`);
+        const depth = s.depth();
+        await s.appBack();
+        check('the arrow goes up to its section, not out of Settings', s.path() === '/settings' && s.hash() === '#library' && s.main(), `${s.path()}${s.hash()}`);
+        await s.appBack();
+        check('…then to the list', s.path() === '/settings' && s.hash() === '' && s.rows().length === 7, `${s.path()}${s.hash()}`);
+        check('…keeping no dead step in the history', s.depth() === depth, `${depth} -> ${s.depth()}`);
+        await s.back();
+        check('then back leaves Settings for where the reader came from', s.path() === '/projects', s.path());
+        s.close();
+    }
+    {
+        // A link made while the row was still on the section itself.
+        const s = await show(PHONE, '/settings#library/recently-deleted', ['/projects']);
+        await s.frame();
+        check('an old link to a row that moved opens the page it is on now', s.hash() === '#deleted' && JSON.stringify(s.subs()) === '["deleted"]',
+            `${s.hash()} ${JSON.stringify(s.subs())}`);
+        check('…and flashes the row', !!s.w.document.getElementById('setting-recently-deleted')?.classList.contains('setting-flash'));
+        await s.back();
+        check('…in one history entry', s.path() === '/projects', s.path());
+        s.close();
+    }
+    section('a page inside a section, on a PC');
+    {
+        const s = await show(PC, '/settings#library');
+        const row = s.opener('deleted');
+        const depth = s.depth();
+        if (row) await s.press(row);
+        check('the row opens the page beside the rail', s.hash() === '#deleted' && JSON.stringify(s.subs()) === '["deleted"]', s.hash());
+        check('…as a history entry: back returns to the section', s.depth() === depth + 1, `${depth} -> ${s.depth()}`);
+        check('the rail still marks the section it is in', s.tabs().find(t => t.dataset.section === 'library')?.getAttribute('aria-current') === 'page');
+        check('the page is named over the pane, and the window stays Settings', s.paneTitle() === 'Recently deleted' && s.title() === 'Settings', `${s.paneTitle()} / ${s.title()}`);
+        check('focus moves to the page\'s name', s.focused()?.hasAttribute('data-subpage-title') === true, s.focused()?.tagName);
+        check('a button names the way up', /Library/.test(s.up()?.textContent ?? ''), s.up()?.textContent);
+        if (s.up()) await s.press(s.up());
+        check('…and takes it', s.subs().length === 0 && s.main() && s.depth() === depth + 1, s.hash());
+        check('…with focus on the row just left', s.focused()?.dataset?.opens === 'deleted', s.focused()?.tagName);
+        if (s.opener('records')) await s.press(s.opener('records'));
+        const library = s.tabs().find(t => t.dataset.section === 'library');
+        if (library) await s.press(library);
+        check('the lit rail item returns to the section from its inner page', s.subs().length === 0 && s.main(), `${s.hash()} ${JSON.stringify(s.subs())}`);
+        if (s.opener('records')) await s.press(s.opener('records'));
+        const took = await s.appBack();
+        check('the header arrow on an inner page goes up there too', took === true && s.main(), s.hash());
+        s.close();
+    }
+
     section('addresses from before the six sections');
     for (const [old, now, stub] of [['#data', '#library', 'LibrarySettings'], ['#search', '#web', 'WebSettings']]) {
         const s = await show(PC, `/settings${old}`);
@@ -314,7 +456,11 @@ section('the layout branches on Settings\' own width, never the viewport');
 
 section('every link into Settings names a section that exists');
 {
-    const ids = new Set([...SEVEN, 'data', 'search']);  // the two old names are rewritten
+    // The two old names are rewritten; the pages inside a section have addresses too.
+    const { SETTINGS_SUBPAGES = {} } = await import('../server/settingsIndex.js');
+    const ids = new Set([...SEVEN, ...Object.keys(SETTINGS_SUBPAGES), 'data', 'search']);
+    const clash = Object.keys(SETTINGS_SUBPAGES).filter(id => SEVEN.includes(id) || id === 'data' || id === 'search');
+    check('no page inside a section takes a section\'s address', clash.length === 0, clash.join(', '));
     const files = [];
     const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) { if (f !== 'locales') walk(p); } else if (/\.(tsx?|mjs)$/.test(f)) files.push(p); } };
     walk(join(root, 'src'));
@@ -334,8 +480,7 @@ section('the phone and the password live in Devices & security');
     check('Devices & security renders Other devices and the password', /<OtherDevices\b/.test(dev) && /<SecuritySettings\b/.test(dev));
     const lib = read('src/components/settings/LibrarySettings.tsx');
     check('Library & about holds the version (About), not the devices', /<AboutSection\b/.test(lib) && !/<OtherDevices\b/.test(lib));
-    check('…with About above the collapsed records, where a reader looking for the version still reaches it',
-        lib.indexOf('<AboutSection') > 0 && lib.indexOf('<AboutSection') < lib.indexOf('tr("Records & diagnostics")'));
+    check('…on the section itself, above the records', /<MainPage[\s\S]*<AboutSection\b[\s\S]*<SubPageRow\s[^>]*\bto="records"[\s\S]*<\/MainPage>/.test(lib));
 }
 
 section('the AI section says whether an AI is connected');
@@ -348,7 +493,10 @@ section('the AI section says whether an AI is connected');
     check('before the list is read it says nothing (no false "Not connected yet")', /SavedConnection \| null \| undefined/.test(ai));
     // A connection is listed but not yet checked (status null, or a settings
     // load that failed): "Connected" there would be a claim nobody tested.
-    const statusLine = status.slice(0, status.indexOf('</span>'));
+    const statusLine = ai.slice(ai.indexOf('const connectionState ='), ai.indexOf('return (', ai.indexOf('const connectionState =')));
+    const main = ai.slice(ai.indexOf('<MainPage'), ai.indexOf('</MainPage>'));
+    check('the connections, their model and the model of each job are on the section itself',
+        ['ai-connections', 'ai-model', 'job-models'].every(id => main.includes(`settingTargetId('${id}')`)));
     const nullAt = statusLine.search(/connectionStatus === null \? null/);
     check('before the connection is checked it says nothing, not "Connected"',
         nullAt > 0 && nullAt < statusLine.indexOf('tr("Connected: {{name}}"'));
@@ -366,9 +514,8 @@ section('the OpenRouter sign-in says what it costs');
 section('the widget row is a "ready before you get there" choice, named for what it does');
 {
     const feed = read('src/components/settings/FeedSettingsPanel.tsx');
-    const ready = feed.indexOf('tr("Ready before you get there")');
-    const widget = feed.indexOf("boolRow('feed_widgets'");
-    check('the row sits under "Ready before you get there"', ready > 0 && widget > ready, `heading@${ready} row@${widget}`);
+    const ahead = feed.slice(feed.indexOf('heading={tr("Ready before you get there")}'));
+    check('the row is in the group "Ready before you get there"', ahead.length > 1 && ahead.includes("boolRow('feed_widgets'"));
     check('its name says it builds ahead', feed.includes(`tr("Build a topic's widget ahead of time")`));
     check('the old name is gone', !feed.includes('tr("Interactive widgets in lessons")'));
 }
@@ -408,9 +555,9 @@ section('a section page opens on its first control, not on prose');
     // control. A caption is fine; an intro paragraph, a SettingNote or a fold is not.
     const firsts = [
         ['General', 'src/components/settings/GeneralSettings.tsx', '<SettingGroup title={tr("Appearance")}', '<ThemeCards'],
-        ['Learning', 'src/components/settings/LearningSettings.tsx', '<SettingGroup', '<ProvingModeCards'],
-        ['AI & Models', 'src/components/settings/AISettings.tsx', '<SectionHeader title={tr("The model")}', '<Switch checked={aiEnabled}'],
-        ['Web & research', 'src/components/settings/WebAnswersSection.tsx', '<SectionHeader title={tr("Answering with the web")}', '<Switch checked={webSearch}'],
+        ['Learning', 'src/components/settings/LearningSettings.tsx', '<MainPage', '<ProvingModeCards'],
+        ['AI & Models', 'src/components/settings/AISettings.tsx', '<MainPage', 'checked={aiEnabled}'],
+        ['Web & research', 'src/components/settings/WebAnswersSection.tsx', '<SettingGroup title={tr("Answering with the web")}', '<Switch checked={webSearch}'],
         ['Devices & security', 'src/components/OtherDevices.tsx', '{t("Other devices")}', '<SettingRow'],
     ];
     for (const [name, file, from, to] of firsts) {
@@ -425,15 +572,15 @@ section('a section page opens on its first control, not on prose');
         check(`${name}: no intro, note or fold before the first control`, prose.length === 0, prose.join(', '));
     }
     // Library keeps ONE line, because the two file types really differ.
-    const lib = between(read('src/components/settings/LibrarySettings.tsx'), '{tr("Import & Export")}', '<Button');
-    const libText = lib === null ? null : [...lib.matchAll(/tr\("((?:[^"\\]|\\.)*)"\)/g)].map(m => m[1]).filter(s => !['Import & Export', 'Course files', '.studyvault or .json'].includes(s));
+    const lib = between(read('src/components/settings/LibrarySettings.tsx'), '<SettingGroup title={tr("Backup and import")}', '<Button');
+    const libText = lib === null ? null : [...lib.matchAll(/tr\("((?:[^"\\]|\\.)*)"\)/g)].map(m => m[1]).filter(s => !['Backup and import', 'Course files'].includes(s));
     check('Library & about: one short line (at most 80 characters) before Import',
         libText !== null && libText.join(' ').length <= 80, libText === null ? 'anchors not found' : `${libText.join(' ').length}: ${libText.join(' ')}`);
     // The two privacy folds are kept, beside what they are about.
     const ai = read('src/components/settings/AISettings.tsx');
     const data = ai.indexOf('tr("Where your data goes")');
     check('"Where your data goes" is kept, under the AI switch and outside its fold (readable with AI off)',
-        data > ai.indexOf('<Switch checked={aiEnabled}') && data < ai.indexOf('<Collapse open={aiEnabled}>'));
+        data > ai.indexOf('checked={aiEnabled}') && data < ai.indexOf('<Collapse open={aiEnabled}'));
     const web = read('src/components/settings/WebAnswersSection.tsx');
     check('"What is sent" is kept, under its switch', web.indexOf('summary={tr("What is sent")}') > web.indexOf('<Switch checked={webSearch}'));
     // AGPL §13: a network user is offered the source, so the link never goes with the prose.

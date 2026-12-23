@@ -5,14 +5,16 @@ import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 // Animated show/hide for the content "owned" by an enable toggle (CSS
 // grid-rows trick — no height measuring). While closed the content is made
 // `inert` so it drops out of tab order and the accessibility tree.
-export function Collapse({ open, children }: { open: boolean; children: React.ReactNode }) {
+// `bleed` widens the clipped box by 0.5rem a side (and pads it back), so a
+// row inside can draw the search jump's ring with room around its text.
+export function Collapse({ open, bleed = false, children }: { open: boolean; bleed?: boolean; children: React.ReactNode }) {
     return (
         <div
             className={`!mt-0 grid transition-[grid-template-rows] duration-300 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
             aria-hidden={!open}
         >
             <div
-                className="overflow-hidden min-h-0"
+                className={`overflow-hidden min-h-0${bleed ? ' -mx-2 px-2' : ''}`}
                 ref={el => {
                     if (!el) return;
                     if (open) el.removeAttribute('inert');
@@ -38,8 +40,10 @@ export function Collapse({ open, children }: { open: boolean; children: React.Re
  * `description` takes nodes, not a string, because several of these paragraphs
  * carry <code> and inline emphasis.
  */
-export function SectionHeader({ title, children }: {
+export function SectionHeader({ title, level: Heading = 'h2', children }: {
     title: React.ReactNode;
+    /** `h3` under a heading of its own (the backups, under the job models). */
+    level?: 'h2' | 'h3';
     children?: React.ReactNode;
 }) {
     // The same caption `SettingGroup` draws, so a page built from both reads as
@@ -49,7 +53,7 @@ export function SectionHeader({ title, children }: {
     // captions had one, and the words started at two edges down one page.
     return (
         <>
-            <h2 className={GROUP_CAPTION}>{title}</h2>
+            <Heading className={GROUP_CAPTION}>{title}</Heading>
             {/* The section's paragraph is READ, not demoted. Collapsing it
                 behind an unnamed "More" would put two identical chevrons
                 near each other, the second one inside the card the first
@@ -71,7 +75,7 @@ export function Panel({ flush = false, className = '', children }: {
     children: React.ReactNode;
 }) {
     return (
-        <div className={`bg-white dark:bg-slate-800 rounded-xl shadow-sm ${flush ? '' : 'p-4'} ${className}`}>
+        <div className={`bg-surface rounded-xl shadow-sm ${flush ? '' : 'p-4'} ${className}`}>
             {children}
         </div>
     );
@@ -91,14 +95,14 @@ export function StatusDot({ tone, title, children }: {
     title?: string;
     children: React.ReactNode;
 }) {
-    const text = tone === 'ok' ? 'text-emerald-700 dark:text-emerald-400'
-        : tone === 'bad' ? 'text-red-700 dark:text-red-400'
-            : tone === 'busy' ? 'text-amber-700 dark:text-amber-400'
-                : 'text-slate-500 dark:text-slate-400';
-    const dot = tone === 'ok' ? 'bg-emerald-500'
-        : tone === 'bad' ? 'bg-red-500'
-            : tone === 'busy' ? 'bg-amber-500 animate-pulse'
-                : 'bg-slate-300 dark:bg-slate-600';
+    const text = tone === 'ok' ? 'text-success'
+        : tone === 'bad' ? 'text-danger'
+            : tone === 'busy' ? 'text-warning'
+                : 'text-muted';
+    const dot = tone === 'ok' ? 'bg-success'
+        : tone === 'bad' ? 'bg-danger'
+            : tone === 'busy' ? 'bg-warning animate-pulse'
+                : 'bg-mark';
     return (
         <span className={`flex items-center gap-1.5 text-xs font-medium ${text}`} title={title}>
             <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${dot}`} aria-hidden="true" />

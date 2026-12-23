@@ -103,9 +103,6 @@
     "src/components/settings/ProvingModeCards.tsx": {
       "jsx-a11y/label-has-associated-control": 1
     },
-    "src/components/settings/VisualKindsPanel.tsx": {
-      "jsx-a11y/role-has-required-aria-props": 1
-    },
     "src/components/Sidebar.tsx": {
       "jsx-a11y/click-events-have-key-events": 1,
       "jsx-a11y/no-noninteractive-tabindex": 1,

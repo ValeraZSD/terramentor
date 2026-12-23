@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api, OllamaModel, PullProgress, SavedConnection, ServingEndpoint } from '../../api';
 import { AIProvider } from '../../types';
@@ -13,7 +14,10 @@ import { MODEL_TIERS, TIER_DOT } from '../../utils/modelTiers';
 import ConnectionsPanel from './connections/ConnectionsPanel';
 import { providerOf } from './connections/providers';
 import VisualKindsPanel from './VisualKindsPanel';
-import { SectionHeader, Collapse, StatusDot } from './SettingsParts';
+import { Collapse, Panel, StatusDot } from './SettingsParts';
+import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
+import { ListSection } from '../ui/List';
+import { GROUP_CAPTION, SettingRow } from '../ui/SettingRow';
 import ThinkingSlider from './ThinkingSlider';
 import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
@@ -88,6 +92,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
     const AiPanel = clientExtension.AiPanel;
+    const sub = useSubPage();
+    const jobModelsTitle = useRef<HTMLHeadingElement>(null);
 
     // Which protocol the connection in use speaks: Ollama keeps its own model
     // row and its install/delete controls; everything else is the OpenAI-
@@ -542,81 +548,66 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
         return Math.round((installProgress.completed / installProgress.total) * 100);
     };
 
+    // Whether any AI answers, at a glance. Before the list and the check are
+    // read it says nothing: "Not connected yet" or "Connected" would be a guess.
+    const connectionState = modelFixed ? null
+        : activeConnection === null ? (
+            <StatusDot tone="idle">{tr("Not connected yet")}</StatusDot>
+        ) : activeConnection === undefined || connectionStatus === null ? null
+            : connectionStatus === 'checking' ? (
+                <StatusDot tone="busy">{tr("Checking…")}</StatusDot>
+            ) : connectionStatus === 'disconnected' ? (
+                <StatusDot tone="bad">{tr("Not answering: {{name}}", { name: connectionName })}</StatusDot>
+            ) : (
+                <StatusDot tone="ok">{tr("Connected: {{name}}", { name: connectionName })}</StatusDot>
+            );
+
     return (
         <>
-            {/* AI CONNECTION (provider-agnostic) */}
-            <section className={active ? 'mb-section' : 'hidden'}>
-                {/* "AI Provider" named the setting, not the section: what
-                    is chosen here is the MODEL, and the provider is one of
-                    four fields under it. */}
-                {/* No paragraph between the caption and the first switch: the
-                    page is named AI & Models, and what the model does is what
-                    every row below names. The first control sits right under
-                    the caption, on a phone too. */}
+            <MainPage active={active}>
                 {/* A client extension's own panel goes first (src/clientExtension.ts). */}
                 {AiPanel && <AiPanel />}
-                <SectionHeader title={tr("The model")} />
-                <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm space-y-4">
-                    {/* Enable AI. Everything below it is configuration for
-                        something that is off, so the switch owns it. */}
-                    <div className="flex items-center justify-between gap-4">
-                        <div className="min-w-0">
-                            <p className="font-medium text-slate-900 dark:text-white">{tr("Use AI features")}</p>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">
-                                {tr("Switched off, the app still opens your saved courses, notes and flashcards.")}
-                            </p>
-                        </div>
-                        <Switch checked={aiEnabled} onChange={handleToggleAI} label={tr("Use AI features")} />
-                    </div>
-                    {/* Under the switch it is about, and outside the fold
-                        below: someone deciding whether to switch AI on is
-                        the reader who most needs it. Folded, read once. */}
-                    <Explain summary={tr("Where your data goes")} className="mt-3">
+                <ListSection>
+                    <SettingRow
+                        id={settingTargetId('ai-enabled')}
+                        label={tr("Use AI features")}
+                        hint={tr("Switched off, the app still opens your saved courses, notes and flashcards.")}
+                        control={<Switch checked={aiEnabled} onChange={handleToggleAI} label={tr("Use AI features")} />}
+                        // Under the switch it is about, on or off: someone
+                        // deciding whether to switch AI on is the reader who
+                        // most needs it. Folded, read once.
+                        more={
+                            <Explain summary={tr("Where your data goes")}>
                         {tr("Whatever you connect here is the only place this app sends your studying. With a hosted model, the text a lesson or a chat turn needs (your learner profile included) goes to that company under your own key, and nowhere else; with a model on this machine, nothing leaves it.")}
-                    </Explain>
-
-                    {/* Everything below configures the AI — pointless while
-                        it's off, so the toggle collapses it away. */}
-                    <Collapse open={aiEnabled}>
-                    <div className="pt-4 space-y-4">
-                    {/* CONNECTIONS — every way this library has connected a
-                        model, one in use. Address, key and sign-in live in
-                        the Connect dialog, tested before anything is saved;
-                        what remains below is the model of the one in use. */}
-                    <div>
-                        {/* WHETHER ANY AI ANSWERS, at a glance: the switch
-                            above reads ON on a fresh install with nothing
-                            connected, and a list of ten providers with none
-                            ticked does not say "nothing yet". Where the server
-                            sets the model there is nothing to head: the
-                            panel's one line stands alone. */}
+                            </Explain>
+                        }
+                    />
+                </ListSection>
+                {/* CONNECTIONS: every way this library has connected a model, one in
+                    use. Address, key and sign-in live in the Connect dialog, tested
+                    before anything is saved; under it, the model of the one in use. */}
+                <Collapse open={aiEnabled} bleed>
+                    <section id={settingTargetId('ai-connections')} className="mb-section">
+                        {/* Where the server sets the model there is nothing to
+                            head: the panel's one line stands alone. */}
                         {!modelFixed && (
-                        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                            <p className="font-medium text-slate-900 dark:text-white">{tr("Connections")}</p>
-                            <span id="ai-connection-state" role="status">
-                                {activeConnection === null ? (
-                                    <StatusDot tone="idle">{tr("Not connected yet")}</StatusDot>
-                                ) : activeConnection === undefined || connectionStatus === null ? null
-                                    : connectionStatus === 'checking' ? (
-                                        <StatusDot tone="busy">{tr("Checking…")}</StatusDot>
-                                    ) : connectionStatus === 'disconnected' ? (
-                                        <StatusDot tone="bad">{tr("Not answering: {{name}}", { name: connectionName })}</StatusDot>
-                                    ) : (
-                                        <StatusDot tone="ok">{tr("Connected: {{name}}", { name: connectionName })}</StatusDot>
-                                    )}
-                            </span>
-                        </div>
+                            <div className="mb-stack px-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                                <h2 className="text-help font-semibold text-secondary">{tr("Connections")}</h2>
+                                <span id="ai-connection-state" role="status">{connectionState}</span>
+                            </div>
                         )}
                         <ConnectionsPanel onChanged={() => void connectionChanged()} onActive={setActiveConnection} onFixed={setModelFixed} />
-                    </div>
+                    </section>
 
                     {/* Everything below is about the connection IN USE, so it
                         waits for one, and is not shown where the server
                         sets the model (a connection saved before it did
                         must not bring the pickers back). */}
-                    {activeConnection && !modelFixed && (<>
+                    {activeConnection && !modelFixed && (
+                    <Panel className="space-y-4">
                     {/* MODEL — one picker for every connection, and the same
                         one the four other model settings use. */}
+                    <div id={settingTargetId('ai-model')}>
                     <Field
                         label={tr("Model from {{name}}", { name: connectionName })}
                         // "Connected" said again what the connection's own row
@@ -658,6 +649,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                             />
                         )}
                     </Field>
+                    </div>
 
                     {/* SIZE GUIDANCE — folded in beside the picker and
                         closed, because it is read once: advice on how
@@ -665,27 +657,27 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         its own section after it. */}
                     <Explain summary={tr("Which model should I use?")}>
                         <div className="space-y-3">
-                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                            <p className="text-sm text-muted">
                                 {tr("This app asks a model to write a curriculum, teach a topic across several parts and author questions whose answer key survives a second, independent check. That is a harder job than chatting. The easiest way to a model that does it well is a recent hosted one from a major lab: fast, capable, and cheap per lesson, because a lesson is written once and kept. No model is named here on purpose, because names change every few weeks.")}
                             </p>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                            <p className="text-sm text-muted">
                                 {tr("On your own hardware, size decides whether it holds up:")}
                             </p>
                             {MODEL_TIERS.map(t => (
                                 <div key={t.id} className="flex gap-2.5">
                                     <span className={`mt-1.5 w-1.5 h-1.5 shrink-0 rounded-full ${TIER_DOT[t.tone]}`} aria-hidden="true" />
                                     <div className="min-w-0">
-                                        <p className="text-sm font-medium text-slate-900 dark:text-white">
-                                            {tr(t.label)} <span className="font-normal text-sm text-slate-500 dark:text-slate-400">{t.range}</span>
+                                        <p className="text-sm font-medium text-strong">
+                                            {tr(t.label)} <span className="font-normal text-sm text-muted">{t.range}</span>
                                         </p>
-                                        <p className="text-sm text-slate-500 dark:text-slate-400">{tr(t.detail)}</p>
+                                        <p className="text-sm text-muted">{tr(t.detail)}</p>
                                     </div>
                                 </div>
                             ))}
-                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                            <p className="text-sm text-muted">
                                 {tr("Age counts for as much as size. Models released in the last few months regularly beat models several times their size from a year before, so a recent small model is usually the better bet over an old large one — and a recent model in the size class above is better still.")}
                             </p>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                            <p className="text-sm text-muted">
                                 {tr("The recommended size wants 24 GB or more of video memory, or a large amount of system memory for a mixture-of-experts model. A model that fits a typical 8 GB graphics card writes weaker lessons, more slowly, so for most people a hosted model is the quicker start.")}
                             </p>
                         </div>
@@ -757,7 +749,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                     </div>
                                     {installing && !installingModelId && installProgress && (
                                         <div className="mt-3">
-                                            <div className="flex items-center justify-between text-sm text-slate-600 dark:text-slate-300 mb-1">
+                                            <div className="flex items-center justify-between text-sm text-secondary mb-1">
                                                 <span className="truncate">{installProgress.status}</span>
                                                 {installProgress.total && installProgress.completed && (
                                                     <span className="ms-2 tabular-nums">{getInstallProgressPercent()}%</span>
@@ -769,7 +761,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                         </div>
                                     )}
                                     {installError && !installingModelId && (
-                                        <p className="mt-2 px-3 py-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">
+                                        <p className="mt-2 px-3 py-2 rounded-lg bg-danger-soft border border-danger-line text-sm text-danger">
                                             {installError}
                                         </p>
                                     )}
@@ -777,31 +769,43 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                             )}
                         </Field>
                     )}
-                    </>)}
-                    </div>
-                    </Collapse>
-                </div>
-            </section>
+                    </Panel>
+                    )}
 
-            <JobModelsSection active={active && aiEnabled} />
+                    {/* WHICH MODEL DOES EACH JOB: the same choice, one job at a
+                        time, so it sits under the model it departs from. */}
+                    {activeConnection && !modelFixed && (
+                        <section id={settingTargetId('job-models')} className="mt-section mb-section">
+                            <h2 ref={jobModelsTitle} tabIndex={-1} className={`${GROUP_CAPTION} focus:outline-none`}>{tr("Which model does each job")}</h2>
+                            <JobModelsSection active={active && aiEnabled && sub === null} onRetry={() => jobModelsTitle.current?.focus({ preventScroll: true })} />
+                        </section>
+                    )}
+                </Collapse>
+                <ListSection>
+                    <SubPageRow to="visuals" hint={tr("Diagrams, charts, animations, widgets")} />
+                    <SubPageRow to="jobs" hint={tr("Links, photos, PDF formulas, semantic search")} />
+                </ListSection>
+                <LabsPanel active={active && sub === null} snapshot={snapshot} />
+            </MainPage>
 
-            {/* VISUALS — every kind the tutor may draw, as a gallery with a switch each
-                (src/components/settings/VisualKindsPanel.tsx). */}
-            <section className={active ? 'mb-section' : 'hidden'}>
-                <VisualKindsPanel active={active} />
-            </section>
+            {/* Every kind the tutor may draw, with a switch each. */}
+            <SubPage id="visuals" active={active}>
+                <section id={settingTargetId('visuals')}>
+                    <VisualKindsPanel active={active && sub === 'visuals'} />
+                </section>
+            </SubPage>
 
-            <ModelJobsSection
-                active={active}
-                snapshot={snapshot}
-                models={models}
-                modelsLoading={modelsLoading}
-                loadModels={loadModels}
-                currentModel={currentModel}
-                emb={emb}
-            />
-
-            <LabsPanel active={active} snapshot={snapshot} />
+            <SubPage id="jobs" active={active}>
+                <ModelJobsSection
+                    active={active}
+                    snapshot={snapshot}
+                    models={models}
+                    modelsLoading={modelsLoading}
+                    loadModels={loadModels}
+                    currentModel={currentModel}
+                    emb={emb}
+                />
+            </SubPage>
         </>
     );
 }

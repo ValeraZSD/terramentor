@@ -79,12 +79,12 @@ export default function ThinkingSlider({ value, onChange, levels }: {
                     <div ref={measureRef} aria-hidden="true" className="invisible flex h-0 gap-2 overflow-hidden whitespace-nowrap text-xs">
                         {stops.map(s => <span key={s || 'auto'}>{name(s)}</span>)}
                     </div>
-                    <div className="mt-1 flex justify-between gap-2 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
+                    <div className="mt-1 flex justify-between gap-2 whitespace-nowrap text-xs text-muted">
                         {(fits ? stops : [stops[0], stops[stops.length - 1]]).map(s => (
                             <span key={s || 'auto'} className={s === stops[at] ? 'font-semibold text-accent-fg' : ''}>{name(s)}</span>
                         ))}
                     </div>
-                    <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                    <p className="mt-2 text-sm text-muted">
                         {!fits && <span className="font-semibold text-accent-fg">{name(stops[at])}. </span>}
                         {tr(EFFORT_DETAIL[stops[at]] ?? '')}
                     </p>

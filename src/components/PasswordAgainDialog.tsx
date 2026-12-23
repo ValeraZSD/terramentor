@@ -6,8 +6,8 @@ import { Field, PasswordInput } from './ui/Field';
 import { api, setReauthHandler, type ReauthAnswer } from '../api';
 import { uiLocale } from '../utils/locale';
 
-// With a password set, the server keeps a change to an AI key, or to where the
-// app sends its requests, behind the password typed again within the last few
+// With a password set, the server keeps a change to an AI key, to where the app
+// sends its requests, or to which library this one syncs with, behind the password typed again within the last few
 // minutes (server/reauth.js). Such a write comes back refused with
 // `reauthRequired`; `request()` in api.ts then asks here, and on a right answer
 // sends the same write again. So every screen that saves a key (Settings, the
@@ -132,7 +132,7 @@ export default function PasswordAgainDialog() {
         >
             <form id={formId} onSubmit={submit} className="space-y-4">
                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                    {t("Changing an AI key or a connection needs your password, so no one else using this browser can send your notes somewhere else. You won't be asked again for five minutes.")}
+                    {t("This change needs your password, so no one else using this browser can send your notes somewhere else or replace your library. You won't be asked again for five minutes.")}
                 </p>
                 <div>
                     <Field label={t("Password")}>

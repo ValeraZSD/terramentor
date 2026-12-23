@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { shownKey } from './checkFeedback.js';
 import { createHash } from 'node:crypto';
 import { Ollama } from './ollamaClient.js';
 import { ollamaContextFor } from './ollamaContext.js';
@@ -16,7 +17,7 @@ import { getProjectLanguage, languageDirective, languageDirectiveForResponse, le
 // call — provider, model id, operation, duration, how much came back — never
 // the prompt or the answer.
 import { logActivity, failureFacts } from './activityLog.js';
-import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
+import { formatAuthoring, normalizeTyped, readPieces, FORM_FLAG_RULE } from './answerFormats.js';
 import { sameUpToFiller } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageLine } from './promptContext.js';
@@ -4537,7 +4538,7 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
     // (studyMaterial.js `checkLessons`). A check then proves what they
     // taught, so the writer asks only that; without them the prompt is the
     // scope-based one it always was.
-    quiz_generator: (context, questionCount, questionType, pastPerformance, taught = '') => {
+    quiz_generator: (context, questionCount, questionType, pastPerformance, taught = '', more = null) => {
         let typeInstruction = questionType === 'multiple_choice'
             ? 'Generate ONLY multiple choice questions with exactly 4 options. correct_answer MUST match one option exactly.'
             : questionType === 'true_false'
@@ -4558,6 +4559,10 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
             ? '\n- Ask ONLY about what the LESSONS teach. Every question must be answerable by a learner who read the lessons and nothing else: what they state or show in an example, or a rule they teach applied to a new case. Never ask about anything they do not teach, even when it belongs to the topic.'
             : '\n- If the context material is sparse, use your general knowledge about the topic.';
         const lessonBlock = lessons ? `\n\nLESSONS (everything the learner was taught on this topic, part by part):\n${lessons}` : '';
+        // Only what is missing from a quiz that has the rest; last in the
+        // prompt, as every `priorFault` is.
+        const list = (items) => items.map(s => `- ${String(s).replace(/\s+/g, ' ').trim().slice(0, 300)}`).join('\n');
+        const moreBlock = more ? `\n\nTHIS QUIZ ALREADY HAS THESE QUESTIONS. Write different ones, about other points of the material:\n${list(more.written)}${more.failed.length ? `\n\nThese of them were rejected by a second solver. Do not repeat the fault:\n${list(more.failed.map(f => `${String(f.question).slice(0, 160)} (${f.reason})`))}` : ''}` : '';
 
         return {
             system: `You are a quiz generator.\nCRITICAL: Output ONLY a valid JSON array. Do not start answer options with something like "A", "A." or "A)", just answers immediately.${scopeRule}\n- For multiple_choice: exactly 4 options. correct_answer MUST match one option exactly.\n- For true_false: correct_answer MUST be exactly "True" or "False".\n- Provide clear explanations for correct answers.\n- For math, physics, chemistry or any formula, write equations as LaTeX: inline $...$ or display $$...$$ (e.g. "$E = mc^2$", "$\\\\frac{d}{dx}x^2 = 2x$"). Escape every LaTeX backslash as \\\\ so the JSON stays valid. For a multiple_choice answer, the correct_answer string must still match its option character-for-character.
@@ -4565,7 +4570,7 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
 - NEVER put ^ or _ inside \\\\text{}: superscripts are math mode. Write units as $10^{-12}\\\\,\\\\text{W/m}^2$, never $\\\\text{W/m^2}$.
 ${QUESTION_QUALITY_RULES}
 ${quizVisualsGuide()}`,
-            user: `Based on the learning material, generate exactly ${questionCount} quiz questions.\n\n${typeInstruction}${performanceNote}\n\nMaterial:\n${context}${lessonBlock}\n\nOutput ONLY a JSON array:\n[\n  {\n    "question": "...",\n    "type": "multiple_choice",\n    "options": ["aaa", "bbb", "ccc", "ddd"],\n    "correct_answer": "aaa",\n    "explanation": "..."\n  }\n]`
+            user: `Based on the learning material, generate exactly ${questionCount} quiz questions.\n\n${typeInstruction}${performanceNote}\n\nMaterial:\n${context}${lessonBlock}\n\nOutput ONLY a JSON array:\n[\n  {\n    "question": "...",\n    "type": "multiple_choice",\n    "options": ["aaa", "bbb", "ccc", "ddd"],\n    "correct_answer": "aaa",\n    "explanation": "..."\n  }\n]${moreBlock}`
         };
     },
     // Repair ONE stored question that a verifier has already rejected.
@@ -4915,12 +4920,12 @@ The keys you may set, and ONLY these:
 - confirm_answers — on | off  (a first press selects an answer or rating, a second grades it)
 - larger_ui — on | off  (small labels grow to normal text size and every button gets bigger, easier to hit; "bigger text" alone means ui_scale)
 - key_shortcuts — on | off  (single-key shortcuts; shortcuts with Ctrl or Cmd keep working)
-At most 3 per message, one per key. Anything else — how the scheduler works, the mastery gate, the AI model or endpoint, the daily card limits, security, and above all whether you may search the web — you cannot change and must not pretend to: say plainly that it lives in Settings and name the section, because those decide what the app MEASURES about the learner, or what leaves their machine, and are theirs to set deliberately. Never emit a marker the learner did not ask for, and never emit one for a key or value not on this list (it does nothing).${settingsBlock ? `
+At most 3 per message, one per key. Anything else — how the scheduler works, the mastery gate, the AI model or endpoint, the daily card limits, security, and above all whether you may search the web — you cannot change and must not pretend to: say plainly where it lives in Settings (find_setting says exactly where, and what it is set to now) and give them its button, because those decide what the app MEASURES about the learner, or what leaves their machine, and are theirs to set deliberately. Never emit a set marker the learner did not ask for, and never emit one for a key or value not on this list (it does nothing).${settingsBlock ? `
 ${settingsBlock}` : ''}
 
 TAKING THEM TO A SCREEN: when the answer is somewhere in this app rather than something you can say, end with a marker on its own line and the app draws a button to it, labelled in their language:
 [[go:SCREEN]]
-The screens, and only these: today (the learning feed — the home page), projects (the Courses screen: one card per course with its progress and Study; a line above the cards names the courses behind schedule; a card's menu sets its dates), atlas (the map of everything they are studying), settings. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
+The screens, and only these: today (the learning feed — the home page), projects (the Courses screen: one card per course with its progress and Study; a line above the cards names the courses behind schedule; a card's menu sets its dates), atlas (the map of everything they are studying), settings. One setting is settings:ID, copying the ID from a find_setting or read_settings result (e.g. [[go:settings:theme]]); it opens Settings at that row. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
 
 ${CHOICES_GUIDE}
 
@@ -5096,15 +5101,20 @@ CONTEXT:\n${context}${priorFault ? `\n\nA PREVIOUS DRAFT OF THIS SEGMENT WAS REJ
     // node CONTEXT (Overview included: for an exam-prep topic that is where the
     // real assessment expectations live) and the full OUTLINE, and it is pushed
     // hard toward a fresh situation rather than a sentence from the segment.
-    feed_question: (nodeTitle, partTitle, lessonText, questionType, { context = '', outline = [], partIndex = 1, lang = null, language = null, priorFault = null } = {}) => ({
+    //
+    // `missed` ({ question, answer }): the learner got this question wrong and
+    // read why; the one asked for is another go at the same point.
+    feed_question: (nodeTitle, partTitle, lessonText, questionType, { context = '', outline = [], partIndex = 1, lang = null, language = null, priorFault = null, missed = null } = {}) => ({
         system: `You write ONE question that checks whether the learner UNDERSTOOD a lesson segment — not whether they read it.
 CRITICAL: Output ONLY a JSON object (no array, no prose):
-${formatAuthoring(questionType).shape}
+${formatAuthoring(questionType).shape}${missed ? `
+with one more field BEFORE all of those, "point": the ONE claim (a fact, a rule or a skill) that makes the missed question's answer the right one, as a full sentence.` : ''}
 Rules:
 1. type must be exactly "${questionType}".
 2. ${formatAuthoring(questionType).rule}${questionType === 'code' && language ? ` The language is ${language} — the one the segment shows.` : ''}
 3. THE TEST: someone who understood the idea answers it; someone who memorised the segment's sentences cannot. So put the idea to WORK — a new case, different numbers, a situation the segment never mentioned, a "what would happen if", a choice between two things the learner must now be able to tell apart. Never ask what the segment said, called something, or listed. Never quote its phrasing back. Never write the words "the lesson", "the segment", "the text", "according to the material" — not in the question, not in the explanation.
-3a. ASK ABOUT THE SUBJECT, NEVER ABOUT THIS COURSE. The context carries the app's own filing — the project's name, the path of headings down to this topic, its status. That is bookkeeping about a study plan, not something anyone can know or be taught: never ask where a topic sits, what a phase is called or numbered, whether the plan is on schedule or how far behind it is, nor make the options a list of the course's own headings.
+3a. ASK ABOUT THE SUBJECT, NEVER ABOUT THIS COURSE. The context carries the app's own filing — the project's name, the path of headings down to this topic, its status. That is bookkeeping about a study plan, not something anyone can know or be taught: never ask where a topic sits, what a phase is called or numbered, whether the plan is on schedule or how far behind it is, nor make the options a list of the course's own headings.${missed ? `
+3b. ANOTHER GO AT ONE POINT. The learner answered the MISSED QUESTION below wrong, then read its answer and explanation. Write its deciding claim in "point" first, then a question that this same claim decides: whoever now holds it gets both right, whoever does not gets both wrong. Come at it from another side (from the effect back to the cause, from a case to the rule, from the answer to what it answers), with new wording. When the claim is a name, a meaning or a single fact, a direct question on it is right even under rule 3: ${questionType === 'numeric' ? 'ask for the same quantity from another description of it' : 'state what was the answer and ask for what was asked about, or describe a case and ask for its name'}. Do not reach for a story that needs more facts. Not a neighbouring fact, not the same sentence with other numbers or names, and nothing that needs a second idea they were not asked about. Never mention the earlier question or that they missed it.` : ''}
 4. Anchor it to what this topic is actually FOR. The CONTEXT below carries the topic's Overview — when that names an exam expectation, a technique or a specific angle, aim the question at THAT skill rather than at whatever the segment happened to phrase most memorably.
 5. Stay inside this segment's own material (see the outline — later parts get their own questions), but you MAY require the learner to combine it with earlier parts of this same topic.
 6. Anything you assert must be true of the subject, not merely consistent with the segment. If the segment and the subject disagree, the subject wins — and do not build a question on the disputed point.
@@ -5114,10 +5124,25 @@ Rules:
 10. ${NOTATION_RULE}
 ${questionType === 'multiple_choice' ? `${OPTION_RULES}\n` : ''}${EXPLANATION_RULE}
 ${quizVisualsGuide()}`,
-        user: `Topic: ${nodeTitle} — segment ${partIndex} "${partTitle}"
+        user: `Topic: ${nodeTitle}${partTitle || !missed ? ` — segment ${partIndex} "${partTitle}"` : ''}
 ${outline.length ? `\nFULL TOPIC OUTLINE (for scope only — ask about segment ${partIndex}):\n${outline.map((p, k) => `${k + 1 === partIndex ? '▶' : ' '} Part ${k + 1}: ${p.title}`).join('\n')}\n` : ''}${context ? `\nCONTEXT:\n${context}\n` : ''}
-LESSON SEGMENT THE LEARNER JUST READ:
-${lessonText}${priorFault ? `\n\nA PREVIOUS ATTEMPT AT THIS QUESTION WAS REJECTED. Write a DIFFERENT question — not a reworded version of the same one — and do not repeat this fault:\n${priorFault}` : ''}`
+${lessonText || !missed ? `LESSON SEGMENT THE LEARNER JUST READ:
+${lessonText}` : ''}${missed ? `\n\nMISSED QUESTION (write another go at its point):\n${questionWithKey(missed.question)}${missed.question?.explanation ? `\nEXPLANATION THEY READ: ${String(missed.question.explanation).slice(0, 1200)}` : ''}${missed.answer ? `\nWHAT THEY ANSWERED: ${String(typeof missed.answer === 'string' ? missed.answer : JSON.stringify(missed.answer)).slice(0, 400)}` : ''}` : ''}${priorFault ? `\n\nA PREVIOUS ATTEMPT AT THIS QUESTION WAS REJECTED. ${missed ? 'Go back to the claim that decides the MISSED QUESTION and write another direct question on it' : 'Write a DIFFERENT question — not a reworded version of the same one —'} and do not repeat this fault:\n${priorFault}` : ''}`
+    }),
+
+    // Is a missed question's second go on the same point (feedQuality.js
+    // `samePoint`)? The points are named before the verdict, so the verdict
+    // rests on them and not on how alike the two sentences look.
+    feed_same_point: (first, second) => ({
+        system: `You decide whether two questions test the SAME POINT. A point is ONE single fact, rule or skill.
+CRITICAL: Output ONLY a JSON object, the fields in this order:
+{"first_point": "...", "second_point": "...", "same": true | false}
+Rules:
+1. first_point and second_point: the one fact, rule or skill that decides each question, stated as a full claim with its content ("a perfect fourth is five semitones"), never as a theme ("intervals").
+2. same is true ONLY when one single claim decides both: a learner who knows that claim and nothing else about the topic answers both, and a learner who lacks it can answer neither except by guessing.
+3. Two facts of the same kind about different things are two points (the size of a fourth and the size of a fifth, two dates, two word endings), however alike the questions look. A term's meaning and a fact about that thing are two points. A question that needs one more idea than the other is another point.
+4. The same claim asked from another side (from the cause and from the effect, who did it and what that person did, a rule and a case of that rule) is one point, however different the wording.`,
+        user: `FIRST QUESTION:\n${questionWithKey(first)}\n\nSECOND QUESTION:\n${questionWithKey(second)}`,
     }),
 
     // ONE diagnostic question for a topic the learner has NOT studied here.
@@ -5772,6 +5797,16 @@ ${time ? `\n${timeRule(time)}` : ''}
 Do not repeat this prompt. Write in first person, dense and analytical — notes, not an essay. This is your scratchpad before you begin building.${sources || ''}`
     })
 };
+
+/** A question as another model call reads it: format, stem, options or the template and its pieces, the key in the learner's words. */
+function questionWithKey(q) {
+    const key = shownKey(q);
+    const options = Array.isArray(q.options) && q.options.length ? q.options.map((o, i) => `${i + 1}. ${o}`) : [];
+    const pieces = q.type === 'assemble' && q.template ? readPieces(q.correct_answer) : null;
+    return [`QUESTION (${q.type}): ${String(q.question).slice(0, 2000)}`, ...(options.length ? ['OPTIONS:', ...options] : []),
+        ...(pieces ? [`TEMPLATE: ${String(q.template).slice(0, 1200)}`, `GAPS, IN ORDER: ${pieces.join(' | ').slice(0, 600)}`] : []),
+        `CORRECT ANSWER: ${(Array.isArray(key) ? key.join(' → ') : String(key)).slice(0, 1200)}`].join('\n');
+}
 
 /** A code task's tests, one numbered line each, as the verifier and the code checker read them. */
 function codeTestLines(tests) {

@@ -172,7 +172,9 @@ let release = null;
 const held = (id, data, said) => new Promise(r => { release = () => { said('recorded'); r(rated(id, data)); }; });
 const http500 = async (id, data, said) => { said('open'); throw Object.assign(new Error('API error: 500'), { status: 500 }); };
 const offline = async () => { throw new TypeError('Failed to fetch'); };
-const refused = async (id, data, said) => { said('refused'); throw Object.assign(new Error('Card not found'), { status: 404 }); };
+const refused = async (id, data, said) => { said('refused'); throw Object.assign(new Error('The server says no'), { status: 409 }); };
+/** Deleted in another window: how the server says it (server/lateRating.js), with the key its text is known by. */
+const gone = async (id, data, said) => { said('refused'); throw Object.assign(new Error('Flashcard not found'), { status: 404, data: { error: 'Flashcard not found', messageKey: 'Flashcard not found' } }); };
 const reset = async () => { await act(async () => { await globalThis.__forget(); }); calls.length = 0; toasts.length = 0; };
 
 // ---- FlashcardView ----------------------------------------------------------
@@ -236,6 +238,53 @@ console.log('\n--- FlashcardView: a deleted card takes no other card with it ---
     await click(button(doc.body, 'Study again'));
     for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
     check('Study again takes the list as it is now and counts all of it', text(doc.body).includes('You reviewed all 3 flashcards'), text(doc.body).slice(0, 160));
+    m.unmount();
+}
+
+console.log('\n--- FlashcardView: a card deleted in another window does not hold the run ---');
+{
+    await reset();
+    const m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    respond = (...a) => a[0] === 2 ? gone(...a) : saved(...a);
+    await key(' '); await key('4');
+    await key(' '); await key('4');
+    await flush();
+    check('the run goes on to the next card and says why', text(doc.body).includes('Question 3') && toasts.some(t => t[1] === 'Flashcard deleted') && !toasts.some(t => t[0] === 'error'), `${text(doc.body).match(/Question \d/)?.[0]} ${JSON.stringify(toasts)}`);
+    await key(' '); await key('4');
+    check('and ends counting the two that were rated', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
+    m.unmount();
+}
+
+console.log('\n--- FlashcardView: no card on screen, nothing rated ---');
+{
+    await reset();
+    let m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    respond = saved;
+    for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
+    check('every card rated: Session complete', text(doc.body).includes('Session complete'));
+    // Again: the one key that writes for a card just rated and not due.
+    await key(' '); await key('1');
+    check('Space and 1-4 there rate nothing', ratingCalls().length === 3, `${ratingCalls().length} ratings sent for 3 cards`);
+    respond = held;
+    await key('z');
+    check('Study again waits for an undo in flight', button(doc.body, 'Study again')?.disabled === true);
+    await act(async () => { release?.(); });
+    await flush();
+    check('z there still takes back the last rating', undoCalls().length === 1 && text(doc.body).includes('Question 3'), `${undoCalls().length} undos`);
+    m.unmount();
+
+    await reset();
+    respond = saved;
+    m = globalThis.__mount('view', mkCards());
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    await click(button(doc.body, 'Edit this card'));
+    await click(doc.querySelector('button[aria-label="Delete this card"]'));
+    await flush();
+    respond = (...a) => a[0] === 3 ? gone(...a) : saved(...a);
+    await key(' '); await key('4');
+    check('the last card deleted is counted as deleted once', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
     m.unmount();
 }
 
@@ -364,6 +413,76 @@ for (const kind of ['view', 'global']) {
     await key('z');
     check(`${kind}, an undo this device cannot store: the page is to stay open`, text(doc.body).includes('Not saved yet. Keep this page open until your computer saves it, or it will be lost.'), text(doc.body).slice(-300));
     window.Storage.prototype.setItem = real;
+    m.unmount();
+}
+
+for (const kind of ['view', 'global']) {
+    console.log(`\n--- ${kind}: an undo of a card deleted in another window ---`);
+    await reset();
+    const m = globalThis.__mount(kind, mkCards());
+    await flush();
+    const doc = window.document;
+    respond = saved;
+    await key(' '); await key('4');
+    await key(' '); await key('4');
+    respond = gone;
+    await key('z');
+    check('says why and stays where it was', text(doc.body).includes('Question 3') && toasts.some(t => t[1] === 'Flashcard deleted')
+        && !toasts.some(t => t[0] === 'error'), JSON.stringify(toasts));
+    respond = saved;
+    await key('z');
+    check('and the next undo takes back the rating before it', undoCalls().at(-1)?.id === 1 && text(doc.body).includes('Question 1'),
+        `id ${undoCalls().at(-1)?.id}`);
+    m.unmount();
+}
+
+for (const kind of ['view', 'global']) {
+    console.log(`\n--- ${kind}: only the deleted card leaves Undo and the ladder ---`);
+    await reset();
+    let m = globalThis.__mount(kind, mkCards());
+    await flush();
+    const doc = window.document;
+    respond = (...a) => a[0] === 2 ? gone(...a) : saved(...a);
+    await key(' '); await key('4');
+    await key(' '); await key('4');
+    await key('z');
+    check('after a deleted card the rating before it can still be taken back', undoCalls().at(-1)?.id === 1 && text(doc.body).includes('Question 1'),
+        `id ${undoCalls().at(-1)?.id}, ${text(doc.body).match(/Question \d/)?.[0]}`);
+    m.unmount();
+
+    await reset();
+    m = globalThis.__mount(kind, mkCards());
+    await flush();
+    respond = saved;
+    await key(' '); await key('4');
+    await key(' '); await key('1');
+    respond = gone;
+    await key('z');
+    respond = saved;
+    await key(' '); await key('4');
+    check('a card on the ladder does not come back once its undo found it deleted', text(doc.body).includes('Session complete'), text(doc.body).slice(0, 160));
+    check('and is not counted as reviewed', text(doc.body).includes(kind === 'view' ? 'You reviewed all 2 flashcards' : 'You reviewed 2 flashcards'), text(doc.body).slice(0, 200));
+    if (kind === 'view') {
+        await click(button(doc.body, 'Study again'));
+        for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+        check('nor is it in the next run', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
+    }
+    m.unmount();
+}
+
+console.log('\n--- GlobalFlashcardReview: a card deleted in another window does not hold the session ---');
+{
+    await reset();
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    respond = (...a) => a[0] === 2 ? gone(...a) : saved(...a);
+    await key(' '); await key('4');
+    await key(' '); await key('4');
+    check('the session goes on to the next card and says why', text(doc.body).includes('Question 3')
+        && toasts.some(t => t[1] === 'Flashcard deleted') && !toasts.some(t => t[0] === 'error'), JSON.stringify(toasts));
+    await key(' '); await key('4');
+    check('and it completes, counting the two that were rated', text(doc.body).includes('Session complete') && text(doc.body).includes('You reviewed 2 flashcards'), text(doc.body).slice(0, 200));
     m.unmount();
 }
 

@@ -16,7 +16,7 @@ import { useStore } from '../store';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, ReviewRating } from '../utils/srs';
+import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
 import { fromDevice } from '../offline/fromDevice';
 import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
 import {
@@ -408,6 +408,18 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         else if (lost || ratingsRef.current?.contains(active)) revealRef.current?.focus();
     }, [queue.flipped, currentCard?.id]);
 
+    // A deleted card is treated as reviewed rather than spliced out of `cards`:
+    // the queue tracks its position by INDEX, so removing an element mid-session
+    // would silently renumber every card it has already seen.
+    // Its own undo steps go with it: a step back to it would offer to restore a
+    // row that isn't there. The other cards' steps stay.
+    const dropCard = useCallback((index: number) => {
+        setRemoved(n => n + 1);
+        undoSteps.current = undoSteps.current.filter(s => s.index !== index);
+        queue.drop(index);
+    }, [queue]);
+    const handleDeleted = useCallback(() => dropCard(queue.index), [queue, dropCard]);
+
     const handleRate = useCallback(async (rating: ReviewRating) => {
         if (!cardOnScreen || !currentCard || writing.current || reportHolds) return;
         writing.current = true;
@@ -429,12 +441,19 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             // belong on the ladder.
             queue.advance(rated.backAt);
         } catch (e: any) {
+            // Deleted in another window or on another device since the session
+            // opened: rating it again can never work, so the session goes on.
+            if (isCardGone(e)) {
+                handleDeleted();
+                addToast('info', t("Flashcard deleted"));
+                return;
+            }
             addToast('error', t("Failed to update card"), e.message);
         } finally {
             writing.current = false;
             setSaving(false);
         }
-    }, [cardOnScreen, currentCard, queue, addToast, reportHolds, retention]);
+    }, [cardOnScreen, currentCard, queue, addToast, reportHolds, retention, handleDeleted]);
 
     /**
      * Take back the last rating — the one control that makes a mis-tap
@@ -463,9 +482,14 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             undoSteps.current.pop();
             queue.back();
         } catch (e: any) {
-            // The server will not take this one back (its card was deleted or
-            // reported on another device), so the step leaves the undo stack:
-            // the one before it still undoes.
+            if (isCardGone(e)) {
+                // Deleted elsewhere since it was rated: nothing to give back.
+                dropCard(step.index);
+                addToast('info', t("Flashcard deleted"));
+                return;
+            }
+            // The server will not take this one back, so the step leaves the
+            // undo stack: the one before it still undoes.
             undoSteps.current.pop();
             queue.forgetLast();
             addToast('error', t("Couldn't undo that"), e.message);
@@ -473,7 +497,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             writing.current = false;
             setUndoing(false);
         }
-    }, [queue, cards, addToast]);
+    }, [queue, cards, addToast, dropCard]);
 
     // Not while a rating or an undo is on its way: the card under the menu or
     // the editor would change as it lands, or the screen would end with the
@@ -499,20 +523,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setPassed(n => n + 1);
         queue.advance();
     };
-
-    // A deleted card is treated as reviewed rather than spliced out of `cards`:
-    // the queue tracks its position by INDEX, so removing an element mid-session
-    // would silently renumber every card it has already seen.
-    const handleDeleted = useCallback(() => {
-        setRemoved(n => n + 1);
-        queue.advance();
-        // Nothing before this point can be stepped back to any more: the card
-        // just removed is still in `cards` (indices must stay stable) but no
-        // longer on the server, so walking back over it would offer to restore
-        // a row that isn't there.
-        queue.clearHistory();
-        undoSteps.current = [];
-    }, [queue]);
 
     const handleSaved = useCallback((saved: Flashcard) => {
         setCards(prev => prev.map(c => (c.id === saved.id ? { ...c, ...saved } : c)));

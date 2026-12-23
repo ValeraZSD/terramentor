@@ -678,7 +678,7 @@ export default function AtlasView() {
                         variant="primary"
                         // Straight to the field, opened and flashed — not to
                         // whichever Settings tab was last open.
-                        onClick={() => navigate('/settings#ai/embeddings')}
+                        onClick={() => navigate('/settings#jobs/embeddings')}
                         icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />}
                     >
                         {tr("Set it up in Settings")}
