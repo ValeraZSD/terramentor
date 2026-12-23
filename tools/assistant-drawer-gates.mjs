@@ -720,7 +720,7 @@ section('reasoning still waiting to be drawn when the turn ends is kept');
     await s.frame({ thinkingChunk: 'and a direction.' });
     await s.frame({ chunk: 'An arrow.' });
     await s.frame({ done: true, assistantMessageId: 91, content: 'An arrow.' });
-    const header = p.button(/reasoning|thought/i);
+    const header = p.button(/^Thinking/);
     check('the finished answer has its reasoning', !!header, p.text().slice(-300));
     if (header && !p.text().includes('It has a size and a direction.')) await p.fire(header, 'click');
     check('…the whole of it', p.text().includes('It has a size and a direction.'), p.text().slice(-300));

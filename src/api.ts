@@ -1579,6 +1579,8 @@ export const api = {
         opts?: {
             /** Labels the background task "mastery check" in the dock. */
             masteryCheck?: boolean;
+            /** Join the generation already running, never start one: rejects with `code: 'not_writing'` when it is over. */
+            joinOnly?: boolean;
             /** Receives the background task id (for cancel / reattach). */
             onTask?: (taskId: string) => void;
         },
@@ -1586,7 +1588,7 @@ export const api = {
         const response = await apiFetch(`${SSE_BASE}/ai/quiz/stream`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ nodeId, questionCount, questionType, includeGhosts, masteryCheck: !!opts?.masteryCheck }),
+            body: JSON.stringify({ nodeId, questionCount, questionType, includeGhosts, masteryCheck: !!opts?.masteryCheck, joinOnly: !!opts?.joinOnly }),
             signal,
         });
 
@@ -1597,12 +1599,14 @@ export const api = {
         if (!response.ok) {
             let message = `Quiz generation failed (HTTP ${response.status})`;
             let raw: string | null = null;
+            let code: string | undefined;
             try {
                 const errData: any = await response.json();
                 message = serverText(errData) ?? message;
                 raw = errData?.rawResponse ?? errData?.raw_response ?? null;
+                code = errData?.code;
             } catch { /* body wasn't JSON — keep the status-based message */ }
-            throw Object.assign(new Error(message), { rawResponse: raw });
+            throw Object.assign(new Error(message), { rawResponse: raw, code });
         }
 
         const body = response.body;
@@ -1644,7 +1648,7 @@ export const api = {
      */
     /** The questions a mastery check asks — drawn server-side from every quiz row the node owns. */
     drawMasteryCheck: (nodeId: number) =>
-        request<{ size: number; bankSize: number; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
+        request<{ size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
 
     deleteQuiz: (quizId: number) => request<{ success: boolean }>(`/ai/quizzes/${quizId}`, { method: 'DELETE' }),
 

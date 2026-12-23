@@ -806,7 +806,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                                         it" pointing at nothing. */}
                                     {studying
                                         ? (feedCards.some(c => c.kind === 'checkpoint')
-                                            ? tr("That's all of this topic. Its checkpoint above is where you prove it.")
+                                            ? tr("That's all of this topic. The mastery check above is where you prove it.")
                                             : tr("That's all of this topic."))
                                         : tr("That's everything this course has ready right now.")}
                                 </p>
