@@ -529,6 +529,7 @@ section('settings and search links the server changed or prepared');
     await p.answer(/\/assistant\/edits\/31\/undo$/, json({ restored: ['value'], kept: [] }));
     await press(p, 'PubChem');
     await p.answer(APPLY, json({ error: 'changed', change: null, gone: true }, 409));
+    await p.answer(/\/assistant\/edits\?source=/, json({ edit: { id: 31, kind: 'search_link', undone: true } }));
     check('a link gone meanwhile says so, with nothing to press', /No longer one of your search links/.test(row(p, 'PubChem').says) && !row(p, 'PubChem').button, JSON.stringify(row(p, 'PubChem')));
     await press(p, 'Google');
     await p.answer(/\/assistant\/edits\/7\/undo$/, json({ restored: [], kept: ['value'] }));
@@ -545,6 +546,25 @@ section('settings and search links the server changed or prepared');
     check('…one never pressed still waits', row(old, 'PubChem').says === 'Not removed yet', JSON.stringify(row(old, 'PubChem')));
     check('…and nothing is read again for changes made long ago', asked(old, APPLY, 'POST') === 0 && asked(old, /\/search-providers$/) === 0);
     old.close();
+
+    // The line down for the press and for the question after it: the row claims neither outcome.
+    const cut = await open([msg(41, 'user', 'drop PubChem'), { ...msg(42, 'assistant', 'Ready.'), actions: [call('remove_search_link', { ...pubchem, ref: id(11) }), call('change_setting', { ...reviews, ref: id(12) })] }]);
+    await cut.answer(new RegExp(encodeURIComponent(id(11))), json({ edit: null }));
+    await cut.answer(new RegExp(encodeURIComponent(id(12))), json({ edit: { id: 52, kind: 'setting', undone: false, from: { n: 80 } } }));
+    check('opened again: a change shows the value its Undo brings back', /80.*40/.test(row(cut, 'Flashcard reviews').text) && row(cut, 'Flashcard reviews').says === 'Applied', JSON.stringify(row(cut, 'Flashcard reviews')));
+    await press(cut, 'PubChem');
+    await cut.refuse(APPLY);
+    await cut.refuse(/\/assistant\/edits\?source=/);
+    check('a press nobody can tell about does not say it was not changed', /Can't reach Terramentor/.test(row(cut, 'PubChem').says) && row(cut, 'PubChem').label === 'Remove', JSON.stringify(row(cut, 'PubChem')));
+    await press(cut, 'PubChem');
+    await cut.answer(APPLY, json({ error: 'changed', change: null, gone: true }, 409));
+    await cut.answer(/\/assistant\/edits\?source=/, json({ edit: { id: 51, kind: 'search_link', undone: false } }));
+    check('…and when it was made after all, the next press finds it, with Undo', row(cut, 'PubChem').says === 'Removed' && row(cut, 'PubChem').label === 'Undo', JSON.stringify(row(cut, 'PubChem')));
+    await press(cut, 'PubChem');
+    await cut.refuse(/\/assistant\/edits\/51\/undo$/);
+    await cut.answer(/\/assistant\/edits\?source=/, json({ edit: { id: 51, kind: 'search_link', undone: true } }));
+    check('an Undo whose answer was lost says it was undone', row(cut, 'PubChem').says === 'Undone', JSON.stringify(row(cut, 'PubChem')));
+    cut.close();
 
     // How an Undo ended is on record too, and a link refused for its name is not called the same.
     const ended = await open([msg(41, 'user', 'links'), { ...msg(42, 'assistant', 'Ready.'), actions: [

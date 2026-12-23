@@ -68,7 +68,14 @@ export function adoptSaved(actions: AiAction[] | null | undefined): void {
     void useStore.getState().adoptAssistantChanges(news);
 }
 
-async function apply(sent: AssistantChange, failTitle: string): Promise<void> {
+/** Where a change stands on the server's record: null when it holds none, undefined when it could not be asked. */
+const recorded = (sent: AssistantChange): Promise<Standing | null | undefined> => api.getAssistantEdit(sent.ref).then(({ edit: found }) => (found ? {
+    change: found.from ? { ...sent, from: found.from } : sent,
+    state: !found.undone ? 'applied' : found.gone ? 'gone' : found.kept?.length ? 'kept' : 'undone',
+    edit: found.id,
+} : null), () => undefined);
+
+async function apply(sent: AssistantChange, failTitle: string, noAnswer: string): Promise<void> {
     const at = standings.get(sent.ref) ?? startOf(sent);
     if (at.busy) return;
     put(sent.ref, { ...at, busy: true, note: undefined });
@@ -80,19 +87,29 @@ async function apply(sent: AssistantChange, failTitle: string): Promise<void> {
         const { status, data } = e as { status?: number; data?: { change?: AssistantChange | null; gone?: boolean; same?: boolean } };
         const now = data?.change;
         const message = e instanceof Error ? e.message : String(e);
-        if (status === 409 && data?.gone) return put(sent.ref, { ...at, state: 'gone' });
+        // Nothing left to press. By this very row's earlier press, whose answer was lost? Then it has its Undo.
+        const settled = async (end: Standing) => {
+            put(sent.ref, end);
+            const own = await recorded(at.change);
+            if (own?.state !== 'applied') return;
+            put(sent.ref, own);
+            void useStore.getState().adoptAssistantChanges([at.change]);
+        };
+        if (status === 409 && data?.gone) return settled({ ...at, state: 'gone' });
         if (status === 409 && now) {
             // Already as asked, by another hand: nothing left to press.
             const done = now.what === 'setting' ? sameSaid(now.from, now.to) : now.what === 'link_add' ? data.same === true : (now.what === 'link_switch' && now.link?.url === at.change.link?.url);
-            return put(sent.ref, done ? { change: now, state: 'same' } : { change: now, state: 'waiting', note: message });
+            return done ? settled({ change: now, state: 'same' }) : put(sent.ref, { change: now, state: 'waiting', note: message });
         }
         // No answer at all: it may have been made before the connection went. The record says.
-        const made = status === undefined ? await api.getAssistantEdit(sent.ref).then(r => r.edit, () => null) : null;
-        if (made && !made.undone) {
-            put(sent.ref, { change: { ...at.change, state: 'applied', edit: made.id }, state: 'applied', edit: made.id });
+        const made = status === undefined ? await recorded(at.change) : null;
+        if (made?.state === 'applied') {
+            put(sent.ref, made);
             void useStore.getState().adoptAssistantChanges([at.change]);
             return;
         }
+        // Nobody to ask either: whether it was made is not known, so the row does not say.
+        if (made === undefined) return put(sent.ref, { ...at, state: 'waiting', note: noAnswer });
         put(sent.ref, { ...at, state: 'failed' });
         useStore.getState().addToast('error', failTitle, message);
     }
@@ -107,6 +124,12 @@ async function undo(sent: AssistantChange, failTitle: string): Promise<void> {
         put(sent.ref, { ...at, state: r.gone ? 'gone' : r.kept?.length ? 'kept' : 'undone' });
         void useStore.getState().adoptAssistantChanges([at.change]);
     } catch (e) {
+        const now = (e as { status?: number }).status === undefined ? await recorded(at.change) : null;
+        if (now && now.edit === at.edit && now.state !== 'applied') {
+            put(sent.ref, now);
+            void useStore.getState().adoptAssistantChanges([at.change]);
+            return;
+        }
         put(sent.ref, at);
         useStore.getState().addToast('error', failTitle, e instanceof Error ? e.message : String(e));
     }
@@ -152,11 +175,8 @@ function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: bo
     // An answer opened again: whether it was pressed or taken back since is on record.
     useEffect(() => {
         if (fresh || standings.has(ref)) return;
-        api.getAssistantEdit(ref)
-            .then(({ edit: found }) => {
-                if (found && !standings.has(ref)) put(ref, { change: sent, state: !found.undone ? 'applied' : found.gone ? 'gone' : found.kept?.length ? 'kept' : 'undone', edit: found.id });
-            })
-            .catch(() => { /* it stands as it was stored; a press is judged by the server */ });
+        // Not reached: it stands as it was stored; a press is judged by the server.
+        void recorded(sent).then(found => { if (found && !standings.has(ref)) put(ref, found); });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ref, fresh]);
 
@@ -207,7 +227,7 @@ function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: bo
                         done={applied} again={state === 'undone' || state === 'failed'} busy={slow}
                         icon={words.icon} label={words.press} steady describe={name}
                         againLabel={state === 'failed' ? t("Try again") : what === 'link_add' ? t("Add again") : what === 'link_remove' ? words.press : undefined}
-                        onDo={() => void apply(sent, t("Could not apply the change"))}
+                        onDo={() => void apply(sent, t("Could not apply the change"), t("Can't reach Terramentor on your computer. Check that the computer is on and the app is open."))}
                         onUndo={() => void undo(sent, t("Could not undo the change"))}
                     />
                 </div>

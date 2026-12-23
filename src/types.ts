@@ -565,6 +565,8 @@ interface AssistantEditRecordBase {
     current?: { projectId: number; nodeId: number | null };
     /** A setting or link whose Undo found nothing left to put back. */
     gone?: boolean;
+    /** What a setting was before, which is what Undo brings back. */
+    from?: SaidValue;
 }
 
 /** A change of fields: what each field was and what it became. */

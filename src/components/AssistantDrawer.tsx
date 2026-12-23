@@ -2627,9 +2627,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 one name the same turn, or a history reload
                                                 counts it as a second one. A fresh turn applies;
                                                 a re-read one shows where each setting stands,
-                                                and so does one the server held: it read other
-                                                people's words, and nothing the learner typed
-                                                asks for the change (`held`). */}
+                                                and so does one the server held: nothing the
+                                                learner typed asks for the change (`held`). */}
                                             <SettingChanges
                                                 changes={settings}
                                                 turnKey={turnKey}
