@@ -56,7 +56,7 @@ const baseFiles = {
 const bundle = (await esbuild.build({
     stdin: {
         contents: `
-            import { useStore } from './src/store';
+            import { useStore } from './src/store'; import { useAboutYou } from './src/utils/aboutYou';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import * as overlays from './src/components/overlays';
             import { MemoryRouter } from 'react-router-dom';
@@ -73,7 +73,7 @@ const bundle = (await esbuild.build({
                 draw(props);
                 return { draw, close: () => act(() => root.unmount()) };
             };
-            window.__gate = { useStore, mount, mountOverlay, act, drawer };`,
+            window.__gate = { useStore, useAboutYou, mount, mountOverlay, act, drawer };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -105,7 +105,7 @@ function page({ tasks = [] } = {}) {
     const requests = [];
     w.fetch = (url, init = {}) => new Promise((ok, no) => { requests.push({ url: String(url), method: init.method || 'GET', body: init.body, ok, no, answered: false }); });
     w.eval(bundle);
-    const { useStore, mount, mountOverlay, act } = w.__gate;
+    const { useStore, useAboutYou, mount, mountOverlay, act } = w.__gate;
     useStore.setState({ aiTasks: tasks, themeChoice: 'light', theme: 'light', _navigate: () => { } });
     const el = w.document.getElementById('root');
     const resizes = [];
@@ -158,7 +158,7 @@ function page({ tasks = [] } = {}) {
     };
     const button = (pattern) => [...w.document.querySelectorAll('button')].find(b => pattern.test(b.textContent || '') || pattern.test(b.getAttribute('aria-label') || ''));
     return {
-        w, useStore, act, requests, answer, refuse, stream, type, fire, button, resizes,
+        w, useStore, useAboutYou, act, requests, answer, refuse, stream, type, fire, button, resizes,
         mount: async () => {
             await act(async () => {
                 r = mount(el, { open: true, onClose: () => { }, docked: true, width: 420, onResize: (n) => resizes.push(n) });
@@ -496,7 +496,7 @@ section('settings and search links the server changed or prepared');
     check('one that was made says so, with Undo', row(p, 'Google').says === 'Applied' && row(p, 'Google').label === 'Undo' && /On.*Off/.test(row(p, 'Google').text), JSON.stringify(row(p, 'Google')));
     check('one that waits says so, with what it is and what it would be', row(p, 'Flashcard reviews').says === 'Not changed yet' && row(p, 'Flashcard reviews').label === 'Apply' && /60.*40/.test(row(p, 'Flashcard reviews').text), JSON.stringify(row(p, 'Flashcard reviews')));
     check('a removal waits and shows the whole address', row(p, 'PubChem').says === 'Not removed yet' && row(p, 'PubChem').label === 'Remove' && row(p, 'PubChem').text.includes('https://pubchem.ncbi.nlm.nih.gov/#query={query}'), JSON.stringify(row(p, 'PubChem')));
-    check('the row above says it waits, and claims no tick', /Removing the search link “x” · prepared/.test(p.text()) && /Search link “x” · saved/.test(p.text()), p.text().slice(0, 400));
+    check('the row above says it waits, and claims no tick', /Removing the search link “x”: prepared/.test(p.text()) && /Search link “x”: saved/.test(p.text()), p.text().slice(0, 400));
     check('drawing them writes nothing', asked(p, APPLY, 'POST') === 0);
     check('the links are read again for the one that was made, the settings are not', asked(p, /\/search-providers$/) === 1 && asked(p, /\/api\/settings$/) === 1, `${asked(p, /\/search-providers$/)}, ${asked(p, /\/api\/settings$/)}`);
 
@@ -511,6 +511,18 @@ section('settings and search links the server changed or prepared');
     await press(p, 'Flashcard reviews');
     await p.answer(/\/assistant\/edits\/8\/undo$/, json({ restored: ['value'], kept: [] }));
     check('Undo takes it back and offers it again', row(p, 'Flashcard reviews').says === 'Undone' && row(p, 'Flashcard reviews').label === 'Apply again', JSON.stringify(row(p, 'Flashcard reviews')));
+
+    // The switch for suggested lines: the cards on screen go by it at once.
+    {
+        const lines = { ...reviews, ref: id(6), entry: 'remember-offers', key: 'remember_offers', label: 'Let the assistant suggest lines', before: 'true', after: 'false', from: { text: 'On' }, to: { text: 'Off' } };
+        const q = await open([msg(71, 'user', 'no more suggestions'), { ...msg(72, 'assistant', 'Prepared.'), actions: [call('change_setting', lines)] }]);
+        const was = q.useAboutYou.getState().offers;
+        await press(q, 'Let the assistant');
+        await q.answer(APPLY, json({ change: { ...lines, state: 'applied', edit: 11 } }));
+        while (q.requests.some(x => /\/api\/settings$/.test(x.url) && !x.answered)) { const n = q.requests.length; await q.answer(/\/api\/settings$/, json({ remember_offers: 'false' })); if (q.requests.length === n) break; }
+        check('suggested lines turned off from the chat: the cards know at once', was === null && q.useAboutYou.getState().offers === false, `${was} then ${q.useAboutYou.getState().offers}`);
+        q.close();
+    }
 
     // Changed in Settings since the box was drawn.
     await press(p, 'Flashcard reviews');

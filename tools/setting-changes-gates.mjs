@@ -881,6 +881,16 @@ script = [OPEN, 'I will do it.\nswitch_search_link\nname: Google', OFF, 'Google 
 r = await chat('turn Google off');
 ok('a call written out as text is no call: told so, and made, without asking whether it claims', getProvider('google').enabled === false && claimsRead.length === 0 && r.last?.content === 'Google is off.' && r.last.actions.length === 2, js(r.last));
 clean();
+// A box the answer prepared itself is no change to a setting, and is never written away.
+const BOXED = 'I prepared the card; press Add.\n\n```card\ntopic: 1:1\nfront: Benzene\nback: A ring\n```';
+claimed = (read) => !read.boxes;
+script = [BOXED];
+r = await chat('turn Google off');
+ok('an answer that prepared a card is read with that said, and stands', js(claimsRead[0]?.boxes) === js(['card']) && r.last?.content === BOXED && requests.length === 1 && notChanged(r.last).length === 0, js([claimsRead, r.last]));
+claimed = lies;
+script = [`I turned Google off.\n\n${BOXED}`];
+r = await chat('turn Google off');
+ok('...and when it claims a setting too, the card stays and the app says it was not changed', r.last?.content.endsWith(BOXED) && requests.length === 1 && notChanged(r.last).length === 1, js(r.last));
 claimed = () => ({ off: ['Google'], on: [], claims: false });
 script = ['Google staat uit.', OPEN, OFF, 'Google is uit.'];
 r = await chat('zet Google uit');

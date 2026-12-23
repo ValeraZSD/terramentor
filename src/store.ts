@@ -10,6 +10,7 @@ import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
 import { createdToast } from './utils/outlineWords';
 import { runsSettled } from './utils/settingRuns';
+import { refreshOffers } from './utils/aboutYou';
 import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
@@ -2431,6 +2432,7 @@ export const useStore = create<AppState>((set, get) => ({
         await Promise.all([
             keys.length < changes.length ? get().loadSearchProviders() : null,
             keys.length ? runsSettled().then(() => get().loadSettings()) : null,
+            keys.includes('remember_offers') ? refreshOffers() : null,
         ]);
         if (keys.length) set(s => ({ settingsRev: s.settingsRev + 1, ...(keys.some(key => key.startsWith('ai_')) ? { aiConfigRev: s.aiConfigRev + 1 } : {}) }));
     },

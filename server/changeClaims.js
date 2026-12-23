@@ -60,6 +60,11 @@ const namesSetting = (message, lang) => message.length <= REQUEST_MAX && longWor
 /** Something this turn, or its answer, really changed or left ready to press. */
 export const changedSomething = (calls, text) => calls.some(c => c.change) || settingKeysIn(text).length > 0;
 
+/** The blocks an answer draws as a box of their own with a press (src/utils/assistantWrites.ts BLOCK_RE). */
+const BOX = /(?:^|\n)[ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*\n[\s\S]*?\n?[ \t]*```[ \t]*(?=\n|$)/gi;
+/** The kinds of box the answer holds. None changes a setting or a search link. */
+export const boxesIn = (text) => [...new Set([...String(text).matchAll(BOX)].map(m => m[1].toLowerCase()))];
+
 /**
  * Is the answer worth reading for a claim? Most turns have nothing to do with the app's
  * settings, and none of those pays for a second call.
@@ -84,6 +89,11 @@ Also sort the names in "links" by what the answer says of each: "off" when it sa
 
 Output ONLY a JSON object: {"off": [names], "on": [names], "claims": true or false}.`;
 
+/** Said only of an answer that holds a box: what it says of that box is so. */
+const BOXES_NOTE = `
+
+"boxes" names what the answer itself prepared in a box of its own, waiting for a press: a card, a change to a course's outline, a line to remember. Saying that this is prepared, ready or there to be pressed is true and is NOT a claim. Only a setting or a search link said to be changed, saved or prepared is one.`;
+
 /**
  * Whether an answer of a turn that changed nothing says something was changed.
  * An unread verdict is no: the answer then stands as it was written.
@@ -96,10 +106,11 @@ export async function claimsChange({ text, message = '', typed = '', earlier = [
     if (NAMED_AS_TEXT.test(text) || SET_MARKER.test(text)) return true;
     const said = text.length > 2 * EDGE ? `${text.slice(0, EDGE)}\n[…]\n${text.slice(-EDGE)}` : text;
     const links = linksNamed(said);
+    const boxes = boxesIn(text);
     try {
         const resp = await generateResponse(
-            JSON.stringify({ asked: message.slice(0, ASKED_SHOWN), links: links.map(p => p.name), before: earlier, answer: said }),
-            CLAIM_PROMPT, [],
+            JSON.stringify({ asked: message.slice(0, ASKED_SHOWN), links: links.map(p => p.name), before: earlier, ...(boxes.length && { boxes }), answer: said }),
+            boxes.length ? CLAIM_PROMPT + BOXES_NOTE : CLAIM_PROMPT, [],
             // It reads the conversation: it goes where the conversation may go.
             { temperature: 0, think: false, signal, timeout: CLAIM_TIMEOUT_MS, job: 'conversation', operation: 'assistant_check', callId: 'settings.claimed' },
         );

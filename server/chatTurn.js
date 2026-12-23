@@ -21,7 +21,7 @@ import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
 import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
 import { typedMessages } from './askedFor.js';
-import { CLAIM_NOTE, NOT_CHANGED_ROW, changedSomething, claimsChange, mayClaimChange } from './changeClaims.js';
+import { CLAIM_NOTE, NOT_CHANGED_ROW, boxesIn, changedSomething, claimsChange, mayClaimChange } from './changeClaims.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingMarkersIn, settingsBefore } from './assistantSettings.js';
 import {
@@ -582,13 +582,16 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // and an earlier answer's excerpts are in front of the model and on no list. Only
     // an answer they tapped goes without, where nothing else was read.
     let settingsHeld = false;
+    // A first try read somebody's words before its picture was refused: the text it
+    // left stays in the answer, the lookup does not stay on the turn.
+    let othersReadBefore = false;
     // Read as it will be stored: a photo marker taken out of the middle of another
     // marker would leave a setting nobody had judged.
     const answerText = () => stripSendStamp(resolveCitations(placeChatPhotos(fullResponse, photoTurn.list).text, ragSources).text);
     const holdSettings = async () => {
         if (!settingKeysIn(answerText()).length) return;
         // The whole conversation: an answer can carry on what the one before it took from a page.
-        const others = () => ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null || page.quotes
+        const others = () => othersReadBefore || ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null || page.quotes
             || readsOthersWords(db.prepare(`SELECT role, content, untyped, actions FROM chat_messages
                 WHERE conversation_id = ? AND id IS NOT ? ORDER BY created_at, id`).all(conversationId, userMessageId));
         const unclear = markersUnclear(answerText());
@@ -746,6 +749,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         try {
             claimed = await claims();
             if (!claimed) return;
+            // Written again it would lose the box it prepared (a card, an outline change).
+            if (boxesIn(first).length) { standCorrected(); return; }
             const before = toolCalls.length;
             const thought = thinkingText.length;
             const hist = [...history, { role: 'user', content: user, ...(images.length ? { images } : {}) }, { role: 'assistant', content: first }];
@@ -989,6 +994,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             // What was changed stays changed, and stays on the turn's record.
             const undone = toolCalls.splice(lookupsBefore.calls);
             const changed = undone.filter(c => c.change);
+            othersReadBefore ||= undone.some(c => !OWN_WORDS.has(c.tool));
             for (const c of changed) if (c.at) c.at = { ...c.at, content: Math.min(unmarked(streamed.slice(0, c.at.content)).length, fullResponse.length) };
             toolCalls.push(...changed);
             spentBeforeRetry += undone.length - changed.length;
