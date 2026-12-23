@@ -6,9 +6,16 @@ import { apiError, keyed } from '../clientError.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
 import { healDocuments } from '../embeddings.js';
 import { resumeRestoredRecovery } from '../pdfRecovery.js';
+import { sweepChatPhotos } from '../chatPhotos.js';
 import { routeTable } from './routeTable.js';
 
 const app = routeTable('deleted');
+
+// A course or topic removed for good takes its chats (ON DELETE CASCADE), so
+// the photos their answers showed go now, not at the next start.
+const freeChatPhotos = () => {
+    try { sweepChatPhotos(); } catch (e) { console.error('[deleted] could not free chat photos:', e.message); }
+};
 
 /** `{ table, id }` from the path, or null when either is not one this list holds. */
 function target(req) {
@@ -50,7 +57,7 @@ app.delete('/api/deleted/:table/:id', (req, res) => {
     // Only a row the list offers: one taken along comes back with its parent.
     const out = purge(t.table, t.id, { listed: true });
     if (out.refused) return res.status(404).json(keyed('That is not in Recently deleted.'));
-    if (t.table === 'projects' || t.table === 'nodes') scheduleNodeSync();
+    if (t.table === 'projects' || t.table === 'nodes') { scheduleNodeSync(); freeChatPhotos(); }
     logActivity({ area: 'project', event: 'item.purged', level: 'warn', detail: `${t.table} · ${out.docs} document(s)` });
     res.json({ removed: true });
 });
@@ -60,7 +67,7 @@ app.delete('/api/deleted', (req, res) => {
     const upTo = typeof req.query.upTo === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(req.query.upTo) ? req.query.upTo : null;
     if (req.query.upTo !== undefined && !upTo) return res.status(400).json(apiError('upTo must be an ISO timestamp.'));
     const removed = emptyDeleted({ upTo });
-    if (removed) scheduleNodeSync();
+    if (removed) { scheduleNodeSync(); freeChatPhotos(); }
     logActivity({ area: 'project', event: 'deleted.emptied', level: 'warn', detail: `${removed} item(s)` });
     res.json({ removed });
 });

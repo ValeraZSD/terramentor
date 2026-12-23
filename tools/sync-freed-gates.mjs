@@ -16,7 +16,8 @@
 //   * what stays: a file another course, topic, chat or staged source names; a
 //     file in Recently deleted (Restore brings the course back whole); a file
 //     the library saved before a sync replaced it names, until that copy is
-//     gone; a file an edit kept on this computer names; a file an import or a
+//     gone; a file an edit kept on this computer names, until it is dismissed, and
+//     after its Restore while its course is there; a file an import or a
 //     grading put there whose row comes later; a file still coming up or down;
 //   * a push that failed, or a round cut before its end, frees nothing; the
 //     next whole round does;
@@ -333,8 +334,14 @@ console.log('--- the library saved before a sync replaced it ---');
 console.log('--- saved libraries that take long to read ---');
 {
     const list = Array.from({ length: 5 }, () => ({ store: 'vault', hash: site.stores.vault.put(pdf()).hash }));
-    const slow = () => { const t = performance.now(); while (performance.now() - t < 60) { /* a large library */ } return { vault: new Set(), media: new Set(), unreadable: 0 }; };
-    const go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: list, forMs: 50, saved: slow });
+    // A clock that only the reading moves: on a busy disk two files can take longer than the go.
+    let ms = 0;
+    const slow = () => { ms += 60; return { vault: new Set(), media: new Set(), unreadable: 0 }; };
+    const realNow = performance.now;
+    performance.now = () => ms;
+    let go;
+    try { go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: list, forMs: 50, saved: slow }); }
+    finally { performance.now = realNow; }
     check('the time it takes to read them is not taken from the go: more than one file goes', go.files > 1, true);
     for (const f of go.left) site.stores.vault.remove(f.hash);
 
@@ -486,7 +493,7 @@ console.log('--- a course with many files ---');
     masterPush(siteDb, { protocol: WIRE_PROTOCOL, device: deviceId(A.db), lines: [{ t: 'projects', k: c.uuid, g: 'gone', base: null, at: new Date(clock + 1000).toISOString() }] });
     const go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, forMs: 0 });
     check('a go that is out of time stops after a file and names the rest', [before, go.files, go.left.length, unnamed(site)], [40, 1, 42, 42]);
-    const rest = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: go.left });
+    const rest = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: go.left, forMs: 60_000 });
     check('...the next go takes them', [rest.files, rest.left.length, unnamed(site), many.filter(f => holds(site, f)).length], [42, 0, 0, 0]);
     await A.sync();
     check('...and the computer frees its own', [which(A, c.files), many.filter(f => holds(A, f)).length], [[], 0]);
@@ -507,7 +514,7 @@ console.log('--- a file put here for a row that comes later ---');
 
     // Every caller that stores a file (keepFile, storageRoom.js) and writes its row after an await says so.
     const later = { 'ankiMedia.js': 1, 'paper.js': 1, 'routes/bundle.js': 1 };
-    const sameTick = { 'chatAttachments.js': 2, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1 };
+    const sameTick = { 'chatAttachments.js': 2, 'chatPhotos.js': 1, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1 };
     const found = { later: {}, sameTick: {} };
     const files = (dir, at = '') => readdirSync(new URL(dir, B), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(`${dir}${e.name}/`, `${at}${e.name}/`) : e.name.endsWith('.js') ? [`${at}${e.name}`] : []));
     for (const f of files('./')) {
@@ -548,6 +555,70 @@ console.log('--- a version kept on this computer ---');
     await A.sync();
     check('...and goes once that version is dismissed', which(A, c.files), []);
 }
+
+// Restore waits while the computer's clock is wrong, and the rounds above ran it ahead of the site's.
+const ranTo = clock;
+clock = Date.now();
+console.log('--- a kept card with a picture is restored ---');
+{
+    const c = course(site, 'Restored card');
+    const { hash } = c.files.picture;
+    const at = new Date(clock).toISOString(), uuid = randomUUID();
+    const nid = siteDb.prepare('SELECT id FROM nodes WHERE project_id = ?').pluck().get(idOf(site, c.uuid));
+    siteDb.prepare('INSERT INTO flashcards (uuid, node_id, front, back, media, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(uuid, nid, 'What is this?', 'A cell', JSON.stringify({ front: [{ hash, kind: 'image' }] }), at);
+    await A.sync();
+    const card = () => A.db.prepare('SELECT front, media FROM flashcards WHERE uuid = ?').get(uuid);
+    const listed = () => A.driver.kept().filter(k => k.table === 'flashcards');
+    A.db.prepare("UPDATE flashcards SET front = 'My question' WHERE uuid = ?").run(uuid);
+    siteDb.prepare('DELETE FROM flashcards WHERE uuid = ?').run(uuid);
+    await A.sync();
+    await A.sync();
+    const [kept] = listed();
+    check('the removed card is kept, its picture stays', [listed().length, kept?.restore, card() ?? null, which(A, c.files)], [1, 'ready', null, ALL]);
+    check('Restore makes it again', A.driver.restoreKept(kept?.id, kept?.keptAt).ok, true);
+    await A.sync();
+    await A.sync();
+    const back = card();
+    check('...with its picture named, and no entry left', [back?.front, back?.media?.includes(hash), listed().length], ['My question', true, 0]);
+    check('...the picture is on both sides after the next rounds', [which(A, c.files), which(site, c.files)], [ALL, ALL]);
+    check('...and the site holds the card', siteDb.prepare('SELECT front FROM flashcards WHERE uuid = ?').pluck().get(uuid), 'My question');
+    forGood(site, c);
+    await A.sync();
+    check('its course removed for good: the computer frees its files', [listed().length, which(A, c.files)], [0, []]);
+}
+
+console.log('--- a kept text naming a file is restored over another ---');
+{
+    clock = Date.now();
+    const c = course(site, 'Replaced text');
+    const { hash } = c.files.picture;
+    await A.sync();
+    const nodeOf = (copy) => copy.db.prepare('SELECT uuid, notes FROM nodes WHERE project_id = ?').get(idOf(copy, c.uuid));
+    const { uuid } = nodeOf(site);
+    const write = (copy, notes, ms) => copy.db.prepare('UPDATE nodes SET notes = ?, updated_at = ? WHERE uuid = ?').run(notes, new Date(clock + ms).toISOString(), uuid);
+    write(A, `Mine: ![](/api/media/${hash})`, 1000);
+    write(site, 'Theirs', 2000);
+    await A.sync();
+    const listed = () => A.driver.kept().filter(k => k.table === 'nodes');
+    const [mine] = listed();
+    check('(the older text is kept)', [mine?.restore, nodeOf(A).notes], ['ready', 'Theirs']);
+    A.driver.restoreKept(mine?.id, mine?.keptAt);
+    const [theirs] = listed();
+    check('Restore: the text is back, the one it replaced is listed', [nodeOf(A).notes.includes(hash), listed().length, theirs?.reason], [true, 1, 'replaced']);
+    A.driver.restoreKept(theirs?.id, theirs?.keptAt);
+    await A.sync();
+    check('taken back: the text with the picture is the listed one, and the file stays', [nodeOf(A).notes, listed().length, which(A, c.files)], ['Theirs', 1, ALL]);
+    forGood(site, c);
+    await A.sync();
+    const left = listed();
+    check('its course removed for good: only the file that text names waits', [left.length, which(A, c.files)], [1, ['picture']]);
+    A.driver.forgetKept(left[0]?.id, left[0]?.keptAt);
+    await A.sync();
+    check('...until it is dismissed', which(A, c.files), []);
+}
+
+clock = ranTo;
 
 console.log('--- a freed file named again by a computer that was away ---');
 {

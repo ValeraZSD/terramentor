@@ -138,6 +138,7 @@ function seed(conn, tag) {
     const conv = one("INSERT INTO chat_conversations (title, node_id, created_at, updated_at) VALUES ('T', ?, '2026-11-01T10:00:00.000Z', '2026-11-01T10:00:00.000Z')", n);
     const m = one("INSERT INTO chat_messages (conversation_id, role, content, created_at) VALUES (?, 'user', 'hi', '2026-11-01T10:00:00.000Z')", conv);
     one("INSERT INTO chat_attachments (conversation_id, message_id, name, kind, file_type, file_hash, file_size, created_at) VALUES (?, ?, 'a.txt', 'text', 'txt', 'h1', 1, '2026-11-01T10:00:00.000Z')", conv, m);
+    one("INSERT INTO chat_photos (conversation_id, message_id, file_hash, mime, title, created_at) VALUES (?, ?, 'h2', 'image/jpeg', 'A photo', '2026-11-01T10:00:00.000Z')", conv, m);
     const d = one("INSERT INTO documents (node_id, project_id, title, content, file_hash, created_at) VALUES (?, ?, 'Doc', 'text', 'dh', '2026-11-01 10:00:00')", n, p);
     one('INSERT INTO node_sources (node_id, document_id, page_from, page_to) VALUES (?, ?, 1, 2)', n, d);
     const compared = one('INSERT INTO nodes (project_id, title) VALUES (?, ?)', p, `Compared ${tag}`);

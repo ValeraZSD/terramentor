@@ -70,6 +70,9 @@ function screenBusy(within = 'main'): boolean {
 }
 
 let swapSeq = 0;
+/** The move whose old screen is on view now, or 0. */
+let holding = 0;
+export const holdingScreen = () => holding > 0;
 
 /** The screen on view changed without a swap (a move back to it, or within
  *  it): a swap still waiting must not hold the page for a screen it no longer
@@ -199,6 +202,7 @@ export function swapScreen(draw: () => void): void {
     const start = (document as Document & { startViewTransition?: ViewTransitionStart }).startViewTransition;
     if (typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
     let drawn = false;
+    holding = seq;
     try {
         const transition = start.call(document, async () => {
             const since = performance.now();
@@ -210,8 +214,10 @@ export function swapScreen(draw: () => void): void {
         // rejects these; the screen is drawn either way.
         transition.ready.catch(() => {});
         transition.finished.catch(() => {});
-        transition.updateCallbackDone.catch(() => {});
+        const release = () => { if (holding === seq) holding = 0; };
+        transition.updateCallbackDone.then(release, release);
     } catch {
+        holding = 0;
         if (!drawn) draw();
     }
 }

@@ -216,6 +216,13 @@ await mounted('SettingRow fill', () => h(SettingRow, { label: 'Contrast', fill: 
     await act(async () => resize(340));
     check('fill: narrowed again, it goes back under', row()?.classList.contains('flex-col'), row()?.className);
 });
+for (const [icon, under] of [[undefined, false], [h('svg'), true]]) {
+    // 530px: 214px for the name beside a 300px control, 164px of it once a tile stands there.
+    rowW = 530;
+    await mounted('SettingRow, icon', () => h(SettingRow, { label: 'Photosynthesis', icon, control: h('button', null, 'Restore') }), async (el) => {
+        check(`a tile before the name ${under ? 'takes its room from it' : 'takes no room where there is none'}`, !!el.querySelector('[data-under-name]') === under, el.innerHTML.slice(0, 200));
+    });
+}
 rowW = 900;
 await mounted('SettingRow, turned mid-edit', () => h(SettingRow, { label: 'Cards a day', control: h('input', { defaultValue: '20' }) }), async (el) => {
     const field = el.querySelector('input');
@@ -464,7 +471,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         'store': `import { useSyncExternalStore } from 'react';
             const g = globalThis;
             export const themeKeyOf = () => 'light';
-            export const useStore = (sel) => sel({ theme: 'light', themeTint: '', accentColor: '#2563eb', addToast: (...a) => g.__toasts.push(a) });`,
+            export const useStore = (sel) => sel({ theme: 'light', themeTint: '', pageTint: '', accentColor: '#2563eb', addToast: (...a) => g.__toasts.push(a) });`,
         'registry': `export const getVisualKind = (k) => k; export const loadRenderer = () => new Promise(() => { });`,
         'palette': `export const readVisualPalette = () => ({ accent: '#2563eb', accentFg: '#1d4ed8', dark: false, bg: '#fff', fg: '#000', muted: '#888', border: '#ddd' });`,
         'drill': `import { createElement } from 'react'; export const DrillLauncher = () => createElement('button', { type: 'button' }, 'drill');`,

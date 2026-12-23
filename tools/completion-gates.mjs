@@ -530,7 +530,7 @@ section('the screen');
                     ? `import { create } from 'zustand';
                        export const themeKeyOf = () => 'light';
                        export const isDarkTheme = (t) => t === 'dark';
-                       export const useStore = create(() => ({ completion: null, theme: 'light', themeTint: null, projects: [] }));`
+                       export const useStore = create(() => ({ completion: null, theme: 'light', themeTint: null, pageTint: null, projects: [] }));`
                     : a.path === 'api'
                         ? 'export const api = {}; export const newAttemptId = () => "x";'
                         : "import i18next from 'i18next'; export const currentLocale = () => i18next.language || 'en'; export const k = (s) => s; export default i18next;",
