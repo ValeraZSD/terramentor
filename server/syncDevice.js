@@ -306,9 +306,6 @@ function refusedAbsent(ctx, { wire, local, sent }, a, tally, now) {
     if (LATER_REASONS.includes(a.reason) || latePart) { tally.held++; return; }
     if (!stillSent(ctx, local, wire, sent)) return;
     clearLine(db, local);
-    // A setting the master keeps to itself: this computer goes on with its own
-    // value, and there is nothing to send again or to list as kept.
-    if (wire.t === 'settings' && a.reason === 'unknown_column') return;
     if (local.grp !== NEW_LINE) {
         cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at) VALUES (?, ?, '${NEW_LINE}', NULL, ?)
             ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(wire.t, wire.k, local.changed_at);
@@ -345,6 +342,14 @@ function takeAnswers(ctx, batch, res, tally, now) {
                 return;
             }
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
+            // A setting the master keeps to itself: this computer goes on with its
+            // own value or none. Nothing is sent again or listed as kept, and the
+            // master's "not here" is no removal: in the inbox it would take away a
+            // value set here later.
+            if (a.s === 'refused' && wire.t === 'settings' && a.reason === 'unknown_column') {
+                if (local && same) clearLine(db, local);
+                return;
+            }
             if (a.s === 'refused' && a.gone && a.reason !== 'gone' && local && local.grp !== GONE_LINE && present(db, wire.t, wire.k)) {
                 refusedAbsent(ctx, { wire, local, sent }, a, tally, now);
                 return;

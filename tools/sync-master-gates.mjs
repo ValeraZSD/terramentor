@@ -1425,7 +1425,7 @@ console.log('--- settings the deployment keeps for itself ---');
     writeFileSync(file, `export default { settingRefusal(spec, key) {
         if (!globalThis.__atMaster) return null;
         if (globalThis.__hookBroken) throw new Error('refusal hook broke');
-        return spec?.sensitivity === 'ai' && key !== 'ai_web_search' ? 'Set by this site' : null;
+        return (spec.sensitivity === 'ai' && key !== 'ai_web_search') || spec.sensitivity === 'learning' && key.startsWith('desired_retention_') ? 'Set by this site' : null;
     } };\n`);
     await loadExtension(file);
     const atMaster = (fn) => (...args) => {
@@ -1465,6 +1465,26 @@ console.log('--- settings the deployment keeps for itself ---');
     d1.stamp(() => d1.run('DELETE FROM settings WHERE key = ?', EFFORT));
     await w.settle();
     check('removed on a computer, it stays in the deployment\'s library', [get(w.master, EFFORT), get(d1, EFFORT), kept(d1), roundState(d1.db).lines], ['low', null, [], 0]);
+
+    w.later();
+    put(d1, EFFORT, 'low');
+    await w.settle();
+    w.later();
+    d1.stamp(() => d1.run('DELETE FROM settings WHERE key = ?', EFFORT));
+    const pull = w.net.pull;
+    w.net.pull = () => { throw new Error('offline'); };
+    try { await w.sync(d1); } catch { /* the push went, the pull did not */ }
+    w.net.pull = pull;
+    w.later();
+    put(d1, EFFORT, 'high');
+    await w.settle();
+    check('a value set again after a removal whose round was cut short stays', [get(d1, EFFORT), roundState(d1.db).lines, roundState(d1.db).inbox], ['high', 0, 0]);
+
+    const { P } = course(d1);
+    put(d1, `desired_retention_${P}`, '0.85');
+    await w.settle();
+    check('a course\'s own setting goes with its course: the hook is not asked about it',
+        [get(w.master, `desired_retention_${P}`), get(d2, `desired_retention_${P}`)], ['0.85', '0.85']);
 
     w.later();
     put(d2, EFFORT, 'high');

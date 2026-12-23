@@ -145,18 +145,21 @@ export function modelFixed() {
 
 /**
  * Whether the settings row `key` travels between copies of the library: one of
- * the library's own that this deployment does not keep to itself. A hook that
- * throws fails the sync request, as it fails a write: the round is tried again.
+ * the library's own that this deployment does not keep to itself. The hook is
+ * asked about the rows the settings writer takes, as there; a row the app writes
+ * itself (a course's own setting) goes with its library. A hook that throws
+ * fails the sync request, as it fails a write: the round is tried again.
  * @param {string} key
  */
 export function settingTravels(key) {
-    return settingScope(key) === 'library' && !loaded.settingRefusal?.(settingSpec(key), key);
+    if (settingScope(key) !== 'library') return false;
+    const spec = settingSpec(key);
+    return !(spec?.writable === 'client' && loaded.settingRefusal?.(spec, key));
 }
 
 /**
  * The library settings this deployment keeps to itself, named for a computer
  * that syncs with it: that computer keeps its own values of them.
- * (A course's own setting goes with its course.)
  */
 export function settingsKept() {
     return SETTING_SCOPES.library.filter(key => settingScope(key) === 'library' && !settingTravels(key));
