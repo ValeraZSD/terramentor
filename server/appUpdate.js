@@ -769,8 +769,9 @@ export function channelChanged({ channel = followedChannel(), log = console } = 
 
 /** "Restart to update": hand over to the launcher, which starts the updater and
  *  then stops this process. Refused unless a newer version is staged, of a
- *  channel this copy follows. */
-export function requestInstall({ appRoot = APP_ROOT, current = appVersion().version, latest = null, deployment, channel = followedChannel(), now = Date.now() } = {}) {
+ *  channel this copy follows. `windowStays`: asked in the app's own window by a
+ *  page that waits for the new version itself, so the launcher leaves it open. */
+export function requestInstall({ appRoot = APP_ROOT, current = appVersion().version, latest = null, deployment, channel = followedChannel(), windowStays = false, now = Date.now() } = {}) {
     const state = installState({ appRoot, current, latest, deployment, channel });
     if (!state.supported) return { ok: false, status: 409, ...keyed('This copy of Terramentor cannot install updates itself.') };
     if (state.phase !== 'ready') return { ok: false, status: 409, ...keyed('No downloaded update is ready to install.'), overtaken: state.overtaken !== null };
@@ -782,7 +783,7 @@ export function requestInstall({ appRoot = APP_ROOT, current = appVersion().vers
     // page shows it within seconds, and a press then must try again rather
     // than hear "restarting" with nothing to follow. `before` is the last
     // result's time as of this press, so the page can tell the next result
-    // from the one already on disk (UpdateDialog RestartingDialog).
+    // from the one already on disk (src/utils/updateMoment.ts).
     const before = state.result?.at ?? null;
     // A failure in the same millisecond as the retry it allowed still passes
     // that `>=`, so the failure that let a press through is remembered and
@@ -799,7 +800,7 @@ export function requestInstall({ appRoot = APP_ROOT, current = appVersion().vers
     // answered. It checks the staged release's signed channel against them
     // (desktop/updater.js).
     const channels = channelsFor(channel);
-    setTimeout(() => run({ appRoot, version: state.version, channels }), 250);
+    setTimeout(() => run({ appRoot, version: state.version, channels, windowStays }), 250);
     return { ok: true, version: state.version, before };
 }
 

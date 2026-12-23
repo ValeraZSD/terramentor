@@ -82,6 +82,12 @@ function probe(attempt: number) {
     });
 }
 
+/** Say so at once, not at the next tick: a new version's launcher waits to hear
+ *  from the window it was installed from (desktop/launcher.js). */
+export function pingNow(): void {
+    if (shared?.desktop) desktopApi.ping(clientId).catch(() => { /* the next tick */ });
+}
+
 /** The desktop facts, `null` until known. Re-fetch with `refresh()`. */
 export function useDesktop(): { status: DesktopStatus | null; refresh: () => Promise<void> } {
     const [status, setStatus] = useState<DesktopStatus | null>(shared);
