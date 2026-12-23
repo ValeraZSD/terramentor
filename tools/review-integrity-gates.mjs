@@ -234,6 +234,32 @@ console.log('\n--- FlashcardView: a card deleted in another window does not hold
     m.unmount();
 }
 
+console.log('\n--- FlashcardView: no card on screen, nothing rated ---');
+{
+    reset();
+    let m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    respond = saved;
+    for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
+    check('every card rated: Session complete', text(doc.body).includes('Session complete'));
+    await key(' '); await key('4');
+    check('Space and 1-4 there rate nothing', ratingCalls().length === 3, `${ratingCalls().length} ratings sent for 3 cards`);
+    await key('z');
+    check('z there still takes back the last rating', undoCalls().length === 1 && text(doc.body).includes('Question 3'), `${undoCalls().length} undos`);
+    m.unmount();
+
+    reset();
+    m = globalThis.__mount('view', mkCards());
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    await click(button(doc.body, 'Edit this card'));
+    await click(doc.querySelector('button[aria-label="Delete this card"]'));
+    await flush();
+    respond = (id, data) => id === 3 ? gone() : saved(id, data);
+    await key(' '); await key('4');
+    check('the last card deleted is counted as deleted once', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
+    m.unmount();
+}
+
 console.log('\n--- FlashcardView: a save in flight locks the ratings ---');
 {
     reset();

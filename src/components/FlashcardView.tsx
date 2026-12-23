@@ -102,7 +102,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     };
 
     const handleRate = async (rating: ReviewRating) => {
-        if (!currentCard || writing.current) return;
+        if (!currentCard || queue.isComplete || writing.current) return;
         // Decided at the press, not at the render: a card can fall due between
         // the flip and the press, and a due card is reviewed and written, so
         // its "Knew it" is then a Good like any other.
@@ -207,8 +207,10 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     useFlashcardKeys({
         enabled: !editing,
         flipped: queue.flipped,
-        onFlip: () => queue.setFlipped(f => !f),
-        onRate: (i) => {
+        // The Complete screen still holds the last card, unseen: Space and 1-4
+        // would flip and rate it. Undo stays: it is the way back from a mis-tap.
+        onFlip: () => { if (!queue.isComplete) queue.setFlipped(f => !f); },
+        onRate: queue.isComplete ? undefined : (i) => {
             const rating = ratings[i] ?? 'good';
             confirmRate.press(rating, () => handleRate(rating));
         },
