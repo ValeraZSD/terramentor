@@ -369,6 +369,17 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         }
     };
 
+    const bringPictureBack = async (node: number, ids: number[]) => {
+        try {
+            // One of them brings the whole picture back (server/softDelete.js).
+            await api.restoreDeleted('flashcards', ids[0]);
+            const back = (await api.getFlashcards(node)).filter(c => ids.includes(c.id));
+            keepFlashcards(back);
+        } catch (error: any) {
+            addToast('error', t("Couldn't undo that"), error.message);
+        }
+    };
+
     const handleDeletePicture = async (cards: Flashcard[]) => {
         const ok = await showConfirm({
             title: t("Delete the {{count}} cards of this picture?", { count: cards.length }),
@@ -380,19 +391,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         try {
             const { ids } = await api.deleteCoverSet(cards[0].id);
             forgetFlashcards(ids);
-            addToast('success', t("Cards deleted"), undefined, {
-                label: t("Undo"),
-                run: async () => {
-                    try {
-                        // One of them brings the whole picture back (server/softDelete.js).
-                        await api.restoreDeleted('flashcards', ids[0]);
-                        const back = (await api.getFlashcards(cards[0].node_id)).filter(c => ids.includes(c.id));
-                        keepFlashcards(back);
-                    } catch (error: any) {
-                        addToast('error', t("Couldn't undo that"), error.message);
-                    }
-                },
-            });
+            addToast('success', t("Cards deleted"), undefined, { label: t("Undo"), run: () => bringPictureBack(cards[0].node_id, ids) });
         } catch (error: any) {
             addToast('error', t("Could not delete the cards"), error.message);
         }
