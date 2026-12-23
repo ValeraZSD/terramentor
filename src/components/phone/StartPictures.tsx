@@ -242,11 +242,11 @@ const music: Picture = {
         </>
     ),
     extra: (
-        <g fill="#DB2777">
+        <g color="#DB2777" fill="currentColor">
             {[[20, 74, 150], [121, 58, 520], [28, 60, 950]].map(([x, y, late]) => (
                 <g key={x} className="sp-float" style={after(late)}>
                     <ellipse cx={x} cy={y} rx="6" ry="4.3" transform={`rotate(-18 ${x} ${y})`} />
-                    <path d={`M${x + 5} ${y - 1} V${y - 23} q1 6 8 9`} fill="none" stroke="#DB2777" strokeWidth="2.6" strokeLinecap="round" />
+                    <path d={`M${x + 5} ${y - 1} V${y - 23} q1 6 8 9`} fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
                 </g>
             ))}
         </g>
