@@ -312,7 +312,7 @@ function drawingWorker() {
                 const waiting = drawings.get(n);
                 drawings.delete(n);
                 if (error) waiting?.reject(new Error(error));
-                else waiting?.resolve(Buffer.from(bytes));
+                else { workerDrew++; waiting?.resolve(Buffer.from(bytes)); }
             });
             w.on('error', (err) => { workerBroken = true; letGo(w, err); });
             w.on('exit', () => letGo(w, new Error('the drawing worker stopped')));
@@ -331,11 +331,12 @@ function drawingWorker() {
     return w;
 }
 
-/** One look's bytes, from the worker or, without one, from here. */
-/** Whether looks are drawn off the server's thread now (for the gate: the
- *  fallback below draws the same picture, only slower). */
-export const drawsInWorker = () => worker !== null && !workerBroken;
+/** Looks the worker has drawn (for the gate: the fallback in `draw` makes the
+ *  same picture, only slower). */
+let workerDrew = 0;
+export const drawnByWorker = () => workerDrew;
 
+/** One look's bytes, from the worker or, without one, from here. */
 async function draw(r) {
     const w = drawingWorker();
     if (w) {

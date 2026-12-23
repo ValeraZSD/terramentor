@@ -2044,8 +2044,9 @@ export const useStore = create<AppState>((set, get) => ({
     setAccentColor: async (hex) => {
         const before = get().accentColor;
         const paint = (value: string) => {
-            set({ accentColor: value });
+            // The page first: a widget reads its colours when the store changes.
             applyAccentVars(value, get().theme, get().pageTint);
+            set({ accentColor: value });
         };
         paint(hex);
         await saveSetting(get, 'accent_color', hex, before, hex, paint);
@@ -2385,7 +2386,10 @@ export const useStore = create<AppState>((set, get) => ({
             setSingleKeyShortcuts(keyShortcuts);
             const phoneNavIconsOnly = settings.phone_nav_icons_only === 'true';
             patchThemeCache({ phoneNavIconsOnly });
-            // `theme` and `pageTint` follow with the page itself (repaintA11y below).
+            // `theme` and `pageTint` follow with the page itself (repaintA11y
+            // below). The accent is on the page before the store names it: a
+            // widget reads its colours when the store changes.
+            applyAccentVars(accentColor, get().theme, get().pageTint);
             set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
