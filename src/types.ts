@@ -3272,6 +3272,27 @@ export interface SyncState {
     backup?: { file: string; at: number } | null;
 }
 
+/** A computer that syncs with the same account. `name` is '' where it has none; a time is null where the server gave none. */
+export interface SyncComputer {
+    id: number;
+    name: string;
+    /** The computer this app runs on. */
+    current: boolean;
+    connectedAt: string | null;
+    /** When it last reached the account: about once a minute while its app runs. */
+    lastSeenAt: string | null;
+}
+
+/**
+ * `GET /api/sync-client/computers`. `computers` null: no list to show (a server
+ * older than the list), which is no failure. `at`: the server's clock when it answered.
+ */
+export interface SyncComputers {
+    at: string | null;
+    computers: SyncComputer[] | null;
+    failed: boolean;
+}
+
 /** A version of a row the server did not take, kept on this computer (`sync_kept`). */
 export interface SyncKeptItem {
     id: number;
