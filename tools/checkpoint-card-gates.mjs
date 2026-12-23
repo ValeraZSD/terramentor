@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// checkpoint-card-gates.mjs — the chapter card says what the check proved.
+// checkpoint-card-gates.mjs — the chapter card asks again once something changed.
 //
 // The "End of topic" card is composed when the topic's last part is written,
-// and its numbers are the topic's as it was then. It asked the server again
+// and its facts are the topic's as it was then. It asked the server again
 // after each answer saved in the topic, but never after the mastery check: the
 // check is a modal, and passing it marks the card done, which also switched the
 // refresh off. So a topic ended on
@@ -13,13 +13,14 @@
 // jsdom from the real component, with the api answered by a stub:
 //
 //   1. a card nobody has answered on yet does not ask (no request per card);
-//   2. a card marked done asks the server for its numbers again, shows them,
-//      and still says "Topic completed".
+//   2. a card marked done asks the server for its facts again, and says what
+//      they prove;
+//   3. a drill round played above it is asked about once its write resolved;
+//   4. a card drawn again after another screen asks again, done or not.
 //
-// The card's deadline line (the lead-in and the day count read as one
-// sentence; a passed deadline has no day count), and the paper exercise card
-// beside it in the feed (Retake opens the file picker; the worked solution
-// stays on screen after a self-mark) are mounted the same way.
+// The paper exercise card beside it in the feed (Retake opens the file picker;
+// the worked solution stays on screen after a self-mark) is mounted the same
+// way. What the card says in each state: `finish-topic-gates.mjs`.
 //
 //   node tools/checkpoint-card-gates.mjs
 
@@ -69,7 +70,7 @@ const stubs = {
             if (outcome === 'recorded' && answer.kind === 'drill') useStore.getState().noteAnswerSaved(Number(answer.path.split('/')[2]));
         });
         const g = globalThis;
-        g.__st = { state: { feedSavedByNode: {}, masteryGate: { isOpen: false, nodeId: null }, addToast() { }, openMasteryGate() { }, skipNode: async () => true,
+        g.__st = { state: { feedSavedByNode: {}, masteryGate: { isOpen: false, nodeId: null }, addToast() { }, setEndCardFilled() { }, openMasteryGate() { }, skipNode: async () => true,
             noteAnswerSaved(id) {
                 g.__st.state = { ...g.__st.state, feedSavedByNode: { ...g.__st.state.feedSavedByNode, [id]: (g.__st.state.feedSavedByNode[id] ?? 0) + 1 } };
                 g.__st.subs.forEach(cb => cb());
@@ -79,6 +80,7 @@ const stubs = {
             () => sel(g.__st.state));
         useStore.getState = () => g.__st.state;`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        export const EVIDENCE_CHANGED = 'evidence-changed';
         let attempts = 0; export const newAttemptId = () => 'a'.repeat(31) + (++attempts % 10);`,
     // The player plays one full round as soon as it mounts.
     'player': `import { useEffect } from 'react';
@@ -99,6 +101,8 @@ const stubs = {
     'reportitem': `export default function ReportItem() { return null; }
         export function ReportLink() { return null; }
         export function ReportScope({ children }) { return children; }`,
+    // Its dialog brings in the markdown renderer; what opens it is finish-topic-gates'.
+    'evidence': `export function EvidenceButton({ onOpenChange }) { globalThis.__evidence = onOpenChange; return null; }`,
     'unchecked': `export default function UncheckedKeyNote() { return null; }`,
 };
 const stubPlugin = {
@@ -114,6 +118,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^\.\.\/Markdown$/ }, () => ({ path: 'markdown', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.\/ui\/ReportItem$/ }, () => ({ path: 'reportitem', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.\/UncheckedKeyNote$/ }, () => ({ path: 'unchecked', namespace: 'stub' }));
+        b.onResolve({ filter: /^\.\.\/evidence\/TopicEvidence$/ }, () => ({ path: 'evidence', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: root }));
     },
 };
@@ -149,8 +154,8 @@ const composed = {
     gateMode: 'enforced', scheduledEnd: null, isOverdue: false, deadline: null,
 };
 /** What GET /api/feed/nodes/63/checkpoint answers after the 4/4 check (the take's database: 0.99). */
-const afterCheck = { feedCorrect: 1, feedTotal: 1, masteryScore: 0.99, eligible: true, borrowedEstimate: false, borrowedFrom: null };
-const masteryShown = (host) => host.textContent.match(/Estimated mastery\s*(\d+)%/)?.[1];
+const afterCheck = { feedCorrect: 1, feedTotal: 1, masteryScore: 0.99, eligible: true, borrowedEstimate: false, borrowedFrom: null, nodeStatus: 'completed', gateMode: 'enforced' };
+const said = (host) => host.querySelector('[data-topic-end]')?.textContent.trim();
 
 if (CheckpointCard) {
     const asked = [];
@@ -163,24 +168,151 @@ if (CheckpointCard) {
     await settle();
     // A baseline, true before the fix as well: the card does not ask while
     // nothing has changed, so the request after `done` below is the fix's.
-    ok('before the check: one sentence, no empty bar, and no request yet', masteryShown(host) === undefined && host.textContent.includes('No mastery estimate yet') && asked.length === 0,
+    ok('before the check: its sentence, and no request yet', said(host) === 'To finish this topic, pass its mastery check, a short test.' && asked.length === 0,
         `${host.textContent.slice(0, 160)}, ${asked.length} request(s)`);
 
     // The check passed: MasteryGateModal's callback marks the card done.
     await act(() => r.render(h(CheckpointCard, { card: composed, done: true, onDone() { } })));
     await settle();
-    ok('done: the card asked the server for its numbers again', asked.includes(63), `${asked.length} request(s)`);
-    ok('…and shows the estimate the check left (99%), not the composed 0%', masteryShown(host) === '99', `shown ${masteryShown(host)}%: ${host.textContent.slice(0, 160)}`);
-    // Context, true before the fix too: the screen the bug showed.
-    ok('…beside "Topic completed"', host.textContent.includes('Topic completed'));
+    ok('done: the card asked the server for its facts again', asked.includes(63), `${asked.length} request(s)`);
+    ok('…and says what the check proved, not the composed facts', said(host) === 'Topic completed: your answers prove you know it.', host.textContent.slice(0, 160));
 
     await act(() => r.unmount());
     host.remove();
     globalThis.__api = undefined;
 } else ok('the card bundles and mounts', false);
 
-// 3. A drill round played in a lesson above the card moves the estimate the
-//    card shows: once its write resolved (not before), the card asks again.
+// The feed keeps its cards while another screen is open. Coming back mounts the
+// same card anew, and what it was composed with may be untrue by then.
+if (CheckpointCard) {
+    const asked = [];
+    globalThis.__api = { getCheckpointFacts: (id) => { asked.push(id); return Promise.resolve({ ...afterCheck, eligible: false, nodeStatus: 'in_progress' }); } };
+    const proven = { ...composed, key: 'checkpoint-65', nodeId: 65, eligible: true };
+    const visit = async (card, meanwhile) => {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const r = createRoot(host);
+        await act(() => r.render(h(CheckpointCard, { card, done: false, onDone() { } })));
+        await settle();
+        if (meanwhile) await meanwhile();
+        const text = said(host);
+        await act(() => r.unmount());
+        host.remove();
+        return text;
+    };
+    const first = await visit(proven);
+    ok('first drawn: the composed facts, and no request', first === 'Your answers prove you know this topic.' && asked.length === 0, `${first}, ${asked.length} request(s)`);
+    const second = await visit(proven);
+    ok('drawn again after another screen: it asks, and drops a proof that is gone',
+        asked.length > 0 && second === 'To finish this topic, pass its mastery check, a short test.', `${second}, ${asked.length} request(s)`);
+    // Composed before its answers: the proof came later, so nothing in the card itself remembers it.
+    const later = { ...composed, key: 'checkpoint-66', nodeId: 66, eligible: false };
+    const facts = (eligible) => { globalThis.__api = { getCheckpointFacts: () => Promise.resolve({ ...afterCheck, eligible, nodeStatus: 'in_progress' }) }; };
+    await visit(later);
+    facts(true);
+    const won = await visit(later);
+    facts(false);
+    let dropped = '';
+    const undone = await visit(later, async () => {
+        dropped = said(document.body);
+        facts(true);
+        await act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); await new Promise(r => setTimeout(r, 500)); });
+        await settle();
+    });
+    ok('drawn a third time and the report undone there: the proof is claimed again', won === undone && undone === 'Your answers prove you know this topic.'
+        && dropped === 'To finish this topic, pass its mastery check, a short test.', `${dropped} / ${undone}`);
+    // The server cannot be reached the next time: the card stands by what it last heard.
+    globalThis.__api = { getCheckpointFacts: () => Promise.reject(new Error('offline')) };
+    const offline = await visit(proven);
+    ok('drawn again with no answer from the server: the proof it lost is not claimed again',
+        offline === 'To finish this topic, pass its mastery check, a short test.', offline);
+
+    // Never proven: its evidence view is opened, a report made there, and the report undone from its toast.
+    const unproven = { ...composed, key: 'checkpoint-67', nodeId: 67, evidenceCount: 1, checkFailed: true };
+    const failed = (checkFailed) => { globalThis.__api = { getCheckpointFacts: () => Promise.resolve({ ...afterCheck, eligible: false, evidenceCount: 1, checkFailed, nodeStatus: 'in_progress' }) }; };
+    let reported = '';
+    const back = await visit(unproven, async () => {
+        failed(false);
+        await act(() => { globalThis.__evidence(true); });
+        await act(() => { globalThis.__evidence(false); });
+        await settle();
+        reported = said(document.body);
+        failed(true);
+        await act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); await new Promise(r => setTimeout(r, 500)); });
+        await settle();
+    });
+    ok('a report made in the evidence view and undone after it closed: the card says what is true again',
+        reported === 'To finish this topic, pass its mastery check, a short test.' && back === 'You have not passed the mastery check yet: try again when you are ready.', `${reported} / ${back}`);
+
+    // Closed here, then another screen before the server answers: it must not offer to close it again.
+    {
+        const click = async (label) => {
+            const b = [...document.body.querySelectorAll('button')].find(x => x.textContent.trim() === label);
+            await act(() => { b.click(); });
+            await settle();
+        };
+        const closing = { ...composed, key: 'checkpoint-69', nodeId: 69, eligible: true };
+        const quiet = () => { globalThis.__api = { getCheckpointFacts: () => new Promise(() => { }), updateNode: () => Promise.resolve({}) }; };
+        facts(true);
+        await visit(closing);
+        await visit(closing);
+        quiet();
+        await visit(closing, () => click('Complete topic'));
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const r = createRoot(host);
+        await act(() => r.render(h(CheckpointCard, { card: closing, done: true, onDone() { } })));
+        await settle();
+        ok('closed, then drawn again before the server answers: closed, with no button',
+            said(host) === 'This topic is closed.' && !host.querySelector('button'), host.textContent.slice(0, 160));
+        await act(() => r.unmount());
+        host.remove();
+
+        const denied = { ...composed, key: 'checkpoint-70', nodeId: 70, eligible: true };
+        globalThis.__api = { getCheckpointFacts: () => Promise.reject(new Error('offline')),
+            updateNode: () => Promise.reject(Object.assign(new Error('gate'), { data: { mastery_gate: true, advisory: false } })) };
+        await visit(denied, () => click('Complete topic'));
+        const again = await visit(denied);
+        ok('refused, then drawn again with no answer: the denied proof is not claimed',
+            again === 'To finish this topic, pass its mastery check, a short test.', again);
+
+        const left = await visit({ ...denied, key: 'checkpoint-71', nodeId: 71 }, async () => { await click('Complete topic'); await click('Skip topic'); });
+        ok('refused, then skipped: the denied proof does not come back',
+            left === 'Your answers do not prove this topic yet: pass the mastery check to prove it.', left);
+
+        // Facts asked for before the refusal land after it.
+        const racing = { ...denied, key: 'checkpoint-72', nodeId: 72 };
+        await visit(racing);
+        let land = null;
+        globalThis.__api.getCheckpointFacts = () => new Promise(r => { land = r; });
+        await visit(racing, async () => { await click('Complete topic'); await act(async () => { land({ ...afterCheck, nodeStatus: 'in_progress' }); }); await settle(); });
+        globalThis.__api.getCheckpointFacts = () => Promise.reject(new Error('offline'));
+        const late = await visit(racing);
+        ok('…nor from facts that were asked for before the refusal', late === 'To finish this topic, pass its mastery check, a short test.', late);
+    }
+
+    // A rebuilt feed hands the same place a newly composed card.
+    {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const r = createRoot(host);
+        const old = { ...composed, key: 'checkpoint-68', nodeId: 68 };
+        facts(false);
+        await act(() => r.render(h(CheckpointCard, { card: old, done: true, onDone() { } })));
+        await settle();
+        globalThis.__api = { getCheckpointFacts: () => new Promise(() => { }) };
+        await act(() => r.render(h(CheckpointCard, { card: { ...old, eligible: true, nodeStatus: 'in_progress' }, done: false, onDone() { } })));
+        await settle();
+        ok('a newly composed card in the same place speaks for itself, not the facts heard before it',
+            said(host) === 'Your answers prove you know this topic.', said(host));
+        await act(() => r.unmount());
+        host.remove();
+    }
+    globalThis.__api = undefined;
+}
+
+// 3. A drill round played in a lesson above the card changes what the card
+//    says: once its write resolved (not before), the card asks again.
 if (CheckpointCard && DrillModal) {
     const asked = [];
     let saveDrill = null;
@@ -198,54 +330,21 @@ if (CheckpointCard && DrillModal) {
     await act(() => r.render(h(CheckpointCard, { card, done: false, onDone() { } })));
     await settle();
     const spec = { nodeId: 64, key: 'drill-1', modes: ['choice'], items: [] };
-    await act(() => r.render(h('div', null, h(CheckpointCard, { card, done: false, onDone() { } }), h(DrillModal, { spec, onClose() { } }))));
+    await act(() => r.render(h('div', null, h(CheckpointCard, { card: { ...card }, done: false, onDone() { } }), h(DrillModal, { spec, onClose() { } }))));
     await settle();
     ok('a drill round is written, and the card does not ask before the write resolved', typeof saveDrill === 'function' && asked.length === 0, `${asked.length} request(s)`);
     await act(async () => { saveDrill?.({ mastery_score: 0.99 }); });
     await settle();
-    ok('…once written, the card asks for its numbers again', asked.includes(64), `${asked.length} request(s)`);
+    ok('…once written, the card asks for its facts again', asked.includes(64), `${asked.length} request(s)`);
     const onSettled = readFileSync(join(root, 'src', 'store.ts'), 'utf8').match(/onAnswerSettled\(([\s\S]*?)\n\}\);/)?.[1] ?? '';
     ok('…which the store asks for when the server has the drill', /outcome === 'recorded'[\s\S]*?answer\.kind === 'drill'\) \{\s*useStore\.getState\(\)\.noteAnswerSaved\(/.test(onSettled), onSettled.slice(0, 200));
-    ok('…and shows the drill: 60% and "4 of 4 right"', masteryShown(host) === '60' && host.textContent.includes('4 of 4 right'), host.textContent.slice(0, 200));
+    ok('…and says what the practice says', said(host) === 'Your cards and drills are going well: pass the mastery check to prove you know this topic.', host.textContent.slice(0, 200));
     await act(() => r.unmount());
     host.remove();
     globalThis.__api = undefined;
 } else ok('the drill dialog bundles and mounts', false);
 
-// 4. The deadline line reads as one sentence, and a passed deadline has no
-//    day count ("-12 days to the course deadline").
-if (CheckpointCard) {
-    globalThis.__api = { getCheckpointFacts: () => new Promise(() => { }) };
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const r = createRoot(host);
-    const lineOf = async (card) => {
-        await act(() => r.render(h(CheckpointCard, { card, done: false, onDone() { } })));
-        await settle();
-        return [...host.querySelectorAll('p')].map(p => p.textContent.trim()).find(s => /schedule|deadline|Ready to prove/.test(s)) ?? null;
-    };
-    const late = { ...composed, key: 'checkpoint-65', nodeId: 65, isOverdue: true, deadline: { daysLeft: 5, paceStatus: null } };
-    const open = await lineOf(late);
-    ok('behind schedule: a space between the lead-in and the day count', open === 'This topic is behind schedule · 5 days to the course deadline', String(open));
-    const passed = await lineOf({ ...late, deadline: { daysLeft: -12, paceStatus: null } });
-    ok('deadline passed: the lead-in stands without a dangling "·" and no negative count', passed === 'This topic is behind schedule', String(passed));
-    const onTime = await lineOf({ ...composed, key: 'checkpoint-66', nodeId: 66, deadline: { daysLeft: 9, paceStatus: null } });
-    ok('on time: the day count alone', onTime === '9 days to the course deadline', String(onTime));
-    const noLine = await lineOf({ ...composed, key: 'checkpoint-67', nodeId: 67, deadline: { daysLeft: -3, paceStatus: null } });
-    ok('on time and the deadline passed: no line at all', noLine === null, String(noLine));
-    const today = await lineOf({ ...composed, key: 'checkpoint-68', nodeId: 68, deadline: { daysLeft: 0, paceStatus: null } });
-    ok('the deadline is today: the count stays, at zero', today === '0 days to the course deadline', String(today));
-    const readyCard = { ...composed, key: 'checkpoint-69', nodeId: 69, isOverdue: true, eligible: true, scheduledEnd: '2020-01-01' };
-    const readyOpen = await lineOf({ ...readyCard, deadline: { daysLeft: 5, paceStatus: null } });
-    ok('ready to prove: a space between the lead-in and the day count', readyOpen === 'Ready to prove · 5 days to the course deadline', String(readyOpen));
-    const readyPassed = await lineOf({ ...readyCard, deadline: { daysLeft: -2, paceStatus: null } });
-    ok('ready to prove and the deadline passed: the lead-in stands without a dangling "·"', readyPassed === 'Ready to prove', String(readyPassed));
-    await act(() => r.unmount());
-    host.remove();
-    globalThis.__api = undefined;
-} else ok('the card bundles and mounts (deadline line)', false);
-
-// 5. The paper exercise card.
+// 4. The paper exercise card.
 if (PracticeCard) {
     globalThis.__api = {
         getPaperCapability: () => Promise.resolve({ vision: true }),

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { useStore } from '../../store';
 import { api } from '../../api';
@@ -9,7 +10,7 @@ import { dayLabel } from '../../utils/locale';
 import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { useReloadOnReturn } from '../LoadFailed';
-import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
+import { SettingNote } from '../ui/SettingRow';
 
 const KIND_LABEL: Record<DeletedItem['kind'], string> = {
     course: k("Course"), deck: k("Deck"), topic: k("Topic"), note: k("Note"), link: k("Link"), card: k("Card"), quiz: k("Quiz"),
@@ -96,25 +97,24 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
 
     const shown = items ? (all ? items : items.slice(0, FIRST)) : [];
     return (
-        <section className={active ? 'mb-section' : 'hidden'}>
-            <h2 className={GROUP_CAPTION}>{tr("Recently deleted")}</h2>
+        <section id={settingTargetId('recently-deleted')}>
             <div className="mb-2 px-1">
                 <SettingNote>
                     {tr("What you delete stays here, with everything in it, until you empty this list.")}
                 </SettingNote>
             </div>
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm">
+            <div className="bg-surface rounded-xl shadow-sm">
                 {shown.length > 0 && (
-                    <ul className="divide-y divide-slate-100 dark:divide-slate-700/60">
+                    <ul className="divide-y divide-hairline">
                         {shown.map(item => {
                             const key = `${item.table}:${item.id}`;
                             return (
                                 <li key={key} className="flex items-center gap-4 px-4 py-3">
                                     <div className="min-w-0 flex-1">
-                                        <p className="break-words font-medium text-slate-900 dark:text-white">
+                                        <p className="break-words font-medium text-strong">
                                             {item.title || tr(KIND_LABEL[item.kind])}
                                         </p>
-                                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                                        <p className="text-sm text-muted">
                                             {[tr(KIND_LABEL[item.kind]), item.projectName, tr("Deleted {{date}}", { date: dayLabel(item.deletedAt) })]
                                                 .filter(Boolean).join(' · ')}
                                         </p>
@@ -134,15 +134,15 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
                     </ul>
                 )}
                 {items && items.length > FIRST && !all && (
-                    <div className="border-t border-slate-100 dark:border-slate-700/60 px-4 py-2">
+                    <div className="border-t border-hairline px-4 py-2">
                         <Button variant="quiet" size="sm" onClick={() => setAll(true)}>
                             {tr("Show all")}
                         </Button>
                     </div>
                 )}
                 {/* The same foot as the records below: what is here on the left, the one action on the right. */}
-                <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${shown.length ? 'border-t border-slate-100 dark:border-slate-700/60' : ''}`}>
-                    <p className={`${ACTION_LINE_TEXT} text-sm text-slate-500 dark:text-slate-400`}>
+                <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${shown.length ? 'border-t border-hairline' : ''}`}>
+                    <p className={`${ACTION_LINE_TEXT} text-sm text-muted`}>
                         {failed ? tr("Could not load this view")
                             : items === null ? tr("Checking…")
                                 : items.length === 0 ? tr("Nothing deleted")

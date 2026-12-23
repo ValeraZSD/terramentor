@@ -10,6 +10,7 @@
 // see where the link lived in their course was taken off the app. Now the row's
 // main action (click, Enter) is in-app only, and the link has its own labelled
 // button in the row that opens it with `noopener,noreferrer` and does nothing else.
+// A search that found nothing offers the assistant, and asks it the typed words.
 //
 // The REAL store and SearchBar are bundled into jsdom; the search API answers from a
 // fixture, `window.open` is a spy and the router's location is read back.
@@ -74,7 +75,8 @@ const resource = (over = {}) => ({
 });
 const node = { type: 'node', projectId: 1, nodeId: 6, title: 'Limits at infinity', matchField: 'title', snippet: '', matchRanges: [], score: 0.5 };
 
-async function open(results) {
+/** `results`: the library's answer, or a function that gives it (or never does). */
+async function open(results, { typed = 'lim', state, under = '' } = {}) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -84,14 +86,21 @@ async function open(results) {
     const opened = [];
     w.open = (...args) => { opened.push(args); return null; };
     w.eval(bundle);
-    const { api, mount, act } = w.__gate;
-    api.search = async () => results;
+    const { api, mount, act, useStore } = w.__gate;
+    if (state) useStore.setState(state);
+    // Where focus stood when the assistant was told to open: it goes back there when it closes.
+    let focusAtOpen = null;
+    useStore.subscribe((s, was) => { if (s.assistantOpen && !was.assistantOpen) focusAtOpen = w.document.activeElement; });
+    api.search = async () => (typeof results === 'function' ? results() : results);
     const doc = w.document;
     mount(doc.getElementById('root'));
-    await act(async () => { doc.querySelector('button[aria-label^="Search…"]').click(); });
+    const opener = doc.querySelector('button[aria-label^="Search…"]');
+    // What is on screen already when the search opens over it.
+    doc.body.insertAdjacentHTML('beforeend', under);
+    await act(async () => { opener.focus(); opener.click(); });
     const input = doc.querySelector('input[type="text"]');
     await act(async () => {
-        Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, 'lim');
+        Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, typed);
         input.dispatchEvent(new w.Event('input', { bubbles: true }));
     });
     await act(async () => { await wait(400); });
@@ -100,12 +109,15 @@ async function open(results) {
     const rowOf = (title) => rows().find(r => r.textContent.includes(title));
     return {
         w, doc, act, opened, input, rows, rowOf,
+        focusWasBack: () => focusAtOpen === opener,
         where: () => doc.getElementById('where').textContent,
         searchOpen: () => !!doc.querySelector('input[type="text"]'),
         mainButton: (row) => row.querySelector('button:not([aria-label*="new tab" i])'),
         externalButton: (row) => row?.querySelector('button[aria-label*="new tab" i]'),
-        enter: () => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }),
+        enter: (props) => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...props })); }),
         down: () => act(async () => { input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); }),
+        ask: () => [...doc.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.includes('Ask the assistant')),
+        assistant: () => { const { assistantOpen, assistantPrefill, assistantPrefillSends } = w.__gate.useStore.getState(); return { open: assistantOpen, prefill: assistantPrefill, sends: assistantPrefillSends }; },
         close: () => w.close(),
     };
 }
@@ -214,6 +226,60 @@ section('keyboard selection stays in sync with the row you are on');
     check('Enter after ArrowDown still opens the row the highlight is on', s.where().startsWith('/project/1/tree/'), s.where());
     check('…and never an external tab', s.opened.length === 0, JSON.stringify(s.opened));
     s.close();
+}
+
+section('a search that finds nothing offers the sentence to the assistant');
+{
+    const typed = '  where do I turn off sounds ';
+    for (const [how, press] of [
+        ['the button', (s) => s.act(async () => { s.ask()?.click(); })],
+        ['Enter in the box', (s) => s.enter()],
+    ]) {
+        const s = await open(answer([]), { typed });
+        check(`${how}: the offer is drawn`, !!s.ask());
+        await press(s);
+        const a = s.assistant();
+        check('…the assistant opens and is asked the typed words', a.open && a.prefill === typed.trim() && a.sends, JSON.stringify(a));
+        check('…and the search closes, with focus back on its button first', !s.searchOpen() && s.focusWasBack());
+        s.close();
+    }
+}
+{
+    // Enter does something only when the offer is on screen.
+    for (const [when, results, typed, state] of [
+        ['while the library has not answered', () => new Promise(() => { }), 'lim'],
+        ['when the search failed', () => { throw new Error('gate: no answer'); }, 'lim'],
+        ['when there are results', answer([resource()]), 'lim'],
+        ['with one letter typed', answer([]), 'l'],
+        // The assistant is put away until the exam ends; Ctrl+K still opens search.
+        ['during a mock exam', answer([]), 'lim', { examFocus: true }],
+    ]) {
+        const s = await open(results, { typed, state });
+        const drawn = !!s.ask();
+        await s.enter();
+        check(`no offer ${when}`, !drawn && !s.assistant().open, JSON.stringify(s.assistant()));
+        s.close();
+    }
+    // Ctrl+K opens search over a surface that covers the page; the assistant
+    // would open behind it, out of reach. Over the assistant itself it is fine.
+    for (const [over, html, offered] of [
+        ['a review session', '<div data-owns-keyboard=""></div>', false],
+        ['another dialog', '<div role="dialog" aria-modal="true"></div>', false],
+        ['the assistant', '<div data-assistant-overlay="" role="dialog" aria-modal="true"></div>', true],
+    ]) {
+        const s = await open(answer([]), { typed: 'lim', under: html });
+        const drawn = !!s.ask();
+        await s.enter();
+        check(`${offered ? 'an' : 'no'} offer over ${over}`, drawn === offered && s.assistant().open === offered, `${drawn} ${JSON.stringify(s.assistant())}`);
+        s.close();
+    }
+    {
+        // Safari ends the composition before the Enter that confirmed it.
+        const s = await open(answer([]), { typed: 'lim' });
+        await s.enter({ keyCode: 229 });
+        check('the Enter that confirms an IME conversion asks nothing', !!s.ask() && !s.assistant().open, JSON.stringify(s.assistant()));
+        s.close();
+    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -38,10 +38,12 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     // Not `History`: that clock is the drawer header's chat-list button.
     past_mistakes: ListX,
     calculate_exact: Calculator,
+    find_setting: SlidersHorizontal,
+    read_settings: SlidersHorizontal,
 };
 
 /** Tools whose single result is the thing named on the row, never "1 result". */
-const ONE_THING = new Set(['project_state', 'read_document', 'read_topic', 'calculate_exact']);
+const ONE_THING = new Set(['project_state', 'read_document', 'read_topic', 'calculate_exact', 'read_settings']);
 
 export default function AiActions({ actions, className = '', compact = false }: {
     actions: AiAction[] | null | undefined;
@@ -78,6 +80,8 @@ export default function AiActions({ actions, className = '', compact = false }: 
                                     : a.tool === 'read_topic' ? tr("Read the topic")
                                         : a.tool === 'past_mistakes' ? tr("Looked through your past answers")
                                             : a.tool === 'calculate_exact' ? tr("Calculated")
+                                            : a.tool === 'find_setting' ? tr("Looked for a setting")
+                                            : a.tool === 'read_settings' ? tr("Read the settings")
                                                 : a.tool;
                 // A read or a project has one answer, not "1 result": the row
                 // names the thing it read, and says so only when there was none.
@@ -107,7 +111,9 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : failed
                         ? <X className={`${markCls} dark:text-slate-500`} aria-hidden="true" />
                         : <Check className={`${markCls} dark:text-slate-500`} aria-hidden="true" />;
-                const quoted = a.label || a.arg;
+                // read_settings is asked by id ("text-size, theme"): the row waits
+                // for the names the lookup sends back, and never shows the ids.
+                const quoted = a.label || (a.tool === 'read_settings' ? '' : a.arg);
                 return (
                     <li
                         key={`${a.tool}:${a.arg}:${i}`}
@@ -123,11 +129,10 @@ export default function AiActions({ actions, className = '', compact = false }: 
                                 whatever ends the row, never alone. */}
                             {outcome ? (
                                 <>
-                                    <span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>
-                                    {' '}
+                                    {quoted && <><span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>{' '}</>}
                                     <span className="whitespace-nowrap">· {outcome}{mark}</span>
                                 </>
-                            ) : (
+                            ) : !quoted ? mark : (
                                 <span className="text-slate-500 dark:text-slate-400">
                                     “{quoted}<span className="whitespace-nowrap">”{mark}</span>
                                 </span>
@@ -163,6 +168,10 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("looked through your past answers {{count}} times", { count });
             case 'calculate_exact':
                 return tr("calculated {{count}} times", { count });
+            case 'find_setting':
+                return tr("looked for a setting {{count}} times", { count });
+            case 'read_settings':
+                return tr("read the settings {{count}} times", { count });
             case 'project_state':
                 return names.length && names.length <= 2
                     ? tr("looked up {{names}}", { names: named })

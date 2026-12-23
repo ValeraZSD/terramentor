@@ -26,7 +26,8 @@
 
 import { createHash } from 'node:crypto';
 import { LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
-import { SETTINGS, settingScope, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { SETTINGS, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { settingTravels } from './extension.js';
 import { deviceId, quietly } from './syncChanges.js';
 import { STORED_MARK_RULES, storedMarks } from './photoMarkShapes.js';
 
@@ -763,7 +764,7 @@ export function* encodeTable(ctx, table, how = {}) {
     const db = ctx.db;
     if (table === 'settings') {
         for (const row of db.prepare('SELECT key, value FROM settings ORDER BY key').iterate()) {
-            if (settingScope(row.key) !== 'library') continue;
+            if (!settingTravels(row.key)) continue;
             const w = settingToWire(ctx, row);
             if (w) yield w;
         }
@@ -820,7 +821,7 @@ export function* encodeLibrary(ctx) {
 export function encodeByKey(ctx, table, key) {
     if (table === 'settings') {
         const row = ctx.prep('SELECT key, value FROM settings WHERE key = ?').get(key);
-        return row && settingScope(row.key) === 'library' ? settingToWire(ctx, row) : null;
+        return row && settingTravels(row.key) ? settingToWire(ctx, row) : null;
     }
     const row = ctx.prep(`SELECT * FROM "${table}" WHERE uuid = ?`).get(key);
     return row ? encodeRow(ctx, table, row) : null;
@@ -1036,7 +1037,7 @@ function schemaOf(db, table) {
 function readSetting(ctx, w) {
     const key = w.k;
     if (typeof key !== 'string' || key.length > 200 || !/^[A-Za-z0-9_-]+$/.test(key)) refuse('bad_value', 'key', 'not a setting name');
-    if (settingScope(key) !== 'library') refuse('unknown_column', 'key', `${key} stays on its computer`);
+    if (!settingTravels(key)) refuse('unknown_column', 'key', `${key} stays on its computer`);
     const cols = Object.keys(w.v);
     if (cols.length !== 1 || cols[0] !== 'value') refuse('unknown_column', cols.find(c => c !== 'value') ?? 'value', 'a setting carries its value');
     const value = readValue(ctx, 'settings', 'value', WIRE.settings.value, w.v.value);

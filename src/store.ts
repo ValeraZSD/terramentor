@@ -1154,6 +1154,9 @@ interface AppState {
     feedReplacedKeys: string[];
     /** Card keys consumed this session (cards collapse in place, never unmount). */
     feedDone: Record<string, boolean>;
+    /** Whether each end-of-topic card last drew a filled button, by card key. */
+    endCardFilled: Record<string, boolean>;
+    setEndCardFilled: (key: string, filled: boolean) => void;
     /** Per topic: how many feed answers have been SAVED this session. A
      *  checkpoint standing at the topic's end re-reads its numbers on each. */
     feedSavedByNode: Record<number, number>;
@@ -1217,7 +1220,7 @@ interface AppState {
      * done, and the caller retries with the same `attemptId`.
      */
     consumeFeedCard: (key: string, payload: {
-        kind: 'lesson' | 'question' | 'recall';
+        kind: 'lesson' | 'question' | 'recall' | 'reask';
         feedItemId?: number | null;
         nodeId?: number;
         result?: FeedConsumeResult;
@@ -1269,15 +1272,17 @@ interface AppState {
      * The global assistant's open state lives here, not in Layout, so ANY screen
      * can hand it a question — "ask about this project" from the dashboard, and
      * whatever else earns the affordance later. `assistantPrefill` is consumed
-     * once by the drawer (it fills the composer but does NOT send: the learner
-     * still owns the message).
+     * once by the drawer: it fills the composer and does NOT send, because the
+     * learner still owns a message a screen wrote. `send` is for the learner's
+     * own words under a button that says "Ask" (search with no results).
      */
     assistantOpen: boolean;
     assistantPrefill: string | null;
-    openAssistant: (prefill?: string) => void;
+    assistantPrefillSends: boolean;
+    openAssistant: (prefill?: string, how?: { send?: boolean }) => void;
     closeAssistant: () => void;
     /** Read-and-clear, so re-opening the drawer doesn't refill an old question. */
-    consumeAssistantPrefill: () => string | null;
+    consumeAssistantPrefill: () => { text: string; send: boolean } | null;
 
     ankiImportOpen: boolean;
     /** A deck dropped somewhere else in the app (the create-project dropzone
@@ -1414,7 +1419,8 @@ interface AppState {
     setSearchProviderEnabled: (id: string, enabled: boolean) => Promise<void>;
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
     removeSearchProvider: (id: string) => Promise<void>;
-    loadSettings: () => Promise<void>;
+    /** Whether the settings were read; what is shown stays when they were not. */
+    loadSettings: () => Promise<boolean>;
     /** Leave the welcome screen for good on this library, finished or skipped. */
     finishWelcome: () => Promise<void>;
     openProject: (id: number) => Promise<void>;
@@ -1562,7 +1568,7 @@ function emptiedBy(before: Node[], after: Node[], parentId: number | null): Empt
 }
 
 /** Nodes, then the plan figures and the dashboard the course's shape feeds. */
-async function refreshCourse() {
+export async function refreshCourse() {
     const { refreshNodes, loadPaceData, loadDashboard, currentProjectId, projects } = useStore.getState();
     await refreshNodes();
     if (!currentProjectId) return;
@@ -1690,6 +1696,9 @@ export const useStore = create<AppState>((set, get) => ({
     feedLoadError: null,
     feedExhausted: false,
     feedDone: {},
+    endCardFilled: {},
+    setEndCardFilled: (key, filled) => set(state => state.endCardFilled[key] === filled ? state
+        : { endCardFilled: { ...state.endCardFilled, [key]: filled } }),
     feedSavedByNode: {},
     noteAnswerSaved: (nodeId) => set(state => ({ feedSavedByNode: { ...state.feedSavedByNode, [nodeId]: (state.feedSavedByNode[nodeId] ?? 0) + 1 } })),
     feedFocusItemId: null,
@@ -1698,12 +1707,19 @@ export const useStore = create<AppState>((set, get) => ({
     _navigate: null,
     assistantOpen: false,
     assistantPrefill: null,
-    openAssistant: (prefill) => set({ assistantOpen: true, assistantPrefill: prefill ?? null }),
-    closeAssistant: () => set({ assistantOpen: false }),
+    assistantPrefillSends: false,
+    // Opened with nothing in hand, it keeps a question the panel has not read
+    // yet (its code may still be on the way). Closed, or put away by an exam,
+    // that question waits in the box: it never goes out later by itself.
+    openAssistant: (prefill, how) => set(prefill
+        ? { assistantOpen: true, assistantPrefill: prefill, assistantPrefillSends: !!how?.send }
+        : { assistantOpen: true }),
+    closeAssistant: () => set({ assistantOpen: false, assistantPrefillSends: false }),
     consumeAssistantPrefill: () => {
-        const pending = get().assistantPrefill;
-        if (pending !== null) set({ assistantPrefill: null });
-        return pending;
+        const { assistantPrefill: text, assistantPrefillSends: send } = get();
+        if (text === null) return null;
+        set({ assistantPrefill: null, assistantPrefillSends: false });
+        return { text, send };
     },
     ankiImportOpen: false,
     ankiImportFile: null,
@@ -2350,10 +2366,12 @@ export const useStore = create<AppState>((set, get) => ({
             // The server's choice wins over this device's cache — a language picked
             // on the desktop reaches the phone on its next load.
             void applyUiLanguage(resolveLanguagePreference(uiLanguage));
+            return true;
         } catch {
             // No settings, no verdict — and the welcome must never be the
             // reason the app does not open, so an unanswered question is "done".
             if (get().welcome === 'unknown') set({ welcome: 'done' });
+            return false;
         }
     },
 
@@ -3593,6 +3611,7 @@ export const useStore = create<AppState>((set, get) => ({
             const results = await api.search(trimmed, {
                 projectId: currentProjectId || undefined,
                 limit: 8,
+                lang: i18n.language,
             });
             if (seq !== searchSeq) return;
             set({ searchResults: results, searchResultsQuery: trimmed, searchLoading: false });
@@ -3610,7 +3629,7 @@ export const useStore = create<AppState>((set, get) => ({
         set({ searchQuery: '', searchResults: null, searchResultsQuery: null, searchError: null, searchLoading: false, searchOpen: false });
     },
 
-    setExamFocus: (on) => set({ examFocus: on }),
+    setExamFocus: (on) => set(on ? { examFocus: true, assistantPrefillSends: false } : { examFocus: false }),
     setWorkspaceView: (view) => {
         const nav = get()._navigate;
         const pid = get().currentProjectId;
