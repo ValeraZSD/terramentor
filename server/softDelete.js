@@ -221,11 +221,12 @@ export function purge(table, id, { listed = false } = {}) {
 /**
  * What a card is called in the list. One made from a photo has no front words,
  * so its back names it. A covered part goes by its name: its front is the
- * picture's title, the same on every card, which names the whole picture.
+ * picture's title, the same on every card, which names the whole picture; one
+ * without a title goes by its parts.
  */
 function cardTitle(row, together) {
     const front = String(row.front ?? '').trim(), back = String(row.back ?? '').trim();
-    if (together > 1) return front;
+    if (together.length > 1) return front || together.map(r => String(r.back ?? '').trim()).filter(Boolean).join(', ');
     return row.cover_set ? back || front : front || back;
 }
 
@@ -259,7 +260,7 @@ export function listDeleted() {
                 kind: table === 'projects' ? (row.kind === 'deck' ? 'deck' : 'course')
                     : table === 'nodes' ? (row.is_note ? 'note' : 'topic')
                         : { resources: 'link', flashcards: 'card', quizzes: 'quiz' }[table],
-                title: String((table === 'flashcards' ? cardTitle(row, together.length) : row[TITLE[table]]) ?? '').slice(0, 200),
+                title: String((table === 'flashcards' ? cardTitle(row, together) : row[TITLE[table]]) ?? '').slice(0, 200),
                 deletedAt: row.deleted_at,
                 projectId: table === 'projects' ? null : projectId,
                 projectName: table === 'projects' ? null : prep('SELECT name FROM projects WHERE id = ?').pluck().get(projectId) ?? null,
