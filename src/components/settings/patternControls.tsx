@@ -11,12 +11,15 @@ export const LABEL = 'shrink-0 text-sm text-normal';
 /** One slider line: its name, the track, the number and a way back to the
  *  default, the same on every line so their tracks share both ends. The number
  *  is the slider's own (0 to 100), with `unit` after it where one means
- *  something (degrees). */
-export function SliderLine({ stacked, name, label, min, max, step, value, fallback, onChange, resetLabel, unit = '', glide = true }: {
+ *  something (degrees). Its box is as wide as the longest number the line can
+ *  show and no wider, so it reads as the track's; `room` is that length for a
+ *  group whose lines differ, or their tracks would end in different places. */
+export function SliderLine({ stacked, name, label, min, max, step, value, fallback, onChange, resetLabel, unit = '', room, glide = true }: {
     stacked: boolean; name: string; label: string; min: number; max: number; step: number;
-    value: number; fallback: number; onChange: (v: number) => void; resetLabel: string; unit?: string; glide?: boolean;
+    value: number; fallback: number; onChange: (v: number) => void; resetLabel: string; unit?: string; room?: number; glide?: boolean;
 }) {
     const said = `${value}${unit}`;
+    const chars = room ?? Math.max(...[min, max].map(n => `${n}${unit}`.length));
     return (
         <div className={stacked ? 'space-y-1' : 'contents'}>
             <span aria-hidden="true" className={LABEL}>{name}</span>
@@ -33,7 +36,7 @@ export function SliderLine({ stacked, name, label, min, max, step, value, fallba
                     className="flex-1 min-w-[6rem]"
                 />
                 <span className="ms-auto flex shrink-0 items-center gap-3">
-                    <span aria-hidden="true" className="shrink-0 w-[3.25rem] text-end text-sm tabular-nums text-normal">{said}</span>
+                    <span aria-hidden="true" data-slider-value="" style={{ width: `${chars}ch` }} className="shrink-0 text-end text-sm tabular-nums text-normal">{said}</span>
                     <IconButton
                         variant="neutral"
                         onClick={() => onChange(fallback)}

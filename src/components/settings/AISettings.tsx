@@ -727,7 +727,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                         assistant. */}
                                     <div className="flex flex-wrap gap-2">
                                         <TextInput
-                                            className="flex-[1_1_12rem]"
+                                            className="flex-[999_1_12rem]"
                                             id={id}
                                             value={newModelName}
                                             onChange={e => setNewModelName(e.target.value)}
@@ -742,7 +742,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                             onClick={() => handleInstallModel()}
                                             disabled={!newModelName.trim()}
                                             busy={installing && !installingModelId}
-                                            className="shrink-0"
+                                            className="shrink-0 grow"
                                         >
                                             {tr("Install")}
                                         </Button>
@@ -785,7 +785,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     <SubPageRow to="visuals" hint={tr("Diagrams, charts, animations, widgets")} />
                     <SubPageRow to="jobs" hint={tr("Links, photos, PDF formulas, semantic search")} />
                 </ListSection>
-                <LabsPanel active snapshot={snapshot} />
+                <LabsPanel active={active && sub === null} snapshot={snapshot} />
             </MainPage>
 
             {/* Every kind the tutor may draw, with a switch each. */}

@@ -312,8 +312,11 @@ function Block({ id, title, hint, children }: { id?: string; title: ReactNode; h
  * fields one under the other and the button under both, Settings' desktop
  * column gets all of it on one line where the names allow.
  */
+/** Fields and the button that sends them. Beside them the button is as wide as
+ *  its words (they take 999 of every 1000 spare pixels); under them it is as
+ *  wide as they are. */
 function FieldRow({ children }: { children: ReactNode }) {
-    return <div className="flex flex-wrap items-center gap-3 [&>button]:shrink-0">{children}</div>;
+    return <div className="flex flex-wrap items-center gap-3 [&>button]:min-w-fit [&>button]:grow">{children}</div>;
 }
 
 /** A password field. The placeholder is the only visible name here, so it is
@@ -346,7 +349,7 @@ function SecretField({ label, value, onChange, autoComplete }: {
  *  field over it never changes the floor, so typing never reflows the row. */
 function NameFloor({ name, eye = false, children }: { name: string; eye?: boolean; children: ReactNode }) {
     return (
-        <div className="relative flex-1">
+        <div className="relative flex-[999_1_0%]">
             <span aria-hidden="true" className={cx('invisible block whitespace-nowrap border', FIELD_SIZE.md, eye && 'pe-10 touch:pe-12')}>{name}</span>
             <div className="absolute inset-0">{children}</div>
         </div>

@@ -10,6 +10,7 @@ import { switchSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
 import type { ActivityEvent, ActivityStats } from '../../types';
 import { Button, ButtonLink, IconButton } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import Switch from '../ui/Switch';
 import SegmentedControl from '../ui/SegmentedControl';
 import ScrollShade from '../ui/ScrollShade';
@@ -192,11 +193,12 @@ export default function ActivityLogPanel() {
                 the way down the page. */}
             <div className="mt-4 flex items-center gap-2">
                 <SegmentedControl
-                    // As wide as its two labels, like every other segmented
-                    // control in the app. Stretched (`flex-1 max-w-xs`), the
-                    // TRACK grew and the segments did not — they are sized by
-                    // their words — so ~90px of empty grey trailed "Problems
-                    // only" and the two segments read as different sizes.
+                    // The line is the two controls': `block` shares the track
+                    // between the segments (stretched without it, the track
+                    // grew and the segments did not). Capped, so on a desktop
+                    // Refresh stays beside the switch it belongs to.
+                    block
+                    className="min-w-0 max-w-xs flex-1"
                     label={tr("Which events")}
                     value={filter}
                     onChange={v => setFilter(v as 'all' | 'problems')}
@@ -287,9 +289,9 @@ export default function ActivityLogPanel() {
 
             {/* The count is the WHOLE log's, not the fifty rows above, so it
                 sits beside the two actions on the whole log. Narrow, it takes
-                its own line and the actions stay right. */}
+                its own line and the actions share the next. */}
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="min-w-0 flex-1 basis-48 text-sm text-muted" data-testid="activity-stats">
+                <p className={`${ACTION_LINE_TEXT} text-sm text-muted`} data-testid="activity-stats">
                     {stats
                         ? tr("{{rows}} of {{max}} events kept · {{problems}} warning or error", { count: stats.max,
                             rows: num(stats.rows), max: num(stats.max), problems: num(stats.problems),
@@ -297,7 +299,7 @@ export default function ActivityLogPanel() {
                         // A failed read says so above; a "…" under it would wait forever.
                         : loadError != null ? '' : '…'}
                 </p>
-                <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                <ActionLine>
                     {/* A real link, not a fetch: the file goes straight from the
                         server to the browser's downloads, so a 20,000-line log
                         never passes through a string in this tab. */}
@@ -320,7 +322,7 @@ export default function ActivityLogPanel() {
                     >
                         {tr("Clear")}
                     </Button>
-                </div>
+                </ActionLine>
             </div>
         </div>
     );

@@ -123,7 +123,7 @@ app.post('/api/ai/repair-visual', (req, res) => {
         .digest('hex');
     const { task } = tasks.createTask({
         kind: 'visual',
-        label: `${revising ? 'Rebuilding' : 'Repairing'} ${kindText === 'vega' ? 'chart' : kindText === 'p5' ? 'simulation' : kindText}`,
+        label: `${revising ? 'Rebuilding' : 'Repairing'} ${kindText === 'vega' ? 'chart' : kindText === 'p5' ? 'simulation' : kindText === 'scene3d' ? '3D model' : kindText}`,
         labelKey: revising ? 'Rebuilding a visual' : 'Repairing a visual',
         origin: repairFrom.origin,
         ...repairFrom.fields,
@@ -384,8 +384,8 @@ app.post('/api/ai/visual/build-failed', (req, res) => {
     const { kind, spec, error } = req.body || {};
     const text = typeof spec === 'string' ? spec.trim() : '';
     const kindText = typeof kind === 'string' ? kind.trim() : '';
-    if (!text || !['widget', 'animation', 'p5'].includes(kindText)) {
-        return res.status(400).json(apiError('kind (widget | animation | p5) and spec are required'));
+    if (!text || !['widget', 'animation', 'p5', 'scene3d'].includes(kindText)) {
+        return res.status(400).json(apiError('kind (widget | animation | p5 | scene3d) and spec are required'));
     }
     const hash = kindText === 'widget' ? specHashOf(text) : visualBriefHash(kindText, text);
     const message = typeof error === 'string' && error.trim() ? error : 'the build did not run';
