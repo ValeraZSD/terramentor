@@ -60,10 +60,36 @@ const namesSetting = (message, lang) => message.length <= REQUEST_MAX && longWor
 /** Something this turn, or its answer, really changed or left ready to press. */
 export const changedSomething = (calls, text) => calls.some(c => c.change) || settingKeysIn(text).length > 0;
 
-/** The blocks an answer draws as a box of their own with a press (src/utils/assistantWrites.ts BLOCK_RE). */
-const BOX = /(?:^|\n)[ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*\n[\s\S]*?\n?[ \t]*```[ \t]*(?=\n|$)/gi;
-/** The kinds of box the answer holds. None changes a setting or a search link. */
-export const boxesIn = (text) => [...new Set([...String(text).matchAll(BOX)].map(m => m[1].toLowerCase()))];
+/** The opening line of a block an answer draws as a box of its own with a press (src/utils/assistantWrites.ts). */
+const BOX_OPENS = /^[ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*$/i;
+/**
+ * The boxes the answer holds, each whole; one never closed runs to the end, as the page
+ * reads it. None changes a setting or a search link.
+ * @returns {{ kind: string, text: string }[]}
+ */
+export function boxesIn(text) {
+    const boxes = [];
+    let open = null;
+    const close = () => {
+        // A course link says its topic; without one the page draws nothing.
+        if (open.kind !== 'link' || open.lines.some(l => /^[ \t]*topic[ \t]*:/i.test(l))) boxes.push({ kind: open.kind, text: [...open.lines, '```'].join('\n') });
+        open = null;
+    };
+    for (const line of String(text).split(/\r?\n/)) {
+        if (!open) {
+            const kind = BOX_OPENS.exec(line)?.[1].toLowerCase();
+            if (kind) open = { kind, lines: [line] };
+        } else if (line.trim() === '```') close();
+        else open.lines.push(line);
+    }
+    if (open) close();
+    return boxes;
+}
+/** `second` with the boxes of `first` it did not prepare again. */
+export function withBoxesOf(first, second) {
+    const again = new Set(boxesIn(second).map(b => b.kind));
+    return [second.trimEnd(), ...boxesIn(first).filter(b => !again.has(b.kind)).map(b => b.text)].filter(Boolean).join('\n\n');
+}
 
 /**
  * Is the answer worth reading for a claim? Most turns have nothing to do with the app's
@@ -106,7 +132,7 @@ export async function claimsChange({ text, message = '', typed = '', earlier = [
     if (NAMED_AS_TEXT.test(text) || SET_MARKER.test(text)) return true;
     const said = text.length > 2 * EDGE ? `${text.slice(0, EDGE)}\n[…]\n${text.slice(-EDGE)}` : text;
     const links = linksNamed(said);
-    const boxes = boxesIn(text);
+    const boxes = [...new Set(boxesIn(text).map(b => b.kind))];
     try {
         const resp = await generateResponse(
             JSON.stringify({ asked: message.slice(0, ASKED_SHOWN), links: links.map(p => p.name), before: earlier, ...(boxes.length && { boxes }), answer: said }),
@@ -129,6 +155,9 @@ export async function claimsChange({ text, message = '', typed = '', earlier = [
 export const CLAIM_NOTE = `[From the app, not from the learner] Your answer above says that something in the app was changed or prepared, but no tool was called, so NOTHING WAS CHANGED and nothing waits for a press. The learner will not see that answer; write it again, whole, in the language you used.
 If the learner themselves asked for that change in their last message, make it now: call open_setting, then the tool it brings, as real tool calls and never as text in the answer. A [[set:…]] marker does not change a search link. Then say what the result says.
 If they did not ask for it, or it cannot be done, leave the claim out. Do not mention this note.`;
+
+/** Added for an answer that also prepared boxes: they stay, whatever is written again. */
+export const BOXES_KEPT_NOTE = 'The box your answer prepared for something else (a card, a change to an outline) is kept and is shown under the new answer, waiting for a press. Do not write it again; you may say it is there.';
 
 /** The app's own row beside an answer that claims a change after all: "Setting · not changed". */
 export const NOT_CHANGED_ROW = Object.freeze({ tool: 'change_setting', arg: '', summary: 'not changed', count: 0, state: 'done' });

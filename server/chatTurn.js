@@ -21,7 +21,7 @@ import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
 import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
 import { typedMessages } from './askedFor.js';
-import { CLAIM_NOTE, NOT_CHANGED_ROW, boxesIn, changedSomething, claimsChange, mayClaimChange } from './changeClaims.js';
+import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, boxesIn, changedSomething, claimsChange, mayClaimChange, withBoxesOf } from './changeClaims.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingMarkersIn, settingsBefore } from './assistantSettings.js';
 import {
@@ -749,8 +749,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         try {
             claimed = await claims();
             if (!claimed) return;
-            // Written again it would lose the box it prepared (a card, an outline change).
-            if (boxesIn(first).length) { standCorrected(); return; }
+            const note = boxesIn(first).length ? `${CLAIM_NOTE}\n${BOXES_KEPT_NOTE}` : CLAIM_NOTE;
             const before = toolCalls.length;
             const thought = thinkingText.length;
             const hist = [...history, { role: 'user', content: user, ...(images.length ? { images } : {}) }, { role: 'assistant', content: first }];
@@ -762,7 +761,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             };
             if (native) {
                 const res = await runNativeAgentTurn({
-                    system, history: hist, message: CLAIM_NOTE, pictureCap: PICTURES_PER_REQUEST, onLeftOut,
+                    system, history: hist, message: note, pictureCap: PICTURES_PER_REQUEST, onLeftOut,
                     tools: ragTools, items: ragItems, context: ragLooked, own: ragOwn, calls: toolCalls, spent: spentBeforeRetry,
                     startRound: (msgs, withTools) => streamResponse(msgs, '', [], {
                         callId: 'assistant.native_again', temperature: CHAT_TEMPERATURE, think: false, signal,
@@ -774,13 +773,13 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             } else {
                 const ownBefore = ragOwn.length;
                 const opened = [];
-                await runToolRounds({ question: `${searchText}\n\n${CLAIM_NOTE}`, tools: ragTools, pageContext: page.text || '', history, emit, signal,
+                await runToolRounds({ question: `${searchText}\n\n${note}`, tools: ragTools, pageContext: page.text || '', history, emit, signal,
                     begun: { items: ragItems, context: ragLooked, own: ragOwn, calls: toolCalls, images: opened, spent: spentBeforeRetry, at: { reasoning: 0, content: 0 } } });
                 // This pass is told what was done, not shown pictures.
                 if (opened.length) onLeftOut(opened);
                 const said = lateResultsBlock({ ownContext: ragOwn.slice(ownBefore), offset: ragItems.length });
                 const guard = createTailGuard({ tools: ragTools, onChunk: t => show({ chunk: t }) });
-                for await (const part of streamResponse(`${CLAIM_NOTE}${ragOwn.length > ownBefore ? `\n\nWhat was done since:\n${said}` : ''}`, system, hist, { temperature: CHAT_TEMPERATURE, think: false, signal, job: 'conversation', callId: 'assistant.again' })) {
+                for await (const part of streamResponse(`${note}${ragOwn.length > ownBefore ? `\n\nWhat was done since:\n${said}` : ''}`, system, hist, { temperature: CHAT_TEMPERATURE, think: false, signal, job: 'conversation', callId: 'assistant.again' })) {
                     const text = typeof part === 'string' ? part : part?.type === 'content' ? part.content ?? '' : '';
                     second += text;
                     guard.feed(text);
@@ -790,7 +789,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             }
             // Its rows stand where the answer that is kept begins or was interrupted.
             toolCalls.forEach((c, i) => { if (c.at) c.at = i < before ? { ...c.at, content: 0 } : { ...c.at, reasoning: thought }; });
-            if (second.trim() || changesMade().length) fullResponse = second;
+            if (second.trim() || changesMade().length) fullResponse = withBoxesOf(first, second);
             else for (const c of toolCalls) if (c.at) c.at = { ...c.at, content: fullResponse.length };
             ragSources = formatSourceContext(ragItems).sources;
             if (none() && (fullResponse === first || await claims())) standCorrected();
