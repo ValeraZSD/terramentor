@@ -318,13 +318,17 @@ console.log('\n--- the service worker is a build artefact ----------------------
             await installing;
             return puts;
         };
-        const puts = await install({ ok: true, status: 200, redirected: true, ...typed('text/html') });
+        const page = (type, { redirected = false, entry = '/assets/index-1.js' } = {}) => ({
+            ok: true, status: 200, redirected, ...typed(type), clone() { return this; }, text: async () => `<script type="module" src="${entry}"></script>`,
+        });
+        const puts = await install(page('text/html', { redirected: true }));
         ok('install keeps the entry script', puts.includes('/assets/index-1.js'));
         ok('install does NOT keep a redirected \'/\' as the shell', !puts.includes('/'));
         ok('...nor a precache url that failed', !puts.includes('/theme-boot.js'));
         ok('...nor a page that answered for a script', !puts.includes('/lang-boot.js'), puts.join(', '));
-        ok('...nor a \'/\' that is not a page', !(await install({ ok: true, status: 200, redirected: false, ...typed('application/json') })).includes('/'));
-        ok('install keeps a \'/\' that is the page', (await install({ ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') })).includes('/'));
+        ok('...nor a \'/\' that is not a page', !(await install(page('application/json'))).includes('/'));
+        ok('...nor a \'/\' of another build, whose files this one does not have', !(await install(page('text/html', { entry: '/assets/index-2.js' }))).includes('/'));
+        ok('install keeps a \'/\' that is the page', (await install(page('text/html; charset=utf-8'))).includes('/'));
     }
 
     // The study engine (tools/vite-plugin-engine.mjs) is only for a device that
@@ -338,9 +342,9 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('...and does not precache them', !/study-/.test(source.match(/const PRECACHE = (\[.*?\]);/s)[1]));
 
         const pathOf = (key) => new URL(typeof key === 'string' ? key : key.url, 'http://app.test').pathname;
-        const answer = (body, { status = 200, type = 'text/javascript' } = {}) => ({ ok: status < 400, status, redirected: false, type: 'basic', headers: new Headers({ 'content-type': type }), body, clone() { return this; } });
-        /** A device with these caches (`{ name: [paths] }`), and `network(path)` behind it. */
-        const device = (names, network) => {
+        const answer = (body, { status = 200, type = 'text/javascript' } = {}) => ({ ok: status < 400, status, redirected: false, type: 'basic', headers: new Headers({ 'content-type': type }), body, clone() { return this; }, text: async () => body });
+        /** A device with these caches (`{ name: [paths] }`), and `network(path)` behind it; `windows` it has open, and the `others` of its workers. */
+        const device = (names, network, { windows = 1, others = {} } = {}) => {
             const held = new Map(Object.entries(names).map(([name, paths]) => [name, new Map(paths.map((p) => [p, answer(`kept ${p}`)]))]));
             const asked = [], listeners = {};
             const cacheOf = (files) => ({
@@ -348,7 +352,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                 delete: async (key) => files.delete(pathOf(key)), keys: async () => [...files.keys()].map((p) => ({ url: `http://app.test${p}` })),
             });
             runInNewContext(source, {
-                self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' }, clients: { claim: async () => { } } },
+                self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' }, registration: { installing: null, waiting: null, ...others }, clients: { claim: async () => { }, matchAll: async () => Array(windows).fill({}) } },
                 caches: {
                     has: async (name) => held.has(name), keys: async () => [...held.keys()], delete: async (name) => held.delete(name),
                     open: async (name) => { if (!held.has(name)) held.set(name, new Map()); return cacheOf(held.get(name)); },
@@ -360,14 +364,21 @@ console.log('\n--- the service worker is a build artefact ----------------------
             return {
                 asked, has: (name) => held.has(name), files: (name) => [...(held.get(name)?.keys() ?? [])].sort(),
                 run: async (type) => { let work; listeners[type]({ waitUntil: (p) => { work = p; } }); await work; },
-                keep: async (urls) => { let said, work; listeners.message({ data: { type: 'KEEP', urls }, ports: [{ postMessage: (a) => { said = a; } }], waitUntil: (p) => { work = p; } }); await work; return said; },
+                /** What it says to a page that has loaded `urls`, and the shell `shell`: each word, with what it had asked for by then. */
+                words: async (urls, shell = ['/assets/index-1.js']) => {
+                    const said = []; let work;
+                    listeners.message({ data: { type: 'KEEP', urls, shell }, ports: [{ postMessage: (a) => { said.push([a, asked.length]); } }], waitUntil: (p) => { work = p; } });
+                    await work; return said;
+                },
+                async keep(...of) { return (await this.words(...of)).at(-1)[0]; },
                 get: async (path) => {
                     let got; listeners.fetch({ request: { method: 'GET', mode: 'no-cors', url: `http://app.test${path}` }, respondWith: (p) => { got = p; } });
                     const res = await got; await new Promise((r) => setTimeout(r, 0)); return res;
                 },
             };
         };
-        const fine = (path) => answer(`sent ${path}`, path === '/' ? { type: 'text/html' } : {});
+        const pageOf = (entry) => answer(`<script type="module" crossorigin src="${entry}"></script>`, { type: 'text/html' });
+        const fine = (path) => (path === '/' ? pageOf('/assets/index-1.js') : answer(`sent ${path}`));
         const gone = () => { throw new TypeError('Failed to fetch'); };
         const OFFLINE = 'terramentor-offline';
 
@@ -403,6 +414,32 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('...not what is not the app\'s, or has a place of its own', !visited.files(CACHE).some((p) => /study-|api|x\.js/.test(p)) && !visited.asked.some((p) => /study-|api|x\.js/.test(p)), visited.asked.join(' '));
         ok('...and the page it was opened with stays the one it has', !visited.asked.includes('/'), visited.asked.join(' '));
         check('...and it is told when some of it could not be', await device({ [CACHE]: ['/'] }, (path) => (path === first ? gone() : fine(path))).keep([]), false);
+
+        const [atWork, done] = await device({ [CACHE]: ['/'] }, fine).words([]);
+        check('it says at once that it is at work, before it asks for anything', atWork, ['coming', 0]);
+        ok('...and then whether all is there', done[0] === true && done[1] > 0, String(done));
+
+        // The computer may have moved on to a newer build since this worker came.
+        const behind = device({ [CACHE]: [] }, (path) => (path === '/' ? pageOf('/assets/index-2.js') : fine(path)));
+        check('a newer build\'s page is not kept as this one\'s: the app is not whole', await behind.keep([]), false);
+        ok('...and what opens without a connection is not a page whose files are missing', !behind.files(CACHE).includes('/'), behind.files(CACHE).join(' '));
+        const elder = device({ [CACHE]: ['/'] }, fine);
+        check('a page of another build can have this one kept too', await elder.keep(['/assets/nl-0z.js', '/assets/Lesson-0z.js'], ['/assets/index-0.js']), true);
+        ok('...in the language it is shown in, this build\'s file of it', elder.files(CACHE).includes('/assets/nl-1a.js') && !elder.files(CACHE).includes('/assets/ja-1a.js'), elder.files(CACHE).join(' '));
+        ok('...and none of the other build\'s files are asked for', !elder.asked.some((p) => p.includes('-0z')), elder.asked.join(' '));
+
+        // A course kept while an update waits: that worker installed when there was no course.
+        const waited = device({ [CACHE]: ['/'], [OFFLINE]: old }, fine);
+        check('a worker that came before the first course is asked for its engine as well', await waited.keep([]), true);
+        check('...and has it from then on, the other build\'s gone', waited.files(OFFLINE), [code, wasm]);
+        check('...and says no when it could not get it', await device({ [CACHE]: ['/'], [OFFLINE]: old }, (path) => (path === code ? gone() : fine(path))).keep([]), false);
+        for (const [what, open] of [['another window is open, which may be the other build\'s', { windows: 2 }], ['a newer worker waits, whose engine it is', { others: { waiting: {} } }], ['a newer worker is on its way in', { others: { installing: {} } }]]) {
+            const kept = device({ [CACHE]: ['/'], [OFFLINE]: old }, fine, open);
+            check(`the other engine stays while ${what}`, [await kept.keep([]), kept.files(OFFLINE)], [true, [old[0], code, wasm].sort()]);
+            await kept.run('activate');
+            check('...and through a handover', kept.files(OFFLINE), [old[0], code, wasm].sort());
+        }
+        check('a window of another build gets the engine it asks for from there', (await device({ [OFFLINE]: old }, gone).get(old[0])).body, `kept ${old[0]}`);
 
         for (const [what, reply] of [['has a script that does not arrive', gone]]) {
             const cut = device({ 'terramentor-old': ['/'], [OFFLINE]: [code, wasm] }, (path) => (path === first ? reply() : fine(path)));
@@ -690,8 +727,9 @@ console.log('\n--- installing a new build (the handover) -----------------------
     // re-imported with a fresh query per "page load", which is what a reload is.
     const entry = join(scratch, 'update-entry.ts');
     writeFileSync(entry, [
-        `export { registerSW, onUpdateReady, documentShell } from ${JSON.stringify(join(repoRoot, 'src/sw-register.ts'))};`,
-        `export { watchFreshness, noteServerReconnected } from ${JSON.stringify(join(repoRoot, 'src/utils/freshness.ts'))};`,
+        `export { registerSW, onUpdateReady, documentShell, keepApp } from ${JSON.stringify(join(repoRoot, 'src/sw-register.ts'))};`,
+        `export { noteSilence, noteAnswered } from ${JSON.stringify(join(repoRoot, 'src/utils/serverReach.ts'))};`,
+        `export { watchFreshness, noteServerReconnected, reloadOntoNewBuild } from ${JSON.stringify(join(repoRoot, 'src/utils/freshness.ts'))};`,
         `export { installNewBuild, shouldInstallNow, HANDOVER_GRACE_MS } from ${JSON.stringify(join(repoRoot, 'src/utils/installUpdate.ts'))};`,
     ].join('\n'));
     const outfile = join(scratch, 'update-bundle.mjs');
@@ -705,6 +743,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const listeners = new Map();
         return {
             addEventListener: (type, fn) => { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); },
+            removeEventListener: (type, fn) => { listeners.set(type, (listeners.get(type) ?? []).filter((l) => l !== fn)); },
             fire: (type, ev = {}) => (listeners.get(type) ?? []).forEach((fn) => fn(ev)),
         };
     };
@@ -738,7 +777,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const worker = (state, entry = '/assets/index-new.js', answers = true) => {
             const w = { state, entry, ...emitter() };
             w.postMessage = (msg, transfer) => {
-                if (msg?.type === 'KEEP') { (tab.toKeep ??= []).push(msg.urls); return; }
+                if (msg?.type === 'KEEP') { (tab.toKeep ??= []).push(msg.urls); w.asked = msg; w.onKeep?.((word) => transfer[0].postMessage(word)); return; }
                 if (msg?.type === 'HOLDS') {
                     tab.holdsAsked = (tab.holdsAsked ?? 0) + 1;
                     const yes = Array.isArray(msg.urls) && msg.urls.length > 0 && msg.urls.every((u) => u === entry);
@@ -792,7 +831,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 setItem: (k, v) => store.set(k, String(v)),
                 removeItem: (k) => store.delete(k),
             };
-            globalThis.caches = { keys: async () => [...tab.caches], delete: async (k) => tab.caches.delete(k) };
+            globalThis.caches = { keys: async () => [...tab.caches], has: async (k) => tab.caches.has(k), delete: async (k) => tab.caches.delete(k) };
             globalThis.fetch = async () => ({ ok: true, json: async () => ({ buildId: tab.buildId }) });
 
             const mod = await import(`${bundleUrl}?load=${Math.random()}`);
@@ -807,6 +846,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             window.fire('load');
             await new Promise((r) => setTimeout(r, 20));
             tab.grace = mod.HANDOVER_GRACE_MS;
+            tab.app = mod;
             tab.reconnect = mod.noteServerReconnected;
         };
 
@@ -948,6 +988,67 @@ console.log('\n--- installing a new build (the handover) -----------------------
         ok('a worker that never answers was asked', (tab.holdsAsked ?? 0) >= 1);
         check('...and is handed over the old way', tab.handoversAsked, 1);
         check('...with its one reload', tab.reloads, 1);
+    }
+
+    // Reloading onto a new build throws the old one's files away first, except
+    // where they are all that the app can be opened from.
+    for (const [what, kept, silent, left] of [
+        ['a device with no course and the computer there', ['terramentor-old'], false, []],
+        ['a device that keeps a course', ['terramentor-old', 'terramentor-offline'], false, ['terramentor-old', 'terramentor-offline']],
+        ['the computer gone', ['terramentor-old'], true, ['terramentor-old']],
+    ]) {
+        const tab = openTab({ handoverWorks: true });
+        tab.caches = new Set(kept);
+        await tab.load();
+        globalThis.window.caches = globalThis.caches;
+        if (silent) tab.app.noteSilence();
+        await tab.app.reloadOntoNewBuild();
+        check(`a reload onto a new build, ${what}: what is left of the kept files`, [...tab.caches], left);
+        check('...and it does reload', tab.reloads, 1);
+        tab.app.noteAnswered();
+    }
+
+    // "Is all of the app kept?", asked when a course is. Every worker there is
+    // must say yes: which one the next start gets is not known.
+    {
+        const real = globalThis.setTimeout;
+        /** Its answer, the waits it set, and which workers were asked. Its minute lasts 0.3 s here. */
+        const ask = async (workers, { registered = true } = {}) => {
+            const tab = openTab({ handoverWorks: true });
+            await tab.load();
+            const all = Object.fromEntries(Object.entries(workers).map(([slot, onKeep]) => {
+                const w = tab.worker(slot === 'active' ? 'activated' : slot === 'waiting' ? 'installed' : 'installing');
+                w.onKeep = (say) => onKeep(say, w);
+                return [slot, w];
+            }));
+            Object.assign(tab.registration, { active: null, waiting: null, installing: null }, all);
+            if (!registered) { tab.container.getRegistration = async () => undefined; tab.container.ready = new Promise(() => { }); }
+            if (registered === 'soon') tab.container.ready = new Promise((r) => real(() => r(tab.registration), 5));
+            const waits = [];
+            globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
+            try {
+                return { said: await tab.app.keepApp(), waits, asked: Object.keys(all).filter((slot) => all[slot].asked), shell: all.active?.asked?.shell };
+            } finally { globalThis.setTimeout = real; }
+        };
+        const yes = (say) => { say('coming'); say(true); };
+        const no = (say) => { say('coming'); say(false); };
+        const replaced = (_say, w) => { w.state = 'redundant'; w.fire('statechange'); };
+
+        const one = await ask({ active: yes });
+        check('the app is kept when its worker says so', one.said, true);
+        check('...which is told what page is asking', one.shell, ['/assets/index-old.js']);
+        const two = await ask({ active: yes, waiting: yes, installing: yes });
+        check('an update that waits or is coming in is asked too', [two.said, two.asked], [true, ['active', 'waiting', 'installing']]);
+        check('...and the app is not kept when that one lacks something', (await ask({ active: yes, waiting: no })).said, false);
+        check('...nor when the one in charge does', (await ask({ active: no, waiting: yes })).said, false);
+        check('one replaced meanwhile opens nothing any more, and is not counted', (await ask({ active: replaced, waiting: yes })).said, true);
+        const mute = await ask({ active: () => { } });
+        check('a worker from before the question is no', mute.said, false);
+        check('...after the wait for a first word, not the minute for the files', mute.waits, [5_000]);
+        const slow = await ask({ active: (say) => { say('coming'); real(() => say(true), 60); } });
+        check('one at work gets the time the files take', [slow.said, slow.waits], [true, [5_000, 60_000]]);
+        check('with no worker at all the app opens from nothing, and it says so', (await ask({}, { registered: false })).said, null);
+        check('...and one registered a moment later is waited for', (await ask({ active: yes }, { registered: 'soon' })).said, true);
     }
 
     {
