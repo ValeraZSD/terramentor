@@ -629,7 +629,7 @@ export interface OutlinePlan { projectId: number; course: string; steps: Outline
 export interface AiAction {
     /** Registry name: `search_web`, `find_in_library`, `project_state`,
      *  `list_documents`, `read_document`, `read_topic`, `find_in_chats`,
-     *  `open_attachment`, `past_mistakes`, `calculate_exact`. Unknown ones still render. */
+     *  `open_attachment`, `past_mistakes`, `calculate_exact`, `find_photos`. Unknown ones still render. */
     tool: string;
     /** What was looked for — the model's own words, never the learner's verbatim. */
     arg: string;
@@ -667,7 +667,30 @@ export interface ChatMessage {
     actions?: AiAction[] | null;
     /** Files sent with a question (user turns only), in the order attached. */
     attachments?: ChatAttachment[];
+    /** Photos an answer placed (assistant turns only), drawn at their `[[photo:<uuid>]]`. */
+    photos?: ChatPhoto[];
     created_at: string;
+}
+
+/**
+ * A photo the assistant placed in an answer, as the server describes it
+ * (server/chatPhotos.js `photoView`): the app's own address and the credit.
+ */
+export interface ChatPhoto {
+    uuid: string;
+    /** Always `/api/ai/photos/<uuid>`. */
+    src: string;
+    /** The photo's name in the answer's words; else its archive file's, or the example a course keeps it for. */
+    title: string;
+    alt: string;
+    width: number | null;
+    height: number | null;
+    author: string | null;
+    licence: string | null;
+    licenceUrl: string | null;
+    sourceUrl: string | null;
+    /** The parts the answer pointed at: each a box in fractions of the photo, and the words beside it. */
+    marks?: { box: [number, number, number, number]; label: string | null }[];
 }
 
 /**
