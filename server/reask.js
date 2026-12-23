@@ -74,12 +74,13 @@ function questionOf(nodeId, itemRef) {
  * settles a miss too, also the check of another topic that borrowed the
  * question. By when it was given, as a miss can arrive after the answer that
  * settled it (server/answerTime.js). Not one given with Explain pressed, which
- * is asked and not judged. `until` leaves out later answers.
+ * is asked and not judged. `until` leaves out later answers; one given in that
+ * same millisecond counts.
  */
 const rightSince = (r, until = null) => !!stmt(`
     SELECT 1 FROM answer_log
     WHERE item_ref = ? AND (created_at, id) > (?, ?) AND verdict = 'right' AND help = 0 AND voided_at IS NULL
-      AND (? IS NULL OR created_at < ?)
+      AND (? IS NULL OR created_at <= ?)
 `).get(r.item_ref, r.created_at, r.id, until, until);
 
 /**

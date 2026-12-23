@@ -10,10 +10,11 @@ import {
 } from '../../utils/scan/warp';
 import { FeedPracticeCard, PaperGrade } from '../../types';
 import {
-    Camera, Check, ChevronRight, Loader2, PenLine, RefreshCw, ScanLine, X, Eye, AlertTriangle,
+    Camera, Check, Loader2, PenLine, RefreshCw, ScanLine, X, Eye, AlertTriangle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
+import { Explain } from '../ui/Disclosure';
 import ReportItem, { ReportLink, ReportScope } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import UncheckedKeyNote from '../UncheckedKeyNote';
@@ -290,7 +291,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         // bordered card with its own accent bar inside the chapter's, and
         // repeated the topic title. The shell is for STANDALONE cards
         // (flashcard, recall); QuestionCard's `inChapter` prop exists for the
-        // same reason.
+        // same reason. Nor a frame of its own, nor one round a part of it: the
+        // chapter is the box, and its hairline parts this from its neighbours.
+        // The one outline inside it is an `Explain` the reader has opened.
         //
         // One item: the flag in the header and the line under a marked
         // result open the same dialog.
@@ -299,7 +302,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 result the model is told not to solve it. Worked on paper and
                 marked on its rubric, the exercise is not one answer a look-up
                 can give away, so nothing is taken out of its marks. */}
-            <div className="rounded-xl border border-accent/30 bg-accent/5 p-4" data-explainable=""
+            <div data-explainable=""
                 {...explainRegion(card.nodeId, card.nodeTitle, 'question', { unanswered: phase !== 'result' })}>
                 {/* When the end group is too wide for the label, it takes the row
                     above it (reverse rows, so cross-end is the top). */}
@@ -351,18 +354,17 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                     own devices writes "correctly calculates 0.277°" as a criterion,
                     which hands over the answer to an exercise the learner has not
                     started. Withholding reference_solution is pointless if the
-                    marking scheme restates it. Native <details> so the disclosure is
+                    marking scheme restates it. `Explain` is a native <details>, so the disclosure is
                     keyboard- and screen-reader-correct for free. */}
                 {phase !== 'result' && (
-                    <details className="mt-4 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700">
-                        <summary className="flex items-center gap-1.5 p-3 cursor-pointer list-none text-xs font-semibold text-slate-700 dark:text-slate-200 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                            <ChevronRight className="w-3.5 h-3.5 shrink-0 transition-transform [details[open]>summary>&]:rotate-90" aria-hidden="true" />
-                            {t("What you'll be marked on")}
-                            <span className="font-normal text-slate-500 dark:text-slate-400">
-                                {t("({{length}} points)", { count: card.rubric.length, length: card.rubric.length })}
-                            </span>
-                        </summary>
-                        <ul className="px-3 pb-3 space-y-1.5">
+                    <Explain className="mt-4" summary={<>
+                        {t("What you'll be marked on")}
+                        {' '}
+                        <span className="font-normal text-muted">
+                            {t("({{length}} points)", { count: card.rubric.length, length: card.rubric.length })}
+                        </span>
+                    </>}>
+                        <ul className="space-y-1.5">
                             {card.rubric.map(point => (
                                 <li key={point.id} className="flex gap-2 text-sm text-slate-600 dark:text-slate-300">
                                     <span className="text-slate-500 dark:text-slate-400 shrink-0">•</span>
@@ -370,13 +372,13 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                 </li>
                             ))}
                         </ul>
-                    </details>
+                    </Explain>
                 )}
 
                 {problem && (
-                    <div className="mt-4 flex gap-2 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-3">
-                        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                        <p className="text-xs text-amber-900 dark:text-amber-200">{problem}</p>
+                    <div className="mt-4 flex gap-2">
+                        <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
+                        <p className="text-sm text-warning">{problem}</p>
                     </div>
                 )}
 
@@ -491,7 +493,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 {/* Stays on screen after Record: the "Recorded" line below points
                     back to it. */}
                 {(phase === 'selfmark' || (phase === 'result' && !grade && solution !== null)) && (
-                    <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-900/40">
+                    <div className="mt-4 border-t border-hairline pt-4">
                         <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 mb-2">{t("Worked solution")}</p>
                         <div className="prose prose-slate dark:prose-invert max-w-none prose-sm">
                             {/* Fetched on demand, never cached in the card, so a

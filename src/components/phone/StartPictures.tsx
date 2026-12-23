@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-/** One picture, drawn in 140 by 140 on its own ground. */
+/** One picture, drawn in 140 by 140 on its own ground. Its colours belong to the drawing, the same in every theme. */
 interface Picture { ground: string; art: React.ReactNode }
 
 /** A ringed planet. */

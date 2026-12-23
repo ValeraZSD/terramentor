@@ -724,11 +724,23 @@ section('reports, sweeps, the page that holds the cards');
     const beside = buildPageContext({ feedItemId: lentRow }).text;
     check('a second go that names no part gives the assistant the parts reached, none ahead', [1, 2, 3, 4, 5].map(i => beside.includes(`The lesson of Lent, part ${i}.`)), [true, false, false, false, false]);
 
-    logAnswers('mastery_check', randomUUID(), [{ nodeId: borrower.nodeId, itemRef: 'q:lent-1', format: 'multiple_choice', response: 'this one', verdict: 'right' }]);
-    check('a saved question answered right in another topic\'s check settles its miss', [!!lentMiss, ofLent().length], [true, 0]);
-    const counted = feedEvidence(lent.n.nodeId).length;
-    answer(lentRow, lent.n.nodeId, true, { kind: 'reask' });
-    check('...and its second go, still open in a tab, counts for nothing', feedEvidence(lent.n.nodeId).length, counted);
+    // Both answers carry one timestamp: a fast machine writes them in the same
+    // millisecond, and the clock here must not decide whether that is tested.
+    const RealDate = globalThis.Date;
+    const moment = RealDate.now();
+    globalThis.Date = class StoppedDate extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [moment])); }
+        static now() { return moment; }
+    };
+    try {
+        logAnswers('mastery_check', randomUUID(), [{ nodeId: borrower.nodeId, itemRef: 'q:lent-1', format: 'multiple_choice', response: 'this one', verdict: 'right' }]);
+        check('a saved question answered right in another topic\'s check settles its miss', [!!lentMiss, ofLent().length], [true, 0]);
+        const counted = feedEvidence(lent.n.nodeId).length;
+        answer(lentRow, lent.n.nodeId, true, { kind: 'reask' });
+        check('...and its second go, still open in a tab, counts for nothing, in the same millisecond too', feedEvidence(lent.n.nodeId).length, counted);
+    } finally {
+        globalThis.Date = RealDate;
+    }
 
     const { heldKeys } = await bundleTs('src/utils/feedPlacement.ts', scratch, { what: 'the held keys', needs: ['heldKeys'] }) ?? {};
     check('the page sends its cards last, so what follows a card can be counted', heldKeys?.([{ key: 'x' }, { key: 'y' }], ['gone']), ['gone', 'x', 'y']);

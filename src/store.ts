@@ -1149,6 +1149,9 @@ interface AppState {
     feedReplacedKeys: string[];
     /** Card keys consumed this session (cards collapse in place, never unmount). */
     feedDone: Record<string, boolean>;
+    /** Whether each end-of-topic card last drew a filled button, by card key. */
+    endCardFilled: Record<string, boolean>;
+    setEndCardFilled: (key: string, filled: boolean) => void;
     /** Per topic: how many feed answers have been SAVED this session. A
      *  checkpoint standing at the topic's end re-reads its numbers on each. */
     feedSavedByNode: Record<number, number>;
@@ -1690,6 +1693,9 @@ export const useStore = create<AppState>((set, get) => ({
     feedLoadError: null,
     feedExhausted: false,
     feedDone: {},
+    endCardFilled: {},
+    setEndCardFilled: (key, filled) => set(state => state.endCardFilled[key] === filled ? state
+        : { endCardFilled: { ...state.endCardFilled, [key]: filled } }),
     feedSavedByNode: {},
     noteAnswerSaved: (nodeId) => set(state => ({ feedSavedByNode: { ...state.feedSavedByNode, [nodeId]: (state.feedSavedByNode[nodeId] ?? 0) + 1 } })),
     feedFocusItemId: null,
