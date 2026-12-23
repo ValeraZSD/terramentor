@@ -34,10 +34,11 @@ import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { askMaster, firstCopyOf, queueUnknownRows, queueWholeLibrary, replaceRound, roundState, setFirstCopy, syncRound } from './syncDevice.js';
 import { HELD_FILE_REASONS, fileRound, fileState } from './syncFiles.js';
+import { freeUnnamed, unnamedFiles } from './syncFreed.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
 import { isMaster } from './syncMaster.js';
-import { backupName, forgetMaster, holdsLibrary, librarySummary, takeBackup, waitingLines } from './syncLibrary.js';
+import { backupName, forgetMaster, holdsLibrary, librarySummary, savedLibraryReader, takeBackup, waitingLines } from './syncLibrary.js';
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
 import { HANDOVER_TTL_MS, RETURN_PATH, cleanName, newHandover, sameSecret } from './syncConnect.js';
 
@@ -59,6 +60,7 @@ export const NEWS_EVERY_MS = 60_000;
 export const TICK_MS = 5_000;
 export const BACKOFF_MS = Object.freeze([30_000, 60_000, 120_000, 300_000]);
 const ACCOUNT_EVERY_MS = 5 * 60_000;
+export const ACCOUNT_AGAIN_MS = 70_000;
 export const HELD_RETRY_MS = 5 * 60_000;
 const FOCUS_GAP_MS = 15_000;
 const COMPUTERS_TIMEOUT_MS = 10_000;
@@ -137,6 +139,10 @@ export function createSyncDriver(deps) {
         changeSeenAt: null,
         account: null,
         accountAt: 0,
+        // After a removal the account's storage is asked for once more: the
+        // site counts a library at most once a minute, so its first answer may
+        // be the count from before.
+        accountAgainAt: null,
         clockWarning: false,
         notices: new Set(),
         backup: null,
@@ -274,8 +280,27 @@ export function createSyncDriver(deps) {
             pulled: rows.pulled, applied: rows.applied, waiting: rows.waiting, filesUp: files.sent ?? 0, filesDown: files.fetched ?? 0,
         };
         if (!files.paused && firstCopyOf(db)?.endsWith('-files')) setFirstCopy(db, null);
+        // Only at the end of a whole round: one cut short deletes nothing.
+        if (!files.paused) await freeFiles();
         s.backup = s.backup && now() - s.backup.at < 7 * 86_400_000 ? s.backup : null;
-        if (planRefused || now() - s.accountAt > ACCOUNT_EVERY_MS) await refreshAccount(master);
+        if (rows.removed) s.accountAgainAt = now() + ACCOUNT_AGAIN_MS;
+        if (planRefused || rows.removed || now() - s.accountAt > ACCOUNT_EVERY_MS) await refreshAccount(master);
+    }
+
+    const savedNames = savedLibraryReader(backupDir);
+    /** Delete the files of rows the account removed (syncFreed.js). Never what fails a round. */
+    async function freeFiles(list = null) {
+        let files = 0, bytes = 0;
+        try {
+            do {
+                const freed = freeUnnamed(db, stores, { saved: savedNames, now: now(), files: list });
+                files += freed.files;
+                bytes += freed.bytes;
+                list = freed.left;
+                if (list.length) await new Promise(r => timers.setTimeout(r, 0));
+            } while (list.length && !s.abort?.signal.aborted);
+            if (files) log(`[sync] freed ${files} file(s) no row names any more, ${(bytes / 1_048_576).toFixed(1)} MB`);
+        } catch (err) { log(`[sync] could not free files: ${err.message}`); }
     }
 
     const overPlan = (files) => (files ? files.local.filter(f => f.reason === 'over_plan').length : 0);
@@ -288,8 +313,10 @@ export function createSyncDriver(deps) {
     };
 
     async function refreshAccount(master) {
+        const conn = s.connection;
         try {
             const a = await master.account();
+            if (s.connection !== conn) return; // turned off meanwhile
             s.account = { label: typeof a?.label === 'string' ? a.label : null, storage: storageOf(a?.storage) };
             s.accountAt = now();
         } catch (err) {
@@ -660,10 +687,14 @@ export function createSyncDriver(deps) {
         try {
             if (conn && !s.removed) await httpMaster({ url: conn.url, key: conn.key, fetch: fetchImpl, timeoutMs: 8000 }).disconnect();
         } catch { /* offline: the key stays listed on the master until it is removed there */ }
+        let unnamed = [];
         try {
             rememberMet();
             writeSecret(CONNECTION_SECRET, '');
-            if (syncIsOn(db) && !isMaster(db)) disableSync(db);
+            if (syncIsOn(db) && !isMaster(db)) {
+                unnamed = unnamedFiles(db);
+                disableSync(db);
+            }
         } catch (err) {
             // The credentials file or the library could not be written: the
             // press fails. Sync goes on (its next round finds the key gone on
@@ -673,10 +704,13 @@ export function createSyncDriver(deps) {
         }
         Object.assign(s, {
             connection: null, handover: null, choice: null, choiceMaster: null, lastConnectError: null, removed: false, paused: null, offline: null,
-            error: null, failures: 0, retryAt: null, heldRetryAt: null, lastRound: null, mark: null, account: null, accountAt: 0,
+            error: null, failures: 0, retryAt: null, heldRetryAt: null, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
             clockWarning: false, files: null, stopping: false,
         });
         s.notices.clear();
+        // Files a cut round left to free: the list of them went with sync, and
+        // so did the inbox and the kept versions that held some of them.
+        if (unnamed.length) await freeFiles(unnamed);
         return status();
     }
 
@@ -696,6 +730,11 @@ export function createSyncDriver(deps) {
         const g = sig();
         if (g !== s.lastSig) { s.lastSig = g; s.changeSeenAt = t; }
         if (s.changeSeenAt && t - s.changeSeenAt >= LOCAL_CHANGE_WAIT_MS) { s.changeSeenAt = null; kick('change'); return; }
+        if (s.accountAgainAt && t >= s.accountAgainAt && !s.asking) {
+            s.accountAgainAt = null;
+            ask(async () => { try { await refreshAccount(client()); } catch { /* a removed key: the next round says so */ } });
+            return;
+        }
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
