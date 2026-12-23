@@ -336,8 +336,9 @@ row names it (`server/storedFiles.js` `FILE_ROWS`: rows in Recently deleted,
 chat attachments and staged sources too), while an import or a grading that
 stored it has not written its row (`put(..., { rowLater: true })`, one hour),
 while a library saved before a replace names it (`savedLibraryReader`, which
-reads those copies again only when one changed or a new file is asked about; a
-saved library that cannot be read holds every file), and on a desktop while its inbox
+reads those copies again only when one changed, a new file is asked about, or a minute
+after one could not be read; a saved library that cannot be read holds every
+file), and on a desktop while its inbox
 or a kept version names it. One go lasts about 200 ms and the rest follows. The
 master may free a file a desktop still marks `both`, so a row the master takes
 clears the marks of the files it names and the next file round asks again.

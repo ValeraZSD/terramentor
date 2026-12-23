@@ -141,7 +141,8 @@ export function savedLibraryFiles(dir) {
         let copy = null;
         let whole = true;
         try {
-            copy = new Database(join(dir, f), { readonly: true, fileMustExist: true });
+            copy = new Database(join(dir, f), { readonly: true, fileMustExist: true, timeout: 500 });
+            copy.prepare('SELECT 1 FROM sqlite_master').get(); // one held by another program fails here, once
             for (const [store, rows] of Object.entries(FILE_ROWS)) {
                 for (const [table, column] of rows) {
                     // Each on its own: a damaged table hides its own names only.
@@ -195,7 +196,8 @@ export function savedLibraryReader(dir, { read = savedLibraryFiles, clock = () =
 
 /**
  * The media files the backups in `dir` name: the orphan sweep (ankiImport.js
- * `sweepOrphanMedia`) keeps them. A backup that cannot be read names none.
+ * `sweepOrphanMedia`) keeps them. A backup that cannot be read names
+ * none, one read in part what could be read.
  */
 export function backupMediaHashes(dir) {
     return savedLibraryFiles(dir).media;

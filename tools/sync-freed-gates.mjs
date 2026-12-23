@@ -361,6 +361,25 @@ console.log('--- saved libraries that take long to read ---');
     rmSync(copy);
     check('...and with the copies gone nothing is held', ask(held), [[false], 0, 5]);
 
+    // Changed in place, under the same name.
+    writeFileSync(copy, 'not a library');
+    check('...a copy that changed in place is read again', [ask(held), (rmSync(copy), takeBackup(siteDb, copy), ask(held))], [[[false], 1, 6], [[true], 0, 7]]);
+    rmSync(copy);
+    // One written while the others were being read is not missed by the next go.
+    let during = () => takeBackup(siteDb, copy);
+    const racing = savedLibraryReader(dir, { read: (d) => { const a = savedLibraryFiles(d); during(); during = () => {}; return a; } });
+    check('...and one that came during the read is seen by the next look', [racing([held]).vault.size, racing([held]).vault.size], [0, 1]);
+    // Held by another program: told as unreadable after one wait, not one for each table.
+    const holder = new Database(copy);
+    holder.exec('BEGIN EXCLUSIVE');
+    const from = performance.now();
+    const locked = savedLibraryFiles(dir).unreadable;
+    const took = performance.now() - from;
+    holder.exec('ROLLBACK');
+    holder.close();
+    check('a copy another program holds is unreadable after one short wait', [locked, took < 2000], [1, true]);
+    rmSync(copy);
+
     // One damaged table: the names in the others still count.
     const part = join(dir, backupName(Date.now() - 1000));
     takeBackup(siteDb, part);
