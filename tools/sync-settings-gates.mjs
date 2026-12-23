@@ -180,7 +180,7 @@ if (bundle) {
         check('it is named "Sync with my account"', /Sync with my account/.test(s.text()));
         check('it is marked early access', /Early access/.test(s.text()));
         check('it says where the library goes', s.text().includes(`Your library online at ${HOST}`), s.text());
-        check('it says who can read it there', s.text().includes(`We run ${HOST} and can read the library you sync`), s.text());
+        check('it says who can read it there', s.text().includes('Your online copy is on our server in Germany. We can read it, but open it only to fix a problem you report'), s.text());
         check('it says a backup comes first', /a backup of this library is saved on this computer/.test(s.text()));
         // A browser that opened by itself alarmed a reader who was not told it would.
         check('it says turning it on opens the browser', /Turning it on opens your browser, to sign in or create an account\./.test(s.text()), s.text());
@@ -216,8 +216,8 @@ if (bundle) {
     section('a default server that is not ours: the line does not say we run it');
     {
         const s = await show('sync', { [STATE]: { ...base, defaultMaster: 'https://sync.example.org' } });
-        check('it says whoever runs that server can read it', s.text().includes('Whoever runs sync.example.org can read the library you sync'), s.text());
-        check('…and not that we run it', !s.text().includes('We run'), s.text());
+        check('it says whoever runs that server can read it', s.text().includes('Your online copy is on sync.example.org, and whoever runs that server can read it.'), s.text());
+        check('…and not that we run it', !/our server|We can read/.test(s.text()), s.text());
         s.close();
     }
 
@@ -229,7 +229,7 @@ if (bundle) {
         check('an address field is there', !!input);
         if (input) await s.type(input, 'learn.example.org');
         check('the line above names the typed server', s.text().includes('Your library online at learn.example.org'), s.text());
-        check('…and so does the line on who can read it', s.text().includes('Whoever runs learn.example.org can read'), s.text());
+        check('…and so does the line on who can read it', s.text().includes('Your online copy is on learn.example.org, and whoever runs that server can read it.'), s.text());
         await s.press(s.sw());
         const sent = s.sent('POST', '/api/sync-client/connect');
         check('the typed address is sent', sent[0]?.body?.address === 'learn.example.org', JSON.stringify(sent));

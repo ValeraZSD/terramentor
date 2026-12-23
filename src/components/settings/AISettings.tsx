@@ -578,7 +578,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         // most needs it. Folded, read once.
                         more={
                             <Explain summary={tr("Where your data goes")}>
-                        {tr("Unless you turn on sync, what you connect here is the only place this app sends your studying. With a hosted model, the text a lesson or a chat turn needs (your learner profile included) goes to that company under your own key; with a model on this machine, that text stays on it.")}
+                        {tr("The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to that server.")}
                             </Explain>
                         }
                     />

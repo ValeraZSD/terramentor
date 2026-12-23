@@ -148,11 +148,11 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                             {/* First: under the pitch and the server fold, it was missed. */}
                             <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} />
                             <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
-                            {/* Before the first press: the server runs the app on the library, so it reads it
-                                (SECURITY.md). "Whoever runs" said of our own site read as dodging. */}
+                            {/* Before the first press: who can read the copy, and for our own site when we open it, as its
+                                privacy policy promises. "We can read it" without the when read as a threat. */}
                             <p className="mt-1">{(typedHost ?? defaultHost) === OUR_HOST
-                                ? t("We run {{host}} and can read the library you sync, including your notes, files and what you wrote in About you.", { host: OUR_HOST })
-                                : t("Whoever runs {{host}} can read the library you sync, including your notes, files and what you wrote in About you.", { host: typedHost ?? defaultHost })}</p>
+                                ? t("Your online copy is on our server in Germany. We can read it, but open it only to fix a problem you report, when you ask us to, or when the law requires it.")
+                                : t("Your online copy is on {{host}}, and whoever runs that server can read it.", { host: typedHost ?? defaultHost })}</p>
                             {/* A browser that opened by itself alarmed a reader who was not told it would. */}
                             <p className="mt-1">{state.onComputer
                                 ? t("Turning it on opens your browser, to sign in or create an account. Before the first sync, a backup of this library is saved on this computer.")

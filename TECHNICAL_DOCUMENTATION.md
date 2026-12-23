@@ -273,7 +273,8 @@ and a gravestone for a row with such a line stays in the inbox until it has.
 A round cut short anywhere is safe to run again. After a restored master the
 desktop forgets its numbers and sends its whole library (`queueWholeLibrary`,
 also the first connection of a library only one computer holds). Statements are
-prepared once per connection (`cached`). Nothing in the app starts a round yet.
+prepared once per connection (`cached`). `server/syncDriver.js` starts the rounds, once
+a computer is connected.
 Guards: `node tools/sync-master-gates.mjs` (the rules one by one, faults,
 hostile requests, and a short run of the simulator in `tools/lib/syncSim.mjs`:
 two to four copies edit apart, sync in random order with faults, clocks hours

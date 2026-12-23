@@ -5,7 +5,8 @@
 A study app that runs as a single-user Express server on your own machine, stores everything in
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
 endpoint **you** configure, usually a hosted one under your own key. It needs no account, and
-unless you turn on sync this project never receives your data. The model provider you choose
+unless you turn on sync, or use the browser version at learn.terramentor.com, this project
+never receives your data. The model provider you choose
 receives what each request needs, under its own terms (see "What is NOT protected").
 
 That shapes the whole threat model. Without sync, the security claim here is **architectural,
@@ -827,7 +828,8 @@ These are the edges of what the app can promise, and what to do at each one.
   never by forwarding a port to the internet.
 - **Your prompts go to whatever endpoint you configure.** If you point the app at a hosted API,
   your lesson content, questions, notes-in-context, photographed paper and your learner profile
-  (the lines you wrote about yourself, which ride along with every request) go to that provider
+  (the lines you wrote about yourself, which go with the requests that write for you or answer
+  you, never with the ones that grade you) go to that provider
   under *their* terms. So do passages from your own documents: the assistant's excerpts from your
   vault, and, when a course keeps documents with text, up to four passages of that course's
   documents (about 3,200 characters) with each feed lesson written for it, so the lesson can
@@ -1606,7 +1608,7 @@ Do not trust this file. Trust a packet capture. The claim is designed to be fals
 about ten minutes:
 
 1. Stop the app. Turn **off** AI features in Settings (or point them at a local endpoint).
-   Leave "Check automatically" off; it is off unless you turned it on.
+   Leave "Check automatically" and sync off; both are off unless you turned them on.
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
 3. Start the app, use it hard: browse the feed, open projects, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
