@@ -712,7 +712,7 @@ for (const [state, m] of Object.entries(seen)) {
     // The topic screen holds tree, outline and card titles, so it cannot pass with none.
     if (state.includes(' contrast ')) check(`${state}: only the open title wears a high-contrast frame (${m.titles.all} titles)`,
         m.titles.framed.length === 0 && (!state.startsWith('topic ') || m.titles.all >= 5), list(m.titles.framed, (x) => `framed at rest  "${x}"`));
-    check(`${state}: the screen rendered (${m.examined.controls} controls, ${m.examined.text} text runs)`, m.examined.controls >= 4 && m.examined.text >= 5);
+    check(`${state}: the screen rendered (${m.examined.controls} controls, ${m.examined.text} text runs)`, m.examined.controls >= (state.startsWith('card-front phone ') ? 4 : 5) && m.examined.text >= 5);
     if (m.rows) {
         // A title starts at one x per depth, whatever stands before it (a fold
         // chevron or a status mark): with the switch on, a topic's 20px spacer
