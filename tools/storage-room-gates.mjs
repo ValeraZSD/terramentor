@@ -306,7 +306,11 @@ for (const [name, go] of [
     // A clean-up between a file's put and its row waits, for one that was here already too.
     mediaStorage.rowLater.clear();
     const again = await inspect([named]);
-    ok('a picture the library held already is held for the row its preview may still write', mediaStorage.awaitsRow(sha(named)) && asked().length === 3, `asked ${asked().length}`);
+    ok('a picture the library held already is held for the row its preview may still write', mediaStorage.awaitsRow(sha(named)) && !asked().some(f => f.hash === sha(named) && asked().indexOf(f) > 0), `asked ${asked().length}`);
+    const fresh = png();
+    const newer = await inspect([fresh]);
+    ok('…and so is one it did not hold', mediaStorage.awaitsRow(sha(fresh)));
+    releaseStaged(newer);
     releaseStaged(again);
     releaseStaged(await inspect([own]));
     await pause();

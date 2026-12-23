@@ -640,6 +640,8 @@ export function sweepOrphanMedia({ allowEmpty = false } = {}) {
         const referenced = new Set(
             db.prepare('SELECT DISTINCT hash FROM media_files').all().map(r => r.hash)
         );
+        // A topic's photo; its media_files row can go first (storedFiles.js).
+        for (const h of db.prepare('SELECT DISTINCT hash FROM node_photos WHERE hash IS NOT NULL').pluck().iterate()) referenced.add(h);
         // A database referencing NOTHING beside a populated store is more likely
         // the WRONG database (a scratch DB_PATH over the default VAULT_ROOT, an
         // old backup) than an emptied library; unattended, that has deleted a real
