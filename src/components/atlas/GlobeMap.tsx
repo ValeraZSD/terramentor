@@ -2256,7 +2256,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             for (const n of wanted) n.claim = claimOf(n);
             wanted.sort((a, b) => labelOrder(a.claim!, b.claim!));
             const fades = nameAlphaRef.current;
-            const drawn = wanted.flatMap(n => (n.ring && n.ring.a > 0.3 ? [{ id: n.topic.id, x: n.x, y: n.y, r: Math.max(n.ring.rx, n.ring.ry) * 0.6 }] : []));
+            const drawn = wanted.flatMap(n => (n.ring && n.ring.a > 0.3 ? [{ id: n.topic.id, x: n.x, y: n.y, r: Math.max(n.ring.rx, n.ring.ry) }] : []));
             const onScreen = new Set<number>();
             const named: { ring: Ring; a: number }[] = [];
             for (const { topic, x, y, dot, ring, dotReach, said } of wanted) {

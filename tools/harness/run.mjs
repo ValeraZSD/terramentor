@@ -1576,6 +1576,25 @@ console.log('\n--- the planet draws what shows ---');
         `${cityFills(near)} cities, ${spots(near)} circles at k ${(k0 * 2.5).toFixed(2)}`);
     check('…and the country keeps its colour as it opens', [...colours(near)].every(f => colours(away).has(f)),
         [...colours(near)].filter(f => !colours(away).has(f)).join(', '));
+    // A name stands beside its own circle and clear of every other, whole: a
+    // name ending against a neighbour's half circle read as that circle's.
+    const touched = [];
+    let asked = 0;
+    for (const to of [2, 2.5, 3, 3.5, 4, 5, 6, 7]) {
+        const snap = zoomTo(k0 * to);
+        const rings = snap.arcs.filter(c => c.r > 2 && c.r < 12);
+        for (const t of snap.texts.filter(isTopicName)) {
+            asked++;
+            const half = t.t.length * 6.2 / 2 + 3, top = t.y - t.size * 0.85, foot = t.y + t.size * 0.31;
+            const hit = rings.find(c => c.x > t.x - half - c.r && c.x < t.x + half + c.r && c.y > top - c.r && c.y < foot + c.r);
+            if (hit) touched.push(`${t.t} at x${to}`);
+        }
+    }
+    check('a topic\'s name touches no circle', asked > 10 && touched.length === 0,
+        `${touched.length} of ${asked} names: ${touched.slice(0, 4).join(', ')}`);
+    globalThis.__act(() => g.ref.current.reset());
+    flush(120);
+    zoomTo(k0 * 2.5);
 
     // A search still marks what it found. Before the change the fixture painted
     // 33 dots here, 26 of them off the frame.
