@@ -457,15 +457,14 @@ const { createDesktop } = desktopModule;
             // page starts, so one that never does (closed blank, the app quit
             // within the minute) leaves nothing for the next launcher to trust.
             writeFileSync(marker, 'b2b2b2b2b2b2b2b2\n');
+            const beforeLaunch = desktopModule.ownWindowSeen?.();
             d.windowOpened?.();
+            // Its page has said nothing yet, and it must not be closed as the
+            // window an update left behind.
+            check('the launcher hears of a window as it comes in, before its page speaks', [beforeLaunch, desktopModule.ownWindowSeen?.()], [false, true]);
             check('a window opening removes the marker until its page starts', markerNames(), null);
-            // After an update that left the window open, the launcher opens
-            // another unless this one speaks; a phone speaking is not it.
-            await ping({ clientId: 'phone', build: 'b2b2b2b2b2b2b2b2' }, { window: false });
-            const afterPhone = desktopModule.ownWindowSeen?.();
             clock += 5_000;
             await ping({ clientId: 'w1', build: 'a1a1a1a1a1a1a1a1' });
-            check('the launcher hears of the window from its own ping, not a phone\'s', [afterPhone, desktopModule.ownWindowSeen?.()], [false, true]);
             check('a page of the OLD build pinging is not a start', [lines, markerNames()], [[], null]);
             clock += 60_000; d.tick();
             ok('a window that has not started the build on disk in a minute is logged',
@@ -521,10 +520,15 @@ const { createDesktop } = desktopModule;
             const next = express().use(express.json(), kept.publicRouter);
             const again = await new Promise((r) => { const s = next.listen(0, '127.0.0.1', () => r(s)); });
             try {
-                const beat = (body) => fetch(`http://127.0.0.1:${again.address().port}/api/desktop/ping`, {
-                    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gate-Window': '1' }, body: JSON.stringify(body),
+                const beat = (body, { window = true } = {}) => fetch(`http://127.0.0.1:${again.address().port}/api/desktop/ping`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', ...(window ? { 'X-Gate-Window': '1' } : {}) }, body: JSON.stringify(body),
                 });
+                // The launcher opens another window unless this one speaks; a
+                // phone speaking is not it.
+                await beat({ clientId: 'phone', build }, { window: false });
+                const afterPhone = desktopModule.ownWindowSeen?.();
                 await beat({ clientId: 'w5', build: 'b2b2b2b2b2b2b2b2' });
+                check('the launcher hears of the window that stayed from its own ping, not a phone\'s', [afterPhone, desktopModule.ownWindowSeen?.()], [false, true]);
                 const before = markerNames();
                 await beat({ clientId: 'w6', build });
                 check('a window that stayed open through an update marks the new build once its page runs it', [before, markerNames(), lines.length], ['b2b2b2b2b2b2b2b2', 'c3c3c3c3c3c3c3c3', 1]);
@@ -558,6 +562,11 @@ const { createDesktop } = desktopModule;
 console.log('\n--- the launcher clears what the last build left in the profile ---------');
 const lib = await import('../desktop/lib.js');
 ok('desktop/lib.js has clearStaleWindowContent', typeof lib.clearStaleWindowContent === 'function');
+// The window an update left open holds the profile when the new version starts,
+// so nothing is cleared then; one opened in its place must not start from what
+// kept the first one silent.
+ok('a window opened in place of one that stayed silent starts from cleared pages too',
+    /closeWindows\(\);\s*clearSavedPages\(\);\s*openWindow\(/.test(readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8')));
 ok('...and profileInUse', typeof lib.profileInUse === 'function');
 if (typeof lib.clearStaleWindowContent === 'function') {
     const STALE = ['Service Worker', 'Cache', 'Code Cache', 'GPUCache'];
@@ -645,13 +654,16 @@ if (typeof lib.profileInUse === 'function') {
     // Once the server listens, a second launch finds it (settleStart asks
     // find() before the start lock) and opens its own window on the profile:
     // the clearing must be done by then.
+    const clears = at('clearSavedPages();');
+    const opensThere = at('openWindow(address, running.status');
+    const opensOwn = at('openWindow(await windowAddress(ready.url');
     const serverImport = at("import(pathToFileURL(join(appRoot, 'server', 'index.js'))");
     ok('...and clears the profile in the run that will serve the app, before its server listens',
-        serverImport > 0 && at('clearStaleWindowContent(') > at('settleStart(') && at('clearStaleWindowContent(') < serverImport);
+        serverImport > 0 && clears > at('await settleStart(') && clears < serverImport);
     ok('...never from a launch that only opens a window on a running app',
-        at('clearStaleWindowContent(') > at('openWindow(running.url'));
+        opensThere > 0 && clears > opensThere);
     ok('...and deletes what it set aside only after it opened its own window',
-        at('removeAsides(staleAsides)') > at('openWindow(ready.url'));
+        opensOwn > 0 && at('sweepAsidesSoon();') > opensOwn);
     // `--check` starts a server too, and leaves the profile alone: the
     // clearing sits inside the block that `checkOnly` skips.
     const block = at('if (!checkOnly) {');
@@ -660,7 +672,7 @@ if (typeof lib.profileInUse === 'function') {
         if (src[i] === '{') depth++;
         else if (src[i] === '}' && --depth === 0) { end = i; break; }
     }
-    ok('...and never from a --check run', block > 0 && at('clearStaleWindowContent(') > block && at('clearStaleWindowContent(') < end, `block ${block}-${end}`);
+    ok('...and never from a --check run', block > 0 && clears > block && clears < end, `block ${block}-${end}`);
     // Under the desktop's owner proof /api/build answers only the window,
     // which holds the cookie; the launcher holds none. Read the file instead.
     ok('...naming the build from dist/index.html, as the server does, not over HTTP',

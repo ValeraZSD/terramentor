@@ -254,6 +254,27 @@ const WINDOW_STAYS_FLAG = '--window-stays';
 const WINDOW_STAYS_MS = 15_000;
 /** The window's saved pages this start set aside (lib.js clearStaleWindowContent). */
 let staleAsides = [];
+/**
+ * Drop the profile's saved pages unless a page of this build already started
+ * there, so a stale service worker or cache cannot hold the window blank.
+ * Never while a browser runs on the profile. The build id is read from the
+ * file, as the server reads it.
+ */
+function clearSavedPages() {
+    try {
+        const { cleared, why, asides } = clearStaleWindowContent({ profileDir, build: buildIdOf(join(appRoot, 'dist', 'index.html')) });
+        staleAsides = asides || [];
+        if (cleared.length) console.log(`Cleared the window's saved pages (${cleared.join(', ')}): ${why}`);
+        else if (why === 'in use') console.log('Left the window\'s saved pages: a browser is still running on its profile');
+    } catch (e) {
+        console.warn(`Could not check the window's saved pages: ${e?.message || e}`);
+    }
+}
+/** Delete what was set aside, a little after the window opened, so it does not
+ *  compete with the window's first page for the disk. */
+function sweepAsidesSoon() {
+    if (staleAsides.length) setTimeout(() => { removeAsides(staleAsides); }, 10_000).unref();
+}
 
 /** Resolves once the start has been answered (and any fallback started), so a
  *  transient launch can wait for it before it exits. */
@@ -617,20 +638,9 @@ async function startedMidSwap() {
             process.exitCode = 0;
             return;
         }
-        // This run will serve the app. Before any window opens, and before the
-        // server listens: the first start of a new build, or one after a window
-        // that never came up, drops the profile's saved pages so a stale
-        // service worker or cache cannot hold the window blank. Never while a
-        // browser runs on the profile, never in --check. The build id is read
-        // from the file, as the server reads it.
-        try {
-            const { cleared, why, asides } = clearStaleWindowContent({ profileDir, build: buildIdOf(join(appRoot, 'dist', 'index.html')) });
-            staleAsides = asides || [];
-            if (cleared.length) console.log(`Cleared the window's saved pages (${cleared.join(', ')}): ${why}`);
-            else if (why === 'in use') console.log('Left the window\'s saved pages: a browser is still running on its profile');
-        } catch (e) {
-            console.warn(`Could not check the window's saved pages: ${e?.message || e}`);
-        }
+        // This run will serve the app: before any window opens, and before
+        // the server listens. Never in --check.
+        clearSavedPages();
     }
 
     // 2. Start the server in THIS process; the import has side effects on
@@ -753,10 +763,12 @@ async function startedMidSwap() {
             const seen = server.ownWindowSeen();
             if (!seen && Date.now() < until) return;
             clearInterval(look);
-            if (seen) { console.log('The window the update was asked in is still open; no other is opened'); return; }
+            if (seen) { console.log('A window is open on this version; no other is opened'); return; }
             console.log('The window the update was asked in did not come back; opening another');
             closeWindows();
+            clearSavedPages();
             openWindow(await windowAddress(ready.url, ready.port), (await windowPreferences(ready.url)).windowMode);
+            sweepAsidesSoon();
         }, 500);
     } else if (wantWindow) {
         const { windowMode: mode, autostartWindow } = await windowPreferences(ready.url);
@@ -776,8 +788,5 @@ async function startedMidSwap() {
     markStartLockUp(startLockFile, startLockToken, { window: openedWindow });
     ensureStartMenuShortcut();
     refreshUninstallEntry();
-    // The saved pages renamed aside before the server started go now, in the
-    // background and a little after the window, so the delete does not
-    // compete with its first page for the disk.
-    if (staleAsides.length) setTimeout(() => { removeAsides(staleAsides); }, 10_000).unref();
+    sweepAsidesSoon();
 })();

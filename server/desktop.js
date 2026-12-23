@@ -245,8 +245,8 @@ function openFolder(dir) {
     }
 }
 
-/** The app's own window (its cookie) has pinged this process. The launcher
- *  asks after an update that left the window open (desktop/launcher.js). */
+/** The app's own window has come in to this process (its launch, or a ping with
+ *  its cookie). The launcher asks after an update that left the window open (desktop/launcher.js). */
 export const ownWindowSeen = () => windowSeen;
 let windowSeen = false;
 
@@ -385,10 +385,12 @@ export function createDesktop({
     // Only the window's own pings count (fromWindow: its cookie), and not from a
     // page already there when it opened: a second window shares the first one's
     // cookie.
+    windowSeen = false;
     const watch = { openedAt: 0, started: false, warned: false, lastBuild: null, before: new Set() };
     const marker = profileDir ? join(profileDir, WINDOW_MARKER) : null;
     const secondsSince = (t) => Math.round((t - watch.openedAt) / 1000);
     function windowOpened() {
+        windowSeen = true;
         Object.assign(watch, { openedAt: now(), started: false, warned: false, lastBuild: null, before: new Set(state.clients.keys()) });
         if (marker) {
             try { rmSync(marker, { force: true }); } catch { /* the launcher reads it as missing or stale either way */ }
