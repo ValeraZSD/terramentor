@@ -11,25 +11,27 @@
   to { visibility: visible; }
 }
 
-/* Space: a moon goes once round. Sideways and up-and-down are a quarter turn apart,
-   and it is drawn behind the planet for the far half and before it for the near one. */
+/* Space: the planet turns and a moon goes once round. Sideways and up-and-down are
+   a quarter turn apart; the moon is drawn behind the planet and small for the far
+   half, before it and larger for the near one. */
 .sp-near { opacity: 0; }
 .playing .sp-x { animation: sp-x 2.4s both; }
 .playing .sp-y { animation: sp-y 2.4s both; }
 .playing .sp-near { animation: sp-near 2.4s step-end both; }
 .playing .sp-far { animation: sp-far 2.4s step-end both; }
 .playing .sp-stars { animation: sp-twinkle 1.1s ease-in-out both; }
-.sp-y { transform: translateY(-19px); }
+.playing .sp-storm { animation: sp-storm 2.2s 0.1s cubic-bezier(0.37, 0, 0.63, 1) both; }
+.sp-y { transform: translateY(-23px) scale(0.7); transform-origin: 70px 70px; }
 @keyframes sp-x {
   0% { transform: translateX(0); animation-timing-function: cubic-bezier(0.39, 0.575, 0.565, 1); }
-  25% { transform: translateX(62px); animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
-  75% { transform: translateX(-62px); animation-timing-function: cubic-bezier(0.47, 0, 0.745, 0.715); }
+  25% { transform: translateX(61px); animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+  75% { transform: translateX(-61px); animation-timing-function: cubic-bezier(0.47, 0, 0.745, 0.715); }
   100% { transform: translateX(0); }
 }
 @keyframes sp-y {
-  0% { transform: translateY(-19px); animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
-  50% { transform: translateY(19px); animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
-  100% { transform: translateY(-19px); }
+  0% { transform: translateY(-23px) scale(0.7); animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+  50% { transform: translateY(23px) scale(1.25); animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+  100% { transform: translateY(-23px) scale(0.7); }
 }
 @keyframes sp-near {
   0% { opacity: 0; }
@@ -46,142 +48,275 @@
 @keyframes sp-twinkle {
   50% { opacity: 0.15; }
 }
+@keyframes sp-storm {
+  to { transform: translateX(-96px); }
+}
 
-/* Languages: one says hello, the other answers. Each grows from its own tail. */
+/* Languages: one says hello; the other thinks, types and answers. Each bubble grows from its own tail. */
 .sp-hello { transform-origin: 28px 76px; }
 .sp-answer { transform-origin: 112px 128px; }
-.playing .sp-hello { animation: sp-say 0.8s ease-in-out; }
-.playing .sp-answer { animation: sp-say 0.8s ease-in-out 0.8s; }
-@keyframes sp-say {
-  30% { transform: scale(1.14) rotate(-5deg); }
-  60% { transform: scale(1.06) rotate(4deg); }
+.sp-words { transform-origin: 89px 93px; }
+.sp-typing { opacity: 0; }
+.playing .sp-hello { animation: sp-hello 0.75s both; }
+.playing .sp-answer { animation: sp-answer 2.2s ease-in-out both; }
+.playing .sp-words { animation: sp-words 2.2s both; }
+.playing .sp-typing { animation: sp-typing 2.2s both; }
+.playing .sp-dot { animation: sp-dot 0.5s ease-in-out 2 both; }
+@keyframes sp-hello {
+  0% { transform: none; animation-timing-function: ease-in-out; }
+  20% { transform: scale(0.88) rotate(2deg); animation-timing-function: ease-out; }
+  52% { transform: scale(1.15) rotate(-5deg); animation-timing-function: ease-in-out; }
+  78% { transform: scale(0.98) rotate(1deg); animation-timing-function: ease-in-out; }
   100% { transform: none; }
 }
-
-/* History: the lost stones come back, stand, and are gone again. */
-.playing .sp-stone { animation: sp-stone 3s both; }
-@keyframes sp-stone {
-  0% { transform: translateY(-130px); animation-timing-function: cubic-bezier(0.3, 0, 0.4, 1); }
-  27% { transform: none; }
-  73% { transform: none; animation-timing-function: cubic-bezier(0.6, 0, 0.7, 1); }
-  100% { transform: translateY(-130px); }
+@keyframes sp-answer {
+  0%, 72% { transform: none; }
+  82% { transform: scale(1.12) rotate(4deg); }
+  92% { transform: scale(0.98) rotate(-1deg); }
+  100% { transform: none; }
+}
+@keyframes sp-words {
+  0% { opacity: 1; transform: none; animation-timing-function: ease-in; }
+  9% { opacity: 0; transform: scale(0.7); }
+  71% { opacity: 0; transform: scale(0.6); animation-timing-function: ease-out; }
+  82% { opacity: 1; transform: scale(1.08); animation-timing-function: ease-in-out; }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes sp-typing {
+  0%, 8% { opacity: 0; }
+  17%, 66% { opacity: 1; }
+  72%, 100% { opacity: 0; }
+}
+@keyframes sp-dot {
+  35% { transform: translateY(-6px); }
+  75% { transform: none; }
 }
 
-/* The body: two beats, and the trace runs out and is drawn again. */
-.sp-beat { transform-origin: 70px 70px; }
-.playing .sp-beat { animation: sp-beat 0.85s ease-in-out 2; }
-.sp-trace { stroke-dasharray: 100 200; }
-.playing .sp-trace { animation: sp-trace 1.7s both; }
+/* History: the sun runs back and the lost stones rise into place; the temple stands
+   whole; then the sun runs on, and they fall. */
+.sp-sun { transform-origin: 70px 160px; }
+.playing .sp-sun { animation: sp-sun 3.6s both; }
+.playing .sp-stone { animation: sp-stone 3.4s both; }
+.sp-stone { transform-box: fill-box; transform-origin: center; }
+.sp-seat { opacity: 0; }
+.playing .sp-seat { animation: sp-seat 3.4s 0.34s linear both; }
+.sp-dust { opacity: 0; transform-box: fill-box; transform-origin: center; }
+.playing .sp-dust { animation: sp-dust 0.65s ease-out both; }
+@keyframes sp-sun {
+  0% { transform: none; animation-timing-function: cubic-bezier(0.45, 0, 0.35, 1); }
+  42% { transform: rotate(-360deg); }
+  62% { transform: rotate(-360deg); animation-timing-function: cubic-bezier(0.45, 0, 0.35, 1); }
+  100% { transform: none; }
+}
+@keyframes sp-stone {
+  0% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+  6% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); animation-timing-function: cubic-bezier(0.5, 0, 0.2, 1); }
+  32% { opacity: 1; transform: none; }
+  69% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.6); }
+  85% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+  91% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+  100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+}
+@keyframes sp-seat {
+  0%, 31% { opacity: 0; }
+  34%, 68% { opacity: 1; }
+  70%, 100% { opacity: 0; }
+}
+@keyframes sp-dust {
+  0% { opacity: 0; transform: scale(0.3); }
+  20% { opacity: 0.8; }
+  100% { opacity: 0; transform: translateY(-7px) scale(1.7); }
+}
+
+/* The body: the trace is written anew twice, as on a monitor, and the heart beats
+   when the pen is on the spike. */
+.sp-beat, .sp-wave { transform-origin: 70px 70px; }
+.sp-wave { opacity: 0; }
+.sp-pen { opacity: 0; offset-path: path('M27 70 H46 L54 54 L66 90 L78 46 L86 70 H113'); offset-rotate: 0deg; }
+.sp-trace { stroke-dasharray: 100 18; }
+.playing .sp-beat { animation: sp-beat 1.3s 2; }
+.playing .sp-wave { animation: sp-wave 1.3s 2; }
+.playing .sp-trace { animation: sp-trace 1.3s linear 2; }
+.playing .sp-pen { animation: sp-pen 1.3s linear 2; }
 @keyframes sp-beat {
-  18% { transform: scale(1.1); }
-  36% { transform: scale(1); }
-  52% { transform: scale(1.06); }
-  75%, 100% { transform: scale(1); }
+  0%, 44% { transform: none; animation-timing-function: ease-out; }
+  54% { transform: scale(1.13); animation-timing-function: ease-in-out; }
+  66% { transform: scale(0.99); animation-timing-function: ease-out; }
+  75% { transform: scale(1.06); animation-timing-function: ease-in-out; }
+  95%, 100% { transform: none; }
+}
+@keyframes sp-wave {
+  0%, 48% { opacity: 0; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.05); animation-timing-function: ease-out; }
+  98%, 100% { opacity: 0; transform: scale(1.45); }
 }
 @keyframes sp-trace {
-  0% { stroke-dashoffset: 0; animation-timing-function: ease-in; }
-  45% { stroke-dashoffset: -101; animation-timing-function: step-end; }
-  50% { stroke-dashoffset: 101; animation-timing-function: ease-out; }
-  100% { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -118; }
+}
+@keyframes sp-pen {
+  0%, 15.25% { opacity: 0; offset-distance: 0%; }
+  18% { opacity: 1; }
+  95% { opacity: 1; }
+  100% { opacity: 0; offset-distance: 100%; }
 }
 
-/* Chemistry: the molecule bends about its oxygen, and settles. */
-.sp-bend { transform-origin: 70px 56px; }
-.playing .sp-bend { animation: sp-bend 1.6s ease-in-out; }
-.playing .sp-bend-other { animation-name: sp-bend-other; }
+/* Chemistry: the bonds stretch until they break, the atoms snap back, and the
+   molecule swings about its oxygen until it settles. */
+.sp-bend, .sp-oxygen, .sp-bonded { transform-origin: 70px 56px; }
+.sp-bonded { opacity: 0; }
+.playing .sp-bend { animation: sp-bend 2.2s ease-in-out; }
+.playing .sp-apart { animation: sp-apart 2.2s both; }
+.playing .sp-bond { animation: sp-bond 2.2s linear both; }
+.playing .sp-oxygen { animation: sp-oxygen 2.2s ease-in-out; }
+.playing .sp-bonded { animation: sp-bonded 2.2s ease-out; }
+@keyframes sp-apart {
+  0% { transform: none; animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+  18% { transform: translate(calc(var(--side) * -8px), 24px); animation-timing-function: ease-in-out; }
+  25% { transform: translate(calc(var(--side) * -8px), 26px); animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.6); }
+  35% { transform: translate(calc(var(--side) * 5px), -4px); animation-timing-function: ease-out; }
+  45% { transform: translate(calc(var(--side) * -2.4px), 1.9px); animation-timing-function: ease-in-out; }
+  56%, 100% { transform: none; }
+}
+@keyframes sp-bond {
+  0%, 8% { opacity: 1; }
+  14%, 31% { opacity: 0; }
+  33%, 100% { opacity: 1; }
+}
 @keyframes sp-bend {
-  14% { transform: rotate(-13deg); }
-  34% { transform: rotate(11deg); }
-  54% { transform: rotate(-7deg); }
-  74% { transform: rotate(4deg); }
+  0%, 34% { transform: none; }
+  44% { transform: rotate(calc(var(--side) * 13deg)); }
+  56% { transform: rotate(calc(var(--side) * -10deg)); }
+  69% { transform: rotate(calc(var(--side) * 6deg)); }
+  83% { transform: rotate(calc(var(--side) * -3deg)); }
   100% { transform: none; }
 }
-@keyframes sp-bend-other {
-  14% { transform: rotate(13deg); }
-  34% { transform: rotate(-11deg); }
-  54% { transform: rotate(7deg); }
-  74% { transform: rotate(-4deg); }
-  100% { transform: none; }
+@keyframes sp-oxygen {
+  0% { transform: none; }
+  20%, 33% { transform: scale(0.94); }
+  40% { transform: scale(1.1); }
+  52%, 100% { transform: none; }
+}
+@keyframes sp-bonded {
+  0%, 34% { opacity: 0; transform: none; }
+  36% { opacity: 0.9; transform: none; }
+  70%, 100% { opacity: 0; transform: scale(2); }
 }
 
-/* Maths: the unit squares of a² and b² fill c², and go home. */
+/* Maths: the unit squares of a² and b² fly over one after another and fill c², and go home. */
 .sp-units { opacity: 0; }
-.playing .sp-units { animation: sp-units 3.5s linear; }
-.playing .sp-emptied { animation: sp-emptied 3.5s ease-in-out; }
-@keyframes sp-emptied {
-  8%, 92% { opacity: 1; }
-  30%, 66% { opacity: 0.3; }
-}
+.sp-sum { transform-origin: 85.6px 49.4px; }
+.playing .sp-units { animation: sp-units 4.1s linear; }
+.playing .sp-emptied { animation: sp-emptied 4.1s ease-in-out; }
+.playing .sp-sum { animation: sp-sum 4.1s ease-in-out; }
 .sp-unit { transform-box: fill-box; transform-origin: center; }
-.playing .sp-unit { animation: sp-unit 2.7s cubic-bezier(0.45, 0, 0.3, 1) both; }
+.playing .sp-unit { animation: sp-unit 3s both; }
+@keyframes sp-emptied {
+  4%, 95% { opacity: 1; }
+  30%, 72% { opacity: 0.3; }
+}
 @keyframes sp-units {
   0%, 100% { opacity: 0; }
-  5%, 95% { opacity: 1; }
+  4%, 96% { opacity: 1; }
 }
 @keyframes sp-unit {
-  0%, 6% { transform: none; }
-  38%, 66% { transform: translate(var(--x), var(--y)) rotate(36.87deg); }
-  98%, 100% { transform: none; }
+  0%, 6% { transform: none; animation-timing-function: cubic-bezier(0.45, 0, 0.25, 1); }
+  27%, 74% { transform: translate(var(--x), var(--y)) rotate(36.87deg); animation-timing-function: cubic-bezier(0.45, 0, 0.25, 1); }
+  95%, 100% { transform: none; }
+}
+@keyframes sp-sum {
+  0%, 42% { transform: none; }
+  48% { transform: scale(1.35); }
+  56%, 100% { transform: none; }
 }
 
-/* Code: it rains, and the lines run one after another. */
+/* Code: it rains, and the lines run one after another. Somebody comes out in the
+   rain, opens the umbrella on its line, and walks on the next. */
 .sp-line { opacity: 0; }
-.playing .sp-line { animation: sp-line 2.5s step-end; }
-.sp-drop { opacity: 0.75; }
-.playing .sp-drop { animation: sp-drop 0.85s linear both; animation-iteration-count: 2; }
+.playing .sp-line { animation: sp-line 0.95s linear both; }
+.playing .sp-drop { animation: sp-drop 0.62s linear 4 both; }
+.sp-walker { transform: translate(160px, 135px); }
+.sp-turn { transform: scaleX(-1); }
+.sp-umbrella { transform: rotate(136deg); transform-origin: 4px -14px; }
+.sp-canopy { transform: scaleX(0.2); transform-origin: 4px -30px; }
+.sp-leg { fill: none; stroke: #94A3B8; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; transform-origin: 0 -10px; }
+.playing .sp-walker { animation: sp-walker 3.4s both; }
+.playing .sp-turn { animation: sp-turn 3.4s both; }
+.playing .sp-umbrella { animation: sp-umbrella 3.4s both; }
+.playing .sp-canopy { animation: sp-canopy 3.4s both; }
+.playing .sp-step { animation: sp-step 3.4s linear both; }
+.playing .sp-leg { animation: sp-leg 3.4s ease-in-out both; }
 @keyframes sp-line {
-  0% { opacity: 0; transform: none; }
-  12% { opacity: 1; transform: none; }
-  38% { opacity: 1; transform: translateY(26px); }
-  64% { opacity: 1; transform: translateY(52px); }
-  90%, 100% { opacity: 0; transform: translateY(52px); }
+  0%, 100% { opacity: 0; }
+  12%, 86% { opacity: 1; }
 }
 @keyframes sp-drop {
-  to { transform: translate(-36px, 162px); }
+  0% { opacity: 0.6; transform: none; }
+  100% { opacity: 0.6; transform: translate(-37px, 168px); }
+}
+@keyframes sp-walker {
+  0%, 6% { transform: translate(160px, 135px); animation-timing-function: cubic-bezier(0.3, 0.3, 0.4, 1); }
+  28%, 58% { transform: translate(104px, 135px); animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.8); }
+  92%, 100% { transform: translate(164px, 135px); }
+}
+@keyframes sp-turn {
+  0%, 50% { transform: scaleX(-1); }
+  56%, 100% { transform: scaleX(1); }
+}
+@keyframes sp-umbrella {
+  0%, 30% { transform: rotate(136deg); animation-timing-function: ease-in-out; }
+  38%, 100% { transform: none; }
+}
+@keyframes sp-canopy {
+  0%, 36% { transform: scaleX(0.2); animation-timing-function: ease-out; }
+  42% { transform: scaleX(1.12); animation-timing-function: ease-in-out; }
+  47%, 100% { transform: scaleX(1); }
+}
+@keyframes sp-step {
+  0%, 10%, 19%, 28%, 58%, 67%, 76%, 85%, 94%, 100% { transform: none; }
+  5.5%, 14.5%, 23.5%, 62.5%, 71.5%, 80.5%, 89.5% { transform: translateY(-1.6px); }
+}
+@keyframes sp-leg {
+  0%, 19%, 67%, 85% { transform: rotate(calc(var(--side) * 28deg)); }
+  5.5%, 14.5%, 23.5%, 62.5%, 71.5%, 80.5%, 89.5% { transform: none; }
+  10%, 76%, 94%, 100% { transform: rotate(calc(var(--side) * -28deg)); }
+  28%, 58% { transform: none; }
 }
 
-/* Music: the notes swing, the strings give, and two or three notes get away. */
-.sp-tune { transform-origin: 70px 104px; }
-.playing .sp-tune { animation: sp-tune 1.8s ease-in-out; }
-.playing .sp-string { animation: sp-string 0.24s ease-in-out 5; }
-.playing .sp-float { animation: sp-float 1.15s ease-out both; }
+/* Music: the notes hop to the beat, the staff is plucked line by line, and three small notes get away. */
+.sp-tune { transform-origin: 70px 106px; }
+.playing .sp-tune { animation: sp-tune 2s both; }
+.playing .sp-string { animation: sp-string 1.5s ease-in-out both; }
+.playing .sp-float { animation: sp-float 1.3s ease-out both; }
 @keyframes sp-tune {
-  15% { transform: translateY(-7px) rotate(-7deg); }
-  35% { transform: translateY(0) rotate(6deg); }
-  55% { transform: translateY(-7px) rotate(-5deg); }
-  75% { transform: translateY(0) rotate(3deg); }
-  100% { transform: none; }
+  0% { transform: none; animation-timing-function: ease-in-out; }
+  8% { transform: scale(1.05, 0.93); animation-timing-function: ease-out; }
+  22% { transform: translateY(-10px) rotate(-8deg); animation-timing-function: ease-in; }
+  36% { transform: scale(1.05, 0.93) rotate(-1deg); animation-timing-function: ease-out; }
+  50% { transform: translateY(-9px) rotate(8deg); animation-timing-function: ease-in; }
+  64% { transform: scale(1.04, 0.95) rotate(1deg); animation-timing-function: ease-out; }
+  76% { transform: translateY(-4px) rotate(-3deg); animation-timing-function: ease-in-out; }
+  90%, 100% { transform: none; }
 }
 @keyframes sp-string {
-  25% { transform: translateY(-1.8px); }
-  75% { transform: translateY(1.8px); }
+  0% { transform: none; }
+  8% { transform: translateY(var(--y)) skewY(var(--a)); }
+  22% { transform: translateY(calc(var(--y) * -0.8)) skewY(calc(var(--a) * -0.8)); }
+  36% { transform: translateY(calc(var(--y) * 0.6)) skewY(calc(var(--a) * 0.6)); }
+  50% { transform: translateY(calc(var(--y) * -0.42)) skewY(calc(var(--a) * -0.42)); }
+  64% { transform: translateY(calc(var(--y) * 0.27)) skewY(calc(var(--a) * 0.27)); }
+  80% { transform: translateY(calc(var(--y) * -0.13)) skewY(calc(var(--a) * -0.13)); }
+  100% { transform: none; }
 }
 @keyframes sp-float {
-  0% { opacity: 0; transform: translateY(14px); }
-  25% { opacity: 1; }
-  60% { opacity: 1; }
-  100% { opacity: 0; transform: translateY(-46px); }
+  0% { opacity: 0; transform: translate(0, 12px); }
+  22%, 50% { opacity: 1; }
+  45% { transform: translate(4px, -11px); }
+  80% { opacity: 0; transform: translate(-3px, -26px); }
+  100% { opacity: 0; transform: translate(-3px, -28px); }
 }
 
-/* Light: the lamp goes out, then the beam comes in, crosses the glass and spreads. */
-.sp-rays { transform-origin: 94.4px 70.2px; }
-.playing .sp-beam { animation: sp-beam 1.9s both; }
-.playing .sp-inside { animation: sp-inside 1.9s linear both; }
-.playing .sp-rays { animation: sp-rays 1.9s both; }
-@keyframes sp-beam {
-  0% { opacity: 1; transform: none; }
-  12% { opacity: 0; transform: none; animation-timing-function: step-end; }
-  20% { opacity: 1; transform: translate(-67px, 20.5px); animation-timing-function: linear; }
-  45% { opacity: 1; transform: none; }
-}
-@keyframes sp-inside {
-  0% { opacity: 1; }
-  12%, 44% { opacity: 0; }
-  58%, 100% { opacity: 1; }
-}
-@keyframes sp-rays {
-  0% { opacity: 1; transform: none; }
-  12% { opacity: 0; transform: none; animation-timing-function: step-end; }
-  56% { opacity: 1; transform: scale(0.02); animation-timing-function: ease-out; }
-  85%, 100% { opacity: 1; transform: none; }
+/* Light: a dark gap travels from left to right through the whole of it, and the light behind it with it. */
+.playing .sp-gap { animation: sp-gap 2.2s cubic-bezier(0.25, 0.3, 0.6, 0.95) both; }
+@keyframes sp-gap {
+  to { transform: translateX(279px); }
 }
