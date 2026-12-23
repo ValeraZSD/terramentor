@@ -139,8 +139,8 @@ const undoButton = (doc) => doc.querySelector('button[aria-label="Undo the last 
 const ratingCalls = () => calls.filter(c => c.data.rating != null);
 const undoCalls = () => calls.filter(c => c.data.undo_answer);
 /** What a review session says under the next card and on its summary, while ratings before it wait to be sent. */
-const KEPT = ['Ratings kept on this device. They will be sent by themselves.', 'Ratings kept on this device until your computer is back.'];
-const saysKept = (root) => KEPT.some(words => text(root).includes(words));
+const KEPT = 'Ratings kept on this device. You can close this page.';
+const saysKept = (root) => text(root).includes(KEPT);
 
 const mkCards = () => [1, 2, 3].map(id => ({
     id, node_id: 1, front: `Question ${id}`, back: `Answer ${id}`, difficulty: 0,

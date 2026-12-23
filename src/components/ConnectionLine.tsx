@@ -42,22 +42,21 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * card and in both review sessions. It waits (`offline/answerStore.ts`) and is
  * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
  * can be reached, or at the next try of one that is there and slow or failing.
- * It says where the answer is, for that is what tells a learner whether the page
- * can be closed: with one that is not in this device's storage it must stay open.
+ * It says where the answer is and whether the page can be closed: with one that
+ * is not in this device's storage it must stay open. Why it waits is said once,
+ * by the line above.
  * `many`: ratings of a review session, where it stands under the next card and
  * speaks of those before it.
  */
 export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
     const { t } = useTranslation();
-    const down = useServerDown();
     const onlyHere = useWaiting(waiting => waiting.some(a => !isStored(a.id)));
     return (
         <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
                 {onlyHere ? (many ? t("Your ratings aren't saved yet. Keep this page open.") : t("Not saved yet. Keep this page open until it is."))
-                    : down ? (many ? t("Ratings kept on this device until your computer is back.") : t("Kept on this device until your computer is back."))
-                        : (many ? t("Ratings kept on this device. They will be sent by themselves.") : t("Kept on this device. It will be sent by itself."))}
+                    : many ? t("Ratings kept on this device. You can close this page.") : t("Kept on this device. You can close this page.")}
             </span>
         </p>
     );

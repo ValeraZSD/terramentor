@@ -212,8 +212,9 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent-fg">{t("New")}</span>
             ) : undefined}
             // The tick says "rated, done"; a card set aside by its report
-            // already says "Reported", and a tick beside it read as "fixed".
-            done={done && !holds}
+            // already says "Reported", and a tick beside it read as "fixed". It
+            // comes once the rating is saved, as on a question card.
+            done={done && !holds && !waits}
         >
             {/* The face is CONTENT, not a button: a button's children are read
                 as one name, the face's own audio button sat inside it, and the

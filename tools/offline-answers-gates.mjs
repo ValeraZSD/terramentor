@@ -200,9 +200,8 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
 
 // Our own words for the states.
 const KEPT = /kept on this device/i;
-const RATINGS_KEPT = /ratings kept on this device until your computer is back/i;
-const WHEN_REACHED = /kept on this device until your computer is back/i;
-const BY_ITSELF = /kept on this device\. it will be sent by itself/i;
+const RATINGS_KEPT = /ratings kept on this device\. you can close this page/i;
+const MAY_CLOSE = /kept on this device\. you can close this page/i;
 const KEEP_OPEN = /not saved yet.*keep this page open/i;
 const LINE = /can'?t reach .*computer/i;
 const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
@@ -233,7 +232,7 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.wait(300);
     const first = p.kept()[0];
     check('the answer is kept on this device, with an attempt id', p.kept().length === 1 && !!first?.body?.attemptId && first.body.attemptId === first.id, JSON.stringify(p.kept()));
-    check('the card says where the answer is kept, and until when', WHEN_REACHED.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    check('the card says where the answer is kept, and that the page can be closed', MAY_CLOSE.test(c.host.textContent), c.host.textContent.slice(0, 200));
     check('...and no toast for it (the line already says why)', p.toasts().length === 0, p.toasts().join(' | '));
     // Away and back: the card is mounted again from nothing.
     c.done();
@@ -295,7 +294,7 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.wait(300);
     check('a save the server could not write just now is kept, and the card says so, with no toast',
         p.kept().length === 1 && KEPT.test(c.host.textContent) && p.toasts().length === 0, `${p.kept().length} kept; ${p.toasts().join(' | ')}`);
-    check('...it does not say that the computer cannot be reached, which it can', BY_ITSELF.test(c.host.textContent) && !WHEN_REACHED.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    check('...and that the page can be closed, not that the computer cannot be reached, which it can', MAY_CLOSE.test(c.host.textContent) && !LINE.test(c.host.textContent), c.host.textContent.slice(0, 200));
     p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
     await p.comeBack();
     const names = new Set(p.sent(CONSUME).map(r => r.name));
@@ -314,7 +313,7 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
     check('a device that cannot store the answer: the card asks to keep the page open, and promises nothing else',
-        p.kept().length === 0 && KEEP_OPEN.test(c.host.textContent) && !WHEN_REACHED.test(c.host.textContent), c.host.textContent.slice(0, 200));
+        p.kept().length === 0 && KEEP_OPEN.test(c.host.textContent) && !KEPT.test(c.host.textContent), c.host.textContent.slice(0, 200));
     check('...and one toast says why', p.toasts().length === 1 && /couldn't store your answer.*keep this page open/i.test(p.toasts()[0]), p.toasts().join(' | '));
     await p.comeBack();
     check('...the page still open, it is sent once and the card says nothing more', p.sent(CONSUME).length === 1 && !KEPT.test(c.host.textContent), `${p.sent(CONSUME).length} sent`);
@@ -545,6 +544,7 @@ const FC = {
     stability: 3, difficulty: 5, state: 2, lapses: 0, media: null,
 };
 const FCARD = { key: 'flashcard:9', kind: 'flashcard', isNew: false, card: FC };
+const ticked = (host) => !!host.querySelector('[aria-label="Done"]');
 const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')];
 {
     const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });
@@ -561,12 +561,12 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     const mine = p.kept();
     check('...the rating is kept on this device, and nothing is toasted', mine.length === 1 && mine[0].kind === 'rating' && mine[0].body.rating != null && p.toasts().length === 0,
         `${JSON.stringify(mine.map(a => a.kind))}; ${p.toasts().join(' | ')}`);
-    check('...the card says it is not saved yet', KEPT.test(c.host.textContent), c.host.textContent.slice(-200));
+    check('...the card says it is not saved yet, and has no tick', KEPT.test(c.host.textContent) && !ticked(c.host), `${ticked(c.host)} ${c.host.textContent.slice(-200)}`);
     await p.comeBack();
     const puts = p.sent('/api/ai/flashcards/9', 'PUT');
     check('...and it is sent by itself, once, under its name, when the computer answers', puts.length === 1 && puts[0].name === mine[0]?.id && p.kept().length === 0,
         `${puts.length} sent, ${p.kept().length} kept`);
-    check('...after which the card no longer says it', !KEPT.test(c.host.textContent), c.host.textContent.slice(-200));
+    check('...after which the card no longer says it, and has its tick', !KEPT.test(c.host.textContent) && ticked(c.host), c.host.textContent.slice(-200));
     p.close();
 }
 {
