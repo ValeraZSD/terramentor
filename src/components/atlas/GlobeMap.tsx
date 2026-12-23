@@ -852,7 +852,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      * What is under the pointer: the country while it is closed, and once it is
      * open the topic, anywhere in its city and not only on its circle. A topic
      * a search found shows its circle in a closed country too, so its city
-     * answers for it there as well.
+     * answers for it there as well, and so does a stop's on a picked course.
      */
     const pick = useCallback((px: number, py: number): Hit | null => {
         const world = worldAt(px, py);
@@ -863,15 +863,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const country = p && live.current.cityMap?.get(p.region.id);
         const opening = (p && open.get(p.region.id)) ?? CLOSED;
         const isOpen = (country ? opening.ground : opening.circles) > 0.5;
-        const found = live.current.matches;
-        if (p && (isOpen || found)) {
+        const { matches: found, tracePlaces: stops } = live.current;
+        if (p && (isOpen || found || stops)) {
             // With no cities (still being built, or they could not be) the
             // nearest topic answers for the ground round it.
             const near = (x: Placed['topics'][number]) => x.u[0] * world[0] + x.u[1] * world[1] + x.u[2] * world[2];
             const id = country ? cityAt(country, world)
                 : p.topics.reduce((a, b) => (near(b) > near(a) ? b : a), p.topics[0])?.topic.id;
             const t = p.topics.find(x => x.topic.id === id);
-            if (t && (isOpen || found?.has(t.topic.id))) return { kind: 'topic', region: p.region, topic: t.topic };
+            if (t && (isOpen || found?.has(t.topic.id) || stops?.has(t.topic.id))) return { kind: 'topic', region: p.region, topic: t.topic };
         }
         // The ground under the pointer belongs to exactly one territory, or to
         // the sea — the same rule that drew it, asked at this one point.
@@ -1648,6 +1648,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const its = cities.get(land.id);
                 if (!its) continue;
                 const { open, lines } = its;
+                // Open for its circles alone: its cities are too small to draw.
+                if (open.borders <= 0.01 && open.ground <= 0.01) continue;
                 const country = cityMap.get(land.id);
                 const p = byRegion.get(land.id);
                 if (!country || !p || !land.loops.some(facesUs)) continue;
@@ -1962,13 +1964,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // Every place the route has been, a bead on the line. In the ink
             // of the line and not the topic's colour: the city under it wears
             // that colour, and a mark the colour of its ground is no mark. A
-            // cut takes the beads it undoes away with the old line.
+            // cut takes the beads it undoes away with the old line. The topic's
+            // own circle takes its place, unless a search has dimmed that one.
             const reached = Math.min(dirs.length, cut ? Math.max(landed, Math.round(cut.from)) : landed);
             for (let i = 0; i < reached; i++) {
                 const d = dirs[i], v = d ? view(d) : null;
                 if (!v || v[2] <= 0) continue;
                 const pt = project(v, cx, cy, R);
-                const inOpen = opened.get(traceAt.get(tracing.journey[i])?.regionId ?? -1)?.circles ?? 0;
+                const id = tracing.journey[i];
+                const inOpen = matched && !matched.has(id) ? 0 : opened.get(traceAt.get(id)?.regionId ?? -1)?.circles ?? 0;
                 const strength = (i < landed ? 1 : 1 - (cut?.p ?? 1)) * ramped(v[2], 0, LIMB_FADE) * (1 - inOpen);
                 if (strength < 0.01) continue;
                 for (const [r, colour] of [[JOURNEY_STOP_HALO, palette.lit], [JOURNEY_STOP_RADIUS, palette.ink]] as const) {

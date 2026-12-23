@@ -834,6 +834,25 @@ check('framing the course puts every step of the route on screen',
     const bare = stops.filter(p => !fullAt(small, p) && !underName(small, p));
     check('…in a frame too small for its cities as well', stops.length > 0 && fullCircles(small) > 0 && bare.length === 0,
         `${fullCircles(small)} full circles, ${bare.length} of ${stops.length} leg ends with neither a circle nor a name over them`);
+    // What shows as a topic answers as one, and what cannot be seen is not painted.
+    const deaf = fullOnes(small).filter(f => {
+        pointer('pointermove', f.disc.x, f.disc.y);
+        flush(2);
+        return card() !== 'topic';
+    });
+    check('…and each of those circles answers a hover with its topic', deaf.length === 0,
+        `${deaf.length} of ${fullCircles(small)} answer as something else`);
+    const unseen = small.fills.filter(f => f.a < 0.01).length;
+    check('…with no city painted that nobody can see', unseen === 0, `${unseen} of ${small.fills.length} fills`);
+    // A search dims the circles it did not find; the walk keeps its marks.
+    renderWith({ trace, matches: new Set([-1]) });
+    const searched = frameCourse();
+    const beads = searched.arcs.filter(a => a.f === INK);
+    const lost = inkOf(searched).flatMap(s => [s.pts[0], s.pts.at(-1)])
+        .filter(p => !beads.some(b => Math.hypot(b.x - p.x, b.y - p.y) < 2.5));
+    check('…and a search leaves the walk its marks', beads.length > 0 && lost.length === 0,
+        `${beads.length} marks, ${lost.length} leg ends without one`);
+    renderWith({ trace });
     resizeTo(900, 600);
     frameCourse();
 }
@@ -1751,6 +1770,11 @@ console.log('\n--- the planet draws what shows ---');
     };
     const one = outlines(atlas.regions);
     const two = outlines(atlas.regions.map(r => ({ ...r })));
+    // On this dark page the ground under a pointed-at circle goes deeper, never
+    // brighter: a proven circle is bright, and lost its contrast on a lit ground.
+    const wash = snapshot().fills.filter(f => f.rule === 'evenodd').at(-1);
+    check('a picked topic\'s city moves away from its circle', !!wash && wash.a < 1 && parseInt(wash.f.slice(1, 3), 16) < 0x40,
+        `washed with ${wash?.f} at ${wash?.a}`);
     check('a picked topic\'s city is outlined once, a fresh copy of the atlas or not', one === 1 && two === 1, `outlined ${one} times, then ${two}`);
     globalThis.__act(() => g.root.unmount());
     el4.remove();

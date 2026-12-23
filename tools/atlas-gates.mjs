@@ -1190,7 +1190,10 @@ if (colors && look && pages) {
         const marks = lands.flatMap(l => {
             const mine = l.who[0] === '#' ? proofColor(undefined, 'mastery', l.who, dark)
                 : proofColor(wheel.get(Number(l.who.slice(7))), 'course', '#0E7490', dark);
-            return [l.country, ...l.cities.values()].map(g => contrast(mine, g));
+            return [l.country, ...l.cities.values()].map(g => {
+                pointed.push(contrast(mine, washed(g)));
+                return contrast(mine, g);
+            });
         });
         // …and a course may carry the purest colour there is, in any hue.
         for (let i = 0; i < 72; i++) {
