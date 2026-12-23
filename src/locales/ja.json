@@ -4250,6 +4250,7 @@
   "This can take a little while. You can close this and come back.": "少し時間がかかることがあります。いったん閉じて、後で戻ってきても大丈夫です。",
   "This cannot be put back from here. Copy the text if you need it.": "ここからは元に戻せません。必要な場合はテキストをコピーしてください。",
   "This cannot be undone.": "この操作は元に戻せません。",
+  "This card has been deleted since, so that rating stays.": "このカードはその後削除されたため、その評価はそのまま残ります。",
   "This card is reported. Undo the report or edit the card first.": "このカードは報告済みです。先に報告を取り消すか、カードを編集してください。",
   "This card was edited after it was reported, so there is nothing to undo.": "このカードは報告後に編集されたため、取り消すものがありません。",
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "この評価の後にこのカードが再び復習されたため、評価を取り消せなくなりました。",

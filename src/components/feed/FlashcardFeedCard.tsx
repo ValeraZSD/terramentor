@@ -12,7 +12,8 @@ import FeedCardShell from './FeedCardShell';
 import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
-import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, retryOrNew, isStaleUndo, ReviewRating, UnsentRating } from '../../utils/srs';
+import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, retryOrNew, ReviewRating, UnsentRating } from '../../utils/srs';
+import { whyRatingStays } from '../flashcards/ratingStays';
 import { comesBackIn, gapInWords } from '../../utils/comesBack';
 import { useServerDown } from '../../hooks/useServerDown';
 import { RateLaterNote } from '../ConnectionLine';
@@ -187,11 +188,12 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             setRefocus(true);
         } catch (e: any) {
             if (await lostWithServer(e)) return;
-            if (isStaleUndo(e)) {
-                // Rated again since, here further down or on another device:
-                // that rating stands.
+            const stays = whyRatingStays(e);
+            if (stays) {
+                // Rated again since, here further down or on another device,
+                // or deleted there: this rating stands.
                 beforeRating.current = null;
-                addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
+                addToast('error', t("Couldn't undo that"), t(stays));
             } else {
                 addToast('error', t("Couldn't undo that"), e?.message);
             }
