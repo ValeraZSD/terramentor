@@ -915,7 +915,7 @@ export interface CoverSet extends CoverSetEdit {
     cardId: number;
     nodeId: number;
     projectId: number;
-    picture: { hash: string; name: string | null; w: number | null; h: number | null };
+    picture: { hash: string; name: string | null; w: number | null; h: number | null; credit?: PhotoCreditFields | null };
     cards: { id: number; n: number; name: string; reviews: number }[];
     /** The highest number the picture ever gave a part, removed ones included. */
     highest: number;
@@ -937,6 +937,8 @@ export interface FoundPicture {
     /** The archive's name. */
     source: string;
     credit: PhotoCreditFields;
+    /** False when it only mentions the words that were searched for. */
+    close: boolean;
 }
 
 export const api = {

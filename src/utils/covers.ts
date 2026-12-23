@@ -45,17 +45,17 @@ export const MAX_PICTURE_BYTES = 12 * 1024 * 1024;
 /** A label the app found on a picture (server/labelFinder.js): offered, never a cover until the learner takes it. */
 export interface FoundLabel { at: Box; name: string; /** False: a name read with doubt. */ sure: boolean }
 
-const areaOf = ([a, b, c, d]: Box) => Math.max(0, c - a) * Math.max(0, d - b);
-/** How much of `a` lies under `b`, from 0 to 1. */
-const shareUnder = (a: Box, b: Box) => areaOf([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]) / (areaOf(a) || 1);
-
 /** The found labels no cover lies on yet. */
 export const labelsLeft = (labels: FoundLabel[], shapes: Cover[]) => labels.filter(l => !shapes.some(s => shareUnder(l.at, s.at) > 0.5));
 
-/** The label a drawn box covers, when it covers exactly one. */
-export function labelUnder(labels: FoundLabel[], box: Box): FoundLabel | null {
-    const under = labels.filter(l => shareUnder(l.at, box) > 0.6);
-    return under.length === 1 ? under[0] : null;
+/**
+ * The covers with the found labels a box lies over, each as a piece of its own
+ * for `takeIn`: a box over "Left" and "Ventricle" is one part with both words.
+ * `before`: the covers as they were before the box, whose labels are theirs.
+ */
+export function withLabelsUnder(shapes: Cover[], labels: FoundLabel[], box: Box, before: Cover[], n: number): { shapes: Cover[]; under: FoundLabel[] } {
+    const under = labelsLeft(labels, before).filter(l => shareUnder(l.at, box) >= TAKEN_IN);
+    return { shapes: [...shapes, ...under.map((l, i): Cover => ({ n: n + i, kind: 'box', at: l.at, ...(l.name ? { name: l.name } : {}) }))], under };
 }
 
 /** The label a press at (x, y) means: the nearest one within reach, for a finger is wider than a word. Reach is in fractions too. */
@@ -114,6 +114,49 @@ export function drawnBox(drag: Box, w: number, h: number): Box | null {
     return [x0, y0, x1, y1];
 }
 
+const area = ([a, b, c, d]: Box) => Math.max(0, c - a) * Math.max(0, d - b);
+/** How much of `inner` lies under `outer`, 0 to 1. */
+export const shareUnder = (inner: Box, outer: Box) => area([Math.max(inner[0], outer[0]), Math.max(inner[1], outer[1]), Math.min(inner[2], outer[2]), Math.min(inner[3], outer[3])]) / (area(inner) || 1);
+/** A cover lying this far under a new one is meant to be a piece of it. */
+const TAKEN_IN = 0.6;
+
+/** Pieces of writing in the order they are read: by line, then along it. */
+export const inReadingOrder = <T extends { at: Box }>(list: T[]): T[] => [...list].sort((p, q) => {
+    const shared = Math.min(p.at[3], q.at[3]) - Math.max(p.at[1], q.at[1]);
+    return shared > 0.5 * Math.min(p.at[3] - p.at[1], q.at[3] - q.at[1]) ? p.at[0] - q.at[0] : p.at[1] - q.at[1];
+});
+
+/**
+ * A box drawn or stretched over other covers takes them in: "Superior" and
+ * "vena cava", found as two, are one part under one cover. Its name is theirs
+ * in reading order and its number the lowest that has a card (`saved`), so that
+ * card keeps its reviews. Null when it lies over none. `place`: a stretched
+ * cover's own place in `shapes`.
+ */
+export function takeIn(shapes: Cover[], at: Box, place: number | null, saved: ReadonlySet<number>): { shapes: Cover[]; place: number } | null {
+    const under = shapes.filter((s, i) => i !== place && shareUnder(s.at, at) >= TAKEN_IN);
+    if (!under.length) return null;
+    const pieces = inReadingOrder([...under, ...(place == null ? [] : [{ ...shapes[place], at }])]);
+    const numbers = new Set(pieces.map(s => s.n));
+    const own = [...numbers].filter(n => saved.has(n));
+    const n = Math.min(...(own.length ? own : numbers));
+    const names = [...new Set(pieces.map(s => nameOfCover(shapes, s.n).trim()).filter(Boolean))];
+    const joined: Cover = {
+        n, kind: 'box',
+        at: [Math.min(at[0], ...pieces.map(s => s.at[0])), Math.min(at[1], ...pieces.map(s => s.at[1])), Math.max(at[2], ...pieces.map(s => s.at[2])), Math.max(at[3], ...pieces.map(s => s.at[3]))],
+        name: names.join(' ').slice(0, COVER_NAME_MAX),
+    };
+    const first = shapes.findIndex((s, i) => i === place || under.includes(s));
+    const out: Cover[] = [];
+    shapes.forEach((s, i) => {
+        if (i === first) out.push(joined);
+        else if (i === place || under.includes(s)) return;
+        // A part of several covers stays one part, under its new number.
+        else out.push(numbers.has(s.n) ? { ...s, n, name: joined.name } : s);
+    });
+    return { shapes: out, place: out.indexOf(joined) };
+}
+
 /** Each part's place in the list, from 1: what the learner sees as its number. */
 export const partOrder = (shapes: Cover[]) => new Map(coverParts(shapes).map((p, i) => [p.n, i + 1]));
 
@@ -126,20 +169,4 @@ export function coverParts(shapes: Cover[]): { n: number; name: string }[] {
         else if (!row.name && s.name) row.name = s.name;
     }
     return out;
-}
-
-/** Does `name` fit on a cover this many px large, in small text? */
-export function nameFits(name: string, w: number, h: number): boolean {
-    const words = name.split(/\s+/).filter(Boolean);
-    if (!words.length) return false;
-    // A letter's width at 12px; wide scripts take about twice that.
-    const width = (s: string) => [...s].reduce((sum, ch) => sum + (/[\u1100-\uffef]/.test(ch) ? 12.5 : 6.8), 0);
-    const room = w - 6;
-    let lines = 1, used = 0;
-    for (const word of words) {
-        const own = width(word);
-        if (own > room) return false;
-        if (used && used + 6.8 / 2 + own > room) { lines++; used = own; } else used += (used ? 3.4 : 0) + own;
-    }
-    return lines * 14 <= h;
 }

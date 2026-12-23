@@ -20,6 +20,8 @@ export interface PictureSearch {
     labels: Record<string, FoundLabel[] | null>;
     /** What the archive was asked, and whether a model put the words that way. */
     asked?: { searches: string[]; written: boolean };
+    /** Pictures were found, and the archive handed over none of them. */
+    lost?: boolean;
 }
 
 /**
@@ -52,6 +54,20 @@ export default function FindPictures({ nodeId, search, onSearch }: {
         });
     };
     const uncounted = search.pictures.some(p => !(p.id in search.labels));
+    const unlabelled = search.pictures.length > 0 && search.pictures.every(p => search.labels[p.id]?.length === 0);
+
+    // A picture the archive does not hand over leaves the list, once every other one is there:
+    // the list then moves one time, not under a finger again and again.
+    const settled = useRef(new Map<string, boolean>());
+    const settle = (id: string, shown: boolean) => {
+        settled.current.set(id, shown);
+        const gone = search.pictures.filter(p => settled.current.get(p.id) === false).map(p => p.id);
+        if (!gone.length || !search.pictures.every(p => settled.current.has(p.id))) return;
+        onSearch(was => ({
+            ...was, pictures: was.pictures.filter(p => !gone.includes(p.id)), picked: was.picked.filter(id => !gone.includes(id)),
+            lost: was.pictures.every(p => gone.includes(p.id)),
+        }));
+    };
 
     const look = async (e: FormEvent) => {
         e.preventDefault();
@@ -62,7 +78,7 @@ export default function FindPictures({ nodeId, search, onSearch }: {
         asked.current = mine;
         counting.current?.stop.abort();
         counting.current = null;
-        onSearch(was => ({ ...was, state: 'looking', problem: undefined, pictures: [], picked: [], labels: {}, asked: undefined }));
+        onSearch(was => ({ ...was, state: 'looking', problem: undefined, pictures: [], picked: [], labels: {}, asked: undefined, lost: false }));
         try {
             const { pictures, ...how } = await api.findPictures(nodeId, words, mine.signal);
             if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'done', pictures, asked: how }));
@@ -73,6 +89,13 @@ export default function FindPictures({ nodeId, search, onSearch }: {
     const toggle = (id: string) => onSearch(was => ({
         ...was, picked: was.picked.includes(id) ? was.picked.filter(x => x !== id) : [...was.picked, id],
     }));
+
+    const loose = search.pictures.filter(p => !p.close);
+    const list = (pictures: FoundPicture[], label: string) => pictures.length > 0 && (
+        <ul className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(max(9.5rem, 22%), 1fr))' }} aria-label={label}>
+            {pictures.map(p => <Tile key={p.id} picture={p} labels={search.labels[p.id]?.length} chosen={search.picked.includes(p.id)} onPress={() => toggle(p.id)} onSettled={shown => { if (shown) count(p.id); settle(p.id, shown); }} />)}
+        </ul>
+    );
 
     return (
         <section className="space-y-4">
@@ -108,7 +131,9 @@ export default function FindPictures({ nodeId, search, onSearch }: {
                 </p>
             )}
             {search.state === 'done' && !search.pictures.length && (
-                <p role="status" className="text-body text-secondary">{t("No picture found. Try fewer words, or other ones.")}</p>
+                <p role="status" className="text-body text-secondary">{search.lost
+                    ? t("The archive did not hand over these pictures. Search again in a minute.")
+                    : t("No picture found. Try fewer words, or other ones.")}</p>
             )}
             {search.pictures.length > 0 && (
                 <>
@@ -116,23 +141,24 @@ export default function FindPictures({ nodeId, search, onSearch }: {
                     {t("Choose one or more to cover.")}
                     {uncounted && <span className="flex items-center gap-1.5 text-help text-muted"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Counting the labels…")}</span>}
                 </p>
-                <ul className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(max(9.5rem, 22%), 1fr))' }} aria-label={t("Pictures found")}>
-                    {search.pictures.map(p => <Tile key={p.id} picture={p} labels={search.labels[p.id]?.length} chosen={search.picked.includes(p.id)} onPress={() => toggle(p.id)} onSeen={shown => (shown ? count(p.id) : onSearch(was => ({ ...was, labels: { ...was.labels, [p.id]: null } })))} />)}
-                </ul>
+                {unlabelled && <p className="text-body text-secondary">{t("None of these has labels. You can still cover any part of one by hand, or try other words.")}</p>}
+                {list(search.pictures.filter(p => p.close), t("Pictures found"))}
+                {loose.length > 0 && <p className="text-body text-secondary">{t("These only mention your words. Other words may find better ones.")}</p>}
+                {list(loose, t("Pictures that only mention your words"))}
                 </>
             )}
         </section>
     );
 }
 
-function Tile({ picture, labels, chosen, onPress, onSeen }: {
+function Tile({ picture, labels, chosen, onPress, onSettled }: {
     picture: FoundPicture;
     /** How many labels it has; undefined until they are counted. */
     labels: number | undefined;
     chosen: boolean;
     onPress: () => void;
     /** The picture is on the screen, or cannot be shown. */
-    onSeen: (shown: boolean) => void;
+    onSettled: (shown: boolean) => void;
 }) {
     const { t } = useTranslation();
     const [state, setState] = useState<'loading' | 'shown' | 'failed'>('loading');
@@ -161,8 +187,8 @@ function Tile({ picture, labels, chosen, onPress, onSeen }: {
                                 src={api.foundPictureUrl(picture.id)}
                                 alt=""
                                 draggable={false}
-                                onLoad={() => { setState('shown'); onSeen(true); }}
-                                onError={() => { setState('failed'); onSeen(false); }}
+                                onLoad={() => { setState('shown'); onSettled(true); }}
+                                onError={() => { setState('failed'); onSettled(false); }}
                                 className={cx('absolute inset-0 h-full w-full object-contain p-1', state === 'loading' && 'opacity-0')}
                             />
                         </>
@@ -175,7 +201,7 @@ function Tile({ picture, labels, chosen, onPress, onSeen }: {
             </button>
             <div id={creditId}>
                 {/* Its line is there from the start, so the pictures below do not move when the count comes. */}
-                <p className="min-h-[1lh] text-help font-medium text-secondary">{labels === undefined ? null : labels ? t("{{count}} labels", { count: labels }) : t("No names to cover")}</p>
+                <p className="min-h-[1lh] text-help font-medium text-secondary">{labels === undefined ? null : labels ? t("{{count}} labels", { count: labels }) : t("No labels")}</p>
                 <p dir="auto" title={credit} className="line-clamp-2 text-help text-muted [overflow-wrap:anywhere]">{credit}</p>
             </div>
         </li>

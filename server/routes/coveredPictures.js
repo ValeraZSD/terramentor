@@ -16,7 +16,8 @@ import { errorBody, keyed, sendError } from '../clientError.js';
 const app = routeTable('coveredPictures');
 
 let topic = null;
-const topicStmt = () => (topic ??= db.prepare('SELECT project_id FROM live_nodes nodes WHERE id = ?'));
+const topicStmt = () => (topic ??= db.prepare(`SELECT nodes.project_id, p.name AS course, up.title AS section FROM live_nodes nodes
+    JOIN live_projects p ON p.id = nodes.project_id LEFT JOIN live_nodes up ON up.id = nodes.parent_id WHERE nodes.id = ?`));
 
 const upload = multer({
     storage: multer.memoryStorage(),
@@ -74,8 +75,8 @@ app.post('/api/covered-pictures/find', async (req, res) => {
     res.on('close', () => gone.abort());
     try {
         const node = Number(req.body?.nodeId);
-        const course = Number.isSafeInteger(node) ? topicStmt().get(node)?.project_id : null;
-        res.json(await findPictures(req.body?.words, { language: getProjectLanguage(course)?.code ?? 'en', nodeId: course ? node : null, signal: gone.signal }));
+        const at = Number.isSafeInteger(node) ? topicStmt().get(node) : null;
+        res.json(await findPictures(req.body?.words, { language: getProjectLanguage(at?.project_id)?.code ?? 'en', nodeId: at ? node : null, about: [at?.course, at?.section], signal: gone.signal }));
     } catch (err) { if (!gone.signal.aborted) sendError(res, err); }
 });
 

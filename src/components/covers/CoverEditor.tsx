@@ -19,12 +19,13 @@ import { Field, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { COVER_NAME_MAX, coverParts, labelsLeft, labelUnder, nextCoverNumber, type Box, type Cover, type FoundLabel, type NewPicture } from '../../utils/covers';
+import { COVER_NAME_MAX, coverParts, labelsLeft, nextCoverNumber, shareUnder, takeIn, withLabelsUnder, type Box, type Cover, type FoundLabel, type NewPicture } from '../../utils/covers';
 import { openFound } from '../../utils/openPicture';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import CoverPictureStep from './CoverPictureStep';
 import type { PictureSearch } from './FindPictures';
 import CoverStage from './CoverStage';
+import { PhotoCredit } from '../TopicPhoto';
 
 /** From this width the list stands beside the picture, in rem. */
 const SIDE_REM = 46;
@@ -81,6 +82,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     /** The parts whose name was read off the picture with doubt and not looked at since. */
     const [unsure, setUnsure] = useState<ReadonlySet<number>>(new Set());
     const [namesRead, setNamesRead] = useState(false);
+    /** Found labels whose cover was taken away: not wanted, so not offered again. A press on one still covers it. */
+    const [declined, setDeclined] = useState<ReadonlySet<FoundLabel>>(new Set());
     const [busy, setBusy] = useState(false);
     const fields = useRef(new Map<number, HTMLInputElement>());
     /** The part whose name field takes focus once its row is drawn. */
@@ -165,6 +168,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setNote('');
         setUnsure(new Set());
         setNamesRead(false);
+        setDeclined(new Set());
     };
     const otherPicture = async () => {
         if (shapes.length && !(await showConfirm({
@@ -202,6 +206,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     /** A phone on its side: the picture takes the height, and the buttons stand under the list. */
     const low = useMediaQuery('(max-height: 30rem)') && side;
 
+    /** The numbers that have a card, with its reviews. */
+    const saved = useMemo(() => new Set(set?.cards.map(c => c.n)), [set]);
     const remember = () => setPast(p => [...p.slice(-99), shapes]);
     const undo = () => {
         // A drag given up halfway (a second finger, a corner that became a new box) left a step that changes nothing.
@@ -214,23 +220,53 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setShapes(withNamesOf(past[at], shapes));
         setChosen(null);
     };
-    const left = useMemo(() => labelsLeft(labels ?? [], shapes), [labels, shapes]);
-    /** New covers, each with the name read under it, if one was. */
-    const cover = (boxes: { at: Box; label: FoundLabel | null }[], typing: boolean) => {
+    const bare = useMemo(() => labelsLeft(labels ?? [], shapes), [labels, shapes]);
+    /** The labels to offer: not one whose cover was taken away. */
+    const left = bare.filter(l => !declined.has(l));
+    const freeNumber = () => nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flat().map(s => s.n)]);
+    /** Undo gives a number free again, and a joined part drops one: the doubt about its old name goes with it. */
+    const doubt = (old: number[], now: number[]) => setUnsure(was => new Set([...[...was].filter(n => !old.includes(n)), ...now]));
+    /** Found labels covered, each with the name read there, if one was. */
+    const coverLabels = (found: FoundLabel[], typing: boolean) => {
         remember();
-        let n = nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flat().map(s => s.n)]);
-        const made = boxes.map(({ at, label }): Cover => ({ n: n++, kind: 'box', at, ...(label?.name ? { name: label.name } : {}) }));
+        const first = freeNumber();
+        const made = found.map(({ at, name }, i): Cover => ({ n: first + i, kind: 'box', at, ...(name ? { name } : {}) }));
         setShapes([...shapes, ...made]);
         if (made.some(s => s.name)) setNamesRead(true);
-        // Undo gives a number free again, and the doubt about its old name with it.
-        const doubted = new Set(made.filter((s, i) => s.name && !boxes[i].label!.sure).map(s => s.n));
-        setUnsure(was => new Set([...[...was].filter(x => !made.some(s => s.n === x)), ...doubted]));
+        doubt(made.map(s => s.n), made.filter((s, i) => s.name && !found[i].sure).map(s => s.n));
         setChosen(made.length === 1 ? shapes.length : null);
-        if (typing && made.length === 1 && !made[0].name) setTypeIn(made[0].n);
+        if (typing && made.length === 1 && !made[0].name) setTypeIn(first);
     };
-    const looked = (n: number) => { if (unsure.has(n)) setUnsure(new Set([...unsure].filter(x => x !== n))); };
+    /** A box takes in the covers and the found labels under it. False when it lies over none. */
+    const joinUnder = (at: Box, place: number | null, before: Cover[], typing: boolean) => {
+        const all = withLabelsUnder(shapes, labels ?? [], at, before, freeNumber());
+        const joined = takeIn(all.shapes, at, place, saved);
+        if (!joined) return false;
+        const { n, name } = joined.shapes[joined.place];
+        const kept = new Set(joined.shapes.map(s => s.n)), gone = all.shapes.map(s => s.n).filter(x => x === n || !kept.has(x));
+        setShapes(joined.shapes);
+        setChosen(joined.place);
+        if (all.under.some(l => l.name)) setNamesRead(true);
+        doubt(gone, gone.some(x => unsure.has(x)) || all.under.some(l => l.name && !l.sure) ? [n] : []);
+        if (typing && !name) setTypeIn(n);
+        return true;
+    };
+    /** `drawn`: by hand, so it takes in what is under it. The button's box lands wherever the middle is. */
+    const add = (at: Box, typing: boolean, drawn: boolean) => {
+        remember();
+        if (drawn && joinUnder(at, null, shapes, typing)) return;
+        const n = freeNumber();
+        setShapes([...shapes, { n, kind: 'box', at }]);
+        doubt([n], []);
+        setChosen(shapes.length);
+        if (typing) setTypeIn(n);
+    };
+    const stretched = (i: number) => { if (shapes[i]) joinUnder(shapes[i].at, i, past[past.length - 1] ?? shapes, false); };
+    const looked = (n: number) => { if (unsure.has(n)) doubt([n], []); };
     const removePart = (n: number) => {
         remember();
+        const under = (labels ?? []).filter(l => shapes.some(s => s.n === n && shareUnder(l.at, s.at) > 0.5));
+        if (under.length) setDeclined(was => new Set([...was, ...under]));
         setShapes(shapes.filter(s => s.n !== n));
         setChosen(null);
     };
@@ -267,10 +303,10 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setBusy(true);
         try {
             const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
-            const saved = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, data);
-            const ids = new Set(saved.cards.map(c => c.id));
+            const now = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, data);
+            const ids = new Set(now.cards.map(c => c.id));
             // The cards are saved: a list that cannot be read back now is read when the screen is next opened.
-            const cards = await api.getFlashcards(saved.nodeId).then(all => all.filter(c => ids.has(c.id)), () => [] as Flashcard[]);
+            const cards = await api.getFlashcards(now.nodeId).then(all => all.filter(c => ids.has(c.id)), () => [] as Flashcard[]);
             const gone = set ? set.cards.filter(c => !ids.has(c.id)).map(c => c.id) : [];
             onSaved(cards);
             if (gone.length) onDeleted?.(gone);
@@ -282,6 +318,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     };
     const shown = set ? { src: `/api/media/${set.picture.hash}`, w: set.picture.w || 4, h: set.picture.h || 3 } : picture;
 
+    const credit = set ? set.picture.credit : picture?.credit;
     const list = (
         <div className="space-y-4 p-4">
             {parts.length === 0 && (
@@ -294,7 +331,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             {picture && labels === null ? (
                 <p role="status" className="flex h-9 items-center gap-2 text-body text-secondary"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Looking for labels…")}</p>
             ) : left.length > 0 && (
-                <Button block onClick={() => { cover(left.map(label => ({ at: label.at, label })), false); dialogRef.current?.focus(); }}>
+                <Button block onClick={() => { coverLabels(left, false); dialogRef.current?.focus(); }}>
                     {parts.length ? t("Cover the other {{count}} labels", { count: left.length }) : t("Cover all {{count}} labels", { count: left.length })}
                 </Button>
             )}
@@ -345,6 +382,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                     </Field>
                 </div>
             )}
+            {credit && <div className="break-words border-t border-line pt-3 text-help text-muted" dir="auto"><PhotoCredit photo={credit} onPage /></div>}
         </div>
     );
 
@@ -407,14 +445,15 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                         key={shown.src}
                                         {...shown}
                                         shapes={shapes}
-                                        labels={left}
+                                        labels={bare}
                                         chosen={chosen}
                                         canUndo={past.length > 0}
                                         onChoose={setChosen}
-                                        onLabel={(label, typing) => cover([{ at: label.at, label }], typing)}
-                                        onAdd={(at, typing) => cover([{ at, label: labelUnder(left, at) }], typing)}
+                                        onLabel={(label, typing) => coverLabels([label], typing)}
+                                        onAdd={add}
                                         onStart={remember}
                                         onShape={(i, s) => setShapes(all => all.map((x, k) => (k === i ? s : x)))}
+                                        onShaped={stretched}
                                         onRemove={i => removePart(shapes[i].n)}
                                         onUndo={undo}
                                         onName={i => setTypeIn(shapes[i].n)}

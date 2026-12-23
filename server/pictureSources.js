@@ -76,6 +76,8 @@ export const SOURCES = [commons];
 
 /** Pictures one search shows. */
 export const PICTURES_SHOWN = 12;
+/** With this many that fit, those that only mention the words are left out. */
+const ENOUGH = 4;
 const WORDS_MAX = 120;
 /** A found picture is kept in memory this long after it was last asked for. */
 const KEEP_MS = 60 * 60 * 1000;
@@ -106,8 +108,57 @@ export function searchWords(raw) {
 /** The words a file's name would start with: "The heart diagram" to "heart diagram". */
 const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|le|la|les|el|los|las|il)\s+(?=\S)|^l['’]/iu, '') || words;
 
-/** Words that already say what kind of picture is meant. */
+/** Words that say what kind of picture is meant, not what is on it. */
 const PICTURE_WORD = /\b(diagrams?|maps?|charts?|schemes?|schematics?|drawings?|illustrations?|labell?ed|labels?|anatomy|cross[ -]sections?|photos?|photographs?|paintings?|posters?|plans?)\b/i;
+/** A sign for a thing, not a drawing of it. */
+const SIGN = /\b(icons?|logos?|symbols?|emojis?|noun project|clip ?art|awesome)\b/i;
+const SMALL_WORDS = new Set(('the an of in on at by to for from with and or its how what parts structure de het een van en der die das den dem und im am le la les du des et un une el los las '
+    + 'il lo gli di del della e y o i a').split(' '));
+/** The words of a text, small and without their accents: "Het Oog" to het, oog. */
+const wordsOf = (text) => String(text ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+/** One and the same word, in one or in several. */
+const sameWord = (a, b) => a === b || [[a, b], [b, a]].some(([one, more]) => more === `${one}s` || more === `${one}es` || (one.endsWith('y') && more === `${one.slice(0, -1)}ies`));
+
+/**
+ * How well a picture fits what was searched for, by its name, description and
+ * categories: `share` of the words that say what is on it found anywhere there,
+ * `named` of them in its name. An archive finds a word anywhere on a picture's
+ * page, so "integration by substitution" brings a clean room for satellites.
+ */
+export function fitOf(c, searches) {
+    const name = wordsOf(c.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '')), text = wordsOf(`${c.description ?? ''} ${(c.categories ?? []).join(' ')}`);
+    // Scripts written without spaces are one long word: there a part of it counts.
+    const has = (list, w) => list.some(x => sameWord(x, w) || (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(w) && x.includes(w)));
+    let best = { share: 0, named: 0 };
+    for (const search of searches) {
+        const all = wordsOf(search), telling = all.filter(w => !SMALL_WORDS.has(w) && !PICTURE_WORD.test(w));
+        const wanted = telling.length ? telling : all;
+        if (!wanted.length) continue;
+        const named = wanted.filter(w => has(name, w)).length / wanted.length;
+        const share = wanted.filter(w => has(name, w) || has(text, w)).length / wanted.length;
+        if (share > best.share || (share === best.share && named > best.named)) best = { share, named };
+    }
+    return best;
+}
+
+/**
+ * The search's answers by how well they fit. `close` is false for one that has
+ * half of the words or less: it only mentions them somewhere. Among the others
+ * a name that says the words goes first, then a picture from the course's own
+ * field (`about`: its titles), then a drawing, unless a photo was asked for.
+ */
+export function closestFirst(list, searches, about = []) {
+    const asked = new Set(searches.flatMap(wordsOf));
+    const photo = searches.some(s => /\b(photo\w*|paintings?)\b/i.test(s));
+    const field = about.flatMap(wordsOf).filter(w => w.length > 3 && !SMALL_WORDS.has(w) && !asked.has(w));
+    return list.map((c, i) => {
+        const { share, named } = fitOf(c, searches);
+        const own = wordsOf(`${c.title} ${c.description ?? ''} ${(c.categories ?? []).join(' ')}`);
+        const title = c.title.replace(/[_-]/g, ' ');
+        const points = named + (field.some(w => own.some(x => sameWord(x, w))) ? 0.25 : 0) + (!photo && !SIGN.test(title) && (c.drawing || PICTURE_WORD.test(title)) ? 0.5 : 0);
+        return { c: { ...c, close: share > 0.5 }, i, points };
+    }).sort((a, b) => Number(b.c.close) - Number(a.c.close) || b.points - a.points || a.i - b.i).map(x => x.c);
+}
 
 /** What is searched for without a model: the words, and first the words with "diagram" when they name only a thing. */
 export const plainSearches = (words) => (PICTURE_WORD.test(words) ? [words] : [`${words} diagram`, words]);
@@ -178,7 +229,7 @@ const creditOf = (c) => ({ author: c.author ?? null, licence: c.licence.name, li
 /** What the page is told of a found picture. */
 const shown = (id, f, language) => ({
     id, name: nameOf(f.candidate.title, language), width: f.candidate.width, height: f.candidate.height,
-    source: f.source.name, credit: creditOf(f.candidate),
+    source: f.source.name, credit: creditOf(f.candidate), close: f.candidate.close,
 });
 
 const ask = (signal) => ({ signal, stats: { requests: 0, waited: 0 } });
@@ -192,11 +243,12 @@ const settle = (err) => {
 };
 
 /**
- * Pictures for the learner's words, from every source, best first: `pictures`,
- * the `searches` made for them, and `written`, whether a model wrote those.
- * Throws a sentence to show.
+ * Pictures for the learner's words, from every source, best first: `pictures`
+ * (`close` is false for one that only mentions the words), the `searches` made
+ * for them, and `written`, whether a model wrote those. `about` holds the titles
+ * the topic stands under, to rank by. Throws a sentence to show.
  */
-export async function findPictures(raw, { language = 'en', nodeId = null, signal } = {}) {
+export async function findPictures(raw, { language = 'en', nodeId = null, about = [], signal } = {}) {
     const words = searchWords(raw);
     if (!words) throw statusError(400, 'Type what the picture should show.');
     sweep();
@@ -208,7 +260,9 @@ export async function findPictures(raw, { language = 'en', nodeId = null, signal
         const failed = lists.find(l => l.status === 'rejected');
         if (failed) settle(failed.reason);
     }
-    const pictures = usefulFirst(oneOfEach(good, language), `${words} ${searches.join(' ')}`, language).slice(0, PICTURES_SHOWN).map(({ from, ...candidate }) => {
+    const ranked = usefulFirst(oneOfEach(closestFirst(good, [words, ...searches], about), language), `${words} ${searches.join(' ')}`, language);
+    const close = ranked.filter(c => c.close);
+    const pictures = [...close, ...(close.length < ENOUGH ? ranked.filter(c => !c.close) : [])].slice(0, PICTURES_SHOWN).map(({ from, ...candidate }) => {
         const id = randomUUID();
         const f = { candidate, source: from, file: null, at: Date.now(), pending: null, labels: null };
         found.set(id, f);

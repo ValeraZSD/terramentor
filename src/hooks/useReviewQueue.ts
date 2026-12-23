@@ -53,6 +53,10 @@ export interface ReviewQueue {
     index: number;
     flipped: boolean;
     reviewedCount: number;
+    /** Which card of the run this is: those answered at least once, and the one on screen when it is new. */
+    place: number;
+    /** How far the run is, 0 to `total`: a card still coming back counts for half, so every answer moves it. */
+    progress: number;
     /** Whether the card at this place is done with for the session. */
     isReviewed: (index: number) => boolean;
     total: number;
@@ -349,6 +353,8 @@ export function useReviewQueue(total: number): ReviewQueue {
         flipped,
         setFlipped,
         reviewedCount: reviewed.size,
+        place: Math.min(total, reviewed.size + pending.size + (reviewed.has(index) || pending.has(index) ? 0 : 1)),
+        progress: reviewed.size + pending.size / 2,
         isReviewed: (i: number) => reviewed.has(i),
         total,
         // A card still on a ladder has not left the session, so a session with
