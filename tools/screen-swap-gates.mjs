@@ -534,6 +534,8 @@ console.log('\n--- the app is wired to it ---');
     const api = src('src/api.ts');
     check('every request goes through the read counter, with its full address',
         /return trackRead\(sendRequest<T>\(url, options\), options\?\.method, `\$\{BASE\}\$\{url\}`\)/.test(api) && /const BASE = '\/api'/.test(api));
+    check('both placeholders of a screen still downloading say so, for the start to wait on',
+        /RouteFallback = \(\) => <div [^>]*data-code-loading/.test(app) && /<Suspense fallback=\{pending \?\? <div [^>]*data-code-loading/.test(src('src/components/RouteChunk.tsx')));
     check('the app starts hidden until its first screen is whole', /revealFirstScreen\(\)/.test(src('src/main.tsx')));
     const css = src('src/index.css');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);
