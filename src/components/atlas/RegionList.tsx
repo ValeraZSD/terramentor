@@ -12,7 +12,10 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import OwnLine from '../ui/OwnLine';
 
 interface Props {
+    /** Whole, whatever the search found in them: the count and the colour are the region's. */
     regions: AtlasRegion[];
+    /** The topics a search found, or null with none: only these are listed. */
+    matches: Set<number> | null;
     selectedId: number | null;
     onSelect: (id: number | null) => void;
     dark: boolean;
@@ -178,7 +181,7 @@ const explored = (r: AtlasRegion) => r.mastery.proven + r.mastery.learning > 0;
  * makes this list the map's key), the name, and the count — proven of all in
  * explored land, the size alone where nothing is proven to count.
  */
-export default function RegionList({ regions, selectedId, onSelect, dark, accent, colorMode, hues, onRename, onResetName }: Props) {
+export default function RegionList({ regions, matches, selectedId, onSelect, dark, accent, colorMode, hues, onRename, onResetName }: Props) {
     const { t: tr } = useTranslation();
     const num = useNumberFormat();
     const openProjectNode = useStore(s => s.openProjectNode);
@@ -244,7 +247,7 @@ export default function RegionList({ regions, selectedId, onSelect, dark, accent
                             ))}
                         </RegionName>
                         <ul>
-                            {region.topics.map(t => (
+                            {region.topics.filter(t => !matches || matches.has(t.id)).map(t => (
                                 <li key={t.id}>
                                     <TopicRow topic={t} detail={t.projectName} onOpen={() => openProjectNode(t.projectId, t.id)} />
                                 </li>

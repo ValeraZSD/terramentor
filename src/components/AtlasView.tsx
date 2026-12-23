@@ -311,22 +311,6 @@ export default function AtlasView() {
 
     const q = query.trim().toLowerCase();
 
-    // Filtering is on the whole library, so a search matches a topic buried in a
-    // region whose name says nothing about it — which is most of them.
-    const regions = useMemo(() => {
-        if (!data) return [];
-        if (!q) return data.regions;
-        return data.regions
-            .map(r => {
-                const hitsLabel = r.label.toLowerCase().includes(q);
-                const topics = r.topics.filter(t =>
-                    t.title.toLowerCase().includes(q) || t.projectName.toLowerCase().includes(q));
-                if (!hitsLabel && topics.length === 0) return null;
-                return hitsLabel ? r : { ...r, topics };
-            })
-            .filter((r): r is NonNullable<typeof r> => r !== null);
-    }, [data, q]);
-
     // The map keeps every region drawn and highlights the hits instead of
     // filtering: a map that deletes everything you didn't search for stops
     // being a map, and "where is this in the library" is the question.
@@ -343,6 +327,13 @@ export default function AtlasView() {
         }
         return ids;
     }, [data, q]);
+
+    // The index lists the regions a search found something in: on the whole
+    // library, so it finds a topic buried in a region whose name says nothing
+    // about it, which is most of them.
+    const regions = useMemo(
+        () => (data?.regions ?? []).filter(r => !matches || r.topics.some(t => matches.has(t.id))),
+        [data, matches]);
 
     // ---- tracing a course ----------------------------------------------------
     // Derived from the drawn regions, not fetched: the map already holds
@@ -871,6 +862,7 @@ export default function AtlasView() {
                     {!query.trim() && <StudyNext next={data.next} regions={data.regions} />}
                     <RegionList
                         regions={regions}
+                        matches={matches}
                         selectedId={selectedId}
                         onSelect={selectFromList}
                         dark={dark}
