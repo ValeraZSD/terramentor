@@ -27,6 +27,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 
 const scratch = mkdtempSync(join(tmpdir(), 'setting-changes-gates-'));
@@ -910,6 +911,23 @@ ok('...claimed twice, the app says so beside it', r.last?.content.endsWith(CARD)
         && under(card('A'), 'On.\n\n```card\nfront: A\n```').endsWith(card('A')));
     ok('one the second answer left open does not take it in', kinds(under(card('A'), 'On.\n\n```outline\ncourse: 1\nadd: top | A')) === js(['outline', 'card']));
     ok('what the page would not draw is no box', kinds('```link\ntopic: search links\nurl: https://x.org\n```\n```remember\none\ntwo\n```\n```card\nfront: A\nback: B\n```') === '[]');
+    // Judged by the page's own reader.
+    const { build } = await import('esbuild');
+    const out = join(scratch, 'writes.mjs');
+    await build({ entryPoints: [fileURLToPath(new URL('../src/utils/assistantWrites.ts', import.meta.url))], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
+    const page = await import(pathToFileURL(out).href);
+    const cards = (t) => page.splitWriteBlocks(t, false).cards.map(c => c.front);
+    const broken = ['```remember\na\nb', '```link\nurl: https://x.org', '```card\ntopic: 1:1\nfront: Junk', '```outline\ncourse: 1\nadd: top | A'];
+    ok('...nor a half-written one: the page draws the card that was kept, and only that', broken.every(b => js(cards(under(card('A'), `On.\n\n${b}`))) === js(['A'])), js(broken.map(b => cards(under(card('A'), `On.\n\n${b}`)))));
+    const FULL = {
+        card: 'topic: 1:1\nfront: A\nback: B', link: 'topic: 1:1\nurl: https://x.org', outline: 'course: 1\nadd: top | A', report: 'kind: bug\ntitle: It broke',
+        course: 'name: Birds', short: 'name: Birds\nfrom: page.pdf\ntopics:\n- One\n- Two\n- Three', save: 'file: 3\nto: 1:1', remember: 'I study at night.', topic: 'topic: 1:1\ntitle: New name', project: 'project: 1\nname: Birds',
+        wrong: 'item: card:3\nreason: wrong',
+    };
+    const HALF = { card: 'topic: 1:1\nfront: A\nback:', link: 'topic: 1:1\nurl: a b', outline: 'add: top | A', report: 'title: It broke', course: 'icon: bird', short: 'name: Birds\nfrom: x\ntopics:\n- One', save: 'to: 1:1', remember: 'a\nb', topic: 'topic: 1:1', project: 'project: 1', wrong: 'reason: wrong' };
+    const drawn = (t) => Object.entries(page.splitWriteBlocks(t, false)).some(([k, v]) => k !== 'body' && Array.isArray(v) && v.length > 0);
+    const differ = [FULL, HALF].flatMap(set => Object.entries(set).filter(([k, v]) => { const t = `\`\`\`${k}\n${v}\n\`\`\``; return drawn(t) !== (set === FULL) || boxesIn(t).length !== (set === FULL ? 1 : 0); }).map(([k]) => `${set === FULL ? 'whole' : 'half'} ${k}`));
+    ok('every kind of box is one here when the page draws it, and none when it does not', differ.length === 0, js(differ));
     const { text, place } = withBoxesOf(card('A'), `On.\n\n${card('A')}\n\nThen this.`);
     ok('...and a place after a box that went is still at its words', text.slice(place(`On.\n\n${card('A')}\n\n`.length)).startsWith('Then this.'), js(text));
     const t = Date.now();

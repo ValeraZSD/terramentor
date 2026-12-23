@@ -63,19 +63,28 @@ export const changedSomething = (calls, text) => calls.some(c => c.change) || se
 /** The opening line of a block the page draws as a box of its own with a press, and its end: read as src/utils/assistantWrites.ts reads them. */
 const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
 const BOX_CLOSES = /```[ \t]*(?=\n|$)/g;
-/** What a box needs before the page draws it, where a model often leaves it out. */
-const TOPIC = /^[ \t]*topic[ \t]*:[ \t]*\d+[ \t]*:[ \t]*\d+[ \t]*$/im;
-const DRAWN = {
-    card: (t) => TOPIC.test(t) && /^[ \t]*front[ \t]*:/im.test(t) && /^[ \t]*back[ \t]*:/im.test(t),
-    link: (t) => TOPIC.test(t) && /^[ \t]*(?:url|link|page)[ \t]*:[ \t]*\S/im.test(t),
-    remember: (t) => /\S/.test(t) && !t.trim().includes('\n'),
+/** The lines a block needs before the page draws it, where a model often leaves one out. */
+const says = (names, value = '\\S') => new RegExp(`^[ \\t]*(?:[-*][ \\t]+)?(?:${names})[ \\t]*:[ \\t]*${value}`, 'im');
+const TOPIC_ID = '\\d+[ \\t]*:[ \\t]*\\d+[ \\t]*$';
+const NEEDS = {
+    card: [says('topic', TOPIC_ID), says('front'), /^[ \t]*back[ \t]*:\s*\S/im],
+    link: [says('topic', TOPIC_ID), says('url|link|page', '\\S+[ \\t]*$')],
+    outline: [says('course|project', '#?\\d+[ \\t]*$'), says('section|new section|part|add|topic|new topic|move|describe|description|scope|remove|drop|delete|skip')],
+    project: [says('project|course', '\\d+[ \\t]*$'), says('name|title|icon|colou?r|description|goal|status|new[- _]cards.*?|new[- _]per[- _]day|cards[- _]per[- _]day')],
+    topic: [says('topic', TOPIC_ID), says('title|name')],
+    report: [says('kind')],
+    course: [says('name|title|goal|description')],
+    short: [says('name|title'), says('from|source'), /^[ \t]*topics[ \t]*:(?:[^\n]*\S[^\n]*)?(?:\s*\n[^\n]*\S[^\n]*){2}/im],
+    save: [says('file|attachment|attachment[- _]id|id', '#?\\d+[ \\t]*$'), says('to|where|topic|into', '\\d')],
+    wrong: [says('item|ref|undo')],
+    remember: [/^\s*\S[^\n]*\s*$/],
 };
 /**
- * The boxes the answer holds, each whole; one never closed runs to the end. None changes
- * a setting or a search link.
- * @returns {{ kind: string, start: number, end: number, text: string }[]}
+ * Every such block in the answer, whole; one never closed runs to the end. `drawn`: the
+ * page makes a box of it.
+ * @returns {{ kind: string, start: number, end: number, open: boolean, drawn: boolean, text: string }[]}
  */
-export function boxesIn(text) {
+function blocksIn(text) {
     const src = String(text);
     const boxes = [];
     BOX_OPENS.lastIndex = 0;
@@ -86,11 +95,14 @@ export function boxesIn(text) {
         const close = BOX_CLOSES.exec(src);
         const end = close ? close.index + close[0].length : src.length;
         const kind = open[2].toLowerCase();
-        if (DRAWN[kind]?.(src.slice(inside, close ? close.index : end)) ?? true) boxes.push({ kind, start, end, text: close ? src.slice(start, end) : `${src.slice(start).trimEnd()}\n\`\`\`` });
+        const words = src.slice(inside, close ? close.index : end);
+        boxes.push({ kind, start, end, open: !close, drawn: NEEDS[kind].every(re => re.test(words)), text: close ? src.slice(start, end) : `${src.slice(start).trimEnd()}\n\`\`\`` });
         BOX_OPENS.lastIndex = end;
     }
     return boxes;
 }
+/** The boxes the answer holds. None changes a setting or a search link. */
+export const boxesIn = (text) => blocksIn(text).filter(b => b.drawn);
 /**
  * The second answer with the first one's boxes under it. A box of the same kind it wrote
  * itself goes: the first is what was prepared. `place(o)`: where offset `o` of `second` falls.
@@ -99,14 +111,14 @@ export function withBoxesOf(first, second) {
     const kept = boxesIn(first);
     if (!kept.length) return { text: second, place: (o) => o };
     const kinds = new Set(kept.map(b => b.kind));
-    const mine = boxesIn(second);
+    const mine = blocksIn(second);
     const gone = mine.filter(b => kinds.has(b.kind));
     let body = '', from = 0;
     for (const b of gone) { body += second.slice(from, b.start); from = b.end; }
     body = (body + second.slice(from)).trimEnd();
     // One it left open would take in what is put under it.
     const last = mine.at(-1);
-    if (last && !gone.includes(last) && last.end === second.length && !second.trimEnd().endsWith('```')) body += '\n```';
+    if (last?.open && !gone.includes(last)) body += '\n```';
     return {
         text: [body, ...kept.map(b => b.text)].filter(Boolean).join('\n\n'),
         place: (o) => Math.min(body.length, gone.reduce((at, b) => at - Math.max(0, Math.min(o, b.end) - b.start), o)),
