@@ -236,7 +236,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 <ListSection
                     id={settingTargetId('learner-profile')}
                     heading={tr("Learner profile")}
-                    intro={tr("Your background and experience, so the tutor pitches lessons at your level. Stored on this computer and sent only to the AI provider you connect.")}
+                    intro={tr("Your background and experience, so the tutor pitches lessons at your level. Stored on this computer and sent to the AI provider you connect. If you turn on sync, the sync server gets a copy too.")}
                 >
                 <div className="p-4">
                     <div className="relative rounded-lg border border-control bg-field focus-within:ring-2 focus-within:ring-accent/60 focus-within:border-accent transition overflow-hidden">
