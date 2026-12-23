@@ -5,7 +5,7 @@ import App from './App';
 import './index.css';
 import { registerSW } from './sw-register';
 import { i18nReady } from './i18n';
-import { revealFirstScreen, FIRST_SCREEN_CAP_MS, UPDATED_SCREEN_CAP_MS } from './utils/screenSwap';
+import { revealFirstScreen } from './utils/screenSwap';
 import { finishUpdateMoment, updateMomentShowing } from './utils/updateMoment';
 import { watchOpenedCourseLinks } from './utils/openedCourseLink';
 
@@ -19,7 +19,7 @@ watchOpenedCourseLinks();
 void i18nReady.then(() => {
     // Kept out of sight until the first screen is whole (utils/screenSwap.ts).
     // After an update that is also when its film leaves (utils/updateMoment.ts).
-    finishUpdateMoment(revealFirstScreen(updateMomentShowing() ? UPDATED_SCREEN_CAP_MS : FIRST_SCREEN_CAP_MS));
+    finishUpdateMoment(revealFirstScreen({ covered: updateMomentShowing() }));
     ReactDOM.createRoot(document.getElementById('root')!).render(
         <React.StrictMode>
             <BrowserRouter>

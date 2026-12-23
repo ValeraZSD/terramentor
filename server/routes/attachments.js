@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import multer from 'multer';
 import vaultStorage from '../vaultStorage.js';
+import { NoRoomError, noRoomBody } from '../storageRoom.js';
 import { contentDisposition } from '../httpHeaders.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import {
@@ -48,6 +49,10 @@ app.post('/api/ai/attachments', handleUpload, wrap(async (req, res) => {
         try {
             attachments.push(await stageAttachment(f.buffer, f.originalname));
         } catch (e) {
+            if (e instanceof NoRoomError) {
+                attachments.push({ ok: false, name: String(f.originalname || 'file').slice(0, 200), ...noRoomBody(e) });
+                continue;
+            }
             console.error('[attachments] could not store a file:', e.message);
             attachments.push({ ok: false, name: String(f.originalname || 'file').slice(0, 200), reason: 'unreadable', ...keyed('The app could not store this file.') });
         }
