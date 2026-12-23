@@ -1,7 +1,8 @@
 // The assistant's two settings lookups: `find_setting` (where a setting is, and
 // what it is set to) and `read_settings` (what named settings or a whole page are
-// set to). Both READ; changing a setting stays the learner's press (the
-// `[[set:…]]` markers, src/utils/assistantSettings.ts, for the few cosmetic ones).
+// set to). Both only READ. What a setting does and how it is changed is
+// `open_setting`'s, which also brings the tools that change one
+// (server/settingActions.js); this file never writes.
 //
 // WHAT MAY BE READ IS AN ALLOWLIST, never a denylist: the `keys` of the
 // non-secret entries of server/settingsIndex.js, plus one fixed reader for the
@@ -22,6 +23,7 @@ import { isTrayHosted, loginItemState } from './desktop.js';
 import { settingRefused } from './extension.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
+import { listProviders } from './searchProviders.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
 import { syncIsOn } from './syncChanges.js';
 import { isMaster } from './syncMaster.js';
@@ -36,13 +38,15 @@ const TEXT_QUOTE = 400;
 /** How many settings one `read_settings` call names, at most. */
 const READ_MAX = 40;
 
-const FEED_NAME = {
+/** Each row the feed reads, by the name `getFeedSettings` gives it. */
+export const FEED_NAME = {
     feed_focus_total: 'focusTotal', feed_focus_per_project: 'focusPerProject', feed_due_per_day: 'dueReviewsPerDay',
     feed_new_per_project: 'newCardsPerProjectPerDay', feed_recall_per_batch: 'recallPerBatch', feed_max_parts: 'maxParts',
     feed_practice: 'practice', feed_widgets: 'widgets', feed_prepare_check: 'prepareCheck',
     feed_prepare_cards: 'prepareCards', feed_draw_ahead: 'drawAhead',
 };
-const GATE_NAME = {
+/** Each row of the mastery gate, by the name `getGateConfig` gives it. */
+export const GATE_NAME = {
     mastery_gate_mode: 'mode', mastery_threshold: 'threshold', mastery_check_pass: 'checkPass',
     mastery_check_size: 'checkSize', decay_days: 'decayDays',
 };
@@ -97,7 +101,7 @@ export const READABLE_KEYS = Object.freeze([...new Set(SETTINGS_INDEX.filter(e =
  * line breaks (a profile could otherwise draw a fake "- id:" entry) and no
  * `[[`, which would read as a marker.
  */
-const flat = (text) => text.replace(/\s+/g, ' ').replace(/\[(?=\[)/g, '[ ').replace(/\](?=\])/g, '] ').trim();
+export const flat = (text) => text.replace(/\s+/g, ' ').replace(/\[(?=\[)/g, '[ ').replace(/\](?=\])/g, '] ').trim();
 const show = (v) => (typeof v === 'boolean' ? (v ? 'on' : 'off') : flat(String(v)));
 
 /**
@@ -198,14 +202,18 @@ function readNow() {
     return { settable: readSettable(getSetting), feed: getFeedSettings(), gate: getGateConfig() };
 }
 
-/**
- * One entry as the model reads it: where, what it holds, and the marker that
- * opens it. The path is in the interface's language, the words on the screen.
- */
-function entryLine(entry, now, lang) {
+/** What one entry is set to now. */
+export const entryNow = (entry) => entryValue(entry, readNow());
+
+/** Where an entry is, in the interface's language: the words on the screen. */
+export function settingPath(entry, lang) {
     const n = settingNames(entry, lang);
-    const where = [n.settings, n.page, ...(n.group === n.title ? [] : [n.group]), n.title].join(' › ');
-    return `- ${entry.id}: ${where}\n  now: ${entryValue(entry, now)}\n  opens with: [[go:settings:${entry.id}]]`;
+    return [n.settings, n.page, ...(n.group === n.title ? [] : [n.group]), n.title].join(' › ');
+}
+
+/** One entry as the model reads it: where, what it holds, and the marker that opens it. */
+function entryLine(entry, now, lang) {
+    return `- ${entry.id}: ${settingPath(entry, lang)}\n  now: ${entryValue(entry, now)}\n  opens with: [[go:settings:${entry.id}]]`;
 }
 
 /**
@@ -213,7 +221,7 @@ function entryLine(entry, now, lang) {
  * itself does (src/i18n `detectLanguage`): the first of its languages the app
  * is translated into, else English. The computer's own only when no browser asked.
  */
-const uiLanguage = (acceptLanguage = '') => {
+export const uiLanguage = (acceptLanguage = '') => {
     const raw = String(getSetting('ui_language', '') || '');
     if (raw && raw !== 'auto') return baseLanguage(raw);
     if (acceptLanguage) return languagesFromAcceptHeader(acceptLanguage).map(l => l.code).find(c => baseLanguage(c) === c) ?? 'en';
@@ -221,7 +229,7 @@ const uiLanguage = (acceptLanguage = '') => {
 };
 
 /** Whether this is the desktop app, whose own rows (`only: 'desktop'`) are offered. */
-const onDesktop = () => process.env.TERRAMENTOR_DESKTOP === '1';
+export const onDesktop = () => process.env.TERRAMENTOR_DESKTOP === '1';
 
 /** The pages this copy draws a setting on: "Account & sync" is the desktop app's. */
 const pagesHere = () => {
@@ -230,14 +238,27 @@ const pagesHere = () => {
 };
 
 /** The words the model sent, as one short line to quote back. */
-const quoted = (text) => flat(String(text ?? '')).slice(0, 80);
+export const quoted = (text) => flat(String(text ?? '')).slice(0, 80);
 
-const OPEN_NOTE = 'To give them a button to one, end your answer with its "opens with" marker on its own line (at most 2). Changing one is theirs to do there, unless it is one of the settings you may change with a set marker.';
+/** The search links these words name: "turn off PubChem" finds the link they called PubChem. */
+export function linksNamed(words) {
+    // A dot belongs to a name only inside it: "arxiv.org", not the "Google." that ends a sentence.
+    const plain = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}.]+|\.+(?![\p{L}\p{N}])/gu, ' ').replace(/ +/g, ' ').trim();
+    const said = ` ${plain(words)} `;
+    return listProviders({ kind: 'search_provider' }).filter(p => [p.name, p.id].some(name => {
+        const own = plain(name);
+        return own.length >= 2 && said.includes(` ${own} `);
+    }));
+}
+
+const OPEN_NOTE = 'To change one, or to say what it does, call open_setting with its id: it reads the setting in full and brings the way to change it. To give them a button to one, end your answer with its "opens with" marker on its own line (at most 2).';
 
 /** `find_setting`: the settings a few words find, best first, each with where it lives and what it holds. */
 export function findSetting(query, { acceptLanguage = '' } = {}) {
     const lang = uiLanguage(acceptLanguage);
-    const hits = searchSettings(String(query || ''), { lang, limit: 5, desktop: onDesktop() });
+    const links = linksNamed(query);
+    const hits = [...(links.length ? [{ id: 'search-links' }] : []),
+        ...searchSettings(String(query || ''), { lang, limit: 5, desktop: onDesktop() }).filter(h => !links.length || h.id !== 'search-links')].slice(0, 5);
     if (!hits.length) {
         return {
             context: `No setting matches "${quoted(query)}". The pages are: ${pagesHere().map(([id, name]) => `${name} (${id})`).join(', ')}. Try other words, or read_settings on a page.`,
@@ -248,7 +269,7 @@ export function findSetting(query, { acceptLanguage = '' } = {}) {
     const now = readNow();
     const entries = hits.map(h => settingEntry(h.id)).filter(e => e !== null);
     return {
-        context: `Settings matching "${quoted(query)}", best first (read from the app this turn):\n${entries.map(e => entryLine(e, now, lang)).join('\n')}\n${OPEN_NOTE}`,
+        context: `Settings matching "${quoted(query)}", best first (read from the app this turn):\n${entries.map(e => entryLine(e, now, lang)).join('\n')}${links.length ? `\n${links.map(p => flat(String(p.name || p.label))).join(', ')}: a search link, under search-links.` : ''}\n${OPEN_NOTE}`,
         count: entries.length,
         summary: `${entries.length} setting${entries.length === 1 ? '' : 's'}`,
     };
@@ -317,7 +338,7 @@ export function settingsTools({ acceptLanguage = '' } = {}) {
             arg: 'a few words for the setting, in any language, e.g. "dark mode", "font size", "read aloud", "OpenRouter"',
             why: 'where a setting of this app lives and what it is set to right now, whenever they ask how to change something about the app, where a setting is, or what something is set to. Never guess a menu path: look it up',
             note: (q) => `Looking for the setting “${q}”`,
-            async run(query) { return findSetting(query, { acceptLanguage }); },
+            async run(query) { return { own: true, ...findSetting(query, { acceptLanguage }) }; },
         },
         {
             name: 'read_settings',
@@ -328,7 +349,7 @@ export function settingsTools({ acceptLanguage = '' } = {}) {
             arg: 'setting ids from find_setting separated by commas, a page (general, sync, accessibility, learning, ai, web, devices, library), or all',
             why: 'what the app\'s settings are set to right now, for one page or several settings at once, when an answer depends on them ("why is my feed so short?", "is web search on?"). Passwords, keys and pairing codes are never read',
             note: (q) => `Reading settings “${q}”`,
-            async run(query) { return readSettings(query, { acceptLanguage }); },
+            async run(query) { return { own: true, ...readSettings(query, { acceptLanguage }) }; },
         },
     ];
 }

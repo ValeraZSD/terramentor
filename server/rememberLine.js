@@ -38,11 +38,11 @@ import crypto from 'node:crypto';
 import db from './database.js';
 import { generateResponse } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
-import { getSetting, setSettingValue } from './settingsStore.js';
+import { getSetting } from './settingsStore.js';
 import { extension } from './extension.js';
 import { offersRemembering } from './rememberOffers.js';
 import { statusError } from './clientError.js';
-import { SettingValueError, settingSpec } from './settingsSchema.js';
+import { writeSettingChecked } from './settingsWriter.js';
 
 /** A sentence longer than this is a paragraph, not a line of About you. */
 export const REMEMBER_MAX = 200;
@@ -227,22 +227,8 @@ export function rememberSentence(raw) {
 
 let conversationStmt = null;
 
-/**
- * Write About you through the same rules as the settings writer
- * (routes/settings.js): an extension's `settingRefusal`, then the row's own
- * validator. A refusal is the writer's own answer (403, 400); nothing is written.
- */
-function writeProfile(value) {
-    const spec = settingSpec('user_profile');
-    const refusal = extension().settingRefusal?.(spec, 'user_profile');
-    if (refusal) throw statusError(403, String(refusal));
-    let checked;
-    try { checked = spec.validate(value); } catch (e) {
-        if (e instanceof SettingValueError) throw Object.assign(e, { status: 400 });
-        throw e;
-    }
-    setSettingValue('user_profile', checked);
-}
+/** Write About you through the settings' one writer: a refusal is its own answer (403, 400), and nothing is written. */
+const writeProfile = (value) => { writeSettingChecked('user_profile', value); };
 
 const profileLines = (text) => String(text ?? '').split('\n').map(l => l.trim());
 const sameLine = (a, b) => a.toLowerCase() === b.toLowerCase();

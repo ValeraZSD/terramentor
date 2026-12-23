@@ -34,6 +34,22 @@ const esbuild = require('esbuild');
 const scratch = mkdtempSync(join(tmpdir(), 'assistant-gates-'));
 const out = join(scratch, 'assistantSettings.mjs');
 
+// The module imports the store only for its constants; the store pulls in
+// the whole app. Stub it with the same values index.css and store.ts hold.
+const storeStub = {
+    name: 'stub-store',
+    setup(build) {
+        build.onResolve({ filter: /\/store$/ }, () => ({ path: 'store-stub', namespace: 'stub' }));
+        build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+            contents: `
+                export const THEME_CHOICES = ['system', 'light', 'dark'];
+                export const MIN_UI_SCALE = 80;
+                export const MAX_UI_SCALE = 160;
+            `,
+            loader: 'js',
+        }));
+    },
+};
 await esbuild.build({
     entryPoints: [fileURLToPath(new URL('../src/utils/assistantSettings.ts', import.meta.url))],
     bundle: true,
@@ -41,22 +57,7 @@ await esbuild.build({
     platform: 'node',
     outfile: out,
     logLevel: 'silent',
-    // The module imports the store only for its constants; the store pulls in
-    // the whole app. Stub it with the same values index.css and store.ts hold.
-    plugins: [{
-        name: 'stub-store',
-        setup(build) {
-            build.onResolve({ filter: /\/store$/ }, () => ({ path: 'store-stub', namespace: 'stub' }));
-            build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
-                contents: `
-                    export const THEME_CHOICES = ['system', 'light', 'dark'];
-                    export const MIN_UI_SCALE = 80;
-                    export const MAX_UI_SCALE = 160;
-                `,
-                loader: 'js',
-            }));
-        },
-    }],
+    plugins: [storeStub],
 });
 
 const { validateSettingChange, splitSettingChanges } = await import(pathToFileURL(out).href);
@@ -146,7 +147,7 @@ check('a size read back as text is the same size', sameSettingValue('ui_scale', 
 check('what the server stored comes back in the setter\'s shape, and a value no setting takes is unknown',
     storedSettingValue('ui_scale', '100') === 100 && storedSettingValue('theme', 'light') === 'light'
     && storedSettingValue('theme', 'plaid') === null && storedSettingValue('theme', null) === null && storedSettingValue('theme', { a: 1 }) === null);
-check('a value in code style reads as the plain word', plainSettingWords('Page colour: `sky`, size `120%`, theme `Dark`.') === 'Page colour: sky, size 120%, theme Dark.');
+check('a value in code style reads as the plain word', plainSettingWords('Background colour: `sky`, size `120%`, theme `Dark`.') === 'Background colour: sky, size 120%, theme Dark.');
 check('...and other code, fenced code and double ticks stay as written',
     plainSettingWords('Run `npm test` or ``sky``.\n```\n`sky`\n```\nThen `none`.') === 'Run `npm test` or ``sky``.\n```\n`sky`\n```\nThen none.');
 
@@ -824,6 +825,35 @@ section('the server records only the changes the client applies');
         const server = settingKeysIn(`[[set:${key}:${value}]]`)[0] ?? null;
         if (client !== server) disagree.push(`${key}:${value} client=${client} server=${server}`);
     }
+    // A language by its name on screen ("Chinees" in Dutch) is read by the page alone, so an
+    // answer that holds one is not this side's to wave through.
+    const { markersUnclear } = await import('../server/assistantSettings.js');
+    const onScreen = LANGUAGES.flatMap(ui => LANGUAGES.map(l => new Intl.DisplayNames([ui.code], { type: 'language' }).of(l.code)));
+    // The page itself, in each interface language: what it takes, this side reads or calls unclear.
+    const outPage = join(scratch, 'page.mjs');
+    await esbuild.build({
+        stdin: {
+            contents: "export { default as i18n } from './src/i18n'; export { validateSettingChange } from './src/utils/assistantSettings';",
+            resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts',
+        },
+        bundle: true, format: 'esm', platform: 'node', outfile: outPage, logLevel: 'silent', plugins: [storeStub],
+    });
+    const onPage = await import(pathToFileURL(outPage).href);
+    const past = []; let pageOnly = 0;
+    for (const ui of LANGUAGES) {
+        onPage.i18n.language = ui.code; onPage.i18n.resolvedLanguage = ui.code;
+        for (const name of onScreen) {
+            const marker = `[[set:language:${name}]]`;
+            if (!onPage.validateSettingChange('language', name) || settingKeysIn(marker).length) continue;
+            pageOnly++;
+            if (!markersUnclear(`[[set:theme:dark]] ${marker}`)) past.push(`${ui.code}:${name}`);
+        }
+    }
+    check(`no language name the page takes slips past the server (${pageOnly} it reads alone)`, pageOnly > 200 && past.length === 0, past.slice(0, 5).join());
+    const waved = onScreen.filter(name => !settingKeysIn(`[[set:language:${name}]]`).length && !markersUnclear(`[[set:theme:dark]] [[set:language:${name}]]`));
+    check(`a marker only the page reads makes the answer unclear, in ${onScreen.length} names`, onScreen.length > 300 && waved.length === 0, waved.slice(0, 5).join());
+    check('…so do two values for one key, and a plain answer is clear', markersUnclear('[[set:language:Chinees]] [[set:language:en]]') && markersUnclear('[[set:theme:dark]] [[set:theme:light]]')
+        && !markersUnclear('[[set:theme:dark]] [[set:theme:Dark]] [[set:language:Dutch]]') && !markersUnclear('No marker.'));
     check(`the server's table agrees with the client's on ${keys.length * values.length} markers`, disagree.length === 0,
         `${disagree.length} disagree, e.g. ${disagree.slice(0, 4).join('; ')}`);
 }

@@ -1,28 +1,17 @@
 // /api/settings and /api/activity: the settings rows and the local activity log.
 import db from '../database.js';
 import { isSecretSettingKey, ownerPresent } from '../auth.js';
-import { SettingValueError, settingSpec } from '../settingsSchema.js';
-import { extension } from '../extension.js';
+import { writeSettingChecked } from '../settingsWriter.js';
 import {
-    activityStats, clearActivityLog, invalidateActivityLogSetting, logActivity, readActivity,
+    activityStats, clearActivityLog, logActivity, readActivity,
 } from '../activityLog.js';
 import { activityExport } from '../studySummary.js';
 import { knownTimeZone } from '../chatContext.js';
-import { ICON_SETTING_KEYS } from '../iconArt.js';
-import { refreshDesktopIcon } from '../desktopIcon.js';
-import { currentAppIcon } from '../appIconSettings.js';
-import { scheduleSearchWords } from '../searchWords.js';
-import { scheduleWordListResume } from '../wordListDeck.js';
-import { webSearchTurnedOff } from '../webContext.js';
 import { offersRemembering } from '../rememberOffers.js';
-import { forgetRemovedLines } from '../rememberLine.js';
 import { routeTable } from './routeTable.js';
-import { errorBody, keyed } from '../clientError.js';
+import { errorBody, KeyedError, keyed } from '../clientError.js';
 
 const app = routeTable('settings');
-
-/** The settings that decide which model answers (`getAISettings`). */
-const AI_MODEL_KEYS = ['ai_enabled', 'ai_provider', 'ai_model', 'ai_openai_model', 'ai_openai_base_url', 'ai_ollama_url'];
 
 app.get('/api/settings', (req, res) => {
     try {
@@ -44,62 +33,15 @@ app.get('/api/settings', (req, res) => {
     }
 });
 
+// Judged and stored by server/settingsWriter.js, the one writer: only what
+// server/settingsSchema.js lists as the client's, never a credential, and
+// what decides where requests go only from this computer or with the password.
 app.put('/api/settings/:key', (req, res) => {
-    // Secrets are managed only through their own endpoints (/api/auth/*, and
-    // /api/ai/key for the provider key) — block the generic writer so a client
-    // can't overwrite the password hash, the session secret or the key.
-    if (isSecretSettingKey(req.params.key)) {
-        return res.status(403).json(keyed('This setting is managed via the security or AI settings'));
-    }
-    // Only what server/settingsSchema.js lists as the client's, in the shape its
-    // reader expects. An unknown name is refused, so a new row the server reads
-    // must be decided there, never inherit "any client may write it".
-    const spec = settingSpec(req.params.key);
-    if (!spec) return res.status(400).json(keyed('No such setting'));
-    if (spec.writable !== 'client') {
-        return res.status(403).json(keyed('This setting is written by the app itself'));
-    }
-    // Where the app sends prompts and documents is the computer's to decide,
-    // like quitting or updating it: a device let in without the password
-    // reads these and changes the rest, not these.
-    if (spec.sensitivity === 'network' && !ownerPresent(req)) {
-        return res.status(403).json(keyed('Only on the computer itself, or with the password'));
-    }
-    // An extension may keep rows of its own out of this writer (server/extension.js `settingRefusal`).
-    const refusal = extension().settingRefusal?.(spec, req.params.key);
-    if (refusal) return res.status(403).json(keyed(String(refusal)));
-    let value;
     try {
-        value = spec.validate(req.body?.value);
+        writeSettingChecked(req.params.key, req.body?.value, { owner: ownerPresent(req) });
     } catch (e) {
-        if (e instanceof SettingValueError) return res.status(400).json(errorBody(e, 400));
+        if (e instanceof KeyedError && e.status) return res.status(e.status).json(errorBody(e, e.status));
         throw e;
-    }
-    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(req.params.key, value);
-    // Pointing the app somewhere by hand (the welcome screen does) ends any
-    // protocol a saved connection forced: a ChatGPT plan's format left behind
-    // would send an OpenAI key's requests through the plan's route.
-    if (req.params.key === 'ai_provider' || req.params.key === 'ai_openai_base_url') {
-        db.prepare("DELETE FROM settings WHERE key = 'ai_api_format'").run();
-    }
-    // Requests still waiting to go to the web stay unsent, even if it is turned on again.
-    if (req.params.key === 'ai_web_search' && value === 'off') webSearchTurnedOff();
-    // A line taken out of About you is gone from where Add kept it too.
-    if (req.params.key === 'user_profile') forgetRemovedLines();
-    // The log reads its own switch through a cache, so the switch has to say
-    // when it moved. (Written before the log line below, so turning it ON
-    // records that it was turned on and turning it OFF records nothing.)
-    if (req.params.key === 'activity_log_enabled') invalidateActivityLogSetting();
-    // A model connected or changed: courses still without search words (or
-    // that the last model gave up on) are asked now, not at the next start.
-    // Word lists that waited for a model get their meanings and sentences.
-    if (AI_MODEL_KEYS.includes(req.params.key)) { scheduleSearchWords(); scheduleWordListResume(); }
-    // The three icon rows also own a file: on a packaged Windows install the tray
-    // and shortcuts draw `<install>/Terramentor.ico`, so changing the icon must
-    // rewrite it. Not awaited, so rasterising does not delay the answer; it
-    // cannot throw (`desktopIcon.js` returns its failures).
-    if (Object.values(ICON_SETTING_KEYS).includes(req.params.key)) {
-        void refreshDesktopIcon(currentAppIcon());
     }
     res.json({ success: true });
 });

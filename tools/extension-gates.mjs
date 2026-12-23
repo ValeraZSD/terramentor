@@ -285,7 +285,7 @@ export default {
     setupCode: () => globalThis.__setupCode ?? 'abcd-1234',
     settingRefusal(spec, key) {
         if (globalThis.__refusalThrows) throw new Error('refusal hook broke');
-        if (key === 'theme_tint') return 'Not on this copy';
+        if (key === 'theme_tint' || key === 'feed_due_per_day') return 'Not on this copy';
         if (globalThis.__labsRefused && key === 'labs_screen_teacher') return 'Not on this copy';
         if (globalThis.__recordRefused && key === 'labs_screen_teacher_record') return 'Not on this copy';
         if (globalThis.__fixedModel && key === 'ai_provider' && spec != null) return 'Not on this copy';
@@ -434,6 +434,8 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     const refused = await call('/api/settings/theme_tint', { method: 'PUT', body: { value: '#336699' } });
     const stored = db.prepare("SELECT value FROM settings WHERE key = 'theme_tint'").get();
     ok('a setting the module refuses: 403 with its keyed sentence, nothing written', refused.status === 403 && refused.json?.messageKey === 'Not on this copy' && !stored, JSON.stringify(refused.json));
+    const { parseValue } = await import('../server/settingChanges.js');
+    ok('...and the assistant is given that reason, not "a bad value"', parseValue('feed_due_per_day', '40').refused === 'Not on this copy' && parseValue('feed_new_per_project', '40').value === '40', JSON.stringify(parseValue('feed_due_per_day', '40')));
     const allowed = await call('/api/settings/theme', { method: 'PUT', body: { value: 'dark' } });
     ok('...and the others are written as before', allowed.status === 200, JSON.stringify(allowed.json));
 
