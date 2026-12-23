@@ -48,6 +48,7 @@ import {
     DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
     readRow, readableTime, timeMs, wireContext, writeRow,
 } from './syncWire.js';
+import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
 import {
     MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
 } from './syncProtocol.js';
@@ -313,6 +314,7 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
     if (req.request != null && !isUuid(req.request)) return { refused: 'bad_value', detail: 'a request id is a lowercase uuid' };
     // A master made before the tables: made here.
     db.exec(COUNTED_SQL + REQUESTS_SQL);
+    ensureUnnamed(db);
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
         if (req.request != null) {
@@ -322,20 +324,26 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
         }
         numberOwnChanges(ctx, now);
         const answers = new Array(req.lines.length);
-        let pending = req.lines.map((_, i) => i);
-        for (;;) {
-            const again = [];
-            for (const i of pending) {
-                const a = judge(ctx, req.device, req.lines[i], now, false);
-                if (a) answers[i] = a; else again.push(i);
+        const judgeAll = () => {
+            let pending = req.lines.map((_, i) => i);
+            for (;;) {
+                const again = [];
+                for (const i of pending) {
+                    const a = judge(ctx, req.device, req.lines[i], now, false);
+                    if (a) answers[i] = a; else again.push(i);
+                }
+                if (!again.length) break;
+                if (again.length === pending.length) {
+                    for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
+                    break;
+                }
+                pending = again;
             }
-            if (!again.length) break;
-            if (again.length === pending.length) {
-                for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
-                break;
-            }
-            pending = again;
-        }
+        };
+        // A removal, or a change to a row that names a file, can leave a file
+        // no row names; a new row cannot, and a first upload is all new rows.
+        const mayUnname = req.lines.some(l => l?.g === GONE_LINE || (namesFiles(l?.t) && isUuid(l.k) && rowExists(ctx, l.t, l.k)));
+        if (mayUnname) notingUnnamed(db, now, judgeAll); else judgeAll();
         fault?.('judged');
         const answer = { answers, head: headPair(ctx) };
         if (req.request != null) {

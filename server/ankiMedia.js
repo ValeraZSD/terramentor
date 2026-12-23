@@ -143,7 +143,7 @@ export function storeMediaBuffer(buf, { budgetUsed = 0 } = {}) {
     if (budgetUsed + buf.length > MAX_MEDIA_TOTAL_BYTES) return { reason: MEDIA_SKIP_REASONS.BUDGET };
     const type = sniffMediaType(buf);
     if (!type) return { reason: MEDIA_SKIP_REASONS.UNSUPPORTED };
-    const { hash, size } = mediaStorage.put(buf);
+    const { hash, size } = mediaStorage.put(buf, { rowLater: true });
     return { hash, size, kind: type.kind, mime: type.mime };
 }
 

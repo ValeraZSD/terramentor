@@ -23,7 +23,8 @@ import Database from 'better-sqlite3';
 import { NEW_LINE } from './syncTables.js';
 import { settingScope } from './settingsSchema.js';
 import { quietly, syncIsOn } from './syncChanges.js';
-import { forgetFileMarks, namedFiles } from './syncFiles.js';
+import { forgetFileMarks } from './syncFiles.js';
+import { FILE_ROWS, namedFiles } from './storedFiles.js';
 import { WIRE_TABLES } from './syncWire.js';
 import { isMaster } from './syncMaster.js';
 import { scrubLibraryCopy } from './secrets.js';
@@ -127,23 +128,36 @@ export function libraryBytes(db) {
 }
 
 /**
- * The media files the backups in `dir` name: the orphan sweep (ankiImport.js
- * `sweepOrphanMedia`) keeps them, so a library put back from one has
- * its cards' pictures and sounds. A backup that cannot be read names none.
+ * The stored files the backups in `dir` name, by store: a library put back
+ * from one has its originals, pictures and sounds. `unreadable` counts the
+ * backups that could not be read to say.
  */
-export function backupMediaHashes(dir) {
-    const hashes = new Set();
+export function savedLibraryFiles(dir) {
+    const out = { vault: new Set(), media: new Set(), unreadable: 0 };
     let names = [];
-    try { names = readdirSync(dir); } catch { return hashes; }
+    try { names = readdirSync(dir); } catch (err) { if (err?.code !== 'ENOENT') out.unreadable++; return out; }
     for (const f of names) {
         if (!BACKUP_FILE.test(f) || f.endsWith('.partial')) continue;
         let copy = null;
         try {
             copy = new Database(join(dir, f), { readonly: true, fileMustExist: true });
-            for (const h of copy.prepare('SELECT DISTINCT hash FROM media_files').pluck().all()) hashes.add(h);
-        } catch { /* no media table, or not a library: it names nothing */ } finally { copy?.close(); }
+            for (const [store, rows] of Object.entries(FILE_ROWS)) {
+                for (const [table, column] of rows) {
+                    if (!copy.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column)) continue;
+                    for (const h of copy.prepare(`SELECT DISTINCT ${column} FROM ${table} WHERE ${column} IS NOT NULL`).pluck().iterate()) out[store].add(h); /* with deleted */
+                }
+            }
+        } catch { out.unreadable++; } finally { copy?.close(); }
     }
-    return hashes;
+    return out;
+}
+
+/**
+ * The media files the backups in `dir` name: the orphan sweep (ankiImport.js
+ * `sweepOrphanMedia`) keeps them. A backup that cannot be read names none.
+ */
+export function backupMediaHashes(dir) {
+    return savedLibraryFiles(dir).media;
 }
 
 /**
