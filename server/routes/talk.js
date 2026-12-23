@@ -63,9 +63,16 @@ export function setTalkEngineForTest(/** @type {typeof realEngine | null} */ fn)
 /** @typedef {ReturnType<typeof createTalkSession>} TalkSession */
 /** @type {{ session: TalkSession, nodeId: number, title: string, conversationId: () => number | null } | null} */
 let current = null;
-/** A start gathering its passages; another meanwhile is refused, as with one running. */
-let starting = false;
-sayWhenRunning('talk', () => current !== null || starting);
+/** A start on its way; another meanwhile is refused, as with one running. One that was called off is
+ *  nobody's any more: it reaches no engine, or lets go of the one it has.
+ *  @type {{ off: boolean } | null} */
+let starting = null;
+function callOff() {
+    if (!starting) return;
+    starting.off = true;
+    starting = null;
+}
+sayWhenRunning('talk', () => current !== null || starting !== null);
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null;
 
@@ -124,7 +131,16 @@ app.post('/api/talk', async (req, res) => {
     if (!node) return res.status(404).json(apiError('no such topic'));
     if (current || starting) return refuse(res, 409, 'busy', k('A talk is already running. End it first.'));
     if (voiceInUseBeside('talk')) return refuse(res, 409, 'teacher', k('The screen teacher is running. End it first.'));
-    starting = true;
+    const start = { off: false };
+    // Ended from another page, for a talk of its own.
+    const busy = () => refuse(res, 409, 'busy', k('A talk is already running. End it first.'));
+    starting = start;
+    // Cancel, or the page gone: nobody waits for this talk.
+    res.on('close', () => {
+        if (res.writableFinished || start.off) return;
+        if (starting === start) callOff();
+        session?.end('page-gone');
+    });
     const startedAt = Date.now();
     /** @type {TalkSession | null} */
     let session = null;
@@ -132,6 +148,7 @@ app.post('/api/talk', async (req, res) => {
         const earlier = wanted === null ? [] : earlierTurns(wanted);
         if (earlier === null) return res.status(404).json(apiError('no such conversation'));
         const passages = await firstPassages(node.id, node.title);
+        if (start.off) return busy();
         const store = createTalkStore({ nodeId: node.id, conversationId: wanted, title: node.title });
         const made = createTalkSession({
             startEngine: engineFor(key),
@@ -170,6 +187,7 @@ app.post('/api/talk', async (req, res) => {
         await made.start();
     } catch (err) {
         session?.end('engine-error');
+        if (start.off) return busy();
         const kind = /** @type {any} */ (err)?.kind;
         // The page hears only the kind; the log keeps the engine's own words (the adapter strips the key).
         console.warn(`[talk] could not start (${kind || 'error'}): ${String(/** @type {any} */ (err)?.message || err).slice(0, 300)}`);
@@ -178,14 +196,16 @@ app.post('/api/talk', async (req, res) => {
         if (kind === 'quota') return refuse(res, 502, 'quota', k('The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.'));
         return refuse(res, 502, 'engine', k('Could not reach the tutor\'s voice. Try again in a moment.'));
     } finally {
-        starting = false;
+        if (starting === start) starting = null;
     }
     if (!talkOn()) { session.end('labs-off'); return refuseOff(res); }
+    if (start.off) return busy();
     if (current?.session !== session) return refuse(res, 502, 'engine', k('Could not reach the tutor\'s voice. Try again in a moment.'));
     res.json(shown());
 });
 
 app.post('/api/talk/end', (_req, res) => {
+    callOff();
     current?.session.end('elsewhere');
     res.json({ ok: true });
 });

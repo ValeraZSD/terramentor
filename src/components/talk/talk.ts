@@ -361,7 +361,8 @@ export type TalkAbout = { nodeId: number } | { feedItemId: number };
 /** The last start, for the press that tries it again. */
 let lastStart: { about: TalkAbout; conversationId: number | null } | null = null;
 
-export async function startTalk(about: TalkAbout, conversationId: number | null = null): Promise<void> {
+/** `first`: what has to happen before the talk is asked for, once the press has opened the sound. */
+export async function startTalk(about: TalkAbout, conversationId: number | null = null, first?: () => Promise<unknown>): Promise<void> {
     if (run) return;
     lastStart = { about, conversationId };
     // Made inside the press: a context made later may not be allowed to play.
@@ -390,7 +391,9 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     if (run !== r) return;
     if (problem) { finish(r, null); set({ problem }); return; }
     try {
-        const s = await api.talkStart(about, conversationId);
+        await first?.();
+        if (run !== r) return;
+        const s = await api.talkStart(about, conversationId, r.events.signal);
         if (run !== r) { void api.talkControl(s.id, 'end').catch(() => { }); return; }
         r.id = s.id;
         set({ title: s.title, nodeId: s.nodeId });
@@ -414,8 +417,8 @@ export function retryTalk(): void {
 
 /** Ends the talk another tab or device runs, and starts the one asked for here. */
 export async function takeOverTalk(): Promise<void> {
-    await api.talkEndRunning().catch(() => { });
-    retryTalk();
+    if (lastStart) await startTalk(lastStart.about, lastStart.conversationId, () => api.talkEndRunning().catch(() => { }));
+    else set({ problem: null });
 }
 
 export async function pauseTalk(): Promise<void> {
@@ -449,6 +452,8 @@ export async function resumeTalk(): Promise<void> {
     r.held = 'no';
     r.lastWords = 0;
     set({ problem: null });
+    // A phone stops the sound of a page that was put away; the press may start it again.
+    void r.ctx.resume().catch(() => { });
     try { takeState(r, await api.talkControl(r.id, 'resume')); }
     catch (err) {
         if ((err as { status?: number } | null)?.status === 404) return finish(r, { why: 'page-gone' });

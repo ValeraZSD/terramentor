@@ -56,6 +56,8 @@ const HOLD_AUDIO_BYTES = 3 * 16000 * 2;
 const SETUP_TIMEOUT_MS = 20000;
 /** Kept of the time the engine leaves before it closes a link, to open the next one in. */
 const GO_MARGIN_MS = 2000;
+/** A turn's cost follows its end within a few milliseconds. */
+const USAGE_WAIT_MS = 500;
 /** How long a paused session keeps its resumption handle: under the two hours Google gives one. */
 const HANDLE_TTL_MS = 110 * 60_000;
 /** The same for a talk, whose engine keeps a session one hour. */
@@ -191,6 +193,8 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     let answering = false;
     /** @type {NodeJS.Timeout | null} */
     let replaceTimer = null;
+    /** The moment the link must have changed by, and whether only the last answer's usage is waited for. */
+    let replaceBy = 0, usageAwaited = false;
 
     const emit = (/** @type {any} */ e) => { try { onEvent(e); } catch (err) { console.error('[live] event handler failed:', /** @type {Error} */ (err)?.message); } };
     const linkDown = (planned = false) => { clearReplace(); answering = false; if (ready) { ready = false; emit(planned ? { type: 'link', up: false, planned: true } : { type: 'link', up: false }); } };
@@ -295,7 +299,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             if (sc.outputTranscription?.text) emit({ type: 'said', text: sc.outputTranscription.text });
             if (sc.interrupted) emit({ type: 'interrupted' });
             if (sc.turnComplete) emit({ type: 'turn' });
-            if (sc.turnComplete || sc.interrupted) { answering = false; if (replaceTimer) replace(); }
+            if (sc.turnComplete || sc.interrupted) answering = false;
         }
         for (const c of m.toolCall?.functionCalls || []) {
             emit({ type: 'tool', id: String(c.id ?? ''), name: String(c.name ?? ''), args: c.args ?? {} });
@@ -304,6 +308,12 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         const r = m.sessionResumptionUpdate;
         if (r?.resumable && r.newHandle) handle = String(r.newHandle);
         if (m.usageMetadata) emit({ type: 'usage', usage: m.usageMetadata });
+        // The answer a change of link waited for is over; what it cost may come in a message of its own.
+        if (replaceTimer && !answering) {
+            if (m.usageMetadata) replace();
+            // Once: what is said meanwhile does not put the change off again.
+            else if (sc && !usageAwaited) { replaceIn(Math.min(USAGE_WAIT_MS, Math.max(0, replaceBy - Date.now()))); usageAwaited = true; }
+        } else if (usageAwaited && answering) replaceIn(Math.max(0, replaceBy - Date.now()));
         if (m.goAway) replaceSoon(m.goAway.timeLeft);
     }
 
@@ -328,10 +338,12 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         const left = parseFloat(String(timeLeft ?? '')) * 1000 - GO_MARGIN_MS;
         if (!config.voiceOnly || !answering || !(left > 0)) return replace();
         if (replaceTimer) return;
-        replaceTimer = setTimeout(replace, Math.min(left, 30_000));
-        replaceTimer.unref?.();
+        replaceBy = Date.now() + Math.min(left, 30_000);
+        replaceIn(replaceBy - Date.now());
     }
-    const clearReplace = () => { if (replaceTimer) { clearTimeout(replaceTimer); replaceTimer = null; } };
+    const clearReplace = () => { if (replaceTimer) { clearTimeout(replaceTimer); replaceTimer = null; } usageAwaited = false; };
+    /** @param {number} ms */
+    const replaceIn = (ms) => { clearReplace(); replaceTimer = setTimeout(replace, ms); replaceTimer.unref?.(); };
 
     /** Close this socket and open the next with the newest handle. */
     function replace() {

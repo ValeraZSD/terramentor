@@ -22,7 +22,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { TALK_TOOLS, readTalkCall } from './tools.js';
-import { CUT_SHORT, OPENING, REOPENING, talkInstructions } from './instructions.js';
+import { CUT_SHORT, OPENING, REOPENING, talkInstructions, unheard } from './instructions.js';
 import { restsOn } from './rests.js';
 import { LIVE_1_PRICE, addUsage, emptyUsage } from '../live/price.js';
 
@@ -161,6 +161,7 @@ export function createTalkSession({
     let speakingSince = 0;
     /** The question of this turn was typed and is kept already: words heard now are the next one. */
     let typed = false;
+    let lastTyped = '';
     /** A typed turn cut the tutor off: what is left of the old answer is not played or written down. */
     let dropping = false;
     /** An answer to a sentence that sounds unfinished, kept back from the page: the engine's events in
@@ -183,8 +184,10 @@ export function createTalkSession({
     let searched = [];
     /** Searches since the learner was last heard. */
     let inARow = 0;
-    /** The link went while the tutor spoke: it is asked to go on once there is one again. */
-    let cutShort = false;
+    /** The link went in the middle of an answer: what the tutor is told once there is one again. */
+    let resay = '';
+    /** The engine said an answer was broken into. It also closes that answer, a moment later: no turn of its own. */
+    let brokenInto = false;
     /** Tool calls being answered; one the engine cancels is dropped. */
     const running = new Set();
 
@@ -359,6 +362,8 @@ export function createTalkSession({
     /** @param {any} e */
     function onEvent(e) {
         if (state === 'ended') return;
+        // Words of a new answer: the one broken into is behind it.
+        if (e.type === 'audio' || e.type === 'said') brokenInto = false;
         if (state === 'live' && !dropping) {
             if (held && (e.type === 'audio' || e.type === 'said' || e.type === 'turn')) {
                 if (e.type === 'turn') held.over = true;
@@ -379,15 +384,20 @@ export function createTalkSession({
                     linkUpAt = null;
                     // The cut-off answer died with the link: nothing more of it comes.
                     dropping = false;
+                    brokenInto = false;
                     if (state === 'live') {
                         if (!e.planned) counts.reconnects++;
                         // So did one still being given: it is kept as far as it was heard, or the next
-                        // answer would be written on behind it.
-                        if (held) dropHeld();
-                        else if (speaking || written) { finishTurn(true); cutShort = !asked; }
+                        // answer would be written on behind it. One waiting unheard is asked for again,
+                        // unless all of it is here already: then it waits on.
+                        if (held) { if (!held.over) { dropHeld(); resay = unheard(tidy(asked)); } }
+                        else if (speaking || written) { finishTurn(true); resay = asked ? '' : CUT_SHORT; }
+                        // A question that was over and had no answer yet: the next link may not know of it.
+                        else if (typed) resay = unheard(lastTyped);
+                        else if (FINISHED.test(tidy(asked))) resay = unheard(tidy(asked));
                     }
                 }
-                if (e.up && cutShort && state === 'live') { cutShort = false; prompt(CUT_SHORT); }
+                if (e.up && resay && state === 'live') { const words = resay; resay = ''; prompt(words); }
                 if (state === 'live') sayState();
                 return;
             case 'audio':
@@ -409,7 +419,7 @@ export function createTalkSession({
                 if (state !== 'live' || !text.trim()) return;
                 lastSound = now();
                 inARow = 0;
-                cutShort = false;
+                resay = '';
                 // The whole answer was waiting and the learner went on: the engine answers again.
                 if (held?.over) dropHeld();
                 if (broken) { misses = 0; broken = false; text = ` … ${text.replace(/^[\s.…]+/, '')}`; }
@@ -428,16 +438,20 @@ export function createTalkSession({
             }
             case 'turn':
                 if (dropping) { dropping = false; return; }
+                if (brokenInto) { brokenInto = false; return; }
                 // Closed without a word from the tutor in the middle of a sentence: the rest belongs to it.
                 if (!speaking && !written && isHalf()) { broken = true; return; }
                 finishTurn(false);
                 return send({ type: 'turn' });
             case 'interrupted':
+                brokenInto = true;
                 if (dropping) { dropping = false; return; }
                 // Nobody heard the answer they went on over.
                 if (held) { dropHeld(); return; }
                 counts.interrupted++;
                 finishTurn(true);
+                // Somebody was heard, whether or not their words could be written down.
+                owed = true;
                 return send({ type: 'interrupted' });
             case 'tool':
                 onTool(e).catch((err) => console.error('[talk] tool failed:', err?.message || err));
@@ -471,7 +485,8 @@ export function createTalkSession({
         epoch++;
         dropHeld();
         dropping = false;
-        cutShort = false;
+        brokenInto = false;
+        resay = '';
         engine.pause();
         finishTurn(true);
         sayState();
@@ -549,9 +564,10 @@ export function createTalkSession({
             if (asked || said) finishTurn(false);
             counts.typed++;
             inARow = 0;
-            cutShort = false;
+            resay = '';
             keep({ role: 'user', text: words, cited: [], searched: [], cut: false, typed: true });
             typed = true;
+            lastTyped = words;
             prompt(words);
             return true;
         },

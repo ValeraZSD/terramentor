@@ -1087,9 +1087,9 @@ export const api = {
 
     /** Talking with the tutor (Labs): its switch, whether a Gemini key is saved, the talk running. */
     talkStatus: () => request<TalkStatus>('/talk'),
-    /** Waits for the engine to be ready, so longer than a plain call. */
-    talkStart: (about: { nodeId: number } | { feedItemId: number }, conversationId: number | null) =>
-        request<TalkShown>('/talk', { method: 'POST', body: JSON.stringify({ ...about, conversationId }), timeout: 45000 }),
+    /** Waits for the engine to be ready, so longer than a plain call. Letting go of it calls the start off. */
+    talkStart: (about: { nodeId: number } | { feedItemId: number }, conversationId: number | null, signal: AbortSignal) =>
+        request<TalkShown>('/talk', { method: 'POST', body: JSON.stringify({ ...about, conversationId }), timeout: 45000, signal }),
     /** `keepalive`: the end sent as the page goes away outlives the page. */
     talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false) =>
         request<TalkShown>(`/talk/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}', keepalive }),

@@ -148,6 +148,27 @@ try {
             words(t).endsWith('L:Why green? | T:Because chlorophyll takes up red and~ | L:Wait, what is chlorophyll? | T:It is a pigment.'), words(t));
 
         const opens = t.events.filter(e => e.type === 'open').map(e => e.heard);
+        // The order the real engine keeps: the answer that was cut off is also closed, at once.
+        for (const [text, late] of [['Wait, what is chlorophyll?', false], ['Wait, what is chlorophyll?', true]]) {
+            const w = await makeTalk();
+            heard(w.f, 'Why green?'); speaks(w.f, 'Because chlorophyll'); w.clock += 4000;
+            if (!late) heard(w.f, text);
+            w.f.emit({ type: 'interrupted' }); w.f.emit({ type: 'turn' });
+            if (late) heard(w.f, text);
+            speaks(w.f, 'It is a pigment.'); w.f.emit({ type: 'turn' });
+            ok(`the answer to words said over the tutor is heard, written down ${late ? 'after' : 'before'} the engine closed the old one`,
+                w.events.filter(e => e.type === 'audio').length === 2 && words(w) === 'L:Why green? | T:Because chlorophyll~ | L:Wait, what is chlorophyll? | T:It is a pigment.', words(w));
+            speaks(w.f, 'Take your time.'); w.f.emit({ type: 'turn' });
+            ok('...and nothing unasked after it', w.events.filter(e => e.type === 'audio').length === 2, words(w));
+            w.s.end('learner');
+        }
+        {
+            const w = await makeTalk();
+            speaks(w.f, 'What does a leaf need?'); w.f.emit({ type: 'interrupted' }); w.f.emit({ type: 'turn' });
+            speaks(w.f, 'Sorry, say that again?');
+            ok('one who broke in with words the engine could not write down is answered too', w.events.filter(e => e.type === 'audio').length === 2, words(w));
+            w.s.end('learner');
+        }
         ok('the page is told that words said over the tutor belong to the next turn, and what is still open after each',
             t.events.find(e => e.type === 'heard' && e.text.startsWith('Wait'))?.next === true
             && !('next' in t.events.find(e => e.type === 'heard' && e.text === 'Why green?'))
@@ -391,27 +412,91 @@ try {
         heard(t.f, 'of the light.'); speaks(t.f, 'Yes.'); t.f.emit({ type: 'turn' });
         ok('an answer waiting unheard goes with the link', words(t).endsWith('T:Good. | L:It is because … of the light. | T:Yes.'), words(t));
         t.s.end('learner');
+        for (const planned of [true, false]) {
+            const how = planned ? 'a planned change of link' : 'a dropped link';
+            let w = await makeTalk({ holdMs: 60 });
+            const sounds = () => w.events.filter(e => e.type === 'audio').length;
+            heard(w.f, 'It is because'); speaks(w.f, 'Because of what?'); w.f.emit({ type: 'turn' });
+            const asks = w.f.prompts.length;
+            w.f.emit({ type: 'link', up: false, planned }); w.f.emit({ type: 'link', up: true });
+            const early = sounds();
+            await wait(180);
+            ok(`${how} does not lose an answer that was all there and waiting`, early === 0 && sounds() === 1 && w.f.prompts.length === asks && words(w) === 'L:It is because | T:Because of what?', [early, sounds(), words(w)]);
+            w.s.end('learner');
+            w = await makeTalk({ holdMs: 60 });
+            heard(w.f, 'It is because'); speaks(w.f, 'Because of');
+            w.f.emit({ type: 'link', up: false, planned }); w.f.emit({ type: 'link', up: true });
+            const again = w.f.prompts.at(-1);
+            speaks(w.f, 'Because of what?'); w.f.emit({ type: 'turn' });
+            await wait(180);
+            ok(`${how} in the middle of a waiting answer asks for it again, with the words it was for`, /It is because/.test(again) && !/heard only the first part/.test(again) && sounds() === 1 && words(w) === 'L:It is because | T:Because of what?', [again, sounds(), words(w)]);
+            w.s.end('learner');
+            w = await makeTalk({ holdMs: 60 });
+            heard(w.f, 'It is because'); speaks(w.f, 'Because of');
+            w.f.emit({ type: 'link', up: false, planned }); heard(w.f, 'of the light.'); const n = w.f.prompts.length; w.f.emit({ type: 'link', up: true });
+            ok('...unless the learner went on meanwhile', w.f.prompts.length === n);
+            w.s.end('learner');
+            for (const typed of [true, false]) {
+                w = await makeTalk({ holdMs: 60 });
+                if (typed) { speaks(w.f, 'A long answer'); w.s.say('What is ATP?'); } else heard(w.f, 'What is ATP?');
+                const before = w.f.prompts.length;
+                w.f.emit({ type: 'link', up: false, planned }); w.f.emit({ type: 'link', up: true });
+                ok(`${how} before any answer asks the ${typed ? 'typed' : 'spoken'} question again, once`, w.f.prompts.length === before + 1 && /What is ATP\?/.test(w.f.prompts.at(-1)) && words(w).split('What is ATP?').length === (typed ? 2 : 1), [w.f.prompts, words(w)]);
+                w.s.end('learner');
+            }
+            w = await makeTalk({ holdMs: 60 });
+            heard(w.f, 'It is because'); const mid = w.f.prompts.length;
+            w.f.emit({ type: 'link', up: false, planned }); w.f.emit({ type: 'link', up: true });
+            ok('...but half a sentence is left for the learner to finish', w.f.prompts.length === mid);
+            w.s.end('learner');
+        }
 
         // The adapter: a link the engine is about to close is changed after the sentence, not in it.
         const { geminiEngine } = await import('../server/live/gemini.js');
         const socks = [];
         const open = async () => { const on = {}; const s = { readyState: 1, sent: [], closed: false, addEventListener: (n, f) => { on[n] = f; }, send: (m) => s.sent.push(m), close: () => { s.closed = true; }, says: (m) => on.message({ data: JSON.stringify(m) }) }; socks.push(s); return s; };
-        const run = async (voiceOnly) => {
-            socks.length = 0;
-            const e = geminiEngine({ key: 'k', onEvent: () => { }, open });
+        const seen = [];
+        const run = async (voiceOnly, apart = false) => {
+            socks.length = 0; seen.length = 0;
+            const e = geminiEngine({ key: 'k', onEvent: (x) => seen.push(x.type), open });
             const up = e.start({ instructions: 'x', tools: [], proactiveVideo: false, voiceOnly });
             await settle(); socks[0].says({ setupComplete: {} }); await up;
             socks[0].says({ serverContent: { modelTurn: { parts: [] } } });
             socks[0].says({ goAway: { timeLeft: '30s' } });
             await settle();
             const midway = socks.length;
-            socks[0].says({ serverContent: { turnComplete: true } });
+            const usageMetadata = { promptTokenCount: 5 };
+            if (apart) { socks[0].says({ serverContent: { turnComplete: true } }); await settle(); socks[0].says({ usageMetadata }); }
+            else socks[0].says({ serverContent: { turnComplete: true }, usageMetadata });
             await settle();
             e.close();
-            return [midway, socks.length];
+            return [midway, socks.length, seen.filter(x => x === 'usage').length];
         };
         const talk = await run(TALK_VOICE), teacher = await run(undefined);
-        ok('a planned change of link in a talk waits for the end of the answer; the screen teacher\'s is as it was', JSON.stringify([talk, teacher]) === '[[1,2],[2,2]]', [talk, teacher]);
+        ok('a planned change of link in a talk waits for the end of the answer; the screen teacher\'s is as it was', JSON.stringify([talk, teacher]) === '[[1,2,1],[2,2,0]]', [talk, teacher]);
+        {
+            socks.length = 0;
+            const e = geminiEngine({ key: 'k', onEvent: () => { }, open });
+            const up = e.start({ instructions: 'x', tools: [], proactiveVideo: false, voiceOnly: TALK_VOICE });
+            await settle(); socks[0].says({ setupComplete: {} }); await up;
+            const s = socks[0];
+            s.says({ serverContent: { modelTurn: { parts: [] } } }); s.says({ goAway: { timeLeft: '30s' } });
+            s.says({ serverContent: { turnComplete: true } });
+            for (let i = 0; i < 8; i++) { await wait(100); s.says({ serverContent: { inputTranscription: { text: 'and' } } }); }
+            ok('...at most half a second, whatever is said meanwhile', socks.length === 2, String(socks.length));
+            e.close();
+            socks.length = 0;
+            const e2 = geminiEngine({ key: 'k', onEvent: () => { }, open });
+            const up2 = e2.start({ instructions: 'x', tools: [], proactiveVideo: false, voiceOnly: TALK_VOICE });
+            await settle(); socks[0].says({ setupComplete: {} }); await up2;
+            socks[0].says({ serverContent: { modelTurn: { parts: [] } } }); socks[0].says({ goAway: { timeLeft: '30s' } });
+            socks[0].says({ serverContent: { turnComplete: true } }); socks[0].says({ serverContent: { modelTurn: { parts: [] } } });
+            await wait(700);
+            ok('...and an answer begun in that half second is let finish too', socks.length === 1, String(socks.length));
+            e2.close();
+        }
+        const apart = await run(TALK_VOICE, true);
+        ok('...and for what that answer cost, so it counts towards the limit', JSON.stringify(apart) === '[1,2,1]', apart);
     }
     {
         const { createTalkStore } = await import('../server/talk/store.js');
@@ -427,6 +512,9 @@ try {
     {
         const t = await makeTalk({ earlier: [{ role: 'user', text: 'I mixed up xylem and phloem' }] });
         ok('a talk that goes on with a conversation is told of it', t.f.started.instructions.includes('xylem and phloem'));
+        const { recapOf } = await import('../server/talk/instructions.js');
+        const long = recapOf([{ role: 'user', text: 'first' }, { role: 'assistant', text: `${'word '.repeat(2000)}and so the stem bends.` }]);
+        ok('of a last message too long to tell whole, its end is told', long.length <= 6000 && long.startsWith('You: …') && long.endsWith('the stem bends.'), String(long.length));
         const turn = (i, promptTokenCount) => { heard(t.f, `answer ${i}.`); speaks(t.f, `question ${i}`); t.f.emit({ type: 'turn' }); t.f.emit({ type: 'usage', usage: { promptTokenCount } }); };
         [9000, 15000, 23000].forEach((n, i) => turn(i, n));
         ok('while the engine remembers, its instructions stay as they are and stay cached', t.f.instructs.length === 0);
@@ -634,6 +722,30 @@ try {
         r = await call('POST', '/api/talk/end', {});
         const gone = await call('GET', '/api/talk');
         ok('another page can end the running talk without knowing which it is', r.status === 200 && engine.closed === 1 && gone.json?.running === false, gone.text);
+
+        {
+            // Cancel while it starts: the page lets go of its request.
+            let made = 0, closed = 0, begin = () => { };
+            setTalkEngineForTest(() => (onEvent) => { made++; return { start: () => new Promise(res => { begin = () => { onEvent({ type: 'link', up: true }); res(); }; }), instruct() { }, prompt() { }, audio() { }, close() { closed++; } }; });
+            const cancel = new AbortController();
+            const first = fetch(`${base}/api/talk`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nodeId: node }), signal: cancel.signal }).catch(() => null);
+            for (let i = 0; i < 150 && !made; i++) await wait(20);
+            cancel.abort(); await first;
+            for (let i = 0; i < 50 && !closed; i++) await wait(20);
+            const second = call('POST', '/api/talk', { nodeId: node });
+            for (let i = 0; i < 150 && made < 2; i++) await wait(20);
+            begin();
+            r = await second;
+            ok('a start that was cancelled lets go of the engine, and the next press starts a talk', closed === 1 && made === 2 && r.status === 200 && r.json?.state === 'live', [closed, made, r.text]);
+            await call('POST', '/api/talk/end', {});
+            made = 0; closed = 0;
+            const third = call('POST', '/api/talk', { nodeId: node });
+            for (let i = 0; i < 5000 && !made; i++) await settle(1);
+            await call('POST', '/api/talk/end', {});
+            begin();
+            r = await third;
+            ok('ended from another page while it starts, it does not go on', closed === 1 && r.status === 409 && r.json?.reason === 'busy' && (await call('GET', '/api/talk')).json?.running === false, [closed, made, r.text]);
+        }
 
         setTalkEngineForTest(() => () => ({ start: async () => { throw Object.assign(new Error('[key] revoked'), { kind: 'key' }); }, close() { } }));
         r = await call('POST', '/api/talk', { nodeId: node });

@@ -15,13 +15,19 @@ const RECAP_CHARS = 6000;
 /** Text from a file or a transcript cannot close the fence it stands in. @param {string} s @param {string} tag */
 const inFence = (s, tag) => String(s ?? '').replace(new RegExp(`<\\s*(/?)\\s*${tag}`, 'gi'), '‹$1' + tag);
 
-/** The last turns that fit, oldest first. @param {{ role: string, text: string }[]} turns */
+/** The last turns that fit, oldest first; of a last one too long to fit, its end. @param {{ role: string, text: string }[]} turns */
 export function recapOf(turns, max = RECAP_CHARS) {
     const kept = [];
     let size = 0;
     for (let i = turns.length - 1; i >= 0; i--) {
         const line = `${turns[i].role === 'user' ? 'Learner' : 'You'}: ${turns[i].text.replace(/\s+/g, ' ').trim()}`;
-        if (size + line.length > max) break;
+        if (size + line.length > max) {
+            if (!kept.length) {
+                const who = line.slice(0, line.indexOf(':') + 2);
+                kept.push(`${who}…${line.slice(who.length + 1 - max)}`);
+            }
+            break;
+        }
         size += line.length + 1;
         kept.unshift(line);
     }
@@ -64,3 +70,5 @@ export const OPENING = 'The learner has just pressed Talk and is listening. Gree
 export const REOPENING = 'The learner is back and listening. In one short sentence, pick up where the talk stopped.';
 /** After the link went in the middle of the tutor's own sentence. */
 export const CUT_SHORT = 'The line dropped while you were speaking, and the learner heard only the first part. Finish what you were saying in a sentence or two, without starting over.';
+/** The same before any of the answer was heard. @param {string} words What the learner had said. */
+export const unheard = (words) => `The line dropped before the learner heard anything of your answer. They had said: "${words}". Answer that now, without mentioning the line.`;
