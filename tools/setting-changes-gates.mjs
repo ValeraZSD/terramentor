@@ -526,7 +526,8 @@ for (const [key, value] of [['ai_enabled', 'off'], ['ai_web_search', 'on'], ['ma
     const unsure = turn(['add my.example/find?q={query}']);
     await unsure.run('open_setting: search-links');
     const once = await unsure.run('add_search_link: Mine | https://my.example/find?q={query}', 'add_search_link: My site | https://my.example/find?q={query}');
-    ok('...also when the check would say no to the second', /ALREADY SAVED/.test(once) && !/NOT CHANGED/.test(once) && js(unsure.calls.filter(x => x.change).map(x => x.change.state)) === js(['applied']), once);
+    ok('...also when the check would say no to the second', /ALREADY SAVED/.test(once) && !/NOT CHANGED/.test(once) && js(unsure.calls.filter(x => x.change).map(x => x.change.state)) === js(['applied'])
+        && /ALREADY SAVED: add the search link "Mine"/.test(once), once);
     verdict = { asked: true };
     db.prepare("DELETE FROM search_providers WHERE instr(manifest, 'my.example') > 0").run();
     const twice = turn(['take the pattern off, or set it to sea']);
@@ -765,6 +766,19 @@ ok('...and so is the next turn of that conversation', held(), js(r.end));
     script = ['Hello.'];
     await chat('hello');
     ok('...with what the press replaced, not what the answer found', /theme was light/.test(systemOf(requests[0]).match(/YOUR OWN RECENT CHANGES[^]*?UNDOING/)?.[0] ?? ''));
+    await pressed({ messageId: heldId, key: 'theme', was: 'system' });
+    const again = await next();
+    await pressed({ messageId: heldId, key: 'theme', was: 'system', undone: true });
+    ok('...and no more once that press was undone', again && !(await next()), js(again));
+    // Two presses in one minute: the later one comes first, whichever answer is newer.
+    const [one, two] = db.prepare("SELECT id FROM chat_messages WHERE content = 'x' ORDER BY id LIMIT 2").all().map(m => m.id);
+    await pressed({ messageId: two, key: 'theme', was: 'light' });
+    await new Promise(done => setTimeout(done, 20));
+    await pressed({ messageId: one, key: 'theme', was: 'dark' });
+    script = ['Hello.'];
+    await chat('hello');
+    const order = systemOf(requests[0]).match(/theme was \w+/g);
+    ok('...the press made last is the first in the list', js(order) === js(['theme was dark', 'theme was light']), js(order));
     db.prepare("DELETE FROM chat_messages WHERE content = 'x'").run();
     drop.run('theme');
 }

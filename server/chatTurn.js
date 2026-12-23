@@ -276,9 +276,9 @@ function recentSettingChanges() {
         const minutesAgo = Number.isFinite(ms) ? Math.max(0, Math.round((Date.now() - ms) / 60000)) : 0;
         if (minutesAgo > 24 * 60) continue;
         const before = changedFrom(stored);
-        if (before) out.push({ minutesAgo, before });
+        if (before) out.push({ ms, minutesAgo, before });
     }
-    return out.sort((a, b) => a.minutesAgo - b.minutesAgo).slice(0, 3);
+    return out.sort((a, b) => b.ms - a.ms).slice(0, 3);
 }
 
 /**

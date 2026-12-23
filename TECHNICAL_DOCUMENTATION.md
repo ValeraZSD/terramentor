@@ -962,7 +962,7 @@ appears as a button under the answer. The appearance and locale settings of
 the page applies as it lands, after the same typed-words check; a marker without that yes
 waits for Apply, and so does an answer with a marker the server cannot read or two values for
 one setting. Only an answer the learner tapped goes without the check, in a conversation that
-holds no text but theirs and the app's. A press on Apply is kept with the message
+holds no text but theirs and the app's. A press on Apply is kept with the message, for a setting the server reads
 (`POST /api/assistant/settings/pressed`), so the next turn knows what it replaced. All of
 these are drawn in one block
 (`src/components/ActionBlock.tsx`): what it changes, its state, and its button. A setting

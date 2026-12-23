@@ -182,8 +182,8 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
     /** Make the change or leave it waiting, and say which. */
     async function carryOutNow(/** @type {SettingChange} */ change, label, { atOnce, said = changeLine(change), link = null, why = '' }) {
         const line = changeLine(change);
-        const saved = () => made.some(c => c.state === 'applied' && target(c) === target(change));
-        const savedAlready = () => answer(`ALREADY SAVED: ${line}. It is done, with Undo under your answer.`, label, 'already saved');
+        const saved = () => made.find(c => c.state === 'applied' && target(c) === target(change));
+        const savedAlready = () => answer(`ALREADY SAVED: ${changeLine(saved() ?? change)}. It is done, with Undo under your answer.`, label, 'already saved');
         // A link stays added for the rest of the turn; a setting can be put there and back.
         if (change.what === 'link_add' && saved()) return savedAlready();
         if (made.some(c => c.state === 'waiting' && target(c) === target(change))) return answer(`ALREADY PREPARED: ${line}. It waits for their press under your answer.`, label, 'already prepared');

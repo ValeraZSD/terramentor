@@ -214,12 +214,13 @@ export function readSettingsBefore(raw) {
 
 /**
  * A held answer's record once Apply was pressed on one of its settings: what the press
- * replaced, which may not be what the answer found, and when. Null when it is no such
- * answer, setting or value.
+ * replaced, which may not be what the answer found, and when; without `at`, once that
+ * press was undone. Null when it is no such answer, setting or value.
  */
 export function pressedOn(before, key, was, at) {
     if (!before?.held || !SETTABLE_KEYS.includes(key) || !Object.hasOwn(before, key) || acceptedKey(key, String(was)) !== key) return null;
-    return { ...before, [key]: was, pressed: { ...before.pressed, [key]: at } };
+    const { [key]: _, ...others } = before.pressed ?? {};
+    return { ...before, [key]: was, pressed: at ? { ...others, [key]: at } : others };
 }
 
 /**

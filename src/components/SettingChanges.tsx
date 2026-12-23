@@ -76,7 +76,7 @@ async function put(turn: string, key: SettingKey, value: SettingValue, press: 'a
     const refused = !sameSettingValue(key, held, value) && sameSettingValue(key, held, from);
     patchRow(turn, key, { busy: false, failed: refused && !undoing, ...(refused && undoing ? { undone: false } : {}) });
     // For the next turn's "undo that". Without it the change stands, and Undo here still knows.
-    if (press === 'apply' && heldIn && sameSettingValue(key, held, value)) void api.noteSettingPressed({ messageId: heldIn, key, was: from }).catch(() => { });
+    if (heldIn && sameSettingValue(key, held, value)) void api.noteSettingPressed(undoing ? { messageId: heldIn, key, was: value, undone: true } : { messageId: heldIn, key, was: from }).catch(() => { });
     if (threw) s.addToast('error', settingName(key), threw instanceof Error ? threw.message : String(threw));
 }
 
@@ -140,7 +140,7 @@ function SettingRow({ change, turn, claimed, stored, heldIn }: { change: Setting
                         // The ledger's own flag, not this render's: two presses
                         // in one frame are one write.
                         onDo={() => { if (!runOf(turn)?.[key]?.busy) void put(turn, key, after, 'apply', heldIn); }}
-                        onUndo={() => { if (!runOf(turn)?.[key]?.busy && before !== undefined) void put(turn, key, before, 'undo'); }}
+                        onUndo={() => { if (!runOf(turn)?.[key]?.busy && before !== undefined) void put(turn, key, before, 'undo', heldIn); }}
                     />
                 </div>
             )}
