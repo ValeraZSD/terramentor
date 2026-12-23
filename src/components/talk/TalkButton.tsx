@@ -1,0 +1,45 @@
+import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { AudioLines } from 'lucide-react';
+import { IconButton } from '../ui/Button';
+import type { ControlSize } from '../ui/vocabulary';
+import { useStore } from '../../store';
+import { askTalkOnce, startTalk, useTalk, type TalkAbout } from './talk';
+
+/** Talking is switched on in Settings, under Labs. Asked of the server once per page. */
+export function useTalkOffered(): boolean {
+    const on = useTalk(s => s.status?.on === true && !s.status.refused);
+    useEffect(askTalkOnce, []);
+    return on;
+}
+
+/**
+ * The way into a talk: about a topic, going on with a conversation or starting
+ * one. Drawn only while the Labs switch is on. Not a microphone: that mark
+ * would promise dictation into the box beside it. With a talk running it opens
+ * the one running.
+ */
+export default function TalkButton({ about, conversationId = null, size = 'sm', variant, disabled = false, iconClass = 'w-4 h-4' }: {
+    about: TalkAbout;
+    conversationId?: number | null;
+    size?: ControlSize;
+    variant?: 'subtle' | 'quiet';
+    disabled?: boolean;
+    iconClass?: string;
+}) {
+    const { t } = useTranslation();
+    const offered = useTalkOffered();
+    const openAssistant = useStore(s => s.openAssistant);
+    if (!offered) return null;
+    return (
+        <IconButton
+            data-talk-start=""
+            size={size}
+            variant={variant}
+            disabled={disabled}
+            onClick={() => { openAssistant(); void startTalk(about, conversationId); }}
+            label={t("Talk about this topic")}
+            icon={<AudioLines className={iconClass} />}
+        />
+    );
+}

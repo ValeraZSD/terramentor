@@ -39,6 +39,7 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTranslation } from 'react-i18next';
 import { ContentLang } from '../utils/contentLang';
 import { ConnectionLine } from './ConnectionLine';
+import TalkLine from './talk/TalkLine';
 import { useServerDown } from '../hooks/useServerDown';
 import PhoneNavBar from './PhoneNavBar';
 import { usePhoneNav } from '../hooks/usePhoneNav';
@@ -659,6 +660,9 @@ export default function Layout({ children }: { children: ReactNode }) {
                 all, while it lasts, that the computer cannot be reached: an
                 exam in focus mode included, since nothing saves then either. */}
             <ConnectionLine atTop={examFocus} />
+            {/* A talk going on with the assistant closed: beside the line above,
+                since both say something is on or gone on every screen. */}
+            <TalkLine />
             {/* The full-screen map covers these too, buttons and all. */}
             <div className="contents" data-page-notices="" inert={mapFullscreen}>
                 <ExposedBanner />

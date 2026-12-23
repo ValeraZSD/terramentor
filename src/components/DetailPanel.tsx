@@ -24,6 +24,7 @@ import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
 import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
+import TalkButton from './talk/TalkButton';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
 
@@ -345,6 +346,8 @@ export default function DetailPanel() {
                         icon={<MessageSquare className={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
                     />
                 )}
+                {/* The same topic, spoken (Labs): a new conversation about it. */}
+                {!editingTitle && !node.is_note && <TalkButton about={{ nodeId: node.id }} iconClass={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
                 {/* Video explanations of this exact topic, one tap away — the
                     search people were doing by hand. */}
                 {!editingTitle && <ExternalSearchButton title={node.title} context={projectName} variant="icon" />}
