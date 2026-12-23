@@ -38,12 +38,23 @@ export function plotZoomFilter(e: Event): boolean {
  */
 export const PLOT_TOUCH_ACTION = 'pan-x pan-y';
 
+/**
+ * How far one wheel event zooms, as a power of two. d3-zoom multiplies a wheel
+ * with Ctrl held by ten, which suits a trackpad pinch (many small steps) and
+ * makes one notch of a mouse wheel zoom 4 times. The pinch keeps its pace; no
+ * single event goes past about 1.4 times.
+ */
+export function plotWheelDelta(e: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 'ctrlKey'>): number {
+    const by = -e.deltaY * (e.deltaMode === 1 ? 0.05 : e.deltaMode ? 1 : 0.002) * (e.ctrlKey ? 10 : 1);
+    return Math.max(-0.5, Math.min(0.5, by));
+}
+
 /** d3-zoom's own state of the surface: how far the graph stands from where it was drawn. */
 interface ZoomState { k: number; x: number; y: number }
 type Listener = (event: unknown) => void;
 /** What this file uses of a function-plot chart. */
 export interface GestureChart {
-    meta?: { zoomBehavior?: { filter?: (f: (e: Event) => boolean) => unknown; transform?: unknown } };
+    meta?: { zoomBehavior?: { filter?: (f: (e: Event) => boolean) => unknown; wheelDelta?: (f: (e: WheelEvent) => number) => unknown; transform?: unknown } };
     /** The d3 selection of the surface. */
     draggable?: { node(): (Element & { __zoom?: ZoomState }) | null; call(f: unknown, ...args: unknown[]): unknown };
     on(event: string, listener: Listener): unknown;
@@ -87,6 +98,7 @@ export function resetPlotView(chart: GestureChart): void {
 /** Apply all of it to a drawn chart: the filter, the surface's touch-action, and the cursor readout's own events. */
 export function settlePlotGestures(stage: HTMLElement, chart: GestureChart): void {
     chart.meta?.zoomBehavior?.filter?.(plotZoomFilter);
+    chart.meta?.zoomBehavior?.wheelDelta?.(plotWheelDelta);
     onlyPlacedMoves(chart);
     stage.querySelectorAll<SVGElement>('rect.zoom-and-drag').forEach(r => { r.style.touchAction = PLOT_TOUCH_ACTION; });
 }

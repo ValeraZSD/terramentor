@@ -43,8 +43,9 @@ const { planLogScales, applyLogScales } = await load('vegaScales');
 const { functionPlotParts } = await load('functionPlotModule');
 const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
 const { formulaTex } = await load('plotFormula');
-const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves, shortOf, tooLarge } = await load('plotReadouts');
+const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves, shortOf, shortValue, tooLarge } = await load('plotReadouts');
 const { niceStep, stepFrom, dragValue, startX, startY, startSpan, dipsBelow, asksLevel } = await load('plotReadoutSteps');
+const { labelledTicks, tickText } = await load('axisLabels');
 const { isQuestionSurface } = await load('registry');
 rmSync(scratch, { recursive: true, force: true });
 
@@ -66,6 +67,33 @@ const evaluate = (d, prop, vars) => {
 // scaled by the drawing area's shape, centred on zero. The pre-fix behaviour.
 const functionPlotDefault = (x, aspect) => [-(x[1] - x[0]) * aspect / 2, (x[1] - x[0]) * aspect / 2];
 const within = (d, lo, hi) => d[0] <= lo && d[1] >= hi;
+
+section('axis labels — when there is no room for all of them')
+{
+    // The ticks d3 gives a log axis: 1–9 times every power of ten in view.
+    const logTicks = (lo, hi, px) => {
+        const out = [];
+        for (let p = -20; p <= 20; p++) for (let m = 1; m <= 9; m++) { const v = Number(`${m}e${p}`); if (v >= lo && v <= hi) out.push({ value: v, at: px * Math.log10(v / lo) / Math.log10(hi / lo) }); }
+        return out;
+    };
+    const shown = (ticks, room) => { const kept = labelledTicks(ticks, room); return ticks.filter((_, i) => kept[i]).map(p => p.value); };
+    const wide = shown(logTicks(1, 1000, 500), 26);
+    check('a log axis from 1 to 1000 writes its powers of ten, with 2 and 5 between', wide.join() === '1,2,5,10,20,50,100,200,500,1000', wide.join());
+    const panned = shown(logTicks(1.5, 1500, 500), 26);
+    check('...and keeps the same numbers when 1 leaves the view', panned.join() === '2,5,10,20,50,100,200,500,1000', panned.join());
+    const far = shown(logTicks(1e-14, 1, 320), 40), one = shown(logTicks(1, 10, 150), 26);
+    check('...every second power where even those are too close; 1, 2, 5, 10 in a single one', far.join() === '1e-14,1e-12,1e-10,1e-8,0.000001,0.0001,0.01,1' && one.join() === '1,2,5,10', `${far} | ${one}`);
+    const sparse = shown([-20, -15, -10, -5, 0, 5, 10, 15, 20, 25, 30].map(p => ({ value: 10 ** p, at: (p + 25) * 4.6 })), 26);
+    check('...and where the ticks come every five powers, every second of them, never only 1 and 10³⁰', sparse.map(v => Math.round(Math.log10(v))).join() === '-20,-10,0,10,20,30', sparse.join());
+    const texts = [[1e-25, '1e-25'], [1e35, '100000000000Y'], [1e15, '1P'], [-2e9, '−2G'], [0.00005, '0.00005'], [-0.5, '-0.5'], [10000, '10k'], [0, '0'], [0.0001, '0.0001']].map(([v, s]) => tickText(v, s));
+    check('a tick too long or too small to read is a power of ten, the rest as they were', texts.join(' ') === '10⁻²⁵ 10³⁵ 10¹⁵ −2×10⁹ 5×10⁻⁵ −0.5 10k 0 0.0001', texts.join(' '));
+    const even = lo => shown(Array.from({ length: 11 }, (_, i) => ({ value: lo + i, at: i * 12 })), 26);
+    const inside = [shown(logTicks(2, 9, 298), 26), shown(logTicks(20, 90, 298), 26), shown(logTicks(3, 9, 120), 26)];
+    check('a log axis inside one power of ten writes every nth digit, never only 2 and 5', inside.map(v => v.join()).join(' | ') === '2,4,6,8 | 20,40,60,80 | 3,6,9', inside.join(' | '));
+    check('a tick has the decimal mark the coordinates have', [[1.125, '1.125'], [-0.5, '-0.5'], [-1.2e-5, '-0.000012'], [3, '3']].map(([v, s]) => tickText(v, s, ',')).join(' ') === '1,125 −0,5 −1,2×10⁻⁵ 3');
+    check('two ticks that differ never read the same', new Set([1e9, 1e9 + 2, 1e9 + 4].map(v => tickText(v, String(v)))).size === 3);
+    check('an even axis counts from 0, in view or not', even(-4).join() === '-3,0,3,6' && even(1).join() === '3,6,9', `${even(-4)} | ${even(1)}`);
+}
 
 section('plot — a y range the spec did not give is fitted to the curves');
 {
@@ -438,10 +466,28 @@ section('plot — a typed number is answered on every curve');
     const turns = [short('x^2-4', -5, [-4, 4]), short('sin(x)', 2, [-7, 7]), short('3-(x-1)^2', 4, [-2, 5]), short('x^2', -1, [1, 3], [1, 3])];
     check('x² − 4 goes no lower than −4, sin x no higher than 1, 3 − (x − 1)² than 3, and x² drawn from 1 to 3 no lower than 1',
         turns.every((s, i) => s && s.end === ['lowest', 'highest', 'highest', 'lowest'][i] && near(s.y, [-4, 1, 3, 1][i])), JSON.stringify(turns));
-    const open = [short('2^x', -1, [-1, 5]), short('1/x', 0, [-3, 3.1]), short('1/x^2', -1, [-3, 3.1]), short('sqrt(x)', -1, [0, 5]), short('x^2', 10000, [-1, 1])];
-    check('...and no such number where the curve never turns (2^x nears 0), is on both sides (1/x), or was only not followed far enough (x² at 10000)', open.every(s => s === null), JSON.stringify(open));
+    const holes = [short('sin(x)/x', 2, [-7, 7]), short('log(abs(x))', -1000, [-7, 7]), short('-1/x^2', 5, [-7, 7])];
+    check('one missing point hides no turn: sin x / x goes no higher than 1, while ln |x| and −1/x² have no such end at 0',
+        holes[0]?.end === 'highest' && near(holes[0].y, 1) && holes[1] === null && holes[2] === null, JSON.stringify(holes));
+    const open = [short('2^x', -1, [-1, 5]), short('1/x', 0, [-3, 3.1]), short('1/x^2', -1, [-3, 3.1]), short('sqrt(x)', -1, [0, 5]), short('x^2', 10000, [-1, 1]), short('log(x)/10', -5, [-1, 10])];
+    check('...and no such number where the curve never turns (2^x nears 0), is on both sides (1/x), was only not followed far enough (x² at 10000), or stops where it has no value (ln x near 0)', open.every(s => s === null), JSON.stringify(open));
     check('2^x at 5000 is too large to write; 1/x at 0 has no point, and neither is a value', tooLarge({ fn: '2^x' }, 5000, evaluate) && !tooLarge({ fn: '1/x' }, 0, evaluate) && !tooLarge({ fn: 'sqrt(x)' }, -1, evaluate) && !tooLarge({ fn: '2^x' }, 3, evaluate));
+    check('...nor is 2^x too large past the end of its own range: nothing is drawn there', !tooLarge({ fn: '2^x', range: [0, 10] }, 5000, evaluate));
+    const apart = [[0.0004, 0, 8], [-4, -5, 8], [1.00005, 1, 8], [0.00041, 0.0004, 8]].map(([y, level, span]) => shortValue(y, level, span, (v, d) => v.toFixed(d)));
+    check('how far a curve goes is told apart from the level it never reaches: 0.0004 above 0, not "0"', apart.join() === '0.0004,−4,1.0001,0.00041', apart.join());
+    // A straight line past every search: algebra, and still only where it is drawn.
+    const far = [xsAt({ fn: '2x+1' }, 515, [-4, 4], evaluate), xsAt({ fn: '2x+1' }, 1e6, [-4, 4], evaluate), xsAt({ fn: '2x+1', range: [-10, 10] }, 515, [-4, 4], evaluate), xsAt({ fn: '2^x' }, -1, [-1, 5], evaluate), xsAt({ fn: 'x+sin(x)' }, 1e4, [-4, 4], evaluate)];
+    check('2x + 1 is 515 at 257 and a million at 499999.5, past the view; not where it is not drawn, and no other curve is taken for a line',
+        far[0].xs.join() === '257' && far[0].outside && far[1].xs.join() === '499999.5' && far.slice(2).every(h => !h.xs.length && h.searched), JSON.stringify(far));
+    const steps = [['floor(x)', [-50, 50]], ['x+sin(2*3.141592653589793*x)', [-50, 50]], ['floor(x)', [-4, 4]]].map(([fn, w]) => xsAt({ fn }, 10000, w, evaluate));
+    check('...nor is a staircase, or a wave about a line, that meets the line at every whole x', steps.every(h => !h.xs.length), JSON.stringify(steps));
     // slope
+    const close = [['log(x)', 0.00005, 20000], ['sqrt(x)', 1e-6, 500], ['abs(x-0.00001)', 0, -1]].map(([fn, x, want]) => [slopeAt({ fn }, x, evaluate), want]);
+    check('a slope beside a curve\'s end or corner is seen from closer: ln x at 0.00005 has 20000', close.every(([s, want]) => near(s, want, 1e-3)), close.join(' | '));
+    const tiny = [['-log(x)/2.302585092994046', 1e-9, -1e9 / Math.LN10], ['-log(x)/2.302585092994046', 1e-8, -1e8 / Math.LN10]].map(([fn, x, want]) => [slopeAt({ fn }, x, evaluate), want]);
+    check('−log₁₀x has its slope at 10⁻⁹ too', tiny.every(([s, want]) => s !== null && Math.abs(s / want - 1) < 1e-3), tiny.join(' | '));
+    const never = [['abs(x)+100', 0], ['cbrt(x)+10', 0], ['tan(x)', Math.PI / 2], ['floor(x)', 1], ['sqrt(x)', 0], ['max(x,2*x-3)', 3]].map(([fn, x]) => slopeAt({ fn }, x, evaluate));
+    check('...while a corner, a jump, an end, a pole and a vertical tangent have none from anywhere', never.every(s => s === null), never.join());
     check('slope of 2^x at 3 is 8 ln 2', near(slopeAt({ fn: '2^x' }, 3, evaluate), 8 * Math.LN2, 1e-7));
     check('slope of x² at −1.5 is −3', near(slopeAt({ fn: 'x^2' }, -1.5, evaluate), -3, 1e-7));
     check('|x| has no slope at its corner, and one beside it', slopeAt({ fn: 'abs(x)' }, 0, evaluate) === null && near(slopeAt({ fn: 'abs(x)' }, 1, evaluate), 1, 1e-7));
@@ -498,6 +544,14 @@ section('plot — a typed number is answered on every curve');
         readTyped('  ', evaluate) === null && Number.isNaN(readTyped('abc', evaluate)) && Number.isNaN(readTyped('2x', evaluate)));
     check('…nor a slip in the marks: 1..5, 1 .5 and 5 e3 are not 15, 1 and 5',
         ['1..5', '1 .5', '5 e3'].every(text => Number.isNaN(readTyped(text, evaluate))), JSON.stringify(['1..5', '1 .5', '5 e3'].map(text => readTyped(text, evaluate))));
+    const slips = ['2.5.5', '1.2.3', '1,2,3', '1.23,4', '1,234.5.6', '2.5.5+1'];
+    check('...nor are marks that part no thousands: 2.5.5 is not 255', slips.every(text => Number.isNaN(readTyped(text, evaluate))), JSON.stringify(slips.map(text => readTyped(text, evaluate))));
+    const groups = { '1,234,567': 1234567, '1.234.567': 1234567, '12,34,567': 1234567, '1,234,567.5': 1234567.5, '−1.234.567,5': -1234567.5 };
+    check('...and marks that do are thousands, in India too: 12,34,567', Object.entries(groups).every(([text, v]) => readTyped(text, evaluate) === v), JSON.stringify(Object.keys(groups).map(text => readTyped(text, evaluate))));
+    const comma = ['1,000', '1,000/2', '0,125', '3,5', '1,0000', '2.5'].map(text => readTyped(text, evaluate, ','));
+    check('where the number style writes 1,000 for a thousand, 1,000 is one thousand; 0,125 and 3,5 keep their decimals', comma.join() === '1000,500,0.125,3.5,1,2.5' && readTyped('1,000', evaluate) === 1, comma.join());
+    const point = ['1.000', '1.000/2', '0.125', '3.5', '1.0000', '2,5', 'pi', 'e/2'].map(text => readTyped(text, evaluate, '.'));
+    check('...and where it writes 1.000, 1.000 is one thousand; 0.125, 3.5 and π keep their decimals', point.join() === ['1000', 500, 0.125, 3.5, 1, 2.5, Math.PI, Math.E / 2].join() && readTyped('1.000', evaluate) === 1, point.join());
     // writing the answers
     const dot = (v, d) => v.toFixed(d);
     check('a coordinate keeps two decimals at least and its axis\'s precision: 3.322, 8, −0.5, 1.23 on a wide axis',
@@ -593,6 +647,15 @@ section('plot — the values asked about before anything is typed, and how they 
     const at = (px, points = [3.3219]) => dragValue(px, scale, [-1, 5], points);
     check('a dragged line stops at round values and takes a named point\'s own x within 6px of it',
         at(250.4).value === 2.5 && !at(250.4).named && at(328).value === 3.3219 && at(328).named && at(339).value !== 3.3219, JSON.stringify([at(250.4), at(328), at(339)]));
+    // A phone: 48px a unit.
+    const phone = Object.assign((v) => (v + 1) * 48, { invert: (px) => px / 48 - 1 });
+    const finger = px => dragValue(px, phone, [-1, 5], []).value;
+    check('a finger a few pixels off a whole or a half number has it; between them it still moves finely',
+        [94, 96, 98].every(px => finger(px) === 1) && finger(118) === 1.5 && ![1, 1.5].includes(finger(104)) && finger(104) !== finger(107), [94, 96, 98, 104, 107, 118].map(finger).join());
+    check('...and a tenth beside a whole number can still be dragged to', Math.abs(finger(91) - 0.9) < 1e-9 && Math.abs(finger(101) - 1.1) < 1e-9, [finger(91), finger(101)].join());
+    const logScale = Object.assign((v) => Math.log10(v) * 100, { invert: (px) => 10 ** (px / 100) });
+    const onLog = [97, 203, 72, 140].map(px => dragValue(px, logScale, [1, 1000], [], true).value);
+    check('...on a log axis 10, 100 and 5 are caught, never the end of a decade for its start', onLog.slice(0, 3).join() === '10,100,5' && onLog[3] > 24 && onLog[3] < 26, onLog.join());
     check('…and never leaves the window', at(900).value === 5 && at(-900).value === -1);
     check('only a curve that goes under the x axis in view parts the area from the integral',
         dipsBelow(curves('x^2-4')[0], window([-4, 4], [-5, 12]), evaluate) && !dipsBelow(exp[0], expView, evaluate));

@@ -71,6 +71,7 @@ const CSS_ALLOWED = {
     'pre': 'program code reads left to right',
     'html[data-larger-ui] [data-checkbox] > input': 'centred on its box, the same offset either way',
     'body > div[id^="dvisual-mermaid-"]': 'parked off screen while a diagram is measured',
+    '.vb-plot-reset': 'a corner of a graph, whose scales stay at the left and below in every language',
 };
 /** Sideways-looking icons that must NOT turn round, each with its reason. */
 const STAYS = {

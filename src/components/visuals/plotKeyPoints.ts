@@ -433,7 +433,7 @@ export function roundForReading(v: number, decimals: number): { value: number; d
 
 const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /** −10 as "⁻¹⁰". */
-const superscript = (n: number) => (n < 0 ? '⁻' : '') + String(Math.abs(n)).replace(/\d/g, d => SUPERSCRIPT[Number(d)]);
+export const superscript = (n: number) => (n < 0 ? '⁻' : '') + String(Math.abs(n)).replace(/\d/g, d => SUPERSCRIPT[Number(d)]);
 
 /**
  * One value rounded for reading (roundForReading), written by `format` with

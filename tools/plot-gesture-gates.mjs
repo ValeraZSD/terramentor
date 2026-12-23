@@ -62,7 +62,7 @@ try {
     section('the rule (plotGestures.ts)');
     const outfile = join(scratch, 'plotGestures.mjs');
     await esbuild.build({ entryPoints: [join(ROOT, 'src/components/visuals/plotGestures.ts')], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
-    const { plotZoomFilter, PLOT_TOUCH_ACTION } = await import(pathToFileURL(outfile).href);
+    const { plotZoomFilter, plotWheelDelta, PLOT_TOUCH_ACTION } = await import(pathToFileURL(outfile).href);
     const touch = (n, cancelable = true, onGraph = n) => ({ type: 'touchstart', touches: { length: n }, targetTouches: { length: onGraph }, cancelable });
     const rows = [
         ['a plain wheel scrolls the page', { type: 'wheel', ctrlKey: false, metaKey: false }, false],
@@ -78,6 +78,9 @@ try {
         ['a Ctrl mouse press does not (d3-zoom default)', { type: 'mousedown', button: 0, ctrlKey: true }, false],
     ];
     for (const [name, e, want] of rows) check(name, plotZoomFilter(e) === want, `got ${plotZoomFilter(e)}`);
+    const turned = (deltaY, deltaMode = 0) => 2 ** plotWheelDelta({ deltaY, deltaMode, ctrlKey: true });
+    check(`one notch of a mouse wheel zooms by less than half, either way, in pixels or lines; a trackpad's small steps keep d3's pace (${[turned(-100), turned(100), turned(-3, 1), turned(-5)].map(v => v.toFixed(2))})`,
+        [turned(-100), 1 / turned(100), turned(-3, 1)].every(v => v > 1.2 && v < 1.5) && Math.abs(turned(-5) - 2 ** 0.1) < 1e-9);
     const actions = String(PLOT_TOUCH_ACTION).split(/\s+/);
     check(`the drawing area lets the page pan both ways and keeps pinch for the graph (${PLOT_TOUCH_ACTION})`,
         actions.includes('pan-x') && actions.includes('pan-y') && !actions.includes('pinch-zoom') && !actions.includes('none') && !actions.includes('auto'));
@@ -94,7 +97,9 @@ try {
         const spec = '{"data":[{"fn":"x^2 - 1"}],"xAxis":{"domain":[-3,3]}}';
         // No stylesheet is bundled: the rules that let the pointer through the
         // marked points, the pins and the readouts' marks are read from the app's.
-        const passThrough = (readFileSync(join(SRC, 'src/index.css'), 'utf8').match(/[^{}]*\.vb-(?:keypoints|keypoints-pinned|readouts)\b[^{}]*\{[^}]*pointer-events:\s*none[^}]*\}/g) ?? []).join('\n');
+        const passThrough = (readFileSync(join(SRC, 'src/index.css'), 'utf8').match(/[^{}]*\.vb-(?:keypoints|keypoints-pinned|readouts)\b[^{}]*\{[^}]*pointer-events:\s*none[^}]*\}/g) ?? []).join('\n')
+            // ...and the place of the way back after a zoom.
+            + (readFileSync(join(SRC, 'src/index.css'), 'utf8').match(/\.vb-plot-reset\s*\{[^}]*\}/)?.[0] ?? '');
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
 const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] }, keep: new Map() };
 // #spec draws another graph (the guides and readouts below); the gestures use this one.
@@ -605,15 +610,36 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await tab(1); await type('y', '0'); why.push(await ask('x'));
             check(`1/x says why it has no area from 0, no y at 0 (${JSON.stringify(why)})`,
                 /^no value: No value: .*gap or runs off/.test(why[0]) && !/negative/.test(why[0]) && /^no value: No value: the curve has no point/.test(why[1]) && why[2].startsWith('none found'));
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x"}],"xAxis":{"domain":[-4,4]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1); await type('y', '2.0000005');
+            got = await signed('x');
+            check(`an x that had to be rounded says so: y = x at 2.0000005 (${got})`, got === 'x ≈ 2');
+            // A log axis has nine ticks to every power of ten: the powers are the ones that keep their numbers.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x"}],"xAxis":{"type":"log","domain":[1,1000]},"yAxis":{"domain":[0,1000]}}'));
+            const onLog = await page.evaluate(`[...document.querySelectorAll('#g .x.axis .tick text')].filter(t => t.getBoundingClientRect().width > 0).map(t => t.textContent)`);
+            check(`a log axis writes its powers of ten: 1, 10, 100 and 1k (${JSON.stringify(onLog)})`, ['1', '10', '100', '1k'].every(v => onLog.includes(v)), JSON.stringify(onLog));
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}'));
             await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1); await type('y', '-5');
             got = await ask('x');
             check(`x² − 4 asked for −5 says how low it goes (${got})`, got === 'not reached, the lowest y found is −4');
+            // Touched at one point, where x is known to half its digits: still a whole 0.
+            await type('y', '-4');
+            got = await signed('x');
+            check(`...and for −4, which it touches at 0, says x = 0 (${got})`, got === 'x = 0');
             // The question open on this graph is the one it opens on again.
             await tab(2); await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(100);
             await page.evaluate(`localStorage.setItem('graph.question', 'y')`);
             await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(100);
             check('closed and opened again, the panel is on the question it was closed on', await q(`return k.querySelector('table').dataset.question;`) === 'slope');
+            // ...chosen there or not: another graph's choice since then is not this one's.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(100);
+            const openedOn = await q(`return k.querySelector('table').dataset.question;`);
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(100);
+            await page.evaluate(`localStorage.setItem('graph.question', 'area')`);
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(100);
+            got = await q(`return k.querySelector('table').dataset.question;`);
+            check(`...even with no question chosen on it (${openedOn} -> ${got})`, openedOn === 'y' && got === 'y');
 
             // Zoomed or panned, the graph has a way back; as drawn, none is shown.
             section('the way back after a zoom or a pan');
@@ -629,9 +655,67 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const spread = { ticks: await ticks(), back: await wayBack(), errors: await page.evaluate('window.__errors') };
             check(`a pinch zooms the graph without an error and shows Reset view (${JSON.stringify(spread)})`,
                 asDrawn.back === 0 && errors === 0 && spread.back === 1 && spread.ticks !== asDrawn.ticks && spread.errors.length === 0);
+            // The labels a zoom brings are thinned like the first ones: none runs into the next.
+            const scaleRoom = () => page.evaluate(`['x', 'y'].map(a => { const r = [...document.querySelectorAll('#g .' + a + '.axis .tick text')].map(t => t.getBoundingClientRect()).filter(b => b.width > 0).map(b => a === 'x' ? [b.left, b.right] : [b.top, b.bottom]).sort((p, q) => p[0] - q[0]); return { shown: r.length, over: r.filter((b, i) => i && b[0] < r[i - 1][1]).length }; })`);
+            const zoomArea = `document.querySelector('#g rect.zoom-and-drag')`, crowds = [];
+            for (let k = 0; k < 8; k++) {
+                await page.evaluate(`${zoomArea}.dispatchEvent(new WheelEvent('wheel', { deltaY: -17, ctrlKey: true, clientX: ${centre.x}, clientY: ${centre.y}, bubbles: true, cancelable: true }))`); await sleep(40);
+                crowds.push(...await scaleRoom());
+            }
+            check(`...with its scale still readable at every step of a zoom (${JSON.stringify(crowds.slice(-2))})`, crowds.every(c => c.over === 0 && c.shown >= 2), JSON.stringify(crowds));
             await page.evaluate(`document.querySelector('#g .vb-plot-reset button').click()`); await sleep(300);
             const again = { ticks: await ticks(), back: await wayBack(), errors: await page.evaluate('window.__errors') };
             check(`...which puts it back as it was drawn, and goes (${JSON.stringify(again)})`, again.ticks === asDrawn.ticks && again.back === 0 && again.errors.length === 0);
+            // In the corner no handle passes: they run along the top and the right.
+            await fingers('touchStart', [[centre.x - 30, centre.y], [centre.x + 30, centre.y]]);
+            for (let d = 40; d <= 90; d += 10) { await fingers('touchMove', [[centre.x - d, centre.y], [centre.x + d, centre.y]]); await sleep(20); }
+            await fingers('touchEnd', []); await sleep(300);
+            const placed = await page.evaluate(`(() => { const b = document.querySelector('#g .vb-plot-reset button').getBoundingClientRect(), a = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { left: Math.round(b.left - a.left), below: Math.round(a.bottom - b.bottom), free: Math.round(a.right - b.right) }; })()`);
+            check(`...from the graph's lower left corner, clear of both scales and handles (${JSON.stringify(placed)})`, placed.left >= 0 && placed.left <= 8 && placed.below >= -2 && placed.below <= 8 && placed.free > 60);
+            // Points pinned before a question is asked would lie over its answer.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"(x-1)^2 - 1"}],"xAxis":{"domain":[-3,3]},"yAxis":{"domain":[-3,4]}}'));
+            const pinTap = async () => { const at = await page.evaluate(vertex); await fingers('touchStart', [[at.x, at.y]]); await sleep(40); await fingers('touchEnd', []); await sleep(200); return (await page.evaluate(pins)).length; };
+            const kept = [await pinTap()];
+            const blankAt = await page.evaluate(`(() => { const r = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { x: r.left + r.width * 0.45, y: r.bottom - 12 }; })()`);
+            await fingers('touchStart', [[blankAt.x, blankAt.y]]); await sleep(40); await fingers('touchEnd', []); await sleep(200);
+            kept.push((await page.evaluate(pins)).length, await pinTap());
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(200);
+            kept.push((await page.evaluate(pins)).length);
+            check(`a tap on the empty graph lets a pinned point go, and so does asking a question (${kept})`, kept.join() === '1,0,1,0');
+            // A tap on a value's handle is no tap on the empty graph; another question is one more start.
+            const heldPins = [await pinTap()];
+            const knobAt = await page.evaluate(`(() => { const r = document.querySelector('#g .vb-readout-grips .vb-readout-knob').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+            await fingers('touchStart', [[knobAt.x, knobAt.y]]); await sleep(40); await fingers('touchEnd', []); await sleep(200);
+            heldPins.push((await page.evaluate(pins)).length);
+            await tab(await q(`return k.querySelectorAll('[role="radio"]')[0].getAttribute('aria-checked');`) === 'true' ? 1 : 0);
+            heldPins.push((await page.evaluate(pins)).length);
+            check(`...a tap on the handle keeps it, and choosing another question lets it go (${heldPins})`, heldPins.join() === '1,1,0');
+            // A finger on the box it has just typed in: the next number replaces the last.
+            await tab(1);
+            const boxTap = async () => {
+                // Slower than a double tap, which chooses a word; found again each time, as an answer may move it.
+                await sleep(700);
+                const boxAt = await q(`const r = k.querySelector('input[data-readout="y"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+                await fingers('touchStart', [[boxAt.x, boxAt.y]]); await sleep(40); await fingers('touchEnd', []); await sleep(250); return q(`const f = k.querySelector('input[data-readout="y"]'); return document.activeElement === f ? f.value.slice(f.selectionStart, f.selectionEnd) : 'no focus';`);
+            };
+            const chosen = [await boxTap()];
+            await page.send('Input.insertText', { text: '-4' }); await sleep(100);
+            chosen.push(await boxTap());
+            // The browser may keep a selection through the first tap on it.
+            chosen.push(await boxTap() && await boxTap(), await boxTap());
+            check(`a tap in the box just typed in chooses its number, tapping on places the caret (${JSON.stringify(chosen)})`, chosen[0].length > 0 && chosen[1] === '-4' && chosen[2] === '' && chosen[3] === '', JSON.stringify(chosen));
+            // Far out on a log axis a tick is a power of ten, whole and on the picture.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"log(x)"}],"xAxis":{"type":"log","domain":[1e-25,1e35]}}'));
+            const farOut = await page.evaluate(`(() => { const s = document.querySelector('#g svg.function-plot').getBoundingClientRect(); return [...document.querySelectorAll('#g .x.axis .tick text')].map(t => ({ r: t.getBoundingClientRect(), t: t.textContent })).filter(o => o.r.width > 0).map(o => ({ t: o.t, cut: o.r.right > s.right + 1 })); })()`);
+            check(`a log axis over sixty powers of ten names them as powers (${farOut.map(o => o.t).join(' ')})`, farOut.length >= 3 && farOut.every(o => !o.cut && (/^10[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+$/.test(o.t) || o.t.length <= 6)), JSON.stringify(farOut));
+            await open('#' + encodeURIComponent('{"data":[{"fn":"2^x"},{"fn":"10"}],"xAxis":{"domain":[-1,5]}}'));
+            // A long label keeps its minus sign inside the picture.
+            const sidesOut = [];
+            for (const top of ['0.000015', '3000000000']) {
+                await open('#' + encodeURIComponent(`{"data":[{"fn":"${top}*x"}],"xAxis":{"domain":[-1,1]},"yAxis":{"domain":[-${top},${top}]}}`));
+                sidesOut.push(...await page.evaluate(`(() => { const s = document.querySelector('#g svg.function-plot').getBoundingClientRect(); return [...document.querySelectorAll('#g .y.axis .tick text')].map(t => ({ t: t.textContent, w: t.getBoundingClientRect().width, left: Math.round(t.getBoundingClientRect().left - s.left) })).filter(o => o.w > 0); })()`));
+            }
+            check(`the numbers beside the y axis are whole, minus sign and all (${sidesOut.filter(o => o.t.length > 6).map(o => `${o.t} ${o.left}`).join(', ')})`, sidesOut.some(o => /^−1\.2×/.test(o.t)) && sidesOut.every(o => o.left >= 0), JSON.stringify(sidesOut));
             await open('#' + encodeURIComponent('{"data":[{"fn":"2^x"},{"fn":"10"}],"xAxis":{"domain":[-1,5]}}'));
             // The cursor's coordinates near the right edge stay whole.
             const plot = await page.evaluate(`(() => { const r = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { left: r.left, right: r.right, y: r.top + r.height / 2 }; })()`);
@@ -651,7 +735,10 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`...a slope is rounded or whole by itself (${got})`, got === '≈ 0.3466 | 0');
             await tab(0); await type('x', '20');
             got = await signed('y');
-            check(`past the graph's edge the answer says it is off the graph (${got})`, got.startsWith('off the graph y = 1,048,576'));
+            check(`past the graph's edge the answer comes first, then that it is outside the view (${got})`, got.startsWith('y = 1,048,576 outside the view'));
+            await tab(2);
+            const steep = await q(`return k.querySelector('tbody td[data-ask="y"]').textContent;`);
+            check(`...Slope says so too (${steep})`, /1,048,576.*outside the view/.test(steep));
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"},{"fn":"2x+1"}],"xAxis":{"domain":[-4,4]}}'));
             await q(`k.querySelector('[data-readout="values"]').click();`); await tab(0); await type('x', '1');
             got = await signed('y'); await tab(1); await type('y', '5'); got += '; ' + await signed('x');
@@ -679,6 +766,17 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`with room each formula stands beside its answers (${JSON.stringify(roomy)})`, roomy.over <= 0 && roomy.beside === 2 && roomy.above === 0);
             check(`...too narrow for that, it stands above them and nothing passes the edge (${JSON.stringify(narrow)})`, narrow.over <= 0 && narrow.above === 2 && narrow.beside === 0 && narrow.answers === 2);
             check(`...and beside them again once there is room (${JSON.stringify(back)})`, back.beside === 2 && back.above === 0);
+            // The letter that makes an answer too wide moves the boxes to a line of their own, not out from under the typing.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"2^x"}],"xAxis":{"domain":[-1,5]}}'));
+            await page.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.vb-plot-key table{width:100%}.vb-plot-key :is(td,th,label){white-space:nowrap}.vb-plot-key .katex-html{display:none}</style>')`);
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(0); await type('x', '1');
+            const least = await q(`const t = k.querySelector('table'); t.style.width = '1px'; const w = t.offsetWidth; t.style.width = ''; return w;`);
+            await page.evaluate(`document.getElementById('g').style.width = '${least + 12}px'`); await sleep(300);
+            const boxLine = () => q(`const i = k.querySelector('input[data-readout="x"]'); return { alone: i.closest('td').colSpan > 1, focused: document.activeElement === i, value: i.value };`);
+            await q(`k.querySelector('input[data-readout="x"]').focus();`);
+            const before2 = await boxLine(); await type('x', '39'); const after2 = await boxLine();
+            check(`an answer grown too wide while typing gives the boxes their own line and leaves the typing where it was (${JSON.stringify([before2, after2])})`,
+                !before2.alone && before2.focused && after2.alone && after2.focused && after2.value === '39');
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the values\' marks, handles or coordinates', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts, #g g.vb-readout-grips, #g .is-value').length`) === 0);
         } catch (err) {

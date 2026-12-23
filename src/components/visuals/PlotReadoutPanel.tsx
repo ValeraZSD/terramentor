@@ -31,7 +31,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import type { Domain, PlotEvaluator } from './plotDomain';
 import { formulaTex } from './plotFormula';
-import { areaUnder, coordinateValue, measureValue, onTurn, readTyped, shortOf, slopeAt, tooLarge, valueAt, wholeValue, xsAt, type LevelHits, type ReadoutCurve } from './plotReadouts';
+import { areaUnder, coordinateValue, measureValue, onTurn, readTyped, shortOf, shortValue, slopeAt, tooLarge, valueAt, wholeValue, xsAt, type LevelHits, type ReadoutCurve } from './plotReadouts';
 import { asksLevel, dipsBelow, startSpan, startX, startY, stepFrom, type PlotWindow } from './plotReadoutSteps';
 
 /** A value the panel asks about, by its box. */
@@ -60,6 +60,8 @@ export interface ReadoutController {
     /** Whether a pan or zoom has moved the graph from where it was drawn, and the way back. */
     moved(): boolean;
     reset(): void;
+    /** Lets the points pinned on the graph go, before a question of its own is asked. */
+    unpin(): void;
     /** The place on the graph the way back is shown in. */
     corner: HTMLElement;
     /** A guide dragged on the graph: the value it is at now, null once the system cancels the drag. One listener, the panel. */
@@ -212,8 +214,9 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
 
     // A rounded answer says so (≈), a whole one does not: 2³ = 8, log₂10 ≈ 3.322.
     const plain = (v: number, decimals: number) => v.toFixed(decimals);
-    const xSign = (v: number) => (wholeValue(v, coordinateValue(v, xSpan, plain, view.xLog), view.xLog ? 0 : 1e-9 * xSpan) ? '=' : '≈');
-    // An x was searched for along the axis; a y is worked out, and is off by rounding only (sin π).
+    const xSign = (v: number) => (wholeValue(v, coordinateValue(v, xSpan, plain, view.xLog), view.xLog ? 0 : Math.min(1e-7 * xSpan, 3e-8 * Math.max(1, Math.abs(v)))) ? '=' : '≈');
+    // An x was searched for along the axis, and a level a curve only touches is
+    // flat there: its x is known to about half the digits, however wide the view. A y is worked out, and is off by rounding only (sin π).
     const ySign = (v: number) => (wholeValue(v, coordinateValue(v, ySpan, plain, view.yLog), view.yLog ? 0 : 1e-13 * ySpan, 1e-12) ? '=' : '≈');
     /** One number on one line: never "1.27 ×" over "10³⁰". */
     const whole = (n: React.ReactNode) => <span className="whitespace-nowrap">{n}</span>;
@@ -222,9 +225,9 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     /** "x ≈" before an answer: a bare 3.322 beside "y = 2ˣ" read as the curve's own value. */
     const lead = (name: string, is: string) => <span className="whitespace-nowrap font-normal text-muted"><Var>{name}</Var> {is}{'\u00a0'}</span>;
 
-    // Written into a box without thousands marks: "6,000" edited to "6,500"
-    // would be read as six and a half, as 6,5 is.
-    const marks = num(12345, { decimals: 0 }).replace(/\p{Nd}/gu, '');
+    // Written into a box without thousands marks: "6.000" edited to "6.50"
+    // would be read as six and a half.
+    const marks = num(12345, { decimals: 0 }).replace(/\p{Nd}/gu, ''), groupMark = marks[0];
     const bare = (v: number, decimals: number) => (marks ? format(v, decimals).split(marks[0]).join('') : format(v, decimals));
     /** A value the panel writes itself keeps its number: "3.322" still answers as log₂10. */
     const boxOf = (field: ReadoutField, v: number): Box => ({
@@ -267,7 +270,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
 
     const read = (field: ReadoutField): number | null => {
         const box = asked.boxes[field];
-        return box ? box.exact ?? readTyped(box.text, evaluate) : null;
+        return box ? box.exact ?? readTyped(box.text, evaluate, groupMark) : null;
     };
     const setBox = (field: ReadoutField, box: Box) => update(prev => ({ ...prev, boxes: { ...prev.boxes, [field]: box } }));
     const setValue = (field: ReadoutField, v: number) => { setTyping(null); setBox(field, boxOf(field, v)); };
@@ -382,9 +385,15 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const quiet = (text: React.ReactNode) => <span className="text-sm font-normal text-muted">{text}</span>;
     const none = quiet(t('no value'));
     const range = (a: string, b: string) => spaced(fill(t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), ...NO_ESCAPE }), { start: <Num>{a}</Num>, end: <Num>{b}</Num> }));
-    const offGraph = <>{quiet(<span dir={i18n.dir()} className="whitespace-nowrap">{t('off the graph')}</span>)}{'  '}</>;
+    // Under the answer, on a line of its own: the number is what was asked.
+    const outsideView = <>{' '}<span dir={i18n.dir()} className="block whitespace-nowrap text-sm font-normal text-muted">{t('outside the view')}</span></>;
     /** Whether the graph shows the point at x with this y. */
     const inView = (v: number) => askX && x >= view.x[0] && x <= view.x[1] && v >= view.y[0] && v <= view.y[1];
+    /** How far the curve goes, told apart from the level asked for, ≈ where rounded. */
+    const shortText = (v: number) => {
+        const exact = wholeValue(v, shortValue(v, y as number, ySpan, plain, view.yLog), view.yLog ? 0 : 1e-13 * ySpan, 1e-12);
+        return `${exact ? '' : '≈\u00a0'}${shortValue(v, y as number, ySpan, format, view.yLog)}`;
+    };
     const hitsText = (h: LevelHits, short: ReturnType<typeof shortOf>) => {
         if (h.every) return t('every x');
         // Nothing found says where it was looked for, never that there is
@@ -393,7 +402,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             // The curve turns back before the level: said by how far it goes, which is the reason.
             if (short) {
                 const goes = short.end === 'lowest' ? t('not reached, the lowest y found is {{value}}', { value: slot('value'), ...NO_ESCAPE }) : t('not reached, the highest y found is {{value}}', { value: slot('value'), ...NO_ESCAPE });
-                return quiet(<span dir={i18n.dir()}>{goes.split(MARK).map((piece, i) => (i % 2 ? <Num key={i}>{yText(short.y)}</Num> : piece))}</span>);
+                return quiet(<span dir={i18n.dir()}>{goes.split(MARK).map((piece, i) => (i % 2 ? <Num key={i}>{shortText(short.y)}</Num> : piece))}</span>);
             }
             return quiet(<span dir={i18n.dir()}>{t('none found')}{h.searched && <>{' '}{range(xText(h.searched[0]), xText(h.searched[1]))}</>}</span>);
         }
@@ -406,7 +415,6 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         // to right as the x axis runs, in a right-to-left page too.
         return (
             <>
-                {h.outside && offGraph}
                 {lead('x', found.every(s => s.every(v => xSign(v) === '=')) ? '=' : '≈')}
                 {found.map(([a, b], i) => (
                     <span key={i}>
@@ -417,6 +425,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                     </span>
                 ))}
                 {h.more && <span>…</span>}
+                {h.outside && outsideView}
             </>
         );
     };
@@ -432,11 +441,11 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
 
     /** What the question's columns hold, blank while its box holds no number. */
     const columns: { key: string; head: React.ReactNode; cell: (i: number) => React.ReactNode }[] = {
-        y: [{ key: 'y', head: <span className="sr-only">y</span>, cell: (i: number) => askX && (rows[i].y === null ? none : <>{!inView(rows[i].y as number) && offGraph}{whole(<>{lead('y', ySign(rows[i].y as number))}{yText(rows[i].y as number)}</>)}</>) }],
+        y: [{ key: 'y', head: <span className="sr-only">y</span>, cell: (i: number) => askX && (rows[i].y === null ? none : <>{whole(<>{lead('y', ySign(rows[i].y as number))}{yText(rows[i].y as number)}</>)}{!inView(rows[i].y as number) && outsideView}</>) }],
         // A wave's answers go on past the window: many of them say which stretch of x they are from.
         x: [{ key: 'x', head: rows.some(r => r.hits && !r.hits.outside && (r.hits.more || r.hits.xs.length > 2)) ? <><Var>x</Var>{' '}{range(xText(view.x[0]), xText(view.x[1]))}</> : <span className="sr-only">x</span>, cell: (i: number) => rows[i].hits && hitsText(rows[i].hits as LevelHits, rows[i].short) }],
         slope: [
-            { key: 'y', head: <Var>y</Var>, cell: (i: number) => askX && (rows[i].y === null ? none : whole(<>{ySign(rows[i].y as number) === '≈' && about}{yText(rows[i].y as number)}</>)) },
+            { key: 'y', head: <Var>y</Var>, cell: (i: number) => askX && (rows[i].y === null ? none : <>{whole(<>{ySign(rows[i].y as number) === '≈' && about}{yText(rows[i].y as number)}</>)}{!inView(rows[i].y as number) && outsideView}</>) },
             { key: 'slope', head: t('Slope'), cell: (i: number) => askX && (rows[i].slope === null ? none : measured(rows[i].slope as number)) },
         ],
         // The signed integral and the area between the curve and the x axis:
@@ -457,7 +466,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     if (open && question !== 'x' && (question === 'area' ? askArea : askX)) {
         const lacks = (r: typeof rows[number]) => (question === 'area' ? r.area === null : r.y === null);
         if (question === 'area') {
-            if (rows.some(lacks)) notes.push(t('No value: between these x values the curve has a gap or runs off without end.'));
+            if (rows.some(lacks)) notes.push(t('No value: over this range of x the curve has a gap or runs off without end.'));
         } else {
             if (rows.some(r => lacks(r) && !r.tooLarge)) notes.push(t('No value: the curve has no point at this x.'));
             if (rows.some(r => r.tooLarge)) notes.push(t('No value: y is too large to write at this x.'));
@@ -492,7 +501,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             onBlur={e => leave(field, e.currentTarget)}
             invalid={wrong === field}
             aria-describedby={wrong === field ? messageId : undefined}
-            width={wide || fields.length === 1 ? 'w-20' : 'w-14'}
+            // Large text on a small phone has no room for the longer box.
+            width={wide || (fields.length === 1 && width >= 14 * rem) ? 'w-20' : 'w-14'}
         />
     );
     const spanSentence = t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), ...NO_ESCAPE });
@@ -523,7 +533,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     // "x = 3" reads left to right in every language; "from … to …" as the page does.
     const asking = <span className="inline-flex items-center gap-2" dir={question === 'area' ? undefined : 'ltr'}>{boxes}</span>;
 
-    const choose = (q: Question) => { saveQuestion(q); setTyping(null); update(prev => ({ ...filled(prev, q), picked: true })); };
+    const choose = (q: Question) => { controller.unpin(); saveQuestion(q); setTyping(null); update(prev => ({ ...filled(prev, q), picked: true })); };
     const toggle = () => { setTyping(null); update(prev => (prev.open ? { ...prev, open: false } : { ...filled(prev, prev.picked ? prev.question : firstQuestion()), open: true, picked: true })); };
     const toggleProps = { 'aria-expanded': open, 'data-readout': 'values', onClick: toggle } as const;
     // The button turns from Values into Close where it stands; the keyboard stays on it.
@@ -533,16 +543,24 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         if (pressed.current) toggleRef.current?.focus({ preventScroll: true });
         pressed.current = false;
     }, [open]);
-    const onToggle = () => { pressed.current = true; toggle(); };
+    const onToggle = () => { pressed.current = true; if (!open) controller.unpin(); toggle(); };
     // The headings stand level with the box they share a line with.
     const headAt = boxesAbove ? 'align-bottom pb-2' : question === 'area' && !wide ? 'align-bottom pb-4 touch:pb-5' : 'align-middle pb-2';
+
+    // Many answers need the room beside a short formula, which the wider box
+    // above it would hold: the box then stands over a column more.
+    const over = question === 'x' ? 1 : 0, across = columns.length + 1 + over;
+    // On a line of its own, a row of heads or answers takes the formulas' column in too.
+    const heads = columns.map((col, k) => (
+        <th key={col.key} scope="col" colSpan={boxesAbove && k === 0 ? 2 + over : 1} className={`ps-4 text-end font-normal text-muted ${headAt}`}>{col.head}</th>
+    ));
 
     return (
         // `relative`: the stage scrolls sideways, and an sr-only cell must be
         // placed inside it, not at the foot of the page.
         <div ref={rootRef} className="vb-plot-key relative mt-2 text-sm text-normal">
             {controller.moved() && createPortal(
-                <Button size="sm" className="bg-surface" onClick={controller.reset} icon={<RotateCcw size={14} aria-hidden="true" />}>{t('Reset view')}</Button>,
+                <IconButton size="sm" variant="neutral" dir={i18n.dir()} className="bg-surface" onClick={controller.reset} label={t('Reset view')} icon={<RotateCcw size={14} aria-hidden="true" />} />,
                 controller.corner,
             )}
             <div className={`flex items-start justify-between gap-x-3 ${open ? '' : 'flex-wrap'}`}>
@@ -578,20 +596,18 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             </div>
             {open && (
                 <>
-                    <table ref={tableRef} className="mt-3 w-full border-collapse" data-question={question}>
+                    <table ref={tableRef} className={`mt-3 border-collapse ${wide ? 'min-w-[28rem]' : 'w-full'}`} data-question={question}>
                         <thead>
-                            {boxesAbove && <tr><td colSpan={columns.length + 1} className="p-0 pb-2">{asking}</td></tr>}
+                            {/* One cell holds the boxes, stacked or not: moved to another, they would lose the
+                                focus, and a phone its keyboard, on the letter that made an answer too long. */}
                             <tr>
-                                <td className="p-0 pb-2 text-start">
-                                    {!boxesAbove && asking}
-                                </td>
-                                {columns.map(col => (
-                                    <th key={col.key} scope="col" className={`ps-4 text-end font-normal text-muted ${headAt}`}>{col.head}</th>
-                                ))}
+                                <td colSpan={boxesAbove ? across : 1 + over} className="p-0 pb-2 text-start">{asking}</td>
+                                {!boxesAbove && heads}
                             </tr>
+                            {boxesAbove && <tr>{heads}</tr>}
                             {wrong && (
                                 <tr>
-                                    <td colSpan={columns.length + 1} className="p-0 pb-2">
+                                    <td colSpan={across} className="p-0 pb-2">
                                         <p id={messageId} role="alert" className="text-sm text-danger">
                                             {t('“{{text}}” is not a number. Type one such as {{example}} or pi/2.', {
                                                 text: wrongText.length > 16 ? `${wrongText.slice(0, 15)}…` : wrongText,
@@ -604,14 +620,14 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                         </thead>
                         {curves.map((c, i) => {
                             const formula = <span className="flex min-h-6 items-center gap-2"><Swatch color={c.color} /><CurveLabel curve={c} decimalComma={decimalComma} /></span>;
-                            const answers = columns.map(col => (
-                                <td key={col.key} data-ask={col.key} className={`${formulasAbove ? 'pb-2' : 'py-2'} ps-4 text-end text-base font-medium tabular-nums text-strong`}><span dir="ltr">{col.cell(i)}</span></td>
+                            const answers = columns.map((col, k) => (
+                                <td key={col.key} data-ask={col.key} colSpan={k === 0 ? (formulasAbove ? 2 : 1) + over : 1} className={`${formulasAbove ? 'pb-2' : 'py-2'} ps-4 text-end text-base font-medium tabular-nums text-balance text-strong`}><span dir="ltr">{col.cell(i)}</span></td>
                             ));
                             return (
                                 <tbody key={c.index} data-curve={c.index} className="border-t border-line">
                                     {formulasAbove
-                                        ? <><tr><th scope="rowgroup" colSpan={columns.length + 1} className="pt-2 text-start font-normal">{formula}</th></tr><tr><td className="p-0" />{answers}</tr></>
-                                        : <tr><th scope="row" className="py-2 text-start font-normal">{formula}</th>{answers}</tr>}
+                                        ? <><tr><th scope="rowgroup" colSpan={across} className="pt-2 text-start font-normal">{formula}</th></tr><tr>{answers}</tr></>
+                                        : <tr><th scope="row" className={`py-2 text-start font-normal ${question === 'x' ? 'w-px' : ''}`}>{formula}</th>{answers}</tr>}
                                 </tbody>
                             );
                         })}

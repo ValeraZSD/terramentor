@@ -32,8 +32,8 @@ const logStep = (v: number, dir: number) => {
 
 /**
  * The next value on the grid above (`dir` 1) or below (−1): 3.322 goes to 3.5
- * or 3. A dozen or two presses cross the window; a drag or typing is for finer.
- * Never by twos: 6, 8, 10 walks past the 7 a learner is after.
+ * or 3. A dozen presses or a few more cross the window; a drag or typing is for
+ * finer. From 2 up never by twos: 6, 8, 10 walks past the 7 a learner is after.
  */
 export function stepFrom(v: number, dir: 1 | -1, window: Domain, log = false): number {
     if (log && !(v > 0)) return window[0];
@@ -47,8 +47,10 @@ export function stepFrom(v: number, dir: 1 | -1, window: Domain, log = false): n
 /**
  * The value a drag stops at: a named point's own coordinate when it comes
  * within `reach` of one (so the crossing of 2^x and 10 is caught exactly),
- * else a round number no coarser than the pointer can tell apart. All in
- * pixels along the axis, so it feels the same at any zoom.
+ * then a number of the axis's own kind (1, 1.5) within a few pixels, since a
+ * finger cannot rest on one pixel; else a round number no coarser than the
+ * pointer can tell apart. All in pixels along the axis, so it feels the same
+ * at any zoom.
  */
 export function dragValue(px: number, scale: { (v: number): number; invert(px: number): number }, window: Domain, named: number[], log = false, reach = 6): { value: number; named: boolean } {
     let best: number | null = null, bestD = reach;
@@ -59,11 +61,33 @@ export function dragValue(px: number, scale: { (v: number): number; invert(px: n
     }
     if (best !== null) return { value: best, named: true };
     const raw = Math.min(window[1], Math.max(window[0], scale.invert(px)));
+    const caught = roundBeside(raw, px, scale, window, log);
+    if (caught !== null && caught >= window[0] && caught <= window[1]) return { value: caught, named: false };
     const pixel = Math.abs(scale.invert(px + 1) - scale.invert(px));
     // The step whose dots stand one to two or so pixels apart.
     const step = niceStep((log ? pixel : Math.abs(window[1] - window[0]) / Math.max(1, Math.abs(scale(window[1]) - scale(window[0])))) * 2);
     const value = tidy(Math.round(raw / step) * step);
     return { value: value < window[0] || value > window[1] ? raw : value, named: false };
+}
+
+/**
+ * The number of a 1-2-5 grid 15px wide or wider that `raw` is beside: within a
+ * tenth of a step, so 0.9 and 1.1 can still be dragged to, and 5px at most.
+ */
+function roundBeside(raw: number, px: number, scale: (v: number) => number, window: Domain, log: boolean): number | null {
+    const length = Math.abs(scale(window[1]) - scale(window[0]));
+    if (!(length > 0)) return null;
+    let near: number, apart: number;
+    if (log) {
+        const p = 10 ** Math.floor(Math.log10(raw));
+        near = [1, 2, 5, 10].map(m => tidy(m * p)).reduce((a, b) => (Math.abs(scale(b) - px) < Math.abs(scale(a) - px) ? b : a));
+        apart = Math.abs(scale(2 * near) - scale(near));
+    } else {
+        const step = niceStep((window[1] - window[0]) / length * 40);
+        near = tidy(Math.round(raw / step) * step);
+        apart = Math.abs(scale(near + step) - scale(near));
+    }
+    return apart >= 15 && Math.abs(scale(near) - px) <= Math.min(5, apart / 10) ? near : null;
 }
 
 /** Round values across the window, the nearest to `share` of the way along it first. */

@@ -1,4 +1,4 @@
-import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePhysicalKeyboard } from '../../utils/platform';
@@ -151,6 +151,10 @@ interface TextStepperProps extends Omit<InputHTMLAttributes<HTMLInputElement>, '
  */
 export function TextStepper({ value, onChange, onStep, label, invalid, width = 'w-16', onKeyDown, ...rest }: TextStepperProps) {
     const keyboard = usePhysicalKeyboard();
+    // A finger on the box it has just typed in means the next number: the
+    // whole value is chosen, once. Every tap after that is the browser's own,
+    // which puts the caret where it lands.
+    const typed = useRef(false), again = useRef(false);
     return (
         // A number reads left to right in every interface, so − stays on its low side.
         <StepperFrame label={label} invalid={invalid} dir="ltr" onLess={() => onStep(-1)} onMore={() => onStep(1)}>
@@ -163,7 +167,14 @@ export function TextStepper({ value, onChange, onStep, label, invalid, width = '
                 enterKeyHint="done"
                 {...rest}
                 value={value}
-                onChange={e => onChange(e.target.value)}
+                onPointerDown={e => {
+                    const field = e.currentTarget;
+                    again.current = typed.current && e.pointerType !== 'mouse' && document.activeElement === field
+                        && !(field.selectionStart === 0 && field.selectionEnd === field.value.length);
+                    typed.current = false;
+                }}
+                onClick={e => { if (again.current) e.currentTarget.select(); again.current = false; }}
+                onChange={e => { typed.current = true; onChange(e.target.value); }}
                 onKeyDown={e => {
                     onKeyDown?.(e);
                     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;

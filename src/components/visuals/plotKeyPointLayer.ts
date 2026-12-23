@@ -80,6 +80,8 @@ export interface KeyPointLayer {
     setValuePoints(points: ValuePoint[]): void;
     /** The key points of the window now, which a dragged value is caught by. */
     named(): { x: number; y: number }[];
+    /** Lets every pinned point go: a new question starts with a clear graph. */
+    unpin(): void;
 }
 
 /** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
@@ -103,7 +105,7 @@ const PINS_KEEP = 'plot-pins';
 export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, keep }: KeyPointLayerOptions): KeyPointLayer {
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
-    if (!svg || !canvas) return { detach: () => {}, setValuePoints: () => {}, named: () => [] };
+    if (!svg || !canvas) return { detach: () => {}, setValuePoints: () => {}, named: () => [], unpin: () => {} };
 
     const layer = document.createElementNS(SVG_NS, 'g');
     layer.setAttribute('class', 'vb-keypoints');
@@ -432,6 +434,16 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         return !was;
     };
 
+    const unpin = () => {
+        if (!pinned.length) return;
+        for (const l of pinLabels.values()) l.box.remove();
+        pinLabels.clear();
+        pinned = [];
+        keep?.set(PINS_KEEP, pinned);
+        active = null;
+        draw();
+    };
+
     const nearest = (clientX: number, clientY: number, radius: number, pins = false): Spot | null => {
         const ctm = canvas.getScreenCTM();
         if (!ctm) return null;
@@ -492,9 +504,11 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
             return;
         }
         if (e.timeStamp - p.t > TAP_MS) return;
-        // A tap shows the points and pins the one tapped, or lets it go.
+        // A tap shows the points and pins the one tapped, or lets it go; on
+        // the empty graph it lets them all go. A value's handle is not empty graph.
         visible = true;
         const at = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX, true);
+        if (!at && !(e.target as Element).closest('.vb-readout-grips')) unpin();
         active = at && togglePin(at) ? at : null;
         draw();
     };
@@ -643,5 +657,5 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         document.removeEventListener('focusout', onFocusOut);
         keyHost?.removeEventListener('keydown', onKey);
     };
-    return { detach, setValuePoints, named: () => points };
+    return { detach, setValuePoints, named: () => points, unpin };
 }

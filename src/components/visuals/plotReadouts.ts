@@ -165,7 +165,32 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
             searched: null,
         };
     }
+    const past = xLog || !searched ? null : onStraight(datum, level, searched, evaluate);
+    if (past !== null) return { ...none, xs: [past], outside: true };
     return { ...none, searched };
+}
+
+/**
+ * Where a straight line meets the level past the stretch searched: 2x + 1 is
+ * 515 at 257, one step of algebra however far off. Null for any other curve,
+ * or where the line is not drawn that far.
+ */
+function onStraight(datum: Datum, level: number, [lo, hi]: Domain, evaluate: PlotEvaluator): number | null {
+    // Places no round step shares: a staircase is on its line at every whole x,
+    // and so is x + sin(2πx).
+    const pts = [0, Math.SQRT2 / 6, Math.SQRT2 - 1, Math.LN2, 1].map(s => { const x = lo + s * (hi - lo); return [x, valueAt(datum, x, evaluate) ?? NaN]; });
+    const [[x0, y0], [x1, y1]] = [pts[0], pts[4]];
+    const slope = (y1 - y0) / (x1 - x0), size = Math.max(Math.abs(y0), Math.abs(y1));
+    // Flat but for its rounding is a level line, which meets no other level.
+    if (!(Math.abs(y1 - y0) > 1e-9 * size) || !pts.every(([x, y]) => Math.abs(y0 + slope * (x - x0) - y) <= 1e-12 * size)) return null;
+    let x = x0 + (level - y0) / slope;
+    for (let k = 0; k < 2; k++) {
+        const y = valueAt(datum, x, evaluate);
+        if (y === null) return null;
+        x += (level - y) / slope;
+    }
+    const y = valueAt(datum, x, evaluate);
+    return y !== null && Math.abs(y - level) <= 1e-9 * Math.max(size, Math.abs(level)) ? x : null;
 }
 
 /**
@@ -194,14 +219,37 @@ export function shortOf(datum: Datum, level: number, window: Domain, searched: D
     // The curve's own end (it is drawn over a range) is a place it has; the search's edge is only where looking stopped.
     if (r && (xs[best] === r[0] || xs[best] === r[1])) return { end, y: ys[best] };
     if (best === 0 || best === xs.length - 1) return null;
-    const at = turn(f, xs[best - 1], xs[best + 1], sign);
+    // Beside a place where it has no value it did not turn, it stopped (ln x
+    // near 0 only runs out of samples), unless that is one missing point beside
+    // which the curve settles on a height, on each side: sin(x)/x at 0.
+    const upTo = (side: 1 | -1) => (Number.isFinite(ys[best + side]) ? xs[best + side]
+        : Number.isFinite(ys[best + 2 * side]) ? besideHole(f, xs[best + side], xs[best]) : null);
+    const left = upTo(-1), right = upTo(1);
+    if (left === null || right === null) return null;
+    const at = turn(f, left, right, sign);
     if (!at) return null;
     const y = sign * at.y > sign * ys[best] ? at.y : ys[best];
     return sign * (level - y) > 0 ? { end, y } : null;
 }
 
+/**
+ * The x just beside a single missing point, on the side of `from`; null where
+ * the curve does not settle on a height there (ln|x| at 0 runs off without end).
+ */
+function besideHole(f: (x: number) => number, hole: number, from: number): number | null {
+    const gap = from - hole;
+    const settles = (s: number) => {
+        const near = f(hole + 1e-3 * s), nearer = f(hole + 1e-5 * s);
+        return Math.abs(near - nearer) <= 0.01 * Math.abs(f(hole + s) - f(hole + 2 * s)) + 1e-9 * Math.max(1, Math.abs(near));
+    };
+    return settles(gap) && settles(-gap) ? hole + 1e-5 * gap : null;
+}
+
 /** Why a curve has no y at x: nothing is there, or the number is past what a computer writes (2ˣ at 5000). */
 export function tooLarge(datum: Datum, x: number, evaluate: PlotEvaluator): boolean {
+    // Past the curve's own end there is nothing drawn, however large the number would be.
+    const r = ownRange(datum);
+    if (r && (x < r[0] || x > r[1])) return false;
     const past = (at: number) => { try { return Math.abs(Number(evaluate(datum, 'fn', { x: at }))) === Infinity; } catch { return false; } };
     // At a pole (1/x at 0) only the one point is infinite, never the x beside it.
     const by = 1e-6 * Math.max(1, Math.abs(x));
@@ -216,12 +264,28 @@ export function slopeAt(datum: Datum, x: number, evaluate: PlotEvaluator, span =
     const f = (t: number) => valueAt(datum, t, evaluate);
     const y = f(x);
     if (y === null) return null;
+    // Never a step wider than the window's own detail: sin(880πx) over 5 ms.
+    const widest = 1e-4 * Math.min(Math.max(1, Math.abs(x)), span);
+    // A curve that bends or ends within that step (ln x at 0.00005) has a slope
+    // all the same, seen from closer; a corner or a pole has none from anywhere.
+    // Last, a step in proportion to x itself: −log₁₀x at 10⁻⁹, on a log axis.
+    const steps = [1, 30, 900, 27000].map(closer => widest / closer), own = 1e-4 * Math.abs(x);
+    if (own > 0 && own < steps[3]) steps.push(own);
+    for (const h of steps) {
+        const d = slopeOver(f, x, y, h);
+        if (d === null) continue;
+        // From this close, rounding alone would make a slope up.
+        return h < widest && 16 * Number.EPSILON * Math.abs(y) / h > 1e-5 * Math.max(1, Math.abs(d)) ? null : d;
+    }
+    return null;
+}
+
+/** The slope at x measured over a step of h; null where it does not settle there. */
+function slopeOver(f: (t: number) => number | null, x: number, y: number, h: number): number | null {
     const central = (h: number): number | null => {
         const a = f(x + h), b = f(x - h);
         return a === null || b === null ? null : (a - b) / (2 * h);
     };
-    // Never a step wider than the window's own detail: sin(880πx) over 5 ms.
-    const h = 1e-4 * Math.min(Math.max(1, Math.abs(x)), span);
     // What rounding alone may leave in a slope over that step: 1000 − x² over
     // a window of 10⁻³ has more of it than of curve.
     const noise = 16 * Number.EPSILON * Math.abs(y) / h;
@@ -404,9 +468,11 @@ export function areaUnder(datum: Datum, a: number, b: number, evaluate: PlotEval
  * mark, as an answer box reads it (parseNumber), the U+2212 minus and the
  * powers the graph prints, π, and simple arithmetic (3pi/2, 1/3, sqrt(2))
  * through the graph's own evaluator. Null for an empty field; NaN for text
- * that is not a number.
+ * that is not a number. `groupMark`: what the reader's number style parts
+ * thousands with. Where that is a comma, 1,000 from them is a thousand; where
+ * it is a point, 1.000 is.
  */
-export function readTyped(text: string, evaluate: PlotEvaluator): number | null {
+export function readTyped(text: string, evaluate: PlotEvaluator, groupMark = ''): number | null {
     // Powers as the graph writes them (10⁻⁷) before NFKC would flatten ² into 2;
     // then NFKC makes the full-width digits an East Asian keyboard types (１．５)
     // the plain ones.
@@ -427,14 +493,14 @@ export function readTyped(text: string, evaluate: PlotEvaluator): number | null 
     // whatever the number style shows: 0,5 and 0.5, 1.234,5 and 1 234,5.
     // Two marks in a row (1..5, 1 .5) or one before the power (5 e3) is a slip,
     // never read as a number its marks were dropped from.
-    if (/^[-+]?(?=[^\d]*\d)[\d.,\s'’_]+(e[-+]?\d+)?$/i.test(t)) return /[.,\s'’_]{2}|[,\s'’_]e/i.test(t) ? NaN : parseNumber(t) ?? NaN;
+    if (/^[-+]?(?=[^\d]*\d)[\d.,\s'’_]+(e[-+]?\d+)?$/i.test(t)) return /[.,\s'’_]{2}|[,\s'’_]e/i.test(t) ? NaN : writtenNumber(t, groupMark) ?? NaN;
     // Only numbers, π, e and the graph's functions: never a variable.
     if (/(^|[^a-z])[xy]($|[^a-z])/i.test(t) || !/^[\d\s.,+\-*/^()a-z]+$/i.test(t)) return NaN;
     // π and e beside a number too (3pi/2 is 3 × π / 2), never inside a word
     // (exp) and never the e of 2e5.
     t = t.replace(/(^|[^a-z])pi(?![a-z])/gi, `$1(${Math.PI})`)
         .replace(/(\d\.?e[-+]?\d)|(^|[^a-z])e(?![a-z])/gi, (all, power: string | undefined, before: string | undefined) => (power ? all : `${before}(${Math.E})`));
-    const read = numbersRead(t);
+    const read = numbersRead(t, groupMark);
     if (read === null) return NaN;
     t = read;
     try {
@@ -451,13 +517,32 @@ export const TYPED_MAX = 100;
 /** The graph's functions of several numbers: inside their brackets a comma parts them. */
 const MANY_ARGS = /(max|min|atan2|nthRoot|hypot)\s*$/i;
 
+/** Whole thousands: 1,234,567, or 12,34,567 as India writes it with commas; 1.234.567 with points. */
+const GROUPED = { ',': /^[1-9]\d{0,2}(,\d{3})+$|^[1-9]\d?(,\d{2})+,\d{3}$/, '.': /^[1-9]\d{0,2}(\.\d{3})+$/ };
+
+/**
+ * One number, read as an answer box reads it (parseNumber), but for marks no
+ * number has: 2.5.5 is a slip, not 255. A mark written twice, or before
+ * another kind of mark, must part whole thousands.
+ */
+function writtenNumber(text: string, groupMark: string): number | null {
+    const [body] = text.replace(/^[-+]/, '').replace(/[\s'’_]/g, '').split(/e/i);
+    const marks = body.replace(/[^.,]/g, '');
+    if (marks.length > 1) {
+        const last = marks[marks.length - 1] as ',' | '.', first = marks[0] as ',' | '.';
+        const whole = first === last ? body : body.slice(0, body.lastIndexOf(last));
+        if (!GROUPED[first].test(whole)) return null;
+    } else if ((marks === ',' || marks === '.') && marks === groupMark && GROUPED[marks].test(body)) return parseNumber(text.replace(marks, ''));
+    return parseNumber(text);
+}
+
 /**
  * Each number in a sum (3,5/2, 1 234,5 + 1) written out as the plain number an
  * answer box would read, null for one it cannot read. Inside max(…) and its
  * kin a comma parts the numbers instead (max(1,2) is 2), so a decimal there is
  * typed with a point.
  */
-function numbersRead(text: string): string | null {
+function numbersRead(text: string, groupMark: string): string | null {
     let t = text, prev: string;
     do { prev = t; t = t.replace(/(\d)\s+(\d)/g, '$1$2'); } while (t !== prev);
     const calls: boolean[] = [];
@@ -470,7 +555,7 @@ function numbersRead(text: string): string | null {
         // A digit inside a name (atan2) belongs to the name.
         const m = /[a-z]$/i.test(out) ? null : (parted ? /^(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i : /^(\d+([.,]\d+)*[.,]?|[.,]\d+)(e[-+]?\d+)?/i).exec(t.slice(i));
         if (!m) { out += c; i++; continue; }
-        const n = parseNumber(m[0]);
+        const n = writtenNumber(m[0], groupMark);
         if (n === null) return null;
         out += String(n);
         i += m[0].length;
@@ -498,6 +583,21 @@ export function coordinateValue(v: number, span: number, format: (v: number, dec
     if ((log && v !== 0 && Math.abs(v) < 1e-6) || Math.abs(v) >= LONG_COORDINATE) return powerOfTenText(v, format);
     const own = v === 0 ? 0 : Math.max(0, Math.min(8, 2 - Math.floor(Math.log10(Math.abs(v)))));
     return valueText(v, Math.max(log ? own : decimalsFor(span), 2), format);
+}
+
+/**
+ * How far a curve goes that never reaches `level`, in as many decimals as tell
+ * the two apart: "lowest y found is 0" to someone who asked for 0 says nothing
+ * of the 0.0004 between them.
+ */
+export function shortValue(v: number, level: number, span: number, format: (v: number, decimals: number) => string, log = false): string {
+    const text = coordinateValue(v, span, format, log);
+    if (text !== coordinateValue(level, span, format, log)) return text;
+    for (let d = Math.max(decimalsFor(span), 2) + 1; d <= 10; d++) {
+        const finer = valueText(v, d, format);
+        if (finer !== valueText(level, d, format)) return finer;
+    }
+    return measureValue(v, format);
 }
 
 /** A slope or an area: four significant digits, whatever the axes span (5.545, 10.1, 0.0001234). */

@@ -66,9 +66,11 @@ export interface ReadoutLayerOptions {
     onDots?: (dots: ReadoutMarks['dots']) => void;
     /** The graph's named points now, which a dragged line is caught by. */
     namedPoints?: () => { x: number; y: number }[];
+    /** Lets the points pinned on the graph go. */
+    unpin?: () => void;
 }
 
-export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots, namedPoints }: ReadoutLayerOptions): () => void {
+export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots, namedPoints, unpin }: ReadoutLayerOptions): () => void {
     const curves = keyCurves(data);
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
@@ -401,6 +403,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
         version: () => version,
         moved: () => plotMoved(chart),
+        unpin: () => unpin?.(),
         // The button goes with the press: the graph takes the keyboard on.
         reset: () => { resetPlotView(chart); stage.closest<HTMLElement>('.visual-block-stage')?.focus({ preventScroll: true }); },
         corner,

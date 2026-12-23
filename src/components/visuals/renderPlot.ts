@@ -4,6 +4,8 @@ import { appendCaption, takeTitle } from './chartTitle';
 import { readCurve, validatePlotRender } from './validatePlot';
 import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
+import { labelledTicks, tickText } from './axisLabels';
+import { num } from '../../utils/numberFormat';
 import { settlePlotGestures, type GestureChart } from './plotGestures';
 import { attachKeyPoints, coordinatesAt, type KeyPointChart } from './plotKeyPointLayer';
 import { attachReadouts } from './plotReadoutLayer';
@@ -24,36 +26,40 @@ import { attachReadouts } from './plotReadoutLayer';
  */
 const MIN_TICK_GAP_Y_PX = 15;
 const MIN_TICK_GAP_X_PX = 26;
+/** Room for a label left of the y axis: function-plot's margin of 40, less its 3 to the axis and one to the edge. */
+const Y_LABEL_PX = 36;
+/** What d3 writes tick labels in. */
+const TICK_FONT = '10px sans-serif';
+/** Width of one character of a tick label: zoomed in, "−0.125" is wider than the gap above. */
+const TICK_CHAR_PX = 5.2;
 
 /**
- * Drop tick labels until the ones left have room, keeping every nth so the
- * axis still reads as a scale. The GRIDLINE stays — a grid with unlabelled
+ * Drop tick labels until the ones left have room, by value so the axis still
+ * reads as a scale (labelledTicks). The GRIDLINE stays — a grid with unlabelled
  * lines between the labelled ones is how every other chart in the app draws —
  * and the origin is kept as the anchor, because an axis whose 0 is unlabelled
  * reads as the wrong axis.
+ *
+ * Run again after every redraw: a zoom brings new ticks at a new spacing. d3
+ * keeps the elements of the ticks that stay, so a label is hidden rather than
+ * removed, and each run begins by showing them all.
  */
 function thinAxisLabels(stage: HTMLElement, axis: 'x' | 'y', minGap: number): void {
     const ticks = Array.from(stage.querySelectorAll(`g.${axis}.axis g.tick`));
+    for (const t of ticks) t.querySelector('text')?.removeAttribute('display');
     if (ticks.length < 3) return;
     const at = (t: Element): number => {
         const m = /translate\(\s*(-?[\d.]+)[\s,]+(-?[\d.]+)/.exec(t.getAttribute('transform') || '');
         return m ? parseFloat(axis === 'x' ? m[1] : m[2]) : NaN;
     };
     const placed = ticks
-        .map(t => ({ t, at: at(t), zero: (t.textContent || '').trim() === '0' }))
+        .map(t => ({ t, at: at(t), value: Number((t as Element & { __data__?: unknown }).__data__), chars: (t.textContent || '').trim().length }))
         .filter(p => Number.isFinite(p.at))
         .sort((a, b) => a.at - b.at);
     if (placed.length < 3) return;
-    let gap = Infinity;
-    for (let i = 1; i < placed.length; i++) gap = Math.min(gap, Math.abs(placed[i].at - placed[i - 1].at));
-    if (!(gap > 0)) return;
-    const stride = Math.ceil(minGap / gap);
-    if (stride <= 1) return;
-    const anchor = Math.max(0, placed.findIndex(p => p.zero));
-    placed.forEach((p, i) => {
-        if ((i - anchor) % stride === 0) return;
-        p.t.querySelector('text')?.remove();
-    });
+    const widest = axis === 'x' ? TICK_CHAR_PX * Math.max(...placed.map(p => p.chars)) : 0;
+    const kept = labelledTicks(placed, Math.max(minGap, widest));
+    placed.forEach((p, i) => { if (!kept[i]) p.t.querySelector('text')?.setAttribute('display', 'none'); });
 }
 
 const renderPlot: VisualRenderer = async (el, code, ctx) => {
@@ -228,18 +234,31 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // Ctrl/⌘ wheel, two fingers and a mouse drag (plotGestures.ts).
     settlePlotGestures(stage, chart);
 
-    thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX);
-    thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX);
-    // function-plot writes a whole tick through d3 ("−1", U+2212) and a
-    // fractional one with toString ("-0.5", a hyphen): one axis, two minus
-    // signs. Every redraw (a pan or zoom) writes them afresh.
-    const minusSigns = () => {
-        for (const t of stage.querySelectorAll('g.axis g.tick text')) {
-            if (t.textContent?.startsWith('-')) t.textContent = '−' + t.textContent.slice(1);
+    // Every redraw (a pan or zoom) writes the ticks afresh.
+    const writeTicks = () => {
+        const mark = num(1.5, { decimals: 1 }).includes(',') ? ',' : '.';
+        for (const t of stage.querySelectorAll<SVGElement & { __data__?: unknown }>('g.axis g.tick')) {
+            const text = t.querySelector('text');
+            if (text) text.textContent = tickText(Number(t.__data__), text.textContent ?? '', mark);
+        }
+        thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX);
+        thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX);
+        // −1.2×10⁻⁵ is wider than the room beside the axis and lost its minus
+        // sign at the picture's edge: such a label is drawn narrower. Measured on
+        // a canvas, since the first draw is not on the page yet, where SVG text
+        // has no width.
+        const ruler = document.createElement('canvas').getContext('2d');
+        if (ruler) ruler.font = TICK_FONT;
+        for (const text of stage.querySelectorAll<SVGTextElement>('g.y.axis g.tick text')) {
+            text.removeAttribute('textLength');
+            const label = text.textContent ?? '';
+            if (label.length <= 6 || !ruler || ruler.measureText(label).width <= Y_LABEL_PX) continue;
+            text.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+            text.setAttribute('textLength', String(Y_LABEL_PX));
         }
     };
-    minusSigns();
-    chart.on('after:draw', minusSigns);
+    writeTicks();
+    chart.on('after:draw', writeTicks);
 
     // Now that the curve exists in the DOM, assert it is actually a curve. A
     // flat or NaN-filled line renders without complaint, so this is the only
@@ -265,7 +284,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     const points = attachKeyPoints({ stage, chart, data, evaluate, xLog: xAxis.type === 'log', palette: ctx.palette, keep: ctx.keep });
     let readouts: () => void;
     try {
-        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep, onDots: points.setValuePoints, namedPoints: points.named });
+        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep, onDots: points.setValuePoints, namedPoints: points.named, unpin: points.unpin });
     } catch (err) {
         points.detach();
         throw err;
