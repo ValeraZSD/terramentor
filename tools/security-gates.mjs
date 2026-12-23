@@ -501,7 +501,15 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
     const dumpGet = indexSrc.slice(indexSrc.indexOf("app.get('/api/settings'"), indexSrc.indexOf('\napp.', indexSrc.indexOf("app.get('/api/settings'")));
     ok('GET /api/settings filters through isSecretSettingKey', dumpGet.includes('isSecretSettingKey'));
     const dumpPut = indexSrc.slice(indexSrc.indexOf("app.put('/api/settings/:key'"), indexSrc.indexOf('\napp.', indexSrc.indexOf("app.put('/api/settings/:key'")));
-    ok('PUT /api/settings/:key refuses secrets too', dumpPut.includes('isSecretSettingKey'));
+    // The route stores nothing itself: it hands the write to the one writer, whose judge
+    // refuses a secret before it looks at anything else.
+    const writerSrc = fs.readFileSync(path.join(root, 'server/settingsWriter.js'), 'utf8');
+    const judge = writerSrc.slice(writerSrc.indexOf('export function checkSetting('), writerSrc.indexOf('\n}', writerSrc.indexOf('export function checkSetting(')));
+    const writer = writerSrc.slice(writerSrc.indexOf('export function writeSettingChecked('), writerSrc.indexOf('\n}', writerSrc.indexOf('export function writeSettingChecked(')));
+    ok('PUT /api/settings/:key refuses secrets too',
+        dumpPut.includes('writeSettingChecked(req.params.key,') && !/INTO settings|UPDATE settings/i.test(dumpPut)
+        && /^[^\n]*\{\r?\n(?:\s*\/\/[^\n]*\n)*\s*if \(isSecretSettingKey\(key\)\) throw statusError\(403/.test(judge)
+        && /^[^\n]*\{\r?\n\s*const stored = checkSetting\(key, value, who\);/.test(writer));
     ok('the provider key has its own write route', indexSrc.includes("app.put('/api/ai/key'") && indexSrc.includes("app.delete('/api/ai/key'"));
     ok('/api/ai/status answers hasApiKey, not the key', /\napp\.get\('\/api\/ai\/status'[\s\S]*?hasApiKey/.test(indexSrc));
     // The Settings screen is a shell over one file per tab (src/components/settings/),

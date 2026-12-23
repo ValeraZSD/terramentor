@@ -95,6 +95,7 @@ const stub = createServer((req, res) => {
         const msgs = body.messages || [];
         if (script.refusePictures && msgs.some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url'))) {
             refusals += 1;
+            if (script.lookOnce) script.query = null;
             res.writeHead(400, { 'content-type': 'application/json' });
             return res.end(JSON.stringify({ error: { message: 'This model does not support image input.' } }));
         }
@@ -212,11 +213,11 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 /** One assistant turn, read to its end. */
-async function ask(message, { conversationId, context } = {}) {
+async function ask(message, { conversationId, context, picked } = {}) {
     requests.length = 0;
     const res = await fetch(`${base}/api/ai/assistant/stream`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ message, conversationId, context, timeZone: 'UTC' }),
+        body: JSON.stringify({ message, conversationId, context, ...(picked && { picked, untyped: [] }), timeZone: 'UTC' }),
     });
     const text = await res.text();
     const frames = text.split('\n').filter(l => l.startsWith('data: ')).map(l => { try { return JSON.parse(l.slice(6)); } catch { return {}; } });
@@ -951,6 +952,16 @@ r = await ask('The give way sign again, please.');
 const live = r.frames.filter(f => typeof f.chunk === 'string').map(f => f.chunk).join('');
 ok('the answer grows on screen as it is stored, the lead-in once and a paragraph of its own', live === 'Let me find a photo.\n\nHere it is.\n\n[[photo:1]]'
     && /^Let me find a photo\.\n\nHere it is\.\n\n\[\[photo:[0-9a-f-]{36}\]\]$/.test(lastAnswer(r.conversationId)?.content || ''), JSON.stringify({ live, stored: lastAnswer(r.conversationId)?.content }));
+// A setting named beside that lookup was written with a photo's description in
+// front of the model: the retry forgets the lookup, not that it was read.
+setModel('stub-vision-held');
+const [leadInWas, queryWas, refusedWas] = [script.leadIn, script.query, refusals];
+script.lookOnce = true;
+script.leadIn = 'Dark it is.\n\n[[set:theme:dark]]';
+r = await ask('Dark', { picked: true });
+ok('a setting written before a photo was refused still waits for a press', refusals === refusedWas + 1 && r.done.content?.includes('[[set:theme:dark]]') && r.done.settingsBefore?.held === true, JSON.stringify({ refusals, done: r.done }));
+script.lookOnce = false;
+[script.leadIn, script.query] = [leadInWas, queryWas];
 // The retry fails too: the question and what was shown stay.
 setModel('stub-vision-d');
 refusals = 0;
