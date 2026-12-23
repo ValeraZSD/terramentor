@@ -793,6 +793,7 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
         let done = 0;
         let topicsFailed = 0;
         let lastFailure = null;
+        let full = false;
         for (const n of nodes) {
             if (run.signal.aborted) break;
             try {
@@ -801,8 +802,15 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
                 if (err instanceof ArchiveBusy) { outcome = 'busy'; reason = err.message; break; }
                 // The next photo would not fit either.
                 if (err instanceof NoRoomError) {
-                    outcome = 'failed'; reason = noRoomBody(err); facts = 'no room';
-                    for (const left of nodes.slice(nodes.indexOf(n))) noRoomFor.set(left.id, reason);
+                    outcome = 'failed'; reason = noRoomBody(err); facts = 'no room'; full = true;
+                    // Said now, not after the marks: these topics are searched no more.
+                    for (const left of nodes.slice(nodes.indexOf(n))) {
+                        state?.nodes.delete(left.id);
+                        // Asked for again meanwhile: the next run answers for it.
+                        if (state?.followUp?.ids.has(left.id)) continue;
+                        noRoomFor.set(left.id, reason);
+                        stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`).run(left.id);
+                    }
                     break;
                 }
                 if (err?.name === 'AbortError' || run.signal.aborted) break;
@@ -826,8 +834,10 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
         // left out for good and a search for one topic stays short.
         // A run the archive paused marks only the photos an earlier run left to
         // it, which need no search: that run is over, and no other owes them.
+        // One stopped because a photo did not fit marks as a finished run does:
+        // marks take no file, and a full library would leave them for good.
         const paused = outcome === 'busy';
-        if (marking && (outcome === 'done' || (paused && markNodes.length)) && !run.signal.aborted) {
+        if (marking && (outcome === 'done' || full || (paused && markNodes.length)) && !run.signal.aborted) {
             const lang = getProjectLanguage(projectId);
             // The topics searched, then those whose marks an earlier run left to this one.
             const first = new Map([...new Set([...(paused ? [] : nodes.map(n => n.id)), ...markNodes])].map((id, i) => [id, i]));
