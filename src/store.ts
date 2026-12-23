@@ -1489,7 +1489,9 @@ const TOAST_RESUME_FLOOR = 1500;
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** `since` is null while the toast is held (pointer over it, or focus inside it). */
 const toastClock = new Map<string, { left: number; since: number | null }>();
-const toastDuration = (type: Toast['type']) => (type === 'error' ? TOAST_ERROR_DURATION : TOAST_DURATION);
+/** Two sentences are up as long as an error, for the same reason. */
+const LONG_TOAST = 80;
+const toastDuration = (type: Toast['type'], message: string) => (type === 'error' || message.length > LONG_TOAST ? TOAST_ERROR_DURATION : TOAST_DURATION);
 /** True while a held no-answer toast is shown after its probe found the computer there. */
 let toastProbed = false;
 function armToast(id: string, ms: number, expire: () => void, held = false) {
@@ -3496,13 +3498,13 @@ export const useStore = create<AppState>((set, get) => ({
             }));
             // A duplicate arriving under the pointer restarts the clock, but does not start it.
             const held = toastClock.get(existing.id)?.since === null;
-            armToast(existing.id, toastDuration(type), () => { get().removeToast(existing.id); }, held);
+            armToast(existing.id, toastDuration(type, message), () => { get().removeToast(existing.id); }, held);
             return;
         }
         const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         const toast: Toast = { id, type, message, details, timestamp: Date.now(), count: 1 };
         set(state => ({ toasts: [...state.toasts, toast] }));
-        armToast(id, toastDuration(type), () => { get().removeToast(id); });
+        armToast(id, toastDuration(type, message), () => { get().removeToast(id); });
     },
 
     removeToast: (id) => {
@@ -3881,12 +3883,13 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     useStore.getState().addToast('error', i18n.t('Failed to save your progress'), messageOf(error));
 });
 /** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */
-function sayOfAnswers(message: string): void {
+function sayOfAnswers(type: Toast['type'], message: string): void {
     toastProbed = true;
-    try { useStore.getState().addToast('error', message); } finally { toastProbed = false; }
+    try { useStore.getState().addToast(type, message); } finally { toastProbed = false; }
 }
-onAnswerUnkept(() => sayOfAnswers(i18n.t("This device couldn't store your answer. Keep this page open until it is saved.")));
-onAnswersStuck(() => sayOfAnswers(i18n.t("Some answers can't be saved right now. They are kept on this device and sent again by themselves.")));
+onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until it is saved.")));
+// Nothing is lost and nothing is asked of the learner: not in red.
+onAnswersStuck(() => sayOfAnswers('info', i18n.t("Some answers can't be saved right now. They are kept on this device and sent again by themselves.")));
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from

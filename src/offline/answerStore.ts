@@ -6,11 +6,12 @@
 //
 // Written twice, for two different losses. localStorage first, because it is
 // done before the press returns: a phone locked the next instant still has the
-// answer. Then the disk (`answerDisk.ts`), because a browser killed within
-// seconds may not have written its localStorage; once it is there, the first
-// copy goes. A device where the disk fails keeps the first copy, and the disk is
-// asked again every minute: a phone short of memory answers late, and what an
-// earlier page wrote there is not known until it does.
+// answer. Then the disk (`answerDisk.ts`), because Chromium writes
+// localStorage up to a minute late, unless the page is closed, and one killed
+// before that has lost it; once it is there, the first copy goes. A device
+// where the disk fails keeps the first copy, and the disk is asked again every
+// minute: a phone short of memory answers late, and what an earlier page wrote
+// there is not known until it does.
 //
 // Each answer has a localStorage key of its own, so two tabs writing at once
 // never write over each other's list.
