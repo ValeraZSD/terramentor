@@ -270,7 +270,7 @@ const NAME_GROUND_PX = 3;
 /** How long the map holds still before the names look for better places. */
 const SETTLE_MS = 90;
 /** Longer than this without a move, and the hand is not carrying the map. */
-const NEXT_MOVE_MS = 40;
+const NEXT_MOVE_MS = 60;
 /**
  * …and a release is only a throw if the planet was still moving when the hand
  * came off. A hand that stops on the thing it was looking for sends no further
@@ -464,8 +464,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const settleTimer = useRef(0);
     const settledRef = useRef(false);
     const nameFrame = useRef(0);
-    /** The camera the last frame was drawn from. */
-    const drawnFrom = useRef({ yaw: NaN, pitch: NaN, k: NaN });
+    /** The camera the last frame was drawn from, and when it last changed. */
+    const drawnFrom = useRef({ yaw: NaN, pitch: NaN, k: NaN, at: 0 });
     useEffect(() => () => window.clearTimeout(settleTimer.current), []);
     const lastFrame = useRef(0);
     const nameAlphaRef = useRef(new Map<number, number>());
@@ -2416,8 +2416,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // needs one frame then, not every frame until then. A film draws every
         // frame anyway.
         const { yaw, pitch, k } = camRef.current, from = drawnFrom.current;
-        const carried = yaw !== from.yaw || pitch !== from.pitch || k !== from.k;
-        drawnFrom.current = { yaw, pitch, k };
+        const at = yaw !== from.yaw || pitch !== from.pitch || k !== from.k ? now : from.at;
+        drawnFrom.current = { yaw, pitch, k, at };
+        // By the clock, not by the last frame: a card following the pointer
+        // draws the map in between two moves of the hand.
+        const carried = now - at < NEXT_MOVE_MS;
         if (busy || (sliding && !carried) || ((sliding || waiting) && capture)) {
             if (capture && waiting && !busy) settledRef.current = true;
             requestDraw();
