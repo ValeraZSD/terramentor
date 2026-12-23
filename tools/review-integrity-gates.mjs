@@ -460,6 +460,21 @@ for (const kind of ['view', 'global']) {
 }
 
 for (const kind of ['view', 'global']) {
+    await reset();
+    const m = globalThis.__mount(kind, mkCards());
+    await flush();
+    respond = saved;
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    respond = (...a) => (a[0] === 2 ? reported : saved)(...a);
+    await key('z');
+    await key('z');
+    check('asked again and refused again, it no longer stands before the one under it', undoCalls().map(c => c.id).join() === '2,2' && toasts.length === 2, JSON.stringify(undoCalls().map(c => c.id)));
+    await key('z');
+    check('…which is taken back', undoCalls().map(c => c.id).join() === '2,2,1' && text(window.document.body).includes('Question 1'), JSON.stringify(undoCalls().map(c => c.id)));
+    m.unmount();
+}
+
+for (const kind of ['view', 'global']) {
     console.log(`\n--- ${kind}: only the deleted card leaves Undo and the ladder ---`);
     await reset();
     let m = globalThis.__mount(kind, mkCards());
@@ -844,6 +859,167 @@ for (const kind of ['view', 'global']) {
     respond = saved;
     await key(' '); await key('4');
     check('one refused for another reason stays in the run', globalThis.__kept()[0]?.refused !== undefined && text(doc.body).includes('Question 1'), text(doc.body).slice(0, 200));
+    m.unmount();
+
+    // Taken back with no connection, it is on screen again.
+    await reset();
+    m = globalThis.__mount(kind, mkCards());
+    await flush();
+    respond = saved;
+    await key(' '); await key('4');
+    respond = offline;
+    await key('z');
+    check('fixture: its rating is taken back, and that waits', globalThis.__kept().map(a => a.kind).join() === 'undo' && text(doc.body).includes('Question 1'), JSON.stringify(globalThis.__kept().map(a => a.kind)));
+    respond = goneFirst(saved);
+    await sendAll();
+    check('the taking back of one is refused: that card leaves the run too', text(doc.body).includes('Question 2') && !undoButton(doc), text(doc.body).slice(0, 200));
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    check('…and is not counted', text(doc.body).includes(counted(2)), text(doc.body).slice(0, 200));
+    m.unmount();
+
+    // Card 1 is heard of while card 2 is being taken back, and that one is gone as well.
+    await reset();
+    m = globalThis.__mount(kind, mkCards());
+    await flush();
+    respond = offline;
+    await key(' '); await key('1');
+    respond = saved;
+    await key(' '); await key('4');
+    let answer;
+    respond = (id, data, said) => (id === 1 ? gone(id, data, said) : new Promise((ok, no) => { answer = () => gone(id, data, said).then(ok, no); }));
+    await key('z');
+    await sendAll();
+    await act(async () => { answer(); });
+    await flush();
+    check('two cards are gone, one heard of while the other is taken back: neither comes round again', text(doc.body).includes('Question 3') && !undoButton(doc), text(doc.body).slice(0, 200));
+    respond = saved;
+    await key(' '); await key('4');
+    check('…and both are left out', text(doc.body).includes('You reviewed 1 flashcard'), text(doc.body).slice(0, 200));
+    m.unmount();
+
+    // It is on screen when it turns out to be gone, and being edited.
+    await reset();
+    m = globalThis.__mount(kind, mkCards());
+    await flush();
+    respond = offline;
+    await key(' '); await key('1');
+    respond = saved;
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    if (kind === 'global') { await click(doc.querySelector('button[aria-label="More"]')); await click(menuRow(doc, 'Edit or delete this card')); }
+    else await click($$(doc, 'button').find(b => /^Edit/.test(b.getAttribute('aria-label') ?? b.textContent.trim())));
+    check('fixture: the card that came round is being edited', !!button(doc.body, 'Cancel'), text(doc.body).slice(0, 200));
+    respond = goneFirst(saved);
+    await sendAll();
+    check('its editor stays open', !!button(doc.body, 'Cancel'), text(doc.body).slice(0, 200));
+    await click(button(doc.body, 'Cancel'));
+    check('…and once it is closed the card leaves', text(doc.body).includes(counted(2)), text(doc.body).slice(0, 200));
+
+    // Restored since, it is in the next round, and deleted once more.
+    await act(async () => { globalThis.__addCard?.(mkCards()[0]); });
+    await click(button(doc.body, kind === 'view' ? 'Study again' : 'Review again'));
+    respond = goneFirst(saved);
+    for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
+    check('back in the next round and deleted again, it leaves again', text(doc.body).includes(counted(2)), text(doc.body).slice(0, 200));
+    m.unmount();
+}
+
+console.log('\n--- GlobalFlashcardReview: a refused rating, the next round and the summary ---');
+for (const how of ['loads', 'fails']) {
+    await reset();
+    const next = mkCards().map(c => ({ ...c, id: c.id + 3, front: `Question ${c.id + 3}` }));
+    let load = async () => mkCards();
+    const m = globalThis.__mount('global', [], () => load());
+    await flush();
+    const doc = window.document;
+    respond = offline;
+    await key(' '); await key('4');
+    respond = saved;
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    let come;
+    load = () => new Promise((ok, no) => { come = () => (how === 'loads' ? ok(next) : no(Object.assign(new Error('no'), { status: 500 }))); });
+    await click(button(doc.body, 'Review again'));
+    if (how === 'fails') { await act(async () => { come(); }); await flush(); check('fixture: the round could not be loaded', text(doc.body).includes("Couldn't load your cards"), text(doc.body).slice(0, 200)); }
+    respond = goneFirst(saved);
+    await sendAll();
+    if (how === 'fails') { load = async () => next; await click(button(doc.body, 'Try again')); }
+    else await act(async () => { come(); });
+    await flush();
+    check(`heard while the next round ${how}: that round starts at its first card, whole`, text(doc.body).includes('Question 4') && !text(doc.body).includes('deleted'), text(doc.body).slice(0, 200));
+    m.unmount();
+}
+{
+    await reset();
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    respond = offline;
+    await key(' '); await key('4');
+    respond = saved;
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    check('fixture: three answers', text(doc.body).includes('Your answers3Easy'), text(doc.body).slice(0, 200));
+    respond = goneFirst(saved);
+    await sendAll();
+    check('the answers in the summary are those that count', text(doc.body).includes('You reviewed 2 flashcards') && text(doc.body).includes('Your answers2Easy'), text(doc.body).slice(0, 200));
+    m.unmount();
+}
+for (const when of ['before', 'after']) {
+    await reset();
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    const { useItemReports, cardRef } = globalThis.__reports;
+    const ref = cardRef(1);
+    respond = offline;
+    await key(' '); await key('1');
+    respond = saved;
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    // Written by a model, the server deletes it with the report.
+    await key(' ');
+    await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    respond = goneFirst(saved);
+    if (when === 'before') {
+        await sendAll();
+        check('a reported card whose rating is refused stays, with the way back from the report', text(doc.body).includes('Question 1') && !!button(doc.body, 'Next card'), text(doc.body).slice(0, 200));
+    }
+    await click(button(doc.body, 'Next card'));
+    if (when === 'after') await sendAll();
+    check(`refused ${when} the learner goes on from it: left out once`, text(doc.body).includes('You reviewed 2 flashcards'), text(doc.body).slice(0, 200));
+    await act(async () => { useItemReports.getState().setReport(ref, null); });
+    m.unmount();
+}
+{
+    await reset();
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    respond = offline;
+    await key(' '); await key('1');
+    respond = saved;
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    await click(doc.querySelector('button[aria-label="More"]'));
+    respond = goneFirst(saved);
+    await sendAll();
+    check('the menu of the card on screen stays open', $$(doc, '[role="menuitem"]').length === 2, text(doc.body).slice(0, 200));
+    await click(menuRow(doc, 'Skip this card'));
+    check('…and once it is closed the card leaves', text(doc.body).includes('You reviewed 2 flashcards'), text(doc.body).slice(0, 200));
+    m.unmount();
+}
+{
+    // Another tab of the app sent it, and has written down what the server said.
+    await reset();
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    respond = offline;
+    await key(' '); await key('1');
+    await key(' '); await key('4');
+    const [late] = globalThis.__kept();
+    window.localStorage.setItem(`terramentor.answer.${late.id}`, JSON.stringify({ ...late, refused: 'Flashcard not found', refusedKey: 'Flashcard not found', refusedAt: Date.now() }));
+    await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key: 'terramentor.answers' })); });
+    await flush();
+    respond = saved;
+    await key(' '); await key('4');
+    check('heard by way of another tab: out of the run too', text(doc.body).includes('You reviewed 2 flashcards'), text(doc.body).slice(0, 200));
     m.unmount();
 }
 

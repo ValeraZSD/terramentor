@@ -135,20 +135,21 @@ export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | '
 /**
  * A card rated in this session was deleted on another device, which the server
  * could only say once the rating reached it: `drop` takes the card out of the
- * session, as when that is known at once. Not while the session is `busy`: a
- * rating on its way moves the queue on from what it was when it was given.
+ * session, as when that is known at once, and is told which rating it was. Not
+ * while the session is `busy`: a rating on its way moves the queue on from what
+ * it was when it was given, and a list on its way is of other cards.
  */
-export function useDeletedMeanwhile(busy: boolean, drop: (cardId: number) => void): void {
-    const [gone, setGone] = useState<number[]>([]);
+export function useDeletedMeanwhile(busy: boolean, drop: (cardId: number, name: string) => void): void {
+    const [gone, setGone] = useState<{ cardId: number; name: string }[]>([]);
     useEffect(() => onAnswerSettled(({ answer, outcome, watched, error }) => {
         // The screen that waits for the reply does this itself.
         if (outcome !== 'refused' || watched || (answer.kind !== 'rating' && answer.kind !== 'undo') || !isCardGone(error)) return;
-        setGone(ids => [...ids, Number(answer.subject.slice(subjectOf(0).length - 1))]);
+        setGone(all => [...all, { cardId: Number(answer.subject.slice(subjectOf(0).length - 1)), name: answer.id }]);
     }), []);
     useEffect(() => {
         if (busy || !gone.length) return;
-        setGone(ids => ids.slice(1));
-        drop(gone[0]);
+        setGone(all => all.slice(1));
+        drop(gone[0].cardId, gone[0].name);
     });
 }
 const undoes = (a: WaitingAnswer, names: readonly string[]) => a.kind === 'undo' && names.includes(String(a.body.undo_answer));
