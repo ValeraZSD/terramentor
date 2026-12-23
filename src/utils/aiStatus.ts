@@ -1,6 +1,7 @@
 import type { AIStatus } from '../types';
 import i18n from '../i18n';
 import { serverText } from './serverText';
+import { isThisComputer } from './thisComputer';
 
 // Copy in a utility module cannot use the hook, so it reads `i18n.t` at call
 // time — every caller is inside a render or an effect, which runs again on a
@@ -19,7 +20,7 @@ export function providerLabel(status: AIStatus): string {
         const host = new URL(status.baseUrl).hostname;
         if (host.includes('openrouter')) return 'OpenRouter';
         if (host.includes('openai.com')) return 'OpenAI';
-        if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return t('Local');
+        if (isThisComputer(host)) return t('Local');
         return host;
     } catch {
         return t('OpenAI-compatible');

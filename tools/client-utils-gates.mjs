@@ -21,6 +21,7 @@
 //      nothing shows before the first answer, a failed read never shows an
 //      empty editor over text that is there, and an outline read again (an
 //      assistant edit, an import) reads the open topic's text again.
+//   5. Which addresses are this very computer's.
 //
 // Each section puts back the globals it set; the `finally` does so again if one
 // throws.
@@ -255,7 +256,7 @@ try {
         // The store, with the server and the language applier replaced: what is
         // under test is which pick it WRITES, not how a chunk loads.
         const stubs = [
-            [/(^|\/)api$/, 'export const api = globalThis.__api;\nexport const goToSiteSignIn = () => {};\nexport const setSignedOutHandler = () => {};\nexport const newAttemptId = () => Math.random().toString(36).slice(2, 14);'],
+            [/(^|\/)api$/, 'export const api = globalThis.__api;\nexport const goToSiteSignIn = () => {};\nexport const EVIDENCE_CHANGED = "evidence";\nexport const setSignedOutHandler = () => {};\nexport const newAttemptId = () => Math.random().toString(36).slice(2, 14);'],
             [/(^|\/)i18n$/, `export default { t: (k) => k, language: 'en' };
                 export const setUiLanguage = (code) => globalThis.__apply(code);
                 export const resolveLanguagePreference = (code) => code;
@@ -468,6 +469,19 @@ try {
         await new Promise(r => setTimeout(r, 30));
         check('a closed panel reads nothing when the outline is read again', reads === after, `${reads - after} reads`);
         delete g.__getNodeText;
+    }
+
+    // -----------------------------------------------------------------------
+    section('5. This very computer, whichever way its address is written');
+    {
+        const { isThisComputer, urlIsThisComputer } = await bundle('this-computer', { entryPoints: [join(repo, 'src', 'utils', 'thisComputer.ts')] });
+        const own = ['localhost', 'LOCALHOST', 'app.localhost', '127.0.0.1', '127.0.1.1', '127.255.255.254', '::1', '[::1]', '0.0.0.0'];
+        const others = ['', '192.168.1.20', '10.0.0.127', '100.101.102.103', 'pc.tail1234.ts.net', 'localhost.example.com', 'mylocalhost', '127.example.com', '127.0.0.1.example.com', '1.127.0.0', '[::2]', '[fd00::1]'];
+        check('every name and number of this computer is one', own.every(isThisComputer), own.filter(h => !isThisComputer(h)).join());
+        check('...and no other device or site is', !others.some(isThisComputer), others.filter(isThisComputer).join());
+        const urls = { 'http://localhost:11434': true, 'http://127.1:3001/v1': true, 'https://[::1]:8080/v1': true, 'http://0.0.0.0:11434': true, 'https://openrouter.ai/api/v1': false, 'http://192.168.1.20:11434': false, 'not a url': false, '': false };
+        const wrong = Object.keys(urls).filter(u => urlIsThisComputer(u) !== urls[u]);
+        check('an address is judged by its host, and one that cannot be read is not this computer', !wrong.length && urlIsThisComputer(undefined) === false, wrong.join(' '));
     }
 } finally {
     restoreGlobals();
