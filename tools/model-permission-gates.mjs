@@ -66,6 +66,9 @@ const SENDERS = [
         'server/ai.js': [3, 'the owner\'s SearXNG, DuckDuckGo and a public repository: words looked up, no model'],
         'server/routes/providers.js': [1, 'OpenRouter\'s sign-in code exchange'],
     } },
+    { what: 'fetch under another name', re: /\bglobal(?:This)?\.fetch\b|\b(?:const|let|var)\s+\w+\s*=\s*fetch\b(?!\()/g, known: {
+        'server/version.js': [1, 'the newest release, asked of GitHub'],
+    } },
     { what: 'safeFetch', re: /\bsafeFetch\(/g, known: {
         'server/ai.js': [1, 'a web page opened'],
         'server/aiConnections.js': [1, 'OpenRouter\'s key facts (GET)'],
@@ -85,7 +88,7 @@ const SENDERS = [
     } },
     { what: 'the ollama package', re: /from 'ollama'/g, known: { 'server/ollamaClient.js': [1, 'the one subclass'] } },
     { what: 'undici', re: /from 'undici'/g, known: { 'server/netSafety.js': [1, 'the guarded fetch'] } },
-    { what: 'a raw HTTP request', re: /\bhttps?\.(?:request|get)\(/g, known: {} },
+    { what: 'a raw HTTP request', re: /\bhttps?\.(?:request|get)\b|import\s*\{[^}]*\b(?:request|get)\b[^}]*\}\s*from\s*'(?:node:)?https?'/g, known: {} },
 ];
 for (const { what, re, known } of SENDERS) {
     const found = Object.fromEntries(files.map((f) => [f, (code(f).match(re) || []).length]).filter(([, n]) => n > 0));
