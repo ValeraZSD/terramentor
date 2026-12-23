@@ -37,8 +37,14 @@ export const TALK_VOICE = Object.freeze({ triggerTokens: 24000, targetTokens: 80
  *  it is answering, not an interruption: its transcript of the learner runs behind. */
 const LATE_WORDS_MS = 1500;
 /** The engine now and then writes its own workings into the words it says it spoke: a block such as
- *  `<tool_code>…</tool_code>`, never heard aloud. */
-const WORKINGS = /<((?:prompt|tool)_\w+|thoughts?|ctrl\d+)>[\s\S]*?(?:<\/\1>|$)|<\/(?:(?:prompt|tool)_\w+|thoughts?|ctrl\d+)>/gi;
+ *  `<tool_code>…</tool_code>` or `<generator>…</generator>`, never heard aloud. Its names change, so any
+ *  such block goes, except one a lesson may name (`<p>…</p>`). */
+const OWN_NAME = '(?:\\w+_\\w+|thoughts?|ctrl\\d+)';
+const WORKINGS = new RegExp(`<(${OWN_NAME})(?:\\s[^<>]*)?>[\\s\\S]*?(?:</\\1>|$)|</${OWN_NAME}>`, 'gi');
+const BLOCK = /(?<!\w)<([a-z]\w{2,})(?:\s[^<>]*)?>[\s\S]*?(<\/\1>|$)/g;
+const HTML = new Set('abbr address area article aside audio base body button canvas caption code col data dialog div embed fieldset figure font footer form frame head header html iframe img input label legend link main map mark math meta meter nav object option output param picture pre progress script section select slot small source span strong style sub summary sup svg table tbody template textarea tfoot thead time title track var video wbr'.split(' '));
+/** A tag still arriving: `<`, `</gen`, `<sources ids="1`. */
+const HALF_TAG = /<(?:\/?\w*|\w+\s+\w*(?:=[^<>]*)?)$/;
 /** It also writes a passage's number after what it took from it ("one sugar [3]."), not heard either. */
 const MARKS = /\s*(?<!\w)\[(\d+(?:\s*,\s*\d+)*)\]/g;
 /**
@@ -49,7 +55,10 @@ const MARKS = /\s*(?<!\w)\[(\d+(?:\s*,\s*\d+)*)\]/g;
 function spokenOf(raw, more, known) {
     /** @type {number[]} */
     const named = [];
-    const text = (more ? raw.replace(/<\/?\w*$/, '') : raw).replace(WORKINGS, '').replace(MARKS, (mark, list) => {
+    const text = (more ? raw.replace(HALF_TAG, '') : raw).replace(WORKINGS, '')
+        // One that never closes is somebody's own `<string>`, known only once the turn is over.
+        .replace(BLOCK, (block, name, close) => (HTML.has(name) || (!close && !more) ? block : ''))
+        .replace(MARKS, (mark, list) => {
         const numbers = String(list).split(',').map(Number);
         if (!numbers.every(known)) return mark;
         named.push(...numbers);

@@ -188,6 +188,22 @@ try {
                 { kept: w.kept.at(-1), shown: w.events.filter(e => e.type === 'said') });
         }
 
+        // Block names nobody listed, one inside another, cut anywhere; a lesson's own tags stay.
+        {
+            const raw = 'It makes sugar. <generator><possession_agent><subject>they</subject> <possession>their</possession></possession_agent></generator> <sources ids="1, 2"> </sources>Put it in <p>a paragraph</p> or a <title>name</title>. A list<string> is a <string> list.';
+            const words = 'It makes sugar. Put it in <p>a paragraph</p> or a <title>name</title>. A list<string> is a <string> list.';
+            const wrong = [];
+            for (const size of [1, 2, 3, 7, 19, raw.length]) {
+                const w = await makeTalk();
+                w.f.emit({ type: 'audio', data: 'AAAA' });
+                for (let i = 0; i < raw.length; i += size) w.f.emit({ type: 'said', text: raw.slice(i, i + size) });
+                const shown = w.events.filter(e => e.type === 'said').map(e => e.text).join('').replace(/\s+/g, ' ');
+                w.f.emit({ type: 'turn' });
+                if (w.kept.at(-1)?.text !== words || !words.startsWith(shown.trim()) || shown.length < 90) wrong.push({ size, shown, kept: w.kept.at(-1)?.text });
+            }
+            ok('a block of the engine\'s own under any name is neither shown nor kept, however it is cut up', wrong.length === 0, wrong);
+        }
+
         // Typed instead of said, while the tutor speaks.
         heard(t.f, 'And red?');
         speaks(t.f, 'Red is taken up, so');
