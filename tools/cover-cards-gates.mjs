@@ -292,6 +292,19 @@ section('a course file');
     await call('PUT', `/api/covered-pictures/${theirs.id}`, { heading: 'Copy', hide: 'all', shapes: [box(1, 0.4, 'Only this')] });
     same('an edit in the copy leaves the first course as it was', shape(cardsOf(project)), before);
 
+    // The same part added to each copy, on two computers: two cards wherever they meet.
+    const added = [];
+    for (const p of [project, copy]) {
+        const page = (await call('GET', `/api/covered-pictures/${cardsOf(p)[0].id}`)).body;
+        await call('PUT', `/api/covered-pictures/${page.cardId}`, { ...page, shapes: [...page.shapes, box(77, 0.6)] });
+        const row = cardsOf(p).find(c => parseCovers(c.covers).ask === 77);
+        added.push(row.uuid);
+        // As if it had been made where the other is not: nothing here to tell them apart by.
+        db.prepare('DELETE FROM flashcards WHERE id = ?').run(row.id);
+        await call('PUT', `/api/covered-pictures/${page.cardId}`, { ...page, revision: undefined });
+    }
+    ok('one part added to both copies has a card of its own in each', added.every(Boolean) && added[0] !== added[1], added);
+
     // The plain file has no pictures: a card that would ask nothing is not made.
     const json = (await call('GET', `/api/export/${project}`)).body;
     const plainImport = await call('POST', '/api/import', json);
