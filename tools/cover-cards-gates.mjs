@@ -541,6 +541,7 @@ section('a picture found in the archive');
     same('…and is left out when enough others have them all', await said('The lungs', [page(1, 'Lungshan temple.png'), page(2, 'Lung, front.png'), page(3, 'Lungs, back.png'), about(page(4, 'Chest.png'), 'Both lungs'), page(5, 'Lungs of a dog.png')]),
         ['Lung, front', 'Lungs, back', 'Lungs of a dog', 'Chest']);
     same('a drawing goes before a photo, and before a sign for the thing', await said('heart', [page(1, 'Heart icon.svg'), page(2, 'Heart nebula.png'), page(3, 'Heart diagram.png')]), ['Heart diagram', 'Heart icon', 'Heart nebula']);
+    same('…unless a photo was asked for', await said('heart photo', [page(1, 'Heart model.png'), page(2, 'Heart diagram.png')]), ['Heart model', 'Heart diagram']);
     db.prepare('UPDATE projects SET name = ? WHERE id = (SELECT project_id FROM nodes WHERE id = ?)').run('Human anatomy', sectionNode);
     same('a picture from the course\'s own field goes before one that is not', await said('eye', [page(1, 'Eye diagram.png'), about(page(2, 'Eye chart.png'), '', 'Human anatomy|Eyes')]), ['Eye chart', 'Eye diagram']);
     same('accents and one or several make no other word', await said('Neurônes', [page(1, 'Muscle.png'), page(2, 'Neurone.png')]), ['Neurone', '~Muscle']);
