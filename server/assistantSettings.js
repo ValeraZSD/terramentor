@@ -161,12 +161,33 @@ export function readSettable(getSetting) {
  * `splitSettingChanges`, at most three.
  */
 export function settingKeysIn(content) {
-    const keys = [];
+    return settingMarkersIn(content).map(m => m.key);
+}
+
+/** The same markers with the value each sets, as the answer wrote it. */
+export function settingMarkersIn(content) {
+    const markers = [];
     for (const m of String(content || '').matchAll(SET_MARKER_RE)) {
         const key = acceptedKey(m[1], m[2]);
-        if (key && keys.length < 3 && !keys.includes(key)) keys.push(key);
+        if (key && markers.length < 3 && !markers.some(x => x.key === key)) markers.push({ key, value: m[2].trim() });
     }
-    return keys;
+    return markers;
+}
+
+/**
+ * Does the answer hold a marker this side cannot vouch for: one it does not read, or a
+ * second value for a key? The page reads a little more (a language by its name on
+ * screen), so what is judged here would not be all, or not the one, it applies.
+ */
+export function markersUnclear(content) {
+    const values = new Map();
+    for (const m of String(content || '').matchAll(SET_MARKER_RE)) {
+        const key = acceptedKey(m[1], m[2]);
+        const value = m[2].trim().toLowerCase();
+        if (!key || (values.has(key) && values.get(key) !== value)) return true;
+        values.set(key, value);
+    }
+    return false;
 }
 
 /**
@@ -189,6 +210,29 @@ export function readSettingsBefore(raw) {
     } catch {
         return null;
     }
+}
+
+/**
+ * A held answer's record once Apply was pressed on one of its settings: what the press
+ * replaced, which may not be what the answer found, and when; without `at`, once that
+ * press was undone. Null when it is no such answer, setting or value.
+ */
+export function pressedOn(before, key, was, at) {
+    if (!before?.held || !SETTABLE_KEYS.includes(key) || !Object.hasOwn(before, key) || acceptedKey(key, String(was)) !== key) return null;
+    const { [key]: _, ...others } = before.pressed ?? {};
+    return { ...before, [key]: was, pressed: at ? { ...others, [key]: at } : others };
+}
+
+/**
+ * What an answer changed, with what each key held before: all of it, or for one that
+ * was held back, the keys whose button was pressed. A setting changed by hand since is
+ * not the answer's doing. Null when nothing changed.
+ */
+export function changedFrom(before) {
+    if (!before) return null;
+    const { held, pressed, ...was } = before;
+    const keys = Object.keys(was).filter(key => !held || Object.hasOwn(pressed ?? {}, key));
+    return keys.length ? Object.fromEntries(keys.map(key => [key, was[key]])) : null;
 }
 
 /**

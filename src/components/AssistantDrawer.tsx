@@ -35,6 +35,7 @@ import { speakable } from '../utils/speakable';
 import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalescer';
 import { taskStateKey } from '../utils/taskList';
 import SettingChanges from './SettingChanges';
+import AssistantChanges, { adoptSaved, changesOf } from './AssistantChanges';
 import AiActions from './AiActions';
 import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto } from '../types';
 import AssistantHeader from './AssistantHeader';
@@ -841,6 +842,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const trackActions = useCallback((next: AiAction[]) => {
         actionsRef.current = next;
         setActions(next);
+        adoptSaved(next);
     }, []);
     // The id the in-flight turn is accumulating under. Allocated when the turn
     // starts, so its reasoning has somewhere to live before there is a message,
@@ -1508,9 +1510,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     stopped = !!evt.cancelled;
                     if (typeof evt.content === 'string' && evt.content.trim()) {
                         settledContent = evt.content;
-                        settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                         settledPhotos = Array.isArray(evt.photos) ? evt.photos as ChatPhoto[] : null;
                     }
+                    settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
                     wroteIt = { answered_by: evt.answeredBy ?? null, settings_before: evt.settingsBefore ?? null };
                     break;
@@ -1552,13 +1554,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             }
             // A FINISHED answer goes into the list under the same id before the
             // history comes back to replace it, so it does not blink out. A
-            // partial one never does: it would read as the whole answer.
-            if (terminal && full.trim()) {
-                const looked = actionsRef.current;
+            // partial one never does: it would read as the whole answer. A turn
+            // that changed a setting and said nothing is an answer too.
+            const looked = actionsRef.current;
+            const changed = changesOf(settledActions ?? looked).length > 0;
+            if (terminal && (full.trim() || changed)) {
                 // The stored pair when the server sent it; the streamed pair
                 // otherwise. Never one of each.
                 const shown = settledContent ?? full;
-                const rows = settledContent != null ? settledActions : (looked.length ? looked : null);
+                const rows = settledContent != null || (settledActions && !full.trim()) ? settledActions : (looked.length ? looked : null);
                 // Followed live, so fresh as a turn this panel sent: a
                 // `[[set:…]]` change is applied once, with Undo. Under both ids,
                 // as `send` does, so the history reload below keeps the turn
@@ -1918,7 +1922,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // settled here and the card below says why. A turn that wrote or
             // reasoned first is kept by the server; it stays on the follow-up
             // path, which reads it back and raises the card under it.
-            if (e?.turnEnded && !full.trim() && !reasoned) terminal = true;
+            // One that changed a setting is kept too (server/chatTurn.js `saveAssistant`).
+            if (e?.turnEnded && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
             if (!controller.signal.aborted) {
                 // A send that never reached the computer: said at once, not
                 // after the probe raises the line (up to its eight seconds),
@@ -1971,7 +1976,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     const task = useStore.getState().aiTasks.find(t => t.id === lost);
                     if (task?.status === 'done' && last?.role === 'assistant' && last.content) say(last.content);
                 }).catch(() => { });
-            } else if (full.trim()) {
+            } else if (full.trim() || changesOf(settledActions ?? actionsRef.current).length) {
                 // Stored RAW, markers and all — exactly what the server persists,
                 // so this message and the same one re-read from history resolve
                 // their buttons through one code path. Display strips them.
@@ -1999,10 +2004,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 const settledText = settled as string | null;
                 const settledRows = settledActions as AiAction[] | null;
                 const settledPics = settledPhotos as ChatPhoto[] | null;
-                const stored = !!settledText?.trim();
+                const stored = !!settledText?.trim() || (!full.trim() && !!settledRows);
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant',
-                    content: stored ? settledText : full,
+                    content: stored ? settledText ?? '' : full,
                     // What it looked up rides with it, so the rows stay exactly
                     // where they were rather than disappearing at the moment
                     // the answer lands. A history reload replaces this message
@@ -2573,7 +2578,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length > 0;
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length
+                        + changesOf(m.actions).length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
@@ -2707,16 +2713,23 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     else scroll.ref.current?.focus({ preventScroll: true });
                                                 }}
                                             />
+                                            {/* Settings and search links it changed on the
+                                                server, or prepared for a press there
+                                                (server/settingActions.js). */}
+                                            <AssistantChanges actions={m.actions} fresh={freshIdsRef.current.has(m.id)} />
                                             {/* Settings this answer changed. Keyed on the TURN,
                                                 not the row: the provisional id and the stored
                                                 one name the same turn, or a history reload
                                                 counts it as a second one. A fresh turn applies;
-                                                a re-read one shows where each setting stands. */}
+                                                a re-read one shows where each setting stands,
+                                                and so does one the server held: nothing the
+                                                learner typed asks for the change (`held`). */}
                                             <SettingChanges
                                                 changes={settings}
                                                 turnKey={turnKey}
-                                                record={!freshIdsRef.current.has(m.id)}
+                                                record={!freshIdsRef.current.has(m.id) || m.settings_before == null || !!m.settings_before.held}
                                                 stored={m.settings_before}
+                                                heldIn={m.settings_before?.held ? savedMessageId(m.id) : undefined}
                                             />
                                             {/* What it PREPARED for the learner to press:
                                                 a mastery check, cards
