@@ -787,8 +787,8 @@
   "dark": 7
  },
  "src/components/update/UpdateDialog.tsx": {
-  "raw": 16,
-  "dark": 10
+  "raw": 14,
+  "dark": 8
  },
  "src/components/update/UpdateHoverCard.tsx": {
   "raw": 2,
@@ -861,8 +861,8 @@
   "dark": 4
  },
  "src/components/welcome/WelcomeFlow.tsx": {
-  "raw": 46,
-  "dark": 24
+  "raw": 18,
+  "dark": 10
  },
  "src/store.ts": {
   "hex": 6

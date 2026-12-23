@@ -15,7 +15,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
@@ -642,7 +642,7 @@ export interface DashboardQuizAttempt {
 interface ChatStreamHandlers {
     signal?: AbortSignal;
     /** `content` and `actions` are the STORED turn — a pair, measured in the same text. */
-    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null }) => void;
+    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; photos?: ChatPhoto[] | null }) => void;
     onThinking?: (chars: number) => void;
     onThinkingChunk?: (text: string) => void;
     onTask?: (taskId: string) => void;
@@ -812,6 +812,8 @@ async function* streamChatSse(
                 cancelled: !!json.cancelled,
                 content: typeof json.content === 'string' ? json.content : null,
                 actions: Array.isArray(json.actions) ? json.actions as AiAction[] : null,
+                // The photos the stored answer placed, drawn at its `[[photo:<id>]]` lines.
+                photos: Array.isArray(json.photos) ? json.photos as ChatPhoto[] : null,
             });
             return;
         }
@@ -1019,7 +1021,9 @@ export const api = {
     // Desktop copies only (server/appUpdate.js): fetch the release the last
     // check found, then hand over to the launcher to install it.
     downloadUpdate: () => request<UpdateStatus>('/updates/download', { method: 'POST' }),
-    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST' }),
+    // `stays`: this page waits for the new version and loads it, so the window
+    // it is in need not be closed and opened again.
+    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST', body: JSON.stringify({ stays: true }) }),
     dismissUpdateResult: () => request<UpdateStatus>('/updates/result/dismiss', { method: 'POST' }),
     cancelUpdateDownload: () => request<UpdateStatus>('/updates/cancel', { method: 'POST' }),
 
@@ -1083,6 +1087,10 @@ export const api = {
     getSettings: () => request<Record<string, string>>('/settings'),
     /** `keepalive`: a write sent as the page goes away outlives the page. */
     setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
+
+    /** The background section is open: the server gets this photo's looks ready
+     *  to be redrawn in any colour (server/pagePhotoWorker.js). */
+    warmPagePhoto: (id: string, dark: boolean) => apiFetch(`${BASE}/page-photo/${id}/warm?dark=${dark ? 1 : 0}`, { method: 'POST' }),
 
     /** Your photo behind the page (Settings → Appearance → Background), sent
      *  already redrawn (`prepareImage`). Resolves with the id the setting
@@ -1177,7 +1185,10 @@ export const api = {
     /** The computers that sync with the same account; the computer asks the server for each read. */
     getSyncComputers: () => request<SyncComputers>('/sync-client/computers', { timeout: 15000 }),
     getSyncKept: () => request<{ kept: SyncKeptItem[] }>('/sync-client/kept'),
-    forgetSyncKept: (id: number) => request<{ ok: boolean }>(`/sync-client/kept/${id}`, { method: 'DELETE' }),
+    /** An entry is named by its number and its time: the computer uses a freed number again. */
+    forgetSyncKept: (item: SyncKeptItem) => request<{ ok: boolean }>(`/sync-client/kept/${item.id}?at=${encodeURIComponent(item.keptAt)}`, { method: 'DELETE' }),
+    restoreSyncKept: (item: SyncKeptItem) =>
+        request<SyncRestoreResult>(`/sync-client/kept/${item.id}/restore`, { method: 'POST', body: JSON.stringify({ keptAt: item.keptAt }) }),
     /** A server of the person's own (`/connect`): may a computer connect to this library. */
     getSyncConnectInfo: () => request<{ available: boolean; owner?: boolean; name: string }>('/sync/connect/info'),
     /** The owner pressed Connect: a one-time code for that computer, and where the browser takes it. */
@@ -1253,8 +1264,9 @@ export const api = {
         const res = await apiFetch(`${BASE}/import/bundle`, { method: 'POST', body: form });
         if (!res.ok) {
             let msg = `Import failed: ${res.status}`;
-            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
-            throw new Error(msg);
+            let data: unknown;
+            try { data = await res.json(); msg = serverText(data) ?? msg; } catch { /* non-JSON */ }
+            throw Object.assign(new Error(msg), { data });
         }
         return res.json();
     },

@@ -49,7 +49,7 @@ export default function CompletionSummary() {
     const closeCompletion = useStore(s => s.closeCompletion);
     const updateProject = useStore(s => s.updateProject);
     const addToast = useStore(s => s.addToast);
-    const themeKey = useStore(s => themeKeyOf(s.theme, s.themeTint));
+    const themeKey = useStore(s => themeKeyOf(s.theme, s.pageTint));
 
     const [saving, setSaving] = useState(false);
     const [filing, setFiling] = useState(false);

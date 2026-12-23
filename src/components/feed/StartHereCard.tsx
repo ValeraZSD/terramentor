@@ -127,7 +127,9 @@ function FirstCourse() {
                 labels inside the buttons and never reads as too wide. */}
             <div ref={rowRef} className={stacked ? 'mt-5' : 'mt-5 flex justify-center'}>
                 <div className={stacked ? 'grid gap-2' : 'grid w-max shrink-0 grid-flow-col auto-cols-fr gap-2'}>
-                    <Button variant={sample ? 'neutral' : 'primary'} size="lg" block disabled={adding} onClick={() => navigate('/projects', { state: { create: true, form: true } })}>
+                    {/* The key: a new button per look, so the change made while
+                        the card is still hidden is not seen as a colour fade. */}
+                    <Button key={sample ? 'beside' : 'alone'} variant={sample ? 'neutral' : 'primary'} size="lg" block disabled={adding} onClick={() => navigate('/projects', { state: { create: true, form: true } })}>
                         {t("Create a course")}
                     </Button>
                     {sample && (

@@ -103,9 +103,15 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
         await write(true);
     };
 
+    // A switch the server refuses is not offered. A teacher already on can still be used, so its
+    // record switch stays while the server takes it; sessions from before stay to open or delete.
+    const recordShown = on && !past.recordRefused;
+    if (past.switchRefused && !recordShown && !past.sessions.length) return null;
+
     return (
         <section className={active ? '' : 'hidden'}>
             <ListSection heading={t("Labs")}>
+                {!past.switchRefused && (<>
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
@@ -118,7 +124,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     ) : null}
                 />
                 {failed && <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>}
-                {on && (
+                </>)}
+                {recordShown && (
                     <SettingRow
                         id={settingTargetId('labs-screen-teacher-record')}
                         label={t("Keep a record of each session")}
@@ -126,7 +133,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
                     />
                 )}
-                {recordFailed && <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>}
+                {recordShown && recordFailed && <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>}
                 {past.sessions.length > 0 && (
                     <div className="px-gutter py-row">
                         <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />

@@ -288,7 +288,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // `mode:tint`. The mode alone stopped being enough when a theme became a
     // colour: two lavenders and a cream are all `light`, and a cache keyed on
     // that keeps the palette it was first drawn with.
-    const themeKey = useStore(s => themeKeyOf(s.theme, s.themeTint));
+    const themeKey = useStore(s => themeKeyOf(s.theme, s.pageTint));
     // The ACCENT is part of the palette too, and it is a separate setting from
     // the theme. `palette.accent` reaches real ink — a mermaid node border, and
     // now a mindmap's root node — so leaving it out of the dependency meant

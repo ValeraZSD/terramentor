@@ -37,6 +37,8 @@ import { HELD_FILE_REASONS, fileRound, fileState } from './syncFiles.js';
 import { freeUnnamed, unnamedFiles } from './syncFreed.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
+import { cached } from './syncWire.js';
+import { restoreKept as putBack, restoreState, settingText, textNow, topicWaitedFor } from './syncRestore.js';
 import { isMaster } from './syncMaster.js';
 import { backupName, forgetMaster, holdsLibrary, librarySummary, savedLibraryReader, takeBackup, waitingLines } from './syncLibrary.js';
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
@@ -91,12 +93,13 @@ function failureOf(err) {
  *   backupDir: string,
  *   computerName?: string,
  *   log?: (line: string) => void,
+ *   restoreHooks?: { mayHold?: Function, writeCard?: Function, written?: Function },
  * }} deps
  */
 export function createSyncDriver(deps) {
     const {
         db, stores, appBase, readSecret, writeSecret, openBrowser = null, fetch: fetchImpl = globalThis.fetch,
-        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {},
+        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {}, restoreHooks = {},
     } = deps;
 
     const s = {
@@ -869,6 +872,7 @@ export function createSyncDriver(deps) {
             error: s.error,
             waiting: { lines, inbox: rs?.inbox ?? 0 },
             kept: rs?.kept ?? 0,
+            keptReplaced: rs?.keptReplaced ?? 0,
             files: s.files ? {
                 // Still to come down: named, not here, and not refused here (those never come).
                 named: s.files.named, here: s.files.here, waiting: Math.max(0, s.files.waiting - s.files.refused.length),
@@ -918,20 +922,49 @@ export function createSyncDriver(deps) {
 
     function kept({ limit = 200 } = {}) {
         if (!syncIsOn(db)) return [];
-        return keptVersions(db, { limit }).map(k => ({
-            id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
-            title: titleOf(k.tbl, k.data), fields: fieldsOf(k.data),
-        }));
+        const list = keptVersions(db, { limit });
+        const listed = new Set(list.map(k => k.id));
+        const out = [];
+        const ask = { ...restoreAsk(), known: new Map() };
+        // The list grows while it is read: an item that says "restore that
+        // first" has that one listed, however old it is.
+        for (const k of list) {
+            const restore = restoreState(db, k, ask);
+            const first = restore === 'topic_first' ? topicWaitedFor(db, k) : null;
+            if (first && !listed.has(first.id)) { listed.add(first.id); list.push(first); }
+            const own = k.tbl === 'settings' ? settingText(k) : null;
+            out.push({
+                id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
+                title: titleOf(k.data) ?? titleOf(rowNow(k)), restore,
+                fields: own !== null ? [{ column: 'value', text: own }] : fieldsOf(k.data, restore === 'ready' ? textNow(db, k) : {}),
+                ...(first ? { topic: titleOf(first.data) } : {}),
+                ...(k.tbl === 'settings' ? { setting: k.row_key } : {}),
+            });
+        }
+        return out;
     }
 
-    function forgetKept(id) {
+    const restoreAsk = () => ({ now: now(), clockWrong: s.clockWarning, mayHold: restoreHooks.mayHold });
+    /** The row an entry is about, for the name of one that holds only a part of it. */
+    const rowNow = (k) => (k.tbl === 'settings' ? null : cached(db, `SELECT * FROM "${k.tbl}" WHERE uuid = ? /* with deleted */`).get(k.row_key));
+
+    /** `keptAt` names the entry with its number: a freed number is used again after a restart. */
+    function forgetKept(id, keptAt = null) {
         if (!syncIsOn(db)) return false;
         ensureKept(db);
-        return db.prepare('DELETE FROM sync_kept WHERE id = ?').run(Number(id)).changes > 0;
+        return db.prepare('DELETE FROM sync_kept WHERE id = ? AND kept_at = COALESCE(?, kept_at)').run(Number(id), keptAt).changes > 0;
+    }
+
+    function restoreKept(id, keptAt) {
+        if (!syncIsOn(db)) return { ok: false, why: 'not_listed' };
+        const out = putBack(db, id, keptAt, { ...restoreAsk(), hooks: restoreHooks });
+        // The open screens read the course again, as after a round.
+        if (out.ok) s.changes++;
+        return out;
     }
 
     return {
-        start, stop, status, beginConnect, cancelConnect, finishConnect, choose, syncNow, focus, disconnect, computers, kept, forgetKept,
+        start, stop, status, beginConnect, cancelConnect, finishConnect, choose, syncNow, focus, disconnect, computers, kept, forgetKept, restoreKept,
         /** For the gates: run the clock once, and wait for the running round or the "anything new?" question. */
         _tick: tick,
         _idle: async () => {
@@ -971,7 +1004,7 @@ function computersOf(answer) {
 }
 
 /** A short line naming a kept row: its name, a card's front, a setting's key. */
-function titleOf(table, data) {
+function titleOf(data) {
     if (!data || typeof data !== 'object') return null;
     for (const c of TITLE_COLUMNS) {
         const v = data[c];
@@ -985,12 +1018,16 @@ function titleOf(table, data) {
  * (status, colour, file type, what made it) is the app's, and means nothing
  * to copy back by hand.
  */
-const WRITTEN_COLUMNS = ['name', 'title', 'part_title', 'front', 'back', 'description', 'summary', 'notes', 'content', 'url'];
+const WRITTEN_COLUMNS = ['name', 'title', 'part_title', 'front', 'extra_front', 'back', 'extra', 'description', 'notes', 'content', 'url'];
 
-/** The kept values a person may want back: what they wrote, at most 2,000 characters each. */
-function fieldsOf(data) {
+/**
+ * The kept values a person may want back: what they wrote, and in `now` what
+ * the course holds in its place. Never cut: Restore, Copy and Dismiss are about
+ * all of it, so all of it can be read first.
+ */
+function fieldsOf(data, now = {}) {
     if (!data || typeof data !== 'object') return [];
     return WRITTEN_COLUMNS
         .filter(c => typeof data[c] === 'string' && data[c].trim())
-        .map(c => ({ column: c, text: data[c].slice(0, 2000) }));
+        .map(c => (now[c] === undefined ? { column: c, text: data[c] } : { column: c, text: data[c], now: now[c] }));
 }

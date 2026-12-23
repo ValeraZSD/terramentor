@@ -20,6 +20,9 @@
  *   - A server that sets the model itself (`modelFixed`): the real connection
  *     list shows one line and no service, and the page shows no "Not connected
  *     yet" and no model picker, even for a connection saved before.
+ *   - A server that refuses the Labs switch: the real Labs panel shows no
+ *     switch, past sessions are still there to open or delete, and a teacher
+ *     already on keeps its record switch while the server takes that one.
  *
  *   node tools/ai-settings-gates.mjs
  *   node tools/ai-settings-gates.mjs --head   (AISettings as it was at HEAD, to watch the cases fail)
@@ -67,6 +70,7 @@ const stubs = {
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__api(name, args) });
         export const newAttemptId = () => 'attempt';`,
     'nothing': `export default function Stub() { return null; }`,
+    'navigate': `export const useAppNavigate = () => () => { };`,
     // The connection in use, reported the way the real list reports it.
     'connections': `import { useEffect } from 'react';
         export default function ConnectionsPanel({ onActive, onFixed }) {
@@ -92,7 +96,8 @@ const out = path.join(scratch, 'bundle.cjs');
 try {
     await esbuild.build({
         stdin: { contents: `export { default as AISettings } from ${JSON.stringify(settingsAbs.replace(/\\/g, '/'))};
-            export { default as RealConnectionsPanel } from ${JSON.stringify(path.join(settingsDir, 'connections', 'ConnectionsPanel.tsx').replace(/\\/g, '/'))};`, resolveDir: ROOT, loader: 'tsx' },
+            export { default as RealConnectionsPanel } from ${JSON.stringify(path.join(settingsDir, 'connections', 'ConnectionsPanel.tsx').replace(/\\/g, '/'))};
+            export { default as RealLabsPanel } from ${JSON.stringify(path.join(settingsDir, 'LabsPanel.tsx').replace(/\\/g, '/'))};`, resolveDir: ROOT, loader: 'tsx' },
         bundle: true, format: 'cjs', platform: 'node', outfile: out,
         jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' }, packages: 'external',
         define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
@@ -108,6 +113,7 @@ try {
                 b.onResolve({ filter: /^\.\/connections\/ConnectionsPanel$/ }, to('connections'));
                 b.onResolve({ filter: /^\.\.\/ModelPicker$/ }, to('picker'));
                 b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|ThinkingSlider|LabsPanel)$/ }, to('nothing'));
+                b.onResolve({ filter: /\/useAppNavigate$/ }, to('navigate'));
                 b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js', resolveDir: ROOT }));
             },
         }],
@@ -122,7 +128,7 @@ if (HEAD) rmSync(settingsAbs, { force: true });
 
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { AISettings, RealConnectionsPanel } = require(out);
+const { AISettings, RealConnectionsPanel, RealLabsPanel } = require(out);
 const act = (fn) => React.act(fn);
 const flush = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
 const doc = window.document;
@@ -143,6 +149,8 @@ let status = {};
 let endpointsFor = () => ({ available: true, endpoints: [] });
 // What GET /api/ai/connections answers the real connection list.
 let connectionsReply = { connections: [], activeId: null, kinds: {} };
+// What GET /api/live/history answers the real Labs panel.
+let historyReply = { pricedAt: '2026-12-16', switchRefused: false, recordRefused: false, sessions: [] };
 // GET /api/ai/jobs, for the real "which model does each job"; false: it fails.
 let jobsAnswer = true;
 const jobsReply = { backups: 'backups', maxRoute: 5, routes: {}, fallbacks: {} };
@@ -153,6 +161,7 @@ globalThis.__api = async (name, args) => {
     if (name === 'setSetting') { writes.push([args[0], args[1]]); if (args[0] === 'ai_openai_model') savedModel = args[1]; return { success: true }; }
     if (name === 'getAIStatus') return status;
     if (name === 'getConnections') return connectionsReply;
+    if (name === 'liveHistory') return historyReply;
     if (name === 'removeConnection') { connectionsReply = { ...connectionsReply, connections: connectionsReply.connections.filter((c) => c.id !== args[0]) }; return { ...connectionsReply, revoked: null }; }
     if (name === 'getAIJobs') { if (!jobsAnswer) throw new Error('stub'); return jobsReply; }
     if (name === 'getModels') return { success: true, models: installed };
@@ -347,6 +356,35 @@ console.log('\nremoving a spare connection is told to the page');
     ok('the spare connection is gone from the list', connectionsReply.connections.length === 1 && connectionsReply.activeId === 1, host.textContent.slice(0, 200));
     ok('…and the page hears of it, so the jobs under it are read again', told === 1, String(told));
 }
+
+// ── Labs, where the server refuses its switch ─────────────────────────────
+console.log('\nLabs offers its switch only where the server takes it');
+const pastSession = { id: 7, startedAt: '2026-12-01T10:00:00.000Z', endedAt: '2026-12-01T10:05:00.000Z', liveMs: 300000, replies: 4, marks: 2, usd: 0.12, recorded: true };
+const mountLabs = async (switchRefused, sessions, { recordRefused = false, values = {} } = {}) => {
+    historyReply = { pricedAt: '2026-12-16', switchRefused, recordRefused, sessions };
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(React.createElement(RealLabsPanel, { active: true, snapshot: { ok: true, values } })));
+    await flush();
+};
+const labsSwitch = () => host.querySelector('[role="switch"]');
+await mountLabs(false, []);
+ok('where the switch is taken, Labs offers it', !!labsSwitch(), host.innerHTML.slice(0, 160));
+await mountLabs(true, []);
+ok('where it is refused and nothing is past, Labs is not drawn', host.innerHTML === '', host.innerHTML.slice(0, 160));
+await mountLabs(true, [pastSession]);
+ok('where it is refused, past sessions stay and the switch does not', !labsSwitch() && host.textContent.includes('Past sessions') && !!host.querySelector('button'), host.innerHTML.slice(0, 200));
+const labsSwitches = () => [...host.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label')).join(', ');
+const teacherOn = { labs_screen_teacher: 'on', labs_screen_teacher_record: 'on' };
+await mountLabs(true, [], { values: teacherOn });
+ok('where only the Labs switch is refused, a teacher already on keeps its record switch', labsSwitches() === 'Keep a record of each session', labsSwitches());
+await act(async () => labsSwitch()?.click());
+await flush();
+ok('…and pressing it turns the record off', writes.some(([key, value]) => key === 'labs_screen_teacher_record' && value === 'off'), JSON.stringify(writes.slice(-2)));
+await mountLabs(true, [], { recordRefused: true, values: teacherOn });
+ok('where both are refused, a teacher already on brings back neither', host.innerHTML === '', host.innerHTML.slice(0, 160));
+await mountLabs(false, [], { recordRefused: true, values: teacherOn });
+ok('where only the record is refused, only the Labs switch is offered', labsSwitches() === 'Screen teacher', labsSwitches());
 
 await act(async () => root.unmount());
 rmSync(scratch, { recursive: true, force: true });

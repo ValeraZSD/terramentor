@@ -820,7 +820,9 @@ export function paragraphBreak(sofar, piece) {
  * explanatory one. Strict endpoints refuse the round over a single missing id.
  *
  * `spent` counts lookups an earlier, refused attempt of this turn already ran; they are not in
- * `calls` but still use the turn's one budget.
+ * `calls` but still use the turn's one budget. `said` is what that attempt had
+ * already shown: this one goes on after it, in the text and in every place
+ * measured in it.
  *
  * @param {object} opts
  * @param {string} opts.system
@@ -834,11 +836,12 @@ export function paragraphBreak(sofar, piece) {
  * @param {(frame: object) => void} [opts.emit]
  * @param {AbortSignal} [opts.signal]
  * @param {number} [opts.spent]
+ * @param {{content: string, reasoning: string}} [opts.said]
  * @returns {Promise<{fullText: string, thinkingText: string, thinkingChars: number, calls: object[]}>}
  */
 export async function runNativeAgentTurn({
-    system, history = [], message, images = [], pictureCap = Infinity, tools = [], items, context, calls, startRound, emit, signal,
-    spent = 0,
+    system, history = [], message, images = [], pictureCap = Infinity, onLeftOut, tools = [], items, context, calls, startRound, emit, signal,
+    spent = 0, said = { content: '', reasoning: '' },
 }) {
     const msgs = [
         { role: 'system', content: system + nativeToolRule(tools) },
@@ -847,15 +850,15 @@ export async function runNativeAgentTurn({
         // each round is a whole new request.
         images.length ? { role: 'user', content: message, images } : { role: 'user', content: message },
     ];
-    let fullText = '';
-    let thinkingText = '';
-    let thinkingChars = 0;
+    let fullText = said.content;
+    let thinkingText = said.reasoning;
+    let thinkingChars = said.reasoning.length;
     let budgetTold = false;
     // The model starts every round afresh, so concatenated rounds read as one
     // line. The first text a round writes after a tool round opens a new
     // paragraph (`paragraphBreak`), in whichever channel, and is emitted like
     // other text so the live screen, the replay and the stored row match.
-    let afterLookups = { thinking: false, content: false };
+    let afterLookups = { thinking: !!said.reasoning, content: !!said.content };
     for (let round = 0; round <= NATIVE_MAX_ROUNDS; round++) {
         if (signal?.aborted) break;
         const budgetLeft = spent + calls.length < MAX_CALLS_PER_TURN;
@@ -967,6 +970,7 @@ export async function runNativeAgentTurn({
             const carried = msgs.reduce((n, m) => n + (Array.isArray(m?.images) ? m.images.length : 0), 0);
             const fit = opened.slice(0, Math.max(0, pictureCap - carried));
             const left = opened.slice(fit.length);
+            if (left.length) onLeftOut?.(left);
             const over = left.length ? ` ${picturesLeftOutNote(left)}` : '';
             msgs.push(fit.length
                 ? {
