@@ -245,8 +245,26 @@ export function noteFieldsForCard(card, { mediaName = ankiMediaName } = {}) {
     };
 }
 
-/** The local calendar date of an instant, as a whole day count (any clock change ignored). */
-function localDayNumber(ms) {
+// One formatter per zone: building one costs far more than using it.
+const dateFormats = new Map();
+function dateFormat(timeZone) {
+    if (!dateFormats.has(timeZone)) {
+        dateFormats.set(timeZone, new Intl.DateTimeFormat('en-US', {
+            timeZone, calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: 'numeric', day: 'numeric',
+        }));
+    }
+    return dateFormats.get(timeZone);
+}
+
+/**
+ * The calendar date of an instant, as a whole day count (any clock change
+ * ignored): in the learner's zone when it is named, else in this machine's.
+ */
+function localDayNumber(ms, timeZone) {
+    if (timeZone) {
+        const p = Object.fromEntries(dateFormat(timeZone).formatToParts(ms).map(x => [x.type, Number(x.value)]));
+        return Date.UTC(p.year, p.month - 1, p.day) / DAY_MS;
+    }
     const d = new Date(ms);
     return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS;
 }
@@ -263,7 +281,7 @@ function localDayNumber(ms) {
  * `due` for a review card is in days since the collection was created, not a
  * timestamp.
  */
-export function schedulingForCard(card, { crtSec, nowMs = Date.now(), newPos = 1 } = {}) {
+export function schedulingForCard(card, { crtSec, nowMs = Date.now(), newPos = 1, timeZone } = {}) {
     const reviewed = card?.last_reviewed && card?.next_review;
     const ivlRaw = Number(card?.last_interval);
     const ivl = Number.isFinite(ivlRaw) && ivlRaw > 0 ? Math.min(Math.round(ivlRaw), MAX_INTERVAL_DAYS) : 0;
@@ -282,7 +300,7 @@ export function schedulingForCard(card, { crtSec, nowMs = Date.now(), newPos = 1
     // Whole days from the collection's creation day, counted as calendar dates:
     // rounding hours moves an afternoon due to the next day, and a clock change
     // shifts a plain floor by one.
-    const dueDay = localDayNumber(Number.isFinite(dueMs) ? dueMs : nowMs) - localDayNumber(crtSec * 1000);
+    const dueDay = localDayNumber(Number.isFinite(dueMs) ? dueMs : nowMs, timeZone) - localDayNumber(crtSec * 1000, timeZone);
 
     const easeRaw = Number(card?.ease_factor);
     const factor = Number.isFinite(easeRaw) && easeRaw > 0
@@ -489,14 +507,14 @@ export function buildApkgZip({ collection, mediaFiles = [] }) {
  * ids are per-database integers with no global meaning, so deriving a guid from
  * one would invite a collision that overwrites an unrelated note.
  */
-export function buildNoteRows(cards, { deckIdFor, crtSec, baseId = Date.now(), mediaName }) {
+export function buildNoteRows(cards, { deckIdFor, crtSec, timeZone, baseId = Date.now(), mediaName }) {
     const rows = [];
     let seq = 0;
     let newPos = 1;
     for (const card of cards) {
         const fields = noteFieldsForCard(card, { mediaName });
         if (!fields.Front.trim()) continue; // `req` would generate no card anyway
-        const sched = schedulingForCard(card, { crtSec, newPos });
+        const sched = schedulingForCard(card, { crtSec, newPos, timeZone });
         if (sched.type === CARD_NEW) newPos += 1;
         const id = baseId + seq * 2;
         rows.push({
@@ -558,7 +576,7 @@ export function buildDeckPaths(rows, projectName) {
  * Buffer. The endpoint streams it; `exportProjectApkg` buffers it for the gate suite.
  */
 export async function buildProjectApkg(deps, projectId) {
-    const { db, mediaStorage } = deps;
+    const { db, mediaStorage, day } = deps;
     const project = db.prepare('SELECT id, name FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) throw new Error(`No such project: ${projectId}`);
 
@@ -589,10 +607,13 @@ export async function buildProjectApkg(deps, projectId) {
     };
     for (const card of cards) ensureDeck(paths.get(card.node_id) || project.name);
 
-    const crtSec = collectionCreationSec();
+    // The learner's own day when the caller knows it (`studyDay()`): the server
+    // may run in another zone, and a card due this evening would leave a day late.
+    const crtSec = day ? Math.floor(day.startMs / 1000) : collectionCreationSec();
     const mediaName = exportMediaNamer();
     const rows = buildNoteRows(cards, {
         crtSec,
+        timeZone: day?.timeZone,
         deckIdFor: (c) => deckIds.get(paths.get(c.node_id) || project.name) || 1,
         mediaName,
     });
