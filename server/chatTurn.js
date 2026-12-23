@@ -661,7 +661,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         if (signal.aborted || !ragTools.some(t => t.name === 'open_setting') || !none()
             || !mayClaimChange({ text: first, message, calls: toolCalls, afterChange: !!changedEarlier.at(-1)?.length, acceptLanguage })) return;
         const earlier = changedEarlier.flat();
-        const claims = () => claimsChange({ text: answerText(), message, earlier, signal });
+        const claims = () => claimsChange({ text: answerText(), message, typed: String(typed().at(-1) ?? ''), earlier, signal });
         const standCorrected = () => {
             toolCalls.push({ ...NOT_CHANGED_ROW, at: { reasoning: thinkingText.length, content: fullResponse.length } });
             emit({ actions: toolCalls.map(c => ({ ...c })) });

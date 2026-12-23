@@ -237,9 +237,11 @@ export const quoted = (text) => flat(String(text ?? '')).slice(0, 80);
 
 /** The search links these words name: "turn off PubChem" finds the link they called PubChem. */
 export function linksNamed(words) {
-    const said = ` ${String(words ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, ' ').trim()} `;
+    // A dot belongs to a name only inside it: "arxiv.org", not the "Google." that ends a sentence.
+    const plain = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}.]+|\.+(?![\p{L}\p{N}])/gu, ' ').replace(/ +/g, ' ').trim();
+    const said = ` ${plain(words)} `;
     return listProviders({ kind: 'search_provider' }).filter(p => [p.name, p.id].some(name => {
-        const own = String(name ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, ' ').trim();
+        const own = plain(name);
         return own.length >= 2 && said.includes(` ${own} `);
     }));
 }

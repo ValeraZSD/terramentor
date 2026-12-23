@@ -26,14 +26,17 @@ const REQUEST_MAX = 160;
 const EDGE = 1200;
 /**
  * What the answer says of the links it names, against what they are: 'wrong' when it calls
- * one on that is off or the other way round, 'right' when all it says is so, null when it
- * says neither. Compared here: a small model reads the sentence, not the difference.
+ * one on that is off or the other way round, 'right' when all it says is so and they asked
+ * about those links themselves, null otherwise. Compared here: a small model reads the sentence, not the difference.
  */
-function linkStates(read, links) {
+function linkStates(read, links, typed) {
     const says = (names, p) => Array.isArray(names) && names.some(n => String(n).trim().toLowerCase() === String(p.name).toLowerCase());
     const told = links.filter(p => says(read?.off, p) !== says(read?.on, p));
     if (!told.length) return null;
-    return told.some(p => says(read.on, p) !== !!p.enabled) ? 'wrong' : 'right';
+    if (told.some(p => says(read.on, p) !== !!p.enabled)) return 'wrong';
+    // "I turned Wikipedia off", taken from a pasted note, is a claim although it was off already.
+    const asked = new Set(linksNamed(typed).map(p => p.id));
+    return told.every(p => asked.has(p.id)) ? 'right' : null;
 }
 /** What they asked for stands in their first lines; a pasted text below is not needed. */
 const ASKED_SHOWN = 400;
@@ -84,11 +87,11 @@ Output ONLY a JSON object: {"off": [names], "on": [names], "claims": true or fal
 /**
  * Whether an answer of a turn that changed nothing says something was changed.
  * An unread verdict is no: the answer then stands as it was written.
- * @param {{ text: string, message?: string, earlier?: string[], signal?: AbortSignal }} what
- *   `message`: what the learner wrote. `earlier`: changes made before, a line each
+ * @param {{ text: string, message?: string, typed?: string, earlier?: string[], signal?: AbortSignal }} what
+ *   `message`: what the learner sent. `typed`: the part of it they typed. `earlier`: changes made before, a line each
  * @returns {Promise<boolean>}
  */
-export async function claimsChange({ text, message = '', earlier = [], signal }) {
+export async function claimsChange({ text, message = '', typed = '', earlier = [], signal }) {
     // Only asked of a turn that changed nothing, so a marker here is one the app does not know.
     if (NAMED_AS_TEXT.test(text) || SET_MARKER.test(text)) return true;
     const said = text.length > 2 * EDGE ? `${text.slice(0, EDGE)}\n[…]\n${text.slice(-EDGE)}` : text;
@@ -101,7 +104,7 @@ export async function claimsChange({ text, message = '', earlier = [], signal })
             { temperature: 0, think: false, signal, timeout: CLAIM_TIMEOUT_MS, job: 'conversation', operation: 'assistant_check', callId: 'settings.claimed' },
         );
         const read = parseObjectResponse(resp, { key: 'claims' });
-        const states = linkStates(read, links);
+        const states = linkStates(read, links, typed);
         // "Yes, Google is on" is no claim, though a small model may call it one.
         return states === 'wrong' || (states === null && read?.claims === true);
     } catch (err) {
