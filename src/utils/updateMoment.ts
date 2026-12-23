@@ -133,10 +133,11 @@ async function lastResult(): Promise<UpdateResult | null> {
     try { return (await (await ask('/api/updates'))!.json()).install?.result ?? null; } catch { return null; }
 }
 
-/** The version that answers has a newer page than this one. */
-async function pageIsOld(): Promise<boolean> {
+/** Is this page the build the server has? `null`: nobody could say. */
+async function pageBuild(): Promise<'same' | 'old' | null> {
     const build = await ask('/api/build').then((r) => (r?.ok ? r.json() : null)).catch(() => null);
-    return !!build?.buildId && build.buildId !== ownBuildId();
+    if (!build?.buildId) return null;
+    return build.buildId === ownBuildId() ? 'same' : 'old';
 }
 
 type Outcome = { arrived: true } | { arrived: false; result: UpdateResult | null; stuck?: true };
@@ -259,7 +260,7 @@ export function finishUpdateMoment(shown: Promise<void>): void {
         if (phase === 'installing') {
             const outcome = await follow({ version, from, before, started, givenUp: () => gaveUp });
             if (outcome.arrived) {
-                if (await pageIsOld()) return goToNewVersion();
+                if (await pageBuild() === 'old') return goToNewVersion();
             } else quiet = true;
         }
         await shown;
@@ -269,7 +270,7 @@ export function finishUpdateMoment(shown: Promise<void>): void {
         // Said only when the server that answers IS the version asked for, and
         // this page is that version's own, not one kept from before.
         const who = quiet ? 'away' : await within(ANSWER_MS, whoAnswers());
-        const done = typeof who === 'object' && who?.version === version && !await pageIsOld();
+        const done = typeof who === 'object' && who?.version === version && await pageBuild() === 'same';
         await looking();
         // `?.`: a page can be given the film of the version before.
         if (done) film.finish?.(i18n.t("Updated"), `Terramentor ${version}`);

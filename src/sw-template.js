@@ -201,7 +201,10 @@ self.addEventListener('fetch', (event) => {
     // The film an update is installed behind (public/update-moment.js) is served
     // like the hashed files: it is wanted while the server is away or has just
     // come back, the page waits for it, and this worker stored its build's own.
-    const hashed = url.pathname.startsWith('/assets/') || url.pathname === '/update-moment.js';
+    // Not stored, it is asked for with an end to the wait: the page can start
+    // without it, and does not start until it has an answer.
+    const film = url.pathname === '/update-moment.js';
+    const hashed = film || url.pathname.startsWith('/assets/');
     event.respondWith(
         (async () => {
             if (hashed) {
@@ -209,7 +212,7 @@ self.addEventListener('fetch', (event) => {
                 if (cached) return cached;
             }
             try {
-                const res = hashed ? await fetch(req) : await fetchWithTimeout(req, 3500);
+                const res = hashed && !film ? await fetch(req) : await fetchWithTimeout(req, 3500);
                 if (res && res.ok && res.type === 'basic' && !isPage(res)) keep(req, res.clone());
                 // A 5xx is a proxy in front (tailscale serve) answering for a
                 // server that is not there: the copy, as when the network is

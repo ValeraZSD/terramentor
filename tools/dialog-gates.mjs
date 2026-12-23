@@ -724,7 +724,8 @@ for (const { how, failed, says } of [
     const was = { fetch: globalThis.fetch, api: globalThis.__api, now: Date.now };
     // Away once, then back; each later question a minute after the last, so the wait for a word is over at once.
     let asked = 0;
-    if (!failed) Date.now = () => was.now() + asked * 60_000;
+    const start = Date.UTC(2026, 0, 5, 9);
+    Date.now = () => start + (failed ? 0 : asked * 60_000);
     let over = false;
     window.terramentorMoment = { active: false, record: null, ready() { }, start() { this.active = true; }, say() { }, leave: async () => { over = true; }, carry() { }, finish() { }, drop() { } };
     globalThis.__api = { ...was.api, restartToUpdate: async () => ({ before: null }) };

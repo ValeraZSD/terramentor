@@ -387,6 +387,11 @@ console.log('\n--- the service worker is a build artefact ----------------------
         // The page after an update waits for its film before the first paint.
         check('the update film comes from the cache first',
             (await within(online('/update-moment.js'), 1500))?.body ?? 'no answer', 'kept');
+        // Not kept (its download failed at install) and a server that never
+        // answers: the page is waiting for this script, so the wait has an end.
+        const empty = runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: (_, { signal } = {}) => new Promise((_r, no) => { signal?.addEventListener('abort', () => no(new Error('aborted'))); }) });
+        check('...and one that was never kept does not hold the page on a silent server',
+            (await within(empty('/update-moment.js'), 1500))?.type ?? 'HUNG', 'error');
         check('a hashed asset is still served from the cache first',
             (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
         check('offline, a navigation still gets the kept shell',
@@ -1079,7 +1084,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
      *  `resumed`: the page was loaded by hand in the middle of it instead, or (`phase` 'reloading') is the new version's own.
      *  `hidden`: nobody is looking at the tab until the film has been waiting for them. `oldFilm`: it cannot do `finish` yet.
      *  `noFilm`: its file never came. `page`: the build this page was loaded from. */
-    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing', hidden = false, oldFilm = false, noFilm = false, page: ownBuild = phase === 'reloading' ? 'the-new-build' : 'the-old-build' }) => {
+    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing', hidden = false, oldFilm = false, noFilm = false, page: ownBuild = phase === 'reloading' ? 'the-new-build' : 'the-old-build', noBuild = false }) => {
         const seen = { pings: 0, whileHidden: null, asked: 0, last: undefined, reloadedOn: [], film: [], said: [], queued: [] };
         const film = {
             active: false, record: null, ready() { },
@@ -1106,7 +1111,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
         globalThis.fetch = async (path) => {
             if (path === '/api/version') { seen.last = server(++seen.asked); if (!seen.last) throw new TypeError('Failed to fetch'); if (typeof seen.last === 'object') return { ok: false, status: 403, json: async () => seen.last }; return { ok: true, status: 200, json: async () => ({ version: seen.last }) }; }
             if (path === '/api/updates') return { ok: true, status: 200, json: async () => ({ install: { result: result(seen.asked) } }) };
-            return { ok: true, status: 200, text: async () => '<html></html>', json: async () => (path === '/api/build' ? { buildId: 'the-new-build' } : {}) };
+            return { ok: true, status: 200, text: async () => '<html></html>', json: async () => (path === '/api/build' ? { buildId: noBuild ? null : 'the-new-build' } : {}) };
         };
         // The clock stands still until the test moves it to the next timer
         // that is due, once everything that needs no time has run.
@@ -1165,6 +1170,8 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     check('...but not while another version is the one answering', other.film, ['leave']);
     const kept = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', page: 'the-old-build' });
     check('...nor while this page is still the version before', [kept.film, kept.queued], [['leave'], ['ran']]);
+    const untold = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', noBuild: true });
+    check('...nor when nobody can say which build the server has', [untold.reloadedOn, untold.film], [[], ['leave']]);
     const away = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', hidden: true });
     check('...and to someone in another tab once they are back', [away.whileHidden, away.film], [[], ['Updated: Terramentor 1.11.0', 'leave']]);
     const older = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', oldFilm: true });
