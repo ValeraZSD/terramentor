@@ -142,6 +142,10 @@ Look at the two eaves stacked one above the other and the gentle upward sweep at
 
 Compare that with a temple hall, whose roof is lower and plainer and which sits on a far smaller platform than the palace hall does.`;
 let calls = [];
+// Every prompt for a part of a lesson. The feed writes ahead on its own, so a
+// topic's lesson may be asked for before a check does, or beside it.
+const lessonPrompts = [];
+const promptFor = (topic, part) => lessonPrompts.findLast(c => c.topic === topic && c.part === part)?.system || '';
 /** Section 27: how often "stub-slowcat"'s catalogue entry was asked for. */
 let slowProbes = 0;
 /** Section 26: the lesson writer's answer as a function of its system prompt,
@@ -226,6 +230,7 @@ const stub = createServer((req, res) => {
         const user = msgs.filter(m => m.role === 'user').map(m => textOf(m.content)).join('\n');
         const kind = kindOf(system || user);
         const picture = JSON.stringify(msgs).match(/data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)/)?.[1] ?? null;
+        if (kind === 'lesson') lessonPrompts.push({ topic: user.split('\n')[0].replace(/^Topic: /, ''), part: Number(/^You are writing Part (\d+) of /m.exec(user)?.[1]), system });
         calls.push({ kind, system, user, image: JSON.stringify(msgs).includes('image_url'), picture });
         let content = null;
         if (kind === 'photo_marks' && markHold) await markHold;
@@ -670,7 +675,8 @@ async function writePartOne(nodeId) {
         await generateForNode(nodeId, { signal: ac.signal, onStep: (l) => { if (l !== 'outline' && l !== 'lesson 1') ac.abort(); } });
     } catch { /* the abort, by design */ }
     const lesson = db.prepare(`SELECT content, meta FROM feed_items WHERE node_id = ? AND kind = 'lesson' ORDER BY seq LIMIT 1`).get(nodeId);
-    return { prompt: calls.find(c => c.kind === 'lesson')?.system || '', lesson };
+    const { title } = db.prepare('SELECT title FROM nodes WHERE id = ?').get(nodeId);
+    return { prompt: promptFor(title, 1), lesson };
 }
 const w1 = hallsTopic ? await writePartOne(hallsTopic.id) : { prompt: '', lesson: null };
 ok('the writer is given the photos by number', w1.prompt.includes('PHOTOS:') && w1.prompt.includes('[[photo:1]] Hall of Supreme Harmony') && w1.prompt.includes('[[photo:2]]'), w1.prompt.slice(-600));
@@ -727,7 +733,7 @@ if (hallsTopic && hallRows[1]?.uuid) {
     try {
         await generateForNode(hallsTopic.id, { signal: ac.signal, onStep: (l) => { steps.push(l); if (l !== 'lesson 2') ac.abort(); } });
     } catch { /* the abort, by design */ }
-    const w2 = calls.find(c => c.kind === 'lesson')?.system || '';
+    const w2 = promptFor(hallsTopic.title, 2);
     const row2 = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 3`).get(hallsTopic.id);
     for (const r of db.prepare('SELECT id FROM feed_items WHERE node_id = ?').all(hallsTopic.id)) if (!before.has(r.id)) db.prepare('DELETE FROM feed_items WHERE id = ?').run(r.id);
     db.prepare('DELETE FROM lessons WHERE node_id = ? AND part_index = 2').run(hallsTopic.id);
