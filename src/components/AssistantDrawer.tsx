@@ -874,8 +874,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The model a message sent now goes to, for async code that must read it late. */
     const chatModelRef = useRef<ModelIdentity | null>(null);
     chatModelRef.current = status?.chatModel ?? null;
-    /** Until the first answer only: a later check that fails must not move the title. */
+    /** Until the first check ends: a later one that fails must not move the title. */
     const [statusLoading, setStatusLoading] = useState(true);
+    /** The last check got no answer: the name stays, and its dot stops vouching for it. */
+    const [statusStale, setStatusStale] = useState(false);
 
     const abortRef = useRef<AbortController | null>(null);
     /** The task the panel is showing live, sent or followed — what Stop cancels. */
@@ -1099,8 +1101,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             const asked = api.getAIStatus({ fresh: freshCheckOwed.current });
             freshCheckOwed.current = false;
             asked
-                .then(s => { if (alive) setStatus(s); })
-                .catch(() => { if (alive) setStatus(null); })
+                .then(s => { if (alive) { setStatus(s); setStatusStale(false); } })
+                .catch(() => { if (alive) setStatusStale(true); })
                 .finally(() => { if (alive) setStatusLoading(false); });
         };
         check();
@@ -2378,7 +2380,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 />
             )}
 
-            <AssistantHeader status={status} loading={statusLoading && !status}>
+            <AssistantHeader status={status} loading={status ? statusStale : statusLoading}>
                 <div className="flex items-center gap-1 shrink-0">
                     {/* Both lock while a turn streams: the answer being written
                         belongs to the conversation on screen. */}

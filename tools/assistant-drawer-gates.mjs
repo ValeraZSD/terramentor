@@ -641,6 +641,24 @@ section('a status check that keeps failing does not move the title');
     check('the next check does not bring it back', line() === 0, `${line()}`);
     check('…while it waits', await p.refuse(/\/ai\/status/));
     p.close();
+
+    // A model was named, then the server stops answering: the name stays, its dot no longer vouches.
+    const q = page();
+    await q.mount();
+    await q.answer(/\/ai\/status/, json({ provider: 'openai', baseUrl: 'https://api.anthropic.com/v1', model: 'model-a', enabled: true, available: true, connected: true, chatReady: true, hasApiKey: true, chatModel: { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' } }));
+    const shown = () => q.w.document.querySelector('header').textContent;
+    const breathes = () => !!q.w.document.querySelector('header [role="img"].animate-pulse');
+    const again = async () => { await q.act(async () => { q.w.document.dispatchEvent(new q.w.Event('visibilitychange')); await settle(); }); };
+    const named = shown();
+    check('the model is named, its dot steady', /model-a/.test(named) && !breathes(), named);
+    await again();
+    check('a later check fails', await q.refuse(/\/ai\/status/));
+    check('…the name stays', shown() === named, shown());
+    check('…and its dot breathes', breathes());
+    await again();
+    await q.answer(/\/ai\/status/, json({ provider: 'openai', baseUrl: 'https://api.anthropic.com/v1', model: 'model-a', enabled: true, available: true, connected: true, chatReady: true, hasApiKey: true, chatModel: { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' } }));
+    check('the next good check steadies it', shown() === named && !breathes());
+    q.close();
 }
 
 section('a stopped question answered elsewhere loses its card');

@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
  */
 export default function AiModelBadge({ status, loading = false, measure = false, className = '' }: {
     status: AIStatus | null;
-    /** A status check is in flight: the dot breathes instead of asserting. */
+    /** The last status check got no answer: the dot breathes instead of asserting. */
     loading?: boolean;
     /** A copy drawn only to be measured: no name for a screen reader, no tooltip. */
     measure?: boolean;
