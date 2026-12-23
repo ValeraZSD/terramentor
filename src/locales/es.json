@@ -4407,6 +4407,7 @@
   "The frame never reached its size, so nothing was recorded.": "El fotograma nunca alcanzó su tamaño, así que no se grabó nada.",
   "The full record is updater.log in the logs folder beside your library.": "El registro completo está en updater.log, en la carpeta de registros junto a tu biblioteca.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "La clave de Gemini se quedó sin cuota o crédito. Espera un minuto e inténtalo de nuevo, o añade crédito en Google AI Studio.",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "La clave de Gemini se quedó sin cuota o crédito. Espera un minuto e inténtalo de nuevo.",
   "The generation stopped when the server restarted.": "La generación se detuvo al reiniciarse el servidor.",
   "The highest grade must be a number from 0 to {{max}}": "La nota más alta debe ser un número de 0 a {{max}}",
   "The highest grade must be above the lowest": "La nota más alta debe ser superior a la más baja",

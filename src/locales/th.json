@@ -3921,6 +3921,7 @@
   "The frame never reached its size, so nothing was recorded.": "เฟรมไม่ถึงขนาดที่กำหนด จึงไม่มีการบันทึก",
   "The full record is updater.log in the logs folder beside your library.": "บันทึกฉบับเต็มอยู่ในไฟล์ updater.log ในโฟลเดอร์บันทึกข้างห้องสมุดของคุณ",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "คีย์ Gemini ใช้โควตาหรือเครดิตหมดแล้ว รอสักครู่แล้วลองอีกครั้ง หรือเติมเครดิตใน Google AI Studio",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "คีย์ Gemini ใช้โควตาหรือเครดิตหมดแล้ว รอสักครู่แล้วลองอีกครั้ง",
   "The generation stopped when the server restarted.": "การสร้างหยุดลงเมื่อเซิร์ฟเวอร์รีสตาร์ต",
   "The highest grade must be a number from 0 to {{max}}": "เกรดสูงสุดต้องเป็นตัวเลขตั้งแต่ 0 ถึง {{max}}",
   "The highest grade must be above the lowest": "เกรดสูงสุดต้องสูงกว่าเกรดต่ำสุด",

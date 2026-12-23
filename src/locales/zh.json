@@ -3921,6 +3921,7 @@
   "The frame never reached its size, so nothing was recorded.": "画面始终未达到应有尺寸，因此没有录下任何内容。",
   "The full record is updater.log in the logs folder beside your library.": "完整记录在课程库旁 logs 文件夹中的 updater.log 里。",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "Gemini 密钥的配额或额度已用完。请等一分钟后重试，或在 Google AI Studio 中充值。",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "Gemini 密钥的配额或额度已用完。请等一分钟后重试。",
   "The generation stopped when the server restarted.": "服务器重启，生成已中止。",
   "The highest grade must be a number from 0 to {{max}}": "最高分必须是 0 到 {{max}} 之间的数字",
   "The highest grade must be above the lowest": "最高分必须高于最低分",

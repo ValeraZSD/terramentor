@@ -4164,6 +4164,7 @@
   "The frame never reached its size, so nothing was recorded.": "Kare hiçbir zaman boyutuna ulaşmadı, bu yüzden hiçbir şey kaydedilmedi.",
   "The full record is updater.log in the logs folder beside your library.": "Kaydın tamamı, kitaplığınızın yanındaki logs klasöründe updater.log dosyasındadır.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "Gemini anahtarının kotası veya kredisi bitti. Bir dakika bekleyip tekrar deneyin ya da Google AI Studio'da kredi ekleyin.",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "Gemini anahtarının kotası veya kredisi bitti. Bir dakika bekleyip tekrar deneyin.",
   "The generation stopped when the server restarted.": "Sunucu yeniden başladığında üretim durdu.",
   "The highest grade must be a number from 0 to {{max}}": "En yüksek not 0 ile {{max}} arasında bir sayı olmalı",
   "The highest grade must be above the lowest": "En yüksek not en düşük notun üstünde olmalı",

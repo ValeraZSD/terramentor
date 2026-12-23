@@ -4650,6 +4650,7 @@
   "The frame never reached its size, so nothing was recorded.": "Кадр так і не досяг потрібного розміру, тож запис не вівся.",
   "The full record is updater.log in the logs folder beside your library.": "Повний запис — у файлі updater.log у папці logs поруч із вашою бібліотекою.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "У ключа Gemini закінчилася квота або кредит. Зачекайте хвилину й спробуйте ще раз або поповніть баланс у Google AI Studio.",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "У ключа Gemini закінчилася квота або кредит. Зачекайте хвилину й спробуйте ще раз.",
   "The generation stopped when the server restarted.": "Генерація зупинилася під час перезапуску сервера.",
   "The highest grade must be a number from 0 to {{max}}": "Найвища оцінка має бути числом від 0 до {{max}}",
   "The highest grade must be above the lowest": "Найвища оцінка має бути вищою за найнижчу",

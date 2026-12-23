@@ -4164,6 +4164,7 @@
   "The frame never reached its size, so nothing was recorded.": "फ़्रेम अपने आकार तक नहीं पहुँचा, इसलिए कुछ भी दर्ज नहीं हुआ।",
   "The full record is updater.log in the logs folder beside your library.": "पूरा रिकॉर्ड आपकी लाइब्रेरी के बगल में लॉग फ़ोल्डर की updater.log फ़ाइल में है।",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "Gemini कुंजी का कोटा या क्रेडिट समाप्त हो गया है। एक मिनट रुककर फिर कोशिश करें, या Google AI Studio में इसमें क्रेडिट जोड़ें।",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "Gemini कुंजी का कोटा या क्रेडिट समाप्त हो गया है। एक मिनट रुककर फिर कोशिश करें।",
   "The generation stopped when the server restarted.": "सर्वर के रीस्टार्ट होने पर निर्माण रुक गया।",
   "The highest grade must be a number from 0 to {{max}}": "सबसे ऊँचा ग्रेड 0 से {{max}} के बीच की संख्या होना चाहिए",
   "The highest grade must be above the lowest": "सबसे ऊँचा ग्रेड सबसे निचले ग्रेड से ऊपर होना चाहिए",

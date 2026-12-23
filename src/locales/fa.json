@@ -4164,6 +4164,7 @@
   "The frame never reached its size, so nothing was recorded.": "قاب هرگز به اندازه خود نرسید، بنابراین چیزی ثبت نشد.",
   "The full record is updater.log in the logs folder beside your library.": "گزارش کامل در updater.log در پوشه logs کنار کتابخانه شماست.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "سهمیه یا اعتبار کلید Gemini تمام شده است. یک دقیقه صبر کنید و دوباره تلاش کنید، یا در Google AI Studio به آن اعتبار اضافه کنید.",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "سهمیه یا اعتبار کلید Gemini تمام شده است. یک دقیقه صبر کنید و دوباره تلاش کنید.",
   "The generation stopped when the server restarted.": "تولید با راه‌اندازی مجدد سرور متوقف شد.",
   "The highest grade must be a number from 0 to {{max}}": "بالاترین نمره باید عددی از 0 تا {{max}} باشد",
   "The highest grade must be above the lowest": "بالاترین نمره باید بالاتر از کمترین نمره باشد",

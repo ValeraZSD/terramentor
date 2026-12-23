@@ -3921,6 +3921,7 @@
   "The frame never reached its size, so nothing was recorded.": "Khung hình không bao giờ đạt đúng kích thước nên chưa ghi được gì.",
   "The full record is updater.log in the logs folder beside your library.": "Bản ghi đầy đủ là tệp updater.log trong thư mục logs cạnh thư viện của bạn.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "Khóa Gemini đã hết hạn mức hoặc tín dụng. Hãy đợi một phút rồi thử lại, hoặc nạp thêm tín dụng trong Google AI Studio.",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "Khóa Gemini đã hết hạn mức hoặc tín dụng. Hãy đợi một phút rồi thử lại.",
   "The generation stopped when the server restarted.": "Quá trình tạo đã dừng khi máy chủ khởi động lại.",
   "The highest grade must be a number from 0 to {{max}}": "Điểm cao nhất phải là số từ 0 đến {{max}}",
   "The highest grade must be above the lowest": "Điểm cao nhất phải lớn hơn điểm thấp nhất",

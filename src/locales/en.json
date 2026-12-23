@@ -4164,6 +4164,7 @@
   "The frame never reached its size, so nothing was recorded.": "The frame never reached its size, so nothing was recorded.",
   "The full record is updater.log in the logs folder beside your library.": "The full record is updater.log in the logs folder beside your library.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "The Gemini key has run out of quota or credit. Wait a minute and try again.",
   "The generation stopped when the server restarted.": "The generation stopped when the server restarted.",
   "The highest grade must be a number from 0 to {{max}}": "The highest grade must be a number from 0 to {{max}}",
   "The highest grade must be above the lowest": "The highest grade must be above the lowest",

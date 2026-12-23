@@ -1,6 +1,7 @@
 import { k } from '../../../i18n';
 import type { ConnectionFailure, ConnectionKind } from '../../../api';
 import { phoneApp } from '../../../phoneApp';
+import { NO_CREDIT_LEFT } from '../../../utils/failureCause';
 
 /**
  * Every way to connect a model, as the learner meets it: a name, one line on
@@ -117,6 +118,7 @@ export const FAILURE_TEXT: Record<ConnectionFailure, string> = {
     spend_limit: k("The key works, but a spending limit set at the provider is used up. Raise the limit on the provider's site, then test again."),
     other: k("The provider answered with an error."),
 };
+export const failureText = (reason: ConnectionFailure): string => (reason === 'credit' && phoneApp() ? NO_CREDIT_LEFT : FAILURE_TEXT[reason]);
 
 /**
  * Why "Continue with ChatGPT" did not complete, by the reason the callback

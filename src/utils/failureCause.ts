@@ -31,7 +31,7 @@ const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|ope
 /** The sentence for it: a card shows "Add credits" only under this one. */
 export const OUT_OF_CREDIT = k("Your account at the AI provider is out of credit. Add credit there, then try again.");
 /** In the phone app: it sends nobody to pay elsewhere. */
-const NO_CREDIT_LEFT = k("The account at the AI provider is out of credit.");
+export const NO_CREDIT_LEFT = k("The account at the AI provider is out of credit.");
 const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
 /** Where the learner adds credit, for the providers whose page is known: the

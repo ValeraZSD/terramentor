@@ -3921,6 +3921,7 @@
   "The frame never reached its size, so nothing was recorded.": "フレームが所定の大きさに達しなかったため、何も録画されませんでした。",
   "The full record is updater.log in the logs folder beside your library.": "詳しい記録は、ライブラリと同じ場所にある logs フォルダの updater.log に残っています。",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "Gemini キーのクォータまたはクレジットを使い切りました。1 分ほど待ってからもう一度お試しいただくか、Google AI Studio でクレジットを追加してください。",
+  "The Gemini key has run out of quota or credit. Wait a minute and try again.": "Gemini キーのクォータまたはクレジットを使い切りました。1 分ほど待ってからもう一度お試しください。",
   "The generation stopped when the server restarted.": "サーバーの再起動で生成が止まりました。",
   "The highest grade must be a number from 0 to {{max}}": "最高評点は 0 から {{max}} までの数値にしてください",
   "The highest grade must be above the lowest": "最高評点は最低評点より高くしてください",

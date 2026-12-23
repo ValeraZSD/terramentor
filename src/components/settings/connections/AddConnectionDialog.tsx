@@ -9,7 +9,7 @@ import ModelPicker from '../../ModelPicker';
 import { api, type ConnectionKind, type ConnectionKindRules, type ConnectionTest, type ConnectionsResponse, type OllamaModel, type SavedConnection } from '../../../api';
 import { phoneApp } from '../../../phoneApp';
 import { connectOpenRouter } from '../../../utils/openRouterConnect';
-import { FAILURE_TEXT, REGION_KEY_HINT, blurbOf, limitLinkOf, providerOf } from './providers';
+import { failureText, REGION_KEY_HINT, blurbOf, limitLinkOf, providerOf } from './providers';
 import ProviderPicker from './ProviderPicker';
 
 type Step = 'pick' | 'form' | 'model';
@@ -411,7 +411,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                             <AlertTriangle className="mt-0.5 w-4 h-4 shrink-0" aria-hidden="true" />
                             <div className="min-w-0 space-y-1">
                                 <p>
-                                    {failure ? t(FAILURE_TEXT[failure.reason ?? 'other']) : error}
+                                    {failure ? t(failureText(failure.reason ?? 'other')) : error}
                                     {failure?.reason === 'key' && regions.length > 0 && <> {t(REGION_KEY_HINT)}</>}
                                 </p>
                                 {failure?.reason === 'other' && failure.detail && (

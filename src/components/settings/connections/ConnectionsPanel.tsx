@@ -8,7 +8,7 @@ import ActionLine from '../../ui/ActionLine';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../../ui/Popover';
 import Modal from '../../Modal';
 import { cx } from '../../ui/vocabulary';
-import { FAILURE_TEXT, REGION_KEY_HINT, SIGN_IN_FAILURE_TEXT, providerOf } from './providers';
+import { failureText, REGION_KEY_HINT, SIGN_IN_FAILURE_TEXT, providerOf } from './providers';
 import { ProviderMark } from './ProviderTile';
 import ProviderPicker from './ProviderPicker';
 import AddConnectionDialog from './AddConnectionDialog';
@@ -280,7 +280,7 @@ function ConnectionRow({ c, testing, result, onUse, onTest, onEdit, onReauth, on
     facts.push(c.model || t("no model chosen"));
 
     // A refused key where keys are made per region may be the wrong region's.
-    const failText = (reason: ConnectionFailure) => t(FAILURE_TEXT[reason]) + (reason === 'key' && p.regions ? ` ${t(REGION_KEY_HINT)}` : '');
+    const failText = (reason: ConnectionFailure) => t(failureText(reason)) + (reason === 'key' && p.regions ? ` ${t(REGION_KEY_HINT)}` : '');
     // The newest verdict: this session's test, else the stored one.
     const verdict: { ok: boolean; text: string } | null = result
         ? { ok: result.ok, text: result.ok
