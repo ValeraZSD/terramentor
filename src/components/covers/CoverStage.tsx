@@ -16,13 +16,14 @@ type Corner = 0 | 1 | 2 | 3;
 type Press =
     | { does: 'draw'; id: number; from: [number, number]; px: [number, number]; mouse: boolean }
     | { does: 'move'; id: number; i: number; from: [number, number]; px: [number, number]; was: Cover; moved: boolean }
-    | { does: 'size'; id: number; i: number; corner: Corner; was: Cover; moved: boolean }
+    | { does: 'size'; id: number; i: number; corner: Corner; from: [number, number]; px: [number, number]; mouse: boolean; was: Cover; moved: boolean }
     | { does: 'pan'; id: number; px: [number, number]; was: View };
 
 /**
  * The picture being covered: drag across a part to cover it, drag a cover to
  * move it, its corners to resize it. Two fingers (or Ctrl and the wheel) zoom,
- * so a small label on a phone can be covered exactly.
+ * so a small label on a phone can be covered exactly. A corner pulled past the
+ * opposite side was a new box, started beside the chosen one: it is drawn.
  *
  * Everything a drag does has a key and a button: "Add a box" puts one in the
  * middle of what is on screen, the arrow keys move the focused cover, with
@@ -139,7 +140,7 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
         else {
             const corner = target.closest<HTMLElement>('[data-corner]');
             const cover = target.closest<HTMLElement>('[data-cover-at]');
-            if (corner && chosen != null) press.current = { does: 'size', id: e.pointerId, i: chosen, corner: Number(corner.dataset.corner) as Corner, was: shapes[chosen], moved: false };
+            if (corner && chosen != null) press.current = { does: 'size', id: e.pointerId, i: chosen, corner: Number(corner.dataset.corner) as Corner, from: at(e), px: [e.clientX, e.clientY], mouse: e.pointerType === 'mouse', was: shapes[chosen], moved: false };
             else if (cover) {
                 const i = Number(cover.dataset.coverAt);
                 onChoose(i);
@@ -170,8 +171,14 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
             if (!p.moved) { p.moved = true; onStart(); }
             onShape(p.i, moveCover(p.was, x - p.from[0], y - p.from[1]));
         } else {
-            if (!p.moved) { p.moved = true; onStart(); }
             const [a, b, c, d] = p.was.at;
+            if ((p.corner % 2 ? x < a : x > c) || (p.corner > 1 ? y < b : y > d)) {
+                if (p.moved) onShape(p.i, p.was);
+                press.current = { does: 'draw', id: p.id, from: p.from, px: p.px, mouse: p.mouse };
+                setDrawing(drawnBox([p.from[0], p.from[1], x, y], fw * view.s, fh * view.s));
+                return;
+            }
+            if (!p.moved) { p.moved = true; onStart(); }
             onShape(p.i, fitCover(p.was, [p.corner % 2 ? a : Math.min(x, c - 0.005), p.corner > 1 ? b : Math.min(y, d - 0.005), p.corner % 2 ? Math.max(x, a + 0.005) : c, p.corner > 1 ? Math.max(y, b + 0.005) : d]));
         }
     };
@@ -282,14 +289,16 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
                         })}
                         {chosen != null && shapes[chosen] && !shapes[chosen].angle && ([0, 1, 2, 3] as Corner[]).map(c => {
                             const [x0, y0, x1, y1] = shapes[chosen].at;
+                            // A finger's reach around a corner, less on a small cover: the next label is a line away.
+                            const reach = Math.round(Math.min(14, Math.max(6, Math.min((x1 - x0) * fw, (y1 - y0) * fh) * view.s / 2)));
                             return (
                                 <span
                                     key={c}
                                     data-corner={c}
                                     aria-hidden="true"
-                                    className={cx('absolute h-3 w-3 rounded-full border-2 border-accent bg-[rgb(var(--picture-page))] before:absolute before:-inset-1.5 before:content-[\'\'] touch:before:-inset-3.5', c === 0 || c === 3 ? 'cursor-nwse-resize' : 'cursor-nesw-resize')}
+                                    className={cx('absolute h-3 w-3 rounded-full border-2 border-accent bg-[rgb(var(--picture-page))] before:absolute before:-inset-1.5 before:content-[\'\'] touch:before:[inset:var(--reach)]', c === 0 || c === 3 ? 'cursor-nwse-resize' : 'cursor-nesw-resize')}
                                     // Just outside the corner: on a cover the size of a word the four would leave nothing to hold it by.
-                                    style={{ left: pct(c % 2 ? x1 : x0), top: pct(c > 1 ? y1 : y0), transform: `translate(${c % 2 ? '-25%' : '-75%'}, ${c > 1 ? '-25%' : '-75%'}) scale(${1 / view.s})`, transformOrigin: `${c % 2 ? '25%' : '75%'} ${c > 1 ? '25%' : '75%'}` }}
+                                    style={{ ['--reach' as string]: `${-reach}px`, left: pct(c % 2 ? x1 : x0), top: pct(c > 1 ? y1 : y0), transform: `translate(${c % 2 ? '-25%' : '-75%'}, ${c > 1 ? '-25%' : '-75%'}) scale(${1 / view.s})`, transformOrigin: `${c % 2 ? '25%' : '75%'} ${c > 1 ? '25%' : '75%'}` }}
                                 />
                             );
                         })}
@@ -301,7 +310,9 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
             <div className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-2 [@media(max-height:30rem)]:py-1">
                 <Button size="sm" onClick={addInView} icon={<Plus className="h-4 w-4" />}>{t("Add a box")}</Button>
                 <IconButton size="sm" onClick={onUndo} disabled={!canUndo} label={t("Undo")} icon={<Undo2 className="h-4 w-4" />} />
-                <span className="flex-1" />
+                <span className="min-w-0 flex-1 text-center text-xs text-muted">
+                    {view.s > 1 && <span className="hidden touch:inline">{t("Two fingers move the picture")}</span>}
+                </span>
                 <IconButton size="sm" onClick={() => zoomAbout(view.s / 1.5, 0, 0)} disabled={view.s <= 1} label={t("Zoom out")} icon={<ZoomOut className="h-4 w-4" />} />
                 <IconButton size="sm" onClick={() => zoomAbout(view.s * 1.5, 0, 0)} disabled={view.s >= ZOOM_MAX} label={t("Zoom in")} icon={<ZoomIn className="h-4 w-4" />} />
             </div>
