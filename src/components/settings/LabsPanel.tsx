@@ -9,6 +9,7 @@ import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { SettingRow } from '../ui/SettingRow';
 import { SectionHeader } from './SettingsParts';
+import PastSessions, { usePastSessions } from '../live/PastSessions';
 import { switchSaver } from '../../utils/switchSaver';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
@@ -56,13 +57,36 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     const pressed = useRef(0);
     const hintId = useId();
     const paidId = useId();
+    const past = usePastSessions(active);
+    const [recordOn, setRecordOn] = useState(false);
+    const [recordFailed, setRecordFailed] = useState(false);
+    /** What the server holds for the record switch: the switch shows a press at once, the consent text only what was written. */
+    const [recordStored, setRecordStored] = useState(false);
+    const saveRecord = useRef(switchSaver()).current;
+    const recordWrites = useRef<Promise<unknown>>(Promise.resolve());
+    const recordPressed = useRef(0);
+    const recordHintId = useId();
 
     // The settings are read once when Settings opens, and the switch takes no press before that
     // read succeeds: a late read cannot move it after a press, and after a failed read it is not
     // offered as a confirmed off.
     useEffect(() => {
-        if (snapshot?.ok) setOn(snapshot.values.labs_screen_teacher === 'on');
+        if (snapshot?.ok) {
+            setOn(snapshot.values.labs_screen_teacher === 'on');
+            setRecordOn(snapshot.values.labs_screen_teacher_record === 'on');
+            setRecordStored(snapshot.values.labs_screen_teacher_record === 'on');
+        }
     }, [snapshot]);
+
+    // The record switch saves like the screen-teacher one: one write at a time, and only the newest press reports.
+    const writeRecord = async (next: boolean) => {
+        const mine = ++recordPressed.current;
+        setRecordFailed(false);
+        const put = () => (recordWrites.current = recordWrites.current.catch(() => { }).then(() => api.setSetting('labs_screen_teacher_record', next ? 'on' : 'off')).then(() => setRecordStored(next)));
+        // The writes run one after another, so the last one that took is what the server holds.
+        try { await saveRecord(next, setRecordOn, put); }
+        catch { if (recordPressed.current === mine) setRecordFailed(true); }
+    };
 
     const write = async (next: boolean) => {
         const mine = ++pressed.current;
@@ -82,7 +106,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     return (
         <section className={active ? 'mb-section' : 'hidden'}>
             <SectionHeader title={t("Labs")} />
-            <div className="rounded-xl bg-white shadow-sm dark:bg-slate-800">
+            <div className="divide-y divide-hairline rounded-xl bg-surface shadow-sm">
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
@@ -94,7 +118,21 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         </ActionLine>
                     ) : null}
                 />
-                {failed && <p role="alert" className="px-4 pb-3 text-sm text-red-700 dark:text-red-300">{t("That was not saved. Try again.")}</p>}
+                {failed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
+                {on && (
+                    <SettingRow
+                        id={settingTargetId('labs-screen-teacher-record')}
+                        label={t("Keep a record of each session")}
+                        hint={<span id={recordHintId}>{t("Keeps what was said, the marks, and the window as the teacher saw it at each reply, on this computer only. Open or delete each record under Past sessions.")}</span>}
+                        control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
+                    />
+                )}
+                {recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
+                {past.sessions.length > 0 && (
+                    <div className="px-4 py-3">
+                        <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />
+                    </div>
+                )}
             </div>
 
             <Modal
@@ -110,7 +148,9 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                 )}
             >
                 <div className="space-y-3 text-slate-700 dark:text-slate-300">
-                    <p>{t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
+                    <p>{recordStored
+                        ? t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor keeps a record of the session on this computer; turn that off in Settings, under Labs.")
+                        : t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
                     <p>{t("It does not know which fields are private: keep passwords and private things out of that window while it watches. Pause, End or the browser's Stop sharing stops it at once.")}</p>
                     <p>{t("Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).", { low: fmt(LIVE_HOUR_USD.low), high: fmt(LIVE_HOUR_USD.high), month: monthOf(LIVE_HOUR_USD.pricedAt) })}</p>
                     <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/40">
