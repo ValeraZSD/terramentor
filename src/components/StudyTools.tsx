@@ -378,8 +378,21 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         });
         if (!ok) return;
         try {
-            forgetFlashcards((await api.deleteCoverSet(cards[0].id)).ids);
-            addToast('success', t("Cards deleted"));
+            const { ids } = await api.deleteCoverSet(cards[0].id);
+            forgetFlashcards(ids);
+            addToast('success', t("Cards deleted"), undefined, {
+                label: t("Undo"),
+                run: async () => {
+                    try {
+                        // One of them brings the whole picture back (server/softDelete.js).
+                        await api.restoreDeleted('flashcards', ids[0]);
+                        const back = (await api.getFlashcards(cards[0].node_id)).filter(c => ids.includes(c.id));
+                        keepFlashcards(back);
+                    } catch (error: any) {
+                        addToast('error', t("Couldn't undo that"), error.message);
+                    }
+                },
+            });
         } catch (error: any) {
             addToast('error', t("Could not delete the cards"), error.message);
         }
@@ -714,7 +727,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 />
             )}
             {run && <PictureRun onClose={() => { setPractising(false); void loadData(); }}>{run}</PictureRun>}
-            {fromPicture && <CoverEditor nodeId={nodeId} onClose={() => setFromPicture(false)} onSaved={keepFlashcards} />}
+            {fromPicture && <CoverEditor nodeId={nodeId} topicTitle={topicTitle} onClose={() => setFromPicture(false)} onSaved={keepFlashcards} />}
         </div>
     );
 }

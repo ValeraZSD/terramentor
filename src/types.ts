@@ -1143,6 +1143,9 @@ export interface TopicPhoto {
     marks?: PhotoMark[];
 }
 
+/** What a picture's credit is written from. */
+export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licenceUrl' | 'sourceUrl'>;
+
 /** `GET /api/nodes/:id/photos`. `state` null = the topic is not learned by sight. */
 export interface TopicPhotos {
     state: 'pending' | 'found' | 'none' | null;
@@ -3102,6 +3105,8 @@ export interface DeletedItem {
     projectName: string | null;
     /** Rows that went with it and come back with it. */
     took: number;
+    /** The cards of one picture, deleted in one go: how many. */
+    cards?: number;
 }
 
 /** A device connected from Settings by scanning its QR code (server/devices.js). */

@@ -257,6 +257,9 @@ export function commonsUserAgent() {
 
 let fetchImpl = safeFetch;
 let queue = makeThrottledQueue(REQUEST_GAP_MS);
+/** Files a learner is looking at on the screen: one at a time, with no pause. With the queue above
+ *  that is two at once, the most the archive allows (wikitech.wikimedia.org/wiki/Robot_policy). */
+const shownLane = makeThrottledQueue(0);
 let waitFor = (ms, signal) => new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
     if (signal?.aborted) return stop();
@@ -306,13 +309,15 @@ const onArchive = (next) => next.protocol === 'https:' && !next.username && !nex
  * never hammers a server that asked it to slow down. `mayAsk()` is asked when
  * the request's turn comes, not when it is queued, and again before each
  * connection (after the name lookup, and at a redirect): a permission taken back
- * by then sends nothing more (`ArchiveOff`).
+ * by then sends nothing more (`ArchiveOff`). `patient: false` stops at the first
+ * "slow down", for a caller with another way to ask.
  */
-async function archiveRequest(url, { signal, read, stats, mayAsk }) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+async function archiveRequest(url, { signal, read, stats, mayAsk, patient = true, lane = queue }) {
+    const attempts = patient ? 2 : 1;
+    for (let attempt = 0; attempt < attempts; attempt++) {
         // Stopped already: take no place in the queue, which would hold the next job up.
         if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
-        const out = await untilAborted(signal, queue(async () => {
+        const out = await untilAborted(signal, lane(async () => {
             if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
             if (mayAsk && !mayAsk()) throw new ArchiveOff();
             stats.requests++;
@@ -359,24 +364,31 @@ async function archiveRequest(url, { signal, read, stats, mayAsk }) {
         }));
         if (!out.busy) return out;
         stats.waited++;
-        if (attempt === 1) throw new ArchiveBusy(`the photo archive asked to slow down (${out.status})`);
+        if (attempt === attempts - 1) throw new ArchiveBusy(`the photo archive asked to slow down (${out.status})`);
         await waitFor(out.busy * 1000, signal);
     }
     throw new ArchiveBusy('the photo archive asked to slow down');
 }
 
-/** The archive's photos for one search, filtered; best search match first. `results` are asked for and at most `shown` come back. */
-export async function searchCommons(search, { signal, stats, mayAsk, results = SEARCH_RESULTS, shown = CANDIDATES_SHOWN }) {
+/**
+ * The archive's photos for one search, filtered; best search match first.
+ * `results` are asked for and at most `shown` come back. `titles: true` finds
+ * only files whose name starts with the words, through the lookup behind the
+ * archive's search box: it still answers when the full search is too busy to.
+ */
+export async function searchCommons(search, { signal, stats, mayAsk, patient, titles = false, results = SEARCH_RESULTS, shown = CANDIDATES_SHOWN }) {
     const url = new URL(COMMONS_API);
     const params = {
         action: 'query', format: 'json', formatversion: '2', maxlag: '5',
-        generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(results),
+        ...(titles
+            ? { generator: 'prefixsearch', gpssearch: search, gpsnamespace: '6', gpslimit: String(results) }
+            : { generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(results) }),
         prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: String(PHOTO_WIDTH),
         iiextmetadatafilter: 'LicenseShortName|License|LicenseUrl|Artist|Attribution|NonFree|Restrictions|ImageDescription|Categories',
         iiextmetadatalanguage: 'en',
     };
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    const { json } = await archiveRequest(url.toString(), { signal, read: 'json', stats, mayAsk });
+    const { json } = await archiveRequest(url.toString(), { signal, read: 'json', stats, mayAsk, patient });
     const pages = Array.isArray(json?.query?.pages) ? json.query.pages : [];
     return pages.map(candidateOf).filter(Boolean).sort((a, b) => a.order - b.order).slice(0, shown);
 }
@@ -401,8 +413,8 @@ async function onWhite(buf) {
     return canvas.toBuffer('image/png');
 }
 
-export async function downloadPhoto(candidate, { signal, stats, mayAsk }) {
-    let { buf } = await archiveRequest(candidate.thumb, { signal, read: 'bytes', stats, mayAsk });
+export async function downloadPhoto(candidate, { signal, stats, mayAsk, onScreen = false }) {
+    let { buf } = await archiveRequest(candidate.thumb, { signal, read: 'bytes', stats, mayAsk, ...(onScreen ? { lane: shownLane } : {}) });
     let type = sniffMediaType(buf);
     if (!type || !PHOTO_MIMES.has(type.mime)) throw new Error('the archive sent something that is not a photo');
     if (candidate.drawing) {

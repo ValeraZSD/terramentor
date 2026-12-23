@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { safeHref } from '../utils/url';
 import { listFormat } from '../utils/locale';
-import type { TopicPhoto } from '../types';
+import type { PhotoCreditFields, TopicPhoto } from '../types';
 import ImageViewer, { type ViewerPicture } from './attachments/ImageViewer';
 import PhotoMarks, { markLabels } from './PhotoMarks';
 import { cx } from './ui/vocabulary';
@@ -24,8 +24,6 @@ import { cx } from './ui/vocabulary';
 
 const HASH = /^[a-f0-9]{64}$/;
 
-/** What a credit is written from. */
-export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licenceUrl' | 'sourceUrl'>;
 
 /**
  * The credit in the viewer: "Photo: Ann Lee" ("Drawing:" for a drawing), and
