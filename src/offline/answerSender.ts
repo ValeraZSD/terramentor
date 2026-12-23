@@ -19,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, onFirstSend, onReadAtLast, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, onFirstSend, onReadAtLast, QUIET, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -46,8 +46,6 @@ const pause = (failures: number) => Math.min(LONGEST_PAUSE_MS, 5_000 * 2 ** Math
 /** From this version of its list on, a server knows an answer of this kind that comes late (`answerTimes` of /api/build). */
 const KNOWN_FROM: Partial<Record<WaitingAnswer['kind'], number>> = { rating: 2, undo: 2 };
 const NEWEST = 2;
-/** Kinds whose refusal the learner is not told of: a round of guesses, or minutes, that count nowhere. */
-export const QUIET: ReadonlySet<WaitingAnswer['kind']> = new Set<WaitingAnswer['kind']>(['pre-questions', 'study-time']);
 
 const listeners = new Set<(s: Settled) => void>();
 /** Told once for every answer that is settled, whichever screen or pass sent it. */

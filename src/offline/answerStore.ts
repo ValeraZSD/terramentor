@@ -16,6 +16,7 @@
 // Each answer has a localStorage key of its own, so two tabs writing at once
 // never write over each other's list.
 import { useSyncExternalStore } from 'react';
+import { holdReload } from '../utils/freshness';
 import { browserDisk, REST_MS } from './answerDisk';
 
 export type AnswerKind = 'feed' | 'drill' | 'pre-questions' | 'rating' | 'undo' | 'study-time';
@@ -70,7 +71,15 @@ const onlyHere = new Set<string>();
 let every: readonly WaitingAnswer[] = [];
 let unsent: readonly WaitingAnswer[] = [];
 
+let releaseReload: (() => void) | null = null;
+/** The app does not reload itself onto a new build while that would lose an answer. */
+function holdForLoose(): void {
+    if (loose.size > 0) releaseReload ??= holdReload('an answer that only this page has');
+    else { releaseReload?.(); releaseReload = null; }
+}
+
 function publish(): void {
+    holdForLoose();
     every = [...held.values()].sort((a, b) => a.seq - b.seq || (a.id < b.id ? -1 : 1));
     unsent = every.filter(a => !fresh.has(a.id) && a.refused === undefined);
     for (const l of listeners) l();
@@ -293,9 +302,18 @@ export function useWaiting<T>(read: (answers: readonly WaitingAnswer[]) => T): T
     return useSyncExternalStore(onAnswersChange, now, now);
 }
 
-/** Is there an answer that closing this page would lose, one on its first send included? */
-export function usePageHoldsOne(): boolean {
-    const now = () => loose.size > 0;
+/** Kinds the learner is told nothing of, stored or refused: a round of guesses, or minutes, that count nowhere. */
+export const QUIET: ReadonlySet<WaitingAnswer['kind']> = new Set<WaitingAnswer['kind']>(['pre-questions', 'study-time']);
+
+/**
+ * Is there an answer that closing this page would lose, one on its first send
+ * included? A refused one is not sent from here again, so staying does not save it.
+ */
+export function useMustStay(): boolean {
+    const now = () => [...loose].some((id) => {
+        const a = held.get(id);
+        return a !== undefined && a.refused === undefined && !QUIET.has(a.kind);
+    });
     return useSyncExternalStore(onAnswersChange, now, now);
 }
 

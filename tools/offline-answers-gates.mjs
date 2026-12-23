@@ -82,8 +82,9 @@ const bundle = (await esbuild.build({
             import AssistantDrawer from './src/components/AssistantDrawer';
             import { canReloadNow } from './src/utils/freshness';
             import * as reach from './src/utils/serverReach';
+            ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, reach, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, reach, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer } };`,
         resolveDir: ROOT, loader: 'tsx',
@@ -311,13 +312,16 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.goAway();
     const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
     await p.wait();
+    const before = p.g.canReloadNow();
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
     check('a device that cannot store the answer: the card asks to keep the page open, and promises nothing else',
         p.kept().length === 0 && KEEP_OPEN.test(c.host.textContent) && !KEPT.test(c.host.textContent), c.host.textContent.slice(0, 200));
     check('...and one toast says why', p.toasts().length === 1 && /couldn't store your answer.*keep this page open/i.test(p.toasts()[0]), p.toasts().join(' | '));
+    const held = !p.g.canReloadNow();
     await p.comeBack();
     check('...the page still open, it is sent once and the card says nothing more', p.sent(CONSUME).length === 1 && !KEPT.test(c.host.textContent), `${p.sent(CONSUME).length} sent`);
+    check('...and the app does not reload itself onto a new build in between', before && held && p.g.canReloadNow(), `${before}, held ${held}, after ${p.g.canReloadNow()}`);
     p.close();
 }
 
@@ -613,6 +617,38 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     check('...until the next one is given and not written yet: the page is to stay open', KEEP_OPEN.test(c.host.textContent) && !MAY_CLOSE.test(c.host.textContent), c.host.textContent.slice(-160));
     await p.wait(800);
     check('...and once that is on the disk too it may be closed again', MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), c.host.textContent.slice(-160));
+    p.close();
+}
+{
+    // What waits is stored. Of the minutes of study the learner is told nothing,
+    // so a storage that has no room for them does not make the answers unsaved.
+    const p = page({ routes: { [CONSUME]: () => json({ error: 'busy' }, 500), '/api/study-time': () => json({ error: 'busy' }, 500) } });
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    p.w.Storage.prototype.setItem = () => { throw new p.w.DOMException('no room', 'QuotaExceededError'); };
+    await p.g.act(() => p.g.giveAnswer({ kind: 'study-time', id: 'st000001', method: 'POST', path: '/study-time', subject: 'study-time:st000001', body: { flushId: 'st000001', entries: [] } }));
+    await p.wait(300);
+    check('minutes that no storage takes do not make a stored answer unsaved', !p.g.canReloadNow() && MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), c.host.textContent.slice(-160));
+    p.close();
+}
+{
+    // An answer the server refused while no storage had room for it: it is not
+    // sent from here again, so staying on the page does not save it.
+    let says = 500;
+    const p = page({ routes: { [CONSUME]: () => json({ error: 'busy' }, 500), '/api/ai/flashcards/8': () => json({ error: 'no such card' }, says) } });
+    const setItem = p.w.Storage.prototype.setItem;
+    p.w.Storage.prototype.setItem = () => { throw new p.w.DOMException('no room', 'QuotaExceededError'); };
+    await p.g.act(() => p.g.giveAnswer({ kind: 'rating', method: 'PUT', path: '/ai/flashcards/8', subject: 'card:8', body: { rating: 'good' } }));
+    says = 404;
+    await p.comeBack();
+    p.w.Storage.prototype.setItem = setItem;
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    check('one refused before does not make the next answer, which is stored, unsaved', p.toasts().some(m => /failed to save/i.test(m)) && !p.g.canReloadNow() && MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), `${p.toasts().join(' | ')}; ${c.host.textContent.slice(-160)}`);
     p.close();
 }
 {
