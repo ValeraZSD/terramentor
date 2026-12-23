@@ -95,7 +95,8 @@ export function backToday(id, today) {
 export function studyOnDayOff(id, today) {
     const b = storedDaysOff().find(x => x.id === id);
     if (!b || b.first > today || b.last < today) return false;
-    if (b.study_day == null || b.study_day === today) {
+    // A later day than today was studied before a flight west: it moves.
+    if (b.study_day == null || b.study_day >= today) {
         save(storedDaysOff().map(x => (x.id === id ? { ...b, study_day: today } : x)), today);
         return true;
     }

@@ -137,6 +137,12 @@ section('the days off a learner stores');
     off.studyOnDayOff(long, plus(TODAY, 2)); off.studyOnDayOff(long, plus(TODAY, 5));
     check('a second day studied keeps the first', [0, 1, 2, 3, 4, 5, 6, 9].filter(n => !off.daysOffOn(plus(TODAY, n))).join() === '2,5', off.storedDaysOff());
     setSettingValue('days_off', '[]');
+    // A flight west: today is an earlier date than the day studied already.
+    const west = off.addDaysOff(TODAY, plus(TODAY, 9), TODAY);
+    off.addDaysOff(plus(TODAY, 60), plus(TODAY, 70), TODAY);
+    off.studyOnDayOff(west, plus(TODAY, 1)); off.studyOnDayOff(west, TODAY);
+    check('studying again on an earlier date moves the day, and every stretch stays', off.storedDaysOff().length === 2 && !off.daysOffOn(TODAY) && !!off.daysOffOn(plus(TODAY, 1)), off.storedDaysOff());
+    setSettingValue('days_off', '[]');
     const one = off.addDaysOff(TODAY, plus(TODAY, 2), TODAY);
     off.addDaysOff(plus(TODAY, 3), plus(TODAY, 6), TODAY);
     off.addDaysOff(plus(TODAY, 8), plus(TODAY, 9), TODAY);

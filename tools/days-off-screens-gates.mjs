@@ -78,10 +78,11 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
     w.IS_REACT_ACT_ENVIRONMENT = true;
     Object.assign(w, { MessageChannel, Response, TextDecoder, TextEncoder, ReadableStream });
     const state = structuredClone(data);
-    const writes = [], reads = [];
+    const writes = [], reads = [], calls = [];
     w.fetch = async (url, init = {}) => {
         const [path, method] = [String(url).replace(/^.*\/api/, ''), init.method ?? 'GET'];
         const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+        calls.push(`${method} ${path}`);
         if (method === 'GET') reads.push(path);
         if (method !== 'GET') writes.push(`${method} ${path}${init.body ? ` ${init.body}` : ''}`);
         if (path.startsWith('/breaks/preview')) return refuse && (refuse !== 'taken' || state.breaks.length) ? answer({ error: refuse }, 400) : answer(preview ?? { effects: [], waiting: { back: day(12), cards: 195, days: 10 } });
@@ -106,7 +107,7 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         await settle();
     };
     return {
-        el, state, writes, reads, named, act, body: w.document.body,
+        el, state, writes, reads, calls, named, act, body: w.document.body,
         text: () => el.textContent.replace(/\s+/g, ' '),
         press: async (words) => { const b = named(words); if (!b) throw new Error(`no "${words}" in ${el.textContent}`); act(() => b.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 1 }))); await settle(); },
         fill,
@@ -208,7 +209,9 @@ section('4. In a course’s plan');
     check('half a row stops Save', p.named('Save').disabled, p.text().slice(-300));
     await p.fillOff(1, day(6));
     check('new days are looked at without the ones taken out', p.reads.at(-1).includes('without=1') && !p.named('Save').disabled, p.reads.at(-1));
+    const asked = p.calls.length;
     await p.press('Save');
+    check('Save asks about the new days before it takes any out', /^GET \/breaks\/preview.*without=1/.test(p.calls[asked]), p.calls.slice(asked));
     check('Save takes out the one removed and adds the new one, nothing else', JSON.stringify(p.writes) === JSON.stringify(['DELETE /breaks/1', `POST /breaks ${JSON.stringify({ first: day(3), last: day(6) })}`]), p.writes);
     p.close();
 }
