@@ -201,7 +201,7 @@ async function keptPage() {
     const headers = new Headers(page.headers);
     headers.delete('content-encoding');
     headers.delete('content-length');
-    return new Response((await page.text()).replace(/<head\b[^>]*>/i, '$&<meta name="from-copy">'), { status: page.status, headers });
+    return new Response((await page.text()).replace(/<head\b[^>]*>/i, '$&' + '<meta name="from-copy">'), { status: page.status, headers });
 }
 
 // When the network last gave no answer. A page starts with files whose names
