@@ -202,8 +202,8 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
 
 // Our own words for the states.
 const KEPT = /kept on this device/i;
-const RATINGS_KEPT = /ratings kept on this device\. you can close this page\. they will be sent when you next open the app here/i;
-const MAY_CLOSE = /kept on this device\. you can close this page\. (it|they) will be sent when you next open the app here/i;
+const RATINGS_KEPT = /ratings kept on this device\. you can close this page\. to send them, open the app here with your computer on/i;
+const MAY_CLOSE = /kept on this device\. you can close this page\. to send (it|them), open the app here with your computer on/i;
 const KEEP_OPEN = /not saved yet.*keep this page open/i;
 // The note's colour and icon. "You can close this page" and "keep it open" ask
 // for opposite things, so one may not look like the other.
@@ -368,7 +368,7 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
         `sent ${p.sent(CONSUME).map(r => r.body?.attemptId).join(',')}; left ${left.map(a => a.id).join(',')}`);
     check('...and no toast yet: it is tried again later', p.toasts().length === 0, p.toasts().join(' | '));
     // Said in few letters, as in some languages: how long it stays does not go by its length.
-    const STUCK = "Some answers are kept on this device for now. Your computer can't save them yet. They will be sent again by themselves.";
+    const STUCK = "Your computer can't save your answers right now. They are kept on this device, and the app tries again while it is open.";
     p.g.i18n.addResource('en', 'translation', STUCK, "Kept on this device for now. Can't be saved yet.");
     const timers = [], realTimeout = p.w.setTimeout.bind(p.w);
     p.w.setTimeout = (fn, ms, ...rest) => { timers.push(ms); return realTimeout(fn, ms, ...rest); };

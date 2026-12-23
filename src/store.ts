@@ -3938,9 +3938,9 @@ function sayOfAnswers(type: Toast['type'], message: string): void {
     toastAsIs = true;
     try { useStore.getState().addToast(type, message); } finally { toastAsIs = false; }
 }
-onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until it is saved.")));
+onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until your computer is on and saves it.")));
 // Nothing is lost and nothing is asked of the learner: not in red, and where the answers are comes first.
-onAnswersStuck(() => sayOfAnswers('info', i18n.t("Some answers are kept on this device for now. Your computer can't save them yet. They will be sent again by themselves.")));
+onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your answers right now. They are kept on this device, and the app tries again while it is open.")));
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from

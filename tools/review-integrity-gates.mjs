@@ -158,7 +158,7 @@ const menuRow = (doc, label) => $$(doc, '[role="menuitem"]').find(b => (b.textCo
 const ratingCalls = () => calls.filter(c => c.data.rating != null);
 const undoCalls = () => calls.filter(c => c.data.undo_answer);
 /** What a review session says under the next card and on its summary, while ratings before it wait to be sent. */
-const KEPT = 'Ratings kept on this device. You can close this page. They will be sent when you next open the app here.';
+const KEPT = 'Ratings kept on this device. You can close this page. To send them, open the app here with your computer on.';
 const saysKept = (root) => text(root).includes(KEPT);
 
 const mkCards = () => [1, 2, 3].map(id => ({
@@ -363,7 +363,7 @@ for (const kind of ['view', 'global']) {
     window.Storage.prototype.setItem = () => { throw new Error('full'); };
     respond = offline;
     await key('z');
-    check(`${kind}, an undo this device cannot store: the page is to stay open`, text(doc.body).includes('Not saved yet. Keep this page open until it is.'), text(doc.body).slice(-300));
+    check(`${kind}, an undo this device cannot store: the page is to stay open`, text(doc.body).includes('Not saved yet. Keep this page open until your computer saves it.'), text(doc.body).slice(-300));
     window.Storage.prototype.setItem = real;
     m.unmount();
 }
