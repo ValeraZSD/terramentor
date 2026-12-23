@@ -362,7 +362,12 @@ export async function startDescribeSweep(projectId = null) {
             // nothing. The stop says why.
             const stop = consecutive >= MAX_CONSECUTIVE_FAILURES;
             const message = `${running.done} described, ${running.failed} failed`;
-            handle.update({ progress: pct, percent: pct, message: stop && res.reason ? `${message}. Stopped: ${res.reason}` : message });
+            handle.update({
+                progress: pct, percent: pct,
+                message: stop && res.reason ? `${message}. Stopped: ${res.reason}` : message,
+                messageKey: 'Pictures described: {{done}}, failed: {{failed}}',
+                params: { done: running.done, failed: running.failed },
+            });
             if (stop) break;
             // Yield: better-sqlite3 is synchronous and this process serves SSE.
             await new Promise(r => setImmediate(r));

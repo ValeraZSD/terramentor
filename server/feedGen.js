@@ -2217,7 +2217,7 @@ async function runBurst() {
             handle.setProject(target.projectId, target.projectName, target.projectColor);
             const detail = missing.type === 'plan' ? 'outline'
                 : missing.type === 'widget' ? 'building widget'
-                : missing.type === 'visual' ? (missing.kind === 'p5' ? 'drawing simulation' : 'drawing animation')
+                : missing.type === 'visual' ? (missing.kind === 'p5' ? 'drawing simulation' : missing.kind === 'scene3d' ? 'drawing 3D model' : 'drawing animation')
                 : missing.type === 'material' ? (missing.kind === 'flashcards' ? 'flashcards' : 'mastery check')
                 : missing.type === 'verify' ? 'checking a question'
                 : missing.type === 'recheck' ? 'checking a lesson'
@@ -2233,6 +2233,8 @@ async function runBurst() {
                 // breathing "running" dot is worse than one reading 97%.
                 percent: Math.min(99, Math.round((buffer.ready / buffer.total) * 100)),
                 message: `${buffer.ready}/${buffer.total} lessons ready · ${target.title} — ${detail}`,
+                messageKey: '{{ready}} of {{total}} lessons ready. Now: “{{title}}”',
+                params: { ready: buffer.ready, total: buffer.total, title: target.title },
             });
 
             try {

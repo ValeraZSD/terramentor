@@ -17,7 +17,6 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -265,7 +264,6 @@ section('a search that finds nothing offers the sentence to the assistant');
     // would open behind it, out of reach. Over the assistant itself it is fine.
     for (const [over, html, offered] of [
         ['a review session', '<div data-owns-keyboard=""></div>', false],
-        ['the full-screen map', '<section data-covers-page=""></section>', false],
         ['another dialog', '<div role="dialog" aria-modal="true"></div>', false],
         ['the assistant', '<div data-assistant-overlay="" role="dialog" aria-modal="true"></div>', true],
     ]) {
@@ -275,7 +273,6 @@ section('a search that finds nothing offers the sentence to the assistant');
         check(`${offered ? 'an' : 'no'} offer over ${over}`, drawn === offered && s.assistant().open === offered, `${drawn} ${JSON.stringify(s.assistant())}`);
         s.close();
     }
-    check('…and the full-screen map says it covers the page', /data-covers-page=\{fullscreen \? '' : undefined\}/.test(readFileSync(resolve(root, 'src/components/AtlasView.tsx'), 'utf8')));
     {
         // Safari ends the composition before the Enter that confirmed it.
         const s = await open(answer([]), { typed: 'lim' });

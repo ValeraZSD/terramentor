@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import {
-    MessageSquare, BookOpen, ListChecks, ShieldCheck, Image as ImageIcon, Tag, LifeBuoy, Route, Plus,
+    MessageSquare, BookOpen, ListChecks, ShieldCheck, Image as ImageIcon, Tag, Plus,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../../store';
@@ -207,8 +207,8 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     // One connection and nothing chosen: one line and a button.
     if (!opened && !anyChosen && conns.length < 2) {
         return (
-            <section id={settingTargetId('job-models')} className="mb-8">
-                <SectionHeader title={tr("Which model does each job")} icon={Route}>
+            <section id={settingTargetId('job-models')} className="mb-section">
+                <SectionHeader title={tr("Which model does each job")}>
                     {tr("Every job uses the main model.")}
                 </SectionHeader>
                 <Panel>
@@ -360,8 +360,8 @@ export default function JobModelsSection({ active }: { active: boolean }) {
 
     const backupList = drafts[backupsName] ?? [];
     return (
-        <section id={settingTargetId('job-models')} className="mb-8">
-            <SectionHeader title={tr("Which model does each job")} icon={Route}>
+        <section id={settingTargetId('job-models')} className="mb-section">
+            <SectionHeader title={tr("Which model does each job")}>
                 {tr("A job uses the main model unless you give it its own. Its own list is tried in order: the next model only when the one before it fails.")}
             </SectionHeader>
             <Panel flush className="divide-y divide-slate-200 dark:divide-slate-700">
@@ -415,7 +415,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
             </Panel>
 
             <div className="mt-6">
-                <SectionHeader title={tr("If the main model fails")} icon={LifeBuoy}>
+                <SectionHeader title={tr("If the main model fails")}>
                     {tr("Tried in order for every job that uses the main model. A job with its own list uses only that list.")}
                 </SectionHeader>
                 <Panel>

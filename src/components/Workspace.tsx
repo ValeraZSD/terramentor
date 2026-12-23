@@ -7,7 +7,7 @@ import DetailPanel from './DetailPanel';
 import StudyDashboard from './StudyDashboard';
 import DeckDashboard from './deck/DeckDashboard';
 import VaultProjectView from './VaultProjectView';
-import FeedView from './feed/FeedView';
+import FeedScreen from './feed/FeedScreen';
 import DeckStudy from './deck/DeckStudy';
 import PaceIndicator from './PaceIndicator';
 import { LABEL as VERDICT_LABEL, VerdictDot, dotOf } from './plan/verdict';
@@ -546,7 +546,7 @@ export default function Workspace() {
                         the keys or undo. */}
                     {workspaceView === 'study' && (cardsOnly && currentProjectId != null
                         ? <DeckStudy projectId={currentProjectId} nodeId={studyNodeId} />
-                        : <FeedView studyNodeId={studyNodeId} studyProjectId={studyNodeId == null ? currentProjectId : null} />)}
+                        : <FeedScreen studyNodeId={studyNodeId} studyProjectId={studyNodeId == null ? currentProjectId : null} />)}
                 </div>
 
                 {/* Detail panel: resizable aside on desktop, full-screen overlay on
@@ -555,7 +555,14 @@ export default function Workspace() {
                     doesn't spend 3rem of screen repeating the title. */}
                 {selectedNodeId && !examFocus && (
                     isMobile ? (
-                        <div className="fixed inset-0 z-40 safe-p-0 flex flex-col bg-surface">
+                        // It ends above the task bar, which then has the
+                        // home indicator's strip under it (`TaskDock`), and
+                        // stacks over the bar at rest, so a dialog opened in
+                        // here covers it.
+                        <div
+                            className="fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface"
+                            style={{ bottom: 'var(--phone-task-h, 0px)', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-task-h, 0px))' }}
+                        >
                             <DetailPanel />
                         </div>
                     ) : (

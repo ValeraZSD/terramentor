@@ -25,7 +25,8 @@
 //   keys    the `settings` rows its value is read from. Never a credential: the gate
 //           refuses any key `isSecretSettingKey` (server/auth.js) knows
 //   reader  a fixed reader in server/settingsTools.js, for a state no row holds alone:
-//           'connections' (instead of rows), 'autostart' (the login item, then its row)
+//           'connections' and 'model' (instead of rows), 'autostart' (the login item, then its row),
+//           'sync' (whether it is on, never with whom)
 //   secret  found, never read: a password, a key, a pairing code
 //   within  the entry whose row holds this one while it is not drawn (the model
 //           picker waits for a connection); a jump falls back to it. A row a page
@@ -36,25 +37,28 @@
 //           leaves it out elsewhere instead of landing on its `within` row.
 //           'bottom-bar': drawn only where the phone's bottom bar is, likewise.
 //           The `within` row is still where the assistant's link lands, as
-//           the assistant does not know the screen it is read on
+//           the assistant does not know the screen it is read on.
+//           'sync': on a page Settings itself leaves out where this copy cannot
+//           connect (`sectionShown`, src/components/settings/sections.ts)
 //
 // `k()` marks a translation key for the extraction tools (tools/lib/i18nKeys.mjs);
 // it is the identity at run time. This file imports nothing, so the page bundles it.
 
 const k = (key) => key;
 
-/** @typedef {'general' | 'accessibility' | 'learning' | 'ai' | 'web' | 'devices' | 'library'} SettingsPage */
+/** @typedef {'general' | 'sync' | 'accessibility' | 'learning' | 'ai' | 'web' | 'devices' | 'library'} SettingsPage */
 /**
  * @typedef {{
  *   id: string, page: SettingsPage, group: string, label: string, help?: string,
- *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'autostart',
- *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard' | 'bottom-bar',
+ *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'model' | 'autostart' | 'sync',
+ *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard' | 'bottom-bar' | 'sync',
  * }} SettingsIndexEntry
  */
 
 /** The pages' own names, as the rail and the phone's list draw them (sections.ts). */
 export const SETTINGS_PAGES = /** @type {const} */ ({
     general: k("General"),
+    sync: k("Account & sync"),
     accessibility: k("Accessibility"),
     learning: k("Learning"),
     ai: k("AI & Models"),
@@ -159,7 +163,7 @@ export const SETTINGS_INDEX = [
         reader: 'connections' },
     { id: 'ai-model', page: 'ai', group: k("The model"), label: k("Model"), within: 'ai-connections',
         words: k("which model, choose a model, reasoning level, thinking"),
-        keys: ['ai_model', 'ai_openai_model', 'ai_reasoning_effort', 'ai_provider_sort'] },
+        keys: ['ai_model', 'ai_openai_model', 'ai_reasoning_effort', 'ai_provider_sort'], reader: 'model' },
     { id: 'job-models', page: 'ai', group: k("Which model does each job"), label: k("Which model does each job"), within: 'ai-enabled',
         words: k("fallback model, backup model, model per task") },
     { id: 'visuals', page: 'ai', group: k("Visuals"), label: k("Visuals"),
@@ -181,6 +185,12 @@ export const SETTINGS_INDEX = [
         words: k("embeddings, embedding model, meaning search, vector search"), keys: ['embedding_enabled', 'embedding_provider', 'embedding_model'] },
     { id: 'labs-screen-teacher', page: 'ai', group: k("Labs"), label: k("Screen teacher"),
         words: k("share screen, microphone, live tutor, talk to the tutor"), terms: ['Gemini Live'], keys: ['labs_screen_teacher'] },
+    { id: 'labs-screen-teacher-record', page: 'ai', group: k("Labs"), label: k("Keep a record of each session"), within: 'labs-screen-teacher',
+        words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'] },
+
+    // ---- Account & sync -------------------------------------------------------
+    { id: 'sync-account', page: 'sync', group: k("Sync"), label: k("Sync with my account"), only: 'desktop', needs: 'sync',
+        words: k("cloud, online library, synchronise, another computer, same library everywhere, own server"), reader: 'sync' },
 
     // ---- Web & research -------------------------------------------------------
     { id: 'web-answers', page: 'web', group: k("Answering with the web"), label: k("Let answers use the web"),
@@ -277,6 +287,24 @@ export const NOT_INDEXED_ROWS = [
     { page: 'accessibility', label: 'Text size', why: 'opens Text & interface size in General, which is the entry' },
     { page: 'library', label: 'When it starts with the computer', why: 'how Start when I sign in comes up, drawn under it; that row is the entry' },
     { page: 'library', label: 'Quit', why: 'a button that closes the app, not a setting' },
+    { page: 'sync', label: 'Your library online', why: 'a link to the library online, drawn while sync is on; that switch is the entry' },
+    { page: 'sync', label: "This computer's library", why: 'one answer to which library to keep, asked once' },
+    { page: 'sync', label: 'The library in your account', why: 'one answer to which library to keep, asked once' },
+    { page: 'sync', label: '{{count}} files only on this computer', why: 'what sync has left, not a setting' },
+    { page: 'sync', label: '{{count}} files not on this computer yet', why: 'what sync has left, not a setting' },
+    { page: 'sync', label: '{{count}} changes waiting to go up', why: 'what sync has left, not a setting' },
+    { page: 'sync', label: 'Backup before syncing', why: 'where the last backup is, not a setting' },
+    { page: 'sync', label: 'Could not load this list', why: 'a list that did not load, with Try again' },
+];
+
+/**
+ * Files whose rows can carry a label worked out at run time and hold a state,
+ * not a setting, each with why. A row there with a plain label is still an
+ * entry or a line in `NOT_INDEXED_ROWS`.
+ * @type {{ file: string, why: string }[]}
+ */
+export const STATE_ROW_FILES = [
+    { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date) and the versions it kept' },
 ];
 
 /**

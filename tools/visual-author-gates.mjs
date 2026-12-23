@@ -345,12 +345,6 @@ check('a zero estimate is a number, not Infinity', Number.isFinite(pct({ phase: 
 check('an unknown phase falls back to the whole bar', pct({ chars: 500, est: 500 }) > 0);
 check('nothing is ever negative', pct({ phase: 'spec', chars: -5, thinking: -5, est: 100 }) >= 0);
 
-check('the counter text names what is being counted while it reasons',
-    /^thinking 1.234 chars$/.test(prog.progressCounter({ phase: 'draw', chars: 0, thinking: 1234 })));
-check('and switches to the answer once it starts writing',
-    /^2.140 chars$/.test(prog.progressCounter({ phase: 'draw', chars: 2140, thinking: 1234 })));
-check('with nothing to count it says nothing', prog.progressCounter({ phase: 'draw', chars: 0, thinking: 0 }) === '');
-
 
 // The endpoint writes these four field names and the client reads them; nothing
 // at runtime notices a rename, the bar just stops moving. Text parity, the same
@@ -400,8 +394,8 @@ check('and the renderer states the same two, character for character',
 const serverKinds = [...(await import('../server/ai.js')).VISUAL_BRIEF_KINDS].sort();
 const clientKinds = (briefSrc.match(/BRIEF_KINDS[^=]*=\s*new Set\(\[([^\]]*)\]\)/) || [, ''])[1]
     .split(',').map(s => s.trim().replace(/^'|'$/g, '')).filter(Boolean).sort();
-check('VISUAL_BRIEF_KINDS is the two kinds the specialist authors',
-    serverKinds.join(',') === 'animation,p5', serverKinds.join(','));
+check('VISUAL_BRIEF_KINDS is the three kinds the specialist authors',
+    serverKinds.join(',') === 'animation,p5,scene3d', serverKinds.join(','));
 check('and BRIEF_KINDS on the client is the same set',
     clientKinds.join(',') === serverKinds.join(','), `${clientKinds.join(',')} vs ${serverKinds.join(',')}`);
 

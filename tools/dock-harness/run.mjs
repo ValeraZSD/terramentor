@@ -12,21 +12,24 @@
 //     carries a dismissed task (they are coalesced over 250ms, so one sent just
 //     before the DELETE landed still lists it) must not put the chip back.
 //
-//     "Now" is not "this instant" any more — the chip plays a short exit (the
-//     words fade, then it collapses horizontally) and is in the DOM for about a
-//     third of a second after the press. What must be true on the PRESS frame is
+//     "Now" is not "this instant" any more — the row plays a short exit (the
+//     words fade, then it collapses) and is in the DOM for about a third of a
+//     second after the press. What must be true on the PRESS frame is
 //     that it has stopped being a control: hidden from the accessibility tree,
 //     taking no clicks, unpressable a second time. What must be true after the
 //     exit is that it is gone and the server has been told — on the dock's own
 //     clock, having never waited for an answer. That is what is asserted below;
 //     a dismiss that waits for the server fails it just as it always did.
 //
-//  1b. A FINISHED CHIP CLEARS ITSELF, and the countdown lives in the DOCK, not
-//     in the chip: only the first three chips are mounted, so a timer inside one
-//     never fires for anything clipped behind the "+N" pill — it would sit in
-//     the list until the server's own (much longer) TTL dropped it and reappear
-//     the moment the queue drained. Timed from the server's `finishedAt`, so it
-//     is not restarted by a re-sort, a re-mount or the pill being opened.
+//  1b. A FINISHED TASK CLEARS ITSELF, and the countdown lives in the DOCK, not
+//     in the row: several tasks are drawn as one row, so a timer inside a row
+//     never fires for anything in the closed list. Timed from the server's
+//     `finishedAt`, so it is not restarted by a re-sort or by opening the list.
+//
+//  1c. SEVERAL TASKS ARE ONE ROW, and on a phone the bar is a row OF THE PAGE.
+//     Three chips in a floating box over an empty band, with two 28px buttons
+//     side by side, was what a phone drew for one finished task; the bar now
+//     says one thing, once, and covers nothing.
 //
 //  2. THE FAILURE DIALOG MUST NOT BE INSIDE THE DOCK. The dock is `fixed` WITH
 //     a transform on it, and a transform makes that element the containing
@@ -71,7 +74,7 @@ const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></
     pretendToBeVisual: true, url: 'http://localhost/',
 });
 const { window } = dom;
-for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event',
+for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'Element', 'Node', 'Event',
     'MouseEvent', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame',
     'localStorage', 'sessionStorage']) {
     try { globalThis[k] = window[k]; }
@@ -79,7 +82,15 @@ for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'N
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 window.ResizeObserver = globalThis.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
-window.matchMedia = window.matchMedia || (q => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } }));
+// A wide window with a mouse until `setPhone(true)`: then narrower than 640px and touch.
+let onPhone = false;
+const mediaWatchers = new Set();
+window.matchMedia = q => ({
+    media: q,
+    get matches() { return /not all and \(min-width: 640px\)/.test(q) ? onPhone : /hover: hover/.test(q) ? !onPhone : false; },
+    addEventListener(_t, fn) { mediaWatchers.add(fn); }, removeEventListener(_t, fn) { mediaWatchers.delete(fn); },
+    addListener(fn) { mediaWatchers.add(fn); }, removeListener(fn) { mediaWatchers.delete(fn); },
+});
 globalThis.fetch = async () => { throw new Error('the harness makes no network calls'); };
 
 // --- the stub network --------------------------------------------------------
@@ -151,10 +162,13 @@ const settle = async () => { await act(async () => { await new Promise(r => setT
 globalThis.__mount(window.document.getElementById('root'));
 
 const $$ = (sel) => [...window.document.querySelectorAll(sel)];
-const chips = () => $$('[aria-label^="Open"], [aria-label^="Why"]').map(b => b.textContent);
+// Each task's own row; the row that stands for several is `summary()`.
+const chips = () => $$('[data-task-open]').map(b => b.textContent);
+const summary = () => $$('[data-task-summary]')[0] ?? null;
+const setPhone = (on) => act(() => { onPhone = on; for (const fn of [...mediaWatchers]) fn({ matches: on }); });
 // What the reader can still see and press: a chip mid-exit is in the DOM but is
 // aria-hidden, so it is not one of these.
-const liveChips = () => $$('[aria-label^="Open"], [aria-label^="Why"]')
+const liveChips = () => $$('[data-task-open]')
     .filter(b => !b.closest('[aria-hidden="true"]')).map(b => b.textContent);
 const click = (el) => act(() => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
 const dismissButton = () => $$('button').find(b => (b.getAttribute('aria-label') || '').startsWith('Dismiss'));
@@ -214,7 +228,7 @@ dismissFails = false;
 globalThis.__pushTasks([]);
 
 console.log('\n--- the ✕ on a running task asks first --------------------------------');
-// One slip on a 28px ✕ used to throw away a long job. Now it asks, the safe
+// One slip on a small ✕ used to throw away a long job. Now it asks, the safe
 // answer has the focus, and only "Stop" reaches the server.
 calls.length = 0;
 const stopButton = () => $$('button').find(b => (b.getAttribute('aria-label') || '').startsWith('Stop '));
@@ -303,38 +317,268 @@ await afterExit();
 calls.length = 0;
 globalThis.__pushTasks([]);
 
-console.log('\n--- three at a time, and the three are the newest -------------------');
+console.log('\n--- several tasks are one row, which opens into the list ------------');
 calls.length = 0;
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
 const done = (id, label, finishedMs) => task({
     id, label, status: 'done', createdAt: ago(finishedMs + 1000), finishedAt: ago(finishedMs),
 });
-const has = (label) => liveChips().some(c => c.includes(label));
+const labels = () => $$('[data-task-row]').map(r => r.querySelector('[data-task-open]').textContent);
+const order = (...names) => { const l = labels(); return names.map(n => l.findIndex(t => t.includes(n))); };
 
-// A running task and a queue behind it: the bar shows what is running and what
-// is next, never more than three, and the rest go behind the pill.
-globalThis.__pushTasks([
-    task({ id: 'r1', label: 'Running now', status: 'running', queuePosition: null, finishedAt: null }),
-    task({ id: 'q2', label: 'Queued two', status: 'queued', queuePosition: 1, finishedAt: null }),
-    task({ id: 'q3', label: 'Queued three', status: 'queued', queuePosition: 2, finishedAt: null }),
-    task({ id: 'q4', label: 'Queued four', status: 'queued', queuePosition: 3, finishedAt: null }),
+const queue = [
     task({ id: 'q5', label: 'Queued five', status: 'queued', queuePosition: 4, finishedAt: null }),
-]);
-check('never more than three chips', liveChips().length, 3);
-check('the running one is one of them', has('Running now'), true);
-check('so is the one that runs next', has('Queued two'), true);
-check('the far end of the queue is not', has('Queued five'), false);
-check('the rest are behind a "+N" pill',
-    $$('button').filter(b => b.textContent === '+2').length, 1);
-const pillTitle = () => $$('button').find(b => /^\+\d+$/.test(b.textContent))?.getAttribute('title');
-check('a pill hiding only queued tasks says they are queued', pillTitle(), '2 more queued');
+    task({ id: 'r1', label: 'Running now', status: 'running', queuePosition: null, finishedAt: null, progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } }),
+    task({ id: 'q3', label: 'Queued three', status: 'queued', queuePosition: 2, finishedAt: null }),
+    task({ id: 'q2', label: 'Queued two', status: 'queued', queuePosition: 1, finishedAt: null }),
+];
+globalThis.__pushTasks(queue);
+check('five tasks or two, the closed bar is one row with one button',
+    [chips().length, $$('[data-task-bar] button').length, !!summary()], [0, 1, true]);
+check('...which says how many', summary()?.textContent.includes('4 AI tasks'), true);
+check('...and how the running one is going', summary()?.textContent.includes('40%') && summary()?.textContent.includes('Running now'), true);
+check('...and says it is closed', summary()?.getAttribute('aria-expanded'), 'false');
+await click(summary());
+check('a press opens the list, every task in it', chips().length, 4);
+check('...the running one first, then the queue in its own order', order('Running now', 'Queued two', 'Queued three', 'Queued five'), [0, 1, 2, 3]);
+check('...and the row says it is open', summary()?.getAttribute('aria-expanded'), 'true');
+await act(() => summary().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+check('Escape closes the list', [chips().length, summary()?.getAttribute('aria-expanded')], [0, 'false']);
+// What just landed is the news for the few seconds it stays.
+globalThis.__pushTasks([...queue, done('d9', 'Fresh result', 500)]);
+check('a result that just landed is what the closed row says', summary()?.textContent.includes('Finished') && summary()?.textContent.includes('Fresh result'), true);
+// One the last run of the app left behind is not news: it waits for its ✕.
+const leftBehind = task({ id: 'i1', label: 'Left behind', status: 'error', error: 'The app stopped before this finished.', finishedAt: ago(900000), failure: { interrupted: true, message: 'The app stopped before this finished.', kind: 'atlas', label: 'Left behind', causes: [], produced: { contentChars: 0, thinkingChars: 0 } } });
+globalThis.__pushTasks([...queue, leftBehind]);
+check('one left over from the last run does not take that place', summary()?.textContent.includes('Running now'), true);
+globalThis.__pushTasks([leftBehind]);
+check('alone, it says why it stopped, once, and never "Failed"',
+    [chips()[0].split('The app stopped before this finished.').length - 1, chips()[0].includes('Failed')], [1, false]);
+check('...and its button does not call it a failure either', (n => [n.includes('failed'), n.includes('The app stopped before this finished.')])(
+    $$('[data-task-open]')[0].getAttribute('aria-label')), [false, true]);
+// A failure is not hidden by a result that lands after it, nor what is still
+// running by either: the row says how far that has got.
+{
+    const also = () => $$('[data-task-also]')[0]?.textContent ?? null;
+    const failed = task({ id: 'f9', label: 'Broken one', status: 'error', error: 'x', finishedAt: ago(5000) });
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([...queue, failed, done('d9', 'Fresh result', 500)]);
+    check('a failure is what the closed row says, whatever landed after it', summary()?.textContent.includes('Failed · Broken one'), true);
+    check('...with how far the running one has got beside it', [also(), $$('[data-task-progress]').length], ['Running40%', 1]);
+    globalThis.__pushTasks(queue);
+    check('...and not twice when the running one is what the row says', also(), null);
+    globalThis.__pushTasks([failed, done('d9', 'Fresh result', 500)]);
+    check('...nor when nothing runs', [also(), $$('[data-task-progress]').length], [null, 0]);
+    const why = 'The model stopped answering halfway through the third region. Check that it is still running, then start the names again from the Atlas.';
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([{ ...failed, error: why }]);
+    check('why it failed is on the row, all of it, and not on a line cut at its end',
+        [$$('[data-task-open]')[0].textContent.includes(why), $$('[data-task-open] .truncate').some(e => e.textContent.includes(why))], [true, false]);
+    globalThis.__pushTasks([]);
+}
+// Two tasks become one: the bar is that task's row again, not an open list of one.
+globalThis.__pushTasks(queue.slice(0, 2));
+await click(summary());
+globalThis.__pushTasks(queue.slice(1, 2));
+check('with one task left the bar is that task\'s own row', [chips().length, !!summary()], [1, false]);
 
+console.log('\n--- a row says each thing once --------------------------------------');
+const rowText = (over) => { globalThis.__pushTasks([]); globalThis.__pushTasks([task({ id: 'w1', ...over })]); return chips()[0]; };
+const ASTRO = { projectId: 7, projectName: 'Astronomy for Beginners' };
+check('a running task: its title, how far, and whose it is',
+    rowText({ label: 'Cards for Mars', status: 'running', finishedAt: null, ...ASTRO, progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } }), 'Cards for Mars40% · Astronomy for Beginners');
+check('a finished one: finished, in one word', rowText({ finishedAt: ago(0) }), 'Naming 60 regionsFinished · Atlas');
+check('a queued one says it waits', rowText({ status: 'queued', queuePosition: 1, finishedAt: null }), 'Naming 60 regionsWaiting its turn · Atlas');
+check('a failed one says why', rowText({ status: 'error', error: 'The model did not answer.', finishedAt: ago(0) }), 'Naming 60 regionsFailed · The model did not answer.');
+check('a course already in the title is not said again',
+    rowText({ kind: 'bulk', label: 'Study material · Astronomy for Beginners', finishedAt: ago(0), ...ASTRO }), 'Study material · Astronomy for BeginnersFinished');
+const line = () => $$('[data-task-progress]').length;
+rowText({ status: 'running', finishedAt: null, progress: { percent: 0, content: 0, thinking: 0, phase: '', message: '' } });
+const withPercent = line();
+rowText({ status: 'running', finishedAt: null, progress: { percent: null, content: 1200, thinking: 0, phase: '', message: '' } });
+check('the progress line is drawn where there is a percentage, and nowhere else', [withPercent, line()], [1, 0]);
+
+console.log('\n--- the way to a finished result ------------------------------------');
+const openResult = () => $$('[data-task-row] button').find(b => b.textContent === 'Open');
+window.history.pushState({}, '', '/project/99/dashboard');
+rowText({ finishedAt: ago(0) });
+check('a task finished somewhere else carries "Open"', openResult()?.getAttribute('aria-label'), 'Open the atlas');
+{
+    const went = [];
+    act(() => { store.getState().setNavigate((to) => { went.push(String(to)); }); });
+    await click(openResult());
+    check('...which goes there', went, ['/atlas']);
+    act(() => { store.getState().setNavigate(null); });
+}
+rowText({ status: 'running', finishedAt: null });
+check('a running one does not', !!openResult(), false);
+rowText({ status: 'error', error: 'x', finishedAt: ago(0) });
+check('nor a failed one', !!openResult(), false);
+window.history.pushState({}, '', '/atlas');
+rowText({ finishedAt: ago(0) });
+check('nor one whose place is the page already open', !!openResult(), false);
+window.history.pushState({}, '', '/');
+globalThis.__pushTasks([]);
+
+console.log('\n--- on a phone the bar is a row of the page -------------------------');
+{
+    const root = window.document.documentElement.style;
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches('[data-task-list]') ? 200 : this.matches('[data-task-bar]') ? 56 + (this.className.includes('safe-pb-0') ? 34 : 0) + (this.querySelector('[data-task-list]') ? 200 : 0) : 0; } });
+    globalThis.__pushTasks([task({ finishedAt: ago(0) })]);
+    const bar = () => $$('[data-task-bar]')[0];
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([task({ finishedAt: ago(0) })]);
+    check('on a wide window it floats and publishes the height it covers',
+        [/\bfixed\b/.test(bar().className), root.getPropertyValue('--task-dock-h'), root.getPropertyValue('--phone-task-h')], [true, '56px', '0px']);
+    globalThis.__pushTasks(queue);
+    await click(summary());
+    // The harness has no layout, so the change of size is said by hand.
+    await setPhone(true); await setPhone(false);
+    check('an open list moves nothing on the page: the closed height stands', [!!$$('[data-task-list]')[0], root.getPropertyValue('--task-dock-h')], [true, '56px']);
+    globalThis.__pushTasks([task({ finishedAt: ago(0) })]);
+    await setPhone(true);
+    check('on a phone it is in the page flow', [/\bfixed\b/.test(bar().className), bar().style.transform], [false, '']);
+    check('...so it covers nothing, and only what stands on the bottom bars counts it',
+        [root.getPropertyValue('--task-dock-h'), root.getPropertyValue('--phone-task-h')], ['0px', '56px']);
+    // Typing: the keyboard has the rows, but a countdown and a landing go on.
+    const field = window.document.body.appendChild(window.document.createElement('input'));
+    await act(async () => { field.focus(); });
+    check('it gives its row up while the keyboard is up', [!!bar(), root.getPropertyValue('--phone-task-h')], [false, '0px']);
+    globalThis.__pushTasks([task({ id: 'ty', label: 'Landed unseen', finishedAt: ago(11000) })]);
+    await act(async () => { await new Promise(r => setTimeout(r, 1500)); });
+    check('...and a finished task still clears itself then', store.getState().aiTasks.length, 0);
+    await act(async () => { field.blur(); await new Promise(r => setTimeout(r, 5)); });
+    field.remove();
+    // The open list lies over the page there, so a press on the page closes it.
+    globalThis.__pushTasks(queue);
+    await click(summary());
+    check('the list opens over the page', [chips().length, !!$$('[data-task-list]')[0]?.className.includes('absolute')], [4, true]);
+    await act(() => window.document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true })));
+    check('...and a press outside closes it', chips().length, 0);
+    // The dimmed page is part of the bar, so it is not "outside" to that
+    // listener. It goes on the click, not on the press: gone by then, the
+    // click would land on whatever the page has under it.
+    await click(summary());
+    const scrim = () => $$('[data-task-scrim]')[0];
+    await act(() => scrim().dispatchEvent(new window.Event('pointerdown', { bubbles: true })));
+    check('a finger down on the dimmed page leaves it there', !!scrim(), true);
+    await click(scrim());
+    check('...and the tap closes the list', [chips().length, !!scrim()], [0, false]);
+    // A topic opened on a phone fills the screen, the page's foot included:
+    // work started there has to be seen there.
+    const nav = { view: store.getState().view, selectedNodeId: store.getState().selectedNodeId };
+    await act(async () => { store.setState({ view: 'workspace', selectedNodeId: 9 }); });
+    check('over an open topic it stands at the foot of the screen', /\bfixed\b.*\bbottom-0\b/.test(bar().className), true);
+    // Its own padding takes the home indicator's strip there, and padding is
+    // a change of size the browser's observer does not report.
+    check('...and publishes its height with the strip under it, for the topic to end above', root.getPropertyValue('--phone-task-h'), '90px');
+    await act(async () => { store.setState(nav); });
+    check('...and goes back into the page with the topic closed', [/\bfixed\b/.test(bar().className), root.getPropertyValue('--phone-task-h')], [false, '56px']);
+    // The full-screen map lies over the row, but not over an open list.
+    await act(async () => { store.setState({ mapFullscreen: true }); });
+    check('under the full-screen map the row takes no Tab press', bar().hasAttribute('inert'), true);
+    await click(summary());
+    check('...an open list, which stands over the map, does', bar().hasAttribute('inert'), false);
+    await click(summary());
+    await setPhone(false);
+    check('...and so does the card on a wide window', bar().hasAttribute('inert'), false);
+    await act(async () => { store.setState({ mapFullscreen: false }); });
+    delete window.HTMLElement.prototype.offsetHeight;
+    globalThis.__pushTasks([]);
+}
+
+console.log('\n--- the open list: its order, the way out of it, and the keyboard ---');
+{
+    const { document } = window;
+    const run = (id, label) => task({ id, label, status: 'running', finishedAt: null });
+    const after = (a, b) => !!(a.compareDocumentPosition(b) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const phone of [false, true]) {
+        await setPhone(phone);
+        globalThis.__pushTasks([run('o1', 'First'), run('o2', 'Second')]);
+        await click(summary());
+        check(`${phone ? 'phone' : 'wide'}: the list follows the button that opens it, so Tab goes into it`, after(summary(), $$('[data-task-list]')[0]), true);
+        globalThis.__pushTasks([]);
+    }
+    await setPhone(false);
+
+    const went = [];
+    act(() => { store.getState().setNavigate((to) => { went.push(String(to)); }); });
+    globalThis.__pushTasks([task({ id: 'o3', label: 'Finished one', finishedAt: ago(0) }), run('o4', 'Going on')]);
+    await click(summary());
+    await click($$('[data-task-open]').find(b => b.textContent.includes('Finished one')));
+    await click($$('[data-task-go]')[0]);
+    check('going to the place from the record closes the list too', [went, $$('[role=dialog]').length, $$('[data-task-list]').length], [['/atlas'], 0, 0]);
+    act(() => { store.getState().setNavigate(null); });
+    globalThis.__pushTasks([]);
+
+    // One row becomes the summary when a second task starts, and back.
+    globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(0) })]);
+    act(() => $$('[data-task-open]')[0].focus());
+    globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(0) }), run('o6', 'Another')]);
+    check('a second task takes the row: the keyboard is on the summary', !!summary() && document.activeElement === summary(), true);
+    globalThis.__pushTasks([run('o6', 'Another')]);
+    check('...and it is on the last row once one is left', !!document.activeElement?.hasAttribute('data-task-open'), true);
+    globalThis.__pushTasks([task({ id: 'o5', label: 'Read by keyboard', finishedAt: ago(11000) }), run('o6', 'Another')]);
+    act(() => document.activeElement.blur());
+    await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+    check('...and a row it was on, taken away, no longer holds that task', store.getState().aiTasks.map(t => t.id), ['o6']);
+    globalThis.__pushTasks([run('o6', 'Another'), run('o7', 'Third')]);
+    check('a keyboard that was elsewhere is not pulled in', document.activeElement === document.body, true);
+    globalThis.__pushTasks([]);
+
+    // Clearing a row by keyboard: the next Tab starts from the row beside it.
+    const on = () => document.activeElement?.closest('[data-task-row]')?.querySelector('[data-task-open]')?.textContent.slice(0, 3) ?? document.activeElement?.tagName;
+    const clear = async (name) => {
+        const x = $$('[data-task-row]').find(r => r.textContent.includes(name)).querySelector('button[aria-label^="Dismiss"]');
+        act(() => x.focus());
+        await click(x);
+    };
+    globalThis.__pushTasks([done('x1', 'One', 100), done('x2', 'Two', 200), done('x3', 'Six', 300)]);
+    await click(summary());
+    await clear('Two');
+    check('a row cleared by keyboard hands it to the row below', on(), 'Six');
+    await afterExit();
+    await clear('Six');
+    check('...the last one to the row above', on(), 'One');
+    await afterExit();
+    check('...and with one task left it is on that task\'s own row', [on(), !!summary()], ['One', false]);
+    act(() => document.activeElement.blur());
+    globalThis.__pushTasks([]);
+
+    // A record or a question outlives its row; the keyboard comes back to the bar.
+    for (const [what, open] of [['record', () => $$('[data-task-open]')[0]], ['Stop question', () => $$('button[aria-label^="Stop "]')[0]]]) {
+        globalThis.__pushTasks([run('y1', 'First')]);
+        const b = open();
+        act(() => b.focus());
+        await click(b);
+        await settle();
+        globalThis.__pushTasks([run('y1', 'First'), run('y2', 'Second')]);
+        await settle();
+        await act(() => document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        await settle();
+        check(`closing a ${what} whose row is gone puts the keyboard on the summary`, [$$('[role=dialog]').length, !!summary() && document.activeElement === summary()], [0, true]);
+        act(() => document.activeElement.blur());
+        globalThis.__pushTasks([]);
+    }
+
+    // The summary under the keyboard holds the countdown, as a row does.
+    globalThis.__pushTasks([done('z1', 'Old', 11000), run('z2', 'Going')]);
+    act(() => summary().focus());
+    await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+    check('the summary under the keyboard keeps what it speaks for', store.getState().aiTasks.length, 2);
+    act(() => document.activeElement.blur());
+    await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+    check('...and lets it go after', store.getState().aiTasks.length, 1);
+    globalThis.__pushTasks([]);
+}
+
+globalThis.__pushTasks([queue[1]]);
 // The progress text the chips redraw must not sit inside a live region, or a
 // screen reader reads every redraw out over whatever it was reading.
-const progressChip = $$('[aria-label^="Open"]').find(b => b.textContent.includes('Running now'));
+const progressChip = $$('[data-task-open]').find(b => b.textContent.includes('Running now'));
 check('the bar is a labelled group', progressChip?.closest('[aria-label="Background AI tasks"]')?.getAttribute('role'), 'group');
 check('no chip is inside a live region',
-    $$('[aria-label^="Open"], [aria-label^="Why"]').filter(b => b.closest('[role="status"], [role="log"], [role="alert"], [aria-live]')).length, 0);
+    $$('[data-task-open]').filter(b => b.closest('[role="status"], [role="log"], [role="alert"], [aria-live]')).length, 0);
 
 // With no live region on the bar, a task that lands is said once through the
 // page's announcer, and its progress never is. The announcer fills 100 ms
@@ -351,13 +595,13 @@ globalThis.__pushTasks([task({ id: 'a1', label: 'Outline for Optics', status: 'r
     progress: { percent: 60, content: 0, thinking: 0, phase: '', message: '' } })]);
 check('a running task\'s progress is not announced', await said(), '');
 globalThis.__pushTasks([task({ id: 'a1', label: 'Outline for Optics', status: 'done', finishedAt: ago(0) })]);
-check('a task that finishes is announced', await said(), 'Outline for Optics: done');
+check('a task that finishes is announced', await said(), 'Outline for Optics: Finished');
 hush();
 globalThis.__pushTasks([task({ id: 'a1', label: 'Outline for Optics', status: 'done', finishedAt: ago(0) })]);
 check('...once, not on the next snapshot', await said(), '');
 globalThis.__pushTasks([task({ id: 'a2', label: 'Lessons for Waves', status: 'queued', finishedAt: null })]);
 globalThis.__pushTasks([task({ id: 'a2', label: 'Lessons for Waves', status: 'error', finishedAt: ago(0) })]);
-check('a task that fails is announced', await said(), 'Lessons for Waves: failed');
+check('a task that fails is announced', await said(), 'Lessons for Waves: Failed');
 hush();
 globalThis.__pushTasks([task({ id: 'a3', label: 'Already landed', status: 'done', finishedAt: ago(0) })]);
 check('a task first seen already finished is not announced', await said(), '');
@@ -374,26 +618,21 @@ globalThis.__pushTasks([
 ]);
 const both = await said();
 check('two tasks landing together are both announced',
-    both.includes('Cards for Optics: done') && both.includes('Cards for Waves: done'), true);
+    both.includes('Cards for Optics: Finished') && both.includes('Cards for Waves: Finished'), true);
 globalThis.__pushTasks([]);
 await settle();
 
-// Finished chips: the three on the bar are the three that finished LAST. The
-// sort puts a queue oldest-first (the next to run is what you want to see) and
-// a finished trail newest-first (the result that just landed is what you came
-// to look at) — clipping the other way round kept the stalest chips on screen.
+// Finished tasks read newest first: the result that just landed is what you
+// came to look at.
 globalThis.__pushTasks([
     done('d1', 'Oldest result', 5000),
-    done('d2', 'Older result', 4000),
     done('d3', 'Middle result', 3000),
-    done('d4', 'Newer result', 2000),
     done('d5', 'Newest result', 1000),
 ]);
-check('still only three', liveChips().length, 3);
-check('the newest finished is shown', has('Newest result'), true);
-check('and the next newest', has('Newer result'), true);
-check('the oldest is clipped', has('Oldest result'), false);
-check('a pill hiding finished results does not call them queued', pillTitle(), 'Show 2 more AI tasks');
+check('the closed row says the newest result', summary()?.textContent.includes('Newest result'), true);
+await click(summary());
+check('and the list is newest first', order('Newest result', 'Middle result', 'Oldest result'), [0, 1, 2]);
+await click(summary());
 
 console.log('\n--- a finished chip clears itself ----------------------------------');
 calls.length = 0;
@@ -414,23 +653,15 @@ check('a running task is never cleared', store.getState().aiTasks.some(t => t.id
 check('a failure inside its 30s is still there', store.getState().aiTasks.some(t => t.id === 'k3'), true);
 check('each one was dismissed exactly once', calls.length, 2);
 
-console.log('\n--- a chip clipped behind the pill still clears ---------------------');
-// The countdown lives in the dock, not in the chip: only three chips are
-// mounted, so a timer inside one would never fire for the fourth.
+console.log('\n--- a task the closed bar does not draw still clears -----------------');
+// The countdown lives in the dock, not in the row: a closed bar draws one row
+// for all of them, so a timer inside a row would never fire for the rest.
 calls.length = 0;
 globalThis.__pushTasks([]);
-globalThis.__pushTasks([
-    done('c1', 'Shown one', 11000),
-    done('c2', 'Shown two', 11500),
-    done('c3', 'Shown three', 12000),
-    done('c4', 'Clipped one', 12500),
-    done('c5', 'Clipped two', 13000),
-]);
-check('only three of the five are drawn', liveChips().length, 3);
-check('the newest three are the drawn ones', has('Shown one'), true);
-check('the older two are clipped', has('Clipped one') || has('Clipped two'), false);
+globalThis.__pushTasks([1, 2, 3, 4, 5].map(n => done(`c${n}`, `Result ${n}`, 11000 + n * 500)));
+check('five results, none of them drawn as a row', chips().length, 0);
 await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
-check('all five cleared, drawn or not', store.getState().aiTasks.length, 0);
+check('all five cleared', store.getState().aiTasks.length, 0);
 
 console.log('\n--- the countdown is held while it is being read --------------------');
 calls.length = 0;
@@ -443,6 +674,32 @@ act(() => { chipButton.blur(); });
 await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
 check('...and goes once the hold is released', store.getState().aiTasks.length, 0);
 
+// The pointer on the bar holds ALL of it: a row that goes would move the next
+// one under the pointer. A finger is no pointer that rests anywhere.
+const pointer = (type, pointerType) => act(() => {
+    const e = new window.MouseEvent(type, { bubbles: true });
+    Object.defineProperty(e, 'pointerType', { value: pointerType });
+    $$('[data-task-bar]')[0].dispatchEvent(e);
+});
+globalThis.__pushTasks([done('h2', 'One', 11000), done('h3', 'Two', 11000)]);
+await pointer('pointerover', 'mouse');
+await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+check('nothing goes while the mouse is on the bar', store.getState().aiTasks.length, 2);
+await pointer('pointerout', 'mouse');
+await pointer('pointerover', 'touch');
+await act(async () => { await new Promise(r => setTimeout(r, 1800)); });
+check('...and a tap does not hold it for good', store.getState().aiTasks.length, 0);
+// The record is the dock's, not the row's: a second task turns the row it was
+// opened from into the summary, and the record must stay.
+globalThis.__pushTasks([task({ id: 'h4', label: 'Being read', status: 'running', finishedAt: null })]);
+await click($$('[data-task-open]')[0]);
+globalThis.__pushTasks([task({ id: 'h4', label: 'Being read', finishedAt: ago(11000) }), task({ id: 'h5', label: 'Another', status: 'running', finishedAt: null })]);
+await act(async () => { await new Promise(r => setTimeout(r, 1500)); });
+check('an open record survives its row being folded away, and holds the countdown',
+    [$$('[role=dialog]').length, store.getState().aiTasks.length], [1, 2]);
+act(() => (window.document.activeElement ?? window.document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+globalThis.__pushTasks([]);
+
 console.log('\n--- the failure dialog is not inside the transformed dock -----------');
 // `feed`, because that is the chain that authors a paper exercise — a `kind`
 // nothing creates draws the generic fallback the section below exists to
@@ -452,7 +709,7 @@ const failing = task({
     failure: {
         id: 'f1', kind: 'feed', label: 'Doppler exercise', at: Date.now() - 5000,
         message: 'The model did not answer.', phase: 'generating', lastMessage: '',
-        model: 'qwen3.6-35b', provider: 'ollama', endpoint: 'http://127.0.0.1:8888/v1/chat/completions',
+        model: 'local-model', provider: 'ollama', endpoint: 'http://127.0.0.1:11434/v1/chat/completions',
         httpStatus: 500, code: 'ECONNRESET', elapsedMs: 4200,
         produced: { contentChars: 137, thinkingChars: 0 },
         causes: ['socket hang up'], stack: 'Error: socket hang up\n    at x',
@@ -774,6 +1031,11 @@ console.log('\n--- every task records where it came from -----------------------
     ext.setOrigin({ surface: 'app', job: 'feed', nodeId: 42, projectId: 7 });
     check('a job that walks many topics says which one it is on now',
         tasksMod.listTasks().find(t => t.id === ext.id)?.origin, { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 });
+    const stepOf = () => { const p = tasksMod.listTasks().find(t => t.id === ext.id).progress; return [p.message, p.messageKey ?? null, p.params ?? null]; };
+    ext.update({ message: 'Page 2 of 9', messageKey: 'Page {{page}} of {{total}}', params: { page: 2, total: 9 } });
+    check('a step keeps its key and values, for the dock to say in the interface language', stepOf(), ['Page 2 of 9', 'Page {{page}} of {{total}}', { page: 2, total: 9 }]);
+    ext.update({ message: 'a line with no key' });
+    check('…and a step without one does not keep the last step\'s', stepOf(), ['a line with no key', null, null]);
     ext.fail('model refused');
     check('…and the failure record carries it too', tasksMod.listTasks().find(t => t.id === ext.id)?.failure?.origin, { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 });
 }
@@ -890,12 +1152,11 @@ const settleLabels = async () => { await act(async () => { await new Promise(r =
     }
     check('every page place is reached by the address the record compares', drift, []);
 
-    // The chip is ONE control plus its ✕: the badge is inside the button, and
-    // the button says it opens a dialog.
+    // The row is ONE control plus its ✕, and the control says it opens a dialog.
     globalThis.__pushTasks([]);
     globalThis.__pushTasks([runningTask(quizOn42)]);
     const chipEl = openButton()?.parentElement;
-    check('a chip holds exactly two buttons: open and ✕',
+    check('a running task\'s row holds exactly two buttons: open and ✕',
         chipEl ? [...chipEl.querySelectorAll('button')].length : -1, 2);
     check('the chip button announces a dialog', openButton()?.getAttribute('aria-haspopup'), 'dialog');
 
@@ -941,6 +1202,39 @@ const settleLabels = async () => { await act(async () => { await new Promise(r =
     await click(back);
     check('…and its button goes back there', store.getState().assistantOpen, true);
     if ($$('[role=dialog]').length) escape();
+    globalThis.__pushTasks([]);
+}
+
+console.log('\n--- a snapshot that says nothing new ---------------------------------');
+// Four snapshots a second arrive while a model writes, each parsed into new
+// objects. What did not move keeps its object, and a list where nothing moved
+// is not written at all.
+{
+    const copy = (v) => JSON.parse(JSON.stringify(v));
+    const at = (content) => ({ percent: null, content, thinking: 0, phase: '', message: '' });
+    const running = task({ id: 's1', kind: 'today_chat', status: 'running', finishedAt: null, meta: { conversationId: 7 }, progress: at(10) });
+    const waiting = task({ id: 's2', kind: 'short_course', status: 'queued', finishedAt: null, progress: at(0) });
+    globalThis.__pushTasks([running, waiting]);
+    let writes = 0;
+    const stop = store.subscribe(() => { writes++; });
+    const first = store.getState().aiTasks;
+    globalThis.__pushTasks(copy([running, waiting]));
+    check('the same list again writes nothing', [writes, store.getState().aiTasks === first], [0, true]);
+    const moved = { ...running, progress: at(25) };
+    globalThis.__pushTasks(copy([moved, waiting]));
+    const second = store.getState().aiTasks;
+    check('progress on one task is written once', [writes, second[0].progress.content], [1, 25]);
+    check('...and the other keeps its object', second[1] === first[1], true);
+    const { taskStateKey } = globalThis.__taskList;
+    check('counting up does not move the state key', taskStateKey(first, 'today_chat'), taskStateKey(second, 'today_chat'));
+    globalThis.__pushTasks(copy([waiting, moved]));
+    check('a new order is a change', store.getState().aiTasks.map(t => t.id), ['s2', 's1']);
+    globalThis.__pushTasks(copy([waiting, { ...moved, status: 'done', finishedAt: ago(0) }]));
+    check('a finished task moves the key', taskStateKey(store.getState().aiTasks, 'today_chat'), 's1:done:7');
+    check('...of its own kind only', taskStateKey(store.getState().aiTasks, 'short_course'), 's2:queued:');
+    globalThis.__pushTasks(copy([waiting]));
+    check('a task that left is gone', store.getState().aiTasks.map(t => t.id), ['s2']);
+    stop();
     globalThis.__pushTasks([]);
 }
 

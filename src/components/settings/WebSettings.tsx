@@ -15,7 +15,7 @@ export default function WebSettings({ active, snapshot }: { active: boolean; sna
             <WebAnswersSection active={active} snapshot={snapshot} />
 
             {/* SEARCH LINKS */}
-            <section id={settingTargetId('search-links')} className={active ? 'mb-8' : 'hidden'}>
+            <section id={settingTargetId('search-links')} className={active ? 'mb-section' : 'hidden'}>
                 <h2 className={GROUP_CAPTION}>{tr("Search links")}</h2>
                 <div className="mb-2 px-1">
                     <SettingNote>

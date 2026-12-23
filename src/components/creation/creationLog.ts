@@ -35,15 +35,16 @@ export const SERVER_CREATION_MESSAGE_KEYS = [
     k("Checking the AI model..."),
     k('Model "{{model}}" is ready.'),
     k("Creating course…"),
-    k("Generating course summary…"),
-    k("Generating phases…"),
-    k('Generating topics for "{{category}}"…'),
+    k("Writing the course summary…"),
+    k("Planning the phases…"),
+    k('Writing the sections of “{{title}}”…'),
     k('Expanding "{{title}}"…'),
-    k('Generating details for "{{title}}"…'),
+    k('Writing the topics of “{{title}}”…'),
     k('Finding links for "{{title}}"…'),
     k("Picking up where it stopped"),
     k("Choosing the course size"),
     k("Writing the topics"),
+    k("Waiting for another course to be written"),
 ];
 
 // ACTIVITY LOG
@@ -105,7 +106,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
             } else {
                 message = event.messageKey
                     ? i18n.t(event.messageKey, event.params || undefined)
-                    : i18n.t("Generating course summary…");
+                    : i18n.t("Writing the course summary…");
                 status = 'running';
             }
             id = 'summary';
@@ -120,7 +121,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
                 message = count > 0 ? i18n.t("{{count}} phases created", { count }) : message;
                 status = 'success';
             } else {
-                message = i18n.t("Generating phases…");
+                message = i18n.t("Planning the phases…");
                 status = 'running';
             }
             break;

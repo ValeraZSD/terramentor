@@ -22,7 +22,8 @@ import {
 } from '../questionLog.js';
 import { provenSitting } from '../questionTrust.js';
 import { getNodeLanguage } from '../language.js';
-import { buildQuizPrompt, finalizeQuiz, vetQuiz } from '../studyMaterial.js';
+import { buildQuizPrompt, checkLessons, finalizeQuiz, vetQuiz } from '../studyMaterial.js';
+import { writeCheckedQuiz } from '../quizWriter.js';
 import * as tasks from '../tasks.js';
 import { getGateConfig } from '../settingsStore.js';
 import { saveSittingReview } from '../sittingReview.js';
@@ -77,39 +78,55 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
             }
         }, 2000);
 
-        const { system, user, taught, manifest } = buildQuizPrompt(nodeId, questionCount, questionType, 'quiz.stream');
-        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.35, think: true, job: 'questions', callId: 'quiz.stream', manifest })) {
-            if (part && (part.type === 'content' || part.type === 'thinking') && part.content) {
-                if (!firstTokenSeen) { firstTokenSeen = true; stopLoadingHeartbeat(); emit({ phase: 'generating' }); }
+        // One reply, streamed: `onText` hands it on as it grows. The characters
+        // are counted over every reply of the run, so that count never goes back.
+        let writtenChars = 0;
+        // How far it is goes on the phase channel: `written` and `verified` of
+        // `verifyTotal` questions, from the first words on.
+        let step = null;
+        const sendStep = () => {
+            if (!step || writtenChars === 0) return;
+            const { writing, written, ready, total, replacing } = step;
+            emit({ phase: writing ? 'generating' : 'verifying', verified: ready, verifyTotal: total, written, replacing });
+        };
+        const write = async ({ count, more, onText }) => {
+            aiResponse = '';
+            const { system, user, manifest } = buildQuizPrompt(nodeId, count, questionType, 'quiz.stream', more);
+            for await (const part of streamResponse(user, system, [], { signal, temperature: 0.35, think: true, job: 'questions', callId: 'quiz.stream', manifest })) {
+                if (part && (part.type === 'content' || part.type === 'thinking') && part.content) {
+                    if (!firstTokenSeen) { firstTokenSeen = true; stopLoadingHeartbeat(); emit({ phase: 'generating' }); }
+                }
+                if (part && part.type === 'content' && part.content) {
+                    const first = writtenChars === 0;
+                    aiResponse += part.content;
+                    writtenChars += part.content.length;
+                    emit({ progress: writtenChars });
+                    if (first) sendStep();
+                    onText(part.content);
+                } else if (part && part.type === 'thinking' && part.content) {
+                    thinkingChars += part.content.length;
+                    if (thinkingText.length < THINKING_RAW_CAP) thinkingText += part.content;
+                    emit({ thinking: thinkingChars });
+                }
             }
-            if (part && part.type === 'content' && part.content) {
-                aiResponse += part.content;
-                emit({ progress: aiResponse.length });
-            } else if (part && part.type === 'thinking' && part.content) {
-                thinkingChars += part.content.length;
-                if (thinkingText.length < THINKING_RAW_CAP) thinkingText += part.content;
-                emit({ thinking: thinkingChars });
+            stopLoadingHeartbeat();
+            // A reasoning model may finish with only a thinking stream; give an
+            // actionable message and surface the reasoning as raw output.
+            if (!aiResponse.trim()) {
+                throw Object.assign(
+                    new KeyedError('The model wrote no questions. Try again, ask for fewer questions, or pick another model in Settings → AI & Models.'),
+                    { rawResponse: thinkingText || null }
+                );
             }
-        }
-        stopLoadingHeartbeat();
-        // A reasoning model may finish with only a thinking stream; give an
-        // actionable message and surface the reasoning as raw output.
-        if (!aiResponse.trim()) {
-            throw Object.assign(
-                new KeyedError('The AI model returned no answer text — it may have spent its whole budget "thinking". Try again, lower the question count, or switch to a model that emits a final answer.'),
-                { rawResponse: thinkingText || null }
-            );
-        }
+            return aiResponse;
+        };
         // The quiz row is saved server-side, so a generation whose subscriber
         // left still lands.
-        const quiz = finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays: getGateConfig().decayDays, questionType, fromLessons: !!taught });
-        // Each question is solved cold by a second pass, the costliest step
-        // after generation. Progress goes on the phase channel so it does not
-        // read as a hang.
-        emit({ phase: 'verifying', verified: 0, verifyTotal: quiz.questions.filter(q => !q.isGhost).length });
-        return await vetQuiz(nodeId, quiz, {
-            signal,
-            onProgress: (verified, verifyTotal) => emit({ phase: 'verifying', verified, verifyTotal }),
+        return await writeCheckedQuiz({
+            nodeId, target: questionCount, questionType, includeGhosts, signal, write,
+            decayDays: getGateConfig().decayDays,
+            fromLessons: !!checkLessons(nodeId),
+            onStep: (s) => { step = s; sendStep(); },
         });
     } catch (error) {
         stopLoadingHeartbeat();
@@ -123,10 +140,15 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
 }
 
 app.post('/api/ai/quiz/stream', (req, res) => {
-    const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false, masteryCheck = false } = req.body;
+    const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false, masteryCheck = false, joinOnly = false } = req.body;
     if (!nodeId) return res.status(400).json(apiError('Missing required field: nodeId'));
     const info = nodeTaskInfo(Number(nodeId));
     if (!info) return res.status(404).json(keyed('Node not found'));
+    // The draw said a generation was running and it has ended since: the caller
+    // draws again. Starting one here would write and bill a second bank.
+    if (joinOnly && !tasks.findByDedupeKey(`quiz:${nodeId}`)) {
+        return res.status(409).json({ ...apiError('No generation is running for this topic'), code: 'not_writing' });
+    }
 
     // Deduped on the node: reopening reattaches to the running generation,
     // replaying progress.
@@ -182,8 +204,11 @@ app.get('/api/nodes/:nodeId/mastery-check/draw', (req, res) => {
     // completed and is never offered Skip). `unverified` counts questions held
     // back for want of a verdict, so an empty draw from an existing bank is not
     // taken for "no bank". `minQuestions` is the smallest check the submission
-    // will judge (MIN_GATE_QUESTIONS).
-    res.json({ size, bankSize, unverified, minQuestions: MIN_GATE_QUESTIONS, status: target.status, questions: questions.map(q => ({ ...q.question, quizId: q.quizId, index: q.index })) });
+    // will judge (MIN_GATE_QUESTIONS). `writing`: a generation for this topic
+    // is still going. Its row is saved before its questions are checked, so
+    // they count as held back here while the dialog should rejoin the work.
+    const writing = !!tasks.findByDedupeKey(`quiz:${nodeId}`);
+    res.json({ size, bankSize, unverified, writing, minQuestions: MIN_GATE_QUESTIONS, status: target.status, questions: questions.map(q => ({ ...q.question, quizId: q.quizId, index: q.index })) });
 });
 
 /**

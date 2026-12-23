@@ -67,7 +67,7 @@ const ROW_NOTE = 'text-help text-muted can-hover:group-hover/row:text-secondary 
 const InList = createContext(false);
 
 export function ListSection({ id, heading, intro, footer, list = false, className, children }: {
-    /** For a link to the section (`utils/settingTarget.ts`) to find it. */
+    /** For a link into Settings (`utils/settingTarget.ts`) to find it. */
     id?: string;
     /** The caption over the card, an `<h2>`. Leave it out when the page's own
      *  title already names the list (a page that is only this list). */
