@@ -42,6 +42,9 @@
 //           the assistant does not know the screen it is read on.
 //           'sync': on a page Settings itself leaves out where this copy cannot
 //           connect (`sectionShown`, src/components/settings/sections.ts)
+//   unlessRefused  settings rows: where the server refuses a write to any of them,
+//           this row is not offered. Settings leaves it out too, except the record
+//           row of a teacher that was on before (LabsPanel.tsx)
 //
 // `k()` marks a translation key for the extraction tools (tools/lib/i18nKeys.mjs);
 // it is the identity at run time. This file imports nothing, so the page bundles it.
@@ -53,7 +56,7 @@ const k = (key) => key;
  * @typedef {{
  *   id: string, page: SettingsPage, sub?: keyof typeof SETTINGS_SUBPAGES, group: string, label: string, help?: string,
  *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'model' | 'autostart' | 'sync',
- *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard' | 'bottom-bar' | 'sync',
+ *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard' | 'bottom-bar' | 'sync', unlessRefused?: string[],
  * }} SettingsIndexEntry
  */
 
@@ -203,9 +206,11 @@ export const SETTINGS_INDEX = [
         help: k("Draws the atlas and searches your files by meaning. Keyword search works without it."),
         words: k("embeddings, embedding model, meaning search, vector search"), keys: ['embedding_enabled', 'embedding_provider', 'embedding_model'] },
     { id: 'labs-screen-teacher', page: 'ai', group: k("Labs"), label: k("Screen teacher"),
-        words: k("share screen, microphone, live tutor, talk to the tutor"), terms: ['Gemini Live'], keys: ['labs_screen_teacher'] },
+        words: k("share screen, microphone, live tutor, talk to the tutor"), terms: ['Gemini Live'], keys: ['labs_screen_teacher'],
+        unlessRefused: ['labs_screen_teacher'] },
     { id: 'labs-screen-teacher-record', page: 'ai', group: k("Labs"), label: k("Keep a record of each session"), within: 'labs-screen-teacher',
-        words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'] },
+        words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'],
+        unlessRefused: ['labs_screen_teacher', 'labs_screen_teacher_record'] },
 
     // ---- Account & sync -------------------------------------------------------
     { id: 'sync-account', page: 'sync', group: k("Sync"), label: k("Sync with my account"), only: 'desktop', needs: 'sync',
@@ -343,7 +348,11 @@ export function settingHref(entry) {
     return `/settings#${entry.sub ?? entry.page}/${entry.id}`;
 }
 
-/** The entries a build offers: the desktop app's own rows only where they are drawn. */
-export function offeredEntries({ desktop = false } = {}) {
-    return SETTINGS_INDEX.filter(e => !e.only || (e.only === 'desktop' && desktop));
+/**
+ * The entries a build offers: the desktop app's own rows only where they are drawn, and a row
+ * Settings leaves out where the server refuses it (`unlessRefused`) only where it is taken.
+ * @param {{ desktop?: boolean, refused?: (key: string) => boolean }} [opts]  `refused`: server/extension.js `settingRefused`
+ */
+export function offeredEntries({ desktop = false, refused = () => false } = {}) {
+    return SETTINGS_INDEX.filter(e => (!e.only || (e.only === 'desktop' && desktop)) && !e.unlessRefused?.some(refused));
 }
