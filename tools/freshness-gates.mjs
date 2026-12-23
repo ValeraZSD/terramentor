@@ -1184,6 +1184,9 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     const silent = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null) });
     check('the old version back with no word about it ends the wait', [silent.reloadedOn, silent.end], [[], null]);
     check('...and the window is told so, to say it', silent.stayed, [null, false, null]);
+    // Loaded by hand once the old version was back, its result already cleared.
+    const missed = await install({ from: '1.10.0', server: () => '1.10.0', resumed: true });
+    check('...also on a page that never saw the server go away', [missed.reloadedOn, missed.film, missed.queued], [[], ['leave'], ['ran']]);
     const never = await install({ from: '1.10.0', server: (n) => (n <= 2 ? '1.10.0' : null) });
     check('a server that stays away: no load, and each longer wait is said, with the progress safe', [never.reloadedOn, never.said.length, never.said.every((s) => s.includes('Your progress is safe.'))], [[], 2, true]);
     check('...and it can be waited for as long as the person likes', never.end, 'HUNG');

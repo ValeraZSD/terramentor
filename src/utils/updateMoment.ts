@@ -146,11 +146,13 @@ type Outcome = { arrived: true } | { arrived: false; result: UpdateResult | null
 async function follow({ version, from, before, started, givenUp }: { version: string; from: string | null; before: string | null; started: number; givenUp: () => boolean }): Promise<Outcome> {
     // The old server still answers for a moment after the press, so the same
     // version means "it stayed" only with a word about it, or once it has been
-    // away and has settled again.
+    // away and has settled again. A page loaded by hand can miss that: there
+    // it is still the one answering when the wait has become too long.
     let wentAway = false;
     let sameSince = 0;
     while (!givenUp()) {
         const who = await whoAnswers();
+        const waited = Date.now() - started;
         if (who === 'away') { wentAway = true; sameSince = 0; }
         // Locked, and saying no more until someone signs in: the page behind
         // has the sign-in, so the film does not stay over it.
@@ -161,7 +163,7 @@ async function follow({ version, from, before, started, givenUp }: { version: st
             if (wentAway && !sameSince) pingNow();
             const result = await lastResult();
             if (result && (result.at ?? null) !== before) return result.ok === false ? { arrived: false, result } : { arrived: true };
-            if (wentAway) {
+            if (wentAway || waited > STUCK_MS) {
                 sameSince ||= Date.now();
                 // Neither the version asked for nor this page's: a tab left
                 // open since an earlier update. It has a newer one to load.
@@ -169,7 +171,6 @@ async function follow({ version, from, before, started, givenUp }: { version: st
             }
         }
         const film = window.terramentorMoment;
-        const waited = Date.now() - started;
         // No film, no Close button: the wait ends by itself, and the app's own
         // check for a new version takes over from here.
         if (waited > STUCK_MS && !film?.active) return { arrived: false, result: null, stuck: true };
