@@ -228,10 +228,10 @@ parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
         });
         worker.postMessage({ wasm: built.wasm, copies });
     });
-    const ask = (method, url, body, headers = {}) => new Promise((done, no) => {
+    const ask = (method, url, body, headers = {}, more = {}) => new Promise((done, no) => {
         const id = ++n;
         waits.set(id, [done, no]);
-        worker.postMessage({ id, method, url, body, headers: { 'X-Time-Zone': ZONE, ...headers } });
+        worker.postMessage({ id, method, url, body, headers: { 'X-Time-Zone': ZONE, ...headers }, ...more });
     });
     downloaded = copies.join();
     numbers = new Map();
@@ -511,6 +511,10 @@ section('5. the same answers, then every read again');
         check(`a check that ${what} is the computer's to judge`, said === null, said?.text.slice(0, 300));
     }
     check('...and nothing of it is counted here', await stateOf() === before, `${before.slice(0, 300)}\n            ${(await stateOf()).slice(0, 300)}`);
+    // The computer has this one, and the copy was made before it: the phone may not show the topic as if it had not been done.
+    const had = as(MIN), taken = { ...whole, asked: whole.asked.map((a, i) => (i < 6 ? a : { ...a, index: 90 + i, uuid: randomUUID(), stem: `Written since ${i}` })), attemptId: had.id };
+    const [there, here] = [await onServer('POST', `/api/projects/${studied.id}/mastery/mastery-check`, taken, had.headers), await phone.ask('POST', `/api/projects/${studied.id}/mastery/mastery-check`, taken, had.headers, { recorded: true })];
+    check('one the computer has already counts here, with the questions of it this copy has', there.status === 200 && JSON.stringify({ ...here?.body, evidence_id: 0 }) === JSON.stringify({ ...there.body, evidence_id: 0 }) && await stateOf() !== before, `${there.text.slice(0, 200)}\n            ${here?.text.slice(0, 200)}`);
 }
 await compare(phone, 'after the answers');
 {

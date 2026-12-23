@@ -1322,6 +1322,45 @@ scenario('a mastery check with questions this phone\'s copy has not', async (c) 
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });
 
+for (const off of [false, true]) scenario(`a mastery check the computer took after this phone\'s copy was made${off ? ', handed in while that was off' : ''}`, async (c) => {
+    const mine = await withCheck(some(5, closed), 0);
+    const p = await realPhone(c, `taken-${off}`);
+    await p.keep(mine.id);
+    p.g.rule = NO_COPY;
+    const { id, questions } = db.prepare('SELECT id, questions FROM quizzes WHERE node_id = ?').get(mine.topic);
+    db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify([...JSON.parse(questions), ...some(5, (n) => closed(n + 5))]), id);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    c.check('ten questions, five of them written since the download', await answerAll(p) === 10, await dialogText(p));
+    if (off) { p.g.close(); await until(() => p.tab.run(onScreen.says, 'Can\'t reach'), 20_000); }
+    await p.press('Submit mastery check', DIALOG);
+    if (off) {
+        c.check('kept, and no result yet', await saysThere(p, 'You get the result once your computer has the check'), await dialogText(p));
+        await p.g.back();
+        await isBack(p);
+    }
+    c.check('all right, says the computer', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'You scored 10/10'), await dialogText(p));
+    await closeDialog(p, 'Continue');
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('the computer has it, and the topic completed', held.evidence === 1 && held.attempts === 1 && held.status === 'completed', held);
+    p.g.close();
+    // Within the same page the engine goes on that left this check to the computer.
+    if (off) {
+        await until(() => p.tab.run(onScreen.says, 'Can\'t reach'), 20_000);
+        await p.tab.run(() => { history.pushState(null, '', '/'); dispatchEvent(new PopStateEvent('popstate')); });
+        await until(async () => !await p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 10_000);
+        await p.tab.run(() => { history.back(); });
+        await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    } else await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await sleep(1_000);
+    c.check('opened without the computer, the topic is not one to do again', !await p.tab.run(onScreen.says, 'Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
 scenario('a mastery check this phone has too few questions for, in the app', async (c) => {
     const mine = await withCheck([...some(3, closed), ...some(6, open)], 0);
     const p = await realPhone(c, 'few');
