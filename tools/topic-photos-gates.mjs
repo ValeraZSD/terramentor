@@ -465,6 +465,12 @@ const photos = await import(`${B}topicPhotos.js`).catch(() => null);
 ok('the photo module exists (server/topicPhotos.js)', !!photos);
 photos?.setPhotoFetchForTest(fakeArchive);
 
+// A new course asks the feed's writer for its first lessons. It would write them
+// beside this suite: `calls` then held another topic's lesson, or none because
+// the lesson was already there. It waits while a learner's own task runs, so one
+// runs here throughout; the lessons below are written by `generateForNode`.
+tasks.registerExternal({ kind: 'chat', label: 'Holds the feed writer' });
+
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
