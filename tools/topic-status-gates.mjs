@@ -224,10 +224,14 @@ if (typeof tree.nextLeafStatus === 'function') {
     check('the panel\'s Status list stands on the status leafStatus names', /shownStatus = leafStatus\(/.test(panel) && /<Select[^<]*value=\{shownStatus\}/.test(panel));
     check('…and "Not started" is not offered over the learner\'s own work',
         /TOPIC_STATUSES\.filter\(\(\{ value \}\) => value !== 'not_started' \|\| !hasOwnWork\)/.test(panel) && /hasOwnWork = \(node\?\.seen \?\? 0\) > 0 \|\| \(node\?\.attempts \?\? 0\) > 0/.test(panel));
-    for (const file of ['TopicRow', 'GlobeMap']) {
-        const text = src(`src/components/atlas/${file}.tsx`);
-        check(`${file} colours a topic by topicDotStatus`, /topicDotStatus\(/.test(text) && !/topic\.attempts > 0 \|\| topic\.status === 'in_progress'/.test(text));
-    }
+    const ownRule = /\.attempts\b|\.status\b/;
+    const topicRow = src('src/components/atlas/TopicRow.tsx');
+    check('TopicRow marks a topic by topicDotStatus', /topicDotStatus\(/.test(topicRow) && !ownRule.test(topicRow));
+    // The map's circles and grounds take a topic's share from cityLook, which asks topicDotStatus.
+    const look = src('src/components/atlas/cityLook.ts');
+    check('cityLook takes how far a topic is from topicDotStatus', /topicShare = [^;]*topicDotStatus\(topic\);/.test(look) && !ownRule.test(look));
+    const globe = src('src/components/atlas/GlobeMap.tsx');
+    check('GlobeMap draws a topic by topicShare, with no status rule of its own', /share: topicShare\(topic\)/.test(globe) && !ownRule.test(globe));
 }
 
 // ---- the atlas: the region list's dot and the topic card ---------------------

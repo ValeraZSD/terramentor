@@ -1,4 +1,5 @@
 import type { CardMediaRef } from './components/CardMedia';
+import type { ModelIdentity } from './utils/modelNames';
 import type { PhotoMark } from './utils/photoMarks';
 
 /** Anki's four card states, which is the vocabulary a deck's owner already
@@ -629,7 +630,7 @@ export interface OutlinePlan { projectId: number; course: string; steps: Outline
 export interface AiAction {
     /** Registry name: `search_web`, `find_in_library`, `project_state`,
      *  `list_documents`, `read_document`, `read_topic`, `find_in_chats`,
-     *  `open_attachment`, `past_mistakes`, `calculate_exact`, `find_photos`. Unknown ones still render. */
+     *  `open_attachment`, `past_mistakes`, `calculate_exact`, `find_photos`, `mark_photo`. Unknown ones still render. */
     tool: string;
     /** What was looked for — the model's own words, never the learner's verbatim. */
     arg: string;
@@ -667,6 +668,12 @@ export interface ChatMessage {
     actions?: AiAction[] | null;
     /** Files sent with a question (user turns only), in the order attached. */
     attachments?: ChatAttachment[];
+    /** The model that wrote an answer. Null on a question, and on an answer stored before it was kept. */
+    answered_by?: ModelIdentity | null;
+    /** What each setting an answer changes held before it (server/assistantSettings.js). */
+    settings_before?: Record<string, string | number> | null;
+    /** The model a question was sent to: a backup may have answered it. Null on an answer, and on a question stored before it was kept. */
+    asked_with?: ModelIdentity | null;
     /** Photos an answer placed (assistant turns only), drawn at their `[[photo:<uuid>]]`. */
     photos?: ChatPhoto[];
     created_at: string;
@@ -691,6 +698,8 @@ export interface ChatPhoto {
     sourceUrl: string | null;
     /** The parts the answer pointed at: each a box in fractions of the photo, and the words beside it. */
     marks?: { box: [number, number, number, number]; label: string | null }[];
+    /** The parts the learner asked to have marked, each checked by a second look (server/photoMarks.js); drawn as a lesson's marks are. */
+    photoMarks?: PhotoMark[];
 }
 
 /**
@@ -2493,6 +2502,10 @@ export interface AIStatus {
     modelFixed?: boolean;
     /** The learner has not said yes to this model yet, where a deployment asks first (src/modelPermission.ts). */
     modelPermission?: 'needed';
+    /** Who answers the assistant: the `conversation` job's first model, which can differ from `model`. */
+    chatModel?: ModelIdentity | null;
+    /** How requests are written: `chatgpt` is a plan signed in to, at OpenAI's address. */
+    apiFormat?: string;
     model: string;
     enabled: boolean;
     available: boolean;

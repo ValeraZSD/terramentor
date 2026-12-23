@@ -1776,7 +1776,7 @@ section('a stored turn keeps each row at its place in the STORED text');
     check('the turn stores and returns the moved rows, beside the stored text',
         /actions: toolCalls\.length \? storedActions\(calls, \{ raw: placedText\.text, stored: content/.test(serverSrc)
         && /\(\{ content: finalContent, actions: finalActions \} = stored\(photos\)\)/.test(serverSrc)
-        && /return \{ assistantMessageId, content: finalContent \|\| null, actions: finalActions, photos: finalPhotos \}/.test(serverSrc));
+        && /return \{ assistantMessageId, content: finalContent \|\| null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos \}/.test(serverSrc));
     check('a late lookup is placed where the answer stopped', /at: \{ reasoning: thinkingText\.length, content: fullResponse\.length \}/.test(serverSrc));
     check('the text protocol\'s continuation opens a new paragraph too', /paragraphBreak\(tail\.head, chunkText\)/.test(serverSrc));
 }

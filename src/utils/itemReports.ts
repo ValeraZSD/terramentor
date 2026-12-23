@@ -157,6 +157,11 @@ export function visualRef(kind: string, code: string): string {
     return `vis:${h.toString(16).padStart(8, '0')}-${code.length.toString(36)}`;
 }
 
+/** A flashcard on a review screen. One made from a topic's photo is reported as that photo:
+ *  "wrong" is about the picture, which leaves practice with the card (server/itemReports.js). */
+export const flashcardRef = (card: { id: number; photo_uuid?: string | null } | null | undefined): string | null =>
+    photoRef(card?.photo_uuid) || cardRef(card?.id);
+
 export const drillRef = (nodeId: number | null | undefined, drillKey: string | null | undefined, itemKey: string): string | null => {
     const ref = `drill:${nodeId}:${drillKey}:${itemKey}`;
     return isItemRef(ref) ? ref : null;

@@ -590,7 +590,7 @@ let visionLine = Promise.resolve();
 /** Run `fn` when this photo's turn comes. A run stopped while it waits throws
  *  at once; its place is given up only when its turn has come, so nobody
  *  behind it passes the photo still out. */
-async function inVisionTurn(signal, fn) {
+export async function inVisionTurn(signal, fn) {
     const turn = visionLine;
     let leave;
     visionLine = new Promise((r) => { leave = () => { turn.then(r); }; });

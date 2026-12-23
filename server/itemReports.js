@@ -1259,6 +1259,18 @@ export function parkedByReport(card) {
 }
 
 /**
+ * Is this card gone because of a report that stands (one a model wrote, or its
+ * photo's)? The report's Undo brings the same row back, so it is not deleted
+ * for good. A report that only parked the card did not take it: a card its
+ * owner deletes after that stays deleted, whatever becomes of the report.
+ */
+export function takenByReport(cardId) {
+    const photo = stmt('SELECT photo_uuid FROM flashcards WHERE id = ? /* with deleted */').pluck().get(cardId);
+    const took = (ref) => !!safeParse(activeFor(ref)?.undo, {})?.card;
+    return took(`card:${cardId}`) || (!!photo && took(`photo:${photo}`));
+}
+
+/**
  * A learner's own card was edited: the report on it is settled, the card goes
  * back into its queue, and its ratings from now on count again (the ones made
  * of the version they reported stay out).

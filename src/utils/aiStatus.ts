@@ -1,5 +1,6 @@
 import type { AIStatus } from '../types';
 import i18n from '../i18n';
+import { hostName, providerName, sameModel, type ModelIdentity } from './modelNames';
 import { serverText } from './serverText';
 
 // Copy in a utility module cannot use the hook, so it reads `i18n.t` at call
@@ -9,21 +10,34 @@ const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts);
 
 // Friendly label for where the model runs, derived from the AI status. Ollama is
 // named directly; OpenAI-compatible backends (llama-swap, LM Studio, OpenRouter…)
-// are recognised by their base URL host, falling back to the bare hostname.
+// are recognised by their base URL host (`hostName`), falling back to it bare.
 // With nothing connected there is no provider to name: the stored defaults say
 // `ollama`, which nobody chose.
 export function providerLabel(status: AIStatus): string {
     if (isAINotConnected(status)) return t('No AI model');
     if (status.provider === 'ollama') return 'Ollama';
-    try {
-        const host = new URL(status.baseUrl).hostname;
-        if (host.includes('openrouter')) return 'OpenRouter';
-        if (host.includes('openai.com')) return 'OpenAI';
-        if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return t('Local');
-        return host;
-    } catch {
-        return t('OpenAI-compatible');
-    }
+    const host = statusHost(status);
+    return host ? hostName(host) : t('OpenAI-compatible');
+}
+
+/** The host the main model answers at. A ChatGPT plan is stored under OpenAI's address and is not it. */
+function statusHost(status: AIStatus): string | null {
+    if (status.apiFormat === 'chatgpt') return 'chatgpt.com';
+    try { return new URL(status.baseUrl).hostname || null; } catch { return null; }
+}
+
+/**
+ * Who a message sent to the assistant goes to, by name. `ownModel` when the
+ * assistant's own list puts another model than the main one first: the status
+ * was checked for the main model only, so its health says nothing here.
+ */
+export function chatAnswerer(status: AIStatus): { provider: string | null; model: string; ownModel: boolean } {
+    const main: ModelIdentity = {
+        provider: status.provider, model: status.model, host: status.provider === 'ollama' ? null : statusHost(status),
+    };
+    const chat = status.chatModel;
+    if (status.enabled && chat && !sameModel(chat, main)) return { provider: providerName(chat), model: chat.model, ownModel: true };
+    return { provider: providerLabel(status), model: isAINotConnected(status) ? '' : status.model, ownModel: false };
 }
 
 // True when the AI is actually usable — the single, canonical check every
