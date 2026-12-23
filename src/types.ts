@@ -566,6 +566,10 @@ interface AssistantEditRecordBase {
     /** A saved file whose Undo kept it (renamed or moved since), and where it is now. */
     kept?: string[];
     current?: { projectId: number; nodeId: number | null };
+    /** A setting or link whose Undo found nothing left to put back. */
+    gone?: boolean;
+    /** What a setting was before, which is what Undo brings back. */
+    from?: SaidValue;
 }
 
 /** A change of fields: what each field was and what it became. */
@@ -656,6 +660,43 @@ export interface AiAction {
     at?: { reasoning: number; content: number };
     /** Which part of a document was read: pages 1–5 of 11, or a character span. */
     part?: { unit: 'page' | 'char'; from: number; to: number; of: number };
+    /** The setting or search link this call changed, or prepared for a press. */
+    change?: AssistantChange;
+}
+
+/** A setting's value in words, as data the page translates (server/settingChanges.js). */
+export interface SaidValue {
+    k?: string;
+    n?: number;
+    unit?: 'percent';
+    times?: boolean;
+    colour?: string;
+    list?: string[];
+    text?: string;
+}
+
+/**
+ * One change to a setting or a search link the assistant made or prepared
+ * (server/settingChanges.js, which judges it again on the press).
+ */
+export interface AssistantChange {
+    /** Names the change on record: what a reload finds its Undo by. */
+    ref: string;
+    what: 'setting' | 'link_add' | 'link_switch' | 'link_remove';
+    state: 'applied' | 'waiting';
+    /** The record Undo takes back; present once applied. */
+    edit?: number;
+    entry: string;
+    key?: string;
+    label?: string;
+    /** The stored row it replaces; null when it was never written. */
+    before?: string | null;
+    after?: string;
+    from?: SaidValue;
+    to?: SaidValue;
+    link?: { id?: string; name: string; url: string };
+    /** link_switch: what the link becomes. */
+    enabled?: boolean;
 }
 
 export interface ChatMessage {
@@ -672,8 +713,8 @@ export interface ChatMessage {
     attachments?: ChatAttachment[];
     /** The model that wrote an answer. Null on a question, and on an answer stored before it was kept. */
     answered_by?: ModelIdentity | null;
-    /** What each setting an answer changes held before it (server/assistantSettings.js). */
-    settings_before?: Record<string, string | number> | null;
+    /** What each setting an answer changes held before it, `held` when it waits for a press (server/assistantSettings.js). */
+    settings_before?: Record<string, unknown> | null;
     /** The model a question was sent to: a backup may have answered it. Null on an answer, and on a question stored before it was kept. */
     asked_with?: ModelIdentity | null;
     /** Photos an answer placed (assistant turns only), drawn at their `[[photo:<uuid>]]`. */
@@ -3190,6 +3231,27 @@ export interface SyncState {
     storage?: { used: number; limit: number } | null;
     notices?: string[];
     backup?: { file: string; at: number } | null;
+}
+
+/** A computer that syncs with the same account. `name` is '' where it has none; a time is null where the server gave none. */
+export interface SyncComputer {
+    id: number;
+    name: string;
+    /** The computer this app runs on. */
+    current: boolean;
+    connectedAt: string | null;
+    /** When it last reached the account: about once a minute while its app runs. */
+    lastSeenAt: string | null;
+}
+
+/**
+ * `GET /api/sync-client/computers`. `computers` null: no list to show (a server
+ * older than the list), which is no failure. `at`: the server's clock when it answered.
+ */
+export interface SyncComputers {
+    at: string | null;
+    computers: SyncComputer[] | null;
+    failed: boolean;
 }
 
 /** A version of a row the server did not take, kept on this computer (`sync_kept`). */
