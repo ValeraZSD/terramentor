@@ -404,6 +404,20 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     p.close();
 }
 {
+    const p = await welcomeAt(1, NONE);
+    await p.type('A nurse.');
+    await p.press('Back');
+    p.failWrites(true);
+    await p.press('Set up later');
+    check('Set up later with words that could not be saved goes back to them and says so', p.at().path === '/' && p.store.welcome_done !== 'true' && p.field()?.value === 'A nurse.'
+        && /Failed to save/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? ''), p.text().slice(0, 200));
+    p.failWrites(false);
+    await p.press('Back');
+    await p.press('Set up later');
+    check('...and words typed before a Back are saved, so Today does not ask', p.store.user_profile === 'A nurse.' && p.store.about_you_ask === 'false' && p.store.welcome_done === 'true', JSON.stringify(p.store));
+    p.close();
+}
+{
     const p = await welcomeAt(2, OWN);
     await p.press('Create your first course');
     check('with a model that answers, the model step opens New course', same(p.at(), NEW_COURSE), JSON.stringify(p.at()));

@@ -121,22 +121,36 @@ export default function WelcomeFlow() {
     }, []);
 
     const [waiting, setWaiting] = useState(false);
-    const leaveAbout = async () => {
-        setWaiting(true);
+    /** Save what the field holds; false, with the reason shown there, when it could not be. */
+    const keepAbout = async () => {
         setAboutError('');
         const mine = about.trim();
-        if (mine !== savedAbout.current) {
-            let now: string | null = null;
-            let error = t("About you is full. Remove a line in Settings, Learning, then add this one.");
-            try { now = await saveAboutYou(mine, savedAbout.current); } catch { error = t("Failed to save learner profile"); }
-            if (now === null) {
-                setAboutError(error);
-                setWaiting(false);
-                return;
-            }
-            // The whole text, with what another tab wrote: Back shows it all.
-            savedAbout.current = now;
-            setAbout(now);
+        if (mine === savedAbout.current) return true;
+        let now: string | null = null;
+        let error = t("About you is full. Remove a line in Settings, Learning, then add this one.");
+        try { now = await saveAboutYou(mine, savedAbout.current); } catch { error = t("Failed to save learner profile"); }
+        if (now === null) {
+            setAboutError(error);
+            return false;
+        }
+        // The whole text, with what another tab wrote: Back shows it all.
+        savedAbout.current = now;
+        setAbout(now);
+        return true;
+    };
+    // Words typed before a Back leave with the reader; not saved, they are shown with why.
+    const setUpLater = async () => {
+        setWaiting(true);
+        const kept = await keepAbout();
+        setWaiting(false);
+        if (kept) await finish('/');
+        else setStep(ABOUT_STEP);
+    };
+    const leaveAbout = async () => {
+        setWaiting(true);
+        if (!await keepAbout()) {
+            setWaiting(false);
+            return;
         }
         const status = await statusAsk.current;
         if (finished.current) return;
@@ -184,7 +198,7 @@ export default function WelcomeFlow() {
                             </span>
                         )}
                         {step === 0 && (
-                            <Button size="sm" variant="quiet" onClick={() => void finish('/')}>
+                            <Button size="sm" variant="quiet" onClick={() => void setUpLater()} busy={waiting}>
                                 {t("Set up later")}
                             </Button>
                         )}
@@ -236,7 +250,7 @@ export default function WelcomeFlow() {
                             )}
                             <p className="text-sm text-slate-500 dark:text-slate-400">{t("Everything here can be changed later in Settings.")}</p>
                             <StepActions>
-                                <Button variant="primary" onClick={() => setStep(ABOUT_STEP)}>{t("Continue")}</Button>
+                                <Button variant="primary" onClick={() => setStep(ABOUT_STEP)} disabled={waiting}>{t("Continue")}</Button>
                             </StepActions>
                         </div>
                     )}
@@ -265,7 +279,7 @@ export default function WelcomeFlow() {
                                 {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                             </p>
                             {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
-                            <StepActions onBack={() => setStep(0)} waiting={waiting}>
+                            <StepActions onBack={() => { setAboutError(''); setStep(0); }} waiting={waiting}>
                                 <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={() => void leaveAbout()} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>

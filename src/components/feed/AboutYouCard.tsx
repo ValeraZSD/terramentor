@@ -137,7 +137,7 @@ export default function AboutYouCard() {
                 </span>
                 <div className="flex-1 min-w-0">
                     <h2 id={`${id}-title`} className="text-sm font-semibold text-strong">{t("About you")}</h2>
-                    <p id={`${id}-why`} className="text-sm text-secondary">
+                    <p className="text-sm text-secondary">
                         {t("A few lines make your lessons and chats more personal right away. The more you study, the better the app fits you.")}
                     </p>
                 </div>
