@@ -18,7 +18,8 @@ import { cx } from '../ui/vocabulary';
 import { playSampleArrival, nudgeSketch, muteSketch, playClass, reducedMotion } from './sampleReveal';
 import { holdSampleStill, stillAtNextTop } from './sampleStill';
 import { switchSaver } from '../../utils/switchSaver';
-import { isRtl } from '../../utils/direction';
+import { isRtl, isolate } from '../../utils/direction';
+import { drawsHardVisuals } from '../../utils/modelTiers';
 
 /**
  * Where the switched-off animation sample stands still: the ball at the TOP of
@@ -50,9 +51,11 @@ const ANIMATION_LOOP_S = 3.2;
  * generated stops rendering, because the gate decides what the model is
  * offered, never what the page can draw.
  *
- * The two expensive kinds keep their model-size gate: `visual_tier` is still
- * read on the server (`p5Allowed`), and the one switch under the grid is the
- * "offer them to any model" override the old "Always on" was.
+ * The three hard kinds stand in a group of their own. They keep their
+ * model-size gate (`visual_tier`, read on the server by `p5Allowed`): the switch
+ * at the top of the group turns it on, and says how the model in use fares.
+ * While the gate leaves that model out, the three show as off and locked, since
+ * that is what the learner gets; what they had chosen stays stored.
  */
 
 type Kind = 'mermaid' | 'vega-lite' | 'plot' | 'smiles' | 'drill' | 'animation' | 'p5' | 'scene3d' | 'widget';
@@ -61,7 +64,7 @@ interface KindSpec {
     id: Kind;
     /** The sample the real renderer draws (null = a static mock, see WidgetMock). */
     sample: string | null;
-    /** The two hard kinds a small model gets wrong. */
+    /** The hard kinds, which a small model gets wrong. */
     heavy?: boolean;
 }
 
@@ -711,7 +714,11 @@ const TILES_REM = 28;
 /** From this width a card has room for the names of the atoms beside them. */
 const NAMED_ATOMS_REM = 34;
 
-export default function VisualKindsPanel({ active }: { active: boolean }) {
+export default function VisualKindsPanel({ active, model }: {
+    active: boolean;
+    /** The model in use: the one whose size the server's gate reads. */
+    model: string;
+}) {
     const { t: tr } = useTranslation();
     const theme = useStore(s => themeKeyOf(s.theme, s.themeTint));
     const accentColor = useStore(s => s.accentColor);
@@ -733,7 +740,7 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
     const addToast = useStore(s => s.addToast);
     const [off, setOff] = useState<Set<Kind>>(new Set());
     const [anyModel, setAnyModel] = useState(true);
-    // What the any-model switch shows right now, read when a queued kinds write
+    // What the small-models switch stands for right now (true = every model), read when a queued kinds write
     // runs: a press on that switch after the kind's press must not be undone by
     // a write that captured the old position.
     const anyNow = useRef(true);
@@ -753,19 +760,19 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
     // its arrival again. Off is not an event: the card greys out and that is all.
     const [reveal, setReveal] = useState<Partial<Record<Kind, number>>>({});
 
-    // The sample IS the description: a card that draws a flowchart does not
-    // also need "Flowcharts, mind maps…" under its name. A line stays only
-    // where it says what the picture cannot, which is what a kind costs.
-    const NAMES: Record<Kind, { title: string; blurb?: string }> = {
-        mermaid: { title: tr("Diagrams") },
-        'vega-lite': { title: tr("Charts") },
-        plot: { title: tr("Function graphs") },
-        smiles: { title: tr("Molecules") },
-        drill: { title: tr("Practice drills"), blurb: tr("A quick prompt-and-answer game.") },
-        animation: { title: tr("Animations"), blurb: tr("Moves over time; drawn by a second AI pass.") },
-        p5: { title: tr("Simulations"), blurb: tr("Live behaviour: flocking, diffusion, random walks.") },
-        scene3d: { title: tr("3D models"), blurb: tr("Solid shapes a learner can turn and view from each side.") },
-        widget: { title: tr("Interactive widgets"), blurb: tr("Built by a second AI pass, kept once built.") },
+    // One short line each, all the same shape: what the kind is FOR. The picture
+    // cannot say what parts a chart from a function graph, or an animation from
+    // a simulation; how it is made is nothing a learner chooses by.
+    const NAMES: Record<Kind, { title: string; blurb: string }> = {
+        mermaid: { title: tr("Diagrams"), blurb: tr("Steps, and how things connect") },
+        'vega-lite': { title: tr("Charts"), blurb: tr("Numbers side by side") },
+        plot: { title: tr("Function graphs"), blurb: tr("A formula drawn as a curve") },
+        smiles: { title: tr("Molecules"), blurb: tr("How atoms are joined") },
+        drill: { title: tr("Practice drills"), blurb: tr("Quick questions, one after another") },
+        animation: { title: tr("Animations"), blurb: tr("One process, step by step") },
+        p5: { title: tr("Simulations"), blurb: tr("Many parts moving by simple rules") },
+        scene3d: { title: tr("3D models"), blurb: tr("Shapes you can turn around") },
+        widget: { title: tr("Interactive widgets"), blurb: tr("Sliders and buttons to try things out") },
     };
 
     const load = useCallback(async () => {
@@ -838,83 +845,100 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
         }
     };
 
+    const isLarge = drawsHardVisuals(model);
+    // The size check is on and leaves the model in use out.
+    const blocked = loaded && !anyModel && !!model && isLarge !== true;
+    const named = { model: isolate(model) };
+    const verdict = !model ? null
+        : isLarge ? tr("Yours, {{model}}, is large enough.", named)
+        : blocked
+            ? (isLarge === false ? tr("Off now, because {{model}} is small.", named) : tr("Off now, because {{model}} does not show its size.", named))
+            : (isLarge === false ? tr("Yours, {{model}}, is small.", named) : tr("Yours, {{model}}, does not show its size.", named));
+
+    const item = (spec: KindSpec) => {
+        const skipped = !!spec.heavy && blocked;
+        const enabled = !off.has(spec.id) && !skipped;
+        const name = NAMES[spec.id];
+        return (
+            // The whole row or card is the switch, sample included. The label
+            // wraps everything and the sample is `pointer-events-none`,
+            // so a press on the picture (or on a sketch's iframe) goes
+            // through to the label. `htmlFor` is not optional with it:
+            // a label with no `for` takes the FIRST labelable
+            // descendant, and the drill sample is itself a button.
+            //
+            // `select-none`: two presses are a normal thing to do (off,
+            // then on to watch the sample play), and a double click on
+            // a label selects the word under it.
+            <label
+                key={spec.id}
+                htmlFor={`visual-kind-${spec.id}`}
+                className={cx('select-none', !skipped && 'cursor-pointer', large
+                    ? cx(TILE, 'grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-start gap-x-3 overflow-hidden transition-shadow', !skipped && 'can-hover:hover:ring-2 can-hover:hover:ring-accent/40', enabled ? 'border-line' : 'border-dashed border-control')
+                    : 'flex items-center gap-3 px-gutter py-row')}
+            >
+                {/* With large text the name goes under its sample
+                    rather than being broken in the middle. */}
+                <span className={large ? 'contents' : 'flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2'}>
+                {/* A card shows the sample at full size; a row shows it
+                    small, drawn at its full size and scaled: the words in
+                    it are part of the picture. The box takes the ground a
+                    sandboxed frame paints, or it shows round the frame. */}
+                <span className={cx('pointer-events-none relative block overflow-hidden border-line', large ? 'col-span-2 border-b' : 'h-[3.75rem] w-24 shrink-0 rounded-lg border', !large && !enabled && 'border-dashed')} style={{ background: palette.bg }}>
+                    <span className={large ? 'block' : 'absolute start-0 top-0 block w-64 origin-top-left rtl:origin-top-right'} style={large ? undefined : { transform: `scale(${THUMB_SCALE})` }}>
+                        {spec.sample == null
+                            ? <WidgetMock muted={!enabled} play={active && enabled && !reducedMotion()} reveal={reveal.widget ?? 0} />
+                            : spec.id === 'drill'
+                                ? <DrillMock code={spec.sample} muted={!enabled} reveal={reveal.drill ?? 0} />
+                                : <Sample kind={spec.id} code={spec.sample} muted={!enabled} reveal={reveal[spec.id] ?? 0} large={large} room={boxWidth} />}
+                    </span>
+                </span>
+                <span className={large ? 'min-w-0 py-row ps-gutter' : 'min-w-[7.5rem] flex-1'}>
+                    <span className="block hyphens-auto break-words text-body font-medium text-strong">{name.title}</span>
+                    <span id={`visual-kind-${spec.id}-what`} className="block text-help text-muted">{name.blurb}</span>
+                </span>
+                </span>
+                <Switch
+                    id={`visual-kind-${spec.id}`}
+                    label={name.title}
+                    describedBy={`visual-kind-${spec.id}-what${spec.heavy ? ' visual-skip-small-why' : ''}`}
+                    checked={enabled}
+                    disabled={!loaded || skipped}
+                    onChange={() => toggle(spec.id)}
+                    className={large ? 'me-gutter mt-row' : undefined}
+                />
+            </label>
+        );
+    };
+
     return (
         <div ref={boxRef}>
-            <ListSection tiles={large} intro={tr("What the tutor may draw. Switching a kind off keeps anything already drawn.")}>
-                {samples.map(spec => {
-                    const enabled = !off.has(spec.id);
-                    const name = NAMES[spec.id];
-                    return (
-                        // The whole row or card is the switch, sample included. The label
-                        // wraps everything and the sample is `pointer-events-none`,
-                        // so a press on the picture (or on a sketch's iframe) goes
-                        // through to the label. `htmlFor` is not optional with it:
-                        // a label with no `for` takes the FIRST labelable
-                        // descendant, and the drill sample is itself a button.
-                        //
-                        // `select-none`: two presses are a normal thing to do (off,
-                        // then on to watch the sample play), and a double click on
-                        // a label selects the word under it.
-                        <label
-                            key={spec.id}
-                            htmlFor={`visual-kind-${spec.id}`}
-                            className={cx('cursor-pointer select-none', large
-                                ? cx(TILE, 'grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-start gap-x-3 overflow-hidden transition-shadow can-hover:hover:ring-2 can-hover:hover:ring-accent/40', enabled ? 'border-line' : 'border-dashed border-control')
-                                : 'flex items-center gap-3 px-gutter py-row')}
-                        >
-                            {/* With large text the name goes under its sample
-                                rather than being broken in the middle. */}
-                            <span className={large ? 'contents' : 'flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2'}>
-                            {/* A card shows the sample at full size; a row shows it
-                                small, drawn at its full size and scaled: the words in
-                                it are part of the picture. The box takes the ground a
-                                sandboxed frame paints, or it shows round the frame. */}
-                            <span className={cx('pointer-events-none relative block overflow-hidden border-line', large ? 'col-span-2 border-b' : 'h-[3.75rem] w-24 shrink-0 rounded-lg border', !large && !enabled && 'border-dashed')} style={{ background: palette.bg }}>
-                                <span className={large ? 'block' : 'absolute start-0 top-0 block w-64 origin-top-left rtl:origin-top-right'} style={large ? undefined : { transform: `scale(${THUMB_SCALE})` }}>
-                                    {spec.sample == null
-                                        ? <WidgetMock muted={!enabled} play={active && enabled && !reducedMotion()} reveal={reveal.widget ?? 0} />
-                                        : spec.id === 'drill'
-                                            ? <DrillMock code={spec.sample} muted={!enabled} reveal={reveal.drill ?? 0} />
-                                            : <Sample kind={spec.id} code={spec.sample} muted={!enabled} reveal={reveal[spec.id] ?? 0} large={large} room={boxWidth} />}
-                                </span>
-                            </span>
-                            <span className={large ? 'min-w-0 py-row ps-gutter' : 'min-w-[7.5rem] flex-1'}>
-                                <span className="block hyphens-auto break-words text-body font-medium text-strong">{name.title}</span>
-                                <span id={`visual-kind-${spec.id}-what`} className="block">
-                                    {name.blurb && <span className="block text-help text-muted">{name.blurb}</span>}
-                                    {spec.heavy && <span className="mt-1 inline-block rounded bg-fill px-1.5 py-0.5 text-xs font-medium text-secondary">{tr("needs a capable model")}</span>}
-                                </span>
-                            </span>
-                            </span>
-                            <Switch
-                                id={`visual-kind-${spec.id}`}
-                                label={name.title}
-                                describedBy={name.blurb || spec.heavy ? `visual-kind-${spec.id}-what` : undefined}
-                                checked={enabled}
-                                disabled={!loaded}
-                                onChange={() => toggle(spec.id)}
-                                className={large ? 'me-gutter mt-row' : undefined}
-                            />
-                        </label>
-                    );
-                })}
+            <ListSection tiles={large} intro={tr("Choose what the tutor may show you. Turning one off keeps what you already have.")}>
+                {samples.filter(spec => !spec.heavy).map(item)}
             </ListSection>
-            <ListSection>
+            {/* The switch comes before what it governs. It is shown the other way
+                round from what is stored: ON is the size check ('auto'), OFF
+                offers the three to every model ('full'). Off is the start, and a
+                switch that adds a rule reads as one. */}
+            <ListSection className="mb-3" heading={tr("Hard for small models")}>
                 <SettingRow
-                    label={tr("Offer simulations and widgets to any model")}
-                    htmlFor="visual-any-model"
-                    hint={<span id="visual-any-model-why">{tr("Turn off for a small local model. Off, only a model named 14B or larger gets them, so most hosted models lose them too.")}</span>}
+                    label={tr("Skip these with small models")}
+                    htmlFor="visual-skip-small"
+                    hint={<span id="visual-skip-small-why">{tr("Small means under 14B.")}{verdict && <> {verdict}</>}</span>}
                     control={
                         <Switch
-                            id="visual-any-model"
-                            checked={anyModel}
+                            id="visual-skip-small"
+                            checked={!anyModel}
                             disabled={!loaded}
-                            onChange={v => void toggleAnyModel(v)}
-                            label={tr("Offer simulations and widgets to any model")}
-                            describedBy="visual-any-model-why"
+                            onChange={v => void toggleAnyModel(!v)}
+                            label={tr("Skip these with small models")}
+                            describedBy="visual-skip-small-why"
                         />
                     }
                 />
+            </ListSection>
+            <ListSection tiles={large}>
+                {samples.filter(spec => spec.heavy).map(item)}
             </ListSection>
         </div>
     );
