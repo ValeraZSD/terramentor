@@ -228,7 +228,10 @@ check('server/sandboxFrame.js names the shell, its policy and its document',
     process.env.DB_PATH = join(scratch, 'gate.db');
     process.env.VAULT_ROOT = join(scratch, 'vault');
     const { createApp } = await import(pathToFileURL(join(root, 'server/app.js')).href);
-    const srv = createApp().listen(0, '127.0.0.1');
+    const app = createApp();
+    // Where no build is on the disk, nothing answers for a file of it, and Express's own 404 brings a policy of its own.
+    app.use((_req, res) => { res.status(404).end(); });
+    const srv = app.listen(0, '127.0.0.1');
     await new Promise((r) => srv.once('listening', r));
     const fetchIt = (path) => new Promise((ok, no) => get({ host: '127.0.0.1', port: srv.address().port, path, agent: false }, (r) => {
         let body = ''; r.setEncoding('utf8'); r.on('data', (c) => { body += c; }); r.on('end', () => ok({ status: r.statusCode, headers: r.headers, body }));
@@ -236,7 +239,7 @@ check('server/sandboxFrame.js names the shell, its policy and its document',
     const page = await fetchIt('/api/build');
     const shell = await fetchIt('/sandbox.html');
     const { ENGINE_NAME, WASM_NAME } = await import(pathToFileURL(join(root, 'tools/vite-plugin-engine.mjs')).href);
-    // By its name alone, so also where no build is on the disk.
+    // By its name alone: no such file is there.
     const engine = await fetchIt(`/assets/${ENGINE_NAME}-0123456789.js`);
     const others = await Promise.all([`/assets/${WASM_NAME}-0123456789.wasm`, `/assets/${ENGINE_NAME}-0123456789.html`, `/assets/${ENGINE_NAME}-0123456789.js/x`, `/x/assets/${ENGINE_NAME}-0123456789.js`, '/assets/index-abc.js'].map(fetchIt));
     await new Promise((r) => srv.close(r));
