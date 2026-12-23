@@ -600,7 +600,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                     : reviewedLine
                             }
                         </p>
-                        {waits && <KeptNote many={waits === 'ratings'} className="mt-3 justify-center" />}
+                        {waits && <KeptNote many={waits === 'ratings'} centred className="mt-3" />}
                     </div>
 
                     {totalReviewed > 0 && (
@@ -946,7 +946,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             the ratings answer. While ratings of this session
                             wait to be sent it says so, before the flip too:
                             the footer keeps its height as the card turns. */}
-                        {waits ? <KeptNote many={waits === 'ratings'} className="justify-center" /> : (
+                        {waits ? <KeptNote many={waits === 'ratings'} centred /> : (
                             <p className="text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
                                 {queue.flipped ? t("How well did you know this?") : ' '}
                             </p>

@@ -50,14 +50,17 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * That the computer cannot be reached is the line above's to say.
  * `many`: ratings of a review session, where it stands under the next card and
  * speaks of those before it.
+ * `centred`: under centred lines. The icon is then part of the first line: a
+ * column of its own would leave the text, which fills the row on a phone,
+ * looking left-aligned.
  */
-export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
+export function KeptNote({ many = false, centred = false, className = '' }: { many?: boolean; centred?: boolean; className?: string }) {
     const { t } = useTranslation();
     const mustStay = useMustStay();
     const Icon = mustStay ? AlertTriangle : CloudUpload;
     return (
-        <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm ${mustStay ? 'text-warning' : 'text-secondary'} ${className}`}>
-            <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+        <p data-kept-note role="status" className={`text-sm ${centred ? 'text-center text-balance' : 'flex items-start gap-1.5 text-pretty'} ${mustStay ? 'text-warning' : 'text-secondary'} ${className}`}>
+            <Icon className={`w-4 h-4 ${centred ? 'inline-block me-1.5 -mt-0.5' : 'mt-0.5 shrink-0'}`} aria-hidden="true" />
             <span className="min-w-0">
                 {mustStay ? (many ? t("Your ratings aren't saved yet. Keep this page open.") : t("Not saved yet. Keep this page open until it is."))
                     : many ? t("Ratings kept on this device. You can close this page. They will be sent when you next open the app here.")

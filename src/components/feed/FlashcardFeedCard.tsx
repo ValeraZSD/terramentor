@@ -329,7 +329,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     )}
                 </div>
             )}
-            {done && !holds && waits && <KeptNote className="mt-2 justify-center" />}
+            {done && !holds && waits && <KeptNote centred className="mt-2" />}
             {editing && (
                 <FlashcardEditor
                     card={fc}
