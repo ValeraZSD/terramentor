@@ -24,7 +24,7 @@ const app = routeTable('feed');
 const FEED_LIMIT_MAX = 30;
 // 'practice' is consumed by the paper grading endpoints; it stays listed so a
 // client calling /consume with it is not rejected.
-const FEED_CARD_KINDS = new Set(['lesson', 'question', 'recall', 'practice']);
+const FEED_CARD_KINDS = new Set(['lesson', 'question', 'recall', 'reask', 'practice']);
 
 /** Is this topic finished or skipped? */
 function topicClosed(nodeId) {
@@ -156,6 +156,9 @@ app.post('/api/feed/consume', (req, res) => {
         }
         if ((kind === 'question' || kind === 'recall') && !Number.isInteger(nodeId)) {
             return res.status(400).json(apiError('nodeId is required for question/recall cards'));
+        }
+        if (kind === 'reask' && !Number.isInteger(feedItemId)) {
+            return res.status(400).json(apiError('feedItemId is required for reask cards'));
         }
         const attemptId = readAttemptId(req.body?.attemptId);
         if (attemptId === undefined) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));

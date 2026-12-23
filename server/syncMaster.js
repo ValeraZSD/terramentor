@@ -41,13 +41,15 @@
 import { randomUUID } from 'node:crypto';
 import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
-import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
+import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { settingTravels, settingsKept } from './extension.js';
 import { deviceId, enableSync } from './syncChanges.js';
 import { SEED_COLUMNS, claimWritten, evidenceWritten, takeSeeds } from './syncMastery.js';
 import {
     DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
     readRow, readableTime, timeMs, wireContext, writeRow,
 } from './syncWire.js';
+import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
 import {
     MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
 } from './syncProtocol.js';
@@ -239,7 +241,8 @@ export function checkTrade(db, req) {
  * `restored` is true when the desktop's newest known pair (number and
  * change uuid) is not in this log: the master came back from a backup, so the
  * desktop must send its whole library for a compare instead of trusting its
- * last number.
+ * last number. `settingsKept` names the library settings this deployment keeps
+ * to itself (extension.js): the desktop keeps its own values of those.
  */
 export function masterHello(db, req, { now = Date.now() } = {}) {
     const bad = checkTrade(db, req);
@@ -255,6 +258,7 @@ export function masterHello(db, req, { now = Date.now() } = {}) {
         return {
             protocol: WIRE_PROTOCOL, master: deviceId(db), clock: now,
             clockOff: clock == null ? null : clock - now, head: headPair(ctx), restored,
+            settingsKept: settingsKept(),
         };
     })();
 }
@@ -277,6 +281,8 @@ export function masterPull(db, req, { now = Date.now() } = {}) {
         const rows = [];
         let bytes = 0, through = after;
         for (const h of heads) {
+            // Not sent, and not said to be gone: each computer keeps its own.
+            if (h.tbl === 'settings' && !settingTravels(h.row_key)) { through = h.seq; continue; }
             const w = h.gone ? null : encodeByKey(ctx, h.tbl, h.row_key);
             const row = w ? { s: h.seq, t: h.tbl, k: h.row_key, v: w.v } : { s: h.seq, t: h.tbl, k: h.row_key, gone: true };
             const size = JSON.stringify(row).length;
@@ -313,6 +319,7 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
     if (req.request != null && !isUuid(req.request)) return { refused: 'bad_value', detail: 'a request id is a lowercase uuid' };
     // A master made before the tables: made here.
     db.exec(COUNTED_SQL + REQUESTS_SQL);
+    ensureUnnamed(db);
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
         if (req.request != null) {
@@ -322,20 +329,26 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
         }
         numberOwnChanges(ctx, now);
         const answers = new Array(req.lines.length);
-        let pending = req.lines.map((_, i) => i);
-        for (;;) {
-            const again = [];
-            for (const i of pending) {
-                const a = judge(ctx, req.device, req.lines[i], now, false);
-                if (a) answers[i] = a; else again.push(i);
+        const judgeAll = () => {
+            let pending = req.lines.map((_, i) => i);
+            for (;;) {
+                const again = [];
+                for (const i of pending) {
+                    const a = judge(ctx, req.device, req.lines[i], now, false);
+                    if (a) answers[i] = a; else again.push(i);
+                }
+                if (!again.length) break;
+                if (again.length === pending.length) {
+                    for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
+                    break;
+                }
+                pending = again;
             }
-            if (!again.length) break;
-            if (again.length === pending.length) {
-                for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
-                break;
-            }
-            pending = again;
-        }
+        };
+        // A removal, or a change to a row that names a file, can leave a file
+        // no row names; a new row cannot, and a first upload is all new rows.
+        const mayUnname = req.lines.some(l => l?.g === GONE_LINE || (namesFiles(l?.t) && isUuid(l.k) && rowExists(ctx, l.t, l.k)));
+        if (mayUnname) notingUnnamed(db, now, judgeAll); else judgeAll();
         fault?.('judged');
         const answer = { answers, head: headPair(ctx) };
         if (req.request != null) {
@@ -701,8 +714,9 @@ function judge(ctx, device, line, now, final) {
     if (typeof k !== 'string' || (t === 'settings' ? !/^[A-Za-z0-9_-]{1,200}$/.test(k) : !isUuid(k))) {
         return refusedAnswer(ctx, null, null, 'bad_value', null, 'a row is named by a lowercase uuid');
     }
-    // A setting that stays on its computer is neither written nor removed here.
-    if (t === 'settings' && settingScope(k) !== 'library') return refusedAnswer(ctx, t, k, 'unknown_column', 'key', `${k} stays on its computer`);
+    // A setting that stays on its computer, or that this deployment keeps to
+    // itself, is neither written nor removed here.
+    if (t === 'settings' && !settingTravels(k)) return refusedAnswer(ctx, t, k, 'unknown_column', 'key', `${k} stays on its computer`);
     if (!groupsOf(t).includes(g)) return refusedAnswer(ctx, t, k, 'bad_value', null, `not a group of ${t}`);
     if (line.base != null && !(Number.isSafeInteger(line.base) && line.base >= 0)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a base is a number');
     if (!readableTime(line.at)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'when the edit was made');

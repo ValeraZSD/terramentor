@@ -17,13 +17,14 @@
 //
 // No database import: the gates and a server both hand in their connection.
 
-import { existsSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { NEW_LINE } from './syncTables.js';
-import { settingScope } from './settingsSchema.js';
+import { settingTravels } from './extension.js';
 import { quietly, syncIsOn } from './syncChanges.js';
-import { forgetFileMarks, namedFiles } from './syncFiles.js';
+import { forgetFileMarks } from './syncFiles.js';
+import { FILE_ROWS, keyOf, namedFiles } from './storedFiles.js';
 import { WIRE_TABLES } from './syncWire.js';
 import { isMaster } from './syncMaster.js';
 import { scrubLibraryCopy } from './secrets.js';
@@ -127,29 +128,77 @@ export function libraryBytes(db) {
 }
 
 /**
- * The media files the backups in `dir` name: the orphan sweep (ankiImport.js
- * `sweepOrphanMedia`) keeps them, so a library put back from one has
- * its cards' pictures and sounds. A backup that cannot be read names none.
+ * The stored files the backups in `dir` name, by store: a library put back
+ * from one has its originals, pictures and sounds. `unreadable` counts the
+ * backups that could not be read to say: they may name any file, so a caller
+ * that deletes (syncFreed.js, ankiImport.js `sweepOrphanMedia`) deletes none.
  */
-export function backupMediaHashes(dir) {
-    const hashes = new Set();
+export function savedLibraryFiles(dir) {
+    const out = { vault: new Set(), media: new Set(), unreadable: 0 };
     let names = [];
-    try { names = readdirSync(dir); } catch { return hashes; }
+    try { names = readdirSync(dir); } catch (err) { if (err?.code !== 'ENOENT') out.unreadable++; return out; }
     for (const f of names) {
         if (!BACKUP_FILE.test(f) || f.endsWith('.partial')) continue;
         let copy = null;
+        let whole = true;
         try {
-            copy = new Database(join(dir, f), { readonly: true, fileMustExist: true });
-            for (const h of copy.prepare('SELECT DISTINCT hash FROM media_files').pluck().all()) hashes.add(h);
-        } catch { /* no media table, or not a library: it names nothing */ } finally { copy?.close(); }
+            copy = new Database(join(dir, f), { readonly: true, fileMustExist: true, timeout: 500 });
+            copy.prepare('SELECT 1 FROM sqlite_master').get(); // one held by another program fails here, once
+            for (const [store, rows] of Object.entries(FILE_ROWS)) {
+                for (const [table, column] of rows) {
+                    // Each on its own: a damaged table hides its own names only.
+                    try {
+                        if (!copy.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column)) continue;
+                        for (const h of copy.prepare(`SELECT DISTINCT ${column} FROM ${table} WHERE ${column} IS NOT NULL`).pluck().iterate()) out[store].add(h); /* with deleted */
+                    } catch { whole = false; }
+                }
+            }
+        } catch { whole = false; } finally { copy?.close(); }
+        if (!whole) out.unreadable++;
     }
-    return hashes;
+    return out;
+}
+
+/** How long a backup that could not be read is taken at its word: it may only have been held open. */
+const UNREADABLE_MS = 60_000;
+
+/**
+ * `savedLibraryFiles` for a caller that asks again and again about a few
+ * files: reading the backups of a large library takes a second, and they never
+ * change once written. Returns `(files) => { vault, media, unreadable }`, true
+ * for the files asked about only. The backups are read again when one came,
+ * went or changed, when a file is asked about for the first time, and a minute
+ * after one could not be read. Only the answers are remembered, never all the
+ * names.
+ */
+export function savedLibraryReader(dir, { read = savedLibraryFiles, clock = () => performance.now() } = {}) {
+    let last = null;
+    const signature = () => {
+        try {
+            return readdirSync(dir).filter(f => BACKUP_FILE.test(f) && !f.endsWith('.partial')).sort()
+                .map(f => { const { size, mtimeMs } = statSync(join(dir, f)); return `${f} ${size} ${mtimeMs}`; }).join('\n');
+        } catch { return null; } // one went meanwhile, or the folder cannot be listed: nothing to remember by
+    };
+    return (files) => {
+        const sig = signature();
+        const known = last && sig !== null && last.sig === sig && files.every(f => last.asked.has(keyOf(f.store, f.hash)))
+            && !(last.unreadable && clock() - last.at > UNREADABLE_MS);
+        if (!known) {
+            const all = read(dir);
+            last = { sig, at: clock(), asked: new Set(), vault: new Set(), media: new Set(), unreadable: all.unreadable };
+            for (const { store, hash } of files) {
+                last.asked.add(keyOf(store, hash));
+                if (all[store].has(hash)) last[store].add(hash);
+            }
+        }
+        return last;
+    };
 }
 
 /**
  * Remove every row that travels, quietly (nothing goes on the change list):
  * courses, topics, cards, history, the library's own settings. What never
- * travels stays (this computer's settings, model set-up, sign-ins, chats until
+ * travels stays (this computer's settings, those the deployment keeps to itself, model set-up, sign-ins, chats until
  * they travel); rows that hang off removed ones go with them by their foreign
  * keys. Stored files stay on disk (the backup names them).
  */
@@ -161,7 +210,7 @@ export function emptyLibrary(db) {
         for (const t of [...WIRE_TABLES].reverse()) {
             if (t === 'settings') {
                 for (const k of settingKeys.all()) {
-                    if (settingScope(k) === 'library') removeSetting.run(k);
+                    if (settingTravels(k)) removeSetting.run(k);
                 }
                 continue;
             }

@@ -56,6 +56,7 @@ const { enableSync } = await import(B + 'syncChanges.js');
 const { enableMaster, masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
 const { syncRound } = await import(B + 'syncDevice.js');
 const { fileRound, masterFileGet, masterFilePut, masterFiles, namedFiles } = await import(B + 'syncFiles.js');
+const { freeUnnamed, unnamedFiles } = await import(B + 'syncFreed.js');
 const { WIRE_TABLES, encodeTable, wireContext } = await import(B + 'syncWire.js');
 const { PROJECT_SETTING_PREFIXES } = await import(B + 'settingsSchema.js');
 const { claimStep, foldObservation, practiceCeiling, ratesOf, replayEvidence } = await import(B + 'masteryFold.js');
@@ -229,6 +230,7 @@ export class MemoryStore {
     clone() { return new MemoryStore(new Map(this.files)); }
     put(buf) { const hash = sha256(buf); if (!this.files.has(hash)) this.files.set(hash, Buffer.from(buf)); return { hash, size: buf.length }; }
     exists(hash) { return this.files.has(hash); }
+    remove(hash) { this.files.delete(hash); return true; }
     size(hash) { return this.files.get(hash)?.length ?? null; }
     readBuffer(hash) { return this.files.get(hash); }
     readRange(hash, offset, length) { return this.files.get(hash).subarray(offset, offset + length); }
@@ -366,7 +368,9 @@ export const MOVES = {
     newOriginal(c) {
         const n = c.pick('SELECT id, project_id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
         if (!n) return false;
-        const { hash, size } = c.stores.vault.put(Buffer.from(`%PDF-1.7\n${word(c.sim.rng)} ${c.sim.rng.int(1e9)}`));
+        // Often a file somebody added before, here or on another copy: one file, several rows.
+        const again = c.sim.rng.chance(0.5);
+        const { hash, size } = c.stores.vault.put(Buffer.from(again ? `%PDF-1.7\nthe syllabus ${c.sim.rng.int(3)}` : `%PDF-1.7\n${word(c.sim.rng)} ${c.sim.rng.int(1e9)}`));
         c.run("INSERT INTO documents (uuid, node_id, project_id, title, content, file_type, file_hash, file_size, status, created_at) VALUES (?, ?, ?, ?, 'text', 'pdf', ?, ?, 'ready', ?)",
             c.made('documents', c.sim.rng.uuid()), n.id, n.project_id, `Notes ${word(c.sim.rng)}`, hash, size, c.iso());
         return true;
@@ -536,9 +540,9 @@ export const MOVES = {
 
 const WEIGHTS = [
     ['newCourse', 2], ['newTopic', 6], ['newCard', 6], ['newLink', 2], ['editCourse', 2], ['editTopic', 6], ['editCard', 5],
-    ['progress', 3], ['moveTopic', 5], ['moveCard', 2], ['softDelete', 4], ['restore', 3], ['purge', 2], ['rate', 4],
+    ['progress', 3], ['moveTopic', 5], ['moveCard', 2], ['softDelete', 4], ['restore', 3], ['purge', 5], ['rate', 4],
     ['undo', 2], ['cards', 3], ['answer', 3], ['claim', 2], ['seed', 2], ['reportAnswer', 1], ['setting', 3], ['studyTime', 3],
-    ['newPicture', 2], ['newOriginal', 1],
+    ['newPicture', 2], ['newOriginal', 5],
 ];
 const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
 
@@ -570,11 +574,18 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     const noteGone = () => {
         for (const k of master.db.prepare("SELECT row_key FROM sync_log WHERE grp = 'gone'").pluck().iterate()) sim.goneEver.add(k);
     };
+    // The files of rows removed for good go, as they do on the site after a push
+    // and on a desktop after a whole round.
+    const free = (c, opts = {}) => { counts.freed = (counts.freed ?? 0) + freeUnnamed(c.db, c.stores, { now: c.time(), ...opts }).files; };
     const transport = (fault) => ({
         hello: (req) => masterHello(master.db, req, { now: sim.now }),
-        push: (req) => masterPush(master.db, req, {
-            now: sim.now, fault: fault === 'master' ? () => { throw new Fault('the master fell over before it committed'); } : null,
-        }),
+        push: (req) => {
+            const out = masterPush(master.db, req, {
+                now: sim.now, fault: fault === 'master' ? () => { throw new Fault('the master fell over before it committed'); } : null,
+            });
+            free(master, { rounds: false });
+            return out;
+        },
         pull: (req) => masterPull(master.db, req, { now: sim.now }),
         files: (req) => masterFiles(master.db, master.stores, req, { now: sim.now }),
         put: (req, bytes) => masterFilePut(master.db, master.stores, req, bytes),
@@ -601,6 +612,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             const f = await fileRound(d.db, d.stores, transport(null), { now: d.time() });
             if (f.paused) problems.push(`${d.name} files paused: ${JSON.stringify(f.paused)}`);
             counts.files = (counts.files ?? 0) + f.sent + f.fetched;
+            free(d);
             return { ...r, files: f.sent + f.fetched, filesWaiting: f.waiting };
         } catch (e) {
             if (!(e instanceof Fault)) throw e;
@@ -682,6 +694,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     const lines = (c) => c.db.prepare(`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_TABLES.map(t => `'${t}'`).join(',')})`).pluck().get();
     for (const c of copies) {
         if (lines(c)) problems.push(`${c.name}: ${lines(c)} change lines left`);
+        if (c === master && unnamedFiles(c.db).length) problems.push(`${c.name}: ${unnamedFiles(c.db).length} files no row names were not freed`);
         if (c !== master && c.db.prepare('SELECT COUNT(*) FROM sync_inbox').pluck().get()) problems.push(`${c.name}: rows left in its inbox`);
         problems.push(...whole(c));
     }
@@ -805,7 +818,7 @@ export function whole(c) {
 
 /** Run seeds from `first` until `seeds` are done or `untilMs` passes; returns the tally. */
 export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, untilMs = Infinity, log = () => {} } = {}) {
-    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, estimateChecks: 0, files: 0, copies: 0, failed: [] };
+    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, estimateChecks: 0, files: 0, freed: 0, copies: 0, failed: [] };
     const kinds = {}, reasons = {};
     for (let s = first; s < first + seeds && Date.now() < untilMs; s++) {
         let r;
@@ -819,7 +832,7 @@ export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, u
             continue;
         }
         total.seeds++;
-        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows', 'estimateChecks', 'files']) total[k] += r.counts[k] ?? 0;
+        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows', 'estimateChecks', 'files', 'freed']) total[k] += r.counts[k] ?? 0;
         total.copies += r.copies;
         for (const [k, v] of Object.entries(r.counts)) if (MOVES[k] || k === 'race') kinds[k] = (kinds[k] || 0) + v;
         for (const [k, v] of Object.entries(r.counts.reasons || {})) reasons[k] = (reasons[k] || 0) + v;

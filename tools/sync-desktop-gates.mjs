@@ -58,7 +58,7 @@ const { createSyncDriver, CONNECTION_SECRET, HELD_RETRY_MS, LOCAL_CHANGE_WAIT_MS
 const { httpMaster, masterOrigin } = await import(B + 'syncHttp.js');
 const { syncIsOn, deviceId } = await import(B + 'syncChanges.js');
 const { isMaster, enableMaster } = await import(B + 'syncMaster.js');
-const { backupMediaHashes, backupName, librarySummary, takeBackup } = await import(B + 'syncLibrary.js');
+const { savedLibraryFiles, backupName, librarySummary, takeBackup } = await import(B + 'syncLibrary.js');
 const { sweepOrphanMedia } = await import(B + 'ankiImport.js');
 const { DECLARATION_DIGESTS, WIRE_PROTOCOL } = await import(B + 'syncWire.js');
 const { addDevice, deviceForToken, listDevices, removeDevice } = await import(B + 'devices.js');
@@ -1020,10 +1020,20 @@ const E = desktop('E');
     // The replaced library had a picture (the plan section's file): the
     // backup names it, so the orphan sweep keeps it for a library put back.
     const { mediaStorage } = await import(B + 'vaultStorage.js');
-    const named = [...backupMediaHashes(join(scratch, 'master'))];
+    const named = [...savedLibraryFiles(join(scratch, 'master')).media];
     const unnamedNow = named.filter(h => !masterDb.prepare('SELECT 1 FROM media_files WHERE hash = ?').get(h));
     sweepOrphanMedia({ allowEmpty: true });
     check('media only the backup names survive the orphan sweep', [unnamedNow.length > 0, unnamedNow.every(h => mediaStorage.exists(h))], [true, true]);
+
+    // A backup that cannot be read (damaged, or held by another program) may name any of them.
+    const stray = mediaStorage.put(Buffer.from('a picture no row and no readable backup names')).hash;
+    const damaged = join(scratch, 'master', backupName(Date.now() - 86_400_000));
+    writeFileSync(damaged, 'not a library');
+    sweepOrphanMedia({ allowEmpty: true });
+    check('a backup that cannot be read may name any media: the orphan sweep deletes none', mediaStorage.exists(stray), true);
+    rmSync(damaged);
+    sweepOrphanMedia({ allowEmpty: true });
+    check('...until that backup is gone', mediaStorage.exists(stray), false);
 }
 
 // ============================================================================
