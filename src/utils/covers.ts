@@ -1,3 +1,4 @@
+import type { PhotoCreditFields } from '../types';
 import { coverState as stateOf, nameOfCover, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
 
 /**
@@ -36,13 +37,41 @@ export function cardRows<C extends { id: number; covers?: string | null; cover_s
     return rows;
 }
 
-/** A picture chosen for new cards, not sent yet. `src` is an object URL, `w` and `h` its size. */
-export interface NewPicture { src: string; blob: Blob; name: string; w: number; h: number }
+/** A picture chosen for new cards, not sent yet. `src` is an object URL, `w` and `h` its size; `credit`: one found in an archive. */
+export interface NewPicture { src: string; blob: Blob; name: string; w: number; h: number; credit?: PhotoCreditFields }
 /** The largest picture the server takes (`COVER_PICTURE_BYTES`). */
 export const MAX_PICTURE_BYTES = 12 * 1024 * 1024;
 
-/** A cover smaller than this on the screen was a press, not a drawing. */
-export const MIN_DRAWN_PX = 8;
+/** A label the app found on a picture (server/labelFinder.js): offered, never a cover until the learner takes it. */
+export interface FoundLabel { at: Box; name: string; /** False: a name read with doubt. */ sure: boolean }
+
+const areaOf = ([a, b, c, d]: Box) => Math.max(0, c - a) * Math.max(0, d - b);
+/** How much of `a` lies under `b`, from 0 to 1. */
+const shareUnder = (a: Box, b: Box) => areaOf([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]) / (areaOf(a) || 1);
+
+/** The found labels no cover lies on yet. */
+export const labelsLeft = (labels: FoundLabel[], shapes: Cover[]) => labels.filter(l => !shapes.some(s => shareUnder(l.at, s.at) > 0.5));
+
+/** The label a drawn box covers, when it covers exactly one. */
+export function labelUnder(labels: FoundLabel[], box: Box): FoundLabel | null {
+    const under = labels.filter(l => shareUnder(l.at, box) > 0.6);
+    return under.length === 1 ? under[0] : null;
+}
+
+/** The label a press at (x, y) means: the nearest one within reach, for a finger is wider than a word. Reach is in fractions too. */
+export function labelNear(labels: FoundLabel[], x: number, y: number, [rx, ry]: [number, number]): FoundLabel | null {
+    let best: FoundLabel | null = null, least = 1;
+    for (const l of labels) {
+        const off = Math.hypot(Math.max(l.at[0] - x, 0, x - l.at[2]) / rx, Math.max(l.at[1] - y, 0, y - l.at[3]) / ry);
+        if (off < least) { best = l; least = off; }
+    }
+    return best;
+}
+
+/** A drag shorter than this on the screen, both ways, was a press, not a drawing. */
+const MIN_DRAWN_PX = 8;
+/** What a drag along a line of text covers at the least: a small label's height. */
+const LINE_PX = 18;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
@@ -65,6 +94,28 @@ export function fitCover(c: Cover, [a, b, d, e]: Box): Cover {
         ...(c.points ? { points: c.points.map(([x, y]) => [at[0] + (x - c.at[0]) / w * (at[2] - at[0]), at[1] + (y - c.at[1]) / h * (at[3] - at[1])] as [number, number]) } : {}),
     };
 }
+
+/**
+ * What a drag covers, from corner to corner, or null when it was a press. `w`
+ * and `h`: the picture's size on the screen. A flat swipe along a word, as with
+ * a highlighter, covers the word: the side too thin to have been meant grows to
+ * a line of text around the swipe.
+ */
+export function drawnBox(drag: Box, w: number, h: number): Box | null {
+    const [a, b, c, d] = fitCover({ n: 1, kind: 'box', at: [0, 0, 1, 1] }, drag).at;
+    if ((c - a) * w < MIN_DRAWN_PX && (d - b) * h < MIN_DRAWN_PX) return null;
+    const grown = (from: number, to: number, side: number): [number, number] => {
+        const least = Math.min(1, LINE_PX / side);
+        if ((to - from) * side >= MIN_DRAWN_PX) return [from, to];
+        const start = clamp((from + to - least) / 2, 0, 1 - least);
+        return [start, start + least];
+    };
+    const [x0, x1] = grown(a, c, w), [y0, y1] = grown(b, d, h);
+    return [x0, y0, x1, y1];
+}
+
+/** Each part's place in the list, from 1: what the learner sees as its number. */
+export const partOrder = (shapes: Cover[]) => new Map(coverParts(shapes).map((p, i) => [p.n, i + 1]));
 
 /** The parts in the order they are read on the picture's list: one row per number. */
 export function coverParts(shapes: Cover[]): { n: number; name: string }[] {

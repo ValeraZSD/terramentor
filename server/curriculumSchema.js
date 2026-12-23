@@ -672,8 +672,8 @@ function declaredModel(value, where, warnings, field = 'generated_by', did = 'wr
 }
 
 /** The licences a kept photo may carry (server/topicPhotos.js `licenceOf`). */
-const FREE_PHOTO_LICENCE = /^(cc0\b|public domain\b|cc by(-sa)? \d(\.\d)?\b)/i;
-const NOT_FREE = /\b(nc|nd)\b/i;
+export const FREE_PHOTO_LICENCE = /^(cc0\b|public domain\b|cc by(-sa)? \d(\.\d)?\b)/i;
+export const NOT_FREE = /\b(nc|nd)\b/i;
 const MAX_PHOTOS_PER_NODE = 8;
 
 /** An https address on one of `hosts` (compared with any port), whose path

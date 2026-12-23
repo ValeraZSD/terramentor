@@ -18,13 +18,19 @@
 //      card whose question is a picture, or the covered part's name;
 //   5. a course file carries the picture, the covers and the credit, and a file
 //      without the picture never adds a card that asks nothing nor removes one;
-//   6. a card travels in sync with its covers.
+//   6. a card travels in sync with its covers;
+//   7. the page's own moves (src/utils/covers.ts): a cover stops at the
+//      picture's edge, an outline goes with its box, one picture is one row;
+//   8. a picture found in an archive (server/pictureSources.js, the archive
+//      stubbed): one of each drawing, its file through this server, its credit
+//      on every card, and no card from a picture whose licence is not free.
 
 import { mkdtempSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createCanvas } from '@napi-rs/canvas';
+import { bundleTs } from './lib/bundleTs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'cover-cards-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -297,9 +303,132 @@ section('deleting the whole picture');
     const ids = all('SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE f.cover_set = ? AND n.project_id = ?', set, project).map(r => r.id);
     const gone = await call('DELETE', `/api/covered-pictures/${ids[0]}`);
     same('every card of it goes', [gone.status, gone.body?.removed], [200, ids.length]);
-    const bin = (await call('GET', '/api/deleted')).body.items.filter(i => i.table === 'flashcards').map(i => i.id);
-    ok('…each to Recently deleted', ids.every(id => bin.includes(id)), bin);
-    ok('one brought back alone is a whole card', (await call('POST', `/api/deleted/flashcards/${ids[1]}/restore`)).status === 200 && (await call('GET', `/api/covered-pictures/${ids[1]}`)).body.cards.length === 1);
+    const listed = async () => (await call('GET', '/api/deleted')).body.items.filter(i => i.table === 'flashcards' && ids.includes(i.id));
+    const bin = await listed();
+    ok('…to Recently deleted as one entry that says how many', bin.length === 1 && bin[0].cards === ids.length && ids.length > 1, bin);
+    same('one of them brought back brings all of them', [(await call('POST', `/api/deleted/flashcards/${ids[1]}/restore`)).status, (await call('GET', `/api/covered-pictures/${ids[1]}`)).body.cards.map(c => c.id).sort(), (await listed()).length], [200, [...ids].sort(), 0]);
+
+    // Two parts taken off in one save, the others moved after it.
+    const before = (await call('GET', `/api/covered-pictures/${ids[0]}`)).body;
+    const extra = [box(before.highest + 1, 0.55, 'Extra one'), box(before.highest + 2, 0.7, 'Extra two')];
+    const edit = (shapes) => call('PUT', `/api/covered-pictures/${ids[0]}`, { shapes, hide: before.hide, heading: before.heading, note: before.note });
+    const grown = (await edit([...before.shapes, ...extra])).body;
+    const pair = grown.cards.filter(c => c.name.startsWith('Extra')).map(c => c.id);
+    await edit(before.shapes);
+    const moved = before.shapes.map(s => ({ ...s, at: [s.at[0], s.at[1], s.at[2], Math.min(1, s.at[3] + 0.05)], kind: 'box' }));
+    await edit(moved);
+    await call('POST', `/api/deleted/flashcards/${pair[0]}/restore`);
+    const joined = (await call('GET', `/api/covered-pictures/${ids[0]}`)).body;
+    const drawings = joined.cards.map(c => JSON.parse(one('SELECT covers FROM flashcards WHERE id = ?', c.id).covers).shapes);
+    ok('parts removed together come back together, onto the drawing as it is now', pair.every(id => joined.cards.some(c => c.id === id))
+        && drawings.every(d => JSON.stringify(d) === JSON.stringify(drawings[0]) && moved.every(m => d.some(s => s.n === m.n && s.at[3] === m.at[3]))), { pair, drawings });
+
+    await edit([...moved, extra[0]]);
+    same('a part removed alone goes by its own name', (await call('GET', '/api/deleted')).body.items.find(i => i.id === pair[1])?.title, 'Extra two');
+    await call('DELETE', `/api/covered-pictures/${ids[0]}`);
+    ok('removed for good as one', (await call('DELETE', `/api/deleted/flashcards/${ids[0]}`)).status === 200
+        && !one(`SELECT 1 AS x FROM flashcards WHERE id IN (${ids.join(',')})`) && !!one('SELECT 1 AS x FROM flashcards WHERE id = ?', pair[1]));
+}
+
+// ---------------------------------------------------------------------------
+section('the page: moving, stretching, listing');
+{
+    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'nameFits', 'labelsLeft', 'labelUnder', 'labelNear'] });
+    if (page) {
+        const near = (a, b) => JSON.stringify(a.flat().map(v => Math.round(v * 1e6))) === JSON.stringify(b.flat().map(v => Math.round(v * 1e6)));
+        const box = { n: 1, kind: 'box', at: [0.6, 0.1, 0.9, 0.2], name: 'Aorta' };
+        const moved = page.moveCover(box, 0.5, -0.5);
+        ok('a cover pushed past the corner stops at it, its size kept', near(moved.at, [0.7, 0, 1, 0.1]) && moved.name === 'Aorta', moved);
+        const poly = { n: 2, kind: 'polygon', at: [0.2, 0.2, 0.4, 0.6], points: [[0.2, 0.2], [0.4, 0.2], [0.3, 0.6]] };
+        ok('an outline moves with its box', near(page.moveCover(poly, 0.1, 0.1).points, [[0.3, 0.3], [0.5, 0.3], [0.4, 0.7]]));
+        const wide = page.fitCover(poly, [0.6, 0.6, 0.2, 0.2]);
+        ok('…stretches with it, also when a corner is dragged past the other', near(wide.at, [0.2, 0.2, 0.6, 0.6]) && near(wide.points, [[0.2, 0.2], [0.6, 0.2], [0.4, 0.6]]), wide);
+        same('two covers with one number are one part, named by either', page.coverParts([{ n: 3, at: [] }, { n: 1, at: [], name: 'a' }, { n: 3, at: [], name: 'b' }]), [{ n: 3, name: 'b' }, { n: 1, name: 'a' }]);
+        same('a part\'s number is its place in the list, whatever was removed', [...page.partOrder([{ n: 2, at: [] }, { n: 7, at: [] }, { n: 2, at: [] }, { n: 9, at: [] }])], [[2, 1], [7, 2], [9, 3]]);
+        same('a press draws nothing', page.drawnBox([0.5, 0.5, 0.503, 0.502], 1000, 800), null);
+        const flat = page.drawnBox([0.2, 0.5, 0.4, 0.502], 1000, 800);
+        ok('a flat swipe along a label covers a line of it', flat && near([flat[0], flat[2]], [0.2, 0.4]) && (flat[3] - flat[1]) * 800 >= 17.9 && flat[1] < 0.5 && flat[3] > 0.5, flat);
+        const aorta = { at: [0.1, 0.1, 0.2, 0.14], name: 'Aorta', sure: true }, vein = { at: [0.1, 0.16, 0.2, 0.2], name: 'Vein', sure: true };
+        same('a found label under a cover is not offered again', page.labelsLeft([aorta, vein], [{ n: 1, kind: 'box', at: [0.09, 0.09, 0.21, 0.145] }]).map(l => l.name), ['Vein']);
+        same('…and is offered while a cover only touches it', page.labelsLeft([aorta], [{ n: 1, kind: 'box', at: [0.18, 0.1, 0.4, 0.14] }]).length, 1);
+        same('a box drawn over one label takes its name', page.labelUnder([aorta, vein], [0.08, 0.09, 0.22, 0.15])?.name, 'Aorta');
+        same('…over two of them, or beside them, none', [page.labelUnder([aorta, vein], [0.08, 0.09, 0.22, 0.21]), page.labelUnder([aorta, vein], [0.5, 0.5, 0.6, 0.6])], [null, null]);
+        same('a press means the nearest label within reach', [page.labelNear([aorta, vein], 0.15, 0.147, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.15, 0.158, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.5, 0.5, [0.02, 0.02])], ['Aorta', 'Vein', null]);
+        const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
+        same('a picture is one row, where its first card stood', page.cardRows([c1, plain, other, c2]).map(r => [r.card.id, r.picture?.map(c => c.id) ?? null]), [[1, [1, 2]], [9, null], [3, [3]]]);
+        same('a name is written on a cover only where it fits', [page.nameFits('Aorta', 60, 16), page.nameFits('Aorta', 30, 16), page.nameFits('Left common carotid', 60, 30), page.nameFits('Left common carotid', 60, 50), page.nameFits('', 60, 60)], [true, false, false, true, false]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+section('a picture found in the archive');
+{
+    const { setPhotoFetchForTest } = await import(`${B}topicPhotos.js`);
+    const { forgetFound, searchWords } = await import(`${B}pictureSources.js`);
+    const page = (index, title, licence = 'CC BY-SA 4.0', artist = 'A. Author') => ({
+        index, title: `File:${title}`,
+        imageinfo: [{
+            url: `https://upload.wikimedia.org/x/${index}.png`, thumburl: `https://upload.wikimedia.org/x/t${index}.png`, thumbwidth: 960, thumbheight: 720,
+            descriptionurl: `https://commons.wikimedia.org/wiki/File:${index}`, width: 1200, height: 900, size: 90000, mime: 'image/png',
+            extmetadata: {
+                LicenseShortName: { value: licence }, ...(artist ? { Artist: { value: artist } } : {}),
+                LicenseUrl: { value: 'https://creativecommons.org/licenses/by-sa/4.0' },
+            },
+        }],
+    });
+    const asked = [];
+    let answer = () => ({ query: { pages: [page(1, 'Heart diagram-de.png'), page(2, 'Heart diagram-en.png'), page(3, 'Heart model.png'), page(4, 'Heart poster.png', 'CC BY-NC 4.0')] } });
+    setPhotoFetchForTest(async (url) => {
+        asked.push(String(url));
+        return new URL(url).hostname === 'commons.wikimedia.org'
+            ? new Response(JSON.stringify(answer()), { headers: { 'content-type': 'application/json' } })
+            : new Response(picture(), { headers: { 'content-type': 'image/png' } });
+    });
+    const find = (words) => call('POST', '/api/covered-pictures/find', { nodeId: sectionNode, words });
+    const hits = await find('heart "labels" -x');
+    same('one drawing in two languages is shown once, in the course\'s; one that is not free is not shown', hits.body?.pictures?.map(p => p.name), ['Heart diagram', 'Heart model']);
+    ok('only the archive was asked, once', asked.length === 1 && new URL(asked[0]).searchParams.get('gsrsearch').startsWith('heart labels x '), asked);
+    same('search syntax is taken out of the words', [searchWords('incategory:Hearts  a|b'), searchWords('  ')], ['Hearts a b', '']);
+    const first = hits.body?.pictures?.[0];
+    const file = await fetch(`${base}/api/covered-pictures/found/${first?.id}`);
+    ok('its file comes through this server', file.status === 200 && file.headers.get('content-type') === 'image/png' && (await file.arrayBuffer()).byteLength > 0, file.status);
+    await fetch(`${base}/api/covered-pictures/found/${first?.id}`).then(r => r.arrayBuffer());
+    ok('…and is fetched from the archive once', asked.length === 2, asked);
+
+    const drawing = { shapes: [box(1, 0.1, 'Aorta'), box(2, 0.4, 'Atrium')], heading: 'Heart' };
+    const made = await send(topic, { ...drawing, credit: first?.credit });
+    const credits = (made.body?.cards ?? []).map(c => JSON.parse(one('SELECT media FROM flashcards WHERE id = ?', c.id).media)).map(m => m?.front?.[0]?.credit);
+    ok('every card made of it carries its author, licence and page', credits.length === 2 && credits.every(c => c?.author === 'A. Author' && c.licence === 'CC BY-SA 4.0' && c.sourceUrl === 'https://commons.wikimedia.org/wiki/File:2'), { made: made.status, credits });
+    const before = one('SELECT COUNT(*) AS n FROM flashcards').n;
+    const refused = await Promise.all([
+        { ...first?.credit, licence: 'CC BY-NC 4.0' }, { ...first?.credit, author: null }, { ...first?.credit, sourceUrl: 'https://example.com/a' },
+    ].map(credit => send(topic, { ...drawing, credit })));
+    same('a credit that is not free, names no author or no archive makes no card', [...refused.map(r => r.status), one('SELECT COUNT(*) AS n FROM flashcards').n], [400, 400, 400, before]);
+
+    asked.length = 0;
+    answer = () => ({ query: { pages: [page(1, 'Heart model in Spanish.png'), page(2, 'Heart unlabeled.png'), page(3, 'Heart parts.png'), page(4, 'Heart beat.gif'), page(5, 'Spanish heart drawing-ru.png')] } });
+    same('labels nobody here can read, and pictures without any, come last', (await find('heart')).body?.pictures?.map(p => p.name), ['Heart parts', 'Heart model in Spanish', 'Spanish heart drawing-ru', 'Heart unlabeled', 'Heart beat']);
+    same('…unless the learner asked for them', (await find('unlabeled heart in Spanish')).body?.pictures?.map(p => p.name)[1], 'Heart unlabeled');
+    const byLookup = (titles, search) => () => (new URL(asked.at(-1)).searchParams.get('generator') === 'prefixsearch' ? { query: { pages: titles } } : search());
+    const tooBusy = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
+    asked.length = 0;
+    answer = byLookup([page(1, 'Heart diagram.png')], tooBusy);
+    same('a search too busy to answer finds files by the start of their name', [(await find('The heart diagram')).body?.pictures?.map(p => p.name), asked.length, new URL(asked[1]).searchParams.get('gpssearch')], [['Heart diagram'], 2, 'heart diagram']);
+    asked.length = 0;
+    let tries = 0;
+    answer = byLookup([], () => (tries++ ? { query: { pages: [page(1, 'Vulcan.png')] } } : tooBusy()));
+    same('…and is asked again when no name starts so', [(await find('Volcano diagram')).body?.pictures?.map(p => p.name), asked.length], [['Vulcan'], 3]);
+
+    same('no words is said plainly', (await find('  ')).status, 400);
+    answer = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
+    const busy = await find('heart');
+    ok('a busy archive says to try again', busy.status === 503 && /busy/.test(busy.body?.error), busy);
+    setPhotoFetchForTest(async () => { throw new Error('offline'); });
+    const off = await find('heart');
+    ok('no connection is said as such', off.status === 502 && /Could not reach/.test(off.body?.error), off);
+    forgetFound();
+    same('a picture no longer known asks for a new search', (await call('GET', `/api/covered-pictures/found/${first?.id}`)).status, 404);
+    setPhotoFetchForTest(null);
 }
 
 server.close();

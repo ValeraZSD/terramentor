@@ -124,7 +124,7 @@ section('what the pixels beside the writing say');
 // ---------------------------------------------------------------------------
 section('the models on a picture we drew');
 
-const { LABEL_FINDER, findLabels, stopLabelFinder } = await import(`${B}labelFinder.js`);
+const { LABEL_FINDER, findLabels, withoutMarks, stopLabelFinder } = await import(`${B}labelFinder.js`);
 const fixture = new URL('./fixtures/label-finder/', import.meta.url);
 const plantPng = readFileSync(new URL('plant.png', fixture));
 const plant = JSON.parse(readFileSync(new URL('plant.json', fixture), 'utf8'));
@@ -262,6 +262,9 @@ section('the route');
     same('a page that left', await left, 'AbortError');
     same('…does not hold up the next', (await ask(plantPng)).status, 200);
     same('finding keeps nothing', ['media_files', 'flashcards'].map(t => db.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get()), [0, 0]);
+
+    same('a map\'s mark is no part of the name', ['☆capital city', 'Leeuwarden 十', '0 Cocos (Keeling)', '• Breda', 'O antigen', '100 km', '−20 °C', '北京', 'IJsselmeer 湖泊', '☆'].map(withoutMarks),
+        ['capital city', 'Leeuwarden', 'Cocos (Keeling)', 'Breda', 'O antigen', '100 km', '−20 °C', '北京', 'IJsselmeer 湖泊', '☆']);
 
     await stopLabelFinder();
     server.closeAllConnections?.();

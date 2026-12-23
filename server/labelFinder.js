@@ -114,6 +114,18 @@ async function look(buf, signal) {
 
 let queue = Promise.resolve();
 
+/**
+ * A name without the mark beside it: a map's star, dot or cross is read as a
+ * sign, as a nought before the name, or as one Chinese character at the end of
+ * a name in Latin letters.
+ */
+export function withoutMarks(name) {
+    const signs = /^[\p{So}•·*†\s]+|[\p{So}•·*†\s]+$/gu;
+    let out = name.replace(signs, '').replace(/^0 (?=\p{Lu})/u, '');
+    if (/\p{Script=Latin}{2}/u.test(out)) out = out.replace(/^\p{Script=Han}\s*(?=\p{Script=Latin})|(?<=\p{Script=Latin})\s*\p{Script=Han}$/gu, '').replace(signs, '');
+    return out || name;
+}
+
 /** A label's box as fractions of the picture, never thinner than a cover may be. */
 function placeOf([x0, y0, x1, y1], w, h) {
     const side = (a, b, size) => {
@@ -141,7 +153,7 @@ export async function findLabels(buf, { signal } = {}) {
     queue = turn.then(() => {}, () => {});
     const { labels, w, h } = await turn;
     return {
-        labels: labels.slice(0, MAX_COVERS).map(({ box, name, sure }) => ({ at: placeOf(box, w, h), name: coverName(name), sure })),
+        labels: labels.slice(0, MAX_COVERS).map(({ box, name, sure }) => ({ at: placeOf(box, w, h), name: coverName(withoutMarks(name)), sure })),
         w, h,
     };
 }

@@ -44,7 +44,7 @@ app.post('/api/deleted/:table/:id/restore', (req, res) => {
         healDocuments();
         resumeRestoredRecovery();
     }
-    if (t.table === 'flashcards') rejoinCoverSet(t.id);
+    if (t.table === 'flashcards') rejoinCoverSet(out.ids);
     logActivity({
         area: 'project', event: 'item.restored',
         projectId: t.table === 'projects' ? t.id : undefined,

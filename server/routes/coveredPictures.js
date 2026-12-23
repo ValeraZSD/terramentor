@@ -1,5 +1,5 @@
 // Pictures with covered parts, one card per part (server/coverCards.js): make
-// them, find a picture's labels, read them for the editor, save an edit, delete them.
+// them, find a picture for them, find a picture's labels, read them for the editor, save an edit, delete them.
 //
 // A picture is named by any one of its cards: the page always has a card, and
 // a set's own id is no concern of its own.
@@ -7,10 +7,16 @@ import multer from 'multer';
 import { COVER_PICTURE_BYTES, createCoverSet, deleteCoverSet, keepCoverPicture, readCoverSet, updateCoverSet } from '../coverCards.js';
 import { findLabels } from '../labelFinder.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
+import { checkedCredit, findPictures, foundFile } from '../pictureSources.js';
+import { getProjectLanguage } from '../language.js';
+import db from '../database.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed, sendError } from '../clientError.js';
 
 const app = routeTable('coveredPictures');
+
+let topic = null;
+const topicStmt = () => (topic ??= db.prepare('SELECT project_id FROM live_nodes nodes WHERE id = ?'));
 
 const upload = multer({
     storage: multer.memoryStorage(),
@@ -35,9 +41,10 @@ app.post('/api/nodes/:id/covered-pictures', handleUpload, (req, res) => {
     if (!body || typeof body !== 'object') return res.status(400).json(keyed('Cover at least one part of the picture.'));
     if (!req.file) return res.status(400).json(keyed('That file is not a picture the app can show.'));
     try {
+        const credit = checkedCredit(body.credit);
         res.json(createCoverSet({
             nodeId: Number(req.params.id), body,
-            keep: (projectId) => keepCoverPicture(projectId, req.file.buffer, { filename: req.file.originalname }),
+            keep: (projectId) => ({ ...keepCoverPicture(projectId, req.file.buffer, { filename: req.file.originalname }), credit }),
         }));
     } catch (err) { sendError(res, err); }
 });
@@ -57,6 +64,28 @@ app.post('/api/covered-pictures/labels', handleUpload, async (req, res) => {
         const status = err.status ?? 500;
         res.status(status).json({ ...errorBody(err, status), ...(err.reason ? { reason: err.reason } : {}) });
     }
+});
+
+/** Pictures for the learner's own words, from the archives in server/pictureSources.js. */
+app.post('/api/covered-pictures/find', async (req, res) => {
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    try {
+        const node = Number(req.body?.nodeId);
+        const course = Number.isSafeInteger(node) ? topicStmt().get(node)?.project_id : null;
+        const pictures = await findPictures(req.body?.words, { language: getProjectLanguage(course)?.code ?? 'en', signal: gone.signal });
+        res.json({ pictures });
+    } catch (err) { if (!gone.signal.aborted) sendError(res, err); }
+});
+
+/** A found picture's bytes, through this server: the page asks no other site for anything. */
+app.get('/api/covered-pictures/found/:id', async (req, res) => {
+    try {
+        const file = await foundFile(req.params.id);
+        if (!file) return res.status(404).json(keyed('Search for this picture again.'));
+        res.set({ 'Content-Type': file.type.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600' });
+        res.end(file.buf);
+    } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/covered-pictures/:cardId', (req, res) => {
