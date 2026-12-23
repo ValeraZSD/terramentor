@@ -1,5 +1,3 @@
-import BreakCard from '../breaks/BreakCards';
-import { useBreaks } from '../breaks/useBreaks';
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, scopeKey, setFeedReaderFront } from '../../store';
 import type { FeedCard, LessonWrite } from '../../types';
@@ -19,6 +17,9 @@ import OnboardingCard from './OnboardingCard';
 import { stepTargets } from './onboardingSteps';
 import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
+import AboutYouCard from './AboutYouCard';
+import BreakCard from '../breaks/BreakCards';
+import { useBreaks } from '../breaks/useBreaks';
 import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
@@ -717,7 +718,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         <StreamCourse.Provider value={scoped ? studyProject?.name ?? null : null}>
         <div
             ref={scrollerRef}
-            className="h-full overflow-y-auto page-canvas"
+            className={`h-full overflow-y-auto page-canvas ${resting ? 'flex flex-col' : ''}`}
             // On Today a course header is pinned at the top: a control that
             // takes focus scrolls into view below it, not under it.
             style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : `calc(${courseHeading}px + 0.5rem)` } as CSSProperties}
@@ -736,8 +737,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 `TaskDock` publishes its MEASURED height (0px when nothing is
                 running), so reserve that. */}
             <div
-                className="max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5"
-                style={{ paddingBottom: 'calc(3rem + var(--task-dock-h, 0px))' }}
+                // On a day off its card is the only thing here, in the middle of the page.
+                className={resting ? 'flex flex-1 flex-col justify-center px-4 py-4' : 'max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5'}
+                style={{ paddingBottom: resting ? 'calc(1rem + var(--task-dock-h, 0px))' : 'calc(3rem + var(--task-dock-h, 0px))' }}
             >
                 {/* First-run guidance. Renders nothing once the loop has been run
                     once, or once dismissed — so it costs returning learners a
@@ -745,12 +747,13 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 {/* The designed "no model reachable" state: says what still works,
                     what a model adds, and which size to run. Nothing once AI answers
                     or once the learner chooses to go without. */}
-                {!scoped && <AiSetupCard />}
-                {!scoped && <BreakCard breaks={breaks} onStudy={studyAnyway ? null : () => setStudyAnyway(true)} />}
+                {!scoped && !resting && <AiSetupCard />}
+                {!scoped && <BreakCard breaks={breaks} resting={resting} onStudy={() => setStudyAnyway(true)} />}
                 {/* A first course still being written, with nothing on Today but
                     notices: say where its first lesson will appear, in place of
                     the checklist. The lesson's own card replaces it. */}
-                {!scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} />}
+                {resting ? null : !scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} />}
+                {!scoped && !resting && <AboutYouCard />}
                 {resting ? null : scoped ? groups.map(renderGroup) : blocks.map(block => {
                     const lead = groupLead(block.groups[0]);
                     if (block.course == null || lead.kind === 'notice') {
