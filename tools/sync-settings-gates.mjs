@@ -222,6 +222,12 @@ if (bundle) {
         check('…and not that we run it', !/our server|We can read/.test(s.text()), s.text());
         s.close();
     }
+    {
+        // Only the https site is ours: the same name over http gets the plain line.
+        const s = await show('sync', { [STATE]: { ...base, defaultMaster: `http://${HOST}` } });
+        check('our name over http does not get our site\'s promise', s.text().includes(`Your online copy is on ${HOST}, and whoever runs that server can read it.`), s.text());
+        s.close();
+    }
 
     section('a server of one\'s own: the typed address is sent and named');
     {

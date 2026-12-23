@@ -47,6 +47,7 @@ export default function SyncSettings({ active }: { active: boolean }) {
 
 /** The site this project runs. */
 const OUR_HOST = 'learn.terramentor.com';
+const OUR_ORIGIN = `https://${OUR_HOST}`;
 
 type Pending = null | 'connect' | 'cancel' | 'now' | 'choose' | 'off';
 
@@ -153,7 +154,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                             <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
                             {/* Before the first press: who can read the copy, and for our own site when we open it, as its
                                 privacy policy promises. "We can read it" without the when read as a threat. */}
-                            <p className="mt-1">{(typedHost ?? defaultHost) === OUR_HOST
+                            <p className="mt-1">{(originOf(address) ?? originOf(state.defaultMaster ?? '') ?? OUR_ORIGIN) === OUR_ORIGIN
                                 ? t("Your online copy is on our server in Germany. We can read it, but open it only to fix a problem you report, when you ask us to, or when the law requires it.")
                                 : t("Your online copy is on {{host}}, and whoever runs that server can read it.", { host: typedHost ?? defaultHost })}</p>
                             {/* A browser that opened by itself alarmed a reader who was not told it would. */}
@@ -749,11 +750,14 @@ function BackupRow({ backup, locale, onComputer }: { backup: { file: string; at:
 
 // ---- words for times and sizes -------------------------------------------------------
 
-function hostOf(address: string): string | null {
+function urlOf(address: string): URL | null {
     const raw = address.trim();
     if (!raw) return null;
-    try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`).host || null; } catch { return null; }
+    try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
 }
+const hostOf = (address: string) => urlOf(address)?.host || null;
+/** Scheme and all: what is promised about our own site holds over https only. */
+const originOf = (address: string) => urlOf(address)?.origin ?? null;
 
 /** "just now", "3 minutes ago", "yesterday", in the app's language. */
 function ago(at: number, locale: string, t: (key: string) => string): string {
