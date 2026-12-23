@@ -1202,7 +1202,7 @@ interface AppState {
      * `sendKeptAnswers` sends it once the computer answers again.
      */
     consumeFeedCard: (key: string, payload: {
-        kind: 'lesson' | 'question' | 'recall';
+        kind: 'lesson' | 'question' | 'recall' | 'reask';
         feedItemId?: number | null;
         nodeId?: number;
         result?: FeedConsumeResult;
@@ -1252,15 +1252,17 @@ interface AppState {
      * The global assistant's open state lives here, not in Layout, so ANY screen
      * can hand it a question — "ask about this project" from the dashboard, and
      * whatever else earns the affordance later. `assistantPrefill` is consumed
-     * once by the drawer (it fills the composer but does NOT send: the learner
-     * still owns the message).
+     * once by the drawer: it fills the composer and does NOT send, because the
+     * learner still owns a message a screen wrote. `send` is for the learner's
+     * own words under a button that says "Ask" (search with no results).
      */
     assistantOpen: boolean;
     assistantPrefill: string | null;
-    openAssistant: (prefill?: string) => void;
+    assistantPrefillSends: boolean;
+    openAssistant: (prefill?: string, how?: { send?: boolean }) => void;
     closeAssistant: () => void;
     /** Read-and-clear, so re-opening the drawer doesn't refill an old question. */
-    consumeAssistantPrefill: () => string | null;
+    consumeAssistantPrefill: () => { text: string; send: boolean } | null;
 
     ankiImportOpen: boolean;
     /** A deck dropped somewhere else in the app (the create-project dropzone
@@ -1681,12 +1683,19 @@ export const useStore = create<AppState>((set, get) => ({
     _navigate: null,
     assistantOpen: false,
     assistantPrefill: null,
-    openAssistant: (prefill) => set({ assistantOpen: true, assistantPrefill: prefill ?? null }),
-    closeAssistant: () => set({ assistantOpen: false }),
+    assistantPrefillSends: false,
+    // Opened with nothing in hand, it keeps a question the panel has not read
+    // yet (its code may still be on the way). Closed, or put away by an exam,
+    // that question waits in the box: it never goes out later by itself.
+    openAssistant: (prefill, how) => set(prefill
+        ? { assistantOpen: true, assistantPrefill: prefill, assistantPrefillSends: !!how?.send }
+        : { assistantOpen: true }),
+    closeAssistant: () => set({ assistantOpen: false, assistantPrefillSends: false }),
     consumeAssistantPrefill: () => {
-        const pending = get().assistantPrefill;
-        if (pending !== null) set({ assistantPrefill: null });
-        return pending;
+        const { assistantPrefill: text, assistantPrefillSends: send } = get();
+        if (text === null) return null;
+        set({ assistantPrefill: null, assistantPrefillSends: false });
+        return { text, send };
     },
     ankiImportOpen: false,
     ankiImportFile: null,
@@ -3657,7 +3666,7 @@ export const useStore = create<AppState>((set, get) => ({
         set({ searchQuery: '', searchResults: null, searchResultsQuery: null, searchError: null, searchLoading: false, searchOpen: false });
     },
 
-    setExamFocus: (on) => set({ examFocus: on }),
+    setExamFocus: (on) => set(on ? { examFocus: true, assistantPrefillSends: false } : { examFocus: false }),
     setWorkspaceView: (view) => {
         const nav = get()._navigate;
         const pid = get().currentProjectId;
