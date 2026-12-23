@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Plus, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { cx, FOCUS_RING } from '../ui/vocabulary';
+import { hasPhysicalKeyboard } from '../../utils/platform';
 import { drawnBox, fitCover, moveCover, nameFits, nameOfCover, partOrder, type Box, type Cover } from '../../utils/covers';
 import { CoverShape } from './CoverLayer';
 
@@ -207,7 +208,7 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
         const x = Math.min(1 - hw, Math.max(hw, cx)), y = Math.min(1 - hh, Math.max(hh, cy));
         const byKey = e.detail === 0;
         if (byKey) focusNew.current = shapes.length;
-        onAdd([x - hw, y - hh, x + hw, y + hh], !byKey && matchMedia('(pointer: fine)').matches);
+        onAdd([x - hw, y - hh, x + hw, y + hh], !byKey && hasPhysicalKeyboard());
     };
     useEffect(() => {
         if (focusNew.current == null || !shapes[focusNew.current]) return;

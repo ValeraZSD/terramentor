@@ -175,8 +175,14 @@ export function nextCoverNumber(shapes, used = []) {
  */
 export function coverState(shape, covers, flipped) {
     if (shape.n === covers.ask) return flipped ? 'answer' : 'asked';
+    // One part can be two cards' question (`c1,2` in Anki): the other card's cover would stay over the answer.
+    if (covers.shapes?.some(s => s.n === covers.ask && samePlace(s, shape))) return null;
     return covers.hide === 'all' ? 'covered' : null;
 }
+
+const placeOf = (s) => JSON.stringify([s.kind, s.at, s.points ?? null, s.angle ?? 0]);
+/** Do two shapes cover exactly the same part? */
+export const samePlace = (a, b) => a === b || placeOf(a) === placeOf(b);
 
 /** The turn's cosine and sine for a shape's middle in the picture's own pixels. */
 function turned(points, [cx, cy], angle, w, h) {

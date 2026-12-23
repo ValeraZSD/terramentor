@@ -908,7 +908,7 @@ export { newAttemptId };
 const WINDOW_ID = newAttemptId();
 
 /** What the cover editor saves: the drawing, and what every card of the picture shares. */
-export interface CoverSetEdit { shapes: Cover[]; hide: 'all' | 'one'; heading: string; note: string }
+export interface CoverSetEdit { shapes: Cover[]; hide: 'all' | 'one'; heading: string; note: string; /** The one the edit was made on: a save on an older one is refused. */ revision?: string }
 /** A picture with covered parts and the card each part has. */
 export interface CoverSet extends CoverSetEdit {
     set: string;

@@ -19,8 +19,9 @@ import { Field, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { coverParts, nextCoverNumber, type Box, type Cover, type NewPicture } from '../../utils/covers';
+import { COVER_NAME_MAX, coverParts, nextCoverNumber, type Box, type Cover, type NewPicture } from '../../utils/covers';
 import { openFound } from '../../utils/openPicture';
+import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import CoverPictureStep from './CoverPictureStep';
 import type { PictureSearch } from './FindPictures';
 import CoverStage from './CoverStage';
@@ -213,7 +214,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         const field = chosenN != null ? fields.current.get(chosenN) : undefined;
         if (!field || document.activeElement === field) return;
         if ([...fields.current.values()].some(f => f === document.activeElement)) field.focus();
-        else field.closest('li')?.scrollIntoView({ block: 'nearest' });
+        else scrollIntoViewWithin(field.closest('li'), { boundary: dialogRef.current });
     }, [chosenN]);
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -231,7 +232,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const save = async () => {
         setBusy(true);
         try {
-            const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note };
+            const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
             const saved = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, data);
             const ids = new Set(saved.cards.map(c => c.id));
             // The cards are saved: a list that cannot be read back now is read when the screen is next opened.
@@ -263,7 +264,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                             <TextInput
                                 ref={el => { if (el) fields.current.set(p.n, el); else fields.current.delete(p.n); }}
                                 value={p.name}
-                                maxLength={300}
+                                maxLength={COVER_NAME_MAX}
                                 dir="auto"
                                 enterKeyHint={i < parts.length - 1 ? 'next' : 'done'}
                                 aria-label={t("Name of part {{number}}", { number: num(i + 1) })}
