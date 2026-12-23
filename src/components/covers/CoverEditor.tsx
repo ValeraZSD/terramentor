@@ -19,12 +19,13 @@ import { Field, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { COVER_NAME_MAX, coverParts, nextCoverNumber, type Box, type Cover, type NewPicture } from '../../utils/covers';
+import { COVER_NAME_MAX, coverParts, nextCoverNumber, takeIn, type Box, type Cover, type NewPicture } from '../../utils/covers';
 import { openFound } from '../../utils/openPicture';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import CoverPictureStep from './CoverPictureStep';
 import type { PictureSearch } from './FindPictures';
 import CoverStage from './CoverStage';
+import { PhotoCredit } from '../TopicPhoto';
 
 /** From this width the list stands beside the picture, in rem. */
 const SIDE_REM = 46;
@@ -176,6 +177,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     /** A phone on its side: the picture takes the height, and the buttons stand under the list. */
     const low = useMediaQuery('(max-height: 30rem)') && side;
 
+    /** The numbers that have a card, with its reviews. */
+    const saved = useMemo(() => new Set(set?.cards.map(c => c.n)), [set]);
     const remember = () => setPast(p => [...p.slice(-99), shapes]);
     const undo = () => {
         // A drag given up halfway (a second finger, a corner that became a new box) left a step that changes nothing.
@@ -188,12 +191,26 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setShapes(withNamesOf(past[at], shapes));
         setChosen(null);
     };
-    const add = (at: Box, typing: boolean) => {
+    /** `drawn`: by hand, so it takes in the covers under it. The button's box lands wherever the middle is. */
+    const add = (at: Box, typing: boolean, drawn: boolean) => {
         remember();
+        const joined = drawn ? takeIn(shapes, at, null, saved) : null;
+        if (joined) {
+            setShapes(joined.shapes);
+            setChosen(joined.place);
+            if (typing) setTypeIn(joined.shapes[joined.place].n);
+            return;
+        }
         const n = nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flat().map(s => s.n)]);
         setShapes([...shapes, { n, kind: 'box', at }]);
         setChosen(shapes.length);
         if (typing) setTypeIn(n);
+    };
+    const stretched = (i: number) => {
+        const joined = shapes[i] && takeIn(shapes, shapes[i].at, i, saved);
+        if (!joined) return;
+        setShapes(joined.shapes);
+        setChosen(joined.place);
     };
     const removePart = (n: number) => {
         remember();
@@ -233,10 +250,10 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setBusy(true);
         try {
             const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
-            const saved = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, data);
-            const ids = new Set(saved.cards.map(c => c.id));
+            const now = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, data);
+            const ids = new Set(now.cards.map(c => c.id));
             // The cards are saved: a list that cannot be read back now is read when the screen is next opened.
-            const cards = await api.getFlashcards(saved.nodeId).then(all => all.filter(c => ids.has(c.id)), () => [] as Flashcard[]);
+            const cards = await api.getFlashcards(now.nodeId).then(all => all.filter(c => ids.has(c.id)), () => [] as Flashcard[]);
             const gone = set ? set.cards.filter(c => !ids.has(c.id)).map(c => c.id) : [];
             onSaved(cards);
             if (gone.length) onDeleted?.(gone);
@@ -248,6 +265,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     };
     const shown = set ? { src: `/api/media/${set.picture.hash}`, w: set.picture.w || 4, h: set.picture.h || 3 } : picture;
 
+    const credit = set ? set.picture.credit : picture?.credit;
     const list = (
         <div className="space-y-4 p-4">
             {parts.length === 0 ? (
@@ -296,6 +314,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                     </Field>
                 </div>
             )}
+            {credit && <div className="break-words border-t border-line pt-3 text-help text-muted" dir="auto"><PhotoCredit photo={credit} onPage /></div>}
         </div>
     );
 
@@ -364,6 +383,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                         onAdd={add}
                                         onStart={remember}
                                         onShape={(i, s) => setShapes(all => all.map((x, k) => (k === i ? s : x)))}
+                                        onShaped={stretched}
                                         onRemove={i => removePart(shapes[i].n)}
                                         onUndo={undo}
                                         onName={i => setTypeIn(shapes[i].n)}

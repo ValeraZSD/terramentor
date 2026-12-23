@@ -39,6 +39,8 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { RATING_ORDER, RATING_STYLES as DIFFICULTY_CONFIG } from './flashcards/ratingStyles';
 import SessionAnswers from './flashcards/SessionAnswers';
+import FlashcardView from './FlashcardView';
+import PictureRun from './covers/PictureRun';
 import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
 import { ContentLang } from '../utils/contentLang';
 import { isPhotoPromptCard } from '../utils/photoCard';
@@ -285,6 +287,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      * screen's counts and its list of cards are both read from it.
      */
     const [answers, setAnswers] = useState<SessionAnswer[]>([]);
+    /** The cards answered Again, once more after the end: a run of its own that keeps their dates. */
+    const [missedRun, setMissedRun] = useState<EnrichedFlashcard[] | null>(null);
     const nextAnswer = useRef(0);
 
     const queue = useReviewQueue(cards.length);
@@ -654,6 +658,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         const reportedAt = (i: number) => holds(reports[flashcardRef(cards[i]) ?? '']);
         const reported = flagged.filter(reportedAt);
         const answered = answeredCards(answers, [...removed, ...passed, ...reported]);
+        const missed = answered.filter(c => c.ratings.includes('again')).map(c => cards[c.index]);
         // Three states reached this screen and only two messages existed, so
         // ending a session early with nothing reviewed announced "No cards due
         // - all flashcards are up to date", which is the one thing that is
@@ -738,7 +743,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         <Button {...SESSION_ACTION} variant={stoppedShort ? undefined : 'primary'} onClick={onComplete}>
                             {t("Done")}
                         </Button>
-                        {!stoppedShort && totalReviewed > 0 && (
+                        {!stoppedShort && missed.length > 0 && (
+                            <Button {...SESSION_ACTION} disabled={undoing} onClick={() => setMissedRun(missed)}>
+                                {t("Practise the {{count}} you missed", { count: missed.length })}
+                            </Button>
+                        )}
+                        {!stoppedShort && totalReviewed > 0 && missed.length === 0 && (
                             <Button
                                 {...SESSION_ACTION}
                                 // An undo landing in the new round would open it on the old card.
@@ -760,13 +770,19 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         )}
                     </div>
                 </div>
+                {missedRun && (
+                    <PictureRun onClose={() => setMissedRun(null)}>
+                        <FlashcardView flashcards={missedRun} onClose={() => setMissedRun(null)}
+                            onDelete={id => setRemoved(all => [...all, ...cards.flatMap((c, i) => (c.id === id && !all.includes(i) ? [i] : []))])} />
+                    </PictureRun>
+                )}
             </SessionSurface>
         );
     }
 
     if (!currentCard) return null;
 
-    const progressPercent = cards.length > 0 ? Math.round((queue.reviewedCount / cards.length) * 100) : 0;
+    const progressPercent = cards.length > 0 ? (queue.progress / cards.length) * 100 : 0;
 
     return (
         <SessionSurface label={sessionLabel} onBack={onClose}>
@@ -783,9 +799,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         {title ?? t("Flashcard Review")}
                     </h2>
                     <p className="text-sm text-muted tabular-nums truncate">
-                        <span dir="ltr" className="sm:hidden">{Math.min(queue.reviewedCount + 1, cards.length)} / {cards.length}</span>
+                        <span dir="ltr" className="sm:hidden">{queue.place} / {cards.length}</span>
                         <span className="hidden sm:inline">
-                            {t("{{min}} of {{length}} cards", { count: cards.length, min: Math.min(queue.reviewedCount + 1, cards.length), length: cards.length })}
+                            {t("{{min}} of {{length}} cards", { count: cards.length, min: queue.place, length: cards.length })}
                             {skipped > 0 && <>{' '}{t("• {{skipped}} skipped", { skipped })}</>}
                             {removed.length > 0 && <>{' '}{t("• {{removed}} deleted", { removed: removed.length })}</>}
                         </span>

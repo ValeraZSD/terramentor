@@ -172,7 +172,9 @@ export function authorOf(meta) {
     const raw = metaValue(meta, 'Attribution') || metaValue(meta, 'Artist');
     const assumed = raw.match(/^No machine-readable author provided\.\s*(.+?)\s+assumed\s*\(based on copyright claims\)\.?$/i);
     if (/^No machine-readable author provided\b/i.test(raw) && !assumed) return null;
-    return (assumed ? assumed[1] : raw).slice(0, 200) || null;
+    const name = (assumed ? assumed[1] : raw).slice(0, 200);
+    // Some uploads carry a script's empty value for a name.
+    return /^(undefined|null|nan)?$/i.test(name) ? null : name;
 }
 
 const httpsOn = (raw, hosts) => {

@@ -38,6 +38,7 @@ import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
+import { PARKED_UNTIL } from './itemReports.js';
 
 /** At most this many unseen cards of recently finished topics are read per course on a page of the feed. */
 const RECENT_CARDS_READ = 200;
@@ -562,6 +563,20 @@ const cardsOwed = (where, ids) => db.prepare(`
     SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
     WHERE ${where} AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
 `).get(...ids).c;
+
+/**
+ * The cards of the topics being studied, for what their page says once its
+ * stream is empty or at its end: `total` that can be practised, and `waiting`,
+ * the ones new or due that the day's limits kept off the page. A topic whose
+ * cards wait is neither finished nor without cards.
+ */
+function topicCardsLeft(nodeIds, onPage) {
+    const rows = db.prepare(`
+        SELECT f.id, (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AS owed FROM live_flashcards f
+        WHERE f.node_id IN (${nodeIds.map(() => '?').join(',')}) AND ${NOT_PHOTO_CARD} AND (f.next_review IS NULL OR f.next_review < ?)
+    `).all(...nodeIds, PARKED_UNTIL);
+    return { nodeIds, total: rows.length, waiting: rows.filter(r => r.owed && !onPage(`fc-${r.id}`) && !onPage(`fcnew-${r.id}`)).length };
+}
 
 /**
  * What the given projects hold, for saying why a stream came back empty.
@@ -1604,11 +1619,6 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
     }
 
-    // A topic whose cards all wait for tomorrow is not a topic without cards.
-    if (scoped && !items.length && !write && excludeKeys.size === 0 && focusIds.length && cardsOwed(`n.id IN (${focusIds.map(() => '?').join(',')})`, focusIds) > 0) {
-        items.push({ key: 'notice-today', kind: 'notice', message: "That's today's cards done — more come back tomorrow." });
-    }
-
     // A block the page stopped before still opens a round when the next page
     // asks, and a taught-out topic the page never reached still owes its
     // checkpoint: the stream is not over while either would come.
@@ -1649,7 +1659,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
     }
 
-    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null };
+    const topicCards = scoped && focusIds.length
+        ? topicCardsLeft(focusIds, key => excludeKeys.has(key) || items.some(c => c.key === key)) : null;
+
+    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null, topicCards };
 }
 
 /** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */

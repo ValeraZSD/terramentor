@@ -4,7 +4,7 @@ import { Plus, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { cx, FOCUS_RING } from '../ui/vocabulary';
 import { hasPhysicalKeyboard } from '../../utils/platform';
-import { drawnBox, fitCover, moveCover, nameFits, nameOfCover, partOrder, type Box, type Cover } from '../../utils/covers';
+import { drawnBox, fitCover, moveCover, nameOfCover, partOrder, type Box, type Cover } from '../../utils/covers';
 import { CoverShape } from './CoverLayer';
 
 const ZOOM_MAX = 6;
@@ -30,10 +30,11 @@ type Press =
  * middle of what is on screen, the arrow keys move the focused cover, with
  * Shift they resize it, Delete takes it off.
  *
- * A cover shows its part's name when it fits, else its number, the one its row
- * carries: its place in the list, not the number its card keeps for good. The chosen one is see-through, to read the label it lies on.
+ * A cover shows the number its row carries: its place in the list, not the
+ * number its card keeps for good. Never the name: a name printed on a cover
+ * read as a label still to be covered. The chosen one is see-through, to read the label it lies on.
  */
-export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoose, onAdd, onStart, onShape, onRemove, onUndo, onName, className }: {
+export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoose, onAdd, onStart, onShape, onShaped, onRemove, onUndo, onName, className }: {
     src: string;
     w: number;
     h: number;
@@ -43,10 +44,12 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
     canUndo: boolean;
     onChoose: (i: number | null) => void;
     /** `typing`: drawn with a mouse, so the name can be typed at once; on touch the keyboard would cover the picture. */
-    onAdd: (at: Box, typing: boolean) => void;
+    onAdd: (at: Box, typing: boolean, drawn: boolean) => void;
     /** Before a cover is moved or resized: the moment Undo comes back to. */
     onStart: () => void;
     onShape: (i: number, shape: Cover) => void;
+    /** A cover was stretched and let go: it may lie over others now. */
+    onShaped: (i: number) => void;
     onRemove: (i: number) => void;
     onUndo: () => void;
     /** Enter on a cover: type its name. */
@@ -192,12 +195,13 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
         const p = press.current;
         if (!p || p.id !== e.pointerId) return;
         press.current = null;
+        if (p.does === 'size' && p.moved && e.type !== 'pointercancel') onShaped(p.i);
         if (p.does !== 'draw') return;
         setDrawing(null);
         if (e.type === 'pointercancel') return;
         const [x, y] = at(e);
         const box = drawnBox([p.from[0], p.from[1], x, y], fw * view.s, fh * view.s);
-        if (box) onAdd(box, p.mouse); else onChoose(null);
+        if (box) onAdd(box, p.mouse, true); else onChoose(null);
     };
 
     /** The button's box, about a word's size. A mouse goes on to its name; a key stays with the box, to move it. */
@@ -208,7 +212,7 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
         const x = Math.min(1 - hw, Math.max(hw, cx)), y = Math.min(1 - hh, Math.max(hh, cy));
         const byKey = e.detail === 0;
         if (byKey) focusNew.current = shapes.length;
-        onAdd([x - hw, y - hh, x + hw, y + hh], !byKey && hasPhysicalKeyboard());
+        onAdd([x - hw, y - hh, x + hw, y + hh], !byKey && hasPhysicalKeyboard(), false);
     };
     useEffect(() => {
         if (focusNew.current == null || !shapes[focusNew.current]) return;
@@ -264,7 +268,7 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
                             const [x0, y0, x1, y1] = s.at;
                             const pw = (x1 - x0) * fw * view.s, ph = (y1 - y0) * fh * view.s;
                             const name = nameOfCover(shapes, s.n);
-                            const fits = !!name && nameFits(name, pw, ph), number = order.get(s.n)!;
+                            const number = order.get(s.n)!;
                             return (
                                 <div
                                     key={i}
@@ -280,9 +284,9 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
                                     style={{ left: pct(x0), top: pct(y0), width: pct(x1 - x0), height: pct(y1 - y0), transform: s.angle ? `rotate(${s.angle}deg)` : undefined }}
                                 >
                                     {i !== chosen && ph >= 7 && (
-                                        <span dir="auto" className="flex shrink-0 items-center justify-center text-center text-xs font-semibold leading-[14px] text-[rgb(var(--photo-mark-dark))]"
+                                        <span className="flex shrink-0 items-center justify-center text-center text-xs font-semibold leading-[14px] text-[rgb(var(--photo-mark-dark))]"
                                             style={{ width: pw, transform: `scale(${1 / view.s})` }}>
-                                            {fits ? name : number}
+                                            {number}
                                         </span>
                                     )}
                                 </div>
