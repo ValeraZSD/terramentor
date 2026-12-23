@@ -48,14 +48,15 @@ export default function LicensesDialog({ open, onClose }: { open: boolean; onClo
     }, [open, parts, asked]);
 
     return (
-        <Modal isOpen={open} onClose={onClose} title={tr("Open-source software")}>
+        <Modal
+            isOpen={open}
+            onClose={onClose}
+            title={tr("Open-source software")}
+            footer={failed && !parts ? <Button onClick={() => setAsked((n) => n + 1)}>{tr("Try again")}</Button> : undefined}
+        >
             {parts ? parts.map((part) => <PartRow key={`${part.name}@${part.version}`} part={part} />)
-                : failed ? (
-                    <div role="alert" className="flex flex-wrap items-center gap-3">
-                        <p className="text-secondary">{tr("The list could not be loaded.")}</p>
-                        <Button onClick={() => setAsked((n) => n + 1)}>{tr("Try again")}</Button>
-                    </div>
-                ) : <p className="text-secondary" role="status">{tr("Loading…")}</p>}
+                : failed ? <p className="text-secondary" role="alert">{tr("The list could not be loaded.")}</p>
+                : <p className="text-secondary" role="status">{tr("Loading…")}</p>}
         </Modal>
     );
 }
