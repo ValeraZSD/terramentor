@@ -413,6 +413,11 @@ const text = {
     const skippedTile = summary.completionStats(skippedOne, text).find(s => s.key === 'topics');
     eq('the topics tile counts what was PROVEN', skippedTile.value, '1');
     eq('…and not what the project contains', skippedOne.work.topics.total, 2);
+    // Every topic skipped, no card ever met: a tile that says 0 is no summary.
+    const work = { ...skippedOne.work, topics: { ...skippedOne.work.topics, completed: 0 }, cards: { ...skippedOne.work.cards, total: 5, met: 0 } };
+    const nothingYet = summary.completionStats({ ...skippedOne, work }, text).map(s => s.key);
+    eq('a count of zero gets no tile', nothingYet.filter(k => k === 'topics' || k === 'cards').join(), '');
+    check('…and the footnote names the skipped topics itself', !/of them/.test(summary.completionFootnote({ ...skippedOne, work }, text)) && /topics? skipped/.test(summary.completionFootnote({ ...skippedOne, work }, text)), summary.completionFootnote({ ...skippedOne, work }, text));
     eq('…and nothing is said when nothing was skipped', summary.completionFootnote(rich, text), '');
 }
 

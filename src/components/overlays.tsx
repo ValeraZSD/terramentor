@@ -8,7 +8,7 @@ import { confirmUnreachable } from '../utils/serverReach';
 import { checkFreshness, reloadOntoNewBuild } from '../utils/freshness';
 import { onDemand, useOnDemand, type OnDemand } from './onDemand';
 import { IconButton } from './ui/Button';
-import { BrandMark } from './BrandMark';
+import AssistantHeader from './AssistantHeader';
 import { cardCode } from './feed/feedCards';
 
 /**
@@ -81,7 +81,6 @@ const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivity
  */
 function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>) {
     const { t } = useTranslation();
-    const iconDetailed = useStore(s => s.appIcon.style === 'full');
     // Over the page it is a dialog already: Escape and Back close it.
     const ref = useRef<HTMLDivElement>(null);
     useDialogFocus(!docked, ref, { onEscape: onClose });
@@ -92,19 +91,9 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
             className={`relative h-full min-h-0 safe-pt-0 safe-pb-0 safe-pe-0 bg-surface border-s border-line flex flex-col ${docked ? 'shrink-0' : 'w-full sm:w-[28rem] max-w-full shadow-2xl'}`}
             style={docked ? { width } : undefined}
         >
-            <header className="flex h-14 items-center justify-between gap-2 px-4 border-b border-line shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
-                    <span className="p-1 rounded-lg bg-accent/10 shrink-0">
-                        <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
-                    </span>
-                    <div className="min-w-0">
-                        <h2 className="font-semibold text-strong truncate leading-tight">{t("Assistant")}</h2>
-                        {/* The line the model is named on. */}
-                        <div className="text-xs" aria-hidden="true">&nbsp;</div>
-                    </div>
-                </div>
+            <AssistantHeader status={null} loading>
                 <IconButton size="sm" onClick={onClose} label={t("Close assistant")} tooltip={false} icon={<X className="w-5 h-5" />} />
-            </header>
+            </AssistantHeader>
             <div className="flex-1 flex items-center justify-center">
                 <Loader2 className="w-5 h-5 animate-spin text-normal" aria-hidden="true" />
             </div>

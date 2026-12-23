@@ -37,6 +37,7 @@
  *    list would let faded-out region names blank the topic names underneath
  *    them.
  */
+import type { NameLayout } from './topicNames';
 
 export interface LabelStyle {
     size: number;
@@ -51,18 +52,29 @@ export interface Labeller {
         align?: 'baseline' | 'middle',
     ) => boolean;
     /** Wrapped into up to `maxLines`, centred on the point, or with
-     *  `anchor: 'bottom'` standing on it. Returns false if it was dropped.
+     *  `anchor: 'bottom'` standing on it ('top': hanging from it). Returns false if it was dropped.
      *  `mark` is the spot the name points at: it must be free as well, and
      *  is kept clear with the name, so no name hides another's dot. */
     wrapLabel: (
         text: string, cx: number, cy: number, style: LabelStyle, maxWidth: number,
-        maxLines?: number, anchor?: 'middle' | 'bottom', mark?: Box,
+        maxLines?: number, anchor?: 'middle' | 'bottom' | 'top', mark?: Box,
+        /** Refuse a place the name may not cover. */
+        clear?: (box: Box) => boolean,
     ) => boolean;
+    /** The name whole in one line, in two and in three, each as narrow as it
+     *  goes; fewer when it has fewer words. */
+    layouts: (text: string, style: Pick<LabelStyle, 'size' | 'weight'>) => readonly NameLayout[];
+    /** One of those, its middle on the point, if that ground is free. `mark` and `clear` as in `wrapLabel`. */
+    placeLayout: (layout: NameLayout, cx: number, cy: number, style: LabelStyle, mark?: Box, clear?: (box: Box) => boolean) => boolean;
     /** A region name, centred on its bubble — overflowing it if it must. */
     placeRegion: (
         text: string, cx: number, cy: number, radius: number, style: LabelStyle,
-        opts?: { maxLines?: number; minSize?: number },
-    ) => boolean;
+        opts?: { maxLines?: number; minSize?: number; /** Refuse a place the name may not stand in. */ fits?: (box: Box) => boolean },
+    ) => Box | null;
+    /** Where that name would stand at its full size, taking no ground. */
+    regionBox: (text: string, radius: number, style: LabelStyle, maxLines?: number) => (cx: number, cy: number) => Box | null;
+    /** Whether a name could still be placed in this box. */
+    free: (box: Box) => boolean;
     /** Keep a box clear of every name placed after it, painting nothing: the
      *  replay's head, which is drawn over everything and must not be printed
      *  across. */
@@ -74,11 +86,15 @@ export interface Labeller {
      * and returns immediately, and NOTHING is painted until this is called —
      * which is how text ends up over the map rather than inside it. A caller
      * that does not defer has already painted and this does nothing.
+     *
+     * A name that touches `under` is left out and every other one stays where
+     * it is: that is the card following the pointer, and pointing at a map must
+     * not rearrange it.
      */
-    flush: () => void;
+    flush: (under?: Box | null) => void;
 }
 
-type Box = { x0: number; y0: number; x1: number; y1: number };
+export type Box = { x0: number; y0: number; x1: number; y1: number };
 
 /**
  * How far past its bubble a name may run, as a share of the diameter. A name
@@ -95,6 +111,8 @@ const MIN_WRAP_WIDTH = 96;
  * nothing to show for it.
  */
 export const VISIBLE_ALPHA = 0.04;
+/** A country's name in more lines than this is a column of words. */
+const MOST_LINES = 3;
 /**
  * The ladder a region name climbs down when the centre it wants is taken:
  * `size` scales the type, `room` the width it wraps into (a narrower wrap is a
@@ -126,8 +144,6 @@ export const MAX_NAME_PX = 17;
 export const TOPIC_NAME_PX = 12;
 /** A bubble smaller than this radius (screen px) gets no name at all. */
 export const MIN_NAMED_RADIUS = 7;
-/** Where a name starts fading in as the map resolves into topics. */
-export const NAME_FADE_START = 0.55;
 /** How fast a topic name's own fade eases, per frame. */
 export const NAME_EASE = 0.16;
 
@@ -230,6 +246,13 @@ export function textWidth(ctx: CanvasRenderingContext2D, font: string, text: str
 const wraps = new Map<string, readonly string[]>();
 /** Past this many the cache starts over rather than grow without end. */
 const WRAPS_MAX = 8_000;
+/** Whole wraps of region names, by font and room: a country's room changes by a
+ *  hair on every frame of a turn, so it is rounded up to a step of `ROOM_STEP`. */
+const wholes = new Map<string, readonly string[]>();
+const ROOM_STEP = 4;
+/** A topic's name in one, two and three lines, by font and text: asked for every
+ *  name on screen each time the map comes to rest. */
+const layoutsOf = new Map<string, readonly NameLayout[]>();
 
 export function createLabeller(
     ctx: CanvasRenderingContext2D,
@@ -316,6 +339,33 @@ export function createLabeller(
         return lines.filter(Boolean);
     };
 
+    /**
+     * The name whole in at most `maxLines`, in the least room from `room` up
+     * that holds it: a name is whole or absent, never "Debugging with
+     * Breakpo…". Its longest word always gets the room it needs, and a name of
+     * many words gets a wider block instead of a fourth line.
+     */
+    const wrapWhole = (name: string, room: number, maxLines: number): readonly string[] => {
+        const steps = Math.ceil(room / ROOM_STEP), key = `${font}|${steps}|${maxLines}|${name}`;
+        const known = wholes.get(key);
+        if (known) return known;
+        const lines = wrapWholeNow(name, steps * ROOM_STEP, maxLines);
+        if (wholes.size >= WRAPS_MAX) wholes.clear();
+        wholes.set(key, lines);
+        return lines;
+    };
+    const wrapWholeNow = (name: string, room: number, maxLines: number): string[] => {
+        const all = measure(name);
+        // One line is better than two when the whole name fits on one: a
+        // wrapped name is harder to read and takes more of the map.
+        if (all <= room) return [name];
+        for (let r = Math.max(room, ...name.split(' ').map(measure)); r < all; r *= 1.15) {
+            const lines = wrapNow(name, r, maxLines);
+            if (name.endsWith('…') || !lines.some(l => l.endsWith('…'))) return lines;
+        }
+        return [name];
+    };
+
     /** Where these lines would land. Assumes the font is already set. */
     const boxOf = (lines: readonly string[], cx: number, cy: number, size: number, align: 'baseline' | 'middle') => {
         const lh = size * 1.16;
@@ -335,6 +385,11 @@ export function createLabeller(
         }
         return true;
     };
+
+    /** Whether a name covers this mark. Asked without the gap names keep from
+     *  each other: a dot only has to stay uncovered, and its name stands right
+     *  beside it. */
+    const covered = (m: Box) => boxes.some(b => m.x0 < b.x1 && m.x1 > b.x0 && m.y0 < b.y1 && m.y1 > b.y0);
 
     /** Put the ink down. The font is set here, not assumed, because a deferred
      *  label is painted long after the call that measured it. */
@@ -385,7 +440,7 @@ export function createLabeller(
         return paint([ellipsize(text, maxWidth)], cx, cy, style, align);
     };
 
-    const wrapLabel: Labeller['wrapLabel'] = (text, cx, cy, style, maxWidth, maxLines = 2, anchor = 'middle', mark) => {
+    const wrapLabel: Labeller['wrapLabel'] = (text, cx, cy, style, maxWidth, maxLines = 2, anchor = 'middle', mark, clear) => {
         if (style.alpha < VISIBLE_ALPHA) return false;
         applied = '';
         setFont(style.size, style.weight);
@@ -402,7 +457,8 @@ export function createLabeller(
         if (!lines.length) return false;
         // Held by its bottom edge, a second line grows the name upward, away
         // from what it is above, instead of half a line down onto it.
-        const mid = anchor === 'bottom' ? cy - (style.size * 1.16 * lines.length) / 2 : cy;
+        const tall = (style.size * 1.16 * lines.length) / 2;
+        const mid = anchor === 'bottom' ? cy - tall : anchor === 'top' ? cy + tall : cy;
         // Whole or not at all: a name cut by the edge of the map is half a
         // name. One that runs off the side slides back in as long as it still
         // stands over its own point; past that it is dropped.
@@ -414,23 +470,81 @@ export function createLabeller(
         if (cx < shifted.x0 + keep || cx > shifted.x1 - keep) return false;
         if (shifted.y0 < 0 || shifted.y1 > height) return false;
         if (!free(shifted)) return false;
-        if (mark) {
-            // Checked without the gap names keep from each other: a dot only
-            // has to stay uncovered, and the name stands right on top of it.
-            for (const b of boxes) {
-                if (mark.x0 < b.x1 && mark.x1 > b.x0 && mark.y0 < b.y1 && mark.y1 > b.y0) return false;
-            }
-        }
+        if (mark && covered(mark)) return false;
+        if (clear && !clear(shifted)) return false;
         draw(lines, cx + dx, shifted, style);
         if (mark) boxes.push(mark);
         return true;
     };
 
+    const layouts: Labeller['layouts'] = (text, style) => {
+        applied = '';
+        setFont(style.size, style.weight);
+        const name = text.replace(/\s+/g, ' ').trim(), key = `${font}|${name}`;
+        const known = layoutsOf.get(key);
+        if (known) return known;
+        const out: NameLayout[] = [], all = name ? measure(name) : 0;
+        const words = name ? name.split(' ') : [], longest = Math.max(0, ...words.map(measure));
+        for (let n = 1; n <= Math.min(MOST_LINES, words.length); n++) {
+            let lines: string[] = [name];
+            if (n > 1) for (let room = Math.max(longest, all / n); ; room *= 1.06) {
+                lines = wrapNow(name, room, n);
+                // Whole: the words are all there, none cut to make the room.
+                if (room >= all || lines.join(' ') === name) break;
+            }
+            if (lines.length !== n) continue;
+            const widths = lines.map(measure), lineH = style.size * 1.16;
+            out.push({ lines, widths, w: Math.max(...widths) + 6, h: lineH * n, lineH });
+        }
+        if (layoutsOf.size >= WRAPS_MAX) layoutsOf.clear();
+        layoutsOf.set(key, out);
+        return out;
+    };
+
+    const placeLayout: Labeller['placeLayout'] = (layout, cx, cy, style, mark, clear) => {
+        if (style.alpha < VISIBLE_ALPHA) return false;
+        applied = '';
+        const box = { x0: cx - layout.w / 2, y0: cy - layout.h / 2, x1: cx + layout.w / 2, y1: cy + layout.h / 2 };
+        if (box.x0 < EDGE_PX || box.x1 > width - EDGE_PX || box.y0 < 0 || box.y1 > height) return false;
+        if (!free(box) || (mark && covered(mark)) || (clear && !clear(box))) return false;
+        draw(layout.lines, cx, box, style);
+        if (mark) boxes.push(mark);
+        return true;
+    };
+
+    /** Slide a name that would run off the edge of the map back into view. This
+     *  is the one thing allowed to move it off its centre horizontally, and only
+     *  at the screen edge: half a name is not a name, and on a phone the map is
+     *  narrower than several of these. The same at the top and bottom edge: a
+     *  name cut through its letters by the edge of the map is no more a name
+     *  than half of one. Only for a region whose middle is in view; one further
+     *  out would have its name pinned to the edge over its neighbour, so its
+     *  name waits until the reader brings it in. */
+    const slideIn = (box: Box, cy: number) => {
+        const dx = box.x0 < 2 ? 2 - box.x0 : box.x1 > width - 2 ? width - 2 - box.x1 : 0;
+        const inView = cy >= 0 && cy <= height;
+        const sy = !inView ? 0 : box.y0 < 2 ? 2 - box.y0 : box.y1 > height - 2 ? height - 2 - box.y1 : 0;
+        return { dx, x0: box.x0 + dx, y0: box.y0 + sy, x1: box.x1 + dx, y1: box.y1 + sy };
+    };
+
+    const regionBox: Labeller['regionBox'] = (text, radius, style, maxLines = 3) => {
+        const name = text.replace(/\s+/g, ' ').trim();
+        if (!name) return () => null;
+        applied = '';
+        setFont(style.size, style.weight);
+        const lines = wrapWhole(name, Math.max(radius * OVERFLOW, MIN_WRAP_WIDTH), maxLines);
+        const { x0, y0, x1, y1 } = boxOf(lines, 0, 0, style.size, 'middle');
+        return (cx, cy) => {
+            const { dx: _dx, ...box } = slideIn({ x0: cx + x0, y0: cy + y0, x1: cx + x1, y1: cy + y1 }, cy);
+            return box;
+        };
+    };
+
     const placeRegion: Labeller['placeRegion'] = (
-        text, cx, cy, radius, style, { maxLines = 3, minSize = labelPx(MIN_LABEL_PX) } = {},
+        text, cx, cy, radius, style, { maxLines = 3, minSize = labelPx(MIN_LABEL_PX), fits } = {},
     ) => {
         const name = text.replace(/\s+/g, ' ').trim();
-        if (!name || style.alpha < VISIBLE_ALPHA) return false;
+        if (!name || style.alpha < VISIBLE_ALPHA) return null;
         applied = '';
 
         // Wrap to the bubble's own width where there is one to wrap to, and let
@@ -456,11 +570,7 @@ export function createLabeller(
             // Not kept: the room follows the region's size on screen, which
             // changes every frame of a zoom, and each frame's answers would
             // push the topic names out of the cache.
-            let lines = wrapNow(name, room, maxLines + step.lines);
-            // One line is better than two when the whole name fits on one: a
-            // wrapped name is harder to read and takes more of the map.
-            if (lines.length > 1 && measure(name) <= room) lines = [name];
-            if (!lines.length) continue;
+            const lines = wrapWhole(name, room, Math.max(maxLines, Math.min(MOST_LINES, maxLines + step.lines)));
 
             const attempt = { ...style, size };
             const lh = size * 1.16;
@@ -476,31 +586,24 @@ export function createLabeller(
 
             for (const dy of offsets) {
                 const box = boxOf(lines, cx, cy + dy, size, 'middle');
-                // Slide a name that would run off the edge of the map back into
-                // view. This is the one thing allowed to move it off its centre
-                // horizontally, and only at the screen edge: half a name is not
-                // a name, and on a phone the map is narrower than several of
-                // these.
-                const dx = box.x0 < 2 ? 2 - box.x0 : box.x1 > width - 2 ? width - 2 - box.x1 : 0;
-                // The same at the top and bottom edge: a name cut through its
-                // letters by the edge of the map is no more a name than half of one.
-                // Only for a region whose middle is in view; one further out
-                // would have its name pinned to the edge over its neighbour,
-                // so its name waits until the reader brings it in.
-                const inView = cy >= 0 && cy <= height;
-                const sy = !inView ? 0 : box.y0 < 2 ? 2 - box.y0 : box.y1 > height - 2 ? height - 2 - box.y1 : 0;
-                const shifted = { x0: box.x0 + dx, y0: box.y0 + sy, x1: box.x1 + dx, y1: box.y1 + sy };
+                const { dx, ...shifted } = slideIn(box, cy);
                 if (shifted.y0 < 0 || shifted.y1 > height) continue;
-                if (free(shifted)) return draw(lines, cx + dx, shifted, attempt);
+                // One long word can be wider than the map itself: smaller, or not at all.
+                if (shifted.x0 < 0 || shifted.x1 > width) continue;
+                if (free(shifted) && (!fits || fits(shifted))) { draw(lines, cx + dx, shifted, attempt); return shifted; }
             }
         }
-        return false;
+        return null;
     };
 
-    const flush: Labeller['flush'] = () => {
+    const flush: Labeller['flush'] = (under) => {
         // The caller has drawn, and usually `restore()`d, since the last call.
         applied = '';
-        for (const item of queued) render(item.lines, item.cx, item.box, item.style);
+        for (const item of queued) {
+            const b = item.box;
+            if (under && b.x0 < under.x1 && b.x1 > under.x0 && b.y0 < under.y1 && b.y1 > under.y0) continue;
+            render(item.lines, item.cx, b, item.style);
+        }
         queued.length = 0;
     };
 
@@ -508,5 +611,5 @@ export function createLabeller(
         boxes.push({ x0, y0, x1, y1 });
     };
 
-    return { label, wrapLabel, placeRegion, reserve, flush };
+    return { label, wrapLabel, layouts, placeLayout, placeRegion, regionBox, free, reserve, flush };
 }

@@ -563,6 +563,16 @@ ok('a model-written card is deleted, its rating out of the observation (2/3)', r
     && db.prepare('SELECT deleted_by FROM flashcards WHERE id = ?').pluck().get(C[4]) === 'app'
     && cardRow()?.score === 2 && cardRow()?.total === 3 && rc5.json.report.canRewrite === true && rc5.json.report.editable === false,
     JSON.stringify({ s: rc5.status, row: db.prepare('SELECT deleted_at, deleted_by FROM flashcards WHERE id = ?').get(C[4]), obs: cardRow(), r: rc5.json?.report && { c: rc5.json.report.canRewrite, e: rc5.json.report.editable } }));
+// It is gone while the report stands, and back with its Undo: a rating's undo
+// is told "reported" and kept, never "deleted" and let go.
+const undoTaken = await call('PUT', `/api/ai/flashcards/${C[4]}`, { undo_review: true });
+ok('an undo of its rating is refused as reported, not as deleted', undoTaken.status === 409 && undoTaken.json?.conflict === 'reported', JSON.stringify([undoTaken.status, undoTaken.json]));
+// A session that still holds it goes on past it, as past a deleted card: the
+// review screens know that card by this key.
+const rateTaken = await call('PUT', `/api/ai/flashcards/${C[4]}`, { rating: 'good', last_reviewed: '2026-06-11T12:30:00.000Z', next_review: '2026-06-14T12:30:00.000Z', stability: 3, stability_fast: 1 });
+ok('a rating of it is told the card is gone, so a session does not stop on it', rateTaken.status === 404 && rateTaken.json?.messageKey === 'Flashcard not found', JSON.stringify([rateTaken.status, rateTaken.json]));
+const editTaken = await call('PUT', `/api/ai/flashcards/${C[4]}`, { front: '3 + 5', back: '8' });
+ok('an edit of it is told the card is gone, not to undo or edit', editTaken.status === 404, JSON.stringify([editTaken.status, editTaken.json]));
 await undo(rc5.json.report.id);
 ok('Undo restores the card, its review log and the observation', !!db.prepare('SELECT 1 FROM live_flashcards WHERE id = ?').get(C[4])
     && db.prepare('SELECT COUNT(*) AS n FROM review_log WHERE card_id = ?').get(C[4]).n === 1 && same(cardRow(), cardRowBefore));
@@ -636,6 +646,14 @@ const putSame = await call('PUT', `/api/ai/flashcards/${C[1]}`, { front: '3 + 2'
 ok('saving the card unchanged (an empty field where it had none) is no edit: still parked, still standing',
     rc2.status === 201 && putSame.status === 200 && c2()?.next_review === IR.PARKED_UNTIL && IR.getReport?.(rc2.json.report.id)?.rewrite == null,
     JSON.stringify([putSame.status, c2(), IR.getReport?.(rc2.json?.report?.id)?.rewrite]));
+// Deleted by the learner while its report only parks it, it is deleted: undoing
+// the report does not bring it back, so a rating's undo is let go, not kept.
+const deletedAt = db.prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ?');
+deletedAt.run('2026-06-12T10:00:00.000Z', C[1]);
+const undoParked = await call('PUT', `/api/ai/flashcards/${C[1]}`, { undo_review: true });
+ok('an undo on a parked card its owner then deleted is refused as deleted, not as reported',
+    undoParked.status === 404 && undoParked.json?.conflict === 'deleted', JSON.stringify([undoParked.status, undoParked.json]));
+deletedAt.run(null, C[1]);
 await undo(rc2.json?.report?.id);
 // A deck or course file the learner imported may say a model wrote a card
 // (`{"model","via":"import"}`, ankiImport.js / courseFiles.js). The app did not
@@ -1001,7 +1019,7 @@ ok('a reported lesson says what the report did where it would say "Read"',
 // The assistant's prepared report: the press files what the server previewed,
 // so it waits for that preview, and a failed one says so and can be asked again.
 ok('the prepared report presses only once the server\'s preview of the item is there; a failed preview offers Try again',
-    /disabled=\{!target\}/.test(proposals) && /t\("Couldn't load this item\."\)/.test(proposals) && /setAttempt\(n => n \+ 1\)/.test(proposals)
+    /disabled=\{!target && !report\}/.test(proposals) && /t\("Couldn't load this item\."\)/.test(proposals) && /setAttempt\(n => n \+ 1\)/.test(proposals)
     && /statusOf\(e\) === 404\) setGone\(true\);\s*else setPreviewFailed\(true\);/.test(proposals) && /previewFailed && !target \?/.test(proposals),
     'AssistantProposals.tsx');
 
