@@ -106,6 +106,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
             <div className={active ? 'mb-section' : 'hidden'}>
                 <SettingGroup title={t("Sync")} className="mb-0">
                     <SettingRow
+                        id={settingTargetId('sync-account')}
                         label={t("Other computers sync with this library")}
                         hint={t("They are listed under Devices & security, where each can be removed.")}
                         control={<Button onClick={() => navigate('/settings#devices')}>{t("Open")}</Button>}
