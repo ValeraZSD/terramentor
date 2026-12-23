@@ -122,7 +122,7 @@ const stubs = {
             reportRepairUnusable: async () => ({}),
             reportVisual: async () => ({ id: null }),
             // Which drawings the block asks about: a report is filed under this ref.
-            listItemReports: async ({ refs }) => { globalThis.__refs.push(...refs); return { reports: [], written: {} }; },
+            listItemReports: async ({ refs }) => { globalThis.__refs.push(...refs); return { reports: globalThis.__reported ? refs.map((ref) => ({ id: 1, ref, undoneAt: null })) : [], written: {} }; },
             cancelTask: async () => ({}),
           };`,
     i18n: `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
@@ -603,6 +603,21 @@ console.log('\n--- a report is filed under the drawing\'s source ---');
     await settle(300);
     check('...and keeps it while the drawing is made again', globalThis.__repair.calls.length > 0 && globalThis.__repair.answers.length === 0 && flagged(), text());
     m.unmount();
+
+    // A question about a drawing cannot be answered without it, and it still counts.
+    globalThis.__reported = true;
+    const reported = async (surface, fn) => {
+        const block = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: `{"data":[{"fn":"${fn}"}]}`, live: false, surface, autoRepair: true });
+        await settle(900);
+        const seen = { shown: !!host.querySelector('[data-drawn]') && !host.querySelector('[data-drawn]').closest('.hidden'), undo: [...host.querySelectorAll('button[aria-label="Undo report"]')].filter((b) => !b.closest('.hidden')).length, flag: flagged() };
+        block.unmount();
+        return seen;
+    };
+    const inAnswer = await reported('assistant', 'x+1');
+    check('a reported drawing is put away', !inAnswer.shown && inAnswer.undo === 1, JSON.stringify(inAnswer));
+    const inQuestion = await reported('mastery_check', 'x+2');
+    check('...but stays in a question that asks about it, with its Undo and no second flag', inQuestion.shown && inQuestion.undo === 1 && !inQuestion.flag, JSON.stringify(inQuestion));
+    globalThis.__reported = false;
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

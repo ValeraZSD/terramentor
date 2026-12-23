@@ -1228,6 +1228,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const undrawnNoun = kind === 'p5' ? tr("simulation") : tr("animation");
 
     // Reported, the drawing is not shown: its card is the title and the way back.
+    // In a question it stays: the question is still asked, and asks about it.
     // By the source, never by a repair of it: a repair is written anew on the
     // next visit unless the host stores it, and then it is the source. A
     // redraw of the same source keeps the report it had.
@@ -1306,16 +1307,18 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     );
 
     const reportLabel = tr("Report this drawing");
-    const reportButton = reportable && (
+    const reportButton = reportable && !report && (
         <IconButton {...TOOL} onClick={() => setReportOpen(true)} label={reportLabel} icon={<Flag size={14} aria-hidden="true" />} />
     );
 
     // Beside the drawing's own card, which stays mounted and hidden, so Undo
     // shows it again without drawing it again.
-    const reportedCard = report && (
+    const keptForQuestion = isQuestionSurface(surface);
+    const reportedNote = report && <ReportedNote report={report} takeFocus={reportedHere} onUndone={() => setReportedHere(false)} />;
+    const reportedCard = report && !keptForQuestion && (
         <div className="visual-block relative my-4 flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-line bg-fill px-4 py-1 text-xs">
             <span className="font-mono text-secondary">{label}</span>
-            <ReportedNote report={report} takeFocus={reportedHere} onUndone={() => setReportedHere(false)} />
+            {reportedNote}
         </div>
     );
 
@@ -1325,7 +1328,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         {/* `relative`: the text twin is `sr-only` (absolute) and must be placed
             against this card, which clips it; otherwise it lands at the foot of
             whatever scrolls the card and makes the page taller than the window. */}
-        <div ref={wrapperRef} className={`visual-block relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 ${report ? 'hidden' : ''}`}>
+        <div ref={wrapperRef} className={`visual-block relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 ${reportedCard ? 'hidden' : ''}`}>
             {/* Still wraps, as a last resort: the card clips (`overflow-hidden`,
                 so the stage below can round its corners), and at 160% UI scale
                 on a phone even the folded row can be wider than the card. */}
@@ -1580,6 +1583,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 <ScrollMeter stageRef={containerRef} on={status === 'ok'} />
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
+            {reportedNote && keptForQuestion && (
+                <div className="flex justify-end border-t border-slate-200 px-4 py-1 dark:border-slate-700">{reportedNote}</div>
+            )}
 
             {/* A brief (or a widget spec) that is not built. Not an error and
                 not styled as one: while the reply is live this is the NORMAL
