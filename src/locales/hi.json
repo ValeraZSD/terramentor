@@ -2093,7 +2093,7 @@
   "It is the last topic in “{{title}}”, which would be left with none.": "यह “{{title}}” का आखिरी विषय है, जिसे हटाने पर उसमें कोई विषय नहीं बचेगा।",
   "It is too long for one short course. Add it with New course on Courses: it becomes a course in phases.": "यह एक छोटे कोर्स के लिए बहुत लंबा है। इसे \"कोर्स\" पर \"नया कोर्स\" से जोड़ें: यह चरणों में बँटा कोर्स बन जाएगा।",
   "It is unclear or ambiguous": "यह अस्पष्ट या भ्रामक है",
-  "It loads by itself once your computer can be reached.": "आपके कंप्यूटर से संपर्क होते ही यह अपने आप लोड हो जाता है।",
+  "It loads by itself once your computer can be reached.": "आपके कंप्यूटर से संपर्क होते ही लोडिंग अपने आप हो जाएगी।",
   "It moved on {{count}} times since this list was set._one": "यह सूची तय होने के बाद से यह {{count}} बार अगले मॉडल पर गया।",
   "It moved on {{count}} times since this list was set._other": "यह सूची तय होने के बाद से यह {{count}} बार अगले मॉडल पर गया।",
   "It runs in the background and pauses whenever you use the assistant. You can close this.": "यह पृष्ठभूमि में चलता है और जब भी आप सहायक का उपयोग करते हैं तो रुक जाता है। आप इसे बंद कर सकते हैं।",

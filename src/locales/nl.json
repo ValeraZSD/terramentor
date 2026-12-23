@@ -2093,7 +2093,7 @@
   "It is the last topic in “{{title}}”, which would be left with none.": "Het is het laatste onderwerp in ‘{{title}}’, dat dan leeg zou zijn.",
   "It is too long for one short course. Add it with New course on Courses: it becomes a course in phases.": "Dit is te lang voor één korte cursus. Voeg het toe met Nieuwe cursus op Cursussen: het wordt een cursus in fasen.",
   "It is unclear or ambiguous": "Het is onduidelijk of dubbelzinnig",
-  "It loads by itself once your computer can be reached.": "Het laadt vanzelf zodra je computer weer bereikbaar is.",
+  "It loads by itself once your computer can be reached.": "Het laden gebeurt vanzelf zodra je computer weer bereikbaar is.",
   "It moved on {{count}} times since this list was set._one": "Dit is {{count}} keer gebeurd sinds deze lijst is ingesteld.",
   "It moved on {{count}} times since this list was set._other": "Dit is {{count}} keer gebeurd sinds deze lijst is ingesteld.",
   "It runs in the background and pauses whenever you use the assistant. You can close this.": "Het draait op de achtergrond en pauzeert telkens wanneer je de assistent gebruikt. Je kunt dit sluiten.",

@@ -2489,7 +2489,7 @@
   "It is the last topic in “{{title}}”, which would be left with none.": "Это последняя тема в «{{title}}», и раздел остался бы пустым.",
   "It is too long for one short course. Add it with New course on Courses: it becomes a course in phases.": "Для короткого курса это слишком длинно. Добавьте его через «Новый курс» в Курсах: получится курс по этапам.",
   "It is unclear or ambiguous": "Непонятно или двусмысленно",
-  "It loads by itself once your computer can be reached.": "Загрузится само, как только появится связь с компьютером.",
+  "It loads by itself once your computer can be reached.": "Загрузка начнётся сама, как только появится связь с компьютером.",
   "It moved on {{count}} times since this list was set._few": "С тех пор как этот список задан, переход к следующей модели был {{count}} раза.",
   "It moved on {{count}} times since this list was set._many": "С тех пор как этот список задан, переход к следующей модели был {{count}} раз.",
   "It moved on {{count}} times since this list was set._one": "С тех пор как этот список задан, переход к следующей модели был {{count}} раз.",

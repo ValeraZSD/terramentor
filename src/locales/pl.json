@@ -2489,7 +2489,7 @@
   "It is the last topic in “{{title}}”, which would be left with none.": "To ostatni temat w „{{title}}” — bez niego nie zostałby tam żaden inny.",
   "It is too long for one short course. Add it with New course on Courses: it becomes a course in phases.": "To za dużo na jeden krótki kurs. Dodaj to przez Nowy kurs w Kursach: powstanie kurs w fazach.",
   "It is unclear or ambiguous": "Jest niejasne lub dwuznaczne",
-  "It loads by itself once your computer can be reached.": "Załaduje się samo, gdy komputer znów będzie osiągalny.",
+  "It loads by itself once your computer can be reached.": "Załaduje się automatycznie, gdy komputer znów będzie osiągalny.",
   "It moved on {{count}} times since this list was set._few": "Od ustawienia tej listy nastąpiły {{count}} przejścia do następnego modelu.",
   "It moved on {{count}} times since this list was set._many": "Od ustawienia tej listy nastąpiło {{count}} przejść do następnego modelu.",
   "It moved on {{count}} times since this list was set._one": "Od ustawienia tej listy nastąpiło {{count}} przejście do następnego modelu.",
