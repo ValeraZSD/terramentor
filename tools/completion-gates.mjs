@@ -2,11 +2,13 @@
 /**
  * Deterministic gates for the finished-project screen.
  *
- * Three things are checked here and they fail in three different ways:
+ * Four things are checked here and they fail in four different ways:
  *
  *   **Is it finished?** The rule has to agree with `server/progress.js` exactly
  *   — including in the one case where the ring says 100% and the answer is no,
  *   because a 5,000-card deck one card short rounds up.
+ *   **Does it get its screen?** Every finished project is offered one, also
+ *   behind an older one that was shown before.
  *   **What did it take?** Counts that must never include an imported Anki
  *   revlog, never count a card rating twice, and never estimate.
  *   **Does it fit on the page?** The poster's layout is pure arithmetic over a
@@ -518,13 +520,55 @@ section('the screen');
         bundle: true, format: 'cjs', platform: 'node', outfile,
         jsx: 'automatic', packages: 'external', logLevel: 'silent',
     });
+    // The offer runs on the REAL store and the real hook; only the network is
+    // stubbed, and it answers from `globalThis.__offer`.
+    const offerFile = join(screenScratch, 'offer.cjs');
+    const offerBuilt = esbuild.build({
+        plugins: [{
+            name: 'offer-stubs',
+            setup(b) {
+                b.onResolve({ filter: /^(\.\.?\/)+api$/ }, () => ({ path: 'api', namespace: 'offer-stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'offer-stub' }, () => ({
+                    loader: 'js',
+                    contents: `
+                        const h = () => globalThis.__offer;
+                        export const newAttemptId = () => 'x';
+                        export const setAuthRequiredHandler = () => {};
+                        export const goToSiteSignIn = () => {};
+                        export const EVIDENCE_CHANGED = 'evidence-changed';
+                        export const api = new Proxy({
+                            getProjectCompletion: async (id) => { h().asked.push(id); await new Promise(r => setTimeout(r, 5)); return h().answer(id); },
+                            markCompletionSeen: async (id) => { h().seen.add(id); },
+                        }, { get: (t, k) => t[k] ?? (async () => []) });
+                        export default api;`,
+                }));
+                b.onResolve({ filter: /\.(css|svg|png|woff2?)$/ }, () => ({ path: 'asset', namespace: 'offer-asset' }));
+                b.onLoad({ filter: /.*/, namespace: 'offer-asset' }, () => ({ contents: 'export default ""', loader: 'js' }));
+            },
+        }],
+        stdin: {
+            contents: `
+                import * as React from 'react';
+                import { createRoot } from 'react-dom/client';
+                import { useFinishedProjects } from './src/hooks/useFinishedProjects';
+                export { useStore } from './src/store';
+                export { holdReload } from './src/utils/freshness';
+                const Page = () => { useFinishedProjects(); return null; };
+                export function mount(el) { const r = createRoot(el); React.act(() => r.render(React.createElement(Page))); return () => React.act(() => r.unmount()); }
+                export const act = (fn) => React.act(fn);`,
+            resolveDir: repoRoot, loader: 'tsx',
+        },
+        bundle: true, format: 'cjs', platform: 'node', outfile: offerFile,
+        jsx: 'automatic', packages: 'external', logLevel: 'silent',
+        define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true', 'import.meta.env.BASE_URL': '"/"', 'import.meta.env': '{}' },
+    });
     // A failed build still removes its scratch folder.
-    await built.catch((e) => { rmSync(screenScratch, { recursive: true, force: true }); throw e; });
+    await Promise.all([built, offerBuilt]).catch((e) => { rmSync(screenScratch, { recursive: true, force: true }); throw e; });
     const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
     const { window } = dom;
     const g = globalThis;
     const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MutationObserver', 'KeyboardEvent', 'MouseEvent',
-        'getComputedStyle', 'IS_REACT_ACT_ENVIRONMENT', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'navigator'];
+        'getComputedStyle', 'IS_REACT_ACT_ENVIRONMENT', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'navigator', 'localStorage', '__offer'];
     const saved = Object.fromEntries(GLOBALS.map(k => [k, Object.getOwnPropertyDescriptor(g, k)]));
     window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     class RO { observe() { } unobserve() { } disconnect() { } }
@@ -534,6 +578,7 @@ section('the screen');
             MutationObserver: window.MutationObserver, KeyboardEvent: window.KeyboardEvent, MouseEvent: window.MouseEvent,
             getComputedStyle: window.getComputedStyle.bind(window), IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: RO,
             requestAnimationFrame: (f) => setTimeout(f, 0), cancelAnimationFrame: (t) => clearTimeout(t), navigator: window.navigator,
+            localStorage: window.localStorage,
         })) Object.defineProperty(g, k, { value: v, configurable: true, writable: true });
         window.ResizeObserver = RO;
         const view = require(outfile);
@@ -575,6 +620,59 @@ section('the screen');
         check('the activity chart is named by the period it covers',
             !!data.span && name !== '' && !/^\d+( days?)?$/.test(name.trim()) && /\d{4}/.test(name), name || 'no chart');
         unmount();
+
+        section('every finished project gets its screen');
+        // A finished project left in Active answers "already shown" for good.
+        // It is asked first, and the asking used to end there: a deck whose
+        // last card was met in a review session never got its own screen.
+        const offer = require(offerFile);
+        const wait = (ms) => offer.act(async () => { await new Promise(r => setTimeout(r, ms)); });
+        // Up to 6 s for `cond`, then a beat more so a wrong extra ask shows too.
+        const until = async (cond) => { for (let i = 0; i < 300 && !cond(); i++) await wait(20); await wait(40); };
+        const project = (id, progress) => ({ id, name: `Course ${id}`, status: 'active', color: '#3B82F6', icon: 'folder', progress_fraction: progress });
+        const run = async (projects, seen, body) => {
+            const state = { asked: [], seen: new Set(seen), answer: (id) => ({ complete: true, celebrated: state.seen.has(id), project: { id, status: 'active' } }) };
+            g.__offer = state;
+            offer.useStore.setState({ projects, completion: null, completionPending: null });
+            const el = doc.createElement('div'); doc.body.append(el);
+            const off = offer.mount(el);
+            const shown = () => offer.useStore.getState().completion?.project.id ?? null;
+            const set = (p) => offer.act(async () => { offer.useStore.setState({ projects: p }); });
+            const close = () => offer.act(async () => { offer.useStore.getState().closeCompletion(); });
+            try { await body({ state, shown, set, close }); } finally { off(); el.remove(); }
+        };
+        await run([project(1, 1), project(2, 0.99)], [1], async ({ state, shown, set }) => {
+            await until(() => state.asked.length === 1);
+            eq('an older finished project, shown before, stays quiet', shown(), null);
+            await set([project(1, 1), project(2, 1)]);
+            await until(() => shown() === 2);
+            eq('a deck finished by its last card gets its screen beside it', shown(), 2);
+            eq('each of the two is asked about once', state.asked.join(','), '1,2');
+        });
+        await run([project(1, 1), project(2, 1), project(3, 1)], [1, 2], async ({ state, shown, close }) => {
+            await until(() => shown() === 3);
+            eq('two already shown do not hide a third waiting at start', shown(), 3);
+            await close();
+            await wait(40);
+            check('nothing opens again after it is closed', shown() === null && state.asked.join(',') === '1,2,3', state.asked.join(','));
+        });
+        await run([project(1, 1), project(2, 1)], [], async ({ state, shown, close }) => {
+            await until(() => shown() === 1);
+            eq('two new endings: the first one shows', shown(), 1);
+            await close();
+            await until(() => shown() === 2);
+            eq('and the second follows when it is closed', shown(), 2);
+            eq('never both asked at once', state.asked.join(','), '1,2');
+        });
+        const release = offer.holdReload('gate');
+        await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
+            await wait(40);
+            check('nothing is asked in the middle of a session', shown() === null && state.asked.length === 0, state.asked.join(','));
+            release();
+            await until(() => shown() === 2);
+            eq('after the session both get their turn', shown(), 2);
+            eq('in order, once each', state.asked.join(','), '1,2');
+        });
     } finally {
         for (const k of GLOBALS) {
             if (saved[k]) Object.defineProperty(g, k, saved[k]); else delete g[k];
