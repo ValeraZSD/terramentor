@@ -721,7 +721,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                     onShowOnAtlas={() => {
                         // Over the page on a narrow screen, the assistant would cover the map.
                         if (!assistantDocked) closeAssistant();
-                        navigate(`/atlas?topic=${masteryGate.nodeId}`, { replace: location.pathname === '/atlas' });
+                        navigate(`/atlas?topic=${masteryGate.nodeId}`);
                     }}
                 />
             )}

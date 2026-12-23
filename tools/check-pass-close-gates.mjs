@@ -482,8 +482,9 @@ console.log('--- the Atlas line opens the map on the topic ---');
         let held = null;
         w.fetch = async (url) => {
             const isAtlas = /\/atlas(\?|$)/.test(String(url));
-            if (isAtlas && held) await held.wait;
-            const body = isAtlas ? atlas : {};
+            const mine = isAtlas && held;
+            if (mine) await mine.wait;
+            const body = mine ? mine.body : isAtlas ? atlas : {};
             if (body === 'gone') throw new TypeError('Failed to fetch');
             return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
         };
@@ -494,7 +495,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
         const at = () => w.__at.pathname + w.__at.search;
         return { w, flush, at,
             /** The server answers nothing about the atlas until `release`, then `next`. */
-            hold: () => { let open; held = { wait: new Promise(r => { open = r; }) }; return async (next) => { atlas = next; held = null; open(); await flush(); }; },
+            hold: () => { let open; held = { wait: new Promise(r => { open = r; }) }; const mine = held; return async (next) => { mine.body = atlas = next; if (held === mine) held = null; open(); await flush(); }; },
             go: async (to, opts) => { await w.__gate.act(async () => { w.__go(to, opts); }); await flush(); },
             map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
             again: async (e, next) => { atlas = next; w.__gate.act(() => root.unmount()); w.__flights.length = w.__rows.length = 0; root = w.__gate.mount(w.document.getElementById('root'), e); await flush(); },
@@ -534,16 +535,28 @@ console.log('--- the Atlas line opens the map on the topic ---');
         // A check finished over the Atlas itself: the page is already open, on a map from before the pass.
         const p = await atlasPage(['/atlas'], { ...MAP, regions: [MAP.regions[0]] });
         let answer = p.hold();
-        await p.go('/atlas?topic=10', { replace: true });
+        await p.go('/atlas?topic=10');
         check('the link on an open Atlas: waits for a fresh map when the drawn one lacks the topic', !p.w.__flights.length && p.at() === '/atlas?topic=10', `${p.w.__flights} ${p.at()}`);
         await answer(MAP);
         check('...and goes to the topic once it is there', p.w.__flights.join() === '1' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
         answer = p.hold();
-        await p.go('/atlas?topic=77', { replace: true });
+        await p.go('/atlas?topic=77');
         await answer({ ...MAP, regions: [...MAP.regions, region(2, [77])] });
         check('...and a second topic after it too', p.w.__flights.join() === '1,2' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
-        await p.go('/atlas?topic=99', { replace: true });
+        await p.go('/atlas?topic=99');
         check('...while one with no place still leaves the plain map', p.w.__flights.join() === '1,2' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        // The page's own first request is still out when the link asks again, and answers last.
+        const slow = p.hold();
+        await p.again(['/atlas'], MAP);
+        const quick = p.hold();
+        await p.go('/atlas?topic=88');
+        await quick({ ...MAP, regions: [...MAP.regions, region(3, [88])] });
+        await slow(MAP);
+        check('an older answer that comes in last does not put the older map back', p.w.__flights.join() === '3' && /Region 3/.test(p.text()), `${p.w.__flights} ${p.at()}`);
+        const lost = p.hold();
+        await p.go('/atlas?topic=56');
+        await lost('gone');
+        check('the fresh map could not be read: the drawn one stays, plain, and the address is free for the next press', p.at() === '/atlas' && p.w.__flights.join() === '3' && /Region 3/.test(p.text()), `${p.at()} ${p.w.__flights}`);
         p.close();
     }
     {

@@ -292,15 +292,22 @@ export default function AtlasView() {
      */
     const stageRef = useRef<AtlasStage | null>(null);
 
+    /** Which request is the newest: an older one that answers late is dropped. */
+    const asked = useRef(0);
     const load = async (refresh = false) => {
+        const turn = ++asked.current;
         setLoading(true);
         setError(null);
         try {
             const next = await api.getAtlas({ refresh });
+            if (turn !== asked.current) return;
             lastAtlas = next;
             setData(next);
             setAnsweredFor(linked);
         } catch (e: any) {
+            if (turn !== asked.current) return;
+            // No newer map is coming: a link waiting for one opens the drawn map plain.
+            if (lastAtlas) setAnsweredFor(linked);
             // A revalidation that fails behind an already-drawn map is not an
             // error the reader can act on — the map on screen is still true.
             if (!lastAtlas) setError(e ?? new Error(''));
@@ -308,7 +315,7 @@ export default function AtlasView() {
             // it did not happen, or the press reads as nothing changed.
             else if (refresh) addToast('error', tr("Could not load this view"), failureText(e, ''));
         } finally {
-            setLoading(false);
+            if (turn === asked.current) setLoading(false);
         }
     };
 
