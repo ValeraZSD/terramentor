@@ -143,6 +143,9 @@ const REPORT_KIND_ALIASES: Record<string, ReportKind> = {
     idea: 'idea', request: 'idea', feature: 'idea', 'feature-request': 'idea',
 };
 
+/** Own keys only: a line `constructor: x` would read Object.prototype's. */
+const ownOf = <T,>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
+
 /** `What happened`, `what_happened` and `what-happened` are one key. */
 const reportKey = (raw: string) => raw.trim().toLowerCase().replace(/[\s_]+/g, '-');
 const REPORT_LINE_RE = /^[ \t]*([A-Za-z][A-Za-z _-]{0,40}?)[ \t]*:[ \t]?(.*)$/;
@@ -165,7 +168,7 @@ function parseReport(text: string): ReportProposal | null {
         if (m && reportKey(m[1]) === 'kind') {
             // `ai content`, `feature request`, and `bug (something is broken)`.
             const firstWord = m[2].toLowerCase().split(/[^a-z]+/).filter(Boolean)[0] ?? '';
-            kind = REPORT_KIND_ALIASES[reportKey(m[2])] ?? REPORT_KIND_ALIASES[firstWord] ?? null;
+            kind = ownOf(REPORT_KIND_ALIASES, reportKey(m[2])) ?? ownOf(REPORT_KIND_ALIASES, firstWord) ?? null;
             break;
         }
     }
@@ -379,7 +382,7 @@ function fieldsOf(text: string, aliases: Record<string, string>): Record<string,
     let current: string | null = null;
     for (const line of text.split('\n')) {
         const m = line.match(REPORT_LINE_RE);
-        const key = m ? aliases[reportKey(m[1])] : undefined;
+        const key = m ? ownOf(aliases, reportKey(m[1])) : undefined;
         if (m && key && !(key in seen)) {
             current = key;
             seen[key] = [m[2]];
