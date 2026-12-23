@@ -145,6 +145,7 @@ await require('esbuild').build({
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
                 contents: `export const goToSiteSignIn = () => {};
                 export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
+                export const setSignedOutHandler = () => {};
                 export const newAttemptId = () => Math.random().toString(36).slice(2, 14);
                 export const api = new Proxy({}, {
                     get: (_t, k) => (globalThis.__api[k] || (async () => { throw new Error('no stub for api.' + String(k)); })),
