@@ -303,8 +303,9 @@ const onArchive = (next) => next.protocol === 'https:' && !next.username && !nex
  * One request, in the queue. A 429, a 503 or a lag answer is waited out once
  * for its Retry-After; a second one stops the run (`ArchiveBusy`), so the app
  * never hammers a server that asked it to slow down. `mayAsk()` is asked when
- * the request's turn comes, not when it is queued: a permission taken back while
- * it waited sends nothing (`ArchiveOff`).
+ * the request's turn comes, not when it is queued, and again before each
+ * connection (after the name lookup, and at a redirect): a permission taken back
+ * by then sends nothing more (`ArchiveOff`).
  */
 async function archiveRequest(url, { signal, read, stats, mayAsk }) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -314,10 +315,18 @@ async function archiveRequest(url, { signal, read, stats, mayAsk }) {
             if (signal?.aborted) throw signal.reason || Object.assign(new Error('Cancelled'), { name: 'AbortError' });
             if (mayAsk && !mayAsk()) throw new ArchiveOff();
             stats.requests++;
+            let connected = false;
             const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
             const res = await fetchImpl(url, {
                 headers: { 'User-Agent': commonsUserAgent(), 'Api-User-Agent': commonsUserAgent(), Accept: read === 'json' ? 'application/json' : 'image/*' },
                 allowRedirect: onArchive,
+                beforeConnect: () => {
+                    if (mayAsk && !mayAsk()) {
+                        if (!connected) stats.requests--; // counted, but never sent
+                        throw new ArchiveOff();
+                    }
+                    connected = true;
+                },
                 signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
             });
             const retryAfter = Math.min(Math.max(Number(res.headers.get('retry-after')) || 5, 1), RETRY_AFTER_CAP_S);

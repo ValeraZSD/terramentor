@@ -669,6 +669,21 @@ turn = chatPhotos.createPhotoTurn(noSight);
     await first;
     const unsent = await queued;
     ok('web search turned off and on again while a search is queued: it is still never sent', wrote.every(s => s === 200) && archive.requests.length === 1 && /^Web search was turned off for a moment/.test(unsent.context) && !/with web search on/.test(unsent.context), JSON.stringify({ wrote, sent: archive.requests.length, unsent: unsent.context }));
+    // Off while the archive's name is being resolved: `safeFetch` asks once more before it connects.
+    setSetting.run('ai_web_search', 'on');
+    const connects = async (url, init) => { init.beforeConnect?.(); return fakeArchive(url, init); };
+    topicPhotos.setPhotoFetchForTest(async (url, init) => { setSetting.run('ai_web_search', 'off'); return connects(url, init); });
+    archive.requests.length = 0;
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const resolving = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    ok('web search turned off during the name lookup: the search is not sent, and the model is told so', archive.requests.length === 0 && /^Web search is off/.test(resolving.context), JSON.stringify({ sent: archive.requests.length, resolving: resolving.context }));
+    // Off between a redirect and the address it names: that address is not asked.
+    setSetting.run('ai_web_search', 'on');
+    topicPhotos.setPhotoFetchForTest(async (url, init) => { init.beforeConnect?.(); setSetting.run('ai_web_search', 'off'); return connects(url, init); });
+    turn = chatPhotos.createPhotoTurn(noSight);
+    const hopped = await turn.tool.run('Dutch give way sign').catch(e => ({ context: e.message }));
+    ok('turned off before a redirect is followed: it is not followed, and the model hears the search was cut off', archive.requests.length === 0 && /^Web search was turned off/.test(hopped.context), JSON.stringify({ sent: archive.requests.length, hopped: hopped.context }));
+    setSetting.run('ai_web_search', 'on');
     // Off once one photo is here: the answer retried without pictures still has that photo.
     topicPhotos.setPhotoFetchForTest(async (url, init) => { const res = await fakeArchive(url, init); if (archive.requests.length === 2) setSetting.run('ai_web_search', 'off'); return res; });
     archive.requests.length = 0;
