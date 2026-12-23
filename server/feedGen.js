@@ -2358,14 +2358,14 @@ async function runBurst() {
                 // Capped at 99 while work remains: settle() writes the real 100
                 // when the burst finishes, and a chip reading 100% next to a
                 // breathing "running" dot is worse than one reading 97%.
-                // With every topic finished there is no buffer to count: the
-                // topic's name alone reads the same in every language.
+                // With every topic finished there is no buffer to count. The
+                // step stays in the line: the feed looks for new cards when it changes.
                 ...(buffer.total ? {
                     percent: Math.min(99, Math.round((buffer.ready / buffer.total) * 100)),
                     message: `${buffer.ready}/${buffer.total} lessons ready · ${target.title} — ${detail}`,
                     messageKey: '{{ready}} of {{total}} lessons ready. Now: “{{title}}”',
                     params: { ready: buffer.ready, total: buffer.total, title: target.title },
-                } : { percent: 0, message: target.title }),
+                } : { percent: 0, message: `${target.title} — ${detail}` }),
             });
 
             try {

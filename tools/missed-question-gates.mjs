@@ -608,6 +608,22 @@ section('answered over HTTP, written in the background, served');
     check('...while a right answer from before the miss settles nothing, whenever it arrives', open(before), 1);
     db.prepare("UPDATE answer_log SET created_at = (SELECT created_at FROM answer_log WHERE node_id = ? AND verdict = 'wrong') WHERE node_id = ? AND verdict = 'right'").run(before.nodeId, before.nodeId);
     check('...and of two given in the same instant the later row counts', open(before), 0);
+
+    // With every topic finished there are no lessons to count, and the line names
+    // the step all the same: an open feed looks for new cards when it changes.
+    db.prepare("UPDATE projects SET status = 'archived'").run();
+    const done = topic(course('All finished'), 'Finished', { parts: 4 });
+    db.prepare('UPDATE feed_items SET content = ? WHERE id = ?').run(J(old), done.questions[0]);
+    answer(done.questions[0], done.nodeId, false);
+    db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(done.nodeId);
+    replies.writer.push(...Array(9).fill(J(good)));
+    const { listTasks } = await import(B + 'tasks.js');
+    const lines = new Set();
+    const look = setInterval(() => { for (const x of listTasks()) if (x.progress?.message?.includes('Finished')) lines.add(`${x.progress.messageKey}|${x.progress.message}`); }, 2);
+    ensureBuffer();
+    for (let i = 0; i < 100 && !lines.size; i++) await new Promise(r => setTimeout(r, 50));
+    clearInterval(look);
+    check('with nothing left to count, the progress line still says which step it is on', [...lines], ['null|Finished — a missed question again']);
     server.closeAllConnections?.();
     server.close();
 }
