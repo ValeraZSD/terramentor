@@ -1418,8 +1418,9 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
   (`server/privateFiles.js`, umask set first by `server/ownerOnlyUmask.js`).
 - Error responses go through `server/clientError.js`: a learner-facing refusal
   keeps its words, anything internal becomes one sentence with a log reference.
-- Other devices get in without the password two ways (`server/devices.js`): a
-  device connected by a one-time QR code (its key's SHA-256 in `auth_devices`),
+- Other devices get in without the password three ways (`server/devices.js`): a
+  device connected by a one-time QR code (its key's SHA-256 in `auth_devices`);
+  a computer that syncs with this library, whose key opens only `/api/sync/*`;
   or, only once its switch is turned on (`auth_tailscale_trust` = `on`; a new
   library has no row, which is off) and while no password is set, the
   computer's own Tailscale account as vouched for by `tailscale serve`.

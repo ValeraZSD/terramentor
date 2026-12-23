@@ -358,7 +358,8 @@ on sync, and the architecture has to make that claim *checkable* (see [SECURITY.
   and manifest; the empty `/sandbox.html` and `/runner.html` frames are open too
   (the second runs code answers in the browser, `src/runner/`). Without a
   password, another device gets in only as a device connected by a one-time QR
-  code or, once its switch is turned on (it starts off), as the computer's own
+  code, as a computer that syncs with this library (the sync routes only) or,
+  once its switch is turned on (it starts off), as the computer's own
   Tailscale account (`server/devices.js`); a
   connected device also works beside a password, Tailscale alone does not.
 - Outbound traffic is the configured model endpoint (and the OpenRouter key
