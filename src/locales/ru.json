@@ -1054,7 +1054,7 @@
   "Actions for {{title}}": "Действия для «{{title}}»",
   "Active": "В работе",
   "Active {{when}}": "Активность: {{when}}",
-  "Active now": "Активно сейчас",
+  "Active now": "Активен сейчас",
   "Activity log": "Журнал активности",
   "Add": "Добавить",
   "Add {{length}} documents to this course's vault. Each is text-extracted and indexed for AI context._few": "Добавьте {{length}} документа в хранилище этого курса. Каждый из них извлекается в текст и индексируется для контекста ИИ.",

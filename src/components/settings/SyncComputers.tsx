@@ -6,6 +6,7 @@ import { api } from '../../api';
 import { uiLocale } from '../../utils/locale';
 import { Button, ButtonLink } from '../ui/Button';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
+import { useSettingHint } from '../ui/settingHint';
 import type { SyncComputer, SyncComputers as Computers } from '../../types';
 
 const EVERY_MS = 60_000;
@@ -32,7 +33,7 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
     url: string;
     host: string;
     account: boolean;
-    /** The rows above already say the server fails: a list that did not load adds nothing. */
+    /** The rows above already say the server fails: a list that did not load is not a second error. */
     quiet: boolean;
 }) {
     const { t } = useTranslation();
@@ -42,6 +43,8 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
     const [now, setNow] = useState(() => Date.now());
     const askedAt = useRef(0);
     const none = useRef(false);
+    /** On the account's page: the way back from there always reads the list, however soon. */
+    const away = useRef(false);
 
     const read = useCallback(async () => {
         askedAt.current = Date.now();
@@ -65,7 +68,11 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
             void read();
         };
         const timer = window.setInterval(() => again(0), EVERY_MS);
-        const back = () => again(RETURN_GAP_MS);
+        const back = () => {
+            if (document.visibilityState === 'hidden') return;
+            again(away.current ? 0 : RETURN_GAP_MS);
+            away.current = false;
+        };
         window.addEventListener('focus', back);
         document.addEventListener('visibilitychange', back);
         return () => {
@@ -79,7 +86,7 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
 
     // This one first, then as the server has them: newest activity first, which moves between reads.
     const computers = list?.computers?.slice().sort((a, b) => Number(b.current) - Number(a.current)) ?? null;
-    if (!computers && (!failed || quiet)) return null;
+    if (!computers && !failed) return null;
 
     const names = new Map<string, number>();
     for (const c of computers ?? []) names.set(c.name.toLowerCase(), (names.get(c.name.toLowerCase()) ?? 0) + 1);
@@ -90,7 +97,7 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
 
     return (
         <SettingGroup title={t("Computers that sync")}>
-            {!computers && (
+            {!computers && !quiet && (
                 <SettingRow
                     label={<span role="status">{t("Could not load this list")}</span>}
                     control={<Button busy={retrying} onClick={() => void retry()}>{t("Try again")}</Button>}
@@ -118,12 +125,7 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
                 <SettingRow
                     label={t("Remove a computer")}
                     hint={t("Opens Devices & security at {{host}} in your browser. The library on that computer stays there.", { host })}
-                    control={(
-                        // The way back from there always reads the list, however soon.
-                        <ButtonLink href={new URL('/settings#devices', url).href} target="_blank" rel="noopener noreferrer" onClick={() => { askedAt.current = 0; }} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>
-                            {t("Open")}
-                        </ButtonLink>
-                    )}
+                    control={<OpenDevices url={url} onOpen={() => { away.current = true; }} />}
                 />
             )}
             {alone && (
@@ -135,6 +137,17 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
                 />
             )}
         </SettingGroup>
+    );
+}
+
+/** The card above has an "Open" too: this one is described by its row's hint, which says what it opens. */
+function OpenDevices({ url, onOpen }: { url: string; onOpen: () => void }) {
+    const { t } = useTranslation();
+    return (
+        <ButtonLink href={new URL('/settings#devices', url).href} target="_blank" rel="noopener noreferrer" aria-describedby={useSettingHint()}
+            onClick={onOpen} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>
+            {t("Open")}
+        </ButtonLink>
     );
 }
 

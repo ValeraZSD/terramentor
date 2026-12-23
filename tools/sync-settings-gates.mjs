@@ -852,15 +852,16 @@ if (bundle) {
         older.close();
         for (const [phase, more] of [['off', { connection: null }], ['removed', {}], ['offline', { offline: 'offline' }], ['syncing', { offline: 'offline' }],
             ['copying', { firstCopy: { way: 'up', up: { left: 3, total: 9 }, down: { done: 0, total: 0 } } }],
+            ['idle', { firstCopy: { way: 'up', up: { left: 3, total: 9 }, down: { done: 0, total: 0 } } }],
             ['choose', { choice: { question: 1, here: counts(1, 1, 1), there: counts(2, 2, 2), replaced: false, arriving: false } }]]) {
             const x = await show('sync', { [STATE]: on({ phase, ...more }), [LIST]: FAILED });
-            same(`${phase}${more.offline ? ' with no connection' : ''}: no list, and none asked for`, [/Computers that sync/.test(x.text()), x.sent('GET', '/api/sync-client/computers').length], [false, 0]);
+            same(`${phase}${more.offline ? ' with no connection' : more.firstCopy ? ', first copy not finished' : ''}: no list, and none asked for`, [/Computers that sync/.test(x.text()), x.sent('GET', '/api/sync-client/computers').length], [false, 0]);
             x.close();
         }
         // The rows above already say the server answered with an error, also while it is asked again.
         for (const phase of ['error', 'syncing']) {
             const x = await show('sync', { [STATE]: on({ phase, error: { kind: 'failed', status: 500 } }), [LIST]: FAILED });
-            same(`sync itself failing (${phase}): one error on the page, not two`, /Computers that sync|Could not load this list/.test(x.text()), false);
+            same(`sync itself failing (${phase}): one error on the page, not two, and a lost computer can still be removed`, [/Could not load this list/.test(x.text()), !!removal(x)], [false, true]);
             x.close();
         }
 
