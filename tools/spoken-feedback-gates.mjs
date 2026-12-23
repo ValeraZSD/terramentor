@@ -21,6 +21,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -106,7 +107,9 @@ await require('esbuild').build({
         setup(build) {
             build.onResolve({ filter: /\/api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
-                contents: `export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
+                contents: `${CHECK_SENDER}
+globalThis.__checkSender = checkSender;
+export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
 export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');
 export const goToSiteSignIn = () => {};`,
                 loader: 'js',
@@ -116,8 +119,12 @@ export const goToSiteSignIn = () => {};`,
 }).catch((e) => { console.log(`  FAIL  the components build — ${String(e.message).split('\n').slice(0, 3).join(' | ')}`); process.exit(1); });
 
 globalThis.__api = {
-    // A rating or an undo, taken at once.
-    sendAnswer: async (answer, header, said) => { said('recorded'); return { ...answer.body, review_count: 1 }; },
+    // A rating or an undo, taken at once; a finished check goes to the case's `submitMasteryCheck`.
+    sendAnswer: async (answer, header, said) => {
+        if (answer.kind === 'check') return globalThis.__checkSender(globalThis.__api.submitMasteryCheck)(answer, header, said);
+        said('recorded');
+        return { ...answer.body, review_count: 1 };
+    },
     getItemReports: async () => [],
 };
 try { require(outfile); } finally { rmSync(outfile, { force: true }); }

@@ -93,7 +93,13 @@ function page({ routes = {} } = {}) {
         try { body = init.body ? JSON.parse(init.body) : null; } catch { body = init.body; }
         net.log.push({ path, method: (init.method || 'GET').toUpperCase(), body });
         const route = net.routes[path];
-        if (route) return route(init, body);
+        if (route) {
+            const res = await route(init, body);
+            // The server's word on an answer (server/answerTime.js).
+            if (new Headers(init.headers ?? {}).has('X-Answer')) res.headers.set('X-Answer-Outcome', res.ok ? 'recorded' : 'open');
+            return res;
+        }
+        if (path === '/api/build') return json({ buildId: 'gate', answerTimes: 2 });
         return json({});
     };
     w.eval(bundle);
@@ -380,20 +386,17 @@ async function sitting({ minQuestions, helpOn }) {
 
 // ---------------------------------------------------------------------------
 {
-    // A sitting sent whose reply came back cut short: it may be stored, so it
-    // waits with its answers locked as sent, and Submit resends it as it went,
-    // under the same attempt. Explain pressed now comes after that sitting:
-    // the panel does not say the answer will not count, and the resend is
-    // the sitting as it was sent.
+    // A sitting handed in that got no reply waits on this device with its
+    // answers locked as given, and is sent by itself, as it went. Explain
+    // pressed now comes after that sitting: the panel does not say the answer
+    // will not count, and what is sent is the sitting as it was given.
     const questions = [0, 1, 2, 3].map(MCQ);
-    let calls = 0;
+    let there = false;
     const p = page({ routes: {
         '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 3, status: 'in_progress', questions }),
         [CHECK]: () => {
-            if (++calls > 1) return json({ passed: true, pass_threshold: 0.8, completed: false });
-            const cut = new Response('{', { status: 200, headers: { 'Content-Type': 'application/json' } });
-            cut.json = async () => { throw new p.w.SyntaxError('Unexpected end of JSON input'); };
-            return cut;
+            if (!there) throw new p.w.TypeError('Failed to fetch');
+            return json({ passed: true, pass_threshold: 0.8, completed: false });
         },
     } });
     const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
@@ -408,16 +411,17 @@ async function sitting({ minQuestions, helpOn }) {
     await p.click(p.buttons(body, 'Submit mastery check')[0]);
     await p.wait(400);
     const waiting = body.querySelector('[data-explain-unanswered]');
-    check('fixture: the first send got a reply cut short, and the check waits', calls === 1 && !!waiting, `${calls} calls`);
+    check('fixture: the check got no reply, and waits', p.sent(CHECK).length > 0 && !!waiting && /kept on this device/i.test(body.textContent), `${p.sent(CHECK).length} calls :: ${body.textContent.slice(-300)}`);
     check('...while it waits, Explain is not told the answer will not count', !!waiting && !waiting.hasAttribute('data-explain-uncounted'), waiting?.outerHTML.slice(0, 200));
     await p.pressExplainIn(body);
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
-    await p.wait(400);
-    const [first, again] = p.sent(CHECK);
-    check('Explain pressed while it waits: Submit resends the same sitting, same attempt, all four answers',
-        !!again && again.body?.attemptId === first.body?.attemptId && again.body?.review?.length === 4 && again.body?.score === 4,
-        JSON.stringify({ calls, first: first?.body?.attemptId, again: again?.body?.attemptId, review: again?.body?.review?.length, score: again?.body?.score }));
-    check('...and the result leaves no answer out for Explain', !/after you used Explain/.test(body.textContent), body.textContent.slice(-300));
+    there = true;
+    await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+    await p.wait(500);
+    const sent = p.sent(CHECK).map(r => r.body);
+    check('Explain pressed while it waits: every send is the same sitting, same attempt, all four answers',
+        sent.length > 1 && new Set(sent.map(b => b?.attemptId)).size === 1 && sent.every(b => b?.review?.length === 4 && b.score === 4),
+        JSON.stringify(sent.map(b => [b?.attemptId, b?.review?.length, b?.score])));
+    check('...the result comes by itself, and leaves no answer out for Explain', /Mastery check passed/.test(body.textContent) && !/after you used Explain/.test(body.textContent), body.textContent.slice(-300));
     m.done(); p.close();
 }
 

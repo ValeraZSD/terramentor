@@ -38,6 +38,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { spawn } from 'node:child_process';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -122,7 +123,8 @@ if (argv[0] === '--client') {
         'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
         // Records what each render claimed, so a case can read it back.
         'studyClock': `export const useStudyClock = (target) => { globalThis.__clock = target ?? null; };`,
-        'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        'api': `${CHECK_SENDER}
+            export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (name === 'sendAnswer' ? checkSender(api.submitMasteryCheck) : () => new Promise(() => { })))(...args) });
             let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
     };
     const stubPlugin = {

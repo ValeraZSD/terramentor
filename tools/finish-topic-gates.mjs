@@ -32,6 +32,7 @@ import { readFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rootArg = process.argv.indexOf('--root');
@@ -57,12 +58,14 @@ const record = (name) => async (...a) => { h().calls.push([name, ...a]); return 
 export const newAttemptId = () => 'attempt-' + Math.random().toString(36).slice(2);
 export const setAuthRequiredHandler = () => {};
 export const goToSiteSignIn = () => {};
+${CHECK_SENDER}
 export const api = new Proxy({
     getCheckpointFacts: async (id) => { if (!h().facts) throw new Error('not asked'); return h().facts(id); },
     updateNode: record('updateNode'),
     drawMasteryCheck: async (id) => h().draw(id),
     streamGenerateQuiz: async () => { throw new Error('No model selected'); },
     submitMasteryCheck: async (...a) => h().submit(...a),
+    sendAnswer: checkSender((...a) => h().submit(...a)),
     getLessonCards: async () => ({ cards: [], words: false }),
 }, { get: (t, k) => k in t ? t[k] : record(String(k)) });
 export default api;

@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -164,7 +165,8 @@ const stubs = {
     'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
     // Every request stays pending unless a case answers it: a dialog is judged
     // on its first screen, never on what the server said.
-    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+    'api': `${CHECK_SENDER}
+        export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (name === 'sendAnswer' ? checkSender(api.submitMasteryCheck) : () => new Promise(() => { })))(...args) });
         let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
 };
 const stubPlugin = {
@@ -1047,7 +1049,9 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         // The attempt id by its POSITION (projectId, nodeId, score, total,
         // questions, asked, attemptId, review) — it stopped being the last
         // argument when the sitting's review was added after it.
-        submitMasteryCheck: async (...args) => { sent.push(args[6]); if (fail) throw new Error('Failed to fetch'); return { passed: true, pass_threshold: 0.8 }; },
+        // A send that fails is one the server refuses (`refused`, lib/checkSender.mjs): one with no
+        // reply waits on the device instead, its answers locked (connection-line-gates).
+        submitMasteryCheck: async (...args) => { sent.push(args[6]); if (fail) throw Object.assign(new Error('Not found'), { refused: true }); return { passed: true, pass_threshold: 0.8 }; },
     };
     const render = () => act(() => r.render(h(React.Fragment, null,
         h(surfaces.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Waves', projectId: 1, onPassed() { }, onClose: () => { n++; } }),
@@ -1065,7 +1069,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
     }
     await act(async () => { button('Submit mastery check')?.click(); });
     await settle();
-    check('a failed submit keeps the questions on screen with Submit', !!button('Submit mastery check'),
+    check('a refused submit keeps the questions on screen with Submit', !!button('Submit mastery check'),
         (dlg()?.textContent ?? '').slice(0, 120));
     check('...and says the answers were not saved', !!dlg()?.querySelector('[role="alert"]'));
     await act(async () => { button('Submit mastery check')?.click(); });

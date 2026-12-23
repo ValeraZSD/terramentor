@@ -20,8 +20,9 @@
  *   cover the header;
  * - a drill round is kept and sent later, with one id, and a typed drill
  *   answer is not sent to a checker that is gone;
- * - a mastery check whose save got no reply keeps that sitting (same attempt
- *   id, answers as sent) until a reply comes;
+ * - a mastery check handed in with no reply is kept and sent later as that
+ *   sitting (same attempt id, answers as given), and its result shown when it
+ *   comes; one kept by an earlier page has the open course read again;
  * - an update's reload waits while answers are open on a screen;
  * - a review of a downloaded course asks the computer, once that is back, which
  *   cards are still due; an edit sends only what it changed;
@@ -90,8 +91,9 @@ const bundle = (await esbuild.build({
             import ResourceList from './src/components/ResourceList';
             ${has('offline/fromDevice.ts') ? "import { setDeviceReplies } from './src/api';" : 'const setDeviceReplies = () => { };'}
             ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
+            import { useItemReports } from './src/utils/itemReportStore';
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, setDeviceReplies, reach, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, useItemReports, canReloadNow, giveAnswer, setDeviceReplies, reach, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',
@@ -1273,40 +1275,67 @@ async function playRound(p, host) {
 }
 
 // ---------------------------------------------------------------------------
-console.log('--- the mastery check: a save with no reply keeps its sitting ---');
-{
-    const questions = [0, 1, 2, 3].map(MCQ);
-    const p = page({ routes: {
-        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
-        '/api/projects/1/mastery/mastery-check': () => json({ passed: true, pass_threshold: 0.8, completed: true }),
-    } });
-    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+console.log('--- the mastery check: handed in with no reply, it keeps its sitting ---');
+const DRAW = '/api/nodes/3/mastery-check/draw';
+const CHECK = '/api/projects/1/mastery/mastery-check';
+const drawn = (questions, more = {}) => ({ size: questions.length, bankSize: questions.length, unverified: 0, minQuestions: 4, status: 'in_progress', questions, ...more });
+/** One more than a check needs, so one can be reported. */
+const FIVE = [0, 1, 2, 3, 4].map(MCQ);
+/** The check open on `questions`, each choice answered. */
+async function openCheck(p, { questions = [0, 1, 2, 3].map(MCQ), pick = () => '4', ...props } = {}) {
+    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { }, ...props }));
     await p.wait(300);
     const body = p.w.document.body;
-    for (let i = 0; i < 4; i++) {
-        await p.click(p.buttons(body, '4')[0]);
-        if (i < 3) await p.click(p.buttons(body, 'Next')[0]);
+    for (let i = 0; i < questions.length; i++) {
+        await p.click(p.buttons(body, pick(i))[0]);
+        if (i < questions.length - 1) await p.click(p.buttons(body, 'Next')[0]);
     }
+    return { m, body, text: () => body.textContent, submit: async () => { await p.click(p.buttons(body, 'Submit mastery check')[0]); await p.wait(300); } };
+}
+{
+    const p = page({ routes: {
+        [DRAW]: () => json(drawn(FIVE)),
+        [CHECK]: () => json({ passed: true, pass_threshold: 0.8, completed: true }),
+    } });
+    const c = await openCheck(p, { questions: FIVE });
     p.net.mode = 'gone';
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
-    await p.wait(300);
-    const first = p.sent('/api/projects/1/mastery/mastery-check')[0];
-    check('fixture: the sitting was sent and got no reply', !!first?.body?.attemptId && /weren'?t saved|can'?t be checked/.test(body.textContent), `id=${first?.body?.attemptId} :: ${body.textContent.slice(-300)}`);
+    await c.submit();
+    const first = p.sent(CHECK)[0];
+    const kept = p.kept();
+    check('a check whose connection went is kept on this device, once', kept.length === 1 && kept[0].kind === 'check' && kept[0].body?.attemptId === first?.body?.attemptId && kept[0].id === first?.name && KEPT.test(c.text()),
+        `${JSON.stringify(kept.map(k => [k.kind, k.id]))} :: ${c.text().slice(-300)}`);
     // The learner tries to change the last answer before the computer is back.
-    const options = ['3', '4', '5', '6'].map(o => p.buttons(body, o)[0]).filter(Boolean);
-    check('while no reply has come, the answers sent are locked', options.length === 4 && options.every(b => b.disabled), options.map(b => b.disabled).join(','));
-    await p.click(p.buttons(body, '3')[0]);
-    await p.comeBack();
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
-    await p.wait(300);
-    const second = p.sent('/api/projects/1/mastery/mastery-check')[1];
-    check('sent again, it is the same sitting: same attempt id, same score',
-        !!second && second.body?.attemptId === first?.body?.attemptId && second.body?.score === first?.body?.score,
-        `${first?.body?.attemptId} ${first?.body?.score} vs ${second?.body?.attemptId} ${second?.body?.score}`);
-    check('...and the answers on screen are the ones sent (not editable until a reply)',
-        second?.body?.review?.[3]?.answer === '4', JSON.stringify(second?.body?.review?.[3]?.answer));
-    m.done();
+    const options = ['3', '4', '5', '6'].map(o => p.buttons(c.body, o)[0]).filter(Boolean);
+    check('...and the answers given are locked', options.length === 4 && options.every(b => b.disabled), options.map(b => b.disabled).join(','));
+    await p.click(p.buttons(c.body, '3')[0]);
+    // A question reported meanwhile leaves the check on screen, not the one handed in.
+    await p.g.act(async () => { p.g.useItemReports.setState(s => ({ byRef: { ...s.byRef, [`q:${MCQ(0).uuid}`]: { id: 1, ref: `q:${MCQ(0).uuid}`, kind: 'question', nodeId: 3, projectId: 1, reason: 'wrong_key', note: null, surface: 'mastery_check', createdAt: '2026-01-01T00:00:00.000Z', undoneAt: null } } })); });
+    await p.comeBack(700);
+    const sends = p.sent(CHECK).map(r => r.body);
+    check('...sent by itself once the computer is back: every send the sitting as it was given', sends.length > 1 && new Set(sends.map(b => JSON.stringify([b.attemptId, b.score, b.total, b.review?.map(r => r.answer)]))).size === 1 && sends[0].total === 5 && sends[0].review?.[4]?.answer === '4',
+        JSON.stringify(sends.map(b => [b.attemptId, b.score, b.total])));
+    check('...its result is shown, and nothing is kept any more', /Mastery check passed/.test(c.text()) && p.kept().length === 0, `${p.kept().length} kept :: ${c.text().slice(0, 300)}`);
+    c.m.done();
     p.close();
+}
+{
+    // Kept by an earlier page, and sent by this one: the course on screen is
+    // read again, and a course it finished is celebrated.
+    const check1 = { id: 'check1', seq: 1, at: Date.now() - 60_000, kind: 'check', method: 'POST', path: '/projects/1/mastery/mastery-check', subject: 'check:3', body: { nodeId: 3, attemptId: 'check1', score: 4, total: 4, questions: [], asked: [], review: [] } };
+    for (const [reply, what] of [[{ passed: true, pass_threshold: 0.8, completed: true }, 'passed'], [{ passed: false, unproven: true, proven_total: 0, pass_threshold: 0.8 }, 'no check after all']]) {
+        const p = page({ storage: { 'terramentor.answer.check1': JSON.stringify(check1) }, mode: 'gone', routes: { [CHECK]: () => json(reply), '/api/projects/1/nodes': () => json([]) } });
+        p.g.useStore.setState({ currentProjectId: 1, nodes: [{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }] });
+        await p.wait(200);
+        await p.comeBack(900);
+        const asked = p.net.log.filter(r => r.method === 'GET').map(r => r.path);
+        check(`a check kept by an earlier page, ${what}: sent once and forgotten`, p.sent(CHECK).length === 1 && p.kept().length === 0, `${p.sent(CHECK).length} sent, ${p.kept().length} kept`);
+        check('...and the open course is read again after it', asked.includes('/api/projects/1/nodes') && p.net.log.findIndex(r => r.path === CHECK) < p.net.log.map(r => r.path).lastIndexOf('/api/projects/1/nodes'), asked.join(' '));
+        const said = p.g.useStore.getState().toasts;
+        const over = asked.some(a => /completion/.test(a));
+        if (reply.unproven) check('...what it came to is said, with its topic', said.some(t => /Too few of this topic's questions/.test(t.message) && t.details === 'Word order') && !over, JSON.stringify(said.map(t => [t.message, t.details])));
+        else check('...nothing is said, and a finished course is looked for', said.length === 0 && over, `${JSON.stringify(said.map(t => t.message))} ${asked.join(' ')}`);
+        p.close();
+    }
 }
 
 // ---------------------------------------------------------------------------
