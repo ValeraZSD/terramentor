@@ -314,7 +314,10 @@ function onEvent(r: Run, e: TalkEvent): void {
         case 'ended':
             finish(r, e.summary);
             // What the learner can put right is said as it is when a start is refused.
-            if (r.failed === 'key' || r.failed === 'quota') set({ problem: { kind: 'server', text: '', reason: r.failed } });
+            if (r.failed !== 'key' && r.failed !== 'quota') return;
+    // Trying again goes on in the conversation this talk was kept in.
+    if (lastStart) lastStart.conversationId = get().conversationId;
+    set({ problem: { kind: 'server', text: '', reason: r.failed } });
             return;
     }
 }

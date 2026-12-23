@@ -280,7 +280,9 @@ export function createTalkSession({
         for (const n of restsOn(answer, passages)) cited.add(n);
         if (question) keep({ role: 'user', text: question, cited: [], searched: [], cut: false });
         if (answer) {
-            const done = searched.filter(s => !s.running).map(({ query, found, at }) => ({ query, found, at }));
+            // Called while a sentence was still being written down: it stands after that sentence.
+            const after = (/** @type {number} */ at) => { if (!at || /[.!?。！？؟।]\s*$/.test(answer.slice(0, at))) return at; const end = answer.slice(at).search(/[.!?。！？؟।](?:\s|$)/); return end < 0 ? answer.length : at + end + 1; };
+            const done = searched.filter(s => !s.running).map(({ query, found, at }) => ({ query, found, at: after(at) }));
             keep({ role: 'assistant', text: answer, cited: [...cited], searched: done, cut });
         }
         asked = next;

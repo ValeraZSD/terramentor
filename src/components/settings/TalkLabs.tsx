@@ -115,7 +115,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                         <p>{t("While a talk runs, this goes live to Google through your Gemini key, even when your other AI runs on this computer:")}</p>
                         <ul className="my-1 list-disc space-y-0.5 ps-5">
                             <li>{t("What you say and type, and what people near you say")}</li>
-                            <li>{t("The topic with its lesson, your notes and its place in the course")}</li>
+                            <li>{t("The topic with its lesson, your notes, its place in the course and the course's goal")}</li>
                             <li>{t("The parts of this course's files that fit, and your About you text")}</li>
                             <li>{t("The last 20 messages, when you start from a conversation")}</li>
                         </ul>

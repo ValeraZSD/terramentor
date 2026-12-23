@@ -2120,17 +2120,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // itself.
     const turnRunning = streaming || chatTaskRunning;
     // A talk holds the conversation it was started in: what is said goes there.
-    const talking = useTalk(s => s.phase !== 'idle');
+    const talkPhase = useTalk(s => s.phase);
+    const talking = talkPhase !== 'idle';
     const holdsFiles = composer.busy || composer.ready.length > 0 || composer.failed.length > 0;
     useEffect(() => {
         if (asking === null) return;
         const mine = open && input === asking && !holdsFiles;
-        if (mine && !turnRunning && (loadingHistory || checking)) return;
+        if (mine && !turnRunning && (loadingHistory || checking || talkPhase === 'starting')) return;
         setAsking(null);
         if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning && !talking) void send(asking);
-        // Asked while a talk goes on: the tutor in it answers.
-        else if (mine && useTalk.getState().phase === 'live') void sayInTalk(asking).then(said => { if (said) setInput(''); });
-    }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, talking, send]);
+        // Asked while a talk goes on: the tutor in it answers, or a paused one says that it is paused.
+        else if (mine && talking) void sayInTalk(asking).then(said => { if (said) setInput(''); });
+    }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, talkPhase, talking, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
     // page while another app is in front; whatever this panel showed at that

@@ -245,7 +245,7 @@ app.post('/api/talk/:id/say', theTalk, (req, res) => {
     const text = req.body?.text;
     if (typeof text !== 'string' || !text.trim()) return res.status(400).json(apiError('expected the words to say'));
     if (text.length > SAY_MAX) return refuse(res, 413, 'long', k('That is too long to say in one turn. Shorten it, or ask it in the chat after the talk.'));
-    if (!(/** @type {any} */ (req).talk.say(text))) return refuse(res, 409, 'not-live', k('The talk is paused. Go on with it first.'));
+    if (!(/** @type {any} */ (req).talk.say(text))) return refuse(res, 409, 'not-live', k('The talk is paused. Resume it first.'));
     // A body, not a 204: the page reads this answer as JSON.
     res.json({ ok: true });
 });

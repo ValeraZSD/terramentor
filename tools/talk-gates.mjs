@@ -392,10 +392,10 @@ try {
         speaks(t.f, 'It carries water.'); t.f.emit({ type: 'turn' });
         ok('a search that outlives the turn it began in is kept with the answer that comes of it, never as failed',
             during.length === 0 && JSON.stringify(t.kept.at(-1).searched) === '[{"query":"stem","found":1,"at":0}]', [during, t.kept.at(-1)]);
-        heard(t.f, 'And the root?'); speaks(t.f, 'One moment.');
+        heard(t.f, 'And the root?'); speaks(t.f, 'One mom');
         t.f.emit({ type: 'tool', id: 's5', name: 'find_in_files', args: { query: 'root' } }); give.res([]); await settle();
-        speaks(t.f, 'Nothing there.'); t.f.emit({ type: 'turn' });
-        ok('a search stands after the words said before it', t.kept.at(-1).searched[0]?.at === 'One moment.'.length && t.kept.at(-1).text === 'One moment. Nothing there.', t.kept.at(-1));
+        speaks(t.f, 'ent. Nothing there.'); t.f.emit({ type: 'turn' });
+        ok('a search stands after the sentence it was called in', t.kept.at(-1).searched[0]?.at === 'One moment.'.length && t.kept.at(-1).text === 'One moment. Nothing there.', t.kept.at(-1));
         for (let i = 0; i < 5; i++) { t.f.emit({ type: 'tool', id: `m${i}`, name: 'find_in_files', args: { query: `more ${i}` } }); give.res([{ title: `f${i}`, content: `c${i}` }]); await settle(); }
         const looked = t.events.filter(e => e.type === 'searching' && e.query.startsWith('more')).length;
         t.f.emit({ type: 'tool', id: 'bad', name: 'find_in_files', args: {} });
