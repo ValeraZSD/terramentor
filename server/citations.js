@@ -292,6 +292,30 @@ export function resolveCitations(text, sources = [], contents = null) {
     return { text: `${body2}\n\n---\n${SOURCES_PREFIX}${cited.join(' · ')}`, cited, marks };
 }
 
+/** Words a sentence cannot end on: what follows them is what "that" introduces. */
+const LEADS_ON = /(?:[,:;\u2014\u2013]|(?<!\p{L})(?:that|dat|dass|que|che|\u017Ce|\u0447\u0442\u043E|\u0449\u043E))$/iu;
+
+/**
+ * Did the writer use a marker's words as part of its own sentence ("It is
+ * [[src:1 "smooth and ropey"]].")? With the marker gone that sentence would
+ * have a hole in it. Read from what stands around the marker, never from what
+ * the words say: the sentence breaks off before it, or begins with it.
+ *
+ * @param {string} before the text up to the marker
+ * @param {string} gap the whitespace the marker stood after
+ * @param {string} after the text behind it
+ */
+function speaksThrough(before, gap, after, quote) {
+    const line = gap.includes('\n') ? '' : before.split('\n').pop();
+    if (line.includes('|')) return false;
+    if (!line.trim() || /[.!?\u061F\u3002\uFF01\uFF1F]["'\u201D\u00BB)*_]*$/.test(line)) return /^,? ?\p{Ll}/u.test(after);
+    const words = (t) => t.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+    const said = words(sentenceBefore(before)), quoted = words(quote);
+    // The words are already said, and the marker only points at them.
+    if (quoted.filter(w => said.includes(w)).length * 2 > quoted.length) return false;
+    return LEADS_ON.test(line) || (said.length > 0 && said.length <= 2 && /\p{Ll}$/u.test(line) && /^\p{Ll}/u.test(quote));
+}
+
 /** A marked sentence as its quote is filed: its source and the letters just before the mark. */
 const quoteKey = (n, near) => `${n}:${near.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(-32)}`;
 
@@ -299,7 +323,9 @@ const quoteKey = (n, near) => `${n}:${near.toLowerCase().replace(/[^\p{L}\p{N}]+
  * A draft with the words taken out of its markers (`[[src:2 "…"]]` becomes
  * `[[src:2]]`), and those words filed by the sentence they stood after. A
  * lesson is checked, repaired and cut before its markers are resolved, and the
- * quotes are not part of the lesson those steps read.
+ * quotes are not part of the lesson those steps read. Words the writer made
+ * part of its own sentence stay in it, in quotation marks when they are the
+ * source's.
  *
  * @param {string[]} [contents] as in `resolveCitations`
  * @returns {{text: string, quotes: Map<string, string>}}
@@ -314,8 +340,16 @@ export function liftQuotes(text, sources = [], contents = null) {
         const quote = quoteIn(markerBody);
         if (!quote) return m;
         const cited = meantBy(markerBody, sources, contents);
+        const gap = /^\s*/.exec(m)[0];
+        let kept = '';
+        if (speaksThrough(before, gap, body.slice(last, last + 8), quote)) {
+            const own = cited.some(s => contents && findQuote(contents[s.n - 1], quote));
+            const words = quote.replace(/\s+/g, ' ');
+            kept = `${gap}${own ? `\u201C${words}\u201D` : words}`;
+            before += kept;
+        }
         for (const s of cited) quotes.set(quoteKey(s.n, nearOf(before)), quote);
-        return `${/^\s*/.exec(m)[0]}[[src:${cited.map(s => s.n).join(',')}]]`;
+        return `${kept || gap}[[src:${cited.map(s => s.n).join(',')}]]`;
     });
     return { text: plain, quotes };
 }

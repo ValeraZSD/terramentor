@@ -190,6 +190,34 @@ check('a lesson draft gives up its quotes and keeps its marks', draft.text === '
 const back = returnQuotes(resolveCitations(draft.text, SOURCES).marks, draft.quotes);
 check('...and they return to the sentence they stood after', back[0].quote === 'no more than 2 g' && back[1].quote === '', JSON.stringify(back));
 
+// The reader never sees a marker's words, so a writer who made them part of a
+// sentence left it with a hole: "It , so the liver can rebuild". They stay in.
+{
+    const SAYS = [{ n: 1, title: TITLES[1] }];
+    const TEXT = ['NAC acts as a precursor for glutathione. Lava is smooth and often ropey. Start at the low end of the range. Water freezes at 0 degrees.'];
+    const read = (md) => { const d = liftQuotes(md, SAYS, TEXT); return resolveCitations(d.text, SAYS).text.split('\n\n---\n')[0]; };
+    const holes = [
+        ['It [[src:1 "acts as a precursor for glutathione"]], so it helps.', 'It \u201Cacts as a precursor for glutathione\u201D, so it helps.'],
+        ['One. It is [[src:1 "smooth and often ropey"]].', 'One. It is \u201Csmooth and often ropey\u201D.'],
+        ['Dosing is cautious, [[src:1 "at the low end"]] of the range.', 'Dosing is cautious, \u201Cat the low end\u201D of the range.'],
+        ['The label reports that [[src:1 "NAC acts as a precursor"]].', 'The label reports that \u201CNAC acts as a precursor\u201D.'],
+        ['One. [[src:1 "Start at the low end"]] is the advice.', 'One. \u201CStart at the low end\u201D is the advice.'],
+        ['It is [[src:1 "rough and full of clinkers"]].', 'It is rough and full of clinkers.'],
+    ];
+    for (const [md, want] of holes) check(`a sentence keeps the words it was built on: ${want}`, read(md) === want, read(md));
+    const whole = [
+        ['Lava can be ropey [[src:1 "smooth and often ropey"]].', 'Lava can be ropey.'],
+        ['Water freezes [[src:1 "Water freezes at 0 degrees"]].', 'Water freezes.'],
+        ['Lava is ropey.[[src:1 "smooth and often ropey"]] Then it cools.', 'Lava is ropey. Then it cools.'],
+        ['\u6EB6\u5CA9\u306F\u6ED1\u3089\u304B\u3067\u3059\u3002[[src:1 "smooth and often ropey"]] \u305D\u306E\u5F8C\u3001\u51B7\u3048\u307E\u3059\u3002', '\u6EB6\u5CA9\u306F\u6ED1\u3089\u304B\u3067\u3059\u3002 \u305D\u306E\u5F8C\u3001\u51B7\u3048\u307E\u3059\u3002'],
+        ['It is smooth and often ropey, [[src:1 "smooth and often ropey"]] and hot.', 'It is smooth and often ropey, and hot.'],
+        ['| Lava, [[src:1 "at the low end"]] | hot |', '| Lava, | hot |'],
+    ];
+    for (const [md, want] of whole) check(`a sentence complete without them gains nothing: ${want}`, read(md) === want, read(md));
+    const d = liftQuotes(holes[0][0], SAYS, TEXT);
+    check('...and the mark still finds its words', returnQuotes(resolveCitations(d.text, SAYS).marks, d.quotes)[0]?.quote === 'acts as a precursor for glutathione');
+}
+
 const glued = resolveCitations('One. [[src:1]][[SRC:2]] Two. [[src:1, 2]]', SOURCES);
 check('adjacent markers in mixed spellings: none survives, each source listed once',
     !LEFTOVER.test(glued.text) && JSON.stringify(glued.cited) === JSON.stringify([TITLES[1], TITLES[2]]), JSON.stringify(glued));

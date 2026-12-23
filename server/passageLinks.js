@@ -123,8 +123,12 @@ function standing(content, { from, text }) {
     if (content.slice(from, from + text.length) === text) return { start: from, end: from + text.length };
     const left = Math.max(0, from - NEARBY);
     const near = findQuote(content.slice(left, from + text.length + NEARBY), text);
-    if (near) return { start: left + near.start, end: left + near.end };
-    return findQuote(content, text);
+    const at = near ? { start: left + near.start, end: left + near.end } : findQuote(content, text);
+    if (!at) return null;
+    // `findQuote` reads letters alone, so a dose is never found inside a longer
+    // number; the full stop after them is the sentence's too.
+    const tail = /[^\p{L}\p{N}\p{M}]*$/u.exec(text)[0];
+    return tail && content.startsWith(tail, at.end) ? { start: at.start, end: at.end + tail.length } : at;
 }
 
 /**

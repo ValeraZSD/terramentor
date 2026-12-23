@@ -550,7 +550,7 @@ export function formatLessonSources(passages = []) {
     return {
         text: `\n\n${title}:\n\n`
             + blocks.join('\n\n')
-            + `\n\n${use} End each sentence that relies on a passage with its marker. ${MARKER_RULE} Only these numbers, only where you actually used one, at most one marker per sentence. Where the passages do not cover this part, teach it exactly as you would without them and cite nothing. Do not write a list of sources, and never refer to "the passages", "the documents" or "your sources" in the lesson — the app adds the source line itself.`
+            + `\n\n${use} End each sentence that relies on a passage with its marker. ${MARKER_RULE} Your sentence has to be complete without it: never let the quoted words finish or begin a sentence of yours. Only these numbers, only where you actually used one, at most one marker per sentence. Where the passages do not cover this part, teach it exactly as you would without them and cite nothing. Do not write a list of sources, and never refer to "the passages", "the documents" or "your sources" in the lesson — the app adds the source line itself.`
             // Same boundary the chat states beside its sources (citations.js):
             // a document is text somebody else wrote, and a model cannot tell an
             // instruction inside it from one in this prompt unless told here.
