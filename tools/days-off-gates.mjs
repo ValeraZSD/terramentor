@@ -128,6 +128,8 @@ section('the days off a learner stores');
     check('ending days that are over changes nothing', off.endDaysOff(id, '2026-06-24') === false);
     check('taken out after they began: the days that passed stay days off', off.removeDaysOff(id, '2026-06-22') && !!off.daysOffOn('2026-06-20') && !off.daysOffOn('2026-06-23'), off.storedDaysOff());
     check('removed', off.removeDaysOff(id, TODAY) && off.storedDaysOff().length === 0 && off.removeDaysOff(id, TODAY) === false);
+    const since = off.addDaysOff(plus(TODAY, -2), plus(TODAY, 2), TODAY);
+    check('Undo of days that began before today takes all of them out', off.removeDaysOff(since, TODAY, { whole: true }) && off.storedDaysOff().length === 0, off.storedDaysOff());
     const same = off.addDaysOff(TODAY, plus(TODAY, 3), TODAY);
     check('back on the first day: they never were', off.endDaysOff(same, TODAY) && off.storedDaysOff().length === 0);
     setSettingValue('days_off', '{broken');

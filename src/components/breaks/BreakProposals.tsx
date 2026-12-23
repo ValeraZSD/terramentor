@@ -68,7 +68,7 @@ function DaysOffBox({ first, last }: BreakProposal) {
     return (
         <Box icon={CalendarOff} heading={t("Days off")} title={dayRange(first, last)} detail={t("{{count}} days off", { count: dayCount(first, last) })}
             action={over || refused ? null : t("Add days off")} done={saved ? t("Added") : null}
-            onAct={() => write(api.addDaysOff(first, last))} onUndo={() => write(api.removeDaysOff(saved!.id))}>
+            onAct={() => write(api.addDaysOff(first, last))} onUndo={() => write(api.removeDaysOff(saved!.id, true))}>
             {refused ? <p className="text-sm text-muted">{refused}</p> : seen && !over ? <BreakSummary preview={seen} today={todayStr()} /> : null}
         </Box>
     );

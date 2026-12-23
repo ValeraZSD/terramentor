@@ -1219,7 +1219,8 @@ export const api = {
     getBreaks: () => request<BreaksData>('/breaks'),
     previewDaysOff: (first: string, last: string, without: number[] = []) => request<DaysOffPreview>(`/breaks/preview?${new URLSearchParams({ first, last, ...(without.length ? { without: without.join() } : {}) })}`),
     addDaysOff: (first: string, last: string) => request<BreaksData>('/breaks', { method: 'POST', body: JSON.stringify({ first, last }) }),
-    removeDaysOff: (id: number) => request<BreaksData>(`/breaks/${id}`, { method: 'DELETE' }),
+    /** `whole`: Undo. Otherwise the days of it that passed stay days off. */
+    removeDaysOff: (id: number, whole = false) => request<BreaksData>(`/breaks/${id}${whole ? '?whole=1' : ''}`, { method: 'DELETE' }),
     endDaysOff: (id: number) => request<BreaksData>(`/breaks/${id}/end`, { method: 'POST' }),
     studyOnDayOff: (id: number) => request<BreaksData>(`/breaks/${id}/study`, { method: 'POST' }),
     previewSpread: (days: number) => request<CatchUpChoice | null>(`/breaks/spread?days=${days}`),

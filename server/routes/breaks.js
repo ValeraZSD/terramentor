@@ -43,9 +43,8 @@ app.post('/api/breaks/spread', spread(req => req.body?.days, (days) => { spreadR
 app.post('/api/breaks/more', (_req, res) => answer(res, () => { moreToday(); return breaksView(); }));
 
 const change = (write) => (req, res) => {
-    let found = false;
     answer(res, () => {
-        if (write(Number(req.params.id), studyToday())) return breaksView();
+        if (write(Number(req.params.id), studyToday(), { whole: req.query.whole === '1' })) return breaksView();
         res.status(404);
         return keyed('These days off are no longer in your plan.');
     });

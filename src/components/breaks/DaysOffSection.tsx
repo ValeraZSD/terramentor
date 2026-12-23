@@ -110,6 +110,8 @@ function NewDaysOff({ draft, without = NONE, today, onChange, onRemove, onRefuse
     const refused = refusal ?? (wrong ? t(wrong) : null);
     const blocked = refusal != null || (!valid && !!(first || last));
     const others = without.join();
+    // A stretch taken out beside this row can be the one these dates ran into.
+    const stored = useBreaks(false).data?.breaks.map(b => b.id).join();
     useEffect(() => {
         setRefusal(null);
         if (!valid) { setSeen(null); return; }
@@ -119,7 +121,7 @@ function NewDaysOff({ draft, without = NONE, today, onChange, onRemove, onRefuse
             (err: Error) => { if (live) { setSeen(null); setRefusal(err.message); } },
         );
         return () => { live = false; };
-    }, [first, last, valid, others]);
+    }, [first, last, valid, others, stored]);
     useEffect(() => {
         onRefused?.(blocked);
         return () => onRefused?.(false);

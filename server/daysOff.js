@@ -59,13 +59,14 @@ export function addDaysOff(first, last, today) {
 
 /**
  * Take a stretch out of the plan. Of one that has begun, the days that passed
- * stay: they were days off. False when there is none with this id.
+ * stay: they were days off. `whole` takes those out too, for Undo of a stretch
+ * just added. False when there is none with this id.
  */
-export function removeDaysOff(id, today) {
+export function removeDaysOff(id, today, { whole = false } = {}) {
     const list = storedDaysOff();
     const b = list.find(x => x.id === id);
     if (!b) return false;
-    if (b.first < today && b.last >= today) return endDaysOff(id, today);
+    if (!whole && b.first < today && b.last >= today) return endDaysOff(id, today);
     save(list.filter(b => b.id !== id), today);
     return true;
 }

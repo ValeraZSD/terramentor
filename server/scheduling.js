@@ -906,7 +906,9 @@ function workOutPace(projectId, todayStr, timeZone) {
     // Days behind are CALENDAR days of the window, which is what every screen
     // says. The same drift in STUDY days compares with "N study days left".
     const daysBehind = totalSpan > 0 ? Math.round((drift / 100) * totalSpan) : 0;
-    const studyDaysBehind = Math.max(0, Math.round((drift / 100) * countStudyDays(startDate, deadline, readStudyDays(project.study_days), daysOffRanges())));
+    // A deck's line does not know of days off still ahead (`studyDayShare`).
+    const known = cardsBasis ? daysOffRanges().filter(r => r.first <= todayStr) : daysOffRanges();
+    const studyDaysBehind = Math.max(0, Math.round((drift / 100) * countStudyDays(startDate, deadline, readStudyDays(project.study_days), known)));
 
     // Thresholds are also capped in absolute days: a small percentage on a long
     // plan is many real days, so long projects use the tighter of the two.
