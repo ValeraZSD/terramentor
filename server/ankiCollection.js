@@ -9,7 +9,8 @@
 //     index (a view, a trigger, a virtual table) or a generated column refuses
 //     the whole file (`assertPlainCollection`).
 //  2. No trust in the schema: `trusted_schema` off, `query_only` on, cell sizes
-//     checked, better-sqlite3's defensive mode left on.
+//     checked, better-sqlite3's defensive mode left on. One step writes, to our
+//     own temporary copy and after 1 has passed it (`declareKnownCollation`).
 //  3. A process of its own (`ankiCollectionProcess.js`, started by
 //     `readCollectionIsolated` with a heap ceiling and a time limit,
 //     server/isolatedProcess.js), so what the first two miss ends that process,
@@ -74,12 +75,15 @@ export function assertPlainCollection(handle) {
  * SQLite refuses every query on a table whose key index needs one it does not
  * know. better-sqlite3 cannot add an ordering, so the file (our own temporary
  * copy) has it declared as SQLite's `nocase` instead. Nothing here reads by name
- * order. Called after `assertPlainCollection`: only tables and indexes are left.
+ * order. The one handle here that writes, and it runs one fixed statement on a
+ * file `assertPlainCollection` has passed: only tables and indexes are left. The
+ * file is checked again when it is reopened for reading.
  */
 function declareKnownCollation(path) {
     const handle = new Database(path, { fileMustExist: true });
     try {
         handle.pragma('trusted_schema = OFF');
+        handle.pragma('cell_size_check = ON');
         handle.unsafeMode(true);   // writable_schema is refused without it
         handle.pragma('writable_schema = ON');
         handle.exec("UPDATE sqlite_master SET sql = replace(sql, 'COLLATE unicase', 'COLLATE nocase') WHERE type IN ('table', 'index')");
@@ -88,7 +92,10 @@ function declareKnownCollation(path) {
     }
 }
 
-/** Open a collection file for reading, with nothing in it trusted. */
+/**
+ * Open a collection file for reading, with nothing in it trusted. `path` is a
+ * temporary copy: a file in Anki's own ordering is rewritten in place first.
+ */
 export function openCollection(path) {
     const handle = openPlain(path);
     const foreign = handle.prepare("SELECT 1 FROM sqlite_master WHERE sql LIKE '%COLLATE unicase%' LIMIT 1").get();

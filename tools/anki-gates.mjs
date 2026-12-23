@@ -912,6 +912,7 @@ console.log('\n--- a card comes back on the day Anki had planned ---');
             check(`${tag}: a new card stays new`, got.get('new').next_review === null && got.get('new').last_reviewed === null);
             check(`${tag}: a nonsense day is held to a real date`, Date.parse(got.get('nonsense').next_review) <= NOW + 36_501 * DAY
                 && Date.parse(got.get('nonsense').last_reviewed) <= NOW, JSON.stringify(got.get('nonsense')?.next_review));
+            check(`${tag}: …and its interval to one the scheduler and sync accept`, got.get('nonsense').last_interval === 36_500, String(got.get('nonsense').last_interval));
             check(`${tag}: no last review lies in the future`, [...got.values()].every(c => !c.last_reviewed || Date.parse(c.last_reviewed) <= NOW));
             check(`${tag}: stability stays NULL`, [...got.values()].every(c => c.stability === null));
         }

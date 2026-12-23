@@ -34,7 +34,7 @@ import { randomUUID } from 'node:crypto';
 import db, { DB_PATH } from './database.js';
 import { savedLibraryFiles } from './syncLibrary.js';
 import { readCollectionIsolated } from './ankiCollection.js';
-import { ankiDates } from './ankiDates.js';
+import { ankiDates, MAX_DAYS } from './ankiDates.js';
 import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
@@ -524,7 +524,7 @@ export function commitImport(parsed, {
             // from. `stability` stays NULL: that flag makes FSRS seed on first
             // review, reusing that one mapping.
             const s = keepSchedule ? card.sched : null;
-            const interval = s?.interval && s.interval > 0 ? s.interval : null;
+            const interval = s?.interval && s.interval > 0 ? Math.min(s.interval, MAX_DAYS) : null;
             const { nextReview, lastReviewed } = datesOf(s);
             // **A swap moves the question-side lines off the question**: reversed,
             // a sentence containing the word is the answer key. They join the

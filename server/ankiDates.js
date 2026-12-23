@@ -10,7 +10,7 @@ import { dayBounds, learnerTimeZone, localDate } from './studyDay.js';
 
 const DAY_MS = 86_400_000;
 /** Anki's own ceiling on an interval; a day further off than this is not a plan. */
-const MAX_DAYS = 36_500;
+export const MAX_DAYS = 36_500;
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
