@@ -139,7 +139,7 @@ const checkOf = (topic, right, n = topic.questions.length) => {
     };
 };
 
-/** Questions no device marks by itself, and one that a browser does: it is run against its tests. */
+/** Questions no device marks by itself: a model does, or a run of the code, on a page that comes from the computer. */
 const inWords = ['Why is it de?', 'When is it het?'].map(question => ({ question, type: 'short_answer', correct_answer: 'It depends on the noun.', explanation: 'It does.' }));
 const calls = (...n) => n.map(x => ({ call: `one(${x})`, expect: '1' }));
 const runnable = { question: 'Write one(x), which returns 1.', type: 'code', language: 'python', correct_answer: 'def one(x):\n    return 1', explanation: 'It returns 1.', tests: calls(1, 2, 3) };
@@ -450,17 +450,11 @@ await compare(phone, 'after the download');
     const [, , lamps, windows] = studied.topics;
     const closed = (n) => Array(n).fill('multiple_choice').join();
     const [there, here] = [await draw(onServer, lamps), await draw(phone.ask, lamps)];
-    check('a check on the phone asks what the phone can mark: choices, and code it runs', kinds(here) === `${closed(8)},python`, kinds(here));
-    check('...says how many of the topic\'s questions wait for the computer, and how many there are', here.needsComputer === 3 && here.bankSize === 12 && there.bankSize === 12, JSON.stringify({ ...here, questions: undefined }));
+    check('a check on the phone asks what the phone can mark: no open question, and no code', kinds(here) === closed(8), kinds(here));
+    check('...says how many of the topic\'s questions wait for the computer, and how many there are', here.needsComputer === 4 && here.bankSize === 12 && there.bankSize === 12, JSON.stringify({ ...here, questions: undefined }));
     check('...and the computer asks all of them', there.needsComputer === undefined && there.questions.length === 10 && /short_answer|\bc\b/.test(kinds(there)), kinds(there));
     const both = await draw(phone.ask, windows);
-    check('the check of a topic that compares two leaves them out of either', both.questions.length === 10 && kinds(both).replace(',python', ',multiple_choice') === closed(10) && both.needsComputer === 3, JSON.stringify([kinds(both), both.needsComputer]));
-    setSetting('code_runner', 'off');
-    const still = await phoneWith([(await download(studied.id)).text]);
-    check('with running code switched off, no code is asked', kinds(await draw(still.ask, lamps)) === closed(8), kinds(await draw(still.ask, lamps)));
-    await still.close();
-    // Gone again, not "on": the copy that answers below was made without the row.
-    db.prepare('DELETE FROM settings WHERE key = ?').run('code_runner');
+    check('the check of a topic that compares two leaves them out of either', both.questions.length === 10 && kinds(both) === closed(10) && both.needsComputer === 4, JSON.stringify([kinds(both), both.needsComputer]));
 }
 console.log(`        ${Math.round(performance.now() / 1000)} s so far`);
 
