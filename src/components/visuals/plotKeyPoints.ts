@@ -92,7 +92,7 @@ function bisect(g: (x: number) => number, a: number, b: number, ga: number, gb: 
 }
 
 /** Golden-section search for the turn of g inside [a, b]; `sign` 1 finds a maximum, -1 a minimum. */
-function turn(g: (x: number) => number, a: number, b: number, sign: 1 | -1): { x: number; y: number } | null {
+export function turn(g: (x: number) => number, a: number, b: number, sign: 1 | -1): { x: number; y: number } | null {
     const r = (Math.sqrt(5) - 1) / 2;
     let c = b - r * (b - a), d = a + r * (b - a);
     let gc = sign * g(c), gd = sign * g(d);
@@ -445,8 +445,9 @@ export function valueText(v: number, decimals: number, format: (v: number, decim
 }
 
 /**
- * A value too small for eight decimals to hold three digits (a log axis down
- * to 10⁻¹⁴), written as a power of ten, never as 0: "3.16 × 10⁻⁸".
+ * A value written as a power of ten: one too small for eight decimals to hold
+ * three digits (a log axis down to 10⁻¹⁴), never as 0: "3.16 × 10⁻⁸"; or one
+ * too long to read out in full (2¹⁰⁰): "1.27 × 10³⁰".
  */
 export function powerOfTenText(v: number, format: (v: number, decimals: number) => string): string {
     let e = Math.floor(Math.log10(Math.abs(v)));
@@ -459,6 +460,8 @@ export function powerOfTenText(v: number, format: (v: number, decimals: number) 
  * "(3.322, 10)". `format` writes one number with exactly `decimals` decimals
  * in the reader's style; where that style writes a decimal comma, the pair is
  * split with a semicolon, as those languages write a coordinate: (3,322; 10).
+ * Everywhere else the comma is the pair's own, so a number inside it drops its
+ * grouping commas: (20, 2653.3), as a textbook prints a point.
  */
 export function coordinateText(
     x: number, y: number, xSpan: number, ySpan: number,
@@ -480,9 +483,6 @@ export function coordinateText(
     );
     const one = (v: number, log?: boolean) => (tiny(v, log) ? powerOfTenText(v, format) : valueText(v, decimals, format));
     const [a, b] = [one(x, axes.xLog), one(y, axes.yLog)];
-    // Where the reader's style writes a decimal comma, or a number here carries
-    // a grouping comma (1,234), a comma between them would misread: the pair is
-    // split with a semicolon, (3,322; 10).
-    const semicolon = format(1.5, 1).includes(',') || a.includes(',') || b.includes(',');
-    return `(${a}${semicolon ? '; ' : ', '}${b})`;
+    if (format(1.5, 1).includes(',')) return `(${a}; ${b})`;
+    return `(${a.replace(/,/g, '')}, ${b.replace(/,/g, '')})`;
 }

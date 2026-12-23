@@ -43,7 +43,7 @@ const { planLogScales, applyLogScales } = await load('vegaScales');
 const { functionPlotParts } = await load('functionPlotModule');
 const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
 const { formulaTex } = await load('plotFormula');
-const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves } = await load('plotReadouts');
+const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves, shortOf, tooLarge } = await load('plotReadouts');
 const { niceStep, stepFrom, dragValue, startX, startY, startSpan, dipsBelow, asksLevel } = await load('plotReadoutSteps');
 const { isQuestionSurface } = await load('registry');
 rmSync(scratch, { recursive: true, force: true });
@@ -332,7 +332,7 @@ section('plot — the points a graph is read for are computed, not read off the 
     check('…nor does it drag the other coordinate to its precision', coordinateText(1e-10, 2.3456789, 1e-6, 10, (v, d) => v.toFixed(d), { xLog: true }) === '(1 × 10⁻¹⁰, 2.35)');
     check('…while float noise on a linear axis still reads 0', coordinateText(3e-17, 1, 6, 10, (v, d) => v.toFixed(d)) === '(0, 1)');
     const grouped = (v, d) => v.toFixed(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    check('a grouping comma never doubles as the separator: (1,234; 5), not (1,234, 5)', coordinateText(1234, 5, 5000, 10, grouped) === '(1,234; 5)');
+    check('a point is written as a textbook prints it, without grouping commas: (20, 2653.3)', coordinateText(20, 2653.3, 30, 4000, grouped, { minDecimals: 2 }) === '(20, 2653.3)', coordinateText(20, 2653.3, 30, 4000, grouped, { minDecimals: 2 }));
 
     check('a graph in a question the learner is answering names no exact points', ['quiz', 'mock', 'feed-question', 'mastery-check', 'drill'].every(isQuestionSurface));
     check('…a lesson, a chat reply and a worked solution do', !['feed-lesson', 'assistant', 'lesson', 'paper-solution', undefined].some(isQuestionSurface));
@@ -433,6 +433,14 @@ section('plot — a typed number is answered on every curve');
     // The area is cut where the curve lies along the axis too: −0.5, then 0, then 0.5.
     const both = areaUnder({ fn: 'min(0,x+1)+max(0,x-1)' }, -2, 2, evaluate);
     check('a curve below, along, then above the axis: area 1, integral 0', both && near(both.area, 1, 1e-8) && Math.abs(both.integral) < 1e-9, JSON.stringify(both));
+    // A level never reached is answered with how far the curve goes, only where it turns back.
+    const short = (fn, level, w, range) => { const d = range ? { fn, range } : { fn }, h = xsAt(d, level, w, evaluate); return h.searched && shortOf(d, level, w, h.searched, evaluate); };
+    const turns = [short('x^2-4', -5, [-4, 4]), short('sin(x)', 2, [-7, 7]), short('3-(x-1)^2', 4, [-2, 5]), short('x^2', -1, [1, 3], [1, 3])];
+    check('x² − 4 goes no lower than −4, sin x no higher than 1, 3 − (x − 1)² than 3, and x² drawn from 1 to 3 no lower than 1',
+        turns.every((s, i) => s && s.end === ['lowest', 'highest', 'highest', 'lowest'][i] && near(s.y, [-4, 1, 3, 1][i])), JSON.stringify(turns));
+    const open = [short('2^x', -1, [-1, 5]), short('1/x', 0, [-3, 3.1]), short('1/x^2', -1, [-3, 3.1]), short('sqrt(x)', -1, [0, 5]), short('x^2', 10000, [-1, 1])];
+    check('...and no such number where the curve never turns (2^x nears 0), is on both sides (1/x), or was only not followed far enough (x² at 10000)', open.every(s => s === null), JSON.stringify(open));
+    check('2^x at 5000 is too large to write; 1/x at 0 has no point, and neither is a value', tooLarge({ fn: '2^x' }, 5000, evaluate) && !tooLarge({ fn: '1/x' }, 0, evaluate) && !tooLarge({ fn: 'sqrt(x)' }, -1, evaluate) && !tooLarge({ fn: '2^x' }, 3, evaluate));
     // slope
     check('slope of 2^x at 3 is 8 ln 2', near(slopeAt({ fn: '2^x' }, 3, evaluate), 8 * Math.LN2, 1e-7));
     check('slope of x² at −1.5 is −3', near(slopeAt({ fn: 'x^2' }, -1.5, evaluate), -3, 1e-7));
@@ -502,6 +510,9 @@ section('plot — a typed number is answered on every curve');
         measureValue(8 * Math.LN2, dot) === '5.545' && measureValue(7 / Math.LN2, dot) === '10.1' && measureValue(0.00012345, dot) === '0.0001235', measureValue(0.00012345, dot));
     check('…and one past ten decimals as a power of ten, never 0: a slope of 10⁻¹² is 1 × 10⁻¹²',
         measureValue(1e-12, dot) === '1 × 10⁻¹²' && measureValue(-2.5e-9, dot) === '−2.5 × 10⁻⁹', `${measureValue(1e-12, dot)} | ${measureValue(-2.5e-9, dot)}`);
+    check('a number too long for a card is a power of ten: 2¹⁰⁰ is 1.27 × 10³⁰, its slope 8.79 × 10²⁹; a million is still written out',
+        coordinateValue(2 ** 100, 20, dot) === '1.27 × 10³⁰' && measureValue(2 ** 100 * Math.LN2, dot) === '8.79 × 10²⁹' && coordinateValue(1048576, 20, dot) === '1048576' && coordinateValue(1000000009, 4, dot) === '1000000009',
+        `${coordinateValue(2 ** 100, 20, dot)} | ${measureValue(2 ** 100 * Math.LN2, dot)}`);
     const says = (v, text, noise, share) => wholeValue(v, text, noise, share);
     check('= before a value written whole, below zero and as a power of ten too: 8, −3, −0.5, 2 × 10⁻⁹',
         says(8, '8') && says(-3, '−3') && says(-0.5, '−0.5') && says(2e-9, '2 × 10⁻⁹') && says(-2.5e-10, '−2.5 × 10⁻¹⁰') && says(1e-10, '0', 6e-9) && says(Math.sin(Math.PI), '0', 2e-13, 1e-12));
@@ -572,6 +583,9 @@ section('plot — the values asked about before anything is typed, and how they 
     check('+ and − go to the next round value from one that is not: 3.322 to 3.5 and 3; and 0.1 + 0.1 + 0.1 is 0.3',
         stepFrom(3.322, 1, [-1, 5]) === 3.5 && stepFrom(3.322, -1, [-1, 5]) === 3 && stepFrom(stepFrom(0.1, 1, [0, 1.5]), 1, [0, 1.5]) === 0.3,
         [stepFrom(3.322, 1, [-1, 5]), stepFrom(3.322, -1, [-1, 5]), stepFrom(stepFrom(0.1, 1, [0, 1.5]), 1, [0, 1.5])].join());
+    check('+ never walks by twos past a whole number: 6 to 7 on an axis of 30, 60 to 70 on one of 300; 5s stay',
+        [stepFrom(6, 1, [0, 30]), stepFrom(6, -1, [0, 30]), stepFrom(60, 1, [0, 300]), stepFrom(10, 1, [0, 70])].join() === '7,5,70,15',
+        [stepFrom(6, 1, [0, 30]), stepFrom(6, -1, [0, 30]), stepFrom(60, 1, [0, 300]), stepFrom(10, 1, [0, 70])].join());
     check('…on a log axis in the value\'s own leading digit, never to 0: 9, 10, 20 and 10, 9; 1, 0.9',
         [stepFrom(9, 1, [1, 1000], true), stepFrom(10, 1, [1, 1000], true), stepFrom(10, -1, [1, 1000], true), stepFrom(1, -1, [0.01, 1000], true)].join() === '10,20,9,0.9');
     // 100px a unit.

@@ -487,8 +487,8 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`...its line drags up and down: ${y}, reached at ${xs}`, y < 5 && Math.abs(Number(xs.split(' | ')[1].replace('−', '-')) - (y - 1) / 2) < 0.006);
             await type('y', '-5');
             got = await ask('x');
-            check(`a level a curve never reaches is said in words, with where it was looked for, never as "no solution": the parabola at −5 (${got})`,
-                got === 'none found from −256 to 256 | −3');
+            check(`a level a curve never reaches is said in words, with how far the curve goes, never as "no solution": the parabola at −5 (${got})`,
+                got === 'not reached, the lowest y found is −4 | −3');
             // (−0.5, 0) once stood right above the parabola's own dot at (−2, 0).
             // The label's own look, which places it: this page has not the app's stylesheet.
             await page.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style id="labels">#g .is-value{position:absolute;font:600 14px sans-serif;white-space:nowrap}#g .is-value .vb-keypoint-kind{display:none}</style>')`);
@@ -512,7 +512,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await page.evaluate(`document.getElementById('labels').remove()`);
             await tab(0); await type('x', '1');
             await tab(2);
-            check('...the slope says in a line what its number means', /how much y changes/.test(await page.evaluate(`document.querySelector('.vb-plot-key table').nextElementSibling?.textContent ?? ''`)));
+            check('...the slope says in a line what its number means', /y would change by this much for each 1 that x grows/.test(await page.evaluate(`document.querySelector('.vb-plot-key table').nextElementSibling?.textContent ?? ''`)));
             got = `${await box('x')}: ${await ask('y')}; ${await ask('slope')}`;
             check(`Slope keeps the x asked under Find y, and gives y and the slope there (${got})`, got === '1: −3 | 3; 2 | 2');
             check(`...a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,
@@ -596,7 +596,42 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await tab(3); await type('from', '3'); await type('to', '1');
             const reversed = { integral: await ask('integral'), area: await ask('area'), note: await note() };
             check(`max(0, x) from 3 to 1: integral −4, area 4, and no line about parts below the axis, as there are none (${JSON.stringify(reversed)})`,
-                reversed.integral === '−4' && reversed.area === '4' && !/below the x-axis/.test(reversed.note));
+                reversed.integral === '−4' && reversed.area === '4' && !/below the x-axis/.test(reversed.note) && /turns the sign/.test(reversed.note));
+            // No answer always says why, under the rows.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"1/x"}],"xAxis":{"domain":[-1,5]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(3); await type('from', '0'); await type('to', '2');
+            const why = [`${await ask('area')}: ${await note()}`];
+            await tab(0); await type('x', '0'); why.push(`${await ask('y')}: ${await note()}`);
+            await tab(1); await type('y', '0'); why.push(await ask('x'));
+            check(`1/x says why it has no area from 0, no y at 0 (${JSON.stringify(why)})`,
+                /^no value: No value: .*gap or runs off/.test(why[0]) && !/negative/.test(why[0]) && /^no value: No value: the curve has no point/.test(why[1]) && why[2].startsWith('none found'));
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1); await type('y', '-5');
+            got = await ask('x');
+            check(`x² − 4 asked for −5 says how low it goes (${got})`, got === 'not reached, the lowest y found is −4');
+            // The question open on this graph is the one it opens on again.
+            await tab(2); await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(100);
+            await page.evaluate(`localStorage.setItem('graph.question', 'y')`);
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(100);
+            check('closed and opened again, the panel is on the question it was closed on', await q(`return k.querySelector('table').dataset.question;`) === 'slope');
+
+            // Zoomed or panned, the graph has a way back; as drawn, none is shown.
+            section('the way back after a zoom or a pan');
+            const ticks = () => page.evaluate(`[...document.querySelectorAll('#g .x.axis .tick text')].map(t => t.textContent).join(' ')`);
+            const wayBack = () => page.evaluate(`document.querySelectorAll('#g .vb-plot-reset button').length`);
+            const asDrawn = { ticks: await ticks(), back: await wayBack() };
+            const errors = await page.evaluate(`(() => { window.__errors = []; window.addEventListener('error', e => window.__errors.push(e.message)); return 0; })()`);
+            const centre = await page.evaluate(`(() => { const r = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+            await fingers('touchStart', [[centre.x - 30, centre.y], [centre.x + 30, centre.y]]);
+            for (let d = 40; d <= 90; d += 10) { await fingers('touchMove', [[centre.x - d, centre.y], [centre.x + d, centre.y]]); await sleep(20); }
+            await fingers('touchEnd', []); await sleep(300);
+            const spread = { ticks: await ticks(), back: await wayBack(), errors: await page.evaluate('window.__errors') };
+            check(`a pinch zooms the graph without an error and shows Reset view (${JSON.stringify(spread)})`,
+                asDrawn.back === 0 && errors === 0 && spread.back === 1 && spread.ticks !== asDrawn.ticks && spread.errors.length === 0);
+            await page.evaluate(`document.querySelector('#g .vb-plot-reset button').click()`); await sleep(300);
+            const again = { ticks: await ticks(), back: await wayBack(), errors: await page.evaluate('window.__errors') };
+            check(`...which puts it back as it was drawn, and goes (${JSON.stringify(again)})`, again.ticks === asDrawn.ticks && again.back === 0 && again.errors.length === 0);
             await open('#' + encodeURIComponent('{"data":[{"fn":"2^x"},{"fn":"10"}],"xAxis":{"domain":[-1,5]}}'));
             // The cursor's coordinates near the right edge stay whole.
             const plot = await page.evaluate(`(() => { const r = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { left: r.left, right: r.right, y: r.top + r.height / 2 }; })()`);

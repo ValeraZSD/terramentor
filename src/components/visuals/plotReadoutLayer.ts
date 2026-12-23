@@ -23,6 +23,7 @@ import type { KeyPointChart } from './plotKeyPointLayer';
 import PlotReadoutPanel, { NO_MARKS, type ReadoutController, type ReadoutField, type ReadoutMarks } from './PlotReadoutPanel';
 import { keyCurves } from './plotReadouts';
 import { dragValue } from './plotReadoutSteps';
+import { plotMoved, resetPlotView, type GestureChart } from './plotGestures';
 import { SCREEN_ONLY_ATTR } from './svgFrames';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -56,7 +57,7 @@ export interface ReadoutLayerOptions {
     /** The renderer's element: the key goes under the graph's stage, inside it. */
     el: HTMLElement;
     stage: HTMLElement;
-    chart: KeyPointChart;
+    chart: KeyPointChart & GestureChart;
     data: unknown[];
     evaluate: PlotEvaluator;
     palette: VisualPalette;
@@ -381,6 +382,12 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     };
     chart.on('after:draw', onDraw);
 
+    // The way back after a pan or zoom stands on the graph itself, as a map's
+    // does, so the rows under it never move for it.
+    const corner = document.createElement('div');
+    corner.className = 'vb-plot-reset';
+    stage.appendChild(corner);
+
     const controller: ReadoutController = {
         view: () => {
             const xd = chart.meta.xScale.domain(), yd = chart.meta.yScale.domain();
@@ -393,6 +400,10 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         },
         subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
         version: () => version,
+        moved: () => plotMoved(chart),
+        // The button goes with the press: the graph takes the keyboard on.
+        reset: () => { resetPlotView(chart); stage.closest<HTMLElement>('.visual-block-stage')?.focus({ preventScroll: true }); },
+        corner,
         draw: (next) => { marks = next; drawMarks(); onDots?.(next.dots); },
         onDrag: (listener, onStart = null) => { onDragged = listener; onDragStart = onStart; },
         keep,
@@ -437,6 +448,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         under.remove();
         over.remove();
         grips.remove();
+        corner.remove();
         svg.removeEventListener('pointermove', byMouse, true);
         svg.removeEventListener('pointerdown', byMouse, true);
         // The old picture stays on the page until its redraw replaces it

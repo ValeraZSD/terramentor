@@ -1934,6 +1934,18 @@ body > div[id^="dvisual-mermaid-"] {
 .visual-block-stage .vb-keypoints.is-visible {
   opacity: 1;
 }
+/* While a value is dragged the graph shows that value's own marks alone. */
+.visual-block-stage:has(.vb-readout-grips .is-held) .vb-keypoints.is-visible {
+  opacity: 0;
+}
+/* The way back after a pan or zoom, inside the plot's lower right corner: the
+   values' knobs run along its top and right edges, the scales left and below. */
+.vb-plot-reset {
+  position: absolute;
+  z-index: 2;
+  right: 28px;
+  bottom: 28px;
+}
 .visual-block-stage .vb-keypoint-dot {
   stroke-width: 1.5px;
 }

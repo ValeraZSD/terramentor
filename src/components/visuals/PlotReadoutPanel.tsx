@@ -20,8 +20,9 @@
  * graph's panel opens on it.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { Crosshair, X } from 'lucide-react';
+import { Crosshair, RotateCcw, X } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { TextStepper } from '../ui/Stepper';
@@ -30,7 +31,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import type { Domain, PlotEvaluator } from './plotDomain';
 import { formulaTex } from './plotFormula';
-import { areaUnder, coordinateValue, measureValue, onTurn, readTyped, slopeAt, valueAt, wholeValue, xsAt, type LevelHits, type ReadoutCurve } from './plotReadouts';
+import { areaUnder, coordinateValue, measureValue, onTurn, readTyped, shortOf, slopeAt, tooLarge, valueAt, wholeValue, xsAt, type LevelHits, type ReadoutCurve } from './plotReadouts';
 import { asksLevel, dipsBelow, startSpan, startX, startY, stepFrom, type PlotWindow } from './plotReadoutSteps';
 
 /** A value the panel asks about, by its box. */
@@ -56,6 +57,11 @@ export interface ReadoutController {
     subscribe(listener: () => void): () => void;
     version(): number;
     draw(marks: ReadoutMarks): void;
+    /** Whether a pan or zoom has moved the graph from where it was drawn, and the way back. */
+    moved(): boolean;
+    reset(): void;
+    /** The place on the graph the way back is shown in. */
+    corner: HTMLElement;
     /** A guide dragged on the graph: the value it is at now, null once the system cancels the drag. One listener, the panel. */
     onDrag(listener: ((field: ReadoutField, value: number | null) => void) | null, onStart?: ((field: ReadoutField) => void) | null): void;
     /** Survives a redraw of the same block (VisualContext.keep). */
@@ -69,7 +75,7 @@ const FIELDS: Record<Question, readonly ReadoutField[]> = { y: ['x'], x: ['y'], 
 
 /** A box: its text, and the number behind text the panel wrote itself ("3.322" for log₂10). */
 interface Box { text: string; exact?: number }
-interface Asked { open: boolean; question: Question; /** Chosen on this graph, so it stays this graph's. */ picked?: boolean; boxes: Partial<Record<ReadoutField, Box>> }
+interface Asked { open: boolean; question: Question; /** Chosen or opened on this graph, so it stays this graph's. */ picked?: boolean; boxes: Partial<Record<ReadoutField, Box>> }
 const KEEP = 'plot-readouts';
 /** The box being typed in, so a redraw mid-word marks nothing wrong. */
 const TYPING_KEEP = 'plot-readouts-typing';
@@ -209,8 +215,10 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const xSign = (v: number) => (wholeValue(v, coordinateValue(v, xSpan, plain, view.xLog), view.xLog ? 0 : 1e-9 * xSpan) ? '=' : '≈');
     // An x was searched for along the axis; a y is worked out, and is off by rounding only (sin π).
     const ySign = (v: number) => (wholeValue(v, coordinateValue(v, ySpan, plain, view.yLog), view.yLog ? 0 : 1e-13 * ySpan, 1e-12) ? '=' : '≈');
+    /** One number on one line: never "1.27 ×" over "10³⁰". */
+    const whole = (n: React.ReactNode) => <span className="whitespace-nowrap">{n}</span>;
     const about = <span className="font-normal text-muted">≈{'\u00a0'}</span>;
-    const measured = (v: number) => <>{!wholeValue(v, measureValue(v, plain)) && about}{measureValue(v, format)}</>;
+    const measured = (v: number) => whole(<>{!wholeValue(v, measureValue(v, plain)) && about}{measureValue(v, format)}</>);
     /** "x ≈" before an answer: a bare 3.322 beside "y = 2ˣ" read as the curve's own value. */
     const lead = (name: string, is: string) => <span className="whitespace-nowrap font-normal text-muted"><Var>{name}</Var> {is}{'\u00a0'}</span>;
 
@@ -277,7 +285,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         stepped.current = null;
         // "y = 8" names itself; a slope or an area is named by its column.
         const heads = question === 'slope' || question === 'area' ? [...table.querySelectorAll('thead th')].map(h => `${h.textContent?.trim()} `) : [];
-        const answers = [...table.querySelectorAll('tbody tr')].map((row, i) => {
+        // By curve, not by row: a stacked curve has two rows.
+        const answers = [...table.querySelectorAll('tbody')].map((row, i) => {
             const cells = [...row.querySelectorAll('td[data-ask]')], named = heads.slice(-cells.length);
             const said = cells.map((c, k) => `${named[k] ?? ''}${c.textContent?.trim()}`).join(', ');
             return curves.length > 1 && curves[i] ? `${curves[i].name ?? `y = ${curves[i].fn}`}, ${said}` : said;
@@ -323,17 +332,22 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const to = open && question === 'area' ? read('to') : null;
     const askX = ok(x), askY = ok(y), askArea = ok(from) && ok(to);
 
-    const rows = useMemo(() => curves.map(c => ({
-        y: askX ? valueAt(c.datum, x as number, evaluate) : null,
-        slope: askX && question === 'slope' ? slopeAt(c.datum, x as number, evaluate, view.xLog ? undefined : view.x[1] - view.x[0]) : null,
-        hits: askY ? xsAt(c.datum, y as number, view.x, evaluate, { xLog: view.xLog }) : null,
-        lookedIn: view.x,
-        area: askArea ? areaUnder(c.datum, from as number, to as number, evaluate) : null,
+    const rows = useMemo(() => curves.map(c => {
+        const hits = askY ? xsAt(c.datum, y as number, view.x, evaluate, { xLog: view.xLog }) : null;
+        return {
+            y: askX ? valueAt(c.datum, x as number, evaluate) : null,
+            tooLarge: askX && tooLarge(c.datum, x as number, evaluate),
+            slope: askX && question === 'slope' ? slopeAt(c.datum, x as number, evaluate, view.xLog ? undefined : view.x[1] - view.x[0]) : null,
+            hits,
+            short: hits?.searched ? shortOf(c.datum, y as number, view.x, hits.searched, evaluate, view.xLog) : null,
+            lookedIn: view.x,
+            area: askArea ? areaUnder(c.datum, from as number, to as number, evaluate) : null,
+        };
     // The window the level is looked for in, by value: a render mid-pan reads
     // the window of that moment, and the rested one is read again even when
     // the pan came back to where it last rested.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    })), [curves, evaluate, question, askX, askY, askArea, x, y, from, to, `${view.x.join(',')}|${view.xLog}`]);
+    }), [curves, evaluate, question, askX, askY, askArea, x, y, from, to, `${view.x.join(',')}|${view.xLog}`]);
 
     // A dot on the graph is named by its question ("y at x = 5"), so the label
     // a hover or a tap shows says what it answers.
@@ -371,11 +385,16 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const offGraph = <>{quiet(<span dir={i18n.dir()} className="whitespace-nowrap">{t('off the graph')}</span>)}{'  '}</>;
     /** Whether the graph shows the point at x with this y. */
     const inView = (v: number) => askX && x >= view.x[0] && x <= view.x[1] && v >= view.y[0] && v <= view.y[1];
-    const hitsText = (h: LevelHits) => {
+    const hitsText = (h: LevelHits, short: ReturnType<typeof shortOf>) => {
         if (h.every) return t('every x');
         // Nothing found says where it was looked for, never that there is
         // none at all: x² = 10000 has its x past a search about a narrow window.
         if (!h.xs.length && !h.stretches.length) {
+            // The curve turns back before the level: said by how far it goes, which is the reason.
+            if (short) {
+                const goes = short.end === 'lowest' ? t('not reached, the lowest y found is {{value}}', { value: slot('value'), ...NO_ESCAPE }) : t('not reached, the highest y found is {{value}}', { value: slot('value'), ...NO_ESCAPE });
+                return quiet(<span dir={i18n.dir()}>{goes.split(MARK).map((piece, i) => (i % 2 ? <Num key={i}>{yText(short.y)}</Num> : piece))}</span>);
+            }
             return quiet(<span dir={i18n.dir()}>{t('none found')}{h.searched && <>{' '}{range(xText(h.searched[0]), xText(h.searched[1]))}</>}</span>);
         }
         // A point, or a stretch the curve lies along ("from −3 to 0"), in x order.
@@ -408,29 +427,50 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [open, question, curves, evaluate, view.x.join(','), view.y.join(',')]);
     const below = dips || rows.some(r => r.area && r.area.area - Math.abs(r.area.integral) > 1e-9 * r.area.area);
-    const apart = below || (askArea && (from as number) > (to as number));
+    const backwards = askArea && (from as number) > (to as number);
+    const apart = below || backwards;
 
     /** What the question's columns hold, blank while its box holds no number. */
     const columns: { key: string; head: React.ReactNode; cell: (i: number) => React.ReactNode }[] = {
-        y: [{ key: 'y', head: <span className="sr-only">y</span>, cell: (i: number) => askX && (rows[i].y === null ? none : <>{!inView(rows[i].y as number) && offGraph}{lead('y', ySign(rows[i].y as number))}{yText(rows[i].y as number)}</>) }],
+        y: [{ key: 'y', head: <span className="sr-only">y</span>, cell: (i: number) => askX && (rows[i].y === null ? none : <>{!inView(rows[i].y as number) && offGraph}{whole(<>{lead('y', ySign(rows[i].y as number))}{yText(rows[i].y as number)}</>)}</>) }],
         // A wave's answers go on past the window: many of them say which stretch of x they are from.
-        x: [{ key: 'x', head: rows.some(r => r.hits && !r.hits.outside && (r.hits.more || r.hits.xs.length > 2)) ? <><Var>x</Var>{' '}{range(xText(view.x[0]), xText(view.x[1]))}</> : <span className="sr-only">x</span>, cell: (i: number) => rows[i].hits && hitsText(rows[i].hits as LevelHits) }],
+        x: [{ key: 'x', head: rows.some(r => r.hits && !r.hits.outside && (r.hits.more || r.hits.xs.length > 2)) ? <><Var>x</Var>{' '}{range(xText(view.x[0]), xText(view.x[1]))}</> : <span className="sr-only">x</span>, cell: (i: number) => rows[i].hits && hitsText(rows[i].hits as LevelHits, rows[i].short) }],
         slope: [
-            { key: 'y', head: <Var>y</Var>, cell: (i: number) => askX && (rows[i].y === null ? none : <>{ySign(rows[i].y as number) === '≈' && about}{yText(rows[i].y as number)}</>) },
+            { key: 'y', head: <Var>y</Var>, cell: (i: number) => askX && (rows[i].y === null ? none : whole(<>{ySign(rows[i].y as number) === '≈' && about}{yText(rows[i].y as number)}</>)) },
             { key: 'slope', head: t('Slope'), cell: (i: number) => askX && (rows[i].slope === null ? none : measured(rows[i].slope as number)) },
         ],
         // The signed integral and the area between the curve and the x axis:
         // the integral is what a lesson computes, the area what "the area
         // under the curve" asks, and where the curve dips below the axis the
         // two part ways (the line under the rows says how).
-        // Where nothing parts them they are one number, said once, and the
-        // line under the rows says why: "integral = area" is no rule.
+        // Where nothing parts them they are one number, said once.
         area: (apart ? ['integral', 'area'] as const : ['area'] as const).map(pick => ({
             key: pick,
             head: pick === 'area' ? t('Area') : t('Integral'),
             cell: (i: number) => askArea && (rows[i].area ? measured(rows[i].area![pick]) : none),
         })),
     }[question];
+
+    // Under the rows, in a sentence: why a row has no value, then what the
+    // numbers mean while there are any.
+    const notes: string[] = [];
+    if (open && question !== 'x' && (question === 'area' ? askArea : askX)) {
+        const lacks = (r: typeof rows[number]) => (question === 'area' ? r.area === null : r.y === null);
+        if (question === 'area') {
+            if (rows.some(lacks)) notes.push(t('No value: between these x values the curve has a gap or runs off without end.'));
+        } else {
+            if (rows.some(r => lacks(r) && !r.tooLarge)) notes.push(t('No value: the curve has no point at this x.'));
+            if (rows.some(r => r.tooLarge)) notes.push(t('No value: y is too large to write at this x.'));
+            if (question === 'slope' && rows.some(r => r.y !== null && r.slope === null)) notes.push(t('No slope: the curve has a corner, an end or a vertical tangent at this x.'));
+        }
+        if (question === 'slope' && rows.some(r => r.slope !== null)) {
+            notes.push(t('How steep the curve is at this x: if it went on straight from here, y would change by this much for each 1 that x grows.'));
+        }
+        if (question === 'area' && !rows.every(lacks)) {
+            notes.push(below ? t('Parts below the x-axis count as negative in the integral and as positive in the area.') : t('The area lies between each curve and the x-axis.'));
+            if (backwards) notes.push(t('Going from right to left turns the sign of the integral.'));
+        }
+    }
 
     const fields = FIELDS[question];
     // The first box that holds no number, quoted in the message.
@@ -484,7 +524,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const asking = <span className="inline-flex items-center gap-2" dir={question === 'area' ? undefined : 'ltr'}>{boxes}</span>;
 
     const choose = (q: Question) => { saveQuestion(q); setTyping(null); update(prev => ({ ...filled(prev, q), picked: true })); };
-    const toggle = () => { setTyping(null); update(prev => (prev.open ? { ...prev, open: false } : { ...filled(prev, prev.picked ? prev.question : firstQuestion()), open: true })); };
+    const toggle = () => { setTyping(null); update(prev => (prev.open ? { ...prev, open: false } : { ...filled(prev, prev.picked ? prev.question : firstQuestion()), open: true, picked: true })); };
     const toggleProps = { 'aria-expanded': open, 'data-readout': 'values', onClick: toggle } as const;
     // The button turns from Values into Close where it stands; the keyboard stays on it.
     const pressed = useRef(false);
@@ -494,11 +534,17 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         pressed.current = false;
     }, [open]);
     const onToggle = () => { pressed.current = true; toggle(); };
+    // The headings stand level with the box they share a line with.
+    const headAt = boxesAbove ? 'align-bottom pb-2' : question === 'area' && !wide ? 'align-bottom pb-4 touch:pb-5' : 'align-middle pb-2';
 
     return (
         // `relative`: the stage scrolls sideways, and an sr-only cell must be
         // placed inside it, not at the foot of the page.
         <div ref={rootRef} className="vb-plot-key relative mt-2 text-sm text-normal">
+            {controller.moved() && createPortal(
+                <Button size="sm" className="bg-surface" onClick={controller.reset} icon={<RotateCcw size={14} aria-hidden="true" />}>{t('Reset view')}</Button>,
+                controller.corner,
+            )}
             <div className={`flex items-start justify-between gap-x-3 ${open ? '' : 'flex-wrap'}`}>
                 {open ? (
                     <SegmentedControl
@@ -540,7 +586,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                                     {!boxesAbove && asking}
                                 </td>
                                 {columns.map(col => (
-                                    <th key={col.key} scope="col" className="ps-4 pb-3 text-end align-bottom font-normal text-muted">{col.head}</th>
+                                    <th key={col.key} scope="col" className={`ps-4 text-end font-normal text-muted ${headAt}`}>{col.head}</th>
                                 ))}
                             </tr>
                             {wrong && (
@@ -570,14 +616,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                             );
                         })}
                     </table>
-                    {question === 'slope' && (
-                        <p className="mt-1 text-sm text-muted">{t('The slope is how much y changes for each 1 that x grows, along the tangent.')}</p>
-                    )}
-                    {question === 'area' && (
-                        <p className="mt-1 text-sm text-muted">
-                            {below ? t('Parts below the x-axis count as negative in the integral and as positive in the area.') : `${t('The area lies between each curve and the x-axis.')}${apart ? '' : ` ${t('Here the integral is the same, as no part is below the x-axis.')}`}`}
-                        </p>
-                    )}
+                    {notes.length > 0 && <p className="mt-1 max-w-xl text-sm text-muted">{notes.join(' ')}</p>}
                     <span role="status" className="sr-only">{heard}</span>
                 </>
             )}

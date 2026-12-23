@@ -9,7 +9,7 @@
  * (`tools/plot-scaling-gates.mjs`).
  */
 import type { Domain, PlotEvaluator } from './plotDomain';
-import { decimalsFor, powerOfTenText, valueText, zerosIn } from './plotKeyPoints';
+import { decimalsFor, powerOfTenText, turn, valueText, zerosIn } from './plotKeyPoints';
 import { parseNumber } from '../answer/formats';
 
 type Datum = Record<string, unknown>;
@@ -166,6 +166,46 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
         };
     }
     return { ...none, searched };
+}
+
+/**
+ * For a level the curve was not found to reach: the lowest or highest y it has
+ * where it was looked for, when the level lies past it (x² − 4 asked for −5
+ * goes no lower than −4). Null where the search shows no such turn: the curve
+ * is on both sides of the level (1/x at 0), or still on its way at the edge of
+ * the search (2ˣ at −1 nears 0 and never turns).
+ */
+export function shortOf(datum: Datum, level: number, window: Domain, searched: Domain, evaluate: PlotEvaluator, xLog = false): { end: 'lowest' | 'highest'; y: number } | null {
+    const f = (x: number) => valueAt(datum, x, evaluate) ?? NaN;
+    const r = ownRange(datum);
+    const grid = ([lo, hi]: Domain, n: number) => Array.from({ length: n + 1 }, (_, i) => (
+        i === 0 ? lo : i === n ? hi : xLog && lo > 0 ? lo * (hi / lo) ** (i / n) : lo + (hi - lo) * i / n));
+    // The window finely, since a narrow turn there is one the learner sees; the rest of the search coarsely.
+    const near: Domain = [Math.max(window[0], searched[0]), Math.min(window[1], searched[1])];
+    const xs = [...grid(searched, 1200), ...(near[0] < near[1] ? grid(near, 400) : [])].sort((a, b) => a - b).filter((x, i, all) => x !== all[i - 1]);
+    const ys = xs.map(f);
+    const seen = ys.filter(Number.isFinite);
+    if (!seen.length) return null;
+    const end = seen.every(y => y > level) ? 'lowest' as const : seen.every(y => y < level) ? 'highest' as const : null;
+    if (!end) return null;
+    const sign = end === 'highest' ? 1 : -1;
+    let best = -1;
+    ys.forEach((y, i) => { if (Number.isFinite(y) && (best < 0 || sign * y > sign * ys[best])) best = i; });
+    // The curve's own end (it is drawn over a range) is a place it has; the search's edge is only where looking stopped.
+    if (r && (xs[best] === r[0] || xs[best] === r[1])) return { end, y: ys[best] };
+    if (best === 0 || best === xs.length - 1) return null;
+    const at = turn(f, xs[best - 1], xs[best + 1], sign);
+    if (!at) return null;
+    const y = sign * at.y > sign * ys[best] ? at.y : ys[best];
+    return sign * (level - y) > 0 ? { end, y } : null;
+}
+
+/** Why a curve has no y at x: nothing is there, or the number is past what a computer writes (2ˣ at 5000). */
+export function tooLarge(datum: Datum, x: number, evaluate: PlotEvaluator): boolean {
+    const past = (at: number) => { try { return Math.abs(Number(evaluate(datum, 'fn', { x: at }))) === Infinity; } catch { return false; } };
+    // At a pole (1/x at 0) only the one point is infinite, never the x beside it.
+    const by = 1e-6 * Math.max(1, Math.abs(x));
+    return past(x) && (past(x + by) || past(x - by));
 }
 
 /**
@@ -449,10 +489,13 @@ export function wholeValue(v: number, written: string, noise = 0, share = 3e-10)
     return Math.abs(Number(`${m}e${e}`) - v) <= share * Math.abs(v) + noise;
 }
 
+/** From here a number written in full runs past a phone's card: a power of ten. A slope or an area keeps four digits anyway, so sooner. */
+const LONG_COORDINATE = 1e12, LONG_MEASURE = 1e9;
+
 /** A coordinate at the precision its axis reads to, never under two decimals, as a named point keeps. */
 export function coordinateValue(v: number, span: number, format: (v: number, decimals: number) => string, log = false): string {
     // A log axis down to 10⁻¹⁴ reads as a point's label does, never as 0.
-    if (log && v !== 0 && Math.abs(v) < 1e-6) return powerOfTenText(v, format);
+    if ((log && v !== 0 && Math.abs(v) < 1e-6) || Math.abs(v) >= LONG_COORDINATE) return powerOfTenText(v, format);
     const own = v === 0 ? 0 : Math.max(0, Math.min(8, 2 - Math.floor(Math.log10(Math.abs(v)))));
     return valueText(v, Math.max(log ? own : decimalsFor(span), 2), format);
 }
@@ -460,7 +503,7 @@ export function coordinateValue(v: number, span: number, format: (v: number, dec
 /** A slope or an area: four significant digits, whatever the axes span (5.545, 10.1, 0.0001234). */
 export function measureValue(v: number, format: (v: number, decimals: number) => string): string {
     // Past ten decimals, a power of ten, as a log axis's labels: never a 0 for a slope of 10⁻¹².
-    if (v !== 0 && Math.abs(v) < 1e-7) return powerOfTenText(v, format);
+    if ((v !== 0 && Math.abs(v) < 1e-7) || Math.abs(v) >= LONG_MEASURE) return powerOfTenText(v, format);
     const decimals = v === 0 ? 0 : Math.max(0, Math.min(10, 3 - Math.floor(Math.log10(Math.abs(v)))));
     return valueText(v, decimals, format);
 }

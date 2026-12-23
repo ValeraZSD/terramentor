@@ -38,10 +38,55 @@ export function plotZoomFilter(e: Event): boolean {
  */
 export const PLOT_TOUCH_ACTION = 'pan-x pan-y';
 
-type ZoomBehavior = { filter?: (f: (e: Event) => boolean) => unknown };
+/** d3-zoom's own state of the surface: how far the graph stands from where it was drawn. */
+interface ZoomState { k: number; x: number; y: number }
+type Listener = (event: unknown) => void;
+/** What this file uses of a function-plot chart. */
+export interface GestureChart {
+    meta?: { zoomBehavior?: { filter?: (f: (e: Event) => boolean) => unknown; transform?: unknown } };
+    /** The d3 selection of the surface. */
+    draggable?: { node(): (Element & { __zoom?: ZoomState }) | null; call(f: unknown, ...args: unknown[]): unknown };
+    on(event: string, listener: Listener): unknown;
+    listeners?(event: string): Listener[];
+    removeAllListeners?(event: string): unknown;
+}
 
-/** Apply both halves to a drawn chart: the filter, and the surface's touch-action. */
-export function settlePlotGestures(stage: HTMLElement, zoomBehavior: ZoomBehavior | undefined): void {
-    zoomBehavior?.filter?.(plotZoomFilter);
+/** Whether an event, or the browser event a zoom came from, says where the pointer is. */
+const hasPlace = (e: unknown): boolean => {
+    let at = e as { sourceEvent?: unknown; clientX?: unknown } | null | undefined;
+    while (at?.sourceEvent) at = at.sourceEvent as typeof at;
+    return Number.isFinite(at?.clientX);
+};
+
+/**
+ * After every zoom function-plot moves its cursor readout to the event's place.
+ * A pinch is a TouchEvent and a reset no event at all: neither has one, and the
+ * readout threw on each frame of a pinch. It hears only of events with a place.
+ */
+function onlyPlacedMoves(chart: GestureChart): void {
+    const own = chart.listeners?.('all:mousemove');
+    if (!own?.length || !chart.removeAllListeners) return;
+    chart.removeAllListeners('all:mousemove');
+    chart.on('all:mousemove', e => { if (hasPlace(e)) for (const listener of own) listener.call(chart, e); });
+}
+
+/** Whether a pan or zoom has taken the graph from where it was drawn. */
+export function plotMoved(chart: GestureChart): boolean {
+    const z = chart.draggable?.node()?.__zoom;
+    return !!z && (Math.abs(z.k - 1) > 1e-6 || Math.abs(z.x) > 0.5 || Math.abs(z.y) > 0.5);
+}
+
+/** The graph back as it was drawn, through d3-zoom itself, so the next pan starts from there. */
+export function resetPlotView(chart: GestureChart): void {
+    const z = chart.draggable?.node()?.__zoom, transform = chart.meta?.zoomBehavior?.transform;
+    if (!z || typeof transform !== 'function') return;
+    const Transform = z.constructor as new (k: number, x: number, y: number) => ZoomState;
+    chart.draggable?.call(transform, new Transform(1, 0, 0));
+}
+
+/** Apply all of it to a drawn chart: the filter, the surface's touch-action, and the cursor readout's own events. */
+export function settlePlotGestures(stage: HTMLElement, chart: GestureChart): void {
+    chart.meta?.zoomBehavior?.filter?.(plotZoomFilter);
+    onlyPlacedMoves(chart);
     stage.querySelectorAll<SVGElement>('rect.zoom-and-drag').forEach(r => { r.style.touchAction = PLOT_TOUCH_ACTION; });
 }

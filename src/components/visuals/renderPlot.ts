@@ -4,7 +4,7 @@ import { appendCaption, takeTitle } from './chartTitle';
 import { readCurve, validatePlotRender } from './validatePlot';
 import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
-import { settlePlotGestures } from './plotGestures';
+import { settlePlotGestures, type GestureChart } from './plotGestures';
 import { attachKeyPoints, coordinatesAt, type KeyPointChart } from './plotKeyPointLayer';
 import { attachReadouts } from './plotReadoutLayer';
 
@@ -170,7 +170,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     // function-plot throws synchronously on unparseable expressions — exactly
     // what we want; the shell catches it and shows the source.
-    type Chart = KeyPointChart & { meta: { zoomBehavior?: { filter?: (f: (e: Event) => boolean) => unknown } } };
+    type Chart = KeyPointChart & GestureChart;
     // The cursor's own readout, written in the reader's number style and to
     // the precision the window reads to, rather than function-plot's fixed
     // "(3.322, 9.998)" with a decimal point in every language.
@@ -226,7 +226,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     // The page keeps the wheel and the one-finger scroll; the graph takes a
     // Ctrl/⌘ wheel, two fingers and a mouse drag (plotGestures.ts).
-    settlePlotGestures(stage, chart.meta?.zoomBehavior);
+    settlePlotGestures(stage, chart);
 
     thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX);
     thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX);

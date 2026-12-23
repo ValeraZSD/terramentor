@@ -32,11 +32,13 @@ const logStep = (v: number, dir: number) => {
 
 /**
  * The next value on the grid above (`dir` 1) or below (−1): 3.322 goes to 3.5
- * or 3. About a dozen presses cross the window; a drag or typing is for finer.
+ * or 3. A dozen or two presses cross the window; a drag or typing is for finer.
+ * Never by twos: 6, 8, 10 walks past the 7 a learner is after.
  */
 export function stepFrom(v: number, dir: 1 | -1, window: Domain, log = false): number {
     if (log && !(v > 0)) return window[0];
-    const step = log ? logStep(v, dir) : niceStep(Math.abs(window[1] - window[0]) / 12);
+    const nice = niceStep(Math.abs(window[1] - window[0]) / 12);
+    const step = log ? logStep(v, dir) : nice >= 2 && String(nice).startsWith('2') ? nice / 2 : nice;
     const at = v / step, near = Math.round(at);
     const on = Math.abs(at - near) < 1e-6;
     return tidy((on ? near + dir : dir > 0 ? Math.ceil(at) : Math.floor(at)) * step);
