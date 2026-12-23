@@ -37,7 +37,6 @@ import { readCollectionIsolated } from './ankiCollection.js';
 import { ankiDates, MAX_DAYS } from './ankiDates.js';
 import { extractMedia, mediaReader, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
 import { finishCovers } from './ankiCoverImport.js';
-import { coverCardUuid } from './syncTables.js';
 import { coverMedia, coversColumn } from './pictureCovers.js';
 import { importsInTurn, keepWhole } from './storageRoom.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
@@ -498,10 +497,9 @@ export function commitImport(staged, {
     );
     const insertCard = db.prepare(`
         INSERT INTO flashcards (node_id, front, back, extra, extra_front, difficulty, last_interval, ease_factor,
-                                review_count, lapses, next_review, last_reviewed, media, generated_by, covers, cover_set, uuid)
-        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                review_count, lapses, next_review, last_reviewed, media, generated_by, covers, cover_set)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const uuidTaken = db.prepare('SELECT 1 FROM flashcards /* with deleted */ WHERE uuid = ?').pluck();
     const insertMedia = db.prepare(`
         INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -648,10 +646,6 @@ export function commitImport(staged, {
             const extra = swap && card.extraFront
                 ? [card.extra, card.extraFront].filter(Boolean).join('\n')
                 : (card.extra || null);
-            // The uuid the app gives this cover's card (syncTables.js). It is taken
-            // when the deck was imported before: then the row's own trigger names it.
-            let uuid = card.covers ? coverCardUuid(card.cover_set, card.covers.ask) : null;
-            if (uuid && uuidTaken.get(uuid)) uuid = null;
             const info = insertCard.run(
                 nodeId, front, back, extra, extraFront,
                 interval ?? 1,
@@ -666,7 +660,6 @@ export function commitImport(staged, {
                 card.generated_by ? JSON.stringify({ model: card.generated_by, via: 'import' }) : null,
                 card.covers ? coversColumn(card.covers) : null,
                 card.covers ? card.cover_set : null,
-                uuid,
             );
             written++;
             if (s?.ankiCardId) idOfAnkiCard.set(s.ankiCardId, Number(info.lastInsertRowid));

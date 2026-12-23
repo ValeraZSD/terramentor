@@ -30,8 +30,16 @@ const MAX_ELEMENTS = 5000;
 const MAX_DEPTH = 32;
 /** Numbers in one path: far past any outline drawn by hand. */
 const MAX_PATH_TOKENS = 20_000;
+/**
+ * Points in the outlines of one mask file. A curve is a dozen points for a few
+ * letters of the file, so its size alone does not bound what it unfolds to: a
+ * file within the limit above came to six million points and 750 MB.
+ */
+const MAX_FILE_POINTS = 100_000;
 /** Points an outline is thinned from, at most, so thinning stays quick. */
 const MAX_RAW_POINTS = 400;
+/** Points kept of one entry's outline: a note may hold 200 of them. */
+const MAX_ENTRY_POINTS = 2000;
 const ROUND_POINTS = 72;
 /** Coordinates past this are pixels: a fraction of the picture is about 1 at most. */
 const PIXELS_FROM = 2;
@@ -162,7 +170,10 @@ export function readCoverEntries(raw) {
         if (kind === 'rect') shape = { a: number(v.width) / 2, b: number(v.height) / 2 };
         else if (kind === 'ellipse') shape = { a: number(v.rx), b: number(v.ry) };
         else if (kind === 'polygon') {
-            const points = String(v.points ?? '').trim().split(/\s+/).slice(0, MAX_PATH_TOKENS).map(p => p.split(',').map(number));
+            const all = String(v.points ?? '').trim().split(/\s+/).slice(0, MAX_PATH_TOKENS);
+            // Every so many of a very long outline: it is thinned further when it is placed.
+            const step = Math.ceil(all.length / MAX_ENTRY_POINTS);
+            const points = all.filter((_, i) => i % step === 0).map(p => p.split(',').map(number));
             if (points.length >= 3 && points.every(p => p.length === 2 && p.every(Number.isFinite))) shape = { points };
         }
         if (!shape || ![left, top, angle, shape.a ?? 1, shape.b ?? 1].every(Number.isFinite)) { out.unread++; continue; }
@@ -290,7 +301,7 @@ const PATH_ARGS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2 };
 const CURVE_STEPS = 12;
 
 /** The outlines of a path, curves followed in short lines; null for one this cannot follow. */
-function pathOutlines(d) {
+function pathOutlines(d, spent) {
     const tokens = [];
     PATH_TOKEN.lastIndex = 0;
     for (let m; (m = PATH_TOKEN.exec(d));) {
@@ -299,7 +310,12 @@ function pathOutlines(d) {
     }
     const lines = [];
     let line = null, p = [0, 0], start = [0, 0], bend = null, bent = '';
-    const go = (q) => { if (!line) lines.push(line = [p]); line.push(q); p = q; };
+    const go = (q) => {
+        if (++spent.points > MAX_FILE_POINTS) throw Object.assign(new Error('its outlines hold too many points'), { points: spent.points });
+        if (!line) lines.push(line = [p]);
+        line.push(q);
+        p = q;
+    };
     for (let i = 0; i < tokens.length;) {
         const cmd = tokens[i++];
         if (typeof cmd !== 'string') return null;
@@ -334,11 +350,11 @@ function pathOutlines(d) {
 }
 
 /** What one element and those inside it draw. */
-function figuresOf(node, outer) {
+function figuresOf(node, outer, spent) {
     const { tag, attrs } = node;
     if (attrs.display === 'none') return [];
     const m = times(outer, transformOf(attrs.transform));
-    if (tag === 'g') return node.children.flatMap(c => figuresOf(c, m));
+    if (tag === 'g') return node.children.flatMap(c => figuresOf(c, m, spent));
     const v = (name) => parseFloat(attrs[name] ?? '0') || 0;
     const round = tag === 'ellipse' || tag === 'circle';
     if (tag === 'rect' || round) {
@@ -347,8 +363,8 @@ function figuresOf(node, outer) {
         return [{ kind: round ? 'circle' : 'box', c: moved(m, c), u: [m[0] * a, m[1] * a], v: [m[2] * b, m[3] * b] }];
     }
     let outlines = null;
-    if (tag === 'path') outlines = pathOutlines(attrs.d ?? '');
-    else if (tag === 'polygon' || tag === 'polyline') outlines = pathOutlines(`M${attrs.points ?? ''}`);
+    if (tag === 'path') outlines = pathOutlines(attrs.d ?? '', spent);
+    else if (tag === 'polygon' || tag === 'polyline') outlines = pathOutlines(`M${attrs.points ?? ''}`, spent);
     return (outlines ?? []).map(points => ({ points: points.map(p => moved(m, p)) }));
 }
 
@@ -356,8 +372,8 @@ const MASK_ID = /^[0-9a-f]{32}-(?:ao|oa|aa)-(\d{1,4})$/i;
 const asked = (node) => /(?:^|\s)qshape(?:\s|$)/.test(node.attrs.class ?? '') || node.children.some(asked);
 
 /**
- * The masks of one of the add-on's SVG files: `{ w, h, masks: [{ id, number,
- * asked, figures }] }`, in the file's own space. A mask is an element that
+ * The masks of one of the add-on's SVG files: `{ w, h, points, masks: [{ id, number,
+ * asked, figures }] }`, in the file's own space; `points` is what its outlines came to. A mask is an element that
  * carries a note's id, or stands in the last layer. Throws on a file that is
  * no plain drawing.
  */
@@ -368,7 +384,8 @@ export function readMasks(text) {
     const px = (raw) => (/%\s*$/.test(raw ?? '') ? 0 : parseFloat(raw) || 0);
     const [w, h] = own ? [box[2], box[3]] : [px(svg.attrs.width), px(svg.attrs.height)];
     const masks = [];
-    const add = (node, m) => masks.push({ node, id: node.attrs.id ?? '', number: Number(MASK_ID.exec(node.attrs.id ?? '')?.[1] ?? 0), asked: asked(node), figures: figuresOf(node, m) });
+    const spent = { points: 0 };
+    const add = (node, m) => masks.push({ node, id: node.attrs.id ?? '', number: Number(MASK_ID.exec(node.attrs.id ?? '')?.[1] ?? 0), asked: asked(node), figures: figuresOf(node, m, spent) });
     const layers = svg.children.filter(c => c.tag === 'g');
     const layer = layers.at(-1) ?? svg;
     const walk = (node, m) => {
@@ -378,7 +395,7 @@ export function readMasks(text) {
         }
     };
     walk(svg, own ? [1, 0, 0, 1, -box[0], -box[1]] : IDENTITY);
-    return { w, h, masks: masks.filter(k => k.figures.length).map(({ node, ...k }) => k) };
+    return { w, h, points: spent.points, masks: masks.filter(k => k.figures.length).map(({ node, ...k }) => k) };
 }
 
 /** One mask as the app's shapes, every one of them number `n`. */
@@ -435,10 +452,11 @@ export function coverEntries(shapes, { w, h, hide }) {
 
 /**
  * What each covered part is called, and a note that is one card's own, in the
- * field Anki keeps for comments: `{{c2::Aorta<br>its note}}`. Anki shows a card
+ * field Anki keeps for comments: `{{c2::Aorta<br>its note}}`. The first line
+ * break ends the name, so a name of two lines is written on one. Anki shows a card
  * its own line there (`cloze-only`), and gives the names back on the way in.
  */
-export const partWords = (list) => list.filter(({ name, note }) => name || note)
+export const partWords = (list) => list.map((w) => ({ ...w, name: w.name.replace(/\s*<br\s*\/?>\s*/gi, ' ') })).filter(({ name, note }) => name || note)
     .map(({ n, name, note }) => `{{c${n}::${name}${note ? `<br>${note}` : ''}}}`).join('<br>');
 
 /** The same field read back: number -> `{ name, note }`, both as Anki's HTML. */

@@ -21,6 +21,8 @@ import { isUuid } from './syncWire.js';
 const DRAWN = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/bmp']);
 /** The mask files of one deck, together: hundreds of times what a drawn deck holds. */
 const MAX_MASKS_TOTAL_BYTES = 64 * 1024 * 1024;
+/** The points of their outlines, together: about a second of work. */
+const MAX_MASKS_TOTAL_POINTS = 2_000_000;
 
 /**
  * Finish the covered cards of `cards`, in place: each gets `covers` and
@@ -45,7 +47,7 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         deckCounts.set(card.deck, (deckCounts.get(card.deck) ?? 1) - 1);
     };
     const sets = new Set();
-    const budget = { bytes: 0 };
+    const budget = { bytes: 0, points: 0 };
 
     for (const [i, row] of pictures.entries()) {
         const own = mine[i];
@@ -60,9 +62,12 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
 
         const set = setOf(row, sets);
         const seen = new Set();
+        // Two of the add-on's notes can ask one mask: the card studied most is the one kept.
+        const most = new Map();
+        for (const card of own) if (!most.has(card.ask) || (card.sched?.reps ?? 0) > (most.get(card.ask).sched?.reps ?? 0)) most.set(card.ask, card);
         for (const card of own) {
             const n = card.ask;
-            if (seen.has(n)) { drop(card, SKIP_REASONS.COVER_TWICE); continue; }
+            if (most.get(n) !== card) { drop(card, SKIP_REASONS.COVER_TWICE); continue; }
             if (!drawing.list.some(s => s.numbers.includes(n))) {
                 drop(card, n > MAX_COVER_NUMBER ? SKIP_REASONS.COVER_MANY : drawing.missing?.has(n) ? SKIP_REASONS.COVER_FILE : SKIP_REASONS.COVER_NONE);
                 continue;
@@ -118,16 +123,21 @@ async function enhancedDrawing(row, picture, { read, budget }) {
     const loose = [];
     const missing = new Set();
     const open = async (name) => {
-        if (!name || budget.bytes > MAX_MASKS_TOTAL_BYTES) return null;
+        if (!name || budget.bytes > MAX_MASKS_TOTAL_BYTES || budget.points > MAX_MASKS_TOTAL_POINTS) return null;
         const buf = await read(name, MAX_MASK_FILE_BYTES);
         if (!buf) return null;
         budget.bytes += buf.length;
         try {
             const file = readMasks(buf.toString('utf8'));
+            budget.points += file.points;
             // A file without a size of its own was drawn on the picture's.
             const w = file.w || picture.width, h = file.h || picture.height;
             return w > 0 && h > 0 ? { ...file, w, h } : null;
-        } catch { return null; }
+        } catch (err) {
+            // A file refused for its points was read up to them.
+            budget.points += err?.points ?? 0;
+            return null;
+        }
     };
     const add = (number, file, mask) => {
         if (!found.has(number)) found.set(number, []);

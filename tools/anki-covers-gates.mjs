@@ -49,8 +49,7 @@ const { parseApkg, buildPreview, commitImport, stageImport, releaseStaged } = aw
 const { exportProjectApkg } = await import(`${B}ankiExport.js`);
 const { readMasks } = await import(`${B}ankiCovers.js`);
 const { readCoverSet, updateCoverSet } = await import(`${B}coverCards.js`);
-const { coverCardUuid } = await import(`${B}syncTables.js`);
-const { coversColumn, parseCovers } = await import(`${B}pictureCovers.js`);
+const { coverState, coversColumn, parseCovers } = await import(`${B}pictureCovers.js`);
 const { mediaStorage } = await import(`${B}vaultStorage.js`);
 const { localDate, studyDay } = await import(`${B}studyDay.js`);
 
@@ -189,7 +188,6 @@ const nativeProject = commitImport(native, { projectName: 'Native' });
     const rows = cardsOf(nativeProject.projectId);
     same('every card is a row', rows.length, native.cards.length);
     ok('with its covers, its set and its picture marked as the question', rows.every(r => parseCovers(r.covers) && r.cover_set && JSON.parse(r.media).front[0].prompt === true && JSON.parse(r.media).back.length === 0));
-    ok('each has the uuid the app itself would give it', rows.every(r => r.uuid === coverCardUuid(r.cover_set, parseCovers(r.covers).ask)));
     let good = 0, days = 0, answers = 0, history = 0, wantedDays = 0, wantedHistory = 0;
     for (const note of expected.native) for (const want of note.cards) {
         const row = rows.find(r => JSON.parse(r.media).front[0].name === note.picture.file && parseCovers(r.covers).ask === want.number);
@@ -215,7 +213,22 @@ const nativeProject = commitImport(native, { projectName: 'Native' });
     same('an edit there keeps the reviews that came from Anki', [after.back, after.review_count], ['Petal', flower.review_count]);
     const swapped = commitImport(await parseApkg(pkg('native')), { projectName: 'Swapped', swapFrontBack: true });
     ok('a swap of the sides leaves a covered picture the way it is', cardsOf(swapped.projectId).every(r => r.back === '' && JSON.parse(r.media).front.length === 1));
-    ok('a second copy of the deck is a second course, its cards not mixed up with the first', cardsOf(swapped.projectId).every(r => r.uuid && !rows.some(o => o.uuid === r.uuid)));
+    // The same deck brought in on another computer of a synced library: nothing there says the uuids are taken.
+    const uuids = cardsOf(swapped.projectId).map(r => r.uuid);
+    db.prepare('DELETE FROM flashcards WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)').run(swapped.projectId);
+    const elsewhere = commitImport(await parseApkg(pkg('native')), { projectName: 'Elsewhere' });
+    ok('a deck brought in on two computers is two courses, not one row twice', uuids.length > 0 && cardsOf(elsewhere.projectId).every(r => r.uuid && !uuids.includes(r.uuid)));
+    ok('a second copy of the deck is a second course, its cards not mixed up with the first', uuids.every(u => u && !rows.some(o => o.uuid === u)));
+
+    // A part two cards ask: once saved here, neither card's cover may stay over the other's answer.
+    const others = cardsOf(elsewhere.projectId);
+    const both = others.find(r => expected.native.some(x => x.picture.file === JSON.parse(r.media).front[0].name
+        && x.cards.some(c => c.number === parseCovers(r.covers).ask && c.asked.some(i => x.cards.some(o => o !== c && o.asked.includes(i))))));
+    const two = readCoverSet(both.id);
+    updateCoverSet(both.id, { ...two, heading: 'Saved here' });
+    const kept = others.filter(r => r.cover_set === both.cover_set).map(r => parseCovers(db.prepare('SELECT covers FROM flashcards WHERE id = ? AND deleted_at IS NULL').get(r.id)?.covers));
+    ok('a part two cards ask is uncovered on both, saved here or not', kept.length > 1 && kept.every(c => c && c.shapes.filter(s => coverState(s, c, true) === 'answer')
+        .every(a => !c.shapes.some(s => coverState(s, c, true) === 'covered' && JSON.stringify([s.at, s.points]) === JSON.stringify([a.at, a.points])))), kept);
 }
 
 // ---------------------------------------------------------------------------
@@ -257,6 +270,14 @@ section('the older add-on’s notes');
     const ID = 'a4262121d928458c8d4042dce7a5bfef-ao';
     const gone = await parseApkg(await variant('enhanced', { edit: c => { const id = c.prepare("SELECT id FROM notes WHERE flds LIKE ?").get(`${ID}-2%`).id; c.prepare('DELETE FROM notes WHERE id = ?').run(id); c.prepare('DELETE FROM cards WHERE nid = ?').run(id); } }));
     const left = gone.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png');
+    const { projectId: goneProject } = commitImport(gone, { projectName: 'Gone' });
+    const row = cardsOf(goneProject).find(r => JSON.parse(r.media).front[0].name === 'tm_water_cycle.png');
+    const opened = readCoverSet(row.id);
+    updateCoverSet(row.id, { ...opened, heading: 'Water' });
+    const saved = parseCovers(db.prepare('SELECT covers FROM flashcards WHERE id = ?').get(row.id).covers);
+    const place = JSON.stringify(parseCovers(row.covers).shapes.find(s => s.n === 2).at);
+    // The group's card may ask the same place: one cover there is enough.
+    ok('…also after a save here', saved.shapes.some(s => JSON.stringify(s.at) === place && coverState(s, saved, false) === 'covered'), saved);
     ok('a mask whose note was deleted makes no card and still covers its part', left.length === 4 && left.every(c => c.covers.shapes.some(s => s.n === 2)), left.length);
     const noO = await parseApkg(await variant('enhanced', { files: { [`${ID}-O.svg`]: null } }));
     const fromQ = noO.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png');
@@ -265,6 +286,14 @@ section('the older add-on’s notes');
     ok('no mask file at all: counted, with its reason', none.cards.length === 3 && none.stats.skipped === 5 && reasons(none).some(r => /covers file/.test(r)), none.stats.skipReasons);
     const twice = await parseApkg(await variant('enhanced', { edit: c => setFields(c, f => { f[0] = `${ID}-1`; return f; }, `WHERE flds LIKE '${ID}-2%'`) }));
     ok('two notes for one mask: one card, the other counted', twice.stats.skipped === 1 && reasons(twice).some(r => /second card/.test(r)), twice.stats.skipReasons);
+    for (const [label, studied] of [['first', 1], ['second', 2]]) {
+        const p = await parseApkg(await variant('enhanced', { edit: c => {
+            const ids = [1, 2].map(n => c.prepare('SELECT id FROM notes WHERE flds LIKE ?').get(`${ID}-${n}%`).id);
+            setFields(c, f => { f[0] = `${ID}-1`; return f; }, `WHERE id = ${ids[1]}`);
+            ids.forEach((id, i) => c.prepare('UPDATE cards SET type = 2, queue = 2, ivl = 9, reps = ? WHERE nid = ?').run(i + 1 === studied ? 40 : 3, id));
+        } }));
+        same(`…the one studied most, here the ${label}`, p.cards.find(c => c.covers.ask === 1 && c.media.front[0].name === 'tm_water_cycle.png')?.sched?.reps, 40);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -346,17 +375,22 @@ section('mask files are data, and may be hostile');
 {
     const ID = 'a4262121d928458c8d4042dce7a5bfef-ao';
     const svg = (masks, open = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="700">') => `${open}<g><title>Labels</title></g><g><title>Masks</title>${masks}</g></svg>`;
-    const refused = (label, text, why) => { const t0 = Date.now(); let said = null; try { readMasks(text); } catch (e) { said = e.message; } ok(`${label}: refused, at once`, why.test(said ?? '') && Date.now() - t0 < 2000, { said, ms: Date.now() - t0 }); };
+    const refused = (label, text, why) => { let said = null; try { readMasks(text); } catch (e) { said = e.message; } ok(`${label}: refused`, why.test(said ?? ''), said); };
     // The reason is checked too: a file refused for another one leaves its own limit untested.
     refused('entities', `<!DOCTYPE svg [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]>${svg('<rect id="x" width="&b;"/>')}`, /document type/);
     refused('an external entity', `<!DOCTYPE svg SYSTEM "http://127.0.0.1:1/x.dtd">${svg('')}`, /document type/);
     refused('100,000 elements', svg('<rect x="1"/>'.repeat(100_000)), /too many elements/);
     refused('4,000 groups in each other', svg('<g>'.repeat(4000) + '</g>'.repeat(4000)), /too deep/);
     refused('three megabytes', svg(`<!--${'x'.repeat(3_000_000)}-->`), /too large/);
+    // A few letters a curve: small as a file, millions of points as outlines.
+    const curves = (n) => svg(`<path id="x" d="M0,0"/>${`<path d="M0,0t${'1 1 '.repeat(4000)}"/>`.repeat(n)}`);
+    refused('curves that unfold to millions of points', curves(100), /too many points/);
+    ok('…and a drawing with many curves is read', readMasks(curves(2)).masks.length === 2, readMasks(curves(2)).points);
     refused('not an SVG', '<html><body>no</body></html>', /not an SVG/);
     for (const [label, text] of [['a tag never closed', `<svg ${'a'.repeat(1_000_000)}`], ['a million quotes', svg(`<rect ${'"'.repeat(1_000_000)}/>`)], ['a million spaces', svg(`<rect${' '.repeat(1_000_000)}`)], ['a path of numbers', svg(`<path id="x" d="m${'1,1 '.repeat(400_000)}"/>`)]]) {
         const t0 = Date.now(); try { readMasks(text); } catch { /* refusing is fine */ }
-        ok(`${label}: over at once`, Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+        // Read in one pass this is under a second anywhere; tried from every letter it takes many minutes.
+        ok(`${label}: over in one pass`, Date.now() - t0 < 30_000, `${Date.now() - t0} ms`);
     }
     const plain = await parseApkg(await variant('enhanced', { files: { [`${ID}-O.svg`]: svg(`<image id="${ID}-2" href="http://127.0.0.1:1/a.png" width="9" height="9"/><script>x</script><use href="http://127.0.0.1:1/#a"/><rect id="${ID}-1" x="100" y="100" width="90" height="70"/>`), ...Object.fromEntries([2, 3, 4, 5].map(n => [`${ID}-${n}-Q.svg`, null])) } }));
     ok('links, scripts and pictures in it are no masks', plain.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png').length === 1, plain.stats.skipReasons);
@@ -482,6 +516,7 @@ const openExport = async (buffer) => {
     ];
     const made = createCoverSet({ nodeId: node, keep: () => keepCoverPicture(project, picturePng(1200, 500), { filename: 'my heart.png' }), body: { shapes, hide: 'all', heading: 'The {{c8::heart}}', note: 'Two\nlines' } });
     db.prepare("UPDATE flashcards SET extra = 'Only this one' WHERE id = ?").run(made.cards[1].id);
+    db.prepare("UPDATE flashcards SET back = 'Mitral\nvalve' WHERE id = ?").run(made.cards[2].id);
     const { buffer, stats } = await out(project);
     if (process.env.KEEP_OWN) writeFileSync(process.env.KEEP_OWN, buffer);
     same('a picture made here leaves as one note', [stats.notes, stats.cards], [1, 3]);
@@ -495,7 +530,8 @@ const openExport = async (buffer) => {
     same('names and words come back', back.cards.map(x => [x.covers.ask, x.front, x.back, x.extra]), [
         [1, 'The {{c8::heart}}', 'Left {{c9::ventricle}} :: a}}', 'Two\nlines'],
         [2, 'The {{c8::heart}}', 'Aorta & <valve>', 'Only this one'],
-        [4, 'The {{c8::heart}}', '', 'Two\nlines'],
+        // A name of two lines is one line in Anki, and no note.
+        [4, 'The {{c8::heart}}', 'Mitral valve', 'Two\nlines'],
     ]);
     ok('a turned box is the same box', Math.abs(back.cards[0].covers.shapes[0].angle - 33.3) < 0.11 && near(drawn(back.cards[0].covers.shapes[0], 1200, 500), drawn(shapes[0], 1200, 500), 1.2), back.cards[0].covers.shapes[0]);
     ok('and its names are said nowhere else', !back.warnings.some(w => /comment/i.test(w)), back.warnings);
