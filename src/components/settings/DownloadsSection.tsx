@@ -19,16 +19,13 @@ type Named = { id: number; name: string };
 
 function Row({ name, button, children, more }: { name: string; button: ReactNode; children: ReactNode; more?: string }) {
     return (
-        <li className="px-gutter py-row">
-            <div className="flex items-center gap-4">
-                <div className="min-w-0 flex-1">
-                    <p className="break-words font-medium text-strong"><bdi>{name}</bdi></p>
-                    {children}
-                </div>
-                {button}
+        <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">
+            <div className={ACTION_LINE_TEXT}>
+                <p className="break-words font-medium text-strong"><bdi>{name}</bdi></p>
+                {children}
+                {more && <p className="text-sm text-muted">{more}</p>}
             </div>
-            {/* Under both: beside the button a phone has room for three words a line. */}
-            {more && <p className="mt-1 text-sm text-muted">{more}</p>}
+            {button && <ActionLine>{button}</ActionLine>}
         </li>
     );
 }
@@ -43,7 +40,7 @@ function UnderwayRow({ course }: { course: Named }) {
         const way = wayOut(going.why, course);
         return (
             <Row name={course.name} button={way && (
-                <Button className="shrink-0" disabled={down} aria-label={`${way.label}: ${course.name}`} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={way.run}>{way.label}</Button>
+                <Button disabled={down} aria-label={`${way.label}: ${course.name}`} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={way.run}>{way.label}</Button>
             )}>
                 <p role="alert" className="text-sm text-warning">{WHY[going.why]()}</p>
             </Row>
@@ -52,7 +49,7 @@ function UnderwayRow({ course }: { course: Named }) {
     const Icon = going.is === 'running' ? Loader2 : Download;
     return (
         <Row name={course.name} button={
-            <Button className="shrink-0" aria-label={t("Stop: {{name}}", { name: course.name })} icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />} onClick={() => stopDownload(course.id)}>{t("Stop")}</Button>
+            <Button aria-label={t("Stop: {{name}}", { name: course.name })} icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />} onClick={() => stopDownload(course.id)}>{t("Stop")}</Button>
         }>
             <p className="flex items-center gap-1.5 text-sm tabular-nums text-accent-fg">
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${going.is === 'running' ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -101,7 +98,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
 
     return (
         <section ref={section} id={settingTargetId('downloads')} tabIndex={-1} className="focus:outline-none">
-            {(rows.length > 0 || (!here && canKeep())) && (
+            {rows.length > 0 && (
                 <div className="mb-2 px-1">
                     <SettingNote>{t("These courses open on this device without a connection. They are brought up to date whenever your computer can be reached.")}</SettingNote>
                 </div>
@@ -114,7 +111,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
                                 key={r.id}
                                 name={r.name}
                                 more={limitsOf(r.here).join(' ')}
-                                button={<Button className="shrink-0" aria-label={t("Remove {{name}}", { name: r.name })} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />} onClick={() => void remove(r.here!)}>{t("Remove")}</Button>}
+                                button={<Button aria-label={t("Remove {{name}}", { name: r.name })} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />} onClick={() => void remove(r.here!)}>{t("Remove")}</Button>}
                             >
                                 <p className="text-sm tabular-nums text-muted">{sizeOf([r.here])}</p>
                             </Row>

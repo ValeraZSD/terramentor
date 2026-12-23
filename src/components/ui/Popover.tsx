@@ -625,7 +625,7 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
         <>
             {/* `text-secondary`, not `text-muted`: a menu is `bg-popover`,
                 a step lighter than a card in dark, where muted is too faint. */}
-            {icon && <span className={cx('shrink-0', tone === 'danger' || disabled ? '' : 'text-secondary')} aria-hidden="true">{icon}</span>}
+            {icon && <span className={cx('shrink-0', disabled ? '[&>svg]:text-inherit' : tone === 'danger' ? '' : 'text-secondary')} aria-hidden="true">{icon}</span>}
             <span className="min-w-0 truncate">{children}</span>
             {current && <Check className="w-4 h-4 shrink-0 ms-auto" aria-hidden="true" />}
         </>
