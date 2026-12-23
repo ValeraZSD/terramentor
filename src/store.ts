@@ -1062,6 +1062,8 @@ interface AppState {
     /** The phone's bottom bar draws its icons alone, its names kept for a
      *  screen reader (`phone_nav_icons_only`); off, each name sits under its icon. */
     phoneNavIconsOnly: boolean;
+    /** The atlas's map fills the screen, over the header and the bottom bars. */
+    mapFullscreen: boolean;
     /** The atlas VIEWER's own dials — how fast a course replays, how long it
      *  stands on each topic, whether the regions print their names, and the
      *  shape of a video made of it. One object because it is one panel, and a
@@ -1395,7 +1397,8 @@ interface AppState {
     setSearchProviderEnabled: (id: string, enabled: boolean) => Promise<void>;
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
     removeSearchProvider: (id: string) => Promise<void>;
-    loadSettings: () => Promise<void>;
+    /** Whether the settings were read; what is shown stays when they were not. */
+    loadSettings: () => Promise<boolean>;
     /** Leave the welcome screen for good on this library, finished or skipped. */
     finishWelcome: () => Promise<void>;
     openProject: (id: number) => Promise<void>;
@@ -1542,7 +1545,7 @@ function emptiedBy(before: Node[], after: Node[], parentId: number | null): Empt
 }
 
 /** Nodes, then the plan figures and the dashboard the course's shape feeds. */
-async function refreshCourse() {
+export async function refreshCourse() {
     const { refreshNodes, loadPaceData, loadDashboard, currentProjectId, projects } = useStore.getState();
     await refreshNodes();
     if (!currentProjectId) return;
@@ -1625,6 +1628,7 @@ export const useStore = create<AppState>((set, get) => ({
     atlasColorMode: 'course',
     atlasSurface: 'map',
     phoneNavIconsOnly: readThemeCache().phoneNavIconsOnly === true,
+    mapFullscreen: false,
     atlasSettings: { ...DEFAULT_ATLAS_SETTINGS },
     drillTimeScale: '1',
     codeRunner: true,
@@ -2329,10 +2333,12 @@ export const useStore = create<AppState>((set, get) => ({
             // The server's choice wins over this device's cache — a language picked
             // on the desktop reaches the phone on its next load.
             void applyUiLanguage(resolveLanguagePreference(uiLanguage));
+            return true;
         } catch {
             // No settings, no verdict — and the welcome must never be the
             // reason the app does not open, so an unanswered question is "done".
             if (get().welcome === 'unknown') set({ welcome: 'done' });
+            return false;
         }
     },
 
@@ -3633,6 +3639,7 @@ export const useStore = create<AppState>((set, get) => ({
             const results = await api.search(trimmed, {
                 projectId: currentProjectId || undefined,
                 limit: 8,
+                lang: i18n.language,
             });
             if (seq !== searchSeq) return;
             set({ searchResults: results, searchResultsQuery: trimmed, searchLoading: false });

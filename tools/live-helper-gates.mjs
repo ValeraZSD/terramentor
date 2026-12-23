@@ -323,10 +323,15 @@ section('3. the session in window mode');
     const f = fakeEngine();
     const w = fakeSurface();
     let clock = 5_000_000;
+    /** @type {any[]} */
+    const kept = [];
+    /** @type {any} */
+    let ended = null;
     const s = createLiveSession({
         startEngine: f.factory, helpLevel: 'stuck', now: () => clock,
         crop: async () => Buffer.from('crop'),
         surface: w.surface, window: { app: 'Notepad', title: 'Untitled - Notepad' },
+        onRecord: (e) => kept.push(e), onEnd: (summary) => { ended = summary; },
     });
     s.frame(jpegHeader(800, 600), { epoch: 0, n: 1 });
     await s.start();
@@ -347,6 +352,7 @@ section('3. the session in window mode');
     ok('the teacher hears the control it landed on', /Export/.test(JSON.stringify(a1?.response)) && /button/.test(JSON.stringify(a1?.response)), JSON.stringify(a1));
     ok('and that it is on the window, not a copy', /on the learner's window/.test(JSON.stringify(a1?.response)) && !/copy/.test(JSON.stringify(a1?.response)), JSON.stringify(a1));
     ok('a drawn mark counts as help', s.state().help.marks === 1);
+    ok('and goes into the record, when one is kept', kept.filter(e => e.kind === 'mark').length === 1 && kept.find(e => e.kind === 'mark')?.mark?.why === 'Export', JSON.stringify(kept));
 
     w.reply = { shown: false, why: 'minimised' };
     f.emit({ type: 'tool', id: 'w2', name: 'point', args: { at: { x: 10, y: 10 } } });
@@ -361,6 +367,7 @@ section('3. the session in window mode');
     f.emit({ type: 'tool', id: 'w4', name: 'clear', args: {} });
     await settle();
     ok('clear reaches the window', w.clears.at(-1) === null);
+    ok('a mark the window did not show stays out of the record', kept.filter(e => e.kind === 'mark').length === 1 && kept.some(e => e.kind === 'clear'), JSON.stringify(kept));
 
     f.emit({ type: 'said', text: 'Look at the ' });
     f.emit({ type: 'said', text: 'top right.' });
@@ -400,6 +407,7 @@ section('3. the session in window mode');
 
     s.press('stop', 'strip');
     ok('End on the strip ends it', s.state().state === 'ended' && s.state().why === 'strip');
+    ok('its summary says it was on a window, so its record stays on this computer', ended?.mode === 'window', JSON.stringify(ended));
 }
 {
     // A password field taking the focus stops what was taken before it as well: the picture waiting
@@ -1082,12 +1090,18 @@ async function realHelper(exe, fixtureExe) {
         const ringBox = { left: k(btn.l - 6, ext.l, ext.r), top: k(btn.t - 6, ext.t, ext.b), right: k(btn.r + 6, ext.l, ext.r), bottom: k(btn.b + 6, ext.t, ext.b) };
         r = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm1', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('a ring round the button is drawn', r?.shown === true, JSON.stringify(r));
-        // A slow computer (a busy test runner) can run out of the lookup's time on its first call into the
-        // program, and the mark is then drawn where it was put. Only then is it asked once more, so a
-        // wrong control still fails and a slow one is told apart from it.
+        // A slow computer (a busy test runner) can run out of the lookup's time, more than once in a row
+        // (windows-latest did), and the mark is then drawn where it was put. It is asked again only after
+        // an answer that ran out of time, for at most 20 s: a lookup that answers in time with no control,
+        // or with the wrong one, fails at once, and one that never answers in time fails at the end.
+        const timeouts = () => logs.filter(l => l.includes('ui automation gave no answer')).length;
         let ringOn = r;
-        if (!r?.element && logs.some(l => l.includes('ui automation gave no answer'))) {
-            console.log('  note  the first lookup ran out of time on this computer; asked once more');
+        let seen = 0;
+        // The helper's note comes over another pipe than its answer, so it may land a moment later.
+        for (const from = Date.now(); !ringOn?.element && Date.now() - from < 20_000 && await until(() => timeouts() > seen, 500);) {
+            seen = timeouts();
+            console.log(`  note  lookup ${seen} ran out of time on this computer; asked again`);
+            await wait(500);
             ringOn = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm1', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         }
         ok('on the button, found by name and role', ringOn?.element?.role === 'button' && ringOn.element.name === 'Export', `${JSON.stringify(ringOn?.element)} / ${logs.join('|')}`);

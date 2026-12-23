@@ -63,7 +63,7 @@ export const FILE_HOLDERS = Object.freeze([
 ].filter(h => WIRE_TABLES.includes(h.table)));
 
 /** Refusals that are about the master's room, not the file: asked again next round. */
-export const HELD_FILE_REASONS = Object.freeze(['over_plan']);
+export const HELD_FILE_REASONS = Object.freeze(['over_plan', 'library_full']);
 /** Refusals that keep a file on this computer until a recheck: the bytes will not change. */
 const LOCAL_REASONS = ['too_large', 'wrong_type', 'damaged'];
 
@@ -322,7 +322,9 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
         const size = store.size(f.hash);
         if (m?.state === 'refused' && !recheck && size == null) { tally.waiting++; continue; }
         if (size == null) { down.push(f); continue; }
-        const reason = judgeBytes(f.store, f.hash, size, (o, n) => store.readRange(f.hash, o, n));
+        // Held for room only: judged when it was first held, and by the master
+        // when it takes it, so its bytes are not read again every round.
+        const reason = m?.state === 'local' && !recheck ? null : judgeBytes(f.store, f.hash, size, (o, n) => store.readRange(f.hash, o, n));
         if (reason) { mark(db, f, 'local', reason, at); tally.local++; continue; }
         up.push({ ...f, size });
     }

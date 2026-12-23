@@ -66,7 +66,9 @@ const ROW_NOTE = 'text-help text-muted can-hover:group-hover/row:text-secondary 
 /** Inside a `list` section the rows are `<li>`s of a `<ul>`. */
 const InList = createContext(false);
 
-export function ListSection({ heading, intro, footer, list = false, className, children }: {
+export function ListSection({ id, heading, intro, footer, list = false, className, children }: {
+    /** For a link into Settings (`utils/settingTarget.ts`) to find it. */
+    id?: string;
     /** The caption over the card, an `<h2>`. Leave it out when the page's own
      *  title already names the list (a page that is only this list). */
     heading?: React.ReactNode;
@@ -87,7 +89,7 @@ export function ListSection({ heading, intro, footer, list = false, className, c
 }) {
     const Card = list ? 'ul' : 'div';
     return (
-        <section className={className || 'mb-section'}>
+        <section id={id} className={className || 'mb-section'}>
             {/* A caption, not a headline: it labels the card below it rather
                 than announcing a chapter. Still an h2: the page's outline is
                 what a screen reader navigates by. */}

@@ -1,4 +1,3 @@
-import type { LucideIcon } from 'lucide-react';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 
 // The small shapes more than one settings section is built from.
@@ -6,14 +5,16 @@ import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 // Animated show/hide for the content "owned" by an enable toggle (CSS
 // grid-rows trick — no height measuring). While closed the content is made
 // `inert` so it drops out of tab order and the accessibility tree.
-export function Collapse({ open, children }: { open: boolean; children: React.ReactNode }) {
+// `bleed` widens the clipped box by 0.5rem a side (and pads it back), so a
+// row inside can draw the search jump's ring with room around its text.
+export function Collapse({ open, bleed = false, children }: { open: boolean; bleed?: boolean; children: React.ReactNode }) {
     return (
         <div
-            className={`grid transition-[grid-template-rows] duration-300 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+            className={`!mt-0 grid transition-[grid-template-rows] duration-300 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
             aria-hidden={!open}
         >
             <div
-                className="overflow-hidden min-h-0"
+                className={`overflow-hidden min-h-0${bleed ? ' -mx-2 px-2' : ''}`}
                 ref={el => {
                     if (!el) return;
                     if (open) el.removeAttribute('inert');
@@ -39,20 +40,18 @@ export function Collapse({ open, children }: { open: boolean; children: React.Re
  * `description` takes nodes, not a string, because several of these paragraphs
  * carry <code> and inline emphasis.
  */
-export function SectionHeader({ title, icon: Icon, children }: {
+export function SectionHeader({ title, children }: {
     title: React.ReactNode;
-    icon?: LucideIcon;
     children?: React.ReactNode;
 }) {
     // The same caption `SettingGroup` draws, so a page built from both reads as
     // one page: a quiet label for the card under it, not a chapter heading. It
     // was `text-lg` semibold in near-black, which on a phone made every section
-    // announce itself as loudly as the page's own title.
+    // announce itself as loudly as the page's own title. No icon: half the
+    // captions had one, and the words started at two edges down one page.
     return (
         <>
-            <h2 className={`${GROUP_CAPTION} flex items-center gap-2`}>
-                {Icon && <Icon className="w-4 h-4 text-accent-fg" />}{title}
-            </h2>
+            <h2 className={GROUP_CAPTION}>{title}</h2>
             {/* The section's paragraph is READ, not demoted. Collapsing it
                 behind an unnamed "More" would put two identical chevrons
                 near each other, the second one inside the card the first
