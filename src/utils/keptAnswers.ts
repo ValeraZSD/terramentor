@@ -27,7 +27,7 @@ export interface KeptFeedAnswer {
     key: string;
     payload: {
         key: string;
-        kind: 'lesson' | 'question' | 'recall';
+        kind: 'lesson' | 'question' | 'recall' | 'reask';
         feedItemId?: number | null;
         nodeId?: number;
         result?: FeedConsumeResult;

@@ -908,6 +908,7 @@ function standaloneCard(card: StandaloneCard, done: boolean, onDone: (key: strin
         case 'flashcard':
             return <FlashcardFeedCard card={card} done={done} onDone={onDone} />;
         case 'recall':
+        case 'reask':
             return <QuestionCard card={card} done={done} onDone={onDone} />;
         case 'notice':
             return <NoticeCard card={card} />;

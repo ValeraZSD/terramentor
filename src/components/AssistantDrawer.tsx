@@ -651,11 +651,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // The speaker button draws only when the browser can speak too, and the
     // Copy button's edge follows whether it did.
     const readAloudOn = useStore(s => s.a11y.readAloud) && speechAvailable();
+    const assistantPrefill = useStore(s => s.assistantPrefill);
     const consumeAssistantPrefill = useStore(s => s.consumeAssistantPrefill);
     // The live background-task list (the TaskDock's own feed).
     // The steps of the assistant's own turns, not the list: that is a new array
     // up to four times a second while any model writes.
     const chatTasks = useStore(s => taskStateKey(s.aiTasks, 'today_chat'));
+    const chatTaskRunning = useStore(s => s.aiTasks.some(t => t.kind === 'today_chat' && (t.status === 'running' || t.status === 'queued')));
     // The header's mark is the app icon's CUT (Detailed/Simple), in the accent.
     const iconDetailed = useStore(s => s.appIcon.style === 'full');
 
@@ -671,9 +673,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const conversationIdRef = useRef<number | null>(null);
     /** Set once anything has chosen a conversation, so the first-open load does not override it. */
     const chosenRef = useRef(false);
+    /** What a send would join has not been read: set while the panel's first conversation, or a picked one, is on its way, and left set when that first read fails. A read, a send that is answered or any switch of conversation clears it (a pick sets it again). */
+    const unreadRef = useRef(false);
+    /** The newest pick from the list; a send ends it too. A read that fails after that puts nothing back. */
+    const pickRef = useRef(0);
     const switchTo = useCallback((id: number | null) => {
         conversationIdRef.current = id;
         chosenRef.current = true;
+        unreadRef.current = false;
         setConversationId(id);
     }, []);
     const [conversations, setConversations] = useState<ChatConversation[]>([]);
@@ -977,6 +984,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             } catch (e: any) {
                 if (!/not found/i.test(String(e?.message))) throw e;
                 if (conversationIdRef.current !== id) return null;
+                setAsking(null);
                 switchTo(null);
                 id = null;
             } finally {
@@ -986,6 +994,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (conversationIdRef.current !== id) return null;
         if (seq < shownLoadRef.current) return messagesRef.current;
         shownLoadRef.current = seq;
+        if (id != null) unreadRef.current = false;
         const traces: Record<number, string> = {};
         for (const m of rows) {
             if (m.role === 'assistant' && m.reasoning) traces[m.id] = m.reasoning;
@@ -1027,11 +1036,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (!open || historyLoadedRef.current) return;
         historyLoadedRef.current = true;
+        if (!chosenRef.current) unreadRef.current = true;
         setLoadingHistory(true);
         api.getConversations()
             .then(rows => {
                 setConversations(rows);
-                if (!chosenRef.current) switchTo(rows[0]?.id ?? null);
+                if (!chosenRef.current) {
+                    switchTo(rows[0]?.id ?? null);
+                    unreadRef.current = conversationIdRef.current != null;
+                }
                 return loadHistory();
             })
             // An empty assistant is a fine degraded state — but let a NEXT open
@@ -1109,19 +1122,41 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useDialogFocus(open && !docked, overlayRef, { onEscape: () => onClose() });
 
     // A screen that opened the assistant with a question in hand (the project
-    // dashboard's "ask about this project") fills the composer — it never sends.
+    // dashboard's "ask about this project") fills the composer and sends nothing.
     // The learner reads it, edits it, decides. An auto-sent question would spend
     // their model on something they didn't ask for, and the reply would be
-    // sitting there before they'd read the prompt.
+    // sitting there before they'd read the prompt. Their own words under a
+    // button that says "Ask" (search) are the exception: `asking`, below.
+    //
+    // It can arrive while the panel is already open (search, over a docked
+    // panel), and over a message half written: that message stays, with the
+    // question under it. Only a question filled in before, and neither
+    // touched nor sent since, is replaced.
+    // `text` is the box as the last fill left it, `under` what was there
+    // before it and `untyped` that part's untyped spans.
+    const prefilledRef = useRef<{ text: string; under: string; untyped: string[] } | null>(null);
+    /** A handed-over question on its way out of the box: the box's text, until it is sent or has to wait there. */
+    const [asking, setAsking] = useState<string | null>(null);
     useEffect(() => {
-        if (!open) return;
-        const pending = consumeAssistantPrefill();
-        if (pending) {
-            setInput(pending);
-            // The screen wrote it, not the learner: never offered back as theirs.
-            untypedRef.current = [pending];
-        }
-    }, [open, consumeAssistantPrefill]);
+        if (!open || assistantPrefill === null) return;
+        const handed = consumeAssistantPrefill();
+        if (!handed?.text) return;
+        const pending = handed.text;
+        const last = prefilledRef.current;
+        const { under, untyped } = last && last.text === inputNow.current
+            ? last
+            : { under: inputNow.current, untyped: untypedRef.current };
+        const text = under.trim() ? `${under}\n\n${pending}` : pending;
+        setInput(text);
+        prefilledRef.current = { text, under, untyped };
+        // The screen wrote it, not the learner: never offered back as theirs.
+        untypedRef.current = [...untyped, pending];
+        // Only alone: a message half written is not sent for them.
+        setAsking(handed.send && !under.trim() ? text : null);
+        // The question and its answer are in the conversation, not in the list.
+        if (handed.send) setShowList(false);
+        if (typingIsCheap()) requestAnimationFrame(() => inputRef.current?.focus());
+    }, [open, assistantPrefill, consumeAssistantPrefill, inputRef]);
 
     // About you reaches the assistant whenever it has anything in it; the line
     // under the composer says so, and Edit opens it.
@@ -1573,6 +1608,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         attachedRef.current.add(active.id);
         if (target !== conversationIdRef.current) {
             switchTo(target);
+            unreadRef.current = target != null;
             setShowList(false);
             setTurnError(null);
             setFoundWords(null);
@@ -1697,6 +1733,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const files = composerRef.current;
         const fromComposer = !keepComposer && resend === undefined;
         if (streaming || (fromComposer && (files.busy || files.failed.length > 0)) || (!message && (keepComposer || (resend ? !resend.length : !files.ready.length)))) return;
+        const wasUnread = unreadRef.current;
+        unreadRef.current = false;
+        pickRef.current++;
 
         // A spliced bubble saying exactly what is being sent now IS that send's
         // text — retire it so the real send replaces it instead of stacking a
@@ -1721,7 +1760,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const sentUntyped = untypedOfSend({
             message, picked: keepComposer, given: retryUntyped, retry: !fromComposer, composer: fromComposer ? untypedRef.current : [],
         });
-        if (fromComposer) untypedRef.current = [];
+        if (fromComposer) { untypedRef.current = []; prefilledRef.current = null; }
         // The same words, with no new files, under a STORED question that has
         // no answer (a turn the app stopped under): the server answers that
         // row rather than writing another (runChatTurn), so the screen shows
@@ -1761,6 +1800,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             ...(sentAttachments.length ? { attachments: sentAttachments.map(a => ({ ...a, sent: true })) } : {}),
         } as ChatMessage]);
 
+        const sentSeq = shownLoadRef.current;
         const controller = new AbortController();
         abortRef.current = controller;
         let full = '';
@@ -1984,6 +2024,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // rather than leaving its bubble standing, and a pressed answer's
             // buttons come back under the question it was asked under.
             const unanswered = !dropped && !failed && !full.trim();
+            // Not answered here, and nothing was read meanwhile: still unread.
+            if (wasUnread && !startedNew && (dropped || !full.trim()) && shownLoadRef.current === sentSeq) unreadRef.current = true;
             // What the outdated load came to read; a dropped turn reads it above.
             if (outdated && !dropped) loadHistory().catch(() => { });
             else if (unanswered) loadHistory().catch(() => { });
@@ -1993,6 +2035,32 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             else if (asksAgain && !dropped) loadHistory().catch(() => { });
         }
     }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say, tr]);
+
+    // The model cannot answer, and the panel knows it before anything is
+    // typed: AI turned off, or no model on the list a chat turn reads (the
+    // server's `chatReady`, so a job with its own model is not held by an empty
+    // main model). Every way to send waits, greyed, under the notice that says
+    // why, instead of failing after the press. The computer known gone holds
+    // it too (the line says why, in the panel when it covers the header), and
+    // lets go the moment the computer answers again.
+    const cannotAnswer = status?.chatReady === false || down;
+
+    // The question search handed over goes out by itself, once the panel knows
+    // which conversation it joins and that a model can answer (a reopened
+    // panel waits for a new answer to that; an open one asks every minute).
+    // One that cannot go now (no model, the check failed, the conversation
+    // could not be read, an answer still running, here or elsewhere, or files
+    // that joined it) stays in the box for Send, and never leaves later by
+    // itself.
+    const turnRunning = streaming || chatTaskRunning;
+    const holdsFiles = composer.busy || composer.ready.length > 0 || composer.failed.length > 0;
+    useEffect(() => {
+        if (asking === null) return;
+        const mine = open && input === asking && !holdsFiles;
+        if (mine && !turnRunning && (loadingHistory || statusLoading)) return;
+        setAsking(null);
+        if (mine && !unreadRef.current && status && !cannotAnswer && !turnRunning) withModel(() => send(asking));
+    }, [asking, open, input, holdsFiles, loadingHistory, status, statusLoading, cannotAnswer, turnRunning, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
     // page while another app is in front; whatever this panel showed at that
@@ -2062,6 +2130,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
     const newChat = () => {
         if (streaming) return;
+        setAsking(null);
         switchTo(null);
         resetView();
         if (typingIsCheap()) requestAnimationFrame(() => inputRef.current?.focus());
@@ -2069,6 +2138,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
     const openConversation = (c: ChatConversation, messageId?: number) => {
         if (streaming) return;
+        // A question still waiting to go was asked of the conversation before this one.
+        setAsking(null);
         // Opened from a search's answer: the words of the answer on screen (a
         // newer query may still be on its way) are marked where they stand.
         // The whole list shown after a failed search marks nothing.
@@ -2080,7 +2151,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             setShowList(false);
             // A message sent this session is drawn under a stand-in id until
             // the conversation is read back; read it back to jump to it.
-            if (messageId != null && !messagesRef.current.some(m => (dbIdRef.current.get(m.id) ?? m.id) === messageId)) {
+            // One whose first read failed is read again.
+            if (unreadRef.current || (messageId != null && !messagesRef.current.some(m => (dbIdRef.current.get(m.id) ?? m.id) === messageId))) {
                 setLoadingHistory(true);
                 loadHistory(c.id)
                     .catch(e => {
@@ -2106,7 +2178,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const prevReasoning = shownBefore ? reasoningByMsg : {};
         const prevError = shownBefore ? turnError : null;
         const prevStopped = shownBefore && stoppedPartial;
+        const prevUnread = shownBefore && unreadRef.current;
+        const pick = ++pickRef.current;
         switchTo(c.id);
+        unreadRef.current = true;
         resetView();
         jumpToRef.current = messageId ?? null;
         setFoundWords(searched.length ? searched : null);
@@ -2114,8 +2189,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         loadHistory(c.id)
             .catch(e => {
                 addToast('error', tr("Could not open the conversation"), e.message);
-                if (conversationIdRef.current !== c.id) return;
+                // Picked again, read or written to meanwhile: it stays.
+                if (pickRef.current !== pick || conversationIdRef.current !== c.id || !unreadRef.current) return;
+                // One asked meanwhile was for the conversation that did not open.
+                setAsking(null);
                 switchTo(prevId);
+                unreadRef.current = prevId != null && prevUnread;
                 messagesRef.current = prevMessages;
                 setMessages(prevMessages);
                 setFoundWords(null);
@@ -2129,6 +2208,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */
     const removeConversation = async (c: ChatConversation): Promise<boolean> => {
         if (streaming) return false;
+        // A question waiting to go into it stays in the box.
+        if (c.id === conversationIdRef.current) setAsking(null);
         try {
             await api.deleteConversation(c.id);
             setConversations(prev => prev.filter(x => x.id !== c.id));
@@ -2284,14 +2365,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // failure (a job's own route that broke) keeps its own words and "Try again",
     // and so does this one once the chat job has a model of its own.
     const noModelCard = !!turnError?.noModel && isAINotConnected(status) && status?.chatReady !== true;
-    // The model cannot answer, and the panel knows it before anything is
-    // typed: AI turned off, or no model on the list a chat turn reads (the
-    // server's `chatReady`, so a job with its own model is not held by an empty
-    // main model). Every way to send waits, greyed, under the notice that says
-    // why, instead of failing after the press. The computer known gone holds
-    // it too (the line says why, in the panel when it covers the header), and
-    // lets go the moment the computer answers again.
-    const cannotAnswer = status?.chatReady === false || down;
 
     const panel = (
         <aside
@@ -2889,8 +2962,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             setInput(e.target.value);
                         }}
                         onKeyDown={e => {
-                            // An IME's Enter confirms a conversion; it is not a send.
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!cannotAnswer) withModel(() => send(input)); }
+                            // An IME's Enter confirms a conversion; it is not a send
+                            // (Safari has already ended it by then, and says 229).
+                            // Nor is a key still held down: the Enter that opened this panel from search
+                            // would send the question it only filled in.
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); if (e.repeat) return; if (!cannotAnswer) withModel(() => send(input)); }
                         }}
                         // A picture or file on the clipboard (a screenshot, a
                         // file copied in Explorer) is an attachment, not text:

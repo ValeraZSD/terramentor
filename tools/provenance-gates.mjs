@@ -360,6 +360,11 @@ eq(aiWrittenTag(JSON.stringify({ model: `${'m'.repeat(MODEL_MAX - 1)}:${'x'.repe
     addTopic.run(written, 'Model second', 1, STAMP);
     eq(await courseWriter(written), BY_GATE, 'the course page names the model when one of its topics is a model\'s');
     eq(await courseWriter(typed), null, 'a course typed by hand says nothing about AI on its page');
+    db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) SELECT id, 'reask', 1, 'null', '{}', 'skipped' FROM nodes WHERE project_id = ?`).run(typed);
+    eq(await courseWriter(typed), null, '...nor when a second question was tried for it and none was written');
+    const reworded = Number(db.prepare("INSERT INTO projects (name, description) VALUES ('Reworded', '')").run().lastInsertRowid);
+    feedRow(Number(addTopic.run(reworded, 'Typed, asked again', 0, null).lastInsertRowid), 'reask', '{}', { provider: 'ollama', model: 'other:70b' });
+    eq(await courseWriter(reworded), BY_OTHER, '...and names the model that wrote one');
     // A hand-typed outline the feed teaches: the lesson the learner reads is a model's.
     const taught = Number(db.prepare("INSERT INTO projects (name, description) VALUES ('Taught', '')").run().lastInsertRowid);
     feedRow(Number(addTopic.run(taught, 'Typed, taught by the feed', 0, null).lastInsertRowid), 'lesson', 'A lesson.', { partIndex: 1, provider: 'ollama', model: 'other:70b' });
