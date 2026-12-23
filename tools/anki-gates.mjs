@@ -778,6 +778,180 @@ const nsc = db.prepare(`SELECT f.* FROM flashcards f JOIN nodes n ON n.id = f.no
 check('declining the schedule leaves every card new',
     nsc.every(c => c.review_count === 0 && c.next_review === null));
 
+// ---- due dates --------------------------------------------------------------
+//
+// Anki stores a review card's `due` as a DAY NUMBER, counted from the day the
+// collection was created, and a learning card's as a timestamp in seconds. The
+// expected days below are written out from calendar dates, never through the
+// importer's own arithmetic. The clock stands still at one instant, so no run
+// straddles a midnight.
+console.log('\n--- a card comes back on the day Anki had planned ---');
+{
+    const { exportProjectApkg } = await import(B + 'ankiExport.js');
+    const { studyDay } = await import(B + 'studyDay.js');
+    const { setSettingValue } = await import(B + 'settingsStore.js');
+
+    const DAY = 86_400_000;
+    const RealDate = Date;
+    const NOW = RealDate.UTC(2026, 10, 18, 13, 30);          // Wed 18 Nov 2026, 13:30 UTC
+    const freeze = (ms) => {
+        globalThis.Date = class extends RealDate {
+            constructor(...a) { if (a.length) super(...a); else super(ms); }
+            static now() { return ms; }
+        };
+    };
+    const dayNo = (y, m, d) => RealDate.UTC(y, m - 1, d) / DAY;
+    const dateIn = (iso, timeZone) => new Intl.DateTimeFormat('en-CA', {
+        timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new RealDate(iso));
+
+    /** One deck: `cards` are `{ front, ...card columns, log? }`, one note each. */
+    const deckFile = async (name, { crt, minutesWest, schema = 11, cards }) => {
+        const path = join(scratch, `${name}.sqlite`);
+        const notes = cards.map((c, i) => ({ id: 1000 + i, mid: 1, did: 5, flds: `${c.front}${SEP}answer ${i}` }));
+        if (schema === 11) {
+            buildSchema11(path, {
+                models: { 1: { name: 'Basic', flds: [{ name: 'Front' }, { name: 'Back' }] } },
+                decks: { 5: { name: 'Dates' }, 9: { name: 'Custom study' } }, notes,
+            });
+        } else {
+            buildSchema18(path, {
+                notetypes: [{ id: 1, name: 'Basic', fields: ['Front', 'Back'] }],
+                decks: { 5: 'Dates', 9: 'Custom study' }, notes,
+            });
+        }
+        const c = new Database(path);
+        c.prepare('UPDATE col SET crt = ?').run(crt);
+        if (minutesWest !== undefined) {
+            if (schema === 11) c.prepare('UPDATE col SET conf = ?').run(JSON.stringify({ creationOffset: minutesWest }));
+            else {
+                c.exec('CREATE TABLE config (key text primary key, usn integer, mtime_secs integer, val blob)');
+                c.prepare("INSERT INTO config VALUES ('creationOffset', 0, 0, ?)").run(Buffer.from(String(minutesWest)));
+            }
+        }
+        c.exec(`CREATE TABLE revlog (id integer primary key, cid integer, usn integer, ease integer, ivl integer,
+            lastIvl integer, factor integer, time integer, type integer)`);
+        cards.forEach(({ front, log = [], ...columns }, i) => {
+            const cid = c.prepare('SELECT id FROM cards WHERE nid = ?').get(1000 + i).id;
+            for (const [k, v] of Object.entries({ factor: 2500, odid: 0, odue: 0, ...columns })) {
+                c.prepare(`UPDATE cards SET ${k} = ? WHERE id = ?`).run(v, cid);
+            }
+            for (const [at, ease, type, factor = 2500] of log) {
+                c.prepare('INSERT INTO revlog VALUES (?,?,0,?,1,1,?,5000,?)').run(at, cid, ease, factor, type);
+            }
+        });
+        c.close();
+        return schema === 11
+            ? { 'collection.anki2': readFileSync(path), media: Buffer.from('{}') }
+            : { 'collection.anki21b': zstdCompressSync(readFileSync(path)), media: Buffer.from('{}') };
+    };
+    const rowsOf = (projectId) => new Map(db.prepare(`
+        SELECT f.* FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?
+    `).all(projectId).map(c => [c.front, c]));
+    const bring = async (name, deck, options) =>
+        rowsOf(commitImport(await parseApkg(await zipApkg(await deckFile(name, deck))), { projectName: name, ...options }).projectId);
+
+    setSettingValue('time_zone', 'Europe/Amsterdam');
+    const ZONE = 'Europe/Amsterdam';
+    try {
+        freeze(NOW);
+        // Created 1 March 2015 at 04:00 in Amsterdam (Anki's own creation hour):
+        // twenty-three clock changes lie between that day and today.
+        const crt = RealDate.UTC(2015, 2, 1, 3) / 1000;
+        const since = (y, m, d) => dayNo(y, m, d) - dayNo(2015, 3, 1);
+        const lastAnswer = RealDate.UTC(2026, 9, 20, 18, 5);
+        const cards = [
+            { front: 'tomorrow', type: 2, queue: 2, due: since(2026, 11, 19), ivl: 30, reps: 5, log: [[lastAnswer, 3, 1]] },
+            { front: 'overdue', type: 2, queue: 2, due: since(2026, 11, 8), ivl: 20, reps: 4 },
+            { front: 'far', type: 2, queue: 2, due: since(2026, 12, 28), ivl: 90, reps: 9 },
+            { front: 'learning', type: 1, queue: 1, due: NOW / 1000 + 600, ivl: 0, reps: 1, log: [[NOW - 60_000, 1, 0]] },
+            { front: 'relearning', type: 3, queue: 1, due: NOW / 1000 - 3600, ivl: 7, reps: 6 },
+            { front: 'learning by day', type: 3, queue: 3, due: since(2026, 11, 20), ivl: 2, reps: 6 },
+            { front: 'suspended', type: 2, queue: -1, due: since(2026, 11, 25), ivl: 15, reps: 3 },
+            { front: 'filtered', type: 2, queue: 2, did: 9, due: 3, odid: 5, odue: since(2026, 11, 30), ivl: 25, reps: 3 },
+            { front: 'failed in filtered', type: 3, queue: 1, did: 9, due: NOW / 1000 + 300, odid: 5, odue: since(2026, 11, 30), ivl: 1, reps: 4 },
+            { front: 'crammed', type: 2, queue: 2, due: since(2026, 12, 1), ivl: 30, reps: 5,
+                log: [[lastAnswer + 1, 3, 1], [NOW - DAY, 3, 3, 0], [NOW - DAY + 1, 0, 4]] },
+            { front: 'new', type: 0, queue: 0, due: 12, ivl: 0, factor: 0, reps: 0 },
+            { front: 'nonsense', type: 2, queue: 2, due: 4e15, ivl: 4e15, reps: 2 },
+        ];
+        for (const [schema, minutesWest] of [[11, undefined], [11, -60], [18, -60]]) {
+            const tag = `schema ${schema}${minutesWest === undefined ? '' : ', zone of creation known'}`;
+            const got = await bring(`dates ${tag}`, { crt, minutesWest, schema, cards });
+            const day = (front) => { const c = got.get(front); return c?.next_review ? dateIn(c.next_review, ZONE) : null; };
+            const last = (front) => { const c = got.get(front); return c?.last_reviewed ? dateIn(c.last_reviewed, ZONE) : null; };
+            const is = (label, actual, expected) => check(`${tag}: ${label}`, actual === expected, `${actual}, expected ${expected}`);
+            is('a card due tomorrow comes back tomorrow', day('tomorrow'), '2026-11-19');
+            is('…from the first minute of that day', got.get('tomorrow').next_review, '2026-11-18T23:00:00.000Z');
+            is('…its last review is the one in the deck’s history', got.get('tomorrow').last_reviewed, new RealDate(lastAnswer).toISOString());
+            is('an overdue card keeps its day, so it is due now', day('overdue'), '2026-11-08');
+            is('…without a history its last review is due minus interval', last('overdue'), '2026-10-19');
+            is('a card due in 40 days comes back in 40 days', day('far'), '2026-12-28');
+            is('…and was last seen 90 days before that', last('far'), '2026-09-29');
+            is('a learning card comes back at its own minute', got.get('learning').next_review, new RealDate(NOW + 600_000).toISOString());
+            is('…and was last answered when its history says', got.get('learning').last_reviewed, new RealDate(NOW - 60_000).toISOString());
+            is('a relearning card is due at its timestamp, not after its interval', got.get('relearning').next_review, new RealDate(NOW - 3_600_000).toISOString());
+            is('a learning step longer than a day is a day number', day('learning by day'), '2026-11-20');
+            is('a suspended card keeps its day', day('suspended'), '2026-11-25');
+            is('a card on loan to a filtered deck keeps the day it had before', day('filtered'), '2026-11-30');
+            is('…and one failed there keeps its running step', got.get('failed in filtered').next_review, new RealDate(NOW + 300_000).toISOString());
+            is('a cram and a manual reschedule are not the last review', got.get('crammed').last_reviewed, new RealDate(lastAnswer + 1).toISOString());
+            check(`${tag}: a new card stays new`, got.get('new').next_review === null && got.get('new').last_reviewed === null);
+            check(`${tag}: a nonsense day is held to a real date`, Date.parse(got.get('nonsense').next_review) <= NOW + 36_501 * DAY
+                && Date.parse(got.get('nonsense').last_reviewed) <= NOW, JSON.stringify(got.get('nonsense')?.next_review));
+            check(`${tag}: no last review lies in the future`, [...got.values()].every(c => !c.last_reviewed || Date.parse(c.last_reviewed) <= NOW));
+            check(`${tag}: stability stays NULL`, [...got.values()].every(c => c.stability === null));
+        }
+
+        const off = await bring('dates off', { crt, cards }, { keepSchedule: false });
+        check('with the schedule switched off every card is new',
+            [...off.values()].every(c => c.next_review === null && c.last_reviewed === null && c.review_count === 0));
+
+        // A collection from 2006, and one made in Tokyo at 04:00, which was still
+        // the day before in Amsterdam: the zone in the file decides which day it was.
+        const old = await bring('dates 2006', {
+            crt: RealDate.UTC(2006, 9, 5, 2) / 1000,
+            cards: [{ front: 'old', type: 2, due: dayNo(2026, 11, 19) - dayNo(2006, 10, 5), ivl: 900, reps: 20 }],
+        });
+        check('a twenty-year-old collection counts its days right', dateIn(old.get('old').next_review, ZONE) === '2026-11-19', old.get('old').next_review);
+        const tokyo = await bring('dates tokyo', {
+            crt: RealDate.UTC(2020, 4, 9, 19) / 1000, minutesWest: -540,
+            cards: [{ front: 'moved', type: 2, due: dayNo(2026, 11, 19) - dayNo(2020, 5, 10), ivl: 30, reps: 5 }],
+        });
+        check('a collection made in another zone keeps its days', dateIn(tokyo.get('moved').next_review, ZONE) === '2026-11-19', tokyo.get('moved').next_review);
+        const undated = await bring('dates none', { crt: 0, cards: [{ front: 'undated', type: 2, due: 100, ivl: 30, reps: 5 }] });
+        check('a collection with no creation day falls back to its interval from now',
+            undated.get('undated').next_review === new RealDate(NOW + 30 * DAY).toISOString(), undated.get('undated').next_review);
+
+        // Out and back in, for learners on both sides of the server's own zone.
+        // 02:30 UTC is still the evening before in New York.
+        for (const zone of ['Europe/Amsterdam', 'America/New_York', 'Pacific/Auckland']) {
+            setSettingValue('time_zone', zone);
+            for (const at of [NOW, RealDate.UTC(2026, 10, 18, 2, 30)]) {
+                freeze(at);
+                const from = db.prepare("INSERT INTO projects (name) VALUES ('Out and back')").run().lastInsertRowid;
+                const node = db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Topic')").run(from).lastInsertRowid;
+                const put = db.prepare(`INSERT INTO flashcards (node_id, front, back, last_interval, ease_factor, review_count, last_reviewed, next_review)
+                    VALUES (?, ?, 'b', 20, 2.5, 4, ?, ?)`);
+                const sent = new Map();
+                for (const hours of [0.2, 9, 20, 26, 100, 24 * 40 + 11, 24 * 200]) {
+                    const due = new RealDate(at + hours * 3_600_000).toISOString();
+                    put.run(node, `in ${hours} h`, new RealDate(Date.parse(due) - 20 * DAY).toISOString(), due);
+                    sent.set(`in ${hours} h`, due);
+                }
+                const { buffer } = await exportProjectApkg({ db, mediaStorage, day: studyDay() }, from);
+                const back = rowsOf(commitImport(await parseApkg(buffer), { projectName: 'Back again' }).projectId);
+                const moved = [...sent].filter(([front, due]) => dateIn(due, zone) !== dateIn(back.get(front).next_review, zone))
+                    .map(([front, due]) => `${front}: ${due} came back ${back.get(front).next_review}`);
+                check(`${zone}: every card exported and imported again keeps its day (${new RealDate(at).toISOString().slice(11, 16)} UTC)`,
+                    moved.length === 0, moved.join('; '));
+            }
+        }
+    } finally {
+        globalThis.Date = RealDate;
+    }
+}
+
 console.log('\n--- undo is one delete ---');
 db.prepare('DELETE FROM projects WHERE id = ?').run(res.projectId);
 check('deleting the project removes its nodes',

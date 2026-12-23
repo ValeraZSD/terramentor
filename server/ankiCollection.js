@@ -132,6 +132,39 @@ function readNoteTypes(handle) {
 }
 
 /**
+ * When the collection was made: `{ sec, minutesWest }`, the instant Anki counts
+ * its day numbers from and the zone it was made in (`creationOffset`, minutes
+ * west of UTC), or null for a file that does not say.
+ */
+function readCreated(handle) {
+    let sec = 0, offset = null;
+    try { sec = Number(handle.prepare('SELECT crt FROM col LIMIT 1').get()?.crt) || 0; } catch { /* no such column */ }
+    if (!(sec > 0)) return null;
+    try {
+        offset = hasTable(handle, 'config')
+            ? JSON.parse(String(handle.prepare("SELECT val FROM config WHERE key = 'creationOffset'").get()?.val ?? 'null'))
+            : JSON.parse(handle.prepare('SELECT conf FROM col LIMIT 1').get()?.conf || '{}').creationOffset;
+    } catch { /* unreadable settings: the learner's own zone stands in (ankiDates.js) */ }
+    return { sec, minutesWest: Number.isInteger(offset) && Math.abs(offset) < 24 * 60 ? offset : null };
+}
+
+/**
+ * When each card was last really answered, by card id. Not a manual reschedule
+ * (`ease` 0) and not a cram in a filtered deck that leaves the schedule alone
+ * (`type` 3 with no `factor`), as Anki's own count has it.
+ */
+function readLastReviews(handle) {
+    if (!hasTable(handle, 'revlog')) return new Map();
+    try {
+        return new Map(handle.prepare(`
+            SELECT cid, MAX(id) AS at FROM revlog
+            WHERE ease BETWEEN 1 AND 4 AND type != 4 AND NOT (type = 3 AND factor = 0)
+            GROUP BY cid
+        `).all().map(r => [Number(r.cid), Number(r.at)]));
+    } catch { return new Map(); }
+}
+
+/**
  * Every row the importer uses, read in one pass. Runs in the child process;
  * called directly only by the child and by gates.
  */
@@ -143,7 +176,7 @@ export function readCollection(path) {
         // trap 2), so nothing else of it is read: Anki's placeholder collection
         // need not hold every table.
         if (noteCount === 0) {
-            return { noteCount, decks: new Map(), noteTypes: new Map(), cardTemplates: new Map(), cardRows: [], noteRows: [], revlog: [] };
+            return { noteCount, decks: new Map(), noteTypes: new Map(), cardTemplates: new Map(), cardRows: [], noteRows: [], revlog: [], created: null, lastReviews: new Map() };
         }
         const decks = readDecks(handle);
         const noteTypes = readNoteTypes(handle);
@@ -171,7 +204,10 @@ export function readCollection(path) {
                 ).all();
             } catch { revlog = []; }
         }
-        return { noteCount, decks, noteTypes, cardTemplates, cardRows, noteRows, revlog };
+        return {
+            noteCount, decks, noteTypes, cardTemplates, cardRows, noteRows, revlog,
+            created: readCreated(handle), lastReviews: readLastReviews(handle),
+        };
     } finally {
         handle.close();
     }
@@ -180,11 +216,11 @@ export function readCollection(path) {
 /**
  * What the reader's process sends back: the notes already turned into cards
  * (`notesToCards`), so the server never parses the deck's text, plus the
- * review history and the note count.
+ * review history, the note count and the day the collection was made.
  */
 export function readDeckCards(path) {
     const rows = readCollection(path);
-    return { noteCount: rows.noteCount, revlog: rows.revlog, ...notesToCards(rows) };
+    return { noteCount: rows.noteCount, revlog: rows.revlog, created: rows.created, ...notesToCards(rows) };
 }
 
 // The ceilings the child runs under. The collection is at most 512 MB

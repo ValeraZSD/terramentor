@@ -34,6 +34,7 @@ import { randomUUID } from 'node:crypto';
 import db, { DB_PATH } from './database.js';
 import { savedLibraryFiles } from './syncLibrary.js';
 import { readCollectionIsolated } from './ankiCollection.js';
+import { ankiDates } from './ankiDates.js';
 import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
@@ -137,7 +138,7 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         // (`notesToCards`, ankiNotes.js): nothing of the deck's text is parsed on
         // this thread.
         const {
-            cards: out, skipped, withImages, withSounds, deckCounts, typeCounts, wantedMedia, noteCount, revlog,
+            cards: out, skipped, withImages, withSounds, deckCounts, typeCounts, wantedMedia, noteCount, revlog, created,
         } = loaded.collection;
 
         // ---- media ----------------------------------------------------------
@@ -223,6 +224,8 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         return {
             cards: out,
             revlog,
+            // The day the deck's day numbers count from (ankiDates.js).
+            created,
             skipped,
             schemaFile: loaded.schemaFile,
             media: [...seenHashes.values()],
@@ -501,6 +504,8 @@ export function commitImport(parsed, {
         }
 
         let written = 0;
+        // The day Anki had planned and the real last review, not the day of the import.
+        const datesOf = ankiDates(parsed.created);
         // Anki card id -> the flashcard it became, for the review history below.
         const idOfAnkiCard = new Map();
         for (const card of parsed.cards) {
@@ -520,9 +525,7 @@ export function commitImport(parsed, {
             // review, reusing that one mapping.
             const s = keepSchedule ? card.sched : null;
             const interval = s?.interval && s.interval > 0 ? s.interval : null;
-            const nextReview = interval
-                ? new Date(Date.now() + interval * 86_400_000).toISOString()
-                : null;
+            const { nextReview, lastReviewed } = datesOf(s);
             // **A swap moves the question-side lines off the question**: reversed,
             // a sentence containing the word is the answer key. They join the
             // supporting lines instead.
@@ -537,7 +540,7 @@ export function commitImport(parsed, {
                 s?.reps ?? 0,
                 s?.lapses ?? 0,
                 nextReview,
-                s?.reps ? new Date().toISOString() : null,
+                lastReviewed,
                 media,
                 // A deck our own export tagged `ai-written::<model>` keeps that
                 // as the file's claim, as a course file's card does (courseFiles.js).
