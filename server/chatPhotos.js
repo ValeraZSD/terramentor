@@ -783,7 +783,7 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
                 if (err instanceof NoRoomError) continue;
                 throw err;
             }
-            kept.push({ ...p, hash: file.hash, mime: type.mime });
+            kept.push({ ...p, hash: file.hash, fresh: file.fresh, mime: type.mime });
         }
         db.transaction(() => {
             for (const p of kept) {
@@ -793,8 +793,9 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
             }
         })();
     } catch (err) {
-        // No row names the bytes just stored: free them (one another row holds stays).
-        freeVaultBlobs(kept.map(p => p.hash));
+        // No row names the bytes just stored: free them. A file that was here before
+        // stays: an import may be about to write the row that names it.
+        freeVaultBlobs(kept.filter(p => p.fresh).map(p => p.hash));
         throw err;
     }
     return kept.map(p => photoView({

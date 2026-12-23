@@ -513,6 +513,15 @@ section('6b. photos an answer placed');
         !threw && views?.length === 2 && names.join() === 'photo-0,photo-2' && asked().length === 3 && asked().every(f => f.store === 'vault')
         && kept().length === before + 2 && !vaultStorage.exists(sha(full)),
         JSON.stringify({ threw, views: views?.length, names, asked: asked().length, files: kept().length - before }));
+    // An import's picture, its row still to come, and the same bytes placed beside a photo the hook breaks on.
+    const [waiting, added, broken] = [png(), png(), png()];
+    vaultStorage.put(waiting, { rowLater: true });
+    room((file) => { if (file.hash === sha(broken)) throw new Error('hook broke'); return null; });
+    let why = null;
+    try { keepChatPhotos([waiting, added, broken].map((buf, i) => ({ buf, uuid: `broken-${i}`, title: `Photo ${i}` })), { conversationId, messageId }); } catch (e) { why = e.name; }
+    ok('a broken hook takes back the photos this answer added, and no file that was here before it',
+        why === 'RoomHookError' && vaultStorage.exists(sha(waiting)) && !vaultStorage.exists(sha(added)) && !vaultStorage.exists(sha(broken)),
+        JSON.stringify({ why, waiting: vaultStorage.exists(sha(waiting)), added: vaultStorage.exists(sha(added)) }));
     room();
 }
 

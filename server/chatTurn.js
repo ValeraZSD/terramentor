@@ -563,7 +563,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         try {
             finalPhotos = keepChatPhotos(photos.placed, { conversationId, messageId });
         } catch (e) {
-            console.error('[chat photos] could not keep the answer\'s photos:', e.message);
+            console.error('[chat photos] could not keep the answer\'s photos:', e);
         }
         if (finalPhotos.length < photos.placed.length) {
             try {
