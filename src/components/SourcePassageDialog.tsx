@@ -56,18 +56,20 @@ function PassageBody({ passage, partTo }: { passage: OpenedDocument; partTo: num
                 }
                 const inPart = lined && b.runs.some(r => r.marked);
                 const words = lined ? b.runs.map(r => r.text).join('') : <Runs runs={b.runs} />;
-                const frame = inPart ? { 'data-passage': '', className: 'border-s-4 border-accent ps-3' } : {};
+                // The line stands on the side the text starts from, so the block takes the text's direction.
+                const frame = inPart ? { 'data-passage': '', dir: 'auto', className: 'border-s-4 border-accent ps-3' } : {};
+                const dir = inPart ? undefined : 'auto';
                 if (b.kind === 'heading') {
-                    return <div key={i} {...frame}><h3 dir="auto" className="pt-2 text-base font-semibold text-strong">{words}</h3></div>;
+                    return <div key={i} {...frame}><h3 dir={dir} className="pt-2 text-base font-semibold text-strong">{words}</h3></div>;
                 }
                 return (
                     <div key={i} {...frame}>
                         {b.time ? (
                             <div className="flex gap-3">
                                 <span className="w-12 shrink-0 text-end text-xs leading-6 tabular-nums text-muted">{b.time}</span>
-                                <p dir="auto" className="min-w-0 flex-1 break-words">{words}</p>
+                                <p dir={dir} className="min-w-0 flex-1 break-words">{words}</p>
                             </div>
-                        ) : <p dir="auto" className="whitespace-pre-line break-words">{words}</p>}
+                        ) : <p dir={dir} className="whitespace-pre-line break-words">{words}</p>}
                     </div>
                 );
             })}
@@ -150,21 +152,32 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
     const name = doc?.title || title || t("Source {{n}}", { n: number });
     // The words alone need no tall sheet: only a document's text fills one.
     const fill = !!citation?.doc && !missing;
-
-    return (
-        <Modal isOpen={!!citation} onClose={onClose} title={name} maxWidth="max-w-2xl" fill={fill}>
-            <div className={cx('flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2', fill && 'border-b border-line px-6 py-3')}>
-                <p className="min-w-0 flex-1 basis-56 text-sm text-secondary" aria-live="polite">
+    // What it is and the way on. Kept words follow their "It said:" here, before
+    // the button. Over a changed file's text the whole of it scrolls with the
+    // text: a long quote would leave a small screen no room to read in.
+    const scrolls = fill && passage?.status === 'changed';
+    const head = (
+        <div className={cx('flex shrink-0 flex-wrap gap-x-4 gap-y-3', quoted ? 'items-start' : 'items-center',
+            scrolls ? 'mb-5 border-b border-line pb-5' : fill && 'border-b border-line px-6 py-3')}>
+            <div className="min-w-0 flex-1 basis-56">
+                <p className="text-sm text-secondary" aria-live="polite">
                     {place && <span className="font-medium tabular-nums text-strong">{place}<span aria-hidden="true"> · </span></span>}
                     {says}
                 </p>
-                {way && (
-                    <ButtonLink size="sm" href={way.href} target="_blank" rel="noopener noreferrer" icon={<ExternalLink className="w-4 h-4" />}>
-                        {way.label}
-                    </ButtonLink>
-                )}
+                {quoted && <div className="mt-3"><Quote>{text}</Quote></div>}
             </div>
-            {!fill ? (quoted && <div className="mt-4"><Quote>{text}</Quote></div>) : (
+            {way && (
+                <ButtonLink size="sm" href={way.href} target="_blank" rel="noopener noreferrer" icon={<ExternalLink className="w-4 h-4" />}>
+                    {way.label}
+                </ButtonLink>
+            )}
+        </div>
+    );
+
+    return (
+        <Modal isOpen={!!citation} onClose={onClose} title={name} maxWidth="max-w-2xl" fill={fill}>
+            {!scrolls && head}
+            {fill && (
                 <ScrollShade tabIndex={0} role="region" aria-label={name} frameClassName="flex min-h-0 flex-1 flex-col"
                     className={cx('min-h-0 flex-1 px-6 py-4', FOCUS_RING, 'focus-visible:ring-inset')}>
                     <div ref={body}>
@@ -179,7 +192,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
                         </div>
                     ) : doc && (
                         <>
-                            {quoted && <div className="mb-5 border-b border-line pb-5"><Quote>{text}</Quote></div>}
+                            {scrolls && head}
                             <PassageBody passage={doc}
                                 partTo={doc.status === 'part' ? doc.start + Math.max(1, (citation?.to ?? 0) - (citation?.from ?? 0)) : null} />
                         </>

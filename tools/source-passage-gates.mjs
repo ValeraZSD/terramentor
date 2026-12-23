@@ -20,7 +20,7 @@
 // A scratch library, the real endpoint on loopback, the real components in
 // jsdom. No model and no network.
 
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
@@ -144,7 +144,9 @@ setText(label, LABEL);
 const secs = async (d, text) => (await open({ doc: d.uuid, from: d.content.indexOf(text), text })).address;
 const atMinute = await secs(video, 'Caffeine blocks adenosine receptors.');
 check('a video opens at the minute the words are said', atMinute.seconds === 135 && new URL(atMinute.url).searchParams.get('t') === '135s' && new URL(atMinute.url).searchParams.get('v') === 'abc123', JSON.stringify(atMinute));
-check('...past the hour too', (await secs(video, 'Thanks for watching.')).seconds === 3723);
+const atLine = await open({ doc: video.uuid, from: video.content.indexOf('[2:15]'), text: '[2:15] Caffeine blocks adenosine receptors.' });
+check('...and where the words open a line, at that line\'s minute, not the one before', atLine.address?.seconds === 135, JSON.stringify(atLine.address));
+check('...past the hour too',(await secs(video, 'Thanks for watching.')).seconds === 3723);
 check('a web page has its address and no minute', JSON.stringify(await secs(page, 'A dike keeps the water')) === '{"url":"https://example.org/dikes","seconds":null}');
 check('a file has no address', found.address === null);
 
@@ -330,6 +332,13 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     check('a video: "Watch from 2:15", at that second', /Watch from 2:15/.test(v.text) && v.links.some(h => /[?&]t=135s/.test(h)), JSON.stringify(v.links));
     const w = await says({ url: 'https://example.org/bones', text: 'An adult has 206 bones.' }, 'It is so.\n\n---\nSources: [Bones](https://example.org/bones)');
     check('a web page: the words, and the page at them', w.quote === 'An adult has 206 bones.' && w.links[0] === 'https://example.org/bones#:~:text=An%20adult%20has%20206%20bones.', JSON.stringify(w.links));
+}
+{
+    // "Larger text and buttons" gives every button 44px each way: a number inside a line of text would tear it open.
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    const floors = [...css.matchAll(/html\[data-larger-ui\] :is\(([^{}]*)\{\s*min-(?:height|width): var\(--target-floor\)/g)];
+    check('larger buttons leave the number in its line', floors.length === 2 && floors.every(m => m[1].includes('[data-cite-number]')), String(floors.length));
+    check('...and it is not coloured as a link in the text', /\.prose a:not\([^)]*\[data-cite-number\]/.test(css));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

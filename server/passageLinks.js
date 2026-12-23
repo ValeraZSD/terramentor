@@ -102,9 +102,14 @@ export function readCitations(json) {
     } catch { return null; }
 }
 
-/** The seconds a transcript has reached at `offset`: its lines open `[m:ss]` (linkReader.js `captionText`). */
+/**
+ * The seconds a transcript has reached at `offset`: its lines open `[m:ss]`
+ * (linkReader.js `captionText`). Words that open a line are kept from its
+ * `[m:ss]` on, so a time standing at `offset` is theirs.
+ */
 function secondsAt(content, offset) {
-    const before = content.slice(0, offset + 1);
+    const own = /^\s*\[[\d:]+\]/.exec(content.slice(offset, offset + 40));
+    const before = content.slice(0, offset + (own ? own[0].length : 1));
     let last = null;
     for (const m of before.matchAll(/(?:^|\n)\[(?:(\d+):)?(\d{1,2}):(\d{2})\]/g)) last = m;
     return last ? Number(last[1] ?? 0) * 3600 + Number(last[2]) * 60 + Number(last[3]) : null;
