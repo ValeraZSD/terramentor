@@ -1,5 +1,6 @@
 import { forwardRef, ButtonHTMLAttributes, AnchorHTMLAttributes, ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useSettingHint } from './settingHint';
 import { CONTROL_BASE, CONTROL_SIZE, CONTROL_SIZE_ICON, CONTROL_VARIANT, ControlSize, ControlVariant, cx } from './vocabulary';
 
 interface Common {
@@ -74,8 +75,10 @@ export const ButtonLink = forwardRef<HTMLAnchorElement, LinkProps>(function Butt
     // unread prop would reach the DOM as an attribute.
     { variant, size, icon, trailing, block, wrap, busy: _busy, className, children, ...rest }, ref,
 ) {
+    // Two rows of one card may each say "Open": the row's hint tells them apart to a screen reader.
+    const rowHint = useSettingHint();
     return (
-        <a ref={ref} className={cx(shape({ variant, size, block, wrap, icon, trailing }), 'no-underline', className)} {...rest}>
+        <a ref={ref} aria-describedby={rowHint} className={cx(shape({ variant, size, block, wrap, icon, trailing }), 'no-underline', className)} {...rest}>
             {icon}{children}{trailing}
         </a>
     );

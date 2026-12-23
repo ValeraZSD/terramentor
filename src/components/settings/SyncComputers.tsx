@@ -19,6 +19,7 @@ const RETURN_GAP_MS = 5_000;
  * The list is for looking. This computer leaves by the switch above; another
  * one is removed on the account's own page, where the person is signed in,
  * because this computer's key may not end another's (server/routes/sync.js).
+ * That way stays when the list does not load: a lost laptop does not wait.
  * Read while the section is open: each minute, and on return to the window,
  * so one removed on that page is gone when they come back.
  *
@@ -37,6 +38,7 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
     const { t } = useTranslation();
     const [list, setList] = useState<(Computers & { readAt: number }) | null>(null);
     const [failed, setFailed] = useState(false);
+    const [retrying, setRetrying] = useState(false);
     const [now, setNow] = useState(() => Date.now());
     const askedAt = useRef(0);
     const none = useRef(false);
@@ -73,13 +75,15 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
         };
     }, [active, read]);
 
+    const retry = async () => { setRetrying(true); await read(); setRetrying(false); };
+
     // This one first, then as the server has them: newest activity first, which moves between reads.
     const computers = list?.computers?.slice().sort((a, b) => Number(b.current) - Number(a.current)) ?? null;
     if (!computers && (!failed || quiet)) return null;
 
     const names = new Map<string, number>();
     for (const c of computers ?? []) names.set(c.name.toLowerCase(), (names.get(c.name.toLowerCase()) ?? 0) + 1);
-    const others = (computers ?? []).some(c => !c.current);
+    const alone = !!computers && !computers.some(c => !c.current);
     // Counted on the server's clock, plus the time this list has been on the screen.
     const age = (c: SyncComputer) => (list?.at && c.lastSeenAt
         ? Date.parse(list.at) - Date.parse(c.lastSeenAt) + Math.max(0, now - list.readAt) : null);
@@ -88,29 +92,32 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
         <SettingGroup title={t("Computers that sync")}>
             {!computers && (
                 <SettingRow
-                    label={t("Could not load this list")}
-                    control={<Button onClick={() => void read()}>{t("Try again")}</Button>}
+                    label={<span role="status">{t("Could not load this list")}</span>}
+                    control={<Button busy={retrying} onClick={() => void retry()}>{t("Try again")}</Button>}
                 />
             )}
-            {computers?.map(c => {
-                const ms = age(c);
-                const said = [
-                    c.current ? t("This computer") : ms === null ? null : activeAgo(ms, t),
-                    // Two with one name (a school's machines, a reinstalled laptop): the day each was connected.
-                    (names.get(c.name.toLowerCase()) ?? 0) > 1 && c.connectedAt ? t("Connected {{date}}", { date: day(c.connectedAt) }) : null,
-                ].filter(Boolean).join(' · ');
-                return (
-                    <div key={c.id} data-computer="">
-                        <SettingRow label={<span className="break-words">{c.name || t("Unnamed computer")}</span>} hint={said || undefined} />
-                    </div>
-                );
-            })}
-            {computers && others && (
+            {!!computers?.length && (
+                <ul aria-label={t("Computers that sync")} className="divide-y divide-hairline">
+                    {computers.map(c => {
+                        const ms = age(c);
+                        // No name, or one that two share (a school's machines, a reinstalled laptop): the day it was connected.
+                        const dated = (!c.name || (names.get(c.name.toLowerCase()) ?? 0) > 1) && c.connectedAt;
+                        const said = [
+                            c.current ? t("This computer") : ms === null ? null : activeAgo(ms, t),
+                            dated ? t("Connected {{date}}", { date: day(dated) }) : null,
+                        ].filter(Boolean).join(' · ');
+                        return (
+                            <li key={c.id} data-computer="">
+                                <SettingRow label={<span className="break-words">{c.name || t("Unnamed computer")}</span>} hint={said || undefined} />
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+            {!alone && (
                 <SettingRow
                     label={t("Remove a computer")}
-                    hint={account
-                        ? t("In your account at {{host}}, under Devices & security. The library on that computer stays there.", { host })
-                        : t("At {{host}}, under Devices & security. The library on that computer stays there.", { host })}
+                    hint={t("Opens Devices & security at {{host}} in your browser. The library on that computer stays there.", { host })}
                     control={(
                         // The way back from there always reads the list, however soon.
                         <ButtonLink href={new URL('/settings#devices', url).href} target="_blank" rel="noopener noreferrer" onClick={() => { askedAt.current = 0; }} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>
@@ -119,7 +126,7 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
                     )}
                 />
             )}
-            {computers && !others && (
+            {alone && (
                 <SettingRow
                     label={t("Add another computer")}
                     hint={account
@@ -134,7 +141,8 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
 /** "Active now", "Active 3 hours ago", "Active 8 months ago", as the account's own page says it. */
 function activeAgo(ms: number, t: TFunction): string {
     const min = Math.max(0, Math.floor(ms / 60_000));
-    if (min < 2) return t("Active now");
+    // One in use asks for news each minute, and its use is noted at most once a minute: up to two apart.
+    if (min < 3) return t("Active now");
     const days = Math.floor(min / 1440);
     const [n, unit]: [number, Intl.RelativeTimeFormatUnit] = min < 60 ? [min, 'minute']
         : min < 1440 ? [Math.floor(min / 60), 'hour']

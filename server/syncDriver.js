@@ -911,7 +911,6 @@ const countBy = (list) => list.reduce((m, k) => ({ ...m, [k ?? 'unknown']: (m[k 
 
 const TITLE_COLUMNS = ['name', 'title', 'front', 'question', 'prompt', 'key', 'label'];
 
-/** A short line naming a kept row: its name, a card's front, a setting's key. */
 const NO_COMPUTERS = { at: null, computers: null, failed: false };
 
 const dateOf = (v) => {
@@ -932,6 +931,7 @@ function computersOf(answer) {
     };
 }
 
+/** A short line naming a kept row: its name, a card's front, a setting's key. */
 function titleOf(table, data) {
     if (!data || typeof data !== 'object') return null;
     for (const c of TITLE_COLUMNS) {

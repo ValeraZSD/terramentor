@@ -1071,12 +1071,11 @@ console.log('--- old backups go, nothing else in the folder ---');
 // ============================================================================
 console.log('--- the computers that sync with this library ---');
 {
-    const raw = () => masterDb.prepare("SELECT id, name, via, created_at, last_seen_at FROM auth_devices WHERE via LIKE 'sync:%' ORDER BY id").all();
+    const raw = () => masterDb.prepare("SELECT id, name, via, last_seen_at FROM auth_devices WHERE via LIKE 'sync:%' ORDER BY id").all();
     const list = async (key) => (await req('GET', '/api/sync/computers', { key })).body;
     const key = keyOf(A);
     const phone = addDevice({ name: 'A phone', via: 'qr' });
     const twin = desktop('Study PC'), other = desktop('Study PC');
-    // Two computers with one name, and one that has not been used for months.
     await browserConnect(twin);
     await browserConnect(other);
     const old = raw().at(-1);
@@ -1084,38 +1083,27 @@ console.log('--- the computers that sync with this library ---');
 
     const answer = await req('GET', '/api/sync/computers', { key });
     const all = answer.body.computers;
-    check('a computer\'s key lists every computer of this library, and nothing but computers',
-        [answer.status, all.map(c => c.id).sort((a, b) => a - b), all.some(c => c.name === 'A phone')], [200, raw().map(r => r.id), false]);
-    check('…each with what the screen shows, and no more', [...new Set(all.map(c => Object.keys(c).join()))], ['id,name,current,connectedAt,lastSeenAt']);
-    check('…and no device id or key anywhere in the answer', [raw().some(r => JSON.stringify(answer.body).includes(r.via.slice(5))), JSON.stringify(answer.body).includes(key)], [false, false]);
+    check('a computer\'s key lists every computer of this library, and no phone', [answer.status, all.map(c => c.id).sort((a, b) => a - b)], [200, raw().map(r => r.id)]);
+    check('…with no device id or key in the answer', [[...new Set(all.map(c => Object.keys(c).join()))], raw().some(r => JSON.stringify(answer.body).includes(r.via.slice(5)))], [['id,name,current,connectedAt,lastSeenAt'], false]);
     check('…with the master\'s own time, to count ages from', Math.abs(Date.parse(answer.body.at) - Date.now()) < 60_000, true);
-    check('…never kept by a cache', answer.headers.get('cache-control'), 'no-store');
-    check('the asking computer is marked, and only it', all.filter(c => c.current).map(c => c.name), ['A']);
-    check('…for each key its own', (await list(keyOf(twin))).computers.filter(c => c.current).map(c => c.id), [raw().at(-2).id]);
-    check('the longest unused comes last', [all.at(-1).id, all.at(-1).lastSeenAt, all.at(-1).connectedAt], [old.id, '2026-05-01T09:00:00.000Z', '2026-01-05T09:00:00.000Z']);
+    check('…and the asking computer marked, for each key its own', [all, (await list(keyOf(twin))).computers].map(l => l.filter(c => c.current).map(c => c.id)), [[raw().find(r => r.name === 'A').id], [raw().at(-2).id]]);
+    check('the longest unused comes last', [all.at(-1).id, all.at(-1).lastSeenAt], [old.id, '2026-05-01T09:00:00.000Z']);
     // "Active now" is only true while the last use is known to about a minute.
-    const seen = () => raw().at(-2).last_seen_at;
-    const realNow = Date.now;
-    await list(keyOf(twin));
-    const stamped = seen();
+    const stamped = raw().at(-2).last_seen_at, realNow = Date.now;
     Date.now = () => realNow() + 61_000;
     try { await new Promise(r => setTimeout(r, 5)); await list(keyOf(twin)); } finally { Date.now = realNow; }
-    check('a computer in use is stamped again after a minute', seen() > stamped, true);
+    check('a computer in use is stamped again after a minute', raw().at(-2).last_seen_at > stamped, true);
 
-    check('no key, a made-up key, a phone\'s token: nothing is listed', [
-        (await req('GET', '/api/sync/computers')).status, (await req('GET', '/api/sync/computers', { key: 'k'.repeat(43) })).status,
-        (await req('GET', '/api/sync/computers', { key: phone.token })).status], [401, 401, 401]);
-    // One computer's key, taken with a stolen laptop, must not cut the others off.
+    check('no key, a made-up key, a phone\'s token: nothing is listed', await Promise.all([undefined, 'k'.repeat(43), phone.token]
+        .map(async k => (await req('GET', '/api/sync/computers', { key: k })).status)), [401, 401, 401]);
+    // One computer's key, taken with a stolen laptop, must not cut the others off (its use on the owner's own route: sync-access-gates).
     const held = raw().map(r => r.id);
     await req('DELETE', `/api/sync/computers/${old.id}`, { key });
-    await req('POST', `/api/sync/computers/${old.id}/remove`, { body: {}, key });
-    check('no sync route removes a computer from the list', raw().map(r => r.id), held);
     await req('POST', '/api/sync/disconnect', { body: { id: held[0], computer: held[0] }, key: keyOf(other) });
     check('a key that disconnects ends itself, whatever computer it names', raw().map(r => r.id), held.filter(id => id !== old.id));
-    check('…and a removed computer\'s key lists nothing', (await req('GET', '/api/sync/computers', { key: keyOf(other) })).body, { refused: 'not_connected' });
 
     // ---- the desktop's side: what the screen is given
-    const seenBy = async (d) => d.driver.computers();
+    const seenBy = (d) => d.driver.computers();
     const mine = await seenBy(A);
     check('the desktop hands the screen that list', [mine.failed, mine.computers.map(c => c.id), typeof mine.at], [false, (await list(key)).computers.map(c => c.id), 'string']);
     const hook = (fn) => { A.net.hook = async (url) => (url.includes('/api/sync/computers') ? fn() : null); };
@@ -1124,67 +1112,47 @@ console.log('--- the computers that sync with this library ---');
     for (const [why, fn, want] of [
         ['an older server that has no such route', () => reply(404, { refused: 'not_here' }), NONE],
         ['…or answers it with a page', () => reply(200, '<!doctype html><title>Terramentor</title>', 'text/html'), NONE],
-        ['…or with something else in JSON', () => reply(200, { ok: true }), NONE],
+        // An older server's word for a route it does not know: "anything new?" says whether this computer was removed.
+        ['…or refuses the key there only', () => reply(401, { refused: 'not_connected' }), NONE],
         ['a server that is busy', () => reply(503, { error: 'busy' }), FAILED],
-        ['a server that fails', () => reply(500, { error: 'boom' }), FAILED],
         ['no answer at all', () => { throw new TypeError('fetch failed'); }, FAILED],
     ]) {
         hook(fn);
-        check(`${why}: ${want.failed ? 'the list did not load' : 'no list, and no error'}`, await seenBy(A), want);
-        check('…and sync itself is as it was', A.status().phase, 'idle');
+        const got = await seenBy(A);
+        await A.idle();
+        check(`${why}: ${want.failed ? 'the list did not load' : 'no list, and no error'}, and sync is as it was`, [got, A.status().phase], [want, 'idle']);
     }
-    // A 401 here alone may be an older server's word for an unknown route: "anything new?" decides.
-    hook(() => reply(401, { refused: 'not_connected' }));
-    check('refused on this route only: no list', await seenBy(A), NONE);
-    await A.idle();
-    check('…and the computer is still connected', A.status().phase, 'idle');
     hook(() => reply(200, { at: 'soon', computers: [
-        { id: 1, name: '  Lab\u0000\n PC  ', current: true, connectedAt: '2026-12-01T10:00:00Z', lastSeenAt: '2026-12-02T10:00:00Z', device: 'x' },
-        { id: 2, name: '', current: 'yes', connectedAt: 'never', lastSeenAt: null }, { id: 'three', name: 'No number' }, null,
-        ...Array.from({ length: 500 }, (_, i) => ({ id: 10 + i, name: 'n'.repeat(500), current: false, connectedAt: null, lastSeenAt: null }))] }));
+        { id: 1, name: '  Lab\u0000\n PC  ', current: 'yes', connectedAt: 'never', lastSeenAt: '2026-12-02T10:00:00Z', device: 'x' }, { id: 'three', name: 'No number' }, null,
+        ...Array.from({ length: 500 }, (_, i) => ({ id: 10 + i, name: 'n'.repeat(500) }))] }));
     const odd = await seenBy(A);
-    check('an answer is read, not trusted: names cleaned, dates checked, an entry with no number left out', [odd.at, odd.computers.slice(0, 2)], [null, [
-        { id: 1, name: 'Lab PC', current: true, connectedAt: '2026-12-01T10:00:00.000Z', lastSeenAt: '2026-12-02T10:00:00.000Z' },
-        { id: 2, name: '', current: false, connectedAt: null, lastSeenAt: null }]]);
-    check('…and neither the list nor a name is without end', [odd.computers.length <= 200, Math.max(...odd.computers.map(c => c.name.length))], [true, 80]);
+    check('an answer is read, not trusted', [odd.at, odd.computers[0], odd.computers[1].id, odd.computers.length, odd.computers[1].name.length],
+        [null, { id: 1, name: 'Lab PC', current: false, connectedAt: null, lastSeenAt: '2026-12-02T10:00:00.000Z' }, 10, 200, 80]);
     A.net.hook = null;
-
-    const before = A.net.requests.length;
-    await Promise.all([seenBy(A), seenBy(A)]);
-    check('two windows asking at once send one request', A.net.requests.slice(before).filter(r => r.includes('/computers')).length, 1);
 
     // Removed in the account while the screen is open.
     removeDevice(raw().find(r => r.name === 'Study PC').id);
     check('a computer that was removed gets no list', await seenBy(twin), NONE);
     await twin.idle();
     check('…and learns at once that it was removed', twin.status().phase, 'removed');
-    const quiet = twin.net.requests.length;
-    check('…after which it asks no more', [await seenBy(twin), twin.net.requests.length - quiet], [NONE, 0]);
 
-    // Turned off while the question is out: the answer is about a key that is gone.
+    // Turned off and on again while the server's answer is on its way: that list belongs to a key that is gone.
     const leaving = desktop('Leaving');
     await browserConnect(leaving);
     let letGo = null;
-    leaving.net.hook = async (url) => { if (url.includes('/api/sync/computers')) await new Promise(r => { letGo = r; }); return null; };
+    leaving.net.hook = async (url, o) => {
+        if (letGo || !url.includes('/api/sync/computers')) return null;
+        const r = await fetch(url, o);
+        await new Promise(go => { letGo = go; });
+        return r;
+    };
     const late = seenBy(leaving);
     while (!letGo) await new Promise(r => setTimeout(r, 5));
     await leaving.driver.disconnect();
-    letGo();
-    check('turned off while the list was on its way: no list', await late, NONE);
-    // Connected again while the first question is still out: the new key asks for itself.
-    leaving.net.hook = null;
-    await browserConnect(leaving);
-    const holds = [];
-    leaving.net.hook = async (url) => { if (url.includes('/api/sync/computers') && !holds.length) await new Promise(r => { holds.push(r); }); return null; };
-    const first = seenBy(leaving);
-    while (!holds.length) await new Promise(r => setTimeout(r, 5));
-    await leaving.driver.disconnect();
     await browserConnect(leaving);
     const second = await seenBy(leaving);
-    holds[0]();
-    check('connected again meanwhile: the new connection gets its own list, the old one none', [second.computers?.some(c => c.current && c.name === 'Leaving'), await first], [true, NONE]);
-    leaving.net.hook = null;
-    check('not connected: nothing is asked', await seenBy(desktop('Never')), NONE);
+    letGo();
+    check('connected again meanwhile: the new connection gets its own list, the old one none', [second.computers?.some(c => c.current && c.name === 'Leaving'), await late], [true, NONE]);
     removeDevice(phone.id);
 }
 

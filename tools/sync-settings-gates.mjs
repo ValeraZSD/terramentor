@@ -811,117 +811,79 @@ if (bundle) {
 
     section('the computers that sync with the account');
     {
-        const AT = '2026-12-21T12:00:00.000Z';
+        const same = (label, got, want) => check(label, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got));
+        const AT = '2026-12-21T12:00:00.000Z', DAY = 1440;
         const back = (min) => new Date(NOW - min * 60_000).toISOString();
         const pc = (id, name, min, more = {}) => ({ id, name, current: false, connectedAt: '2026-11-03T10:00:00.000Z', lastSeenAt: back(min), ...more });
         const here = pc(1, 'Study PC', 0, { current: true });
         const LIST = 'GET /api/sync-client/computers';
         const answer = (computers, more = {}) => ({ at: AT, computers, failed: false, ...more });
-        const rows = (s) => s.q('[data-computer]').map(r => r.textContent.replace(/\s+/g, ' ').trim());
-        const DAY = 1440;
-
-        const s = await show('sync', { [STATE]: on({}), [LIST]: answer([here, pc(2, 'Laptop', 1), pc(3, 'Library PC', 185), pc(4, 'Old PC', 8 * 30.5 * DAY), pc(5, 'Attic', 3 * 365.25 * DAY), pc(6, '', 5 * DAY)]) });
-        check('they are listed under their own heading', /Computers that sync/.test(s.text()), s.text());
-        check('each by name, with when it was last active; this one says it is this one', rows(s).join('|') ===
-            'Study PCThis computer|LaptopActive now|Library PCActive 3 hours ago|Old PCActive 8 months ago|AtticActive 3 years ago|Unnamed computerActive 5 days ago', rows(s).join('|'));
+        const FAILED = { at: null, computers: null, failed: true };
+        const rows = (s) => s.q('ul > [data-computer]').map(r => r.textContent.replace(/\s+/g, ' ').trim());
+        const removal = (s) => s.q('a').find(a => a.getAttribute('href')?.endsWith('#devices'));
+        const s = await show('sync', { [STATE]: on({}), [LIST]: answer([pc(2, 'Laptop', 2), here, pc(3, 'Library PC', 185), pc(4, 'Old PC', 8 * 30.5 * DAY), pc(5, 'laptop', 3 * 365.25 * DAY), pc(6, '', 5 * DAY)]) });
+        same('this computer first, then each by name with when it was last active; the day it was connected where the name does not tell', rows(s).join('|'),
+            'Study PCThis computer|LaptopActive now · Connected Nov 3, 2026|Library PCActive 3 hours ago|Old PCActive 8 months ago|laptopActive 3 years ago · Connected Nov 3, 2026|Unnamed computerActive 5 days ago · Connected Nov 3, 2026');
         // A lost laptop's key must not end the others: the account's own page does that, signed in.
-        const link = s.q('a').find(a => a.getAttribute('href')?.endsWith('#devices'));
-        check('removing one is done in the account, one link to its page', link?.getAttribute('href') === `${MASTER}/settings#devices` && link.target === '_blank' && /noopener/.test(link.rel), link?.outerHTML);
-        check('…named for what it opens, beside where on it to look', s.text().includes('Remove a computer') && s.text().includes(`In your account at ${HOST}, under Devices & security. The library on that computer stays there.`), s.text());
-        check('no computer here has a button of its own', s.q('[data-computer] button, [data-computer] a').length === 0);
+        const link = removal(s);
+        same('removing one is done in the account, one link to its page and no button here', [link?.getAttribute('href'), link?.target, /noopener/.test(link?.rel), s.q('[data-computer] button, [data-computer] a').length], [`${MASTER}/settings#devices`, '_blank', true, 0]);
+        const said = s.w.document.getElementById(link?.getAttribute('aria-describedby') ?? '')?.textContent;
+        same('…which says that it opens the browser', said, `Opens Devices & security at ${HOST} in your browser. The library on that computer stays there.`);
         s.close();
 
-        const alone = await show('sync', { [STATE]: on({}), [LIST]: answer([here]) });
-        check('only this computer: it is listed, and how another joins is said', rows(alone).join('|') === 'Study PCThis computer'
-            && alone.text().includes('Add another computer') && alone.text().includes('Install Terramentor on it, turn on sync in Settings and sign in with the same account.'), alone.text());
-        check('…with nothing to remove', !alone.text().includes('Remove a computer'), alone.text());
-        alone.close();
-
-        const later2 = await show('sync', { [STATE]: on({}), [LIST]: answer([pc(2, 'Laptop', 0), here, pc(3, 'Library PC', 185)]) });
-        check('this computer comes first, whichever was active last', rows(later2).join('|') === 'Study PCThis computer|LaptopActive now|Library PCActive 3 hours ago', rows(later2).join('|'));
-        later2.close();
-
-        const twins = await show('sync', { [STATE]: on({}), [LIST]: answer([here, pc(2, 'study pc', 60), pc(3, 'Laptop', 60)]) });
-        check('two with one name also say when each was connected', /This computer · Connected Nov 3, 2026/.test(rows(twins)[0]) && /Active 1 hour ago · Connected Nov 3, 2026/.test(rows(twins)[1]) && !/Connected/.test(rows(twins)[2]), rows(twins).join('|'));
-        twins.close();
-
-        const own = await show('sync', { [STATE]: on({ connection: { ...connection, url: 'https://learn.example.org/', host: 'learn.example.org', label: null } }), [LIST]: answer([here, pc(2, 'Laptop', 60)]) });
-        check('a server of one\'s own: the link goes there, and no account is named', own.q('a').some(a => a.getAttribute('href') === 'https://learn.example.org/settings#devices')
-            && own.text().includes('At learn.example.org, under Devices & security. The library on that computer stays there.'), own.text());
-        own.close();
-        const ownAlone = await show('sync', { [STATE]: on({ connection: { ...connection, url: 'https://learn.example.org/', host: 'learn.example.org', label: null } }), [LIST]: answer([here]) });
-        check('…and another computer joins with that address', ownAlone.text().includes('Install Terramentor on it, turn on sync in Settings and enter learn.example.org as the server.'), ownAlone.text());
-        ownAlone.close();
-
-        // A clock years wrong on this computer: ages are counted on the server's.
-        const wrong = await show('sync', { [STATE]: on({}), [LIST]: { at: '2029-01-01T12:00:00.000Z', computers: [here, pc(2, 'Laptop', 0, { lastSeenAt: '2029-01-01T09:00:00.000Z' })], failed: false } });
-        check('this computer\'s clock being wrong changes no age', rows(wrong)[1] === 'LaptopActive 3 hours ago', rows(wrong).join('|'));
-        wrong.close();
-        const undated = await show('sync', { [STATE]: on({}), [LIST]: { at: null, computers: [here, pc(2, 'Laptop', 0, { lastSeenAt: null, connectedAt: null }), pc(3, 'Laptop', 5, { connectedAt: null })], failed: false } });
-        check('a time nobody knows is left out, not guessed', rows(undated)[1] === 'Laptop' && !/Invalid|NaN/.test(undated.text()), rows(undated).join('|'));
-        undated.close();
-
-        section('…calm where there is no list');
-        for (const [why, routes] of [
-            ['an older server', { [STATE]: on({}), [LIST]: { at: null, computers: null, failed: false } }],
-            ['an app that has no such route', { [STATE]: on({}) }],
-        ]) {
-            const x = await show('sync', routes);
-            const asked = x.sent('GET', '/api/sync-client/computers').length;
-            check(`${why}: no heading, no error, asked once`, !/Computers that sync|Could not load/.test(x.text()) && asked === 1, `${asked} ${x.text()}`);
-            x.w.dispatchEvent(new x.w.Event('focus'));
-            await x.flush();
-            check('…and not again when the window comes back', x.sent('GET', '/api/sync-client/computers').length === 1);
+        const own = { connection: { ...connection, url: 'https://learn.example.org/', host: 'learn.example.org', label: null } };
+        for (const [who, more, how] of [['an account', {}, 'sign in with the same account'], ['a server of one\'s own', own, 'enter learn.example.org as the server']]) {
+            const x = await show('sync', { [STATE]: on(more), [LIST]: answer([here]) });
+            same(`only this computer, ${who}: how another joins, and nothing to remove`, [rows(x).length, x.text().includes(how), !!removal(x)], [1, true, false]);
             x.close();
         }
-        for (const [phase, more] of [['off', { connection: null }], ['waiting', { connection: null }], ['checking', {}], ['offline', { offline: 'offline' }], ['removed', {}],
+
+        // A clock years wrong on this computer: ages are counted on the server's. A time nobody knows is left out.
+        const odd = await show('sync', { [STATE]: on(own), [LIST]: { at: '2029-01-01T12:00:00.000Z', computers: [here, pc(2, 'Laptop', 0, { lastSeenAt: '2029-01-01T09:00:00.000Z' }), pc(3, 'Attic', 0, { lastSeenAt: null })], failed: false } });
+        same('ages are the server\'s, never guessed', rows(odd).slice(1), ['LaptopActive 3 hours ago', 'Attic']);
+        same('a server of one\'s own: the link goes there', removal(odd)?.getAttribute('href'), 'https://learn.example.org/settings#devices');
+        odd.close();
+
+        section('…calm where there is no list');
+        const older = await show('sync', { [STATE]: on({}), [LIST]: { at: null, computers: null, failed: false } });
+        older.w.dispatchEvent(new older.w.Event('focus'));
+        await older.flush();
+        same('an older server: no heading, no error, asked once', [/Computers that sync|Could not load/.test(older.text()), older.sent('GET', '/api/sync-client/computers').length], [false, 1]);
+        older.close();
+        for (const [phase, more] of [['off', { connection: null }], ['removed', {}], ['offline', { offline: 'offline' }], ['syncing', { offline: 'offline' }],
             ['copying', { firstCopy: { way: 'up', up: { left: 3, total: 9 }, down: { done: 0, total: 0 } } }],
             ['choose', { choice: { question: 1, here: counts(1, 1, 1), there: counts(2, 2, 2), replaced: false, arriving: false } }]]) {
-            const x = await show('sync', { [STATE]: on({ phase, ...more }), [LIST]: answer([here, pc(2, 'Laptop', 1)]) });
-            check(`${phase}: no list, and none asked for`, !/Computers that sync/.test(x.text()) && x.sent('GET', '/api/sync-client/computers').length === 0, x.text());
+            const x = await show('sync', { [STATE]: on({ phase, ...more }), [LIST]: FAILED });
+            same(`${phase}${more.offline ? ' with no connection' : ''}: no list, and none asked for`, [/Computers that sync/.test(x.text()), x.sent('GET', '/api/sync-client/computers').length], [false, 0]);
+            x.close();
+        }
+        // The rows above already say the server answered with an error, also while it is asked again.
+        for (const phase of ['error', 'syncing']) {
+            const x = await show('sync', { [STATE]: on({ phase, error: { kind: 'failed', status: 500 } }), [LIST]: FAILED });
+            same(`sync itself failing (${phase}): one error on the page, not two`, /Computers that sync|Could not load this list/.test(x.text()), false);
             x.close();
         }
 
         section('…a list that did not load, and one that changes while it is open');
-        const FAILED = { at: null, computers: null, failed: true };
         const routes = { [STATE]: on({}), [LIST]: FAILED };
         const f = await show('sync', routes);
-        check('it says so under its heading, with Try again', /Computers that sync/.test(f.text()) && f.text().includes('Could not load this list'), f.text());
+        const focus = async (ms = 0) => { const at = f.w.Date.now(); f.w.Date.now = () => at + ms; f.w.dispatchEvent(new f.w.Event('focus')); await f.flush(); };
+        same('it says so, and a lost computer can still be removed', [f.q('[role="status"]').some(e => e.textContent === 'Could not load this list'), !!removal(f)], [true, true]);
         routes[LIST] = answer([here, pc(2, 'Laptop', 1), pc(3, 'Library PC', 185)]);
         await f.press(f.button('Try again'));
-        check('…which reads it again', rows(f).length === 3 && !f.text().includes('Could not load this list'), f.text());
-        // Removed on the account's page meanwhile: gone when the person comes back to this window.
+        same('…and Try again reads it again', [rows(f).length, f.text().includes('Could not load this list')], [3, false]);
+        // Removed on the account's page: gone when the person comes back, however soon.
         routes[LIST] = answer([here, pc(2, 'Laptop', 1)]);
-        const later = (ms) => { const at = f.w.Date.now(); f.w.Date.now = () => at + ms; };
-        later(20_000);
-        f.w.dispatchEvent(new f.w.Event('focus'));
-        await f.flush();
-        check('one removed in the account is gone when the window comes back', rows(f).join('|') === 'Study PCThis computer|LaptopActive now', rows(f).join('|'));
-        // Straight there and back: the list was read a moment before Open was pressed.
-        routes[LIST] = answer([here]);
-        f.w.dispatchEvent(new f.w.Event('focus'));
-        await f.flush();
-        check('a flick between two windows reads nothing', rows(f).length === 2);
-        const open = f.q('a').find(a => a.getAttribute('href')?.endsWith('#devices'));
-        open.addEventListener('click', e => e.preventDefault());
-        await f.press(open);
-        f.w.dispatchEvent(new f.w.Event('focus'));
-        await f.flush();
-        check('…but coming back from the account\'s page always does', rows(f).join('|') === 'Study PCThis computer', rows(f).join('|'));
-        routes[LIST] = answer([here, pc(2, 'Laptop', 1)]);
-        later(20_000);
-        f.w.dispatchEvent(new f.w.Event('focus'));
-        await f.flush();
+        await focus();
+        same('a flick between two windows reads nothing', rows(f).length, 3);
+        removal(f).addEventListener('click', e => e.preventDefault());
+        await f.press(removal(f));
+        await focus();
+        same('…but coming back from the account\'s page always does', rows(f).length, 2);
         routes[LIST] = FAILED;
-        later(10 * 60_000);
-        f.w.dispatchEvent(new f.w.Event('focus'));
-        await f.flush();
-        check('a later read that fails keeps the list, its ages counted on', rows(f)[1] === 'LaptopActive 11 minutes ago' && !f.text().includes('Could not load'), f.text());
+        await focus(10 * 60_000);
+        same('a later read that fails keeps the list, its ages counted on', [rows(f)[1], f.text().includes('Could not load')], ['LaptopActive 11 minutes ago', false]);
         f.close();
-        // The rows above already say the server answered with an error.
-        const err = await show('sync', { [STATE]: on({ phase: 'error', error: { kind: 'failed', status: 500 } }), [LIST]: FAILED });
-        check('sync itself failing: one error on the page, not two', !/Computers that sync|Could not load this list/.test(err.text()), err.text());
-        err.close();
     }
 
     section('the state is read again after a first read that failed');

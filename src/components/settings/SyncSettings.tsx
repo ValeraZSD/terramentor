@@ -240,9 +240,10 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
 
             {connected && (state.kept ?? 0) > 0 && <KeptList active={active} press={press} count={state.kept ?? 0} locale={locale} />}
 
-            {/* Not while the libraries are being joined, nor where the server cannot answer. */}
-            {connected && state.connection && !state.firstCopy && !['choose', 'copying', 'offline', 'removed'].includes(phase) && (
-                <SyncComputers key={state.connection.connectedAt} active={active} url={state.connection.url} host={host} account={!!state.connection.label} quiet={phase === 'error'} />
+            {/* Not while the libraries are being joined, nor where the server cannot answer
+                (`offline` and `error` stay set while it is asked again, the phase being `syncing`). */}
+            {connected && state.connection && !state.firstCopy && !state.offline && !['choose', 'copying', 'offline', 'removed'].includes(phase) && (
+                <SyncComputers key={state.connection.connectedAt} active={active} url={state.connection.url} host={host} account={!!state.connection.label} quiet={phase === 'error' || !!state.error} />
             )}
 
             <Modal
