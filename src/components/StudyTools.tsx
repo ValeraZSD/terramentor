@@ -22,6 +22,7 @@ import { useNumberFormat } from '../hooks/useNumberFormat';
 import { isReportedCard } from '../utils/srs';
 import { cardRows } from '../utils/covers';
 import { uiLocale } from '../utils/locale';
+import { cx, FOCUS_RING } from './ui/vocabulary';
 
 interface Props {
     nodeId: number;
@@ -654,7 +655,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                                         ones cut off, so the list could not be
                                         used to find a card. */}
                                     <div className="min-w-0 flex-1 overflow-hidden">
-                                        {picture ? <PictureRowText cards={picture} /> : <CardRowText card={card} />}
+                                        {picture ? (
+                                            <button type="button" title={t("Edit")} onClick={() => setEditingFlashcard(card)} className={cx('block w-full rounded-lg text-start', FOCUS_RING)}>
+                                                <PictureRowText cards={picture} />
+                                            </button>
+                                        ) : <CardRowText card={card} />}
                                     </div>
                                     <div className="flex items-center gap-1 flex-shrink-0 transition-opacity can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:focus-within:opacity-100">
                                         <IconButton size="sm" onClick={() => setEditingFlashcard(card)} label={t("Edit")} icon={<Pencil className="w-4 h-4" />} />
