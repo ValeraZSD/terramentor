@@ -212,7 +212,7 @@ export function photosGuide({ kept = [], tool = false, web = false, mark = false
             : 'find_photos finds the photos the learner\'s courses keep. Web search is off, so no archive on the internet is searched.');
     }
     lines.push(`${PLACE_RULE} Only a number from this turn's list, only a photo that shows what the learner asked about, at most ${PHOTOS_PER_ANSWER} in one answer. Never describe the details of a photo you were not shown as if you had seen them; when no photo shows the thing, say so.`);
-    if (mark) lines.push('When the learner asks where a part is on a photo, or to mark, circle or point at one, call mark_photo and show that photo: an answer in words alone does not show them. Call it also when you doubt the part is on the photo: it looks, and says so when the part is not there. For any other question, no marks.');
+    if (mark) lines.push('When the learner asks where a part is on a photo, or to mark, circle or point at one, call mark_photo and show that photo: an answer in words alone does not show them. Call it also when you doubt the part is on the photo: when the part is not there, the look reports that. For any other question, no marks.');
     return lines.join('\n');
 }
 
