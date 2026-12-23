@@ -240,9 +240,10 @@ export function textWidth(ctx: CanvasRenderingContext2D, font: string, text: str
 const wraps = new Map<string, readonly string[]>();
 /** Past this many the cache starts over rather than grow without end. */
 const WRAPS_MAX = 8_000;
-/** The last whole wrap of each region name: one search for a place to stand asks
- *  for the same wrap at every place it tries. */
-const wholes = new Map<string, { font: string; room: number; maxLines: number; lines: readonly string[] }>();
+/** Whole wraps of region names, by font and room: a country's room changes by a
+ *  hair on every frame of a turn, so it is counted in steps of `ROOM_STEP`. */
+const wholes = new Map<string, readonly string[]>();
+const ROOM_STEP = 4;
 
 export function createLabeller(
     ctx: CanvasRenderingContext2D,
@@ -336,11 +337,12 @@ export function createLabeller(
      * many words gets a wider block instead of a fourth line.
      */
     const wrapWhole = (name: string, room: number, maxLines: number): readonly string[] => {
-        const last = wholes.get(name);
-        if (last && last.font === font && last.room === room && last.maxLines === maxLines) return last.lines;
-        const lines = wrapWholeNow(name, room, maxLines);
+        const steps = Math.floor(room / ROOM_STEP), key = `${font}|${steps}|${maxLines}|${name}`;
+        const known = wholes.get(key);
+        if (known) return known;
+        const lines = wrapWholeNow(name, steps * ROOM_STEP, maxLines);
         if (wholes.size >= WRAPS_MAX) wholes.clear();
-        wholes.set(name, { font, room, maxLines, lines });
+        wholes.set(key, lines);
         return lines;
     };
     const wrapWholeNow = (name: string, room: number, maxLines: number): string[] => {

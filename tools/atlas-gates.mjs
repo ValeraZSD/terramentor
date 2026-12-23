@@ -1326,7 +1326,7 @@ if (names) {
     const ask = (over = {}) => ({
         id: 1, x: 200, y: 200, on: 100, facing: 1, w: 800, h: 600, turn: 0, circle: 0,
         places: () => [{ x: 200, y: 200, z: 1 }], circles: () => [], about: [], ownerAt: ownerOf(),
-        boxAt: (x, y) => ({ x0: x - 40, y0: y - 10, x1: x + 40, y1: y + 10 }), free: () => true, instant: true, ...over,
+        boxAt: (x, y) => ({ x0: x - 40, y0: y - 10, x1: x + 40, y1: y + 10 }), free: () => true, instant: true, frame: 1, ...over,
     });
     const boxOf = (s) => ({ x0: s.x - 40, y0: s.y - 10, x1: s.x + 40, y1: s.y + 10 });
     const covers = (s, c, r) => { const b = boxOf(s); return c.x > b.x0 - r && c.x < b.x1 + r && c.y > b.y0 - r && c.y < b.y1 + r; };
@@ -1369,9 +1369,10 @@ if (names) {
     // Every country looking again on every frame of a turn was most of what a drag cost.
     const turning = newNameSpots();
     let looks = 0, last = null, places = 0;
+    let tick = 0;
     const turnTo = (turn, x) => {
         let asked = false;
-        last = spotFor(turning, ask({ turn, x, instant: false, circle: 5, circles: () => marks, boxAt: (bx, by) => { asked = true; places++; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
+        last = spotFor(turning, ask({ frame: ++tick, turn, x, instant: false, circle: 5, circles: () => marks, boxAt: (bx, by) => { asked = true; places++; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
         if (asked) looks++;
     };
     for (let f = 0; f < 60; f++) turnTo(f, 200 + f * 0.2);
@@ -1392,21 +1393,23 @@ if (names) {
     check('a name that put its look off says so, and stays where it is', putOff.waiting && !putOff.moving && putOff.y === stood.y, JSON.stringify([stood, putOff]));
     check('…and one frame of a map at rest sends it to a better place', settledAt.moving && !settledAt.waiting, JSON.stringify(settledAt));
     // Forty countries drawn together would otherwise all look on the same frame.
+    // …and still take turns after a rest, when all of them have just looked.
     const crowd = newNameSpots(), perFrame = [];
-    for (let f = 0; f < 40; f++) {
+    for (let f = 0; f < 80; f++) {
         let asked = 0;
+        const settled = f === 40;
         for (let id = 1; id <= 40; id++) {
             let once = 0;
-            spotFor(crowd, ask({ id, turn: f, instant: false, ownerAt: () => id, boxAt: (bx, by) => { once ||= 1; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
+            spotFor(crowd, ask({ id, frame: f, turn: f, settled, instant: false, ownerAt: () => id, boxAt: (bx, by) => { once ||= 1; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
             asked += once;
         }
-        if (f) perFrame.push(asked);
+        if (f && !settled) perFrame.push(asked);
     }
-    check('…and many countries take turns to look while the map turns', Math.max(...perFrame) <= 10 && Math.min(...perFrame.slice(6)) > 0, perFrame.join(' '));
+    check('…and many countries take turns to look while the map turns, before and after a rest', Math.max(...perFrame) <= 10 && Math.min(...perFrame.slice(6)) > 0, perFrame.join(' '));
     // The country slides under a neighbour's name: a glance is not enough then.
     let ground = 300;
     const pushed = newNameSpots();
-    const at = (turn) => spotFor(pushed, ask({ turn, instant: false, ownerAt: (x, y) => ownerOf(ground)(x, y) }));
+    const at = (turn) => spotFor(pushed, ask({ frame: turn, turn, instant: false, ownerAt: (x, y) => ownerOf(ground)(x, y) }));
     at(0); ground = 215;
     let moved = null;
     for (let f = 1; f < 40; f++) moved = at(f);

@@ -461,6 +461,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** The one more frame the names asked for once the map holds still. */
     const settleTimer = useRef(0);
     const settledRef = useRef(false);
+    const nameFrame = useRef(0);
+    /** The camera the last frame was drawn from. */
+    const drawnFrom = useRef({ yaw: NaN, pitch: NaN, k: NaN });
     useEffect(() => () => window.clearTimeout(settleTimer.current), []);
     const lastFrame = useRef(0);
     const nameAlphaRef = useRef(new Map<number, number>());
@@ -2112,6 +2115,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         let sliding = false, waiting = false;
         const settled = settledRef.current;
         settledRef.current = false;
+        nameFrame.current++;
         window.clearTimeout(settleTimer.current);
         const circleR = circleRadius(usualCity * R * seenAt, !!tracedIn) / seenAt;
         const placesOf = (p: Placed, topics = p.topics) => topics.map(t => {
@@ -2184,11 +2188,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 },
                 boxAt: (x, y) => (boxes ??= labeller.regionBox(p.region.label, on, atRest, maxLines))(x, y),
                 free: labeller.free,
-                instant: reduceMotion, settled,
+                instant: reduceMotion, settled, frame: nameFrame.current,
             });
             if (!spot) continue;
             if (spot.moving) sliding = true;
             if (spot.waiting) waiting = true;
+            if (spot.nowhere) continue;
             const box = labeller.placeRegion(p.region.label, spot.x, spot.y, on, style, { maxLines, fits: spot.fits });
             spot.tried(!!box);
             if (box) { landNames.push({ ...box, a: alpha }); landNamed.set(p.region.id, p.region.label); }
@@ -2402,14 +2407,21 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // A cut still fading is the same: nothing may move, and the old path
         // is still going away.
         const citiesArriving = !!cityMap && cityFadeRef.current < 1;
-        const busy = moving || fading || sliding || arriving || citiesArriving || flying || !!flown?.cut;
-        stillRef.current = !busy && !waiting;
-        // A name that put its look off needs one more frame once the map holds
-        // still, not every frame until then. A film draws every frame anyway.
-        if (busy || (waiting && capture)) requestDraw();
-        else {
+        const busy = moving || fading || arriving || citiesArriving || flying || !!flown?.cut;
+        stillRef.current = !busy && !sliding && !waiting;
+        // A hand on the map brings its own frames: names slide on those, and
+        // only once it rests do they ask for more. A name that put its look off
+        // needs one frame then, not every frame until then. A film draws every
+        // frame anyway.
+        const { yaw, pitch, k } = camRef.current, from = drawnFrom.current;
+        const carried = yaw !== from.yaw || pitch !== from.pitch || k !== from.k;
+        drawnFrom.current = { yaw, pitch, k };
+        if (busy || (sliding && !carried) || ((sliding || waiting) && capture)) {
+            if (capture && waiting && !busy) settledRef.current = true;
+            requestDraw();
+        } else {
             lastFrame.current = 0;
-            if (waiting) settleTimer.current = window.setTimeout(() => { settledRef.current = true; requestDraw(); }, SETTLE_MS);
+            if (sliding || waiting) settleTimer.current = window.setTimeout(() => { settledRef.current = true; requestDraw(); }, SETTLE_MS);
         }
     };
 

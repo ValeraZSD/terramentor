@@ -735,8 +735,7 @@ console.log('\n--- the land');
     for (const [name, lay] of layouts) {
         const seeds = lay.dirs.map((u, i) => ({ id: 100 + i, u, cap: lay.caps[i] }));
         const terrain = T.buildTerrain(seeds, 6);
-        const other = T.buildTerrain(seeds, 2);
-        lay.fresh = p => other.ownerNear(p, 0.004);
+        const first = T.buildTerrain(seeds, 2), second = T.buildTerrain(seeds, 2);
 
         // THE invariant: every topic stands on its own territory. Topics are
         // placed anywhere in the unit disc of their cap (`capPoint`), rim
@@ -762,9 +761,24 @@ console.log('\n--- the land');
             return [r * Math.cos(a), r * Math.sin(a), z];
         });
         const wrong = dots.filter(p => terrain.ownerNear(p, 0.004) !== terrain.ownerAt(p)).length;
-        const order = [...dots].reverse().filter(p => terrain.ownerNear(p, 0.004) !== lay.fresh(p)).length;
-        check(`${name}: whose ground, remembered in patches, is right away from a border`, wrong <= 30 && order === 0,
-            `${wrong} of 1500 differ, ${order} depend on who asked first`);
+        check(`${name}: whose ground, remembered in patches, is right away from a border`, wrong <= 30, `${wrong} of 1500 differ`);
+        // Two points either side of a border, a fraction of a patch apart,
+        // asked in both orders: the first one asked must not answer for both.
+        const mid = (p, q) => { const m = p.map((v, i) => v + q[i]), l = Math.hypot(...m); return m.map(v => v / l); };
+        const pairs = [];
+        for (let i = 1; i < dots.length; i++) {
+            let p = dots[i - 1], q = dots[i];
+            if (Math.hypot(...p.map((v, k) => v + q[k])) < 0.1 || terrain.ownerAt(p) === terrain.ownerAt(q)) continue;
+            while (Math.hypot(...p.map((v, k) => v - q[k])) > 0.0004) {
+                const m = mid(p, q);
+                if (terrain.ownerAt(m) === terrain.ownerAt(p)) p = m; else q = m;
+            }
+            pairs.push([p, q]);
+        }
+        const asked = pairs.map(([p, q]) => [first.ownerNear(p, 0.004), first.ownerNear(q, 0.004)]);
+        const turned = pairs.map(([p, q]) => [second.ownerNear(q, 0.004), second.ownerNear(p, 0.004)].reverse());
+        const order = asked.filter((a, i) => a[0] !== turned[i][0] || a[1] !== turned[i][1]).length;
+        check(`${name}: …and does not depend on who asked first`, pairs.length > 50 && order === 0, `${order} of ${pairs.length} pairs over a border`);
 
         check(`${name}: every region has land`, terrain.territories.every(t => t.loops.length > 0),
             `${terrain.territories.filter(t => !t.loops.length).length} without a single loop`);
