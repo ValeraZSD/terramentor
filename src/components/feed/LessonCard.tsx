@@ -142,6 +142,7 @@ function EarlierParts({ card }: { card: FeedLessonCard }) {
                             className="text-[0.9375rem] sm:text-base leading-7 text-slate-700 dark:text-slate-200"
                             autoBuild={false}
                             surface="feed-lesson-read"
+                            citations={p.citations}
                         />
                     </section>
                 );
@@ -374,6 +375,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                     // missed its pre-build shows a "Build widget" button instead.
                     autoBuild={false}
                     surface="feed-lesson"
+                    citations={card.citations}
                     onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)}
                 />
             ))}

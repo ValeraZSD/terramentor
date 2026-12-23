@@ -35,7 +35,7 @@ import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalesce
 import { taskStateKey } from '../utils/taskList';
 import SettingChangeChips from './SettingChangeChips';
 import AiActions from './AiActions';
-import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto } from '../types';
+import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto, Citation } from '../types';
 import AiModelBadge from './AiModelBadge';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
@@ -1465,6 +1465,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let settledContent: string | null = null;
         let settledActions: AiAction[] | null = null;
         let settledPhotos: ChatPhoto[] | null = null;
+        let settledCitations: Citation[] | null = null;
         // The row the server stored the answer under (the terminal frame
         // carries what the turn returned, its id among it).
         let savedId: number | null = null;
@@ -1477,6 +1478,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         settledContent = evt.content;
                         settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                         settledPhotos = Array.isArray(evt.photos) ? evt.photos as ChatPhoto[] : null;
+                        settledCitations = Array.isArray(evt.citations) ? evt.citations as Citation[] : null;
                     }
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
                     break;
@@ -1538,6 +1540,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     id: assistantId, role: 'assistant', content: shown,
                     actions: rows,
                     ...(settledContent != null && settledPhotos?.length ? { photos: settledPhotos } : {}),
+                    ...(settledContent != null && settledCitations?.length ? { citations: settledCitations } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(shown);
@@ -1839,6 +1842,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let settledActions: AiAction[] | null = null;
         // …and the photos THAT text places (server/chatPhotos.js).
         let settledPhotos: ChatPhoto[] | null = null;
+        let settledCitations: Citation[] | null = null;
         // Reasoning arrived: the server keeps a failed turn that got this far
         // (its question and the trace), so its failure is read from history.
         let reasoned = false;
@@ -1858,7 +1862,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; settledPhotos = meta.photos ?? null; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; settledPhotos = meta.photos ?? null; settledCitations = meta.citations ?? null; terminal = true; stopped = !!meta.cancelled; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -1959,6 +1963,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 const settledText = settled as string | null;
                 const settledRows = settledActions as AiAction[] | null;
                 const settledPics = settledPhotos as ChatPhoto[] | null;
+                const settledCites = settledCitations as Citation[] | null;
                 const stored = !!settledText?.trim();
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant',
@@ -1971,6 +1976,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // the streamed — never one of each.
                     actions: stored && settledRows ? settledRows : (looked.length ? looked : null),
                     ...(stored && settledPics?.length ? { photos: settledPics } : {}),
+                    ...(stored && settledCites?.length ? { citations: settledCites } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(stored && settledText ? settledText : full);
@@ -2639,6 +2645,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                             autoRepair={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             autoBuild={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             surface="assistant"
+                                                            citations={m.citations}
                                                             messageId={savedMessageId(m.id)}
                                                             onRepaired={repairHandlerFor(m.id)}
                                                         />

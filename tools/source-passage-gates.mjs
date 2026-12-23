@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+// tools/source-passage-gates.mjs — a source opens at the words a sentence rests on.
+//
+// Run:  node tools/source-passage-gates.mjs
+//
+// A Sources line used to name a file and leave the reader to find the sentence
+// in it. An answer and a lesson now keep, for each sentence a source supports,
+// where the supporting words stand and the words (server/passageLinks.js), and
+// the number after that sentence opens the text there. What must hold:
+//
+//   1. the words marked are the words that support the sentence, or none are:
+//      a link to the wrong passage is worse than one that says it found none;
+//   2. a document changed, read again or deleted since is said to be so, with
+//      the words the answer was written from, never a mark on other words;
+//   3. page, slide and minute are the ones the words stand on;
+//   4. the numbers are not text: no code, formula, streamed or older answer
+//      gains one, and a quotation of a lesson leaves them out;
+//   5. an answer stored before all this is drawn exactly as it was.
+//
+// A scratch library, the real endpoint on loopback, the real components in
+// jsdom. No model and no network.
+
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..');
+
+const scratch = mkdtempSync(join(tmpdir(), 'source-passage-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+process.env.HOST = '127.0.0.1';
+delete process.env.AUTH_ALLOW_OPEN_REMOTE;
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const section = (name) => console.log(`\n${name}`);
+
+const B = new URL('../server/', import.meta.url).href;
+const { default: db, DB_PATH } = await import(B + 'database.js');
+if (!DB_PATH.startsWith(scratch)) { console.error(`refusing: the library is ${DB_PATH}, not the scratch one`); process.exit(2); }
+const { createApp } = await import(B + 'app.js');
+const { resolveCitations } = await import(B + 'citations.js');
+const { locateSupport } = await import(B + 'citedPassages.js');
+const { citationsFor, readCitations } = await import(B + 'passageLinks.js');
+
+// ---------------------------------------------------------------------------
+section('which words of a source support a sentence');
+const at = (text, cited) => { const r = locateSupport(text, cited); return r && text.slice(r.start, r.end); };
+const LABEL = 'Metformin is not recommended below an eGFR of 45. It is contraindicated below an eGFR of 30.\nThe usual dose is 500 mg twice a day. In the study 15 mg was given once.';
+check('copied words are found, and shown as the whole sentence they stand in',
+    at(LABEL, { sentence: 'Stop it.', quote: 'contraindicated below an eGFR of 30' }) === 'It is contraindicated below an eGFR of 30.');
+check('a line the page broke and a hyphen at its end do not hide them',
+    at('Wash your hands be-\nfore and after\ntouching a patient.', { quote: 'before and after touching a patient' })?.startsWith('Wash'));
+check('1.5 mg is not found in 15 mg', locateSupport(LABEL, { sentence: 'Give 1.5 mg.', quote: '1.5 mg was given once' })?.how !== 'quote');
+check('with no copied words, the sentence that shares the telling words and the number',
+    at(LABEL, { sentence: 'You take 500 mg of metformin twice a day as the usual dose.' }) === 'The usual dose is 500 mg twice a day.');
+check('a sentence the source does not support marks nothing', locateSupport(LABEL, { sentence: 'Volcanoes form where plates pull apart.' }) === null);
+check('two shared words are not support', locateSupport(LABEL, { sentence: 'In the study metformin 15 patients lost weight and slept longer than the others did.' }) === null);
+check('words the source never said, and a sentence it does not support: nothing',
+    locateSupport(LABEL, { sentence: 'Watch for sore legs.', quote: 'watch for tired legs' }) === null);
+const TABLE = 'Disinfection\n\nAgent\n\nContact time\n\nChlorine 1000 ppm\n\n10 minutes\n\nAlcohol 70%\n\n30 seconds';
+check('a table cell is shown with its row, not alone',
+    /Chlorine 1000 ppm[\s\S]*10 minutes/.test(at(TABLE, { sentence: 'Leave chlorine on for ten minutes.', quote: 'Chlorine 1000 ppm 10 minutes' }) ?? ''));
+check('a script written without spaces', at('富士山は日本で最も高い山である。標高は三七七六メートル。', { quote: '日本で最も高い山' }) === '富士山は日本で最も高い山である。');
+
+// ---------------------------------------------------------------------------
+section('what is kept with an answer');
+const addDoc = (title, content, { type = 'text', hash = null, url = null } = {}) => {
+    const id = Number(db.prepare('INSERT INTO documents (title, original_filename, content, file_type, file_hash) VALUES (?, ?, ?, ?, ?)')
+        .run(title, `${title}.txt`, content, type, hash).lastInsertRowid);
+    if (url) db.prepare('INSERT INTO document_addresses (document_id, url) VALUES (?, ?)').run(id, url);
+    return { id, uuid: db.prepare('SELECT uuid FROM documents WHERE id = ?').get(id).uuid, title, content };
+};
+const PDF = 'Hand hygiene saves lives. Rub for 20 seconds.\n-- 1 of 3 --\n\nAfter a needlestick, let the wound bleed and rinse it. Report it within one hour.\n-- 2 of 3 --\n\nThe last page.\n-- 3 of 3 --';
+const pdf = addDoc('Ward handbook', PDF, { type: 'pdf', hash: 'a'.repeat(64) });
+const label = addDoc('Metformin label', LABEL);
+const deck = addDoc('Light reactions', '## Slide 1\n\nPhotosynthesis\n\n## Slide 2\n\nWater is split in photosystem II.\nNotes: say this slowly');
+const video = addDoc('Caffeine', '# Caffeine\n\n[0:00] Coffee is popular.\n[2:15] Caffeine blocks adenosine receptors.\n[1:02:03] Thanks for watching.', { url: 'https://www.youtube.com/watch?v=abc123' });
+const page = addDoc('Dikes', '# Dikes\n\nA dike keeps the water out of the land.', { url: 'https://example.org/dikes' });
+const docs = [pdf, label, deck, video, page];
+const itemOf = (d) => ({ title: d.title, documentId: d.id, from: 0, to: d.content.length, content: d.content });
+const cite = (answer, items) => {
+    const r = resolveCitations(answer, items.map((i, n) => ({ n: n + 1, title: i.title, url: i.url })), items.map(i => i.content));
+    return { text: r.text, citations: citationsFor(r.marks, items) };
+};
+const wrong = cite('Stop below 30. [[src:1 "contraindicated below an eGFR of 30"]]', [itemOf(pdf), itemOf(label)]);
+check('the right words under the wrong number name the source they stand in',
+    wrong.citations[0]?.doc === label.uuid && wrong.text.endsWith('Sources: Metformin label'), JSON.stringify(wrong));
+const kept = cite('Rinse it and report it within the hour. [[src:1 "Report it within one hour"]]', [itemOf(pdf)]).citations[0];
+check('the place kept is where the words stand in the document', PDF.slice(kept.from, kept.to) === kept.text && kept.text === 'Report it within one hour.', JSON.stringify(kept));
+const lost = cite('Watch for sore legs. [[src:1 "watch for tired legs"]]', [itemOf(label)]).citations[0];
+check('words that were not found keep the part the model read, and no words', lost && !('text' in lost) && lost.from === 0 && lost.to === LABEL.length, JSON.stringify(lost));
+check('a citation of nothing offered is not kept', cite('So it is. [[src:9 "anything at all here"]]', [itemOf(pdf)]).citations.length === 0);
+check('a message with no citations, or a broken column, reads as none', [null, '', '[]', '{', '{"a":1}'].every(v => readCitations(v) === null));
+
+// ---------------------------------------------------------------------------
+section('the endpoint: found, part, changed, missing');
+const server = createApp().listen(0, '127.0.0.1');
+await new Promise(r => server.once('listening', r));
+const base = `http://127.0.0.1:${server.address().port}/api`;
+const open = async (body) => {
+    const r = await fetch(`${base}/documents/passage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { http: r.status, ...(await r.json()) };
+};
+const words = (p) => p.content?.slice(p.start, p.end);
+const found = await open(kept);
+check('found: the text comes back with the words at start to end', found.status === 'found' && words(found) === kept.text);
+check('...on the page they stand on, with the file one press away', found.page === 2 && found.original === true, JSON.stringify({ page: found.page, original: found.original }));
+const part = await open(lost);
+check('part: no words are claimed', part.status === 'part' && part.start === part.end);
+const secs = async (d, text) => (await open({ doc: d.uuid, from: d.content.indexOf(text), text })).address;
+const atMinute = await secs(video, 'Caffeine blocks adenosine receptors.');
+check('a video opens at the minute the words are said', atMinute.seconds === 135 && new URL(atMinute.url).searchParams.get('t') === '135s' && new URL(atMinute.url).searchParams.get('v') === 'abc123', JSON.stringify(atMinute));
+check('...past the hour too', (await secs(video, 'Thanks for watching.')).seconds === 3723);
+check('a web page has its address and no minute', JSON.stringify(await secs(page, 'A dike keeps the water')) === '{"url":"https://example.org/dikes","seconds":null}');
+check('a file has no address', found.address === null);
+
+const setText = (d, text) => db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(text, d.id);
+setText(pdf, `A new first line.\n\n${PDF}`);
+const moved = await open(kept);
+check('words that moved are found where they stand now', moved.status === 'found' && words(moved) === kept.text && moved.start !== kept.from);
+setText(pdf, PDF.replace('within one hour', 'within two hours'));
+const changed = await open(kept);
+check('changed: words no longer in the file are not marked on others', changed.status === 'changed' && changed.start === changed.end, JSON.stringify({ s: changed.status, w: words(changed) }));
+setText(pdf, PDF);
+const dose = addDoc('Doses', 'Adults\n\n5 mg twice a day.\n\nChildren: ask first.');
+setText(dose, 'All adults\n\n15 mg twice a day.\n\nChildren: ask first.');
+check('a dose changed from 5 to 15 mg is changed, never found inside the new number', (await open({ doc: dose.uuid, from: 8, text: '5 mg twice a day.' })).status === 'changed');
+const long = 'Filler sentence for a long book. '.repeat(24_000);
+const book = addDoc('Long book', `${long}The answer is on this line.\n${long}`);
+const deep = await open({ doc: book.uuid, from: long.length, text: 'The answer is on this line.' });
+check('a very long text comes as the part around its words, and says so', deep.status === 'found' && words(deep) === 'The answer is on this line.' && deep.cutBefore && deep.cutAfter && deep.content.length < 250_000, String(deep.content?.length));
+check('missing: a document that is not here is an answer, not an error', (({ http, status }) => http === 200 && status === 'missing')(await open({ doc: 'no-such-document', from: 0, text: 'x' })));
+check('a request that names no document is refused', (await open({ from: 0 })).http === 400 && (await open({ doc: pdf.uuid, from: -1 })).http === 400 && (await open({ doc: pdf.uuid, text: 'x'.repeat(2001) })).http === 400);
+
+// ---------------------------------------------------------------------------
+// The client half: the real components, their calls answered by the endpoint.
+const { JSDOM } = require('jsdom');
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
+const { window } = dom;
+for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Text', 'Event', 'MouseEvent', 'KeyboardEvent', 'FocusEvent',
+    'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'DOMParser', 'XMLSerializer', 'localStorage', 'MutationObserver', 'history', 'location']) {
+    try { globalThis[k] = window[k]; }
+    catch { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); }
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia = (q) => ({ matches: q === '(pointer: fine)', media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+globalThis.matchMedia = window.matchMedia;
+globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+globalThis.IntersectionObserver = window.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } };
+window.HTMLElement.prototype.scrollIntoView = function () { };
+const consoleError = console.error;
+console.error = (...a) => { if (!/not wrapped in act|inside a test was not wrapped/.test(String(a[0]))) consoleError(...a); };
+globalThis.__api = {
+    openPassage: (c) => open({ doc: c.doc, from: c.from ?? 0, text: c.text ?? '' }),
+    documentOriginalUrl: (id) => `/api/documents/${id}/original`,
+    citedDocuments: async (entries) => (await fetch(`${base}/documents/cited?${new URLSearchParams(entries.map(e => ['entry', e]))}`)).json(),
+};
+
+const cache = join(root, 'node_modules', '.cache');
+mkdirSync(cache, { recursive: true });
+const outfile = join(cache, `source-passage-${process.pid}.cjs`);
+await require('esbuild').build({
+    stdin: {
+        contents: `
+            import * as React from 'react';
+            import '../src/i18n';
+            import { createRoot } from 'react-dom/client';
+            import Markdown from '../src/components/Markdown';
+            import { placeCiteMarks } from '../src/utils/citeMarks';
+            import * as passage from '../src/utils/passageText';
+            import * as selection from '../src/utils/lessonSelection';
+            globalThis.__m = { placeCiteMarks, ...passage, selection };
+            globalThis.__act = React.act;
+            globalThis.__mount = (props) => {
+                const host = document.createElement('div');
+                document.getElementById('root').appendChild(host);
+                const r = createRoot(host);
+                React.act(() => { r.render(React.createElement(Markdown, props)); });
+                return { host, unmount: () => { React.act(() => r.unmount()); host.remove(); } };
+            };
+        `,
+        resolveDir: here, loader: 'tsx',
+    },
+    bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic', outfile, logLevel: 'error',
+    define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+    loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty', '.svg': 'dataurl' },
+    external: ['vega-embed', 'vega', 'vega-lite', 'mermaid', 'p5', 'smiles-drawer', '@observablehq/plot'],
+    plugins: [{
+        name: 'stubs',
+        setup(b) {
+            b.onResolve({ filter: /\/api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
+            b.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
+                contents: 'export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => "0123456789abcdef";',
+                loader: 'js',
+            }));
+            b.onResolve({ filter: /^\.\/(visuals\/VisualBlock|drills\/DrillLauncher)$/ }, () => ({ path: 'blocks', namespace: 'stub' }));
+            b.onLoad({ filter: /^blocks$/, namespace: 'stub' }, () => ({ contents: 'export default function Block(){return null;} export function DrillLauncher(){return null;}', loader: 'js' }));
+        },
+    }],
+});
+process.on('exit', () => { try { rmSync(outfile, { force: true }); } catch { /* still loaded */ } });
+require(outfile);
+const { placeCiteMarks, layOutPassage, atWords } = globalThis.__m;
+const act = globalThis.__act, mount = globalThis.__mount;
+
+section('where the numbers stand');
+// The private characters as [n], n the citation's place in the list.
+const shown = (text, list) => placeCiteMarks(text, list).replace(/[\u{10F000}-\u{10F0FF}]/gu, c => `[${c.codePointAt(0) - 0x10F000}]`);
+const c = (near, entry = 0) => ({ near, entry, doc: 'x', from: 0, to: 1 });
+check('after the sentence and its full stop', shown('It is so. And more.', [c('It is so')]) === 'It is so.[0] And more.');
+check('inside closing bold, so the bold still closes', shown('**It is so.** And more.', [c('**It is so.**')]) === '**It is so.[0]** And more.');
+check('the same words twice: each gets its own', shown('Take 5 mg daily. No. Take 5 mg daily.', [c('Take 5 mg daily.'), c('Take 5 mg daily.')]) === 'Take 5 mg daily.[0] No. Take 5 mg daily.[1]');
+check('two sources of one sentence stand together', shown('Take 5 mg daily.', [c('Take 5 mg daily.', 0), c('Take 5 mg daily.', 1)]) === 'Take 5 mg daily.[0][1]');
+check('words only in a code block get none', shown('```\nlet x = 1 here\n```\nText.', [c('let x = 1 here')]) === '```\nlet x = 1 here\n```\nText.');
+check('words not in this text get none', shown('Edited since.', [c('It was so.')]) === 'Edited since.');
+check('a text without citations is returned as it was', placeCiteMarks('It is so.', null) === 'It is so.');
+
+section('the text as it is read');
+const laid = (d, text) => { const i = d.content.indexOf(text); return layOutPassage(d.content, i, i + text.length); };
+const markedOf = (l) => l.blocks.flatMap(b => (b.runs ?? []).filter(r => r.marked).map(r => r.text)).join('');
+const onPage = laid(pdf, 'Report it within one hour.');
+check('a PDF: page names in place of its marks, the words on the right one', onPage.unit === 'page' && onPage.n === 2 && markedOf(onPage) === 'Report it within one hour.' && !JSON.stringify(onPage.blocks).includes('-- 2 of 3 --'), JSON.stringify(onPage));
+const onSlide = laid(deck, 'Water is split in photosystem II.');
+check('a deck: slide 2', onSlide.unit === 'slide' && onSlide.n === 2 && markedOf(onSlide) === 'Water is split in photosystem II.' && !JSON.stringify(onSlide.blocks).includes('##'));
+const said = laid(video, 'Caffeine blocks adenosine receptors.');
+check('a video: the line has its time beside it', said.blocks.some(b => b.time === '2:15' && b.runs.some(r => r.marked)));
+const wrapped = 'The usual starting dose of the medicine is five\nhundred milligrams, taken twice a day with meals.\n-- 1 of 1 --';
+const re = layOutPassage(wrapped, wrapped.indexOf('five'), wrapped.indexOf(', taken'));
+check('a PDF\'s line breaks are read as spaces, the mark still on its words', markedOf(re) === 'five hundred milligrams' && re.blocks.some(b => b.runs?.map(r => r.text).join('').includes('five hundred milligrams, taken twice')));
+check('a web link names the words, short ones whole', atWords('https://a.org/p', 'at most 2 g, a week') === 'https://a.org/p#:~:text=at%20most%202%20g%2C%20a%20week');
+const longLink = atWords('https://a.org/p', 'one two three four five six seven eight nine ten eleven twelve thirteen-b');
+check('...long ones by their two ends', longLink === 'https://a.org/p#:~:text=one%20two%20three%20four%20five,nine%20ten%20eleven%20twelve%20thirteen%2Db', longLink);
+
+section('on the screen: the number, and what it opens');
+const settle = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 15)); });
+const numbers = (el) => [...el.querySelectorAll('[data-cite]')].map(e => e.textContent.replace(/\u2060/g, ''));
+const dialog = () => document.querySelector('[role="dialog"]');
+const press = async (el) => { await act(async () => { el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); }); await settle(); };
+const close = async () => { await act(async () => { document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }); await settle(); };
+const two = cite('Rinse it and report it within the hour. [[src:1 "Report it within one hour"]] Stop below 30. [[src:2 "contraindicated below an eGFR of 30"]]', [itemOf(pdf), itemOf(label)]);
+{
+    const m = mount({ content: two.text, citations: two.citations }); await settle();
+    check('each cited sentence has its source\'s number', numbers(m.host).join() === '1,2', numbers(m.host).join());
+    const chips = [...m.host.querySelectorAll('[data-sources] button')];
+    check('...the same number its chip has', chips.map(b => b.textContent.trim()).join('|') === '1Ward handbook|2Metformin label', chips.map(b => b.textContent).join('|'));
+    await press(m.host.querySelector('[data-cite] button'));
+    check('a press opens the source at the words, marked', dialog()?.querySelector('mark')?.textContent === 'Report it within one hour.', dialog()?.textContent.slice(0, 200));
+    check('...names the page and leads to the file at that page', /Page 2/.test(dialog()?.querySelector('p')?.textContent ?? '') && dialog()?.querySelector('a[href$="#page=2"]') != null);
+    await close();
+    check('Escape closes it', dialog() == null);
+    await press(chips[1]);
+    check('the chip opens its source at the first of its sentences', dialog()?.querySelector('mark')?.textContent === 'It is contraindicated below an eGFR of 30.');
+    await close(); m.unmount();
+}
+{
+    const m = mount({ content: two.text, citations: two.citations, streaming: true }); await settle();
+    check('an answer still arriving has no numbers', numbers(m.host).length === 0); m.unmount();
+}
+{
+    const m = mount({ content: two.text }), n = mount({ content: two.text, citations: null }); await settle();
+    check('an answer stored before this has none, and its PDF still opens as the file', numbers(m.host).length === 0 && !!m.host.querySelector('[data-sources] a[href*="/original"]') && m.host.innerHTML === n.host.innerHTML, m.host.innerHTML);
+    m.unmount(); n.unmount();
+}
+{
+    const text = 'Use `let a = 1` and $E = mc^2$ here.\n\n```js\nlet a = 1\n```';
+    const m = mount({ content: text, citations: [c('Use `let a'), c('$E = mc'), c('here.')] }); await settle();
+    check('code and formulas gain no number and no stray character', numbers(m.host).length === 1 && !/[\u{10F000}-\u{10F0FF}]/u.test(m.host.innerHTML) && m.host.querySelector('code').textContent === 'let a = 1', m.host.innerHTML.slice(0, 400));
+    m.unmount();
+}
+{
+    const m = mount({ content: 'A <cite-mark index="0"></cite-mark> tag typed in the text.', citations: [c('nowhere in it')] }); await settle();
+    check('a text cannot write a number itself', numbers(m.host).length === 0); m.unmount();
+}
+const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handbook') => {
+    const m = mount({ content, citations: [{ ...citation, near: 'It is so.', entry: 0 }] }); await settle();
+    const b = m.host.querySelector('[data-cite] button');
+    if (b) await press(b);
+    const d = dialog();
+    const out = { text: d?.textContent ?? '', mark: d?.querySelector('mark')?.textContent ?? null, quote: d?.querySelector('blockquote')?.textContent ?? null, links: [...(d?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href')) };
+    await close(); m.unmount(); return out;
+};
+{
+    const p = await says({ doc: label.uuid, from: 0, to: LABEL.length });
+    check('words not found: it says so and marks none', /weren't found/.test(p.text) && p.mark === null && p.quote === null, p.text.slice(0, 160));
+    setText(pdf, PDF.replace('within one hour', 'within two hours'));
+    const ch = await says(kept); setText(pdf, PDF);
+    check('a changed file: it says so, shows the words the answer used, marks none', /has changed since/.test(ch.text) && ch.quote === kept.text && ch.mark === null, ch.text.slice(0, 160));
+    const gone = await says({ ...kept, doc: 'deleted-since' });
+    check('a deleted file: it says so and still shows the words', /no longer in your library/.test(gone.text) && gone.quote === kept.text && gone.links.length === 0, gone.text.slice(0, 160));
+    const v = await says({ doc: video.uuid, from: video.content.indexOf('Caffeine blocks'), to: 0, text: 'Caffeine blocks adenosine receptors.' });
+    check('a video: "Watch from 2:15", at that second', /Watch from 2:15/.test(v.text) && v.links.some(h => /[?&]t=135s/.test(h)), JSON.stringify(v.links));
+    const w = await says({ url: 'https://example.org/bones', text: 'An adult has 206 bones.' }, 'It is so.\n\n---\nSources: [Bones](https://example.org/bones)');
+    check('a web page: the words, and the page at them', w.quote === 'An adult has 206 bones.' && w.links[0] === 'https://example.org/bones#:~:text=An%20adult%20has%20206%20bones.', JSON.stringify(w.links));
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+await new Promise(r => { server.close(r); server.closeAllConnections?.(); });
+db.close();
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the WAL */ }
+process.exit(fail ? 1 : 0);

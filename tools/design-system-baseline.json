@@ -267,10 +267,6 @@
   "hex": 1,
   "tiny": 1
  },
- "src/components/SourceList.tsx": {
-  "raw": 4,
-  "dark": 2
- },
  "src/components/StatusBadge.tsx": {
   "raw": 7,
   "dark": 5
