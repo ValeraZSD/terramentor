@@ -131,6 +131,7 @@ export function feedCardActivity(kind: string): StudyActivity | null {
             return 'reading';
         case 'question':
         case 'recall':
+        case 'reask':
             return 'questions';
         case 'flashcard':
             return 'cards';
