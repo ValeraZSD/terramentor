@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next';
 import { headStartConsequence } from './feed/HeadStartBanner';
 import ContinueCreationCard from './creation/ContinueCreationOffer';
 import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
+import { fromDevice } from '../offline/fromDevice';
 
 /**
  * A course's page: the one thing to do next, how it is going under it, then
@@ -85,7 +86,7 @@ export default function StudyDashboard() {
     const unloaded = !dashboard && loadError != null;
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
-    useReloadOnReturn(unloaded, () => setAttempt(n => n + 1), asking);
+    useReloadOnReturn(unloaded || fromDevice(dashboard), () => setAttempt(n => n + 1), asking);
 
     const handleRefresh = async () => {
         if (!currentProjectId) return;

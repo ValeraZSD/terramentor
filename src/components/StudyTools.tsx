@@ -11,6 +11,7 @@ import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
 import { Button, IconButton } from './ui/Button';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
+import { fromDevice } from '../offline/fromDevice';
 import { Field, TextInput, Select } from './ui/Field';
 import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -149,16 +150,21 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     const writes = useRef<Record<ListKind, number>>({ questions: 0, cards: 0 });
     /** Each list's failure, for its reason; null while the list is good. */
     const [failed, setFailed] = useState<Record<ListKind, unknown>>({ questions: null, cards: null });
+    /** A list on screen is a downloaded course's. */
+    const fromHere = useRef<Record<ListKind, boolean>>({ questions: false, cards: false });
     const readList = async (kind: ListKind) => {
         for (let attempt = 0; attempt < 3; attempt++) {
             const read = ++latestRead.current[kind];
             const revision = writes.current[kind];
             try {
-                const data = kind === 'questions' ? await api.getQuizzes(nodeId) : await cardsAsRated(() => api.getFlashcards(nodeId));
+                let here = false;
+                const noted = <T,>(read: T): T => { here = fromDevice(read); return read; };
+                const data = kind === 'questions' ? noted(await api.getQuizzes(nodeId)) : await cardsAsRated(async () => noted(await api.getFlashcards(nodeId)));
                 if (latestRead.current[kind] !== read) return;
                 if (writes.current[kind] !== revision) continue;
                 if (kind === 'questions') setQuizzes(data as Quiz[]);
                 else setFlashcards(data as Flashcard[]);
+                fromHere.current[kind] = here;
                 setFailed(prev => ({ ...prev, [kind]: null }));
                 return;
             } catch (error) {
@@ -180,7 +186,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         await Promise.all(kinds.map(readList));
     };
     // A list the computer never answered for comes back by itself with it.
-    useReloadOnReturn(failed.questions != null || failed.cards != null, () => loadData());
+    useReloadOnReturn(failed.questions != null || failed.cards != null || fromHere.current.questions || fromHere.current.cards, () => loadData());
     const loadFirst = async () => {
         setLoading(true);
         await loadData();
