@@ -637,6 +637,16 @@ const finish = async (doc) => { for (let i = 0; i < 6 && !text(doc.body).include
     await click(sounds[2]?.[0]);
     check('a sound played in one row stops the one playing in another', first === 1 && on.size === 1, `${first}, then ${on.size} playing`);
     Object.assign(window.HTMLMediaElement.prototype, { play, pause });
+    // The photo opens over the list, under the card's answer, and leaves the list as it was.
+    const open = () => $$(doc, '[role="dialog"]');
+    await click(pics[0]?.closest('button'));
+    const viewer = open().find(d => !d.querySelector('li'));
+    // The answer as its row shows it: the saved reply carries the card's text.
+    const row = pics[0]?.closest('li');
+    const answer = row && text(row).match(/Answer \d/)?.[0];
+    check('a photo in the list opens under the answer of its card', !!viewer && !!answer && text(viewer).includes(answer) && text(viewer).includes('A. Author'), `${open().length} open, ${text(viewer ?? doc.body).slice(0, 120)}`);
+    await key('Escape');
+    check('Escape closes the photo and keeps the list', open().length === 1 && !!open()[0].querySelector('li'), `${open().length} open`);
     m.unmount();
 }
 /** Every card in every list: its question and the answers beside it. */
