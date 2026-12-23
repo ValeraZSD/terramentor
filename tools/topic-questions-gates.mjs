@@ -218,6 +218,17 @@ console.log('--- a set being written: how far it is, also after leaving and comi
     await flush();
     check('...until it is over', !/Written: /.test(text(m)) && !button(m.el, 'More questions')?.disabled, text(m).slice(0, 200));
     m.unmount();
+    // Joined, then cancelled in the task bar: this panel did not start it, and the bar says it.
+    let fail;
+    holdQuestions = new Promise((_, no) => { fail = no; });
+    toasts.length = 0;
+    m = globalThis.__mount({ nodeId: 5, topicTitle: 'Optics' });
+    await flush();
+    const before = reads.questions;
+    await act(async () => { fail(Object.assign(new Error('Generation was cancelled.'), { cancelled: true })); });
+    await flush();
+    check('a joined set that is cancelled shows no error here, and the list is read again', toasts.length === 0 && reads.questions === before + 1 && !/Written: |Starting/.test(text(m)) && !button(m.el, 'More questions')?.disabled, JSON.stringify([toasts, reads.questions - before]));
+    m.unmount();
     globalThis.__store.aiTasks = [];
     holdQuestions = null;
     generated.length = 0;

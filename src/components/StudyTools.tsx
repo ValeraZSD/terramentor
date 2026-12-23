@@ -218,8 +218,9 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
             // A detach (node switch / unmount) isn't a failure — the task keeps
             // running in the dock.
             if (controller.signal.aborted) { /* detached */ }
-            // Over by the time it was joined: the list has them.
-            else if (join && error.code === 'not_writing') await loadData('questions');
+            // Over by the time it was joined, or it ended without a set: the list
+            // has what there is, and the task bar says how the run went.
+            else if (join) await loadData('questions');
             else addToast('error', t("Could not generate questions"), error.message);
         } finally {
             if (genAbortRef.current === controller) genAbortRef.current = null;
