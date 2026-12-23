@@ -2448,10 +2448,12 @@ export const api = {
     },
 
     // Unified Search
-    search: (query: string, options?: { projectId?: number; limit?: number }) => {
+    search: (query: string, options?: { projectId?: number; limit?: number; lang?: string }) => {
         const params = new URLSearchParams({ q: query });
         if (options?.projectId) params.set('projectId', String(options.projectId));
         if (options?.limit) params.set('limit', String(options.limit));
+        // The UI language: settings are matched by their names in it and in English.
+        if (options?.lang) params.set('lang', options.lang);
         return request<SearchResults>(`/search?${params}`);
     },
 
@@ -2618,7 +2620,7 @@ export const api = {
 
     consumeFeedCard: (payload: {
         key: string;
-        kind: 'lesson' | 'question' | 'recall';
+        kind: 'lesson' | 'question' | 'recall' | 'reask';
         feedItemId?: number | null;
         nodeId?: number;
         result?: FeedConsumeResult;
