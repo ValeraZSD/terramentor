@@ -339,7 +339,7 @@
             case 'message':
                 return mount(header(), h('p', { class: 'notice', tabindex: -1, 'data-autofocus': '' }, state.message || ''));
             case 'grading':
-                return mount(header(), h('p', { class: 'muted loading', tabindex: -1, 'data-autofocus': '' }, t('Checking every answer…')));
+                return mount(header(), h('p', { class: 'muted loading', tabindex: -1, 'data-autofocus': '' }, t('Checking the answer…')));
             case 'result':
                 mount(...resultScreen(), error);
                 break;

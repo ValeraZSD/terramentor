@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Tag, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api } from '../../api';
 import type { ChatAttachment } from '../../types';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -11,15 +11,20 @@ import { useTapGuard } from '../../hooks/useTapGuard';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { motionReduced } from '../../utils/accessibility';
 import { inlineArrow, isRtl } from '../../utils/direction';
-import { IconButton, IconLink } from '../ui/Button';
+import { Button, IconButton, IconLink } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
 import OwnLine from '../ui/OwnLine';
 import MarkedImage, { type ImageMark } from './MarkedImage';
+import type { PhotoMark } from '../../utils/photoMarks';
 import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } from './albumSwipe';
 import {
     blackAt, closesOn, DOUBLE_TAP_MS, DOUBLE_TAP_PX, FITTED, GLIDE_MS, maxZoom, overThumb, settleZoom, tapZoom, ZOOMED_FROM, zoomAt,
     type Place, type Zoom,
 } from './viewerMotion';
+
+/** The marks switch while they show: the marks' own yellow (PhotoMarks' core). The
+ *  `!` holds it over the outline's own colours, as `ComeBackToggle` does its amber. */
+const MARKS_ON = '!border-yellow-400 !text-yellow-200';
 
 /**
  * The pictures of one message, as large as the screen allows (never past their
@@ -57,7 +62,9 @@ import {
  * The same view opens a lesson's photos (`TopicPhoto.tsx`) and an answer's
  * (`ChatPhoto.tsx`): a photo has no file to download (its original is on the
  * archive's page). Its name and its credit are written under it, the one place
- * the app writes the credit.
+ * the app writes the credit. A lesson photo a model marked shows its
+ * marks, and one button along the top takes them off and puts them back (to
+ * see what is under a mark, or to find the parts alone).
  */
 export interface ViewerPicture {
     key: string | number;
@@ -72,6 +79,10 @@ export interface ViewerPicture {
     footer?: ReactNode;
     /** The parts an answer marked on it. */
     marks?: ImageMark[] | null;
+    /** A lesson photo's marks, drawn over it (`PhotoMarks`). */
+    photoMarks?: PhotoMark[] | null;
+    /** The picture's text for a screen reader; else its name. */
+    alt?: string;
 }
 
 /** A message's pictures, as the viewer shows them. */
@@ -192,6 +203,9 @@ function Viewer({ items, start, albumLabel, onClose }: {
     /** A tap waits for its second one; anything else asked for meanwhile ends the wait. */
     const forgetTap = useCallback(() => { if (tap.current?.timer) clearTimeout(tap.current.timer); tap.current = null; }, []);
     useEffect(() => forgetTap, [forgetTap]);
+    // One switch for the whole album: a learner who took the marks off to
+    // look for the parts alone keeps them off on the next photo.
+    const [marksShown, setMarksShown] = useState(true);
     const go = useCallback((next: number) => {
         forgetTap();
         setView(v => {
@@ -695,6 +709,21 @@ function Viewer({ items, start, albumLabel, onClose }: {
                                 ? many && <span className="sr-only">{current.name}</span>
                                 : <h2 id={titleId} className={cx('truncate', many ? 'text-xs text-white/75' : 'text-sm font-medium')} title={current.name}><OwnLine>{current.name}</OwnLine></h2>}
                         </div>
+                        {/* A switch with its word: a bare tag icon told
+                            nobody what it did. Pressed, it takes the marks'
+                            own yellow, so it reads as the thing it shows.
+                            Over a zoomed photo, which may be white, it is dark. */}
+                        {!!current.photoMarks?.length && (
+                            <Button
+                                aria-pressed={marksShown}
+                                title={t("Show marks on the photo")}
+                                className={cx(marksShown && MARKS_ON, zoomed ? '!bg-slate-900/85' : marksShown && '!bg-yellow-400/15')}
+                                icon={<Tag className="w-4 h-4" aria-hidden="true" />}
+                                onClick={() => setMarksShown(v => !v)}
+                            >
+                                {t("Marks")}
+                            </Button>
+                        )}
                         {current.download && (
                             <IconLink
                                 href={current.src}
@@ -764,10 +793,11 @@ function Viewer({ items, start, albumLabel, onClose }: {
                                             >
                                                 <MarkedImage
                                                     src={a.src}
-                                                    alt={a.name}
+                                                    alt={a.alt || a.name}
                                                     width={a.width}
                                                     height={a.height}
                                                     marks={a.marks}
+                                                    photoMarks={marksShown ? a.photoMarks : null}
                                                     maxWidth="calc(100vw - 2rem - 2 * var(--side) - var(--safe-left) - var(--safe-right))"
                                                     maxHeight={maxHeight}
                                                     className="rounded-lg select-none"

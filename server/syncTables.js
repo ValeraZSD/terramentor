@@ -129,6 +129,8 @@ const TABLE_LIST = [
     ['vec_nodes', { class: 'index' }],
 
     ['activity_log', { class: 'device' }],
+    // The screen teacher's past sessions on this computer, with what each cost on its key.
+    ['live_sessions', { class: 'device' }],
     ['auth_devices', { class: 'device' }],
     ['auth_sessions', { class: 'device' }],
     ['staged_documents', { class: 'device' }],
@@ -162,6 +164,9 @@ const TABLE_LIST = [
     // Which stored files the master holds too, and which stay on this
     // computer (server/syncFiles.js).
     ['sync_files', { class: 'device' }],
+    // Files whose last row a sync removed, until they are deleted
+    // (server/syncFreed.js).
+    ['sync_unnamed', { class: 'device' }],
     // The master's numbered changes and each row's newest number
     // (server/syncMaster.js); made only on the copy that is the master.
     ['sync_log', { class: 'device' }],

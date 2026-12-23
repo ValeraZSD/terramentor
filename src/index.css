@@ -185,6 +185,14 @@ html[data-page-pattern][data-contrast="more"] .page-canvas {
   }
 }
 
+/* Marks drawn on a photo (PhotoMarks.tsx). A photo looks the same in every
+   theme, so these are set once: no dark values, no tint, no accent. */
+:root {
+  --photo-mark: 250 204 21;
+  --photo-mark-dark: 15 23 42;
+  --photo-mark-text: 255 255 255;
+}
+
 /* THE SCREEN'S COVERED EDGES. `index.html` asks for the whole screen
    (`viewport-fit=cover`, and on iOS a `black-translucent` status bar), so an
    installed app on a notched or island iPhone is drawn under the status bar,
@@ -903,6 +911,28 @@ html[data-larger-ui] [data-tick-bar] > [data-tick] {
     overflow: hidden;
   }
 }
+/* The four ratings lay out by the width of their own row: side by side while
+   the longest ("10 maanden", "10 месяцев") fits a quarter of it, two by
+   two where a quarter would cut them: a 320px screen, a feed card on a narrow
+   phone, a larger text size. */
+[data-rating-row] {
+  container-type: inline-size;
+}
+[data-rating-grid] {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (min-width: 20.5rem) {
+  [data-rating-grid] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (min-width: 36rem) {
+  [data-rating-grid] {
+    gap: 0.75rem;
+  }
+}
 /* A password or key field keeps room for its show button, which is now 44px
    wide and sits 4px in from the edge: typed text must not run under it. */
 html[data-larger-ui] [data-reveal-field] {
@@ -1298,12 +1328,27 @@ body.assistant-overlay-open {
   @apply bg-transparent p-0;
 }
 
+/* The marker hangs in the list's own indent (`Markdown` gives it one), so a
+   line that wraps starts under the item's first word, not under its bullet. */
 .prose ul {
-  @apply list-disc list-inside;
+  @apply list-disc list-outside;
 }
 
 .prose ol {
-  @apply list-decimal list-inside;
+  @apply list-decimal list-outside;
+}
+
+/* An item that reads the other way than its list still begins beside its
+   marker, not across the page from it. Each list starts anew: a nested one may
+   read from another side than the item it is in. */
+.prose ul,
+.prose ol {
+  text-align: start;
+}
+
+.prose li {
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 /* `accent-fg`, never `accent`: the solid is the colour darkened for WHITE label
@@ -1355,9 +1400,8 @@ body.assistant-overlay-open {
 /*
  * Timelines (src/components/Timeline.tsx). The `.prose ol` rule above is a
  * two-part selector, so it out-specifies Tailwind's single-class `list-none`
- * and would put decimal numbers next to the event dots. Same for the nested
- * lists a markdown event body may contain: `list-inside` pulls their bullets
- * under the rail, so restore the normal outside position within an event.
+ * and would put decimal numbers next to the event dots. The nested lists a
+ * markdown event body may contain take a smaller indent than the page's.
  */
 .prose ol.timeline {
   list-style: none;
@@ -1365,7 +1409,6 @@ body.assistant-overlay-open {
 
 .prose .timeline li ul,
 .prose .timeline li ol {
-  list-style-position: outside;
   padding-inline-start: 1.25rem;
 }
 
@@ -1477,6 +1520,13 @@ body.assistant-overlay-open {
 .details-block > :not(summary) {
   padding-left: 1rem;
   padding-right: 1rem;
+}
+/* A list keeps the indent its markers hang in: the box cuts what sticks out. */
+.details-block > ul {
+  padding-inline-start: 2.5rem;
+}
+.details-block > ol {
+  padding-inline-start: 3rem;
 }
 .details-block > :last-child {
   margin-bottom: 0.75rem;

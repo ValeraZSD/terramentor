@@ -26,8 +26,10 @@
 
 import { createHash } from 'node:crypto';
 import { LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
-import { SETTINGS, settingScope, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { SETTINGS, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { settingTravels } from './extension.js';
 import { deviceId, quietly } from './syncChanges.js';
+import { STORED_MARK_RULES, storedMarks } from './photoMarkShapes.js';
 
 /** The wire's own version, apart from the app's. A changed declaration is a new number. */
 export const WIRE_PROTOCOL = 1;
@@ -153,6 +155,10 @@ const FEED_KEYS = [
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isWeekdays = (v) => Array.isArray(v) && v.length <= 7 && v.every(d => Number.isInteger(d) && d >= 0 && d <= 7);
 const anyJson = null;
+/** A photo's marks as the app draws them (photoMarkShapes.js), every one of them.
+ *  It carries the rules it holds them to, so the digest reads them (`specText`). */
+const isMarkList = (v) => Array.isArray(v) && storedMarks(v)?.length === v.length;
+isMarkList.madeWith = STORED_MARK_RULES;
 
 // ---- the declaration ------------------------------------------------------------
 
@@ -269,7 +275,7 @@ const DECLARATION = {
         status: oneOf(['pending', 'found', 'none']), hash: hash(), width: int(0, 1e6), height: int(0, 1e6),
         file_title: text(SHORT), author: text(SHORT), licence: text(SHORT), licence_url: text(8_192), source_url: text(8_192),
         checked_by: text(SHORT), generated_by: json(SHORT, [], isPlainObject), created_at: time(), card_made_at: time(),
-        answer: text(SHORT),
+        answer: text(SHORT), marks: json(SHORT, [], isMarkList), marked_by: json(SHORT, [], isPlainObject),
     },
     instruments: {
         instrument_uuid: uuidValue(), version: text(128), project_id: ref('projects'), node_id: ref('nodes'),
@@ -459,7 +465,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'b4cf65b1c9aaa88737f5e8db2e8f266e8836603e052b494d6a351225c29ee273',
+    1: '6d6e3fad22efe1bff4b46546110e618603078b7d7b6325e30a04c4f162ce3e3b',
 });
 
 /**
@@ -758,7 +764,7 @@ export function* encodeTable(ctx, table, how = {}) {
     const db = ctx.db;
     if (table === 'settings') {
         for (const row of db.prepare('SELECT key, value FROM settings ORDER BY key').iterate()) {
-            if (settingScope(row.key) !== 'library') continue;
+            if (!settingTravels(row.key)) continue;
             const w = settingToWire(ctx, row);
             if (w) yield w;
         }
@@ -815,7 +821,7 @@ export function* encodeLibrary(ctx) {
 export function encodeByKey(ctx, table, key) {
     if (table === 'settings') {
         const row = ctx.prep('SELECT key, value FROM settings WHERE key = ?').get(key);
-        return row && settingScope(row.key) === 'library' ? settingToWire(ctx, row) : null;
+        return row && settingTravels(row.key) ? settingToWire(ctx, row) : null;
     }
     const row = ctx.prep(`SELECT * FROM "${table}" WHERE uuid = ?`).get(key);
     return row ? encodeRow(ctx, table, row) : null;
@@ -1031,7 +1037,7 @@ function schemaOf(db, table) {
 function readSetting(ctx, w) {
     const key = w.k;
     if (typeof key !== 'string' || key.length > 200 || !/^[A-Za-z0-9_-]+$/.test(key)) refuse('bad_value', 'key', 'not a setting name');
-    if (settingScope(key) !== 'library') refuse('unknown_column', 'key', `${key} stays on its computer`);
+    if (!settingTravels(key)) refuse('unknown_column', 'key', `${key} stays on its computer`);
     const cols = Object.keys(w.v);
     if (cols.length !== 1 || cols[0] !== 'value') refuse('unknown_column', cols.find(c => c !== 'value') ?? 'value', 'a setting carries its value');
     const value = readValue(ctx, 'settings', 'value', WIRE.settings.value, w.v.value);

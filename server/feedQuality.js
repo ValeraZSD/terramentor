@@ -612,13 +612,14 @@ export function questionWeaknesses(question) {
  * SPEC_FENCE_RE: visual spec fences, stripped before `hasComputation` looks: a
  * chart's numbers are the renderer's business, and `vetLessonVisuals` checks
  * picture against prose. Fences in a real language are kept, since in a
- * programming topic the code is the taught material.
+ * programming topic the code is the taught material. The tag in any case, as the
+ * reader takes it (`SCENE-3D`, registry.ts lower-cases it).
  *
  * `hasComputation` decides whether the audit is also told to recompute numbers. It
  * needs two independent signals, so a stray date or constant does not bring the
  * arithmetic rule in.
  */
-export const SPEC_FENCE_RE = /^```(?:mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
+export const SPEC_FENCE_RE = /^```(?:mermaid|vega-lite|vega|plot|animation|svg-animation|svg-anim|p5|p5-js|scene3d|3d|scene-3d|widget|drill|smiles|svg)(?![\w-])[\s\S]*?^```/gim;
 
 /** A `<Timeline>` / `<TimelineEvent …>` tag, opening or closing (see src/utils/timeline.ts). */
 const TIMELINE_TAG_RE = /<\/?timeline(?:-?event)?(\s[^<>]*)?>/gi;
@@ -875,7 +876,33 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
         // verdict: it ends the caller's run instead of storing the item
         // unverified or asking the refused model again.
         if (err?.name === 'AbortError' || err?.final === true) throw err;
-        return { ok: true, available: false, reason: `verifier unavailable (${err.message})`, eliminable: null };
+        return { ok: true, available: false, away: true, reason: `verifier unavailable (${err.message})`, eliminable: null };
+    }
+}
+
+/**
+ * Do two questions test the same point: one fact, rule or skill that settles
+ * both? Asked of the model, with both keys, for a missed question written again
+ * (feedGen.js `writeReask`). Words cannot settle it: the likest pairs in a bank
+ * are its parallel ones ("a perfect fourth" / "a perfect fifth"), which are two
+ * points. Returns { ok, available, reason }; no readable verdict is
+ * `available: false`, never a yes, and `away` when the call itself failed.
+ */
+export async function samePoint(missed, candidate, { signal } = {}) {
+    try {
+        const { system, user } = AI_PROMPTS.feed_same_point(missed, candidate);
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.same_point' });
+        const parsed = parseObjectOrNull(resp, 'same');
+        const same = parsed?.same === true || parsed?.same === 'true' ? true : parsed?.same === false || parsed?.same === 'false' ? false : null;
+        if (same == null) return { ok: false, available: false, reason: 'no verdict on whether it tests the same point' };
+        const point = (v) => String(v ?? '').replace(/\s+/g, ' ').slice(0, 160);
+        return same ? { ok: true, available: true, reason: 'same point' } : {
+            ok: false, available: true,
+            reason: `it tests another point ("${point(parsed.second_point)}") than the question that was missed ("${point(parsed.first_point)}")`,
+        };
+    } catch (err) {
+        if (err?.name === 'AbortError' || err?.final === true) throw err;
+        return { ok: false, available: false, away: true, reason: `same-point check unavailable (${err.message})` };
     }
 }
 

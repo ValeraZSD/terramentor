@@ -219,11 +219,13 @@ export function findBrowser(explicit) {
 let headed = false;
 export function openOnScreen() { headed = true; }
 
-export async function openBrowser(exe, { width, height, scale }) {
+// `flags`: a suite's own switches on top of these (scene3d-gates draws WebGL on
+// runners with no graphics card, which needs the software renderer allowed).
+export async function openBrowser(exe, { width, height, scale, flags = [] }) {
     const port = await freePort();
     const profile = mkdtempSync(join(tmpdir(), 'docs-shots-browser-'));
     const args = [headed ? `--window-size=${width},${height + 120}` : '--headless=new', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-        '--mute-audio', '--lang=en-US', '--accept-lang=en-US', '--force-color-profile=srgb', '--ignore-certificate-errors',
+        '--mute-audio', '--lang=en-US', '--accept-lang=en-US', '--force-color-profile=srgb', '--ignore-certificate-errors', ...flags,
         `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'];
     // A Linux CI runner refuses Chromium's user-namespace sandbox.
     if (process.platform === 'linux' && process.env.CI) args.unshift('--no-sandbox');
@@ -272,11 +274,13 @@ export async function openBrowser(exe, { width, height, scale }) {
         pending.delete(m.id);
         if (m.error) p.bad(new Error(`${m.error.message} (${p.method})`)); else p.ok(m.result);
     };
-    const send = (method, params = {}) => new Promise((ok, bad) => {
+    // `sessionId`: a target attached with `Target.attachToTarget` (flatten), such
+    // as a frame the browser runs in a process of its own.
+    const send = (method, params = {}, sessionId) => new Promise((ok, bad) => {
         if (gone || ws.readyState !== WebSocket.OPEN) return bad(new Error(`the browser is gone (${method})`));
         const id = ++next;
         pending.set(id, { ok, bad, method });
-        ws.send(JSON.stringify({ id, method, params }));
+        ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
     const evaluate = async (expression) => {
         const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -447,8 +451,10 @@ export const STATES = {
     async 'mastery-result'(page, { ids, cast }) {
         await page.go(`/project/${ids.project}/tree/${ids.prove}`, 'Details');
         // The topic's text is read after the panel opens and lands above the Status row.
-        await page.waitFor(`document.querySelector('button[title="Completed"]')?.closest('.overflow-auto')?.innerText.includes('Overview')`, "the topic's Overview");
-        await page.press(`document.querySelector('button[title="Completed"]')`, 'the Completed status');
+        const status = `document.querySelector('[role="combobox"][aria-labelledby="topic-status-label"]')`;
+        await page.waitFor(`${status}?.closest('.overflow-auto')?.innerText.includes('Overview')`, "the topic's Overview");
+        await page.press(status, 'the Status list');
+        await page.press(byText('[role="option"]', '/^Completed$/'), 'the Completed status');
         await page.waitFor(`${DIALOG} && /Question \\d+ of \\d+/.test(${DIALOG}.innerText)`, 'the mastery check');
         const keys = await page.evaluate(`fetch('/api/ai/quizzes/${ids.prove}').then((r) => r.json())`);
         await answerCheck(page, keys, cast.prove.wrong ?? 0);

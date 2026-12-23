@@ -31,6 +31,7 @@
 // (tools/practice-proof-gates.mjs).
 
 import db from './database.js';
+import { answerIsKept } from './answerTime.js';
 import { updateMasteryFromAttempt, MIN_GATE_QUESTIONS } from './mastery.js';
 import { isPagination } from './nodeRole.js';
 
@@ -66,16 +67,23 @@ const coveredStmt = db.prepare(`
 
 // A card the learner reported (server/itemReports.js) counts neither way: none
 // of its ratings while the report stands, and once they have edited it, none
-// made of the version they reported (`reviewsThrough`, the newest rating then).
+// made of the version they reported (`reviewsThrough`, the newest rating then,
+// and any given before the edit that arrived after it). Only a rating that
+// server/lateRating.js dated is judged by its time: that one is on the server's
+// clock, any other on the page's.
 const pendingStmt = db.prepare(`
-    SELECT rl.id AS id, rl.uuid AS uuid, rl.rating AS rating
+    SELECT rl.id AS id, rl.uuid AS uuid, rl.rating AS rating, rl.reviewed_at AS at
     FROM review_log rl JOIN live_flashcards f ON f.id = rl.card_id
     WHERE f.node_id = ? AND rl.source = 'app' AND rl.id > ?
       AND NOT EXISTS (
         SELECT 1 FROM item_reports r
         WHERE r.item_key = 'card:' || f.id AND r.undone_at IS NULL
           AND (r.rewrite IS NULL OR json_extract(r.rewrite, '$.state') IS NOT 'edited'
-               OR rl.id <= COALESCE(json_extract(r.undo, '$.reviewsThrough'), 0))
+               OR rl.id <= COALESCE(json_extract(r.undo, '$.reviewsThrough'), 0)
+               OR (rl.reviewed_at <= json_extract(r.rewrite, '$.at') AND EXISTS (
+                    SELECT 1 FROM answer_attempts a
+                    WHERE a.surface = 'card_rating' AND json_extract(a.outcome, '$.review') = rl.uuid
+                      AND json_extract(a.outcome, '$.clock') IS NULL)))
       )
     ORDER BY rl.reviewed_at ASC, rl.uuid ASC
 `);
@@ -127,7 +135,9 @@ export function recordCardEvidence(cardId) {
         from: Math.min(...pending.map(r => r.id)),
         through: Math.max(...pending.map(r => r.id)),
         reviews: pending.map(r => r.uuid),
-    });
+    // As new as the newest rating in it. The one that filled the batch may have
+    // arrived late, given long before the others.
+    }, answerIsKept() ? Math.min(Date.now(), Date.parse(pending.at(-1).at)) : undefined);
     // The usual mastery fields plus the observation itself; unread on the rating
     // path, returned so a flush is testable.
     return { ...result, nodeId: card.nodeId, score, total: pending.length };

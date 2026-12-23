@@ -140,7 +140,11 @@ function valueFor(conn, table, column, spec) {
             const id = conn.prepare(`SELECT id FROM "${spec.to}" ORDER BY id DESC LIMIT 1`).pluck().get();
             return table === spec.to ? null : (id ?? null);
         }
-        case 'json': return spec.check === Array.isArray ? '[]' : (spec.check?.name === 'isWeekdays' ? '[1,2,3]' : '{}');
+        case 'json': return spec.check === Array.isArray ? '[]'
+            : spec.check?.name === 'isWeekdays' ? '[1,2,3]'
+                // A photo's marks (server/photoMarkShapes.js): one real mark, so the wire carries the shape.
+                : spec.check?.name === 'isMarkList' ? '[{"kind":"box","at":[0.1,0.2,0.5,0.6],"label":"A part"}]'
+                    : '{}';
         default: return undefined;
     }
 }

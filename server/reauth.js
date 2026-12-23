@@ -18,7 +18,8 @@
 // What asks is mounted in one block in app.js via `freshPasswordWhen`: provider
 // and search keys, connection changes, starting the OpenRouter or ChatGPT
 // sign-in, settings that say where requests go (settingsSchema.js sensitivity
-// 'network') and the embeddings provider. Not asked: test-only tries, picking a
+// 'network'), the embeddings provider, and sync: giving a computer a key,
+// connecting this library, choosing which library to keep. Not asked: test-only tries, picking a
 // model, switching to an already saved connection, the OpenRouter return.
 import { isAuthEnabled, passwordCredentialOf } from './auth.js';
 import { keyed } from './clientError.js';

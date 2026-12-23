@@ -1,5 +1,7 @@
 import { CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 import { LABEL_PX, boundsOf, detailOf, guessedWidth, joinMarks, labelSpots, markLine, outlinePath, sizeOf, type Detail, type ImageMark, type LabelSpot, type Outline } from '../../utils/markLayout';
+import type { PhotoMark } from '../../utils/photoMarks';
+import PhotoMarks from '../PhotoMarks';
 
 export type { ImageBox, ImageMark } from '../../utils/markLayout';
 
@@ -102,12 +104,15 @@ function Name({ label, outline, spot, line }: { label: string; outline: Outline;
  *
  * `maxWidth` and `maxHeight` are CSS lengths. The shape comes from the stored
  * width and height until the file has loaded, then from the file.
+ *
+ * `photoMarks`: a lesson photo's own marks (`PhotoMarks`), drawn over it in the same frame.
  */
-export default function MarkedImage({ src, width, height, marks, maxWidth = '100%', maxHeight, alt = '', className = '', atOnce = false }: {
+export default function MarkedImage({ src, width, height, marks, photoMarks, maxWidth = '100%', maxHeight, alt = '', className = '', atOnce = false }: {
     src: string;
     width?: number | null;
     height?: number | null;
     marks?: ImageMark[] | null;
+    photoMarks?: PhotoMark[] | null;
     maxWidth?: string;
     maxHeight: string;
     alt?: string;
@@ -171,6 +176,7 @@ export default function MarkedImage({ src, width, height, marks, maxWidth = '100
                 className={w && h ? 'absolute inset-0 block w-full h-full' : 'block max-w-full h-auto'}
                 style={w && h ? undefined : { maxHeight }}
             />
+            {photoMarks && photoMarks.length > 0 && <PhotoMarks marks={photoMarks} />}
             {outlines.length > 0 && <Lines outlines={outlines} size={size} line={line} />}
             {marks?.map((m, i) => m.label && <Name key={i} label={m.label} outline={outlines[i]} spot={spots[i]} line={line} />)}
         </span>

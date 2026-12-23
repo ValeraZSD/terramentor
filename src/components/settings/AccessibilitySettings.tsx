@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { ArrowRight, Play, RotateCcw } from 'lucide-react';
 import { useStore } from '../../store';
@@ -125,6 +126,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                 these two rows do. */}
             <SettingGroup title={tr("Seeing")}>
                 <SettingRow
+                    id={settingTargetId('contrast')}
                     label={tr("Contrast")}
                     hint={contrastHint}
                     fill
@@ -142,6 +144,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                     }
                 />
                 <SettingRow
+                    id={settingTargetId('motion')}
                     label={tr("Motion")}
                     hint={motionHint}
                     fill
@@ -180,17 +183,19 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                     }
                 />
                 <SettingRow
+                    id={settingTargetId('larger-ui')}
                     label={tr("Larger text and buttons")}
                     hint={tr("Small text grows to normal size, and every button gets bigger so it is easier to press.")}
                     control={<Switch checked={a11y.largerUi} onChange={on => void setA11y('largerUi', on)} label={tr("Larger text and buttons")} />}
                 />
                 {([
-                    ['letterSpacing', tr("Letter spacing"), tr("Space between the letters of a word.")],
-                    ['wordSpacing', tr("Word spacing"), tr("Space between words.")],
-                    ['lineSpacing', tr("Line spacing"), tr("Space between lines and paragraphs.")],
-                ] as const).map(([field, label, hint]) => (
+                    ['letterSpacing', tr("Letter spacing"), tr("Space between the letters of a word."), settingTargetId('letter-spacing')],
+                    ['wordSpacing', tr("Word spacing"), tr("Space between words."), settingTargetId('word-spacing')],
+                    ['lineSpacing', tr("Line spacing"), tr("Space between lines and paragraphs."), settingTargetId('line-spacing')],
+                ] as const).map(([field, label, hint, target]) => (
                     <SettingRow
                         key={field}
+                        id={target}
                         label={label}
                         hint={hint}
                         fill
@@ -206,6 +211,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                     />
                 ))}
                 <SettingRow
+                    id={settingTargetId('reading-line')}
                     label={tr("Reading line")}
                     hint={tr("A band under the line you point at in lessons and notes, to keep your place.")}
                     control={<Switch checked={a11y.readingLine} onChange={on => void setA11y('readingLine', on)} label={tr("Reading line")} />}
@@ -216,6 +222,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                 card clips. No voice is fetched from anywhere. */}
             <SettingGroup title={tr("Listening")}>
                 <SettingRow
+                    id={settingTargetId('read-aloud')}
                     label={tr("Read aloud")}
                     hint={canSpeak
                         ? tr("Adds a speaker button to cards, questions, lessons, notes and assistant replies. Uses this computer's voices.")
@@ -225,6 +232,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                 {a11y.readAloud && canSpeak && (
                     <>
                         <SettingRow
+                            id={settingTargetId('reading-speed')}
                             label={tr("Reading speed")}
                             hint={voices === null ? undefined
                                 : voices.length === 0 ? tr("No voices are installed on this computer. Add one in your system's speech settings.")
@@ -275,6 +283,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                     </>
                 )}
                 <SettingRow
+                    id={settingTargetId('card-audio')}
                     label={tr("Play card recordings by themselves")}
                     hint={a11y.cardAudioAutoplay
                         ? tr("A recording that came with a card plays as soon as the card appears.")
@@ -286,6 +295,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
             {/* TIME AND ANSWERS — the clock, and how a press becomes a grade. */}
             <SettingGroup title={tr("Time and answers")}>
                 <SettingRow
+                    id={settingTargetId('time-limits')}
                     label={tr("Time limits")}
                     hint={drillTimeScale === 'off' ? tr("Timed drills and mock exams run without a clock.") : tr("More time on every timed drill and mock exam, or no clock at all.")}
                     fill
@@ -305,6 +315,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                     }
                 />
                 <SettingRow
+                    id={settingTargetId('confirm-answers')}
                     label={tr("Confirm before grading")}
                     hint={hasKeyboard
                         ? tr("The first press on an answer or a rating, or on its key, selects it. The second grades it.")
@@ -319,6 +330,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
             {hasKeyboard && (
                 <SettingGroup title={tr("Keyboard shortcuts")}>
                     <SettingRow
+                        id={settingTargetId('shortcuts')}
                         label={tr("Single-key shortcuts")}
                         hint={tr("Turn off if you use speech input or press keys by accident. Shortcuts with {{key}} keep working.", { key: MOD_KEY })}
                         control={<Switch checked={keyShortcuts} onChange={on => void setKeyShortcuts(on)} label={tr("Single-key shortcuts")} />}

@@ -157,7 +157,7 @@ export function DayBars({ days, selected, onPick, weekdays = false }: {
                             aria-pressed={on}
                             aria-label={label(d)}
                             title={label(d)}
-                            className={cx('flex h-full min-w-6 flex-1 flex-col justify-end rounded-sm', FOCUS_RING)}
+                            className={cx('flex h-full min-w-[24px] flex-1 flex-col justify-end rounded-sm', FOCUS_RING)}
                         >
                             {fill}
                         </button>
@@ -171,7 +171,7 @@ export function DayBars({ days, selected, onPick, weekdays = false }: {
             {weekdays ? (
                 <div className="mt-1 flex gap-1" aria-hidden="true">
                     {days.map(d => (
-                        <span key={d.day} className={cx('min-w-6 flex-1 text-center text-caption',
+                        <span key={d.day} className={cx('min-w-[24px] flex-1 text-center text-caption',
                             selected === d.day ? 'font-semibold text-strong' : 'text-muted')}>
                             {weekday(d.day)}
                         </span>

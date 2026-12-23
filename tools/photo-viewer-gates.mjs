@@ -259,13 +259,13 @@ section('5. holding the photo: a click closes, two zoom, a drag up or down close
     const open = async () => { if (!dialog()) await click(opener()); };
 
     await open();
-    ok('while it is open its place on the page is empty, so the photo is not seen twice', host.querySelector('img').style.visibility === 'hidden');
+    ok('while it is open its place on the page is empty, so the photo is not seen twice', window.getComputedStyle(host.querySelector('img')).visibility === 'hidden');
     cardPresses = 0;
     await tapAt();
     ok('a tap waits a moment for a second one', !!dialog());
     await settle(P.DOUBLE_TAP_MS + 60);
     ok('then closes the view, as a tap opened it', !dialog());
-    ok('without turning the card, and the photo is back in its place', cardPresses === 0 && host.querySelector('img').style.visibility === '', host.querySelector('img').getAttribute('style'));
+    ok('without turning the card, and the photo is back in its place', cardPresses === 0 && window.getComputedStyle(host.querySelector('img')).visibility === 'visible', host.querySelector('img').closest('[data-marked-frame]')?.getAttribute('style'));
 
     await open();
     await tapAt(300, 300); await tapAt(305, 300);

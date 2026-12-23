@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api, OllamaModel, PullProgress, SavedConnection, ServingEndpoint } from '../../api';
 import { AIProvider } from '../../types';
-import { Cpu } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Field, TextInput } from '../ui/Field';
 import ProgressBar from '../ui/ProgressBar';
@@ -546,7 +546,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     return (
         <>
             {/* AI CONNECTION (provider-agnostic) */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 {/* "AI Provider" named the setting, not the section: what
                     is chosen here is the MODEL, and the provider is one of
                     four fields under it. */}
@@ -556,11 +556,11 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     the caption, on a phone too. */}
                 {/* A client extension's own panel goes first (src/clientExtension.ts). */}
                 {AiPanel && <AiPanel />}
-                <SectionHeader title={tr("The model")} icon={Cpu} />
+                <SectionHeader title={tr("The model")} />
                 <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm space-y-4">
                     {/* Enable AI. Everything below it is configuration for
                         something that is off, so the switch owns it. */}
-                    <div className="flex items-center justify-between gap-4">
+                    <div id={settingTargetId('ai-enabled')} className="flex items-center justify-between gap-4">
                         <div className="min-w-0">
                             <p className="font-medium text-slate-900 dark:text-white">{tr("Use AI features")}</p>
                             <p className="text-sm text-slate-500 dark:text-slate-400">
@@ -578,13 +578,13 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
 
                     {/* Everything below configures the AI — pointless while
                         it's off, so the toggle collapses it away. */}
-                    <Collapse open={aiEnabled}>
+                    <Collapse open={aiEnabled} bleed>
                     <div className="pt-4 space-y-4">
                     {/* CONNECTIONS — every way this library has connected a
                         model, one in use. Address, key and sign-in live in
                         the Connect dialog, tested before anything is saved;
                         what remains below is the model of the one in use. */}
-                    <div>
+                    <div id={settingTargetId('ai-connections')} className="-m-2 p-2">
                         {/* WHETHER ANY AI ANSWERS, at a glance: the switch
                             above reads ON on a fresh install with nothing
                             connected, and a list of ten providers with none
@@ -618,6 +618,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     {activeConnection && !modelFixed && (<>
                     {/* MODEL — one picker for every connection, and the same
                         one the four other model settings use. */}
+                    <div id={settingTargetId('ai-model')}>
                     <Field
                         label={tr("Model from {{name}}", { name: connectionName })}
                         // "Connected" said again what the connection's own row
@@ -659,6 +660,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                             />
                         )}
                     </Field>
+                    </div>
 
                     {/* SIZE GUIDANCE — folded in beside the picker and
                         closed, because it is read once: advice on how
@@ -736,7 +738,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                         assistant. */}
                                     <div className="flex flex-wrap gap-2">
                                         <TextInput
-                                            className="flex-[1_1_12rem]"
+                                            className="flex-[999_1_12rem]"
                                             id={id}
                                             value={newModelName}
                                             onChange={e => setNewModelName(e.target.value)}
@@ -751,7 +753,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                             onClick={() => handleInstallModel()}
                                             disabled={!newModelName.trim()}
                                             busy={installing && !installingModelId}
-                                            className="shrink-0"
+                                            className="shrink-0 grow"
                                         >
                                             {tr("Install")}
                                         </Button>
@@ -788,7 +790,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
 
             {/* VISUALS — every kind the tutor may draw, as a gallery with a switch each
                 (src/components/settings/VisualKindsPanel.tsx). */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section id={settingTargetId('visuals')} className={active ? 'mb-section' : 'hidden'}>
                 <VisualKindsPanel active={active} />
             </section>
 

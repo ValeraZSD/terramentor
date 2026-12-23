@@ -189,9 +189,10 @@ export function recordedOnce(surface, attemptId, subject = null) {
  * @param {number} total - Total questions
  * @param {string} evidenceType - one of VALID_EVIDENCE_TYPES
  * @param {object} metadata - Optional additional data
+ * @param {number} [ms] - When it was observed; by default when the answer in this request was given
  * @returns {{ mastery_score, improved }}
  */
-export function updateMasteryFromAttempt(nodeId, score, total, evidenceType = 'quiz', metadata = null) {
+export function updateMasteryFromAttempt(nodeId, score, total, evidenceType = 'quiz', metadata = null, ms = undefined) {
     if (!VALID_EVIDENCE_TYPES.includes(evidenceType)) {
         throw new Error(`Invalid evidence type "${evidenceType}" (expected one of: ${VALID_EVIDENCE_TYPES.join(', ')})`);
     }
@@ -204,7 +205,7 @@ export function updateMasteryFromAttempt(nodeId, score, total, evidenceType = 'q
         || score > total || total > MAX_ATTEMPT_QUESTIONS) {
         throw new Error(`Invalid attempt: score=${score} total=${total} (need integers, 0 <= score <= total <= ${MAX_ATTEMPT_QUESTIONS})`);
     }
-    return applyAttempt(nodeId, score, total, evidenceType, metadata);
+    return applyAttempt(nodeId, score, total, evidenceType, metadata, answerSql(ms));
 }
 
 /**
@@ -227,9 +228,8 @@ function answeredOutOfOrder(record, at) {
 // The evidence row and the counters it moves are ONE write. Inside a caller's
 // transaction this runs as a savepoint. Dated when the answer was given
 // (server/answerTime.js).
-const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadata) => {
+const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadata, at) => {
     const record = getNodeMastery(nodeId);
-    const at = answerSql();
     const outOfOrder = answeredOutOfOrder(record, at);
 
     const evidenceId = Number(db.prepare(`
@@ -354,7 +354,7 @@ export function checkMasteryEligibility(nodeId, threshold = 0.85, checkPass = 0.
         eligible,
         mastery_score: record.mastery_score,
         gate_score: gateScore,
-        // What a learner-facing reader prints (the end card, the refusal).
+        // What a learner-facing reader prints (the refusal).
         shown_score: shownScore,
         practice_ceiling: practiceCeiling(threshold),
         // The estimate is over the line and only practice put it there. Only
@@ -367,6 +367,11 @@ export function checkMasteryEligibility(nodeId, threshold = 0.85, checkPass = 0.
         threshold,
         has_evidence: hasEvidence,
         passed_assessment: passedAssessment,
+        // A mastery check was taken here and none has passed: the end card
+        // says so instead of introducing the check as if it were new.
+        check_failed: !passedAssessment && !!stmt(
+            "SELECT 1 FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check' LIMIT 1"
+        ).get(nodeId),
         // Surfaced so a caller can explain a gate that would otherwise look
         // broken: part of the estimate was borrowed from another project.
         borrowed_estimate: borrowed,

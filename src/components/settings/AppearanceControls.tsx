@@ -120,7 +120,7 @@ export function ThemeCards() {
                     );
                 })}
             </div>
-            <div className="flex items-center justify-between gap-3 px-0.5">
+            <div className="flex items-center justify-between gap-3">
                 <span aria-hidden="true" className="text-sm text-slate-700 dark:text-slate-200">{tr("Match your system")}</span>
                 <Switch
                     checked={following}
