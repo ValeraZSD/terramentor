@@ -525,8 +525,10 @@
         "Where the map’s colour comes from · top-left",
         "Zoom in · bottom-right",
         "Zoom out · bottom-right",
+        "{{learning}} in progress · top-left",
         "{{proven}} of {{count}} topics proven · middle-left",
-        "{{proven}} proven · {{learning}} in progress · {{untouched}} not started · top-left"
+        "{{proven}} proven · top-left",
+        "{{untouched}} not started · top-left"
       ]
     }
   ]
