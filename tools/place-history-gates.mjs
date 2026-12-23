@@ -123,7 +123,7 @@ const at = () => w.location.pathname + w.location.hash;
 const back = async () => { w.history.back(); await settle(); };
 const tab = async (view) => { await act(async () => { useStore.getState().setView(view); }); await settle(); };
 // The phone's Settings list opening a section: a push that carries state.
-const section_ = async (s) => { await act(async () => { w.__raw(`/settings#${s}`, { state: { fromList: true } }); }); await settle(); };
+const section_ = async (s) => { await act(async () => { w.__raw(`/settings#${s}`, { state: { fromUp: true } }); }); await settle(); };
 // A link elsewhere in the app ("Set up AI"): the app's navigate (the one the
 // store holds, which every screen's equals), no state.
 const link = async (to, options) => { await act(async () => { useStore.getState()._navigate(to, options); }); await settle(); };

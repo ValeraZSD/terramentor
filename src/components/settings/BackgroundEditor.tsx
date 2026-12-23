@@ -925,7 +925,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                     value={mark.colour ? 'own' : 'page'}
                     onChange={v => change(selected, { colour: v === 'own' ? ownColour : null }, '')}
                     options={[
-                        { value: 'page', title: t("A deeper shade of the page colour"), label: <Chip label={t("Page")} paint={pageInkChip} /> },
+                        { value: 'page', title: t("A deeper shade of the background colour"), label: <Chip label={t("Background")} paint={pageInkChip} /> },
                         { value: 'own', label: <Chip label={t("Own colour")} paint={mark.colour ?? ownColour} /> },
                     ]}
                     block
