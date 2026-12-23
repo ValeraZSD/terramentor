@@ -14,6 +14,7 @@ import { humanSize } from '../../utils/fileSize';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { isUnreached } from '../../utils/serverReach';
 import { uploadBatches } from '../../utils/uploadLimits';
+import { serverText } from '../../utils/serverText';
 import { reportAdded, uploadFailure, VAULT_CHANGED } from '../../utils/vaultFiles';
 import CourseTile from '../CourseTile';
 import ChoiceTile from '../creation/ChoiceTile';
@@ -135,6 +136,7 @@ export default function SharedPdf() {
         let left = batch;
         let before = 0;
         let why = '';
+        let full: UploadedDocument | undefined;
         try {
             for (const part of uploadBatches(batch, i => i.file.size)) {
                 const size = part.reduce((sum, i) => sum + i.file.size, 0);
@@ -143,13 +145,19 @@ export default function SharedPdf() {
                 });
                 added.push(...documents);
                 before += size;
-                left = left.filter(i => !part.includes(i));
-                letGo(part);
+                // One answer for each file, in their order. A file the library had no room for can be sent again.
+                const taken = part.filter((_, n) => documents[n]?.reason !== 'no_room');
+                full = documents.filter(d => d.reason === 'no_room').pop() ?? full;
+                left = left.filter(i => !taken.includes(i));
+                letGo(taken);
             }
         } catch (e) {
             if (!stop.signal.aborted) why = uploadFailure(e);
         }
         const stopped = stop.signal.aborted;
+        // Said beside the files themselves, unless something else is said there.
+        const noRoom = !why && !stopped && full ? serverText(full) : undefined;
+        if (noRoom) why = noRoom;
         const elsewhere = hiddenNow.current || openOverlays() > 1;
         if (!stopped) {
             setHidden(false);
@@ -159,7 +167,7 @@ export default function SharedPdf() {
         if (!added.length) return;
         // The course's files open by themselves, unless the learner has gone on with something else.
         const there = `/project/${course.id}/vault`;
-        reportAdded(added, elsewhere && !why && !stopped ? { label: t("Open"), run: () => navigate(there) } : undefined);
+        reportAdded(noRoom ? added.filter(d => d.reason !== 'no_room') : added, elsewhere && !why && !stopped ? { label: t("Open"), run: () => navigate(there) } : undefined);
         window.dispatchEvent(new Event(VAULT_CHANGED));
         if (!why && !stopped && !elsewhere && added.some(d => d.ok)) navigate(there);
     };

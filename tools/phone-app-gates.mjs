@@ -776,6 +776,19 @@ section('a file shared with the app');
     await p.press('Try again');
     check('an upload that fails keeps the file and sends it again', [kept, p.sent().map(([, names]) => names)], [[true, 0], [['s1.pdf'], ['s1.pdf']]]);
 
+    // A library with no room refuses a file and nothing is wrong with it: it is asked about again, not let go.
+    const full = (id) => ({ ok: false, title: `${id}.pdf`, status: 'failed', reason: 'no_room', error: 'Gate: 99.5 of 100 MB used.' });
+    p = await app();
+    await p.share('s2');
+    await p.press('Physics');
+    await p.finish(0, 200, { documents: [added.documents[0], full('s2')] });
+    const refusal = [/99\.5 of 100 MB/.test(p.says() ?? ''), /s2\.pdf/.test(p.dialog()), /s1\.pdf/.test(p.dialog()), p.at(),
+        p.named('sharedDone').map(([, a]) => a.id), p.g.useStore.getState().toasts.map((t) => t.type)];
+    await p.press('Try again');
+    await p.finish(1, 200, { documents: [{ ok: true, id: 10, title: 's2.pdf' }] });
+    check('a file the library has no room for stays in the question with the reason, and Try again sends it alone',
+        [refusal, p.sent()[1]?.[1], p.named('sharedDone').map(([, a]) => a.id), p.at()], [[true, true, false, '/', ['s1'], ['success']], ['s2.pdf'], ['s1', 's2'], '/project/1/vault']);
+
     // A list longer than the screen, chosen from near its end.
     p = await app();
     const pane = [...p.w.document.querySelectorAll('[role="dialog"] *')].find((e) => /overflow-y-auto/.test(e.className));
