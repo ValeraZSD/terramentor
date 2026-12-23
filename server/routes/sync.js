@@ -46,8 +46,9 @@ import { deviceId, syncIsOn } from '../syncChanges.js';
 import { localEndpointFetch } from '../netSafety.js';
 import { checkTrade, enableMaster, isMaster, masterHello, masterPull, masterPush, numberPending, restartMaster } from '../syncMaster.js';
 import { masterFileGet, masterFilePut, masterFiles } from '../syncFiles.js';
+import { freeUnnamed, unnamedFiles } from '../syncFreed.js';
 import { NEWS_FILE_NAME, markFor, newsOf, writeNews } from '../syncNews.js';
-import { backupName, emptyLibrary, libraryBytes, librarySummary, takeBackup } from '../syncLibrary.js';
+import { backupName, emptyLibrary, libraryBytes, librarySummary, savedLibraryReader, takeBackup } from '../syncLibrary.js';
 import { cleanName, createOffers, returnAddressOk } from '../syncConnect.js';
 import { CONNECTION_SECRET, createSyncDriver } from '../syncDriver.js';
 import { restoreHooks } from '../restoreHooks.js';
@@ -59,6 +60,8 @@ const stores = { vault: vaultStorage, media: mediaStorage };
 const offers = createOffers();
 const NEWS_FILE = join(dirname(DB_PATH), NEWS_FILE_NAME);
 const NEWS_EVERY_MS = 30_000;
+/** Files a push left with no name that something still needed: looked at again this often. */
+const FREE_EVERY_MS = 10 * 60_000;
 /** A library past this size takes no more rows or files from computers (507). */
 const MAX_LIBRARY_BYTES = (Number(process.env.TERRAMENTOR_SYNC_MAX_LIBRARY_MB) || 1024) * 1_048_576;
 
@@ -168,6 +171,24 @@ function newsSoon() {
     newsPending.unref?.();
 }
 
+// ---- the files of rows a computer removed ----------------------------------------------
+
+let freeTimer = null;
+let freeRest = null;
+const savedNames = savedLibraryReader(dirname(DB_PATH));
+/** Delete those nothing needs any more (syncFreed.js). Never what fails a push: they stay written down. */
+function freeFiles(files = null) {
+    clearTimeout(freeRest);
+    try {
+        if (!isMaster(db)) return; // a desktop's go at the end of its own round
+        const freed = freeUnnamed(db, stores, { saved: savedNames, rounds: false, files });
+        if (freed.left.length) { freeRest = setTimeout(() => freeFiles(freed.left), 20); freeRest.unref?.(); }
+        if (freed.files) console.log(`[sync] freed ${freed.files} file(s) no row names any more, ${(freed.bytes / 1_048_576).toFixed(1)} MB`);
+    } catch (e) {
+        console.error('[sync] freeing files:', e.message);
+    }
+}
+
 // ---- master routes (before the password check) ----------------------------------------
 
 app.post('/api/sync/hello', syncAccess, json, (req, res) => {
@@ -181,8 +202,11 @@ app.post('/api/sync/push', syncAccess, (req, res, next) => (req.query.alone === 
         return res.status(400).json({ refused: 'bad_value', detail: 'a push sent alone holds exactly one line' });
     }
     if (libraryFull()) return res.status(507).json({ refused: 'library_full' });
+    const waited = unnamedFiles(db).length;
     const out = masterPush(db, req.body);
     newsSoon();
+    // Before the answer: the computer asks for the storage number after it.
+    if (unnamedFiles(db).length !== waited) freeFiles();
     answer(res, out);
 });
 
@@ -409,6 +433,9 @@ export function startSync({ port = null, proto = 'http' } = {}) {
         writeNewsNow();
         newsTimer = setInterval(writeNewsNow, NEWS_EVERY_MS);
         newsTimer.unref?.();
+        freeFiles();
+        freeTimer = setInterval(() => freeFiles(), FREE_EVERY_MS);
+        freeTimer.unref?.();
     }
     if (driver || !port || proto !== 'http' || !syncClientAvailable()) return driver;
     driver = createSyncDriver({
@@ -434,6 +461,9 @@ export function startSync({ port = null, proto = 'http' } = {}) {
 export async function stopSync() {
     if (newsTimer) clearInterval(newsTimer);
     newsTimer = null;
+    if (freeTimer) clearInterval(freeTimer);
+    freeTimer = null;
+    clearTimeout(freeRest);
     const d = driver;
     driver = null;
     await d?.stop();

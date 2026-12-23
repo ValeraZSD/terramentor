@@ -44,7 +44,8 @@ import { GONE_LINE, NEW_LINE } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { settingTravels } from './extension.js';
 import { deviceId, quietly, syncIsOn } from './syncChanges.js';
-import { forgetFileMarks } from './syncFiles.js';
+import { forgetFileMarks, uncheckFiles } from './syncFiles.js';
+import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
 import {
     DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, readableTime, timeMs,
     wireContext, writeRow,
@@ -108,6 +109,7 @@ const setMeta = (db, name, value) => cached(db,
 function ensureRoundTables(db) {
     db.exec(INBOX_SQL);
     ensureKept(db);
+    ensureUnnamed(db);
 }
 
 /** The newest (number, change) pair the master told this copy, or null. */
@@ -341,9 +343,13 @@ function takeAnswers(ctx, batch, res, tally, now, settingsKept) {
             // The master counted the line's reviews (a schedule merged there counts too):
             // its counters are the base the next line moves from.
             const counted = a.s === 'accepted' || (a.s === 'merged' && wire.g === 'schedule');
+            // The files of a row the master took are asked about again: it frees
+            // one no row there named, which this copy still marks as there.
+            if (a.s === 'accepted' || a.s === 'merged') uncheckFiles(db, wire.t, wire.v);
             if (counted && wire.t === 'flashcards' && same && wire.v && COUNTERS.every(c => Object.hasOwn(wire.v, c))) setCounts(db, wire.k, wire.v);
             if (a.s === 'accepted') {
                 tally.accepted++;
+                if (wire.g === GONE_LINE) tally.removed++;
                 if (local && same && !holds) clearLine(db, local);
                 forgetStays(db, wire.t, wire.k);
                 // A topic's estimate: the columns this copy does not send are the master's word.
@@ -440,14 +446,14 @@ function removeHere(db, t, k) {
 
 /**
  * Write the inbox, in one transaction that records nothing. Returns the rows
- * written and the rows still waiting. `fault` is for the simulator: called
- * before the transaction commits.
+ * written, how many of them were removals, and the rows still waiting.
+ * `fault` is for the simulator: called before the transaction commits.
  */
 function applyInbox(ctx, now, fault) {
     const db = ctx.db;
     const own = deviceId(db);
-    let applied = 0;
-    quietly(db, () => {
+    let applied = 0, removed = 0;
+    const write = () => {
         const entries = cached(db,'SELECT tbl, row_key, seq, body FROM sync_inbox').all()
             .filter(e => WIRE[e.tbl])
             .map(e => ({ ...e, v: e.body == null ? null : JSON.parse(e.body), done: false, lateDone: false }));
@@ -514,6 +520,7 @@ function applyInbox(ctx, now, fault) {
             }
             if (guarded.length) waiting = waitingLines(db);
             applied++;
+            removed++;
         };
 
         const gone = (e) => {
@@ -544,9 +551,13 @@ function applyInbox(ctx, now, fault) {
         fault?.('applying');
         const drop = cached(db,'DELETE FROM sync_inbox WHERE tbl = ? AND row_key = ? AND seq = ?');
         for (const e of entries) if (e.done && !e.putOff) drop.run(e.tbl, e.row_key, e.seq);
+    };
+    quietly(db, () => {
+        const mayUnname = cached(db, 'SELECT DISTINCT tbl, body IS NULL AS gone FROM sync_inbox').all().some(e => e.gone || namesFiles(e.tbl));
+        if (mayUnname) notingUnnamed(db, now, write); else write();
     });
     const left = cached(db,'SELECT COUNT(*) FROM sync_inbox').pluck().get();
-    return { applied, waiting: left };
+    return { applied, removed, waiting: left };
 }
 
 // ---- the first copy -------------------------------------------------------------------------
@@ -626,7 +637,7 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
     }
     setMeta(db, 'master', hello.master);
     setKnown(db, hello.head);
-    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, pulled: 0 };
+    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, removed: 0, pulled: 0 };
     const stopped = await pullAll(db, master, base, tally, { fault, pageRows });
     if (stopped) return { paused: stopped, ...tally };
     const backup = beforeSwap();
@@ -699,8 +710,9 @@ async function pullAll(db, master, base, tally, { fault, pageRows }) {
  * One round: hello, push, pull, write. Returns what happened:
  * `{ paused }` when the master will not trade with this build; else counts of
  * lines sent, accepted, merged, refused and held, rows pulled and written,
- * rows still waiting in the inbox, whether the master was found restored, and
- * a clock warning when this computer's clock is more than 5 minutes off.
+ * rows removed for good on either side, rows still waiting in the inbox,
+ * whether the master was found restored, and a clock warning when this
+ * computer's clock is more than 5 minutes off.
  * `fault(point)` is for the simulator ('pushed', 'page', 'applying'): it may
  * throw to cut the round short there; everything up to it stays.
  * @param {import('better-sqlite3').Database} db
@@ -717,7 +729,7 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
     // Rows are judged by the master's clock: a row it accepted is not "too far
     // ahead" here because this computer's clock is behind.
     const ctx = wireContext(db, { now: Math.max(now, hello.clock ?? now) });
-    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, pulled: 0 };
+    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, removed: 0, pulled: 0 };
 
     for (const batch of batches(collectLines(ctx))) {
         const res = await master.push({ ...base, lines: batch.map(e => e.wire) });
@@ -731,7 +743,8 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
     if (stopped) return { paused: stopped, ...tally };
     // A fresh context: a uuid read before the push may name another row now
     // (an import while the requests waited).
-    const { applied, waiting } = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
+    const { applied, removed, waiting } = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
+    tally.removed += removed;
     setMeta(db, 'last_round_at', isoOf(now));
     return {
         ...tally, applied, waiting, restored: !!hello.restored,
