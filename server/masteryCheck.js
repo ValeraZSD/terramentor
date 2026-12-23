@@ -111,6 +111,7 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
             return {
                 passed: false, unproven: true, proven_total: proven.total, min_questions: MIN_GATE_QUESTIONS,
                 raw_score_pct: null, pass_threshold: checkPass,
+                completed: topicStatus(nodeId) === 'completed',
             };
         }
         const result = updateMasteryFromAttempt(nodeId, proven.score, proven.total, 'mastery_check', {

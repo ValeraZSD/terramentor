@@ -23,6 +23,9 @@
  * - a mastery check handed in with no reply is kept and sent later as that
  *   sitting (same attempt id, answers as given), and its result shown when it
  *   comes; one kept by an earlier page has the open course read again;
+ * - a check this device has judged itself takes the computer's word when that
+ *   comes, on the dialog or, once closed, in a toast and on the topic's card;
+ *   a reply that was lost, or went to another tab, is asked for again;
  * - an update's reload waits while answers are open on a screen;
  * - a review of a downloaded course asks the computer, once that is back, which
  *   cards are still due; an edit sends only what it changed;
@@ -82,6 +85,8 @@ const bundle = (await esbuild.build({
             import InlineQuestion from './src/components/feed/InlineQuestion';
             import { ExplainBack } from './src/components/feed/LessonPrompts';
             import FeedView from './src/components/feed/FeedView';
+            import RevisitCard from './src/components/feed/RevisitCard';
+            import CheckpointCard from './src/components/feed/CheckpointCard';
             import { CourseMockScreen } from './src/components/mockExam/CourseMock';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import { canReloadNow } from './src/utils/freshness';
@@ -91,16 +96,22 @@ const bundle = (await esbuild.build({
             import ResourceList from './src/components/ResourceList';
             ${has('offline/fromDevice.ts') ? "import { setDeviceReplies } from './src/api';" : 'const setDeviceReplies = () => { };'}
             ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
+            ${has('offline/checks.ts') ? "import * as checks from './src/offline/checks';" : 'const checks = { };'}
             import { useItemReports } from './src/utils/itemReportStore';
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, useItemReports, canReloadNow, giveAnswer, setDeviceReplies, reach, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, useItemReports, canReloadNow, giveAnswer, setDeviceReplies, reach, checks, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, DrillModal, MasteryGateModal,
-                InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
+                InlineQuestion, ExplainBack, FeedView, RevisitCard, CheckpointCard, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
     loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.png': 'empty' },
+    // What a course kept here makes of a check is the case's to say (`deviceSays`): jsdom has no Worker.
+    plugins: [{ name: 'device', setup(b) {
+        b.onResolve({ filter: /\/engineClient$/ }, ({ importer }) => (/[\\/]offline[\\/]checks\.ts$/.test(importer) ? { path: 'device', namespace: 'device' } : undefined));
+        b.onLoad({ filter: /.*/, namespace: 'device' }, () => ({ contents: 'export const deviceTake = async (id) => globalThis.__deviceTake?.(id) ?? null;', loader: 'js' }));
+    } }],
     // --root may name a bare copy of src/ with no packages of its own.
     nodePaths: [join(repo, 'node_modules')],
 })).outputFiles[0].text;
@@ -144,6 +155,7 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
     w.Range.prototype.getBoundingClientRect = function () { return { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }; };
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
+    const deviceSays = (outcome) => { w.__deviceTake = () => (outcome ? { status: 200, headers: {}, text: JSON.stringify(outcome) } : null); };
     const net = { mode, routes, log: [] };
     w.fetch = async (url, init = {}) => {
         const path = new URL(String(typeof url === 'string' ? url : url.url), 'http://localhost/').pathname;
@@ -206,7 +218,7 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
             el.dispatchEvent(new w.Event('input', { bubbles: true }));
         });
     };
-    return { w, g, h, net, wait, mount, goAway, comeBack, toasts, sent, kept, close, storageCopy, buttons, click, typeInto };
+    return { w, g, h, net, wait, deviceSays, mount, goAway, comeBack, toasts, sent, kept, close, storageCopy, buttons, click, typeInto };
 }
 
 // Our own words for the states.
@@ -1322,8 +1334,20 @@ async function openCheck(p, { questions = [0, 1, 2, 3].map(MCQ), pick = () => '4
     // Kept by an earlier page, and sent by this one: the course on screen is
     // read again, and a course it finished is celebrated.
     const check1 = { id: 'check1', seq: 1, at: Date.now() - 60_000, kind: 'check', method: 'POST', path: '/projects/1/mastery/mastery-check', subject: 'check:3', body: { nodeId: 3, attemptId: 'check1', score: 4, total: 4, questions: [], asked: [], review: [] } };
-    for (const [reply, what] of [[{ passed: true, pass_threshold: 0.8, completed: true }, 'passed'], [{ passed: false, unproven: true, proven_total: 0, pass_threshold: 0.8 }, 'no check after all']]) {
-        const p = page({ storage: { 'terramentor.answer.check1': JSON.stringify(check1) }, mode: 'gone', routes: { [CHECK]: () => json(reply), '/api/projects/1/nodes': () => json([]) } });
+    const PASSED = { passed: true, pass_threshold: 0.8, completed: true, proven_score: 4, proven_total: 4 };
+    const FAILED = { passed: false, pass_threshold: 0.8, completed: false, proven_score: 2, proven_total: 4 };
+    // `told`: what the learner was told of it when it was handed in.
+    for (const [what, reply, told, says] of [
+        ['passed, as the learner was told', PASSED, { topic: 'Word order', passed: true }, null],
+        ['passed, of which the learner knew nothing', PASSED, { topic: 'Word order' }, /"Word order" completed/],
+        ['passed, and kept by an earlier build', PASSED, undefined, /"Word order" completed/],
+        ['passed, where the learner was told that it was not', PASSED, { topic: 'Word order', passed: false }, /"Word order" completed/],
+        ['not passed, as the learner was told', FAILED, { topic: 'Word order', passed: false }, null],
+        ['not passed, of which the learner knew nothing', FAILED, { topic: 'Word order' }, /mastery check of "Word order" is not passed yet: 2 of 4 right/],
+        ['not passed, where the learner was told that it was', FAILED, { topic: 'Word order', passed: true }, /mastery check of "Word order" is not passed after all/],
+        ['no check after all', { passed: false, unproven: true, proven_total: 0, pass_threshold: 0.8 }, undefined, /Too few of this topic's questions/],
+    ]) {
+        const p = page({ storage: { 'terramentor.answer.check1': JSON.stringify({ ...check1, ...(told ? { shown: told } : {}) }) }, mode: 'gone', routes: { [CHECK]: () => json(reply), '/api/projects/1/nodes': () => json([]) } });
         p.g.useStore.setState({ currentProjectId: 1, nodes: [{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }] });
         await p.wait(200);
         await p.comeBack(900);
@@ -1332,10 +1356,172 @@ async function openCheck(p, { questions = [0, 1, 2, 3].map(MCQ), pick = () => '4
         check('...and the open course is read again after it', asked.includes('/api/projects/1/nodes') && p.net.log.findIndex(r => r.path === CHECK) < p.net.log.map(r => r.path).lastIndexOf('/api/projects/1/nodes'), asked.join(' '));
         const said = p.g.useStore.getState().toasts;
         const over = asked.some(a => /completion/.test(a));
-        if (reply.unproven) check('...what it came to is said, with its topic', said.some(t => /Too few of this topic's questions/.test(t.message) && t.details === 'Word order') && !over, JSON.stringify(said.map(t => [t.message, t.details])));
-        else check('...nothing is said, and a finished course is looked for', said.length === 0 && over, `${JSON.stringify(said.map(t => t.message))} ${asked.join(' ')}`);
+        const words = JSON.stringify(said.map(t => [t.type, t.message, t.details]));
+        check(says ? '...what it came to is said, once, with its topic' : '...nothing is said', says ? said.length === 1 && says.test(said[0].message) && `${said[0].message} ${said[0].details}`.includes('Word order') : said.length === 0, words);
+        check(reply.passed ? '...and a finished course is looked for' : '...and no finished course is looked for', over === reply.passed, asked.join(' '));
         p.close();
     }
+    // The reply comes apart on its way: only the next page knows that it had to be heard.
+    let calls = 0;
+    const p = page({ storage: { 'terramentor.answer.check1': JSON.stringify({ ...check1, shown: { topic: 'Word order', passed: true } }) }, mode: 'gone', routes: { [CHECK]: () => (++calls === 1 ? new Response('{"passed":fal', { status: 200, headers: { 'Content-Type': 'application/json' } }) : json(FAILED)), '/api/projects/1/nodes': () => json([]) } });
+    await p.wait(200);
+    await p.comeBack(900);
+    const said = p.g.useStore.getState().toasts.map(t => t.message);
+    check('a check kept by an earlier page, whose reply is lost: asked for again under its name, and said', calls === 2 && p.sent(CHECK).every(r => r.body.attemptId === 'check1') && p.kept().length === 0 && said.length === 1 && /is not passed after all/.test(said[0]), `${calls} calls, ${p.kept().length} kept :: ${said.join(' | ')}`);
+    p.close();
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- a check judged on this device, and then by the computer ---');
+const HERE = { passed: true, pass_threshold: 0.8, completed: true, proven_score: 4, proven_total: 4 };
+const NOT_HERE = { passed: false, pass_threshold: 0.8, completed: false, proven_score: 2, proven_total: 4 };
+const THERE_NOT = { passed: false, pass_threshold: 0.8, completed: false, proven_score: 2, proven_total: 3 };
+const THERE = { passed: true, pass_threshold: 0.5, completed: true, proven_score: 2, proven_total: 4 };
+const NO_CHECK = { passed: false, unproven: true, proven_total: 2, pass_threshold: 0.8 };
+const DIFFERENT = /scored this check differently/;
+const ENDCARD = { ...COMMON, nodeId: 3, key: 'checkpoint-3', kind: 'checkpoint', nodeStatus: 'in_progress', gateMode: 'advisory', masteryScore: 0, eligible: false, feedCorrect: 0, feedTotal: 0, isOverdue: false, scheduledEnd: null, deadline: null, cards: { due: 0, total: 0 } };
+const FACTS = '/api/feed/nodes/3/checkpoint';
+/** A page whose check has been handed in with the connection cut, judged here as `here`; the computer's reply is `there`. The topic's end card is beside it. */
+async function judgedHere(here, there, { routes = {}, pick, storage } = {}) {
+    const p = page({ storage, routes: { [DRAW]: () => json(drawn([0, 1, 2, 3].map(MCQ))), [CHECK]: there, '/api/projects/1/nodes': () => json([{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }]), ...routes } });
+    p.g.act(() => p.g.useStore.setState({ currentProjectId: 1, nodes: [{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }], feedCards: [ENDCARD] }));
+    p.deviceSays(here);
+    const { openMasteryGate, resolveMasteryGate, closeMasteryGate } = p.g.useStore.getState();
+    const shut = () => { closeMasteryGate(); c.m.done(); };
+    p.g.act(() => openMasteryGate(3, 'Word order', true, 1, () => p.g.useStore.getState().markFeedCardDone('checkpoint-3')));
+    const c = await openCheck(p, { pick, onClose: () => shut(), onPassed: (written) => { void resolveMasteryGate('completed', true, written); c.m.done(); } });
+    p.net.mode = 'gone';
+    await c.submit();
+    return Object.assign(c, { p, said: () => p.g.useStore.getState().toasts.map(t => [t.message, t.details].filter(Boolean).join(' / ')), done: () => !!p.g.useStore.getState().feedDone['checkpoint-3'] });
+}
+const says = (reply) => () => json(reply);
+for (const [what, here, there, shows, hides] of [
+    ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not Yet Mastered/, /You scored 2\/3 \(67%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
+    ['not passed here, but by the computer', NOT_HERE, says(THERE), [/Mastery check passed/, /You scored 2\/4 \(50%\)/, /marked completed/, DIFFERENT, SAVED], [/Not Yet Mastered/, /Skip topic/]],
+    ['passed here, and no check for the computer', HERE, says(NO_CHECK), [/Too few of this topic's questions/], [/Mastery check passed/, /marked completed/]],
+    ['passed here and by the computer', HERE, says(HERE), [/Mastery check passed/, /You scored 4\/4/, /marked completed/, SAVED], [DIFFERENT]],
+]) {
+    const c = await judgedHere(here, there, here === NOT_HERE ? { pick: (i) => (i < 2 ? '4' : '3') } : {});
+    check(`${what}: this device's word is shown first`, (here.passed ? /Mastery check passed/ : /Not Yet Mastered/).test(c.text()) && KEPT.test(c.text()), c.text().slice(0, 300));
+    await c.p.comeBack(700);
+    const text = c.text();
+    check('...and the computer\'s in its place once that is back', shows.every(r => r.test(text)) && !hides.some(r => r.test(text)), text.slice(0, 500));
+    check('...with nothing beside the dialog', c.said().length === 0, c.said().join(' | '));
+    check('...sent once', c.p.sent(CHECK).filter((r, i, all) => all.findIndex(o => o.body.attemptId === r.body.attemptId) === i).length === 1 && c.p.kept().length === 0, `${c.p.kept().length} kept`);
+    const passed = /Mastery check passed/.test(text);
+    await c.p.click(c.p.buttons(c.body, passed ? 'Continue' : 'Close')[0]);
+    await c.p.wait(200);
+    check(`...closed, the topic's card is ${passed ? 'done' : 'open'}`, c.done() === passed, JSON.stringify(c.p.g.useStore.getState().feedDone));
+    c.p.close();
+}
+for (const [what, there, says_, done] of [
+    ['not by the computer', says(THERE_NOT), /mastery check of "Word order" is not passed after all/, false],
+    ['and no check for the computer', says(NO_CHECK), /Too few of this topic's questions.*Word order/, false],
+    ['and refused', () => json({ error: 'That topic no longer exists.' }, 404), /Failed to save your progress.*no longer exists/, false],
+    ['and by the computer', says(HERE), null, true],
+    ['not by the computer, of a topic that is completed there', says({ ...THERE_NOT, completed: true }), /mastery check of "Word order" is not passed after all/, true],
+]) {
+    const c = await judgedHere(HERE, there, { routes: { [FACTS]: () => json({ nodeStatus: 'in_progress' }) } });
+    await c.p.click(c.p.buttons(c.body, 'Continue')[0]);
+    await c.p.wait(100);
+    const card = c.p.mount(c.p.h(function End() {
+        const is = c.p.g.useStore(s => !!s.feedDone['checkpoint-3']);
+        const now = c.p.g.useStore(s => s.feedCards[0]);
+        return c.p.h(c.p.g.M.CheckpointCard, { card: now, done: is, onDone() { } });
+    }));
+    await c.p.wait();
+    check(`passed here, ${what}, with the dialog closed before: the topic's card is done at first`, c.done() && /Topic completed/.test(card.host.textContent), card.host.textContent.slice(0, 200));
+    // What was said when it was closed is not what is looked at.
+    c.p.g.act(() => c.p.g.useStore.setState({ toasts: [] }));
+    await c.p.comeBack(700);
+    const said = c.said();
+    check(says_ ? '...and the learner is told, once' : '...and nothing is said', says_ ? said.length === 1 && says_.test(said[0]) : said.length === 0, said.join(' | '));
+    check(`...and the card ${done ? 'stays done' : 'is open again'}`, c.done() === done && /Topic completed/.test(card.host.textContent) === done, card.host.textContent.slice(0, 200));
+    if (what === 'not by the computer') {
+        await c.p.wait(4_500);
+        check('...for as long as it takes to read', c.said().length === 1, `${c.said().length} left`);
+    }
+    c.p.close();
+}
+{
+    // The word that it is recorded comes, and what it came to does not, three times.
+    let calls = 0;
+    const c = await judgedHere(HERE, () => (++calls <= 3 ? new Response('{"passed":fal', { status: 200, headers: { 'Content-Type': 'application/json' } }) : json(THERE_NOT)));
+    await c.p.comeBack(1_000);
+    check('the computer\'s reply is lost on its way: this device\'s word stays for now', calls >= 1 && calls <= 3 && /Mastery check passed/.test(c.text()) && c.p.kept().length === 0, `${calls} calls, ${c.p.kept().length} kept :: ${c.text().slice(0, 200)}`);
+    // The app draws the dialog again all the while.
+    for (let i = 0; i < 34 && calls < 4; i++) { await c.p.wait(500); c.p.g.act(() => c.m.root.render(c.p.h(c.p.g.MemoryRouter, null, c.p.h(c.p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } })))); }
+    await c.p.wait(300);
+    const asked = c.p.sent(CHECK);
+    check('...and it is asked for again, under the same name, until it comes', calls === 4 && new Set(asked.map(r => r.body.attemptId)).size === 1 && /Not Yet Mastered/.test(c.text()), `${calls} calls :: ${c.text().slice(0, 200)}`);
+    await c.p.wait(6_000);
+    check('...and then no more', calls === 4, `${calls} calls`);
+    c.p.close();
+}
+{
+    // Another tab of the app sends it: gone from the store, with no word of what it came to.
+    const c = await judgedHere(HERE, says(THERE_NOT));
+    const [one] = c.p.kept();
+    check('fixture: judged here, and kept with what the learner was told', one?.shown?.passed === true && one.shown.topic === 'Word order', JSON.stringify(one?.shown));
+    // Nothing but the computer's word draws this line again.
+    const line = c.p.mount(c.p.h(function Said() {
+        const outcome = c.p.g.checks.useCheckSaid(one.id);
+        return c.p.h('i', null, outcome ? `passed: ${outcome.passed}` : 'nothing yet');
+    }));
+    c.p.w.localStorage.removeItem(`terramentor.answer.${one.id}`);
+    await c.p.g.act(async () => { c.p.w.dispatchEvent(new c.p.w.StorageEvent('storage', { key: 'terramentor.answers', newValue: `1 ${one.id}` })); });
+    await c.p.wait(200);
+    check('...which this tab reads', c.p.kept().length === 0 && /Mastery check passed/.test(c.text()) && line.host.textContent === 'nothing yet', `${c.p.kept().length} kept, ${line.host.textContent}`);
+    await c.p.comeBack(900);
+    check('...and whatever shows a check hears what the computer said', line.host.textContent === 'passed: false', line.host.textContent);
+    check('sent by another tab: what it came to is asked for, and shown', c.p.sent(CHECK).filter(r => r.name === null && r.body.attemptId === one.id).length === 1 && /Not Yet Mastered/.test(c.text()) && DIFFERENT.test(c.text()), `${JSON.stringify(c.p.sent(CHECK).map(r => [r.name, r.body.attemptId]))} :: ${c.text().slice(0, 300)}`);
+    c.p.close();
+}
+{
+    // Nobody here can judge it: handed in, it is locked, and says when the result comes.
+    let there = says(NOT_HERE);
+    const c = await judgedHere(null, () => there());
+    check('a check this device cannot judge: kept, with no result, and it is said when that comes', KEPT.test(c.text()) && /You get the result once your computer has the check/.test(c.text()) && !/Mastery check passed|Not Yet Mastered/.test(c.text()), c.text().slice(-400));
+    there = () => json({ error: 'That topic no longer exists.' }, 404);
+    await c.p.comeBack(700);
+    check('...refused: the dialog says so and why, and the answers can be handed in again', /Your answers were not saved \(That topic no longer exists\.\)/.test(c.text()) && !c.p.buttons(c.body, 'Submit mastery check')[0]?.disabled && c.said().length === 0, `${c.said().join(' | ')} :: ${c.text().slice(-400)}`);
+    there = says(HERE);
+    const [first] = c.p.sent(CHECK);
+    await c.submit();
+    const sends = c.p.sent(CHECK);
+    check('...and are, under the same name', sends.at(-1).body.attemptId === first.body.attemptId && /Mastery check passed/.test(c.text()) && c.p.kept().length === 0, `${JSON.stringify(sends.map(r => r.body.attemptId))} :: ${c.text().slice(0, 200)}`);
+    c.p.close();
+}
+{
+    // Handed in with the computer there, which counts one question fewer than it asked.
+    const p = page({ routes: { [DRAW]: () => json(drawn(FIVE)), [CHECK]: says({ passed: true, pass_threshold: 0.8, completed: true, proven_score: 4, proven_total: 4 }) } });
+    const c = await openCheck(p, { questions: FIVE });
+    await c.submit();
+    check('the score shown is the one the computer counted', /You scored 4\/4 \(100%\)/.test(c.text()) && !DIFFERENT.test(c.text()), c.text().slice(0, 300));
+    p.close();
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- a finished topic of a downloaded course, and the computer back ---');
+for (const [what, theirs, left] of [
+    ['', [{ ...COMMON, key: 'revisit-5', kind: 'revisit', saved: 1, practice: 0, canWrite: true, writing: false }], ['fi-12', 'revisit-5']],
+    [', whose lesson has changed', [{ ...COMMON, key: 'revisit-5-changed', kind: 'revisit', saved: 1, practice: 0, canWrite: true, writing: false, changed: true }], ['fi-12', 'revisit-5-changed']],
+    [', where the topic is open', [{ ...LCARD, key: 'fi-13', feedItemId: 13, partIndex: 2 }], ['fi-12', 'fi-13']],
+]) {
+    const MINE = [{ ...LCARD, key: 'fi-12', saved: true }, { ...COMMON, key: 'revisit-5', kind: 'revisit', saved: 1, practice: 0, canWrite: false, writing: false, needsComputer: true }];
+    const p = page({ routes: { '/api/feed': () => json({ items: theirs, header: null, exhausted: true, lessonWrites: {}, courseNext: {} }) } });
+    p.g.act(() => p.g.useStore.setState({ feedCards: MINE, feedScope: { kind: 'node', id: 5 } }));
+    await p.g.act(async () => { await p.g.useStore.getState().continueFeed(); });
+    await p.wait();
+    const now = p.g.useStore.getState().feedCards;
+    check(`the card under its lesson is the computer's then${what}, in its place`, JSON.stringify(now.map(c => c.key)) === JSON.stringify(left) && !now.some(c => c.needsComputer), JSON.stringify(now.map(c => [c.key, c.needsComputer])));
+    const card = now.find(c => c.kind === 'revisit');
+    if (card) {
+        const m = p.mount(p.h(p.g.M.RevisitCard, { card }));
+        await p.wait();
+        check('...and a new version can be written from it', !p.buttons(m.host, 'Write a new version')[0]?.disabled && !/once your computer can be reached/.test(m.host.textContent), m.host.textContent);
+    }
+    p.close();
 }
 
 // ---------------------------------------------------------------------------

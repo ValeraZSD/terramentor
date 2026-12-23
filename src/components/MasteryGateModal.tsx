@@ -24,7 +24,7 @@ import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { KeptNote, UncheckedNote } from './ConnectionLine';
 import { useReloadOnReturn } from './LoadFailed';
 import { useServerDown } from '../hooks/useServerDown';
-import { giveCheck, useCheckRefused, useCheckWaits } from '../offline/checks';
+import { giveCheck, useCheckRefused, useCheckSaid, useCheckWaits, type CheckGiven, type CheckOutcome } from '../offline/checks';
 import { keptHere } from '../offline/courses';
 import { fromDevice } from '../offline/fromDevice';
 import { gotNoAnswer, isSlowCheck, serverDown } from '../utils/serverReach';
@@ -93,7 +93,10 @@ export default function MasteryGateModal({
     const [helped, setHelped] = useState<ReadonlySet<number>>(() => new Set());
     // `completed`: the server finished the topic in the same write that
     // recorded this pass (server/masteryCheck.js), so nothing here has to.
-    const [result, setResult] = useState<{ score: number; total: number; passed: boolean; passThreshold: number; completed: boolean } | null>(null);
+    // `score` and `total` are the ones it was judged on, `sent` the number of
+    // questions handed in. `here`: judged on this device, and the computer has
+    // yet to say; `changed`: it has, and said otherwise.
+    const [result, setResult] = useState<{ score: number; total: number; sent: number; passed: boolean; passThreshold: number; completed: boolean; here: boolean; changed: boolean } | null>(null);
     /** The smallest check the server judges, as the draw said (MIN_GATE_QUESTIONS). */
     const [minQ, setMinQ] = useState(4);
     const [loading, setLoading] = useState(false);
@@ -150,13 +153,16 @@ export default function MasteryGateModal({
     const uncheckedMessage = (someChecked = false) => someChecked
         ? t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later.")
         : t("None of these questions could be checked yet, so they cannot count as a mastery check. They will be checked again in the background. Try again later.");
-    // The check on screen by its attempt id, from when it was handed in until
-    // the computer has it and has said what it came to (`offline/checks.ts`).
-    // Without a result the answers stay as they were given; it comes once the
-    // computer has them. `saved`: it has them, and its reply was lost.
-    const [handedIn, setHandedIn] = useState<{ id: string; saved: boolean } | null>(null);
-    const handedInWaits = useCheckWaits(handedIn?.id ?? null);
-    const checkRefused = useCheckRefused(handedIn?.id ?? null);
+    // The check on screen by its attempt id, from when it was handed in. The
+    // computer's word on it replaces this device's whenever it comes
+    // (`offline/checks.ts`).
+    const [checkId, setCheckId] = useState<string | null>(null);
+    const computerSaid = useCheckSaid(checkId);
+    // The same, once it is known that the computer has not said at once what it
+    // came to. Without a result the answers stay as they were given.
+    const [handedIn, setHandedIn] = useState<string | null>(null);
+    const handedInWaits = useCheckWaits(handedIn);
+    const checkRefused = useCheckRefused(handedIn);
     // Completed by this check's pass: a question reported on the result screen
     // can take the score back under the bar, but the topic stays completed,
     // and a completed topic is neither skipped nor marked done again.
@@ -183,7 +189,7 @@ export default function MasteryGateModal({
     // The last send of the check on screen: the draw it answers, its answers
     // and reports, how they were graded, its attempt id, and all of it as it
     // was `given`.
-    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; timings: AnswerTiming[]; given?: Parameters<typeof giveCheck> } | null>(null);
+    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; timings: AnswerTiming[]; given?: CheckGiven } | null>(null);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -206,6 +212,7 @@ export default function MasteryGateModal({
         setAnswerResults({});
         setSubmitted(false);
         setResult(null);
+        setCheckId(null);
         setHandedIn(null);
         setCharCount(0);
         setThinkingChars(0);
@@ -521,6 +528,37 @@ export default function MasteryGateModal({
         if (refs.length) void useItemReports.getState().load(refs);
     }, [questions]);
 
+    /** What the check handed in came to: the computer's word, or until that comes this device's (`here`). */
+    const showOutcome = (outcome: CheckOutcome, here: boolean) => {
+        const [, , score, total] = sentRef.current!.given!;
+        // The server found too little checked among what was asked (fewer
+        // than MIN_GATE_QUESTIONS, none at all included) and wrote no
+        // evidence: not a fail, a check that did not happen. With questions
+        // reported, that is what left too few, and the message says so.
+        if (outcome.unproven) {
+            setHandedIn(null);
+            setResult(null);
+            setSubmitted(false);
+            setUncheckedOnly(true);
+            setError(questions.some((_, i) => isReported(i))
+                ? t("Too few questions are left once the reported ones are taken out, so this can't count as a mastery check.")
+                : uncheckedMessage(Number(outcome.proven_total) > 0));
+            return;
+        }
+        const passed = !!outcome.passed;
+        setResult(was => ({
+            score: outcome.proven_score ?? score, total: outcome.proven_total ?? total, sent: total, passed,
+            passThreshold: typeof outcome.pass_threshold === 'number' ? outcome.pass_threshold : 0.8,
+            completed: passed && outcome.completed === true,
+            here, changed: was?.here ? was.passed !== passed : !!was?.changed,
+        }));
+        // A pass is already a completed topic on the server. Leaving the
+        // result (Continue, the X, Escape) still goes through onPassed,
+        // which re-reads the tree and the dashboard, tells the card that
+        // opened the check and looks for a finished project.
+        setSubmitted(true);
+    };
+
     const handleSubmit = useCallback(async () => {
         if (questions.length === 0) return;
 
@@ -530,39 +568,7 @@ export default function MasteryGateModal({
         // As it was at the press: a connection lost further on leaves the
         // answers unmarked, and the next press starts from here.
         const away = serverDown() && keptHere(projectId);
-        const handIn = async (given: Parameters<typeof giveCheck>) => {
-            const [, , score, total, , , id] = given;
-            const { saved, outcome } = await giveCheck(...given);
-            setHandedIn(saved && outcome ? null : { id, saved });
-            if (!outcome) return;
-
-            // The server found too little checked among what was asked (fewer
-            // than MIN_GATE_QUESTIONS, none at all included) and wrote no
-            // evidence: not a fail, a check that did not happen. With questions
-            // reported, that is what left too few, and the message says so.
-            if (outcome.unproven) {
-                setUncheckedOnly(true);
-                setError(questions.some((_, i) => isReported(i))
-                    ? t("Too few questions are left once the reported ones are taken out, so this can't count as a mastery check.")
-                    : uncheckedMessage(Number(outcome.proven_total) > 0));
-                return;
-            }
-            const passed = !!outcome.passed;
-            setResult({
-                score, total, passed,
-                passThreshold: typeof outcome.pass_threshold === 'number' ? outcome.pass_threshold : 0.8,
-                completed: passed && outcome.completed === true,
-            });
-            // A pass is already a completed topic on the server. Leaving the
-            // result (Continue, the X, Escape) still goes through onPassed,
-            // which re-reads the tree and the dashboard, tells the card that
-            // opened the check and looks for a finished project.
-            setSubmitted(true);
-        };
         try {
-            // Handed in already: asked what it came to, as it was given,
-            // whatever has been reported since.
-            if (handedIn && sentRef.current?.given) { await handIn(sentRef.current.given); return; }
             const out = new Set(questions.flatMap((_, i) => (isReported(i) ? [i] : [])));
             // One draw with one set of answers is one sitting. A send that
             // failed may still have been recorded, so Submit pressed again
@@ -651,12 +657,17 @@ export default function MasteryGateModal({
                 reason: unmarked.has(i) ? 'unmarked' as const : 'helped' as const,
                 timing: timings[i],
             }]));
-            sentRef.current!.given = [projectId, nodeId, correct, total, kept, asked, attemptId, review, unscored];
-            await handIn(sentRef.current!.given);
+            const given: CheckGiven = [projectId, nodeId, correct, total, kept, asked, attemptId, review, unscored];
+            sentRef.current!.given = given;
+            setCheckId(attemptId);
+            const { saved, outcome } = await giveCheck(given, nodeTitle);
+            setHandedIn(saved && outcome ? null : attemptId);
+            if (outcome) showOutcome(outcome, !saved);
         } catch (err: unknown) {
             // An answer that got no verdict, for want of a reply: none is shown
             // and nothing is recorded. What a finished check comes to throws only
             // when the server will not take it, and then nothing of it is kept.
+            setCheckId(null);
             setHandedIn(null);
             if (await gotNoAnswer(err)) { setUnreached('lost'); return; }
             if (isSlowCheck(err)) { setUnreached('slow'); return; }
@@ -665,18 +676,18 @@ export default function MasteryGateModal({
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, helped, nodeId, projectId, onPassed, t, isReported, minQ, clocks, handedIn]);
+    }, [questions, answers, helped, nodeId, nodeTitle, projectId, onPassed, t, isReported, minQ, clocks]);
 
-    // Handed in without a result, and it does not wait any more: the computer
-    // has it, or would not take it. Asked under its own name, it says which.
-    // One whose replies keep coming apart on the way is given time.
-    const askForResult = isOpen && locked && handedInWaits !== 'waits' && !down && !submitting;
-    const replyLost = !!handedIn?.saved;
     useEffect(() => {
-        if (!askForResult) return;
-        const timer = setTimeout(() => { void handleSubmit(); }, replyLost ? 5_000 : 0);
-        return () => clearTimeout(timer);
-    }, [askForResult, replyLost, handleSubmit]);
+        if (computerSaid && !submitting) showOutcome(computerSaid, false);
+        // Once, as it comes: what is reported after that is `shownResult`'s to take out.
+    }, [computerSaid, submitting]);
+    // Refused before it had a result here: the answers can be handed in again.
+    useEffect(() => {
+        if (!locked || !checkRefused) return;
+        setHandedIn(null);
+        setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason: checkRefused }));
+    }, [locked, checkRefused, t]);
 
     // Counted among the questions still in the check: a reported one is
     // neither answered nor waiting for an answer.
@@ -708,7 +719,7 @@ export default function MasteryGateModal({
     const shownResult = (() => {
         if (!result) return null;
         const graded = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i) ? [i] : []));
-        if (graded.length === result.total) return { ...result, tooFew: false };
+        if (graded.length === result.sent) return { ...result, tooFew: false };
         const score = graded.filter(i => answerResults[i].correct).length;
         const total = graded.length;
         return {
@@ -1047,6 +1058,15 @@ export default function MasteryGateModal({
                                         {t("Your computer did not save this check, so it does not count.")} {checkRefused}
                                     </p>
                                 )}
+                                {/* The learner has seen another result of this
+                                    same check: this device's, from the course as
+                                    it was downloaded. */}
+                                {result.changed && !checkRefused && (
+                                    <p role="alert" className="text-sm font-medium text-warning text-balance mt-3">
+                                        <AlertTriangle className="w-4 h-4 inline-block me-1.5 -mt-0.5" aria-hidden="true" />
+                                        {t("Your computer scored this check differently than this device did: its questions or the pass mark have changed there since this course was downloaded.")}
+                                    </p>
+                                )}
                                 {/* The score counts fewer than were answered: why, once. */}
                                 {!result.tooFew && unmarkedCount > 0 && (
                                     <p className="text-sm text-slate-500 dark:text-slate-400 text-balance mt-3">
@@ -1204,7 +1224,12 @@ export default function MasteryGateModal({
                         {/* The dialog covers the line under the header, so it
                             says itself why Submit is greyed out, what it
                             leaves out, or where the check is. */}
-                        {locked ? <KeptNote saved={replyLost || handedInWaits === 'saved'} className="mb-2" />
+                        {locked ? (
+                            <div className="mb-2 space-y-1">
+                                <KeptNote saved={handedInWaits !== 'waits'} />
+                                {handedInWaits === 'waits' && <p className="ps-[1.375rem] text-sm text-pretty text-secondary">{t("You get the result once your computer has the check.")}</p>}
+                            </div>
+                        )
                             : down && !canHandIn ? <UncheckedNote why="down" many className="mb-2" />
                             : down && onlyThere > 0 ? (
                                 <p role="status" className="mb-2 flex items-start gap-1.5 text-sm text-pretty text-secondary">

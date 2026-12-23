@@ -110,9 +110,16 @@ console.log('--- the server: a pass is a completed topic ---');
     check('a section is never completed by a check written against it', row(section).status === 'in_progress' && onSection.outcome.completed === false, JSON.stringify(row(section)));
 
     const thin = addNode('Too few checked');
-    const { qs, quizId } = bankFor(thin);
-    const tooFew = recordMasteryCheck({ nodeId: thin, score: 2, total: 2, questions: qs.slice(0, 2), asked: qs.slice(0, 2).map((q, i) => ({ quizId, index: i, uuid: q.uuid, correct: true })), attemptId: 'thin' });
+    const sitTwo = (nodeId, attemptId) => {
+        const { qs, quizId } = bankFor(nodeId);
+        return recordMasteryCheck({ nodeId, score: 2, total: 2, questions: qs.slice(0, 2), asked: qs.slice(0, 2).map((q, i) => ({ quizId, index: i, uuid: q.uuid, correct: true })), attemptId });
+    };
+    const tooFew = sitTwo(thin, 'thin');
     check('a check too small to count completes nothing', tooFew.outcome.unproven === true && row(thin).status === 'in_progress', JSON.stringify(tooFew.outcome));
+    // A screen that had said "completed" of it goes by this.
+    const thinDone = addNode('Too few checked, completed before', { status: 'completed', completedAt: early });
+    const tooFewDone = sitTwo(thinDone, 'thin-done');
+    check('...and says whether its topic is completed all the same', tooFew.outcome.completed === false && tooFewDone.outcome.unproven === true && tooFewDone.outcome.completed === true && row(thinDone).completed_at === early, JSON.stringify([tooFew.outcome, tooFewDone.outcome]));
 }
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });

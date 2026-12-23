@@ -10,12 +10,13 @@ import { askOnly } from '../../../server/questionLog.js';
 import { learnerClock } from '../../../server/studyDay.js';
 import { NEVER_HERE, WITHOUT_EVERY_COURSE, WITHOUT_THE_RECORD } from './across.js';
 import { uncounted } from './counted.js';
-import { marksHere } from './marks.js';
+import { judgedHere, marksHere } from './marks.js';
 import { neededSince } from './needsComputer.js';
 import { paramsOf } from './reads.js';
 import { isHere, runsHere, table } from './routes.js';
 
 const API = '/api';
+const CHECK = '/api/projects/:projectId/mastery/mastery-check';
 
 /** `?a=1&b=2&b=3` as Express reads it: a name given twice is a list. */
 function queryOf(search) {
@@ -52,8 +53,8 @@ class Reply {
  * Answers `{ method, url, headers, body }` with `{ status, headers, text }`,
  * or null when only the computer can: a request that is not on the list, one
  * that reached something the phone has not, one about a course that is not
- * here, which must never read as "deleted", or an answer the copies have in
- * them (counted.js). `everyCourse` the learner studies is here, and the
+ * here, which must never read as "deleted", a mastery check with questions that
+ * are not (marks.js), or an answer the copies have in them (counted.js). `everyCourse` the learner studies is here, and the
  * `wholeRecord` of what they have done (across.js).
  */
 export function dispatcher(copies, { everyCourse, wholeRecord }) {
@@ -73,7 +74,7 @@ export function dispatcher(copies, { everyCourse, wholeRecord }) {
         if (!isHere(route.path, { ...query, ...body, ...params })) return null;
         const given = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
         const counts = method === 'GET' ? {} : left(route.path, params, given['x-answer'], body ?? {});
-        if (!counts) return null;
+        if (!counts || (route.path === CHECK && !judgedHere(counts))) return null;
         const res = new Reply();
         const req = {
             method, params, query, body: counts, headers: given, originalUrl: url, path: path.slice(API.length),

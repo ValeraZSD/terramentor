@@ -85,7 +85,10 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
             if (refusals.current === seen) setGateMsg(null);
             // Proven since it was marked done (a retake passed): it reads as passed.
             if (f.eligible) setOverrodeHere(false);
-        }).catch(() => { });
+        }).catch((e) => {
+            // Its topic is gone: what was known of it here is not so any more.
+            if (!stale && e?.status === 404) setLive(null);
+        });
         return () => { stale = true; };
     }, [savedHere, gateClosedHere, done, composed.nodeId]);
     const card: FeedCheckpointCard = live ? { ...composed, ...live } : composed;

@@ -31,6 +31,7 @@ import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerR
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendWaiting } from './offline/answerSender';
+import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown } from './offline/courses';
 import { fromDevice } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
@@ -1238,6 +1239,8 @@ interface AppState {
     markFeedCardDone: (key: string) => void;
     /** Takes a done mark back: a card its own report set aside, once that report no longer holds. */
     unmarkFeedCardDone: (key: string) => void;
+    /** The check that closed this topic here does not count on the computer: the topic's end card is open again. */
+    reopenFeedTopic: (nodeId: number) => void;
     /**
      * Put a flashcard back into the stream after a rating that kept it on a
      * (re)learning ladder. Appended, never inserted — see the implementation.
@@ -2733,7 +2736,11 @@ export const useStore = create<AppState>((set, get) => ({
     continueFeed: async () => {
         // The cards down to the end of the reader's screen stay as they are.
         // What comes below them is the computer's, and nothing is taken away
-        // before it is there.
+        // before it is there. Only the card under a finished topic's lesson is
+        // the computer's then too, in its place: what it offers is done there.
+        // It goes if the topic is not finished on the computer.
+        const awayCard = (c: FeedCard) => c.kind === 'revisit' && !!c.needsComputer;
+        const heldOf = (cards: FeedCard[]) => heldKeys(cards.filter(c => !awayCard(c)), get().feedReplacedKeys);
         const kept = (cards: FeedCard[]) => {
             const front = readFeedFront();
             const at = front === null ? -1 : cards.findIndex(c => c.key === front);
@@ -2746,7 +2753,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const cards = kept(get().feedCards);
             const before = heldNow();
-            const res = await api.getFeed(heldKeys(cards, get().feedReplacedKeys), 15, get().feedScope, heldCourses(cards), feedPractice);
+            const res = await api.getFeed(heldOf(cards), 15, get().feedScope, heldCourses(cards), feedPractice);
             const here = answeredHere(res.items, await before);
             if (seq !== feedSeq) return;
             // Gone again, and this device has answered.
@@ -2755,10 +2762,12 @@ export const useStore = create<AppState>((set, get) => ({
             set(state => {
                 // By now the reader may be further down.
                 const stay = kept(state.feedCards);
-                const seen = new Set(heldKeys(stay, state.feedReplacedKeys));
+                const seen = new Set(heldOf(stay));
                 const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
+                const page = mergeFeedPage({ ...state, feedCards: stay }, here.cards.filter(c => !seen.has(c.key)), writes);
                 return {
-                    ...mergeFeedPage({ ...state, feedCards: stay }, here.cards.filter(c => !seen.has(c.key)), writes),
+                    ...page,
+                    feedCards: page.feedCards.filter(c => !awayCard(c)),
                     feedDone: { ...state.feedDone, ...here.done },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
@@ -2971,6 +2980,13 @@ export const useStore = create<AppState>((set, get) => ({
 
     markFeedCardDone: (key) => {
         set(state => ({ feedDone: { ...state.feedDone, [key]: true } }));
+    },
+
+    reopenFeedTopic: (nodeId) => {
+        for (const c of get().feedCards) if (c.kind === 'checkpoint' && c.nodeId === nodeId) get().unmarkFeedCardDone(c.key);
+        set(state => ({ feedCards: state.feedCards.map(c => (c.kind === 'checkpoint' && c.nodeId === nodeId && c.nodeStatus === 'completed' ? { ...c, nodeStatus: 'in_progress' } : c)) }));
+        // The card asks the computer for its facts again.
+        get().noteAnswerSaved(nodeId);
     },
 
     unmarkFeedCardDone: (key) => {
@@ -3979,20 +3995,22 @@ export const useStore = create<AppState>((set, get) => ({
     },
 }));
 
-/** What a check sent later came to, or that it was not taken, where its course is on screen. */
-function checkSettled(answer: WaitingAnswer, recorded: boolean, outcome?: { unproven?: boolean }): void {
-    const { currentProjectId, nodes, refreshNodes, noteAnswerSaved, checkProjectCompletion, masteryGate, addToast } = useStore.getState();
-    const projectId = Number(/^\/projects\/(\d+)\//.exec(answer.path)?.[1]);
-    const { nodeId } = answer.body as { nodeId?: number };
+// What the computer made of a check it got later, or that it did not take it.
+onCheckJudged(({ projectId, nodeId, outcome, told, onScreen }) => {
+    const { currentProjectId, nodes, feedCards, refreshNodes, noteAnswerSaved, reopenFeedTopic, checkProjectCompletion, masteryGate, addToast } = useStore.getState();
     if (projectId === currentProjectId) void refreshNodes().catch(() => { /* read again at the next return */ });
-    if (!recorded) return;
-    if (nodeId != null) noteAnswerSaved(nodeId);
-    // With the dialog open, it says so itself, and closing it asks this (`resolveMasteryGate`).
-    if (masteryGate.isOpen) return;
+    if (outcome) noteAnswerSaved(nodeId);
+    if (told.passed && !outcome?.passed && !outcome?.completed) reopenFeedTopic(nodeId);
+    // The dialog says it itself, and closing it asks for the rest (`resolveMasteryGate`). A refusal is said like any other, below.
+    if (onScreen || !outcome) return;
+    const title = told.topic ?? nodes.find(n => n.id === nodeId)?.title ?? feedCards.flatMap(c => ('nodeTitle' in c && c.nodeId === nodeId ? [c.nodeTitle] : []))[0];
     // Taken, and no check after all: its questions have changed on the computer since.
-    if (outcome?.unproven) addToast('info', i18n.t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later."), nodes.find(n => n.id === nodeId)?.title);
-    else void checkProjectCompletion(projectId);
-}
+    if (outcome.unproven) sayOfAnswers('info', i18n.t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later."), title);
+    else if (title && outcome.passed && !told.passed) addToast('success', i18n.t('"{{title}}" completed', { title }));
+    else if (title && !outcome.passed && told.passed) sayOfAnswers('info', i18n.t('The mastery check of "{{title}}" is not passed after all: its questions or the pass mark have changed on your computer since this course was downloaded.', { title }));
+    else if (title && !outcome.passed && told.passed === undefined) sayOfAnswers('info', i18n.t('The mastery check of "{{title}}" is not passed yet: {{score}} of {{total}} right.', { title, score: outcome.proven_score, total: outcome.proven_total }));
+    if (outcome.passed && !masteryGate.isOpen) void checkProjectCompletion(projectId);
+});
 
 /** The feed card a refused rating was given on is open again. Another copy of it may have a rating that stands. */
 function feedRatingRefused(answer: WaitingAnswer) {
@@ -4014,8 +4032,6 @@ function feedRatingRefused(answer: WaitingAnswer) {
 // What the server says of an answer, when it was given or a day later.
 onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     const { key, nodeId } = answer.body as { key?: string; nodeId?: number };
-    // A reply that came apart on its way has told its screen nothing.
-    if (answer.kind === 'check' && !(watched && (reply || error))) checkSettled(answer, outcome === 'recorded', reply as { unproven?: boolean } | undefined);
     if (outcome === 'recorded') {
         if (answer.kind === 'feed' && key) {
             const stats = (reply as { stats?: FeedStats } | undefined)?.stats;
@@ -4027,16 +4043,16 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
         return;
     }
     refusedIds.add(answer.id);
-    // The screen that waits for it says so itself.
-    if (watched || QUIET.has(answer.kind)) return;
+    // The screen that waits for it, or shows the check, says so itself.
+    if (watched || QUIET.has(answer.kind) || (answer.kind === 'check' && checkOnScreen(answer.id))) return;
     if (answer.kind === 'feed' && key) useStore.getState().unmarkFeedCardDone(key);
     if (answer.kind === 'rating') feedRatingRefused(answer);
     useStore.getState().addToast('error', i18n.t('Failed to save your progress'), messageOf(error));
 });
-/** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */
-function sayOfAnswers(type: Toast['type'], message: string): void {
+/** Said at once, and for as long as an error: none is about a request that got no answer, which `addToast` would hold back or drop. */
+function sayOfAnswers(type: Toast['type'], message: string, details?: string): void {
     toastAsIs = true;
-    try { useStore.getState().addToast(type, message); } finally { toastAsIs = false; }
+    try { useStore.getState().addToast(type, message, details); } finally { toastAsIs = false; }
 }
 onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until your computer is on and saves it.")));
 // Nothing is lost and nothing is asked of the learner: not in red, and where the answers are comes first.

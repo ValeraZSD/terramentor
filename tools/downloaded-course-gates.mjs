@@ -1221,6 +1221,107 @@ scenario('a mastery check passed in the app, of a topic that is gone from the co
     c.check('nothing of a check was recorded', same(checksOf(mine.topic), { evidence: 0, attempts: 0, answers: 0, status: 'not_started' }), checksOf(mine.topic));
 });
 
+/** A check of eight, seven of them right, taken and passed in the app with the computer off: its page, and what the computer has of it changed by `change`. */
+async function passedAway(c, name, change) {
+    const mine = await withCheck(some(8, closed), 0);
+    const p = await realPhone(c, name);
+    await p.keep(mine.id);
+    p.g.close();
+    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT));
+    await p.press('Submit mastery check', DIALOG);
+    c.check('passed here, seven of eight right, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'You scored 7/8') && await saysThere(p, 'this topic is marked completed'), await dialogText(p));
+    const asked = await p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.find((a) => a.kind === 'check').body.asked); }; }; }));
+    change(mine, asked);
+    return { mine, p };
+}
+/** On the computer the check's bank has lost all but `right` of the questions answered right, and the wrong one. */
+const fewerLeft = (right) => (mine, asked) => {
+    const { id, questions } = db.prepare('SELECT id, questions FROM quizzes WHERE node_id = ?').get(mine.topic);
+    const stay = new Set([asked.find((a) => !a.correct), ...asked.filter((a) => a.correct).slice(0, right)].map((a) => a.uuid));
+    db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify(JSON.parse(questions).filter((q) => stay.has(q.uuid))), id);
+};
+const DIFFERENTLY = 'scored this check differently';
+/** The end card of the topic on the screen says that it is completed. */
+const topicDone = (p) => p.tab.run(onScreen.says, 'Topic completed');
+const closeDialog = async (p, button) => { await p.press(button, DIALOG); await until(() => p.tab.run(() => !document.querySelector('[role="dialog"]')), 10_000); };
+
+scenario('a mastery check passed in the app that the computer does not pass, with its result on the screen', async (c) => {
+    const { mine, p } = await passedAway(c, 'otherwise', fewerLeft(3));
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer has judged it on the four questions it still has: its result is the one shown', await saysThere(p, 'Not Yet Mastered') && await saysThere(p, 'You scored 3/4 (75%)'), await dialogText(p));
+    const said = await dialogText(p);
+    c.check('…with why it is another, and nothing left of the first', said.includes(DIFFERENTLY) && !/Mastery check passed|marked completed|Kept on this device/.test(said), said);
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('the computer holds it once, not passed', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'not_started' }) || same(held, { evidence: 1, attempts: 1, answers: 8, status: 'in_progress' }), held);
+    await closeDialog(p, 'Close');
+    await sleep(1_000);
+    c.check('closed, no card says that the topic is completed, and its check can be taken', !await topicDone(p) && await p.tab.run(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Take the mastery check' && b.offsetParent && !b.disabled)), await p.tab.run(() => document.body.innerText.slice(-600)));
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+for (const [what, name, change, says] of [
+    ['does not pass', 'after', fewerLeft(3), 'is not passed after all'],
+    ['cannot take for a check', 'less', fewerLeft(2), 'Too few of this topic\'s questions have been checked yet'],
+    ['refuses', 'refused', (mine) => softDelete('nodes', mine.topic), 'Failed to save your progress'],
+]) scenario(`a mastery check passed and closed in the app that the computer ${what}`, async (c) => {
+    const { mine, p } = await passedAway(c, name, change);
+    await closeDialog(p, 'Continue');
+    c.check('closed, the topic is completed for now', await until(() => topicDone(p), 10_000), await p.tab.run(() => document.body.innerText.slice(-600)));
+    await p.tab.run(() => { globalThis.told = new Set(); new MutationObserver(() => { for (const e of document.querySelectorAll('[data-toast], [role="status"], [role="alert"]')) told.add(e.innerText.replace(/\s+/g, ' ')); }).observe(document.body, { childList: true, subtree: true, characterData: true }); });
+    await p.g.back();
+    await isBack(p);
+    const told = () => p.tab.run(() => [...globalThis.told]);
+    c.check('the computer is on: the learner is told', await until(async () => (await told()).some((s) => s.includes(says)), 15_000), await told());
+    c.check('…and no card says any more that the topic is completed', await until(async () => !await topicDone(p), 10_000), await p.tab.run(() => document.body.innerText.slice(-600)));
+    const held = checksOf(mine.topic);
+    c.check('…as the computer has it', (await answersWaiting(p)).length === 0 || name === 'refused' ? held.status !== 'completed' && held.evidence === (name === 'after' ? 1 : 0) : false, [held, await answersWaiting(p)]);
+    if (name === 'after') { given++; heldOnce += held.evidence === 1 && held.attempts === 1; }
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('a mastery check with questions this phone\'s copy has not', async (c) => {
+    const mine = await withCheck(some(5, closed), 0);
+    const p = await realPhone(c, 'part');
+    await p.keep(mine.id);
+    // Written since: the copy is not made again before the connection goes.
+    p.g.rule = NO_COPY;
+    const { id, questions } = db.prepare('SELECT id, questions FROM quizzes WHERE node_id = ?').get(mine.topic);
+    db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify([...JSON.parse(questions), ...some(5, (n) => closed(n + 5))]), id);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    c.check('drawn at the computer: ten questions, five of them written since the download', await saysThere(p, 'Question 1 of 10'), await dialogText(p));
+    // Those this phone has are answered right, the others wrong.
+    const old = () => p.tab.run(() => Number(/Closed question (\d+)\?/.exec(document.querySelector('[role="dialog"]').innerText)[1]) < 5);
+    for (let n = 0; n < 10; n++) {
+        if (n > 0) await p.press('Next', DIALOG);
+        await saysThere(p, `Question ${n + 1} of 10`);
+        await p.press(await old() ? RIGHT : 'Not this one', DIALOG);
+        await sleep(80);
+    }
+    p.g.close();
+    await until(() => p.tab.run(onScreen.says, 'Can\'t reach'), 20_000);
+    await p.press('Submit mastery check', DIALOG);
+    c.check('handed in without it: kept, and no result is made up from half of it', await saysThere(p, 'Kept on this device') && await saysThere(p, 'You get the result once your computer has the check') && !/passed|Mastered|You scored/.test(await dialogText(p)), await dialogText(p));
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer is on: its result comes by itself', await saysThere(p, 'Not Yet Mastered') && await saysThere(p, 'You scored 5/10 (50%)'), await dialogText(p));
+    c.check('…and nothing says that there was another', !(await dialogText(p)).includes(DIFFERENTLY), await dialogText(p));
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('…once', held.evidence === 1 && held.attempts === 1 && held.answers === 10 && held.status !== 'completed', held);
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
 scenario('a mastery check this phone has too few questions for, in the app', async (c) => {
     const mine = await withCheck([...some(3, closed), ...some(6, open)], 0);
     const p = await realPhone(c, 'few');
@@ -1260,7 +1361,8 @@ scenario('a mastery check of today, opened from the day\'s list without the comp
     await isBack(p);
     await until(() => checksOf(mine.topic).evidence === 1);
     c.check('sent meanwhile: the list under it is read again from the computer', await until(() => p.g.log.some((r) => r.path.startsWith('/api/today/activity') && r.reached)), p.g.log.map((r) => r.path));
-    c.check('…after the check: it has it', p.g.log.findIndex((r) => r.path.endsWith('/mastery/mastery-check')) < p.g.log.findIndex((r) => r.path.startsWith('/api/today/activity')), p.g.log.map((r) => r.path));
+    const [sentAt, readAt] = [p.g.log.findIndex((r) => r.path.endsWith('/mastery/mastery-check') && r.reached), p.g.log.findIndex((r) => r.path.startsWith('/api/today/activity'))];
+    c.check('…after the check: it has it', sentAt >= 0 && sentAt < readAt, [sentAt, readAt, p.g.log.map((r) => r.path)]);
     c.check('…and the answers on the screen stay', (await dialogText(p)).includes('5 of 5 correct'), await dialogText(p));
     await p.press('Back to today', DIALOG);
     c.check('back on the list, the check opens by the number it has at the computer', await until(row, 5_000) && await saysThere(p, '5 of 5 correct') && await saysThere(p, 'Closed question 4?') && p.g.log.some((r) => /^\/api\/today\/sittings\/\d{1,9}$/.test(r.path) && r.reached), [await dialogText(p), p.g.log.map((r) => r.path)]);
@@ -1283,7 +1385,7 @@ scenario('a mastery check the computer refuses', async (c) => {
         const asked = questions.map((q, i) => ({ quizId: q.quizId, index: q.index, uuid: q.uuid, stem: q.question, correct: i < right }));
         const review = questions.map((q, i) => ({ question: q, answer: i < right ? q.correct_answer : q.options[0], correct: i < right }));
         const id = crypto.randomUUID();
-        return { id, ...await t.giveCheck(project, node, right, questions.length, questions, asked, id, review, []) };
+        return { id, ...await t.giveCheck([project, node, right, questions.length, questions, asked, id, review, []], 'Its topic') };
     }, project, node, right);
     const statusOf = async (project, node) => (await tab.run(inPage.read, 'getNodes', project)).got?.find((n) => n.id === node)?.status;
     const fine = await handIn(kept.id, kept.node, 2), no = await handIn(mine.id, mine.node, 5);

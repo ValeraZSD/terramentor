@@ -497,6 +497,20 @@ section('5. the same answers, then every read again');
     // Gone there, or of a course that is not here: the phone cannot tell, so the answer waits for the computer.
     const gone = await phone.ask('POST', '/api/feed/consume', { key: 'fi-1', kind: 'question', feedItemId: 999_999, nodeId: 999_999, attemptId: 'gone-1', result: { correct: true } }, late(MIN, 'gone-1'));
     check('an answer to a topic the phone has not is the computer\'s to take or refuse', gone === null, JSON.stringify(gone)?.slice(0, 200));
+    // Drawn at the computer, which had written more questions since the download: the copy has six of the eight, all six answered right.
+    const topic = studied.topics[0], whole = checkOf(topic, 6, 8);
+    const stateOf = async () => { const { status, completed_at } = (await phone.ask('GET', `/api/projects/${studied.id}/nodes`)).body.find(n => n.id === topic.id); return JSON.stringify([status, completed_at, (await phone.ask('GET', `/api/projects/${studied.id}/mastery`))?.body]); };
+    const before = await stateOf();
+    for (const [what, asked] of [
+        ['asked two questions this copy has not', whole.asked.map((a, i) => (i < 6 ? a : { ...a, index: 90 + i, uuid: randomUUID(), stem: `Written since ${i}` }))],
+        ['names a bank this copy has not', whole.asked.map((a, i) => (i < 6 ? a : { ...a, quizId: 999_999 }))],
+        ['has too few of its questions here', whole.asked.map((a, i) => (i < 3 ? a : { ...a, index: 90 + i, uuid: randomUUID(), stem: `Written since ${i}` }))],
+    ]) {
+        const a = as(MIN);
+        const said = await phone.ask('POST', `/api/projects/${studied.id}/mastery/mastery-check`, { ...whole, asked, attemptId: a.id }, a.headers);
+        check(`a check that ${what} is the computer's to judge`, said === null, said?.text.slice(0, 300));
+    }
+    check('...and nothing of it is counted here', await stateOf() === before, `${before.slice(0, 300)}\n            ${(await stateOf()).slice(0, 300)}`);
 }
 await compare(phone, 'after the answers');
 {
