@@ -152,7 +152,7 @@ const CSP_REPORT_ONLY = [
 // made would run without the frame's first script.
 //
 // `connect-src` and `worker-src`: the client talks only to this server (other hosts go through
-// netSafety.js), and its one worker, the atlas GIF encoder, is a built file.
+// netSafety.js), and its workers, the atlas GIF encoder and the study engine, are built files.
 //
 // `script-src 'self'`: script that got in as markup does not run, and strings are not turned into
 // code. index.html has no inline script, and formulas and chart data are read by interpreters,
@@ -170,7 +170,10 @@ const CSP_ENFORCED = [
     "worker-src 'self' blob:",
     "script-src 'self'",
 ].join('; ');
-/** The study engine's worker, as the build names it (tools/vite-plugin-engine.mjs). */
+// The worker that opens a downloaded course (src/offline/engine) runs SQLite as WebAssembly, which
+// `script-src 'self'` refuses. It is a file of its own, so it gets a policy of its own and the page's
+// stays as it is: this one may compile WebAssembly, no string as code, and may load and ask nothing.
+/** Its name, as the build gives it (tools/vite-plugin-engine.mjs). */
 const STUDY_ENGINE_FILE = /^\/assets\/study-engine-[\w-]+\.js$/;
 const CSP_STUDY_ENGINE = "default-src 'none'; script-src 'wasm-unsafe-eval'";
 app.use((req, res, next) => {
@@ -178,6 +181,10 @@ app.use((req, res, next) => {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', CSP_ENFORCED);
     res.setHeader('Content-Security-Policy-Report-Only', CSP_REPORT_ONLY);
+    if (STUDY_ENGINE_FILE.test(req.path)) {
+        res.setHeader('Content-Security-Policy', CSP_STUDY_ENGINE);
+        res.removeHeader('Content-Security-Policy-Report-Only');
+    }
     next();
 });
 // The document sketch and widget frames start as, under its own policy
@@ -249,17 +256,6 @@ app.get('/api/build', (req, res) => {
 });
 
 if (servingSPA) {
-    // The worker that opens a downloaded course (src/offline/engine) runs SQLite as WebAssembly,
-    // which `script-src 'self'` refuses. It is a file of its own, so it gets a policy of its own and
-    // the page's stays as it is: this one may compile WebAssembly, no string as code, and may load
-    // and ask nothing at all. tools/script-src-gates.mjs pins it.
-    app.use((req, res, next) => {
-        if (STUDY_ENGINE_FILE.test(req.path)) {
-            res.setHeader('Content-Security-Policy', CSP_STUDY_ENGINE);
-            res.removeHeader('Content-Security-Policy-Report-Only');
-        }
-        next();
-    });
     // Serve the build's `.br`/`.gz` twin when the caller takes one (written by
     // `tools/precompress.mjs`); falls through when absent.
     app.use(precompressedStatic(distDir));
