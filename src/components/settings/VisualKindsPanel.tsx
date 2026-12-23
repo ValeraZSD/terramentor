@@ -429,7 +429,7 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
             // opacity-50` + transition: the dissolve has to START from the
             // muted look, so it is declared once in index.css where the
             // keyframe can read it.
-            className={`visual-block-stage vk-sample h-40 overflow-hidden flex items-center justify-center p-2 bg-canvas [&>*]:max-h-full [&_svg]:max-h-36 ${muted ? 'vk-muted' : ''} ${failed ? 'text-xs text-faint' : ''}`}
+            className={`visual-block-stage vk-sample h-40 overflow-hidden flex items-center justify-center p-2 [&>*]:max-h-full [&_svg]:max-h-36 ${muted ? 'vk-muted' : ''} ${failed ? 'text-xs text-faint' : ''}`}
             inert
         >
             {failed ? '—' : null}
@@ -455,7 +455,7 @@ function DrillMock({ code, muted, reveal }: { code: string; muted: boolean; reve
 
     return (
         <span
-            className={`vk-sample h-40 p-3 flex items-center bg-canvas ${muted ? 'vk-muted' : ''}`}
+            className={`vk-sample h-40 p-3 flex items-center ${muted ? 'vk-muted' : ''}`}
             inert
         >
             <span ref={ref} className="block w-full"><DrillLauncher code={code} /></span>
@@ -634,7 +634,7 @@ function WidgetMock({ muted, play, reveal }: { muted: boolean; play: boolean; re
         <div
             ref={rootRef}
             aria-hidden="true"
-            className={`vk-sample relative h-40 p-4 flex flex-col justify-center gap-3 overflow-hidden bg-canvas ${muted ? 'vk-muted' : ''}`}
+            className={`vk-sample relative h-40 p-4 flex flex-col justify-center gap-3 overflow-hidden ${muted ? 'vk-muted' : ''}`}
         >
             <div ref={barBoxRef} className="flex items-end gap-1.5 h-16 px-1">
                 {barHeights(ANGLE_REST).map((h, i) => (
@@ -685,7 +685,8 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
     // a stale spec would leave four English labels in a Russian panel — and when
     // the accent moves, because one sample NAMES a colour (see `buildSamples`).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const samples = useMemo(() => buildSamples(tr, readVisualPalette(theme).accent), [tr, theme, accentColor]);
+    const palette = useMemo(() => readVisualPalette(theme), [theme, accentColor]);
+    const samples = useMemo(() => buildSamples(tr, palette.accent), [tr, palette]);
     const addToast = useStore(s => s.addToast);
     const [off, setOff] = useState<Set<Kind>>(new Set());
     const [anyModel, setAnyModel] = useState(true);
@@ -820,8 +821,9 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
                                 rather than being broken in the middle. */}
                             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
                             {/* The sample at the size it is drawn for, shown small:
-                                the words in it are part of the picture. */}
-                            <span className={cx('pointer-events-none relative block h-[3.75rem] w-24 shrink-0 overflow-hidden rounded-lg border border-line', !enabled && 'border-dashed')}>
+                                the words in it are part of the picture. The box takes the
+                                ground a sandboxed frame paints, or it shows round the frame. */}
+                            <span className={cx('pointer-events-none relative block h-[3.75rem] w-24 shrink-0 overflow-hidden rounded-lg border border-line', !enabled && 'border-dashed')} style={{ background: palette.bg }}>
                                 <span className="absolute start-0 top-0 block w-64 origin-top-left rtl:origin-top-right" style={{ transform: `scale(${THUMB_SCALE})` }}>
                                     {spec.sample == null
                                         ? <WidgetMock muted={!enabled} play={active && enabled && !reducedMotion()} reveal={reveal.widget ?? 0} />
