@@ -156,6 +156,8 @@ export function createTalkSession({
     let said = '';
     /** `said` as the engine wrote it. */
     let written = '';
+    /** A tool was called since its last words: what follows begins a sentence with no space before it. */
+    let called = false;
     let over = '';
     let speaking = false;
     let speakingSince = 0;
@@ -423,7 +425,9 @@ export function createTalkSession({
             case 'said':
                 if (state !== 'live' || dropping) return;
                 {
-                    written += String(e.text ?? '');
+                    const more = String(e.text ?? '');
+                    written += called && /[.!?]$/.test(written) && /^\p{L}/u.test(more) ? ` ${more}` : more;
+                    called = false;
                     const all = spokenOf(written, true, isPassage).text, fresh = all.slice(said.length);
                     said = all;
                     if (fresh) send({ type: 'said', text: fresh });
@@ -469,6 +473,7 @@ export function createTalkSession({
                 owed = true;
                 return send({ type: 'interrupted' });
             case 'tool':
+                called = true;
                 onTool(e).catch((err) => console.error('[talk] tool failed:', err?.message || err));
                 return;
             case 'cancel':

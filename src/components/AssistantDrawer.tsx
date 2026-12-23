@@ -156,9 +156,12 @@ function messageTargets(content: string, labels: Record<number, ResolvedTarget>)
         .filter((t): t is ResolvedTarget => Boolean(t));
 }
 
+/** A stored time as an instant: SQLite writes UTC as `YYYY-MM-DD HH:MM:SS`, which `new Date` reads as local. */
+const storedTime = (at: string) => new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(at) ? `${at.replace(' ', 'T')}Z` : at);
+
 /** Local calendar day of a timestamp, as a stable `YYYY-M-D` key. */
 function dayKey(iso: string): string {
-    const d = new Date(iso);
+    const d = storedTime(iso);
     if (Number.isNaN(d.getTime())) return '';
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
@@ -177,7 +180,7 @@ function dayKey(iso: string): string {
  * is also what `dayKey` groups by.
  */
 function dayLabel(iso: string, t: TFunction): string {
-    const d = new Date(iso);
+    const d = storedTime(iso);
     if (Number.isNaN(d.getTime())) return '';
     const today = new Date();
     const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();

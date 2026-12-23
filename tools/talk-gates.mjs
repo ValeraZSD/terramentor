@@ -237,6 +237,12 @@ try {
         const heardNow = t.events.slice(before).filter(e => e.type === 'said').map(e => e.text).join('');
         ok('a passage number written among the words is a source, neither shown nor kept as words; any other number in brackets stays',
             t.kept.at(-1).text === plain && heardNow === plain && JSON.stringify(t.kept.at(-1).cited) === '[1]', { kept: t.kept.at(-1), heardNow });
+        heard(t.f, 'Is it in my file?');
+        speaks(t.f, 'Let me look.');
+        t.f.emit({ type: 'tool', id: 'c4', name: 'show_source', args: { sources: [1] } });
+        speaks(t.f, 'It is'); speaks(t.f, ' there.');
+        t.f.emit({ type: 'turn' });
+        ok('what is said after a lookup begins a sentence of its own', t.kept.at(-1).text === 'Let me look. It is there.', t.kept.at(-1).text);
         t.f.emit({ type: 'tool', id: 'c3', name: 'mark_learned', args: {} });
         await settle();
         ok('a tool that does not exist is refused', !!t.f.answers.at(-1).response.error);
