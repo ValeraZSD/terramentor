@@ -377,6 +377,10 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
             const lead = Math.min(...labelled.filter(o => Math.hypot(o.x - cx, o.y - cy) > 1).map(o => away(c, o.x, o.y))) - away(c, cx, cy);
             return lead < -1 ? 500 : lead < 6 ? 5 : 0;
         };
+        // Nor over the handle a value is dragged by, with its arrows.
+        const handles = beside.length ? [...canvas.querySelectorAll('.vb-readout-knob')].map(k => k.parentElement!.getBoundingClientRect()) : [];
+        const onHandle = (c: { left: number; top: number }) => handles.some(r =>
+            c.left < r.right - box.left && c.left + w > r.left - box.left && c.top < r.bottom - box.top && c.top + h > r.top - box.top);
         // How much of the curves the box would hide: samples across its width
         // that land in it, or a steep stretch that passes through between two.
         const xs = chart.meta.xScale, ys = chart.meta.yScale;
@@ -408,7 +412,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         let place = candidates[0], best = Infinity;
         for (const c of candidates) {
             if (!inside(c)) continue;
-            const score = (clear(c) ? 0 : 1000) + astray(c) + (c.top + h > ground ? 100 : 0) + covered(c);
+            const score = (clear(c) ? 0 : 1000) + astray(c) + (c.top + h > ground ? 100 : 0) + (onHandle(c) ? 100 : 0) + covered(c);
             if (score < best) { best = score; place = c; }
             if (score === 0) break;
         }

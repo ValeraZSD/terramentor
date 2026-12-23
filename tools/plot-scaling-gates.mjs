@@ -531,6 +531,11 @@ section('plot — the values asked about before anything is typed, and how they 
     check('no number for an area whose climb a logarithm bends: 1/(x ln x) from 0', near0.every(v => v === null), near0.join());
     const roots = [[0.5, 2], [0.9, 10]].map(([p, want]) => [areaBetween({ fn: `x^(-${p})` }, 0, 1, evaluate), want]);
     check('...while a true power still has its area: x^-0.5 is 2 and x^-0.9 is 10 from 0 to 1', roots.every(([v, want]) => v !== null && Math.abs(v - want) < 0.01), roots.join(' | '));
+    const onPole = [['tan(x)', 0, Math.PI / 2], ['1/cos(x)^2', 0, Math.PI / 2], ['tan(x)', -Math.PI / 2, 0]].map(([fn, a, b]) => areaBetween({ fn }, a, b, evaluate));
+    check('no number up to a pole that rounding lands beside: tan x and 1/cos² x to π/2', onPole.every(v => v === null), onPole.join());
+    const beside = areaBetween({ fn: '1/x' }, 1e-12, 1, evaluate), quarter = areaBetween({ fn: 'tan(x)' }, 0, 1.5, evaluate);
+    check('...but one that only starts near it has its area: 1/x from 10⁻¹² is 27.63, tan x to 1.5 is 2.649', Math.abs(beside - 27.631) < 0.01 && Math.abs(quarter + Math.log(Math.cos(1.5))) < 1e-6, `${beside} ${quarter}`);
+    check('a level line is on its own level through rounding: 0.1*3 at 0.3', xsAt({ fn: '0.1*3' }, 0.3, [-1, 5], evaluate).every);
     const flat = xsAt({ fn: '10' }, 2.3, [-1, 5], evaluate), above = xsAt({ fn: 'x^2+3' }, 2.3, [-1, 5], evaluate);
     check('a coefficient on x is still an x: 2x + 1 is 5 at 2', xsAt({ fn: '2x+1' }, 5, [-4, 4], evaluate).xs.length === 1);
     check('y = 10 never reaches 2.3, with no searched range to report; x² + 3 says where it was looked for', !flat.xs.length && flat.searched === null && above.searched !== null, JSON.stringify([flat, above]));

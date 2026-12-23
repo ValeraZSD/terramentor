@@ -1823,6 +1823,7 @@
   "Headphones": "耳机",
   "Heart": "爱心",
   "Help: {{topic}}": "帮助：{{topic}}",
+  "Here the integral is the same, as no part is below the x-axis.": "这里没有位于 x 轴下方的部分，因此积分值相同。",
   "Hex, rgb() or hsl().": "Hex、rgb() 或 hsl()。",
   "Hexagon": "六边形",
   "Hidden while you type a password": "输入密码时已隐藏",

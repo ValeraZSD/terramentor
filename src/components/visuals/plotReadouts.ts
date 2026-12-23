@@ -99,7 +99,7 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
         return y === null ? NaN : y - level;
     };
     // A level line (y = 10) at another height never reaches this one: there is no search to report.
-    if (typeof datum.fn === 'string' && !/x/i.test(datum.fn) && Number.isFinite(f(window[0])) && f(window[0]) !== 0) return none;
+    if (typeof datum.fn === 'string' && !/x/i.test(datum.fn) && Math.abs(f(window[0])) > 1e-12 * Math.max(1, Math.abs(level))) return none;
     const r = ownRange(datum);
     const clip = (w: Domain): Domain | null => {
         const lo = r ? Math.max(w[0], r[0]) : w[0];
@@ -245,7 +245,17 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
     let slivers = 0;
     for (const [end, [t, y], inward] of [[lo, L, 1], [hi, H, -1]] as const) {
         const d = Math.abs(t - end);
-        if (!d || y === 0) continue;
+        if (!d) {
+            // tan x at π/2 is 1.6e16, not undefined: the number nearest the
+            // pole falls just beside it. An end that close to a pole of 1/x or
+            // steeper is on it; 1/x from 10⁻¹² is not, and has its area.
+            const y1 = valueAt(datum, end + inward * nudge, evaluate), y2 = valueAt(datum, end + inward * nudge * 100, evaluate);
+            if (!y1 || !y2 || !(Math.abs(y) > Math.abs(y1))) continue;
+            const power = Math.log10(Math.abs(y1 / y2)) / 2;
+            if (power > 0.99 && nudge * Math.abs(y1 / y) ** (1 / power) <= 4 * Number.EPSILON * Math.abs(end)) return null;
+            continue;
+        }
+        if (y === 0) continue;
         const near = valueAt(datum, end + inward * d * 100, evaluate), far = valueAt(datum, end + inward * d * 1e4, evaluate);
         const climb = (a: number, b: number | null) => (b ? Math.log10(Math.abs(a / b)) / 2 : 0);
         const power = climb(y, near);

@@ -320,7 +320,9 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const box = (field) => q(`return k.querySelector('input[data-readout="${field}"]')?.value ?? null;`);
             const number = async (field) => Number((await box(field)).replace('−', '-'));
             // One column's answers, curve by curve.
-            const ask = (key) => q(`return [...k.querySelectorAll('td[data-ask="${key}"]')].map(c => c.textContent.trim().replace(/\\s+/g, ' ')).join(' | ');`);
+            const ask = (key) => q(`return [...k.querySelectorAll('td[data-ask="${key}"]')].map(c => c.textContent.trim().replace(/\\s+/g, ' ').replace(/([xy] )?[=≈] /g, '')).join(' | ');`);
+            // The same with its sign: 'x ≈ 3.322'.
+            const signed = (key) => q(`return [...k.querySelectorAll('td[data-ask="${key}"]')].map(c => c.textContent.trim().replace(/\\s+/g, ' ')).join(' | ');`);
             const tab = (n) => q(`k.querySelectorAll('[role="radio"]')[${n}].click();`).then(() => sleep(150));
             const marks = (what) => page.evaluate(`document.querySelectorAll('#g g.vb-readouts ${what}').length`);
             const knob = (field) => page.evaluate(`(() => { const b = document.querySelector('[data-grip="${field}"] .vb-readout-knob').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
@@ -603,6 +605,24 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
             got = `${await box('y')}: ${await ask('x')}`;
             check(`2^x beside y = 10 opens on what it was drawn to ask, where the curve reaches 10 (${got})`, got.startsWith('10: 3.322'));
+            got = await signed('x');
+            check(`...said with its name, and ≈ as it is rounded (${got})`, got === 'x ≈ 3.322 | every x');
+            await tab(0); await type('x', '3');
+            got = await signed('y');
+            check(`...and = where it is exact (${got})`, got === 'y = 8 | y = 10');
+            await type('x', '20');
+            got = await signed('y');
+            check(`past the graph's edge the answer says it is off the graph (${got})`, got.startsWith('off the graph y = 1,048,576'));
+            // A value the panel writes is one the box reads back: no thousands mark to pass for a decimal one.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x^2"}],"xAxis":{"domain":[-100,100]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1);
+            const wrote = await box('y');
+            await type('y', wrote.replace(/0(?=\\D*$)/, '5'));
+            check(`a level of thousands is written without marks, so editing it keeps its size (${wrote} -> ${await box('y')}: ${await ask('x')})`,
+                /^\d{4}$/.test(wrote) && Math.abs(Number((await ask('x')).split(', ')[1]) - Math.sqrt(Number(await box('y')))) < 0.01);
+            await q(`k.querySelector('[data-stepper] button:last-child').click();`); await sleep(150);
+            got = await q(`return k.querySelector('[role="status"]')?.textContent ?? '';`);
+            check(`+ is heard with the value and its answers (${got})`, /^y = \d+: .*x [=≈] /.test(got));
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the values\' marks, handles or coordinates', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts, #g g.vb-readout-grips, #g .is-value').length`) === 0);
         } catch (err) {

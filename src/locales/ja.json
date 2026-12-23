@@ -1823,6 +1823,7 @@
   "Headphones": "ヘッドホン",
   "Heart": "ハート",
   "Help: {{topic}}": "ヘルプ: {{topic}}",
+  "Here the integral is the same, as no part is below the x-axis.": "ここでは x 軸より下の部分がないため、積分も同じ値です。",
   "Hex, rgb() or hsl().": "Hex、rgb()、hsl()。",
   "Hexagon": "六角形",
   "Hidden while you type a password": "パスワードの入力中は非表示",

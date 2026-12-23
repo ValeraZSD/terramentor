@@ -2010,11 +2010,11 @@ body > div[id^="dvisual-mermaid-"] {
 }
 .visual-block-stage .vb-readout-knob {
   stroke-width: 2px;
-  transition: r 120ms ease-out;
+  transition: transform 120ms ease-out;
 }
 .visual-block-stage .vb-readout-grips g:hover .vb-readout-knob,
 .visual-block-stage .vb-readout-grips .is-held .vb-readout-knob {
-  r: 8.5px;
+  transform: scale(1.25);
 }
 .visual-block-stage .vb-readout-grips .is-past .vb-readout-knob {
   stroke-dasharray: 3 2.5;

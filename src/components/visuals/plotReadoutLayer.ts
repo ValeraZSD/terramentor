@@ -257,13 +257,16 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         // A press beside the line is the line's: transparent strokes and discs
         // take it. The page keeps a finger's scroll along the line itself.
         const line = node('line', { stroke: 'transparent', 'stroke-width': LINE_GRAB_PX * 2, class: 'vb-readout-line' });
-        const grab = node('circle', { r: GRAB_MOUSE_PX, fill: 'transparent', style: `pointer-events:all;touch-action:${axis === 'x' ? 'pan-y' : 'none'}` });
+        const grab = node('circle', { r: GRAB_MOUSE_PX, fill: 'transparent', style: 'pointer-events:all;touch-action:none' });
         if (window.matchMedia?.('(any-pointer: coarse)').matches) grab.setAttribute('r', String(GRAB_TOUCH_PX));
         // The knob with an arrowhead each way it goes.
         const knob = node('g', { style: 'pointer-events:none' });
         const arrow = `M${KNOB_PX + 4},-3.5L${KNOB_PX + 8},0L${KNOB_PX + 4},3.5Z`;
         for (const turn of axis === 'x' ? [0, 180] : [90, 270]) knob.appendChild(node('path', { class: 'vb-readout-arrow', d: arrow, transform: `rotate(${turn})`, fill: palette.fg }));
-        knob.appendChild(node('circle', { class: 'vb-readout-knob', r: KNOB_PX, fill: palette.bg, stroke: palette.fg }));
+        // A slider's thumb, never a ring: a ring at the end of a line is maths
+        // for an endpoint left out.
+        const [w, h] = axis === 'x' ? [KNOB_PX * 1.6, KNOB_PX * 2.8] : [KNOB_PX * 2.8, KNOB_PX * 1.6];
+        knob.appendChild(node('rect', { class: 'vb-readout-knob', x: -w / 2, y: -h / 2, width: w, height: h, rx: Math.min(w, h) / 2, fill: palette.bg, stroke: palette.fg }));
         g.append(line, grab, knob);
         grips.appendChild(g);
         // `touch-action` alone does not hold a finger here: the browser still took

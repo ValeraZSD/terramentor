@@ -1,6 +1,7 @@
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { usePhysicalKeyboard } from '../../utils/platform';
 import { cx, FOCUS_RING } from './vocabulary';
 
 interface Props {
@@ -149,6 +150,7 @@ interface TextStepperProps extends Omit<InputHTMLAttributes<HTMLInputElement>, '
  * all but the first, so the field is text and the caller reads it.
  */
 export function TextStepper({ value, onChange, onStep, label, invalid, width = 'w-16', onKeyDown, ...rest }: TextStepperProps) {
+    const keyboard = usePhysicalKeyboard();
     return (
         // A number reads left to right in every interface, so − stays on its low side.
         <StepperFrame label={label} invalid={invalid} dir="ltr" onLess={() => onStep(-1)} onMore={() => onStep(1)}>
@@ -165,6 +167,12 @@ export function TextStepper({ value, onChange, onStep, label, invalid, width = '
                 onKeyDown={e => {
                     onKeyDown?.(e);
                     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+                    if (e.key === 'Enter') {
+                        // Done: a phone's keyboard goes, and either way the
+                        // next number typed replaces this one, never joins it.
+                        if (keyboard) e.currentTarget.select(); else e.currentTarget.blur();
+                        return;
+                    }
                     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
                     e.preventDefault();
                     onStep(e.key === 'ArrowUp' ? 1 : -1);
