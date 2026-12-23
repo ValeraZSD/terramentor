@@ -11,6 +11,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
 import type { MockExamList } from './mockExamTypes';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
+import { holdReload } from '../../utils/freshness';
 
 interface PartDraft { key: number; question: string; part: string; points: number; nodeId: number | null }
 
@@ -87,6 +88,7 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
     const confirmDiscard = useConfirmDiscard();
     const [start] = useState(() => JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, paperDoc, solutionDoc, parts, printed }));
     const changed = JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, paperDoc, solutionDoc, parts, printed }) !== start;
+    useEffect(() => (changed ? holdReload('exam-paper') : undefined), [changed]);
     // Why Add is held, said beside it: the first thing still to do.
     const held = !title.trim() ? t("Give the paper a name to add it.")
         : uploading > 0 ? t("Waiting for the upload to finish.")

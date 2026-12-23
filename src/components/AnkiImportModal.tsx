@@ -12,6 +12,7 @@ import { useStore } from '../store';
 import type { AnkiPreview, AnkiImportResult } from '../types';
 import { useTranslation } from 'react-i18next';
 import { failureText } from '../utils/failureText';
+import { holdReload } from '../utils/freshness';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useTapGuard } from '../hooks/useTapGuard';
@@ -91,6 +92,10 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
     // proved nothing the first had not. Stepping through them is the same
     // check at a tenth of the height.
     const [sample, setSample] = useState(0);
+
+    // A reload would lose the deck and the choices made about it.
+    const holding = open && (phase === 'reading' || phase === 'preview');
+    useEffect(() => (holding ? holdReload('anki-import') : undefined), [holding]);
 
     const fileRef = useRef<HTMLInputElement>(null);
     const addToast = useStore(s => s.addToast);

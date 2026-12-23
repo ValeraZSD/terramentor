@@ -20,6 +20,7 @@ import UncheckedKeyNote from '../UncheckedKeyNote';
 import { explainRegion } from '../../utils/lessonSelection';
 import { serverText } from '../../utils/serverText';
 import { useAnswerClock } from '../../hooks/useAnswerClock';
+import { holdReload } from '../../utils/freshness';
 
 interface Props {
     card: FeedPracticeCard;
@@ -72,6 +73,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // The server's word on the mark, not the card's: a later audit can confirm
     // the exercise while the learner works it, and then the mark counts.
     const [unproven, setUnproven] = useState(false);
+    // The photo and the ticks are on this page alone until they are sent.
+    const marking = phase !== 'brief' && phase !== 'result';
+    useEffect(() => (marking ? holdReload('paper-exercise') : undefined), [marking]);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const previewRef = useRef<HTMLDivElement>(null);
