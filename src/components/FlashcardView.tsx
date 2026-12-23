@@ -13,7 +13,7 @@ import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, keepsItsDate, ReviewRating } from '../utils/srs';
 import { gapInWords } from '../utils/comesBack';
-import { rateCard, stillWaiting, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
+import { rateCard, stillWaiting, unrateCard, useDeletedMeanwhile, useRatingsWait, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
@@ -87,14 +87,23 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
      * The server no longer has this card: out of the run and out of Undo. It is
      * still in `flashcards` (indices must stay stable), so a step back to it
      * would offer to restore a row that is not there. The other cards' steps
-     * stay. The caller owns the list and its own bookkeeping.
+     * stay. The caller owns the list and its own bookkeeping. Once per card:
+     * one rated twice while the computer was away is refused twice.
      */
+    const dropped = useRef(new Set<number>());
     const dropCard = (index: number) => {
-        onDelete(flashcards[index].id);
+        const { id } = flashcards[index];
+        if (dropped.current.has(id)) return;
+        dropped.current.add(id);
+        onDelete(id);
         setDeleted(n => n + 1);
         undoSteps.current = undoSteps.current.filter(s => s.index !== index);
         queue.drop(index);
     };
+    useDeletedMeanwhile(saving || undoing || editing, (id) => {
+        const index = flashcards.findIndex(c => c.id === id);
+        if (index >= 0) dropCard(index);
+    });
 
     const handleRate = async (rating: ReviewRating) => {
         if (!currentCard || queue.isComplete || writing.current) return;
@@ -157,6 +166,12 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                 // Deleted elsewhere since it was rated: nothing to give back.
                 dropCard(step.index);
                 addToast('info', t("Flashcard deleted"));
+                return;
+            }
+            // Reported since: once the report is undone it can be taken back,
+            // so the step stays.
+            if (e?.data?.conflict === 'reported') {
+                addToast('error', t("Couldn't undo that"), e?.message);
                 return;
             }
             // The server will not take this one back, so the step leaves the
