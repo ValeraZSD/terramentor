@@ -195,6 +195,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     // Shared with the Model jobs panel: a provider change re-probes it.
     const emb = useEmbeddingStatus();
     const { loadEmbStatus } = emb;
+    const snapshotTaken = useRef(false);
 
     // Initial load
     //
@@ -214,6 +215,13 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     useEffect(() => {
         if (!snapshot) return;
         if (!snapshot.ok) { setSettingsLoaded(true); return; }
+        // Read again, only the switch can have moved: the assistant never picks a model.
+        if (snapshotTaken.current) {
+            aiEnabledRef.current = (snapshot.values.ai_enabled ?? 'true') === 'true';
+            setAiEnabled(aiEnabledRef.current);
+            return;
+        }
+        snapshotTaken.current = true;
         loadAISettings(snapshot.values);
     }, [snapshot]);
 

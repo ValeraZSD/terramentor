@@ -137,11 +137,9 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
     useEffect(() => {
         if (!snapshot?.ok) return;
         const settings = snapshot.values;
-        if (settings.creation_find_resources !== undefined) {
-            setFindResources(settings.creation_find_resources !== 'false');
-        }
-        if (settings.lesson_reads_links !== undefined) setReadLinks(settings.lesson_reads_links !== 'false');
-        if (settings.creation_find_photos !== undefined) setFindPhotos(settings.creation_find_photos !== 'false');
+        setFindResources(settings.creation_find_resources !== 'false');
+        setReadLinks(settings.lesson_reads_links !== 'false');
+        setFindPhotos(settings.creation_find_photos !== 'false');
         recoveryStored.current = { recovery: settings.pdf_math_recovery, vision: settings.pdf_recovery_vision };
         setRecoveryMode(recoveryModeOf(settings.pdf_math_recovery, settings.pdf_recovery_vision));
         if (settings.pdf_recovery_vision_model !== undefined) setRecoveryVisionModel(settings.pdf_recovery_vision_model);

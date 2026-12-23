@@ -321,10 +321,10 @@ try {
         check('the chat stream throws its error frame as the end of the turn, with the frame\'s no-model flag',
             /if \(json\.error\) throw Object\.assign\([^\n]*\{ turnEnded: true, noModel: json\.failure\?\.noModel === true, failure: json\.failure \?\? null \}\)/.test(apiSrc));
         check('…and the refusal\'s frame carries that flag', turnErr?.failure?.noModel === true, JSON.stringify(turnErr?.failure ?? null));
-        // Only a turn that produced nothing: one that wrote or reasoned is kept
-        // by the server and is read back from history with its card under it.
+        // Only a turn that produced nothing: one that wrote, reasoned or changed a setting
+        // is kept by the server and is read back from history with its card under it.
         check('…and the panel settles a turn that produced nothing, so the failure card shows the sentence',
-            /if \(e\?\.turnEnded && !full\.trim\(\) && !reasoned\) terminal = true;/.test(drawer)
+            /if \(e\?\.turnEnded && !full\.trim\(\) && !reasoned && !changesOf\(actionsRef\.current\)\.length\) terminal = true;/.test(drawer)
             && /onThinkingChunk: delta => \{ if \(delta\.trim\(\)\) reasoned = true;/.test(drawer)
             && /const dropped = !terminal && !controller\.signal\.aborted && taskId != null;/.test(drawer));
     } else {

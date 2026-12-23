@@ -25,10 +25,6 @@
   "dark": 37,
   "tiny": 1
  },
- "src/components/AssistantProposals.tsx": {
-  "raw": 1,
-  "hex": 1
- },
  "src/components/AtlasView.tsx": {
   "raw": 38,
   "dark": 19
