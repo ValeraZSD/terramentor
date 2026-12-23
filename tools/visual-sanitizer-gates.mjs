@@ -15,7 +15,7 @@
 // `"sequence": {…, "as": "vs"}`. The field name is declared in the spec itself,
 // so this is not an ambiguity the app has to ask a model about.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -153,6 +153,22 @@ section('Vega — an exponent keeps the function it applies to');
         const got = sanitizeVegaExpression(input);
         check(why, got === want, `${JSON.stringify(input)} → ${JSON.stringify(got)}`);
     }
+}
+
+section('Vega — a chart cannot set how it is drawn');
+{
+    // vega-embed lets usermeta.embedOptions win over the app's own options, and
+    // parses the version in $schema with a semver that is slow on "vvvv…".
+    const out = normalizeVegaLite({
+        $schema: `https://vega.github.io/schema/vega-lite/${'v'.repeat(16_000)}.json`,
+        usermeta: { embedOptions: { ast: false, actions: true } },
+        mark: 'bar', title: 'Kept', data: { values: [{ a: 1 }] }, encoding: { x: { field: 'a', type: 'quantitative' } },
+    });
+    check('its usermeta, whose embedOptions would switch the interpreter off, is dropped', !('usermeta' in out), JSON.stringify(out.usermeta));
+    check('its $schema is dropped', !('$schema' in out), String(out.$schema).slice(0, 60));
+    check('…and the chart itself is kept', out.mark === 'bar' && out.title === 'Kept' && out.data?.values?.length === 1 && out.encoding?.x?.field === 'a', JSON.stringify(out));
+    const renderer = readFileSync(new URL('../src/components/visuals/renderVega.ts', import.meta.url), 'utf8');
+    check('the renderer names the Vega-Lite schema itself, whatever the chart said', /\n\s*spec\.\$schema = 'https:\/\/vega\.github\.io\/schema\/vega-lite\/v6\.json';/.test(renderer));
 }
 
 section('Vega — a dollar sign is only removed from maths');

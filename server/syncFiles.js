@@ -35,8 +35,11 @@
 import { createHash } from 'node:crypto';
 import { deviceId, syncIsOn } from './syncChanges.js';
 import { checkRequest } from './syncMaster.js';
-import { WIRE_PROTOCOL, WIRE_TABLES, cached } from './syncWire.js';
+import { WIRE_PROTOCOL, cached } from './syncWire.js';
 import { originalKind, sniffMediaType } from './fileKinds.js';
+import { FILE_HOLDERS, HASH, keyOf, namedFiles } from './storedFiles.js';
+
+export { FILE_HOLDERS, namedFiles };
 
 /** Bytes of one part: a request stays inside the sync path's 2 MB. */
 export const FILE_PART_BYTES = 2 * 1_048_576;
@@ -51,26 +54,13 @@ export const FILE_CAPS = Object.freeze({ vault: 100 * 1_048_576, media: 40 * 1_0
 /** A part no transfer has added to for this long is dropped. */
 export const STALE_PART_MS = 7 * 24 * 3_600_000;
 
-/**
- * Where a travelling row names a stored file. Chats' attachments join with
- * the chats (syncWire.js LATER_TABLES).
- */
-export const FILE_HOLDERS = Object.freeze([
-    { table: 'documents', column: 'file_hash', store: 'vault' },
-    { table: 'paper_attempts', column: 'image_hash', store: 'vault' },
-    { table: 'media_files', column: 'hash', store: 'media' },
-    { table: 'node_photos', column: 'hash', store: 'media' },
-].filter(h => WIRE_TABLES.includes(h.table)));
-
 /** Refusals that are about the master's room, not the file: asked again next round. */
 export const HELD_FILE_REASONS = Object.freeze(['over_plan', 'library_full']);
 /** Refusals that keep a file on this computer until a recheck: the bytes will not change. */
 const LOCAL_REASONS = ['too_large', 'wrong_type', 'damaged'];
 
 const STORES = ['vault', 'media'];
-const HASH = /^[0-9a-f]{64}$/;
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const keyOf = (store, hash) => `${store}\u0000${hash}`;
 
 /** What a store holds, from a file's first bytes. */
 export function fileKindOk(store, head) {
@@ -100,17 +90,6 @@ function judgeBytes(store, hash, size, read) {
     if (digestOf(read, size) !== hash) return 'damaged';
     if (!fileKindOk(store, read(0, Math.min(size, 8000)))) return 'wrong_type';
     return null;
-}
-
-/** Every file this copy's travelling rows name, deleted rows' too (a Restore needs it). */
-export function namedFiles(db) {
-    const out = new Map();
-    for (const { table, column, store } of FILE_HOLDERS) {
-        for (const hash of cached(db, `SELECT DISTINCT ${column} FROM ${table} WHERE ${column} IS NOT NULL`).pluck().iterate()) { /* with deleted */
-            if (typeof hash === 'string' && HASH.test(hash)) out.set(keyOf(store, hash), { store, hash });
-        }
-    }
-    return out;
 }
 
 function namedHere(db, store, hash) {
@@ -269,6 +248,13 @@ const hasFileTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE typ
 /** After a restored master: no file is known to be there any more, nor wrong there. */
 export function forgetFileMarks(db) {
     if (hasFileTable(db)) db.prepare("DELETE FROM sync_files WHERE state IN ('both', 'refused')").run();
+}
+
+/** A row the master just took: the files it names are asked about in the next file round, whatever their mark says. */
+export function uncheckFiles(db, table, v) {
+    const named = v && FILE_HOLDERS.filter(h => h.table === table && typeof v[h.column] === 'string');
+    if (!named?.length || !hasFileTable(db)) return;
+    for (const h of named) cached(db, "DELETE FROM sync_files WHERE store = ? AND hash = ? AND state = 'both'").run(h.store, v[h.column]);
 }
 
 const mark = (db, f, state, reason, at) => cached(db, `INSERT INTO sync_files (store, hash, state, reason, at) VALUES (?, ?, ?, ?, ?)

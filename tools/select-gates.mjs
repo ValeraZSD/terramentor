@@ -85,14 +85,14 @@ await esbuild.build({
             import { appMayTakeShortcut } from './src/utils/escapeKey';
             globalThis.__sel = { readOptions, listKey, typeAhead, appMayTakeShortcut };
             globalThis.__act = (fn) => React.act(fn);
-            globalThis.__mount = (el, { fit = false, initial = 'en', placeholder = false } = {}) => {
+            globalThis.__mount = (el, { fit = false, typingOpens = false, initial = 'en', placeholder = false } = {}) => {
                 const r = createRoot(el);
                 const changes = [];
                 function Host() {
                     const [v, setV] = React.useState(initial);
                     return React.createElement('div', null,
                         React.createElement('label', { htmlFor: 'lang' }, 'Interface language'),
-                        React.createElement(Select, { id: 'lang', fit, value: v, onChange: (x) => { changes.push(x); setV(x); } },
+                        React.createElement(Select, { id: 'lang', fit, typingOpens, value: v, onChange: (x) => { changes.push(x); setV(x); } },
                             placeholder && React.createElement('option', { value: '', 'data-placeholder': true }, 'Pick a language…'),
                             React.createElement('option', { value: 'auto' }, 'Same as the browser'),
                             React.createElement(React.Fragment, null,
@@ -236,6 +236,25 @@ check('and is not heard by a page listening on the window', windowSaw === 0, `${
 
 await key('d');
 check('a letter on the CLOSED box chooses, as a select’s does', m.changes.at(-1) === 'de', JSON.stringify(m.changes));
+{
+    const at = m.changes.length;
+    const other = doc.createElement('div');
+    doc.body.appendChild(other);
+    const n = globalThis.__mount(other, { fit: true, typingOpens: true });
+    await flush();
+    const typed = other.querySelector('[role="combobox"]');
+    await act(() => { typed.focus(); });
+    await key('d', typed);
+    await flush();
+    const lit = () => doc.getElementById(typed.getAttribute('aria-activedescendant') ?? '')?.textContent ?? '';
+    check('typingOpens: a letter on the closed box opens the list at its row and chooses nothing',
+        n.changes.length === 0 && typed.getAttribute('aria-expanded') === 'true' && /Deutsch/.test(lit()), `${JSON.stringify(n.changes)} ${lit()}`);
+    await key('Enter', typed);
+    check('…and Enter then chooses it', n.changes.at(-1) === 'de' && m.changes.length === at, JSON.stringify(n.changes));
+    await act(() => { n.unmount(); });
+    other.remove();
+    await act(() => { box().focus(); });
+}
 check('the letter shortcuts (c, a) stand down on it', !appMayTakeShortcut({ key: 'a', defaultPrevented: false, target: box() }, doc));
 await key('ArrowUp');
 await flush();
