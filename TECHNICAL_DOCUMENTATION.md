@@ -1183,7 +1183,11 @@ covers a landscape frame, `flatUnit`). Regions are
 countries with borders and sea (`globeTerritories.ts`); each country is cut
 into equal-area cities, one per topic (`globeCities.ts`, a capacity-constrained
 power diagram), built for the whole library in a worker (`cityBuild.ts`,
-`citiesWorker.ts`) so the page never waits on it. Where each surface opens is
+`citiesWorker.ts`) so the page never waits on it. What a country looks like at
+each distance is `cityLook.ts`: one colour, the average of its topics, until it
+opens into borders, city grounds, a circle per topic (empty, half, full) and
+names; the colour key and the lists beside the map take their colours from the
+same place. `countryNames.ts` places the country names. Where each surface opens is
 `homeView.ts`. The dot products, the power iteration and the neighbour lists
 both layouts use live in `server/vectors.js`. Guards: `tools/globe-gates.mjs`,
 `tools/atlas-world-gates.mjs` (the sheet's shape, the cities, the home view,
