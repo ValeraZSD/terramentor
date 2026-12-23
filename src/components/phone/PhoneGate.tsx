@@ -29,6 +29,7 @@ function InPhone({ children }: { children: ReactNode }) {
     const addToast = useStore(s => s.addToast);
     const recheckAuth = useStore(s => s.recheckAuth);
     const showTodayTopics = useStore(s => s.showTodayTopics);
+    const sendKeptAnswers = useStore(s => s.sendKeptAnswers);
     const dark = useStore(s => isDarkTheme(s.theme));
     const followsPhone = useStore(s => s.themeChoice === 'system');
     const session = usePhoneSession();
@@ -54,6 +55,8 @@ function InPhone({ children }: { children: ReactNode }) {
         return () => window.clearInterval(timer);
     }, [asking]);
 
+    // The store's own try at start comes before the app has said who is signed in.
+    useEffect(() => { if (signedIn) void sendKeptAnswers(); }, [signedIn, sendKeptAnswers]);
     useEffect(() => (signedIn ? watchReviews() : undefined), [signedIn]);
     useEffect(() => (signedIn ? onReview(() => navigate('/review')) : undefined), [signedIn, navigate]);
     useEffect(() => (signedIn ? onToday(() => { navigate('/'); void showTodayTopics(); }) : undefined), [signedIn, navigate, showTodayTopics]);

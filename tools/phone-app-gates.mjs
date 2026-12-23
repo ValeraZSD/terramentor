@@ -72,6 +72,7 @@ const bundle = (await esbuild.build({
             import RouteChunk from './src/components/RouteChunk';
             import ConnectAIActions from './src/components/ConnectAIActions';
             import AddConnectionDialog from './src/components/settings/connections/AddConnectionDialog';
+            import { failureText } from './src/components/settings/connections/providers';
             import ChatTurnError from './src/components/ChatTurnError';
             import { ConnectionLine } from './src/components/ConnectionLine';
             const Path = () => { const { pathname, search } = useLocation(); return createElement('i', { id: 'path', 'data-search': search }, pathname); };
@@ -81,7 +82,7 @@ const bundle = (await esbuild.build({
                 return () => act(async () => { root.unmount(); });
             };
             window.gate = { api, setAuthRequiredHandler, setModelPermissionHandler, isUnreached, onPlanChanged, useStore, phone, session, files, registerSW, freshness, installNewBuild,
-                PhoneGate, ThisPhoneSection, AboutSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, ChatTurnError, ConnectionLine, exportBundle, createElement, useState, act, mount };`,
+                PhoneGate, ThisPhoneSection, AboutSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, failureText, ChatTurnError, ConnectionLine, exportBundle, createElement, useState, act, mount };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -101,9 +102,10 @@ const SIGNED_OUT = { status: 401, body: { error: 'Sign in again', authRequired: 
  * One page. `native` is what the phone's part answers (absent: a browser): a
  * value, an Error it refuses with, or a function of what it was asked.
  * `answer(url, init)` is the server: { status, body }. `extension`: a client
- * module of the site's own (src/clientExtension.ts).
+ * module of the site's own (src/clientExtension.ts). `kept`: the answers the
+ * phone kept at an earlier start, as its storage holds them.
  */
-function page({ native = null, extension = null, answer = () => ({ status: 200, body: {} }), at = '/' } = {}) {
+function page({ native = null, extension = null, kept = null, answer = () => ({ status: 200, body: {} }), at = '/' } = {}) {
     const p = {};
     // A reload is a navigation, which jsdom only reports.
     const reported = new VirtualConsole();
@@ -166,6 +168,7 @@ function page({ native = null, extension = null, answer = () => ({ status: 200, 
     // React's notes about updates outside act are noise here.
     w.console.error = () => { };
     w.console.warn = () => { };
+    if (kept) w.localStorage.setItem('terramentor.keptAnswers', kept);
     w.eval(bundle);
     p.g = w.gate;
     p.named = (name) => p.calls.filter(([n]) => n === name);
@@ -379,6 +382,12 @@ section('signed out');
     await over.read();
     await over.p.settle();
     check('an answer refused because the session is over stays on the phone, for after the next sign-in', [kept(over.p), /THE APP/.test(over.p.text())], [['lesson:12'], false]);
+    // The next start may open on another screen than Today, whose feed would send it.
+    const next = page({ native: {}, answer: () => ({ body: {} }), kept: over.p.w.localStorage.getItem('terramentor.keptAnswers') });
+    await next.settle();
+    await next.g.mount(next.g.createElement(next.g.PhoneGate, null, 'THE APP'));
+    await next.settle();
+    check('  and goes at the next start, once the app has said who is signed in', [kept(next), next.fetched.filter(([u]) => /feed\/consume/.test(u)).length], [[], 1]);
     let up = false;
     const late = await reads(() => { if (!up) throw new TypeError('Failed to fetch'); return {}; });
     const fetching = late.p.w.fetch;
@@ -520,11 +529,12 @@ section('nobody is sent to pay elsewhere');
         const retry = !!p.button('Try again');
         const why = p.text().match(/[^/.]*out of credit\.( Add credit there)?/)?.[0];
         await stop();
-        return [/add credit on openrouter/.test(form), /paid as you use/.test(form), /Or paste a key you already have/.test(form), way, links, retry, why];
+        const tested = p.g.failureText('credit');
+        return [/add credit on openrouter/.test(form), /paid as you use/.test(form), /Or paste a key you already have/.test(form), way, links, retry, why, tested];
     };
-    check('the app names no price and sends nobody to add credit', await said({}), [false, false, true, true, [], true, 'The account at the AI provider is out of credit.']);
+    check('the app names no price and sends nobody to add credit', await said({}), [false, false, true, true, [], true, 'The account at the AI provider is out of credit.', 'The account at the AI provider is out of credit.']);
     check('a browser says what OpenRouter costs and links its credits page', await said(null),
-        [true, true, true, true, ['https://openrouter.ai/settings/credits'], true, 'Your account at the AI provider is out of credit. Add credit there']);
+        [true, true, true, true, ['https://openrouter.ai/settings/credits'], true, 'Your account at the AI provider is out of credit. Add credit there', "The key works, but the account has no credit left. Add credit on the provider's site, then test again."]);
 }
 
 section('opening and saving files');
