@@ -918,6 +918,7 @@ const labStub = createServer(async (req, res) => {
     if (path === '/models') return json(200, { object: 'list', data: [{ id: `${name}-one`, object: 'model' }, { id: `${name}-two`, object: 'model' }] });
     if (path === '/chat/completions') {
         const f = L.failNext.shift();
+        if (f?.inStream) { res.writeHead(200, { 'content-type': 'text/event-stream' }); return res.end(`data: ${JSON.stringify(f.body)}\n\n`); }
         if (f) return json(f.status, f.body);
         return json(200, { choices: [{ index: 0, message: { role: 'assistant', content: 'ready' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 1 } });
     }
@@ -1018,7 +1019,7 @@ const toolTalk = {
         { role: 'user', content: 'earlier question' },
         { role: 'assistant', content: 'earlier answer' },
         { role: 'user', content: 'now' },
-        { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'find_in_library', arguments: '{}' } }], reasoning_content: 'I should look.' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'find_in_library', arguments: '{}' } }], reasoning_content: 'I should look.', reasoning_model: 'm' },
         { role: 'tool', tool_call_id: 'c1', content: 'found' },
     ],
 };
@@ -1032,9 +1033,29 @@ check('DeepSeek gets the round\'s thinking back on the tool-call message', asst(
 check('…and every earlier answer carries one too (a missing one is a 400 in a tool conversation)', typeof asst(sent)[0]?.reasoning_content === 'string' && asst(sent)[0].reasoning_content.length > 0, JSON.stringify(asst(sent)[0]));
 sent = await sentTo(labSet('kimi'), toolTalk);
 check('Kimi likewise', asst(sent).every(m => typeof m.reasoning_content === 'string' && m.reasoning_content.length > 0));
-for (const [label, s] of [['OpenAI', openaiSet], ['OpenRouter', { ...openaiSet, baseUrl: 'https://openrouter.ai/api/v1' }], ['a server of one\'s own', { ...openaiSet, baseUrl: 'http://127.0.0.1:1234/v1' }], ['Qwen', labSet('qwen')]]) {
+check('…and none of the app\'s own fields', !/reasoning_model|reasoning_details/.test(JSON.stringify(sent.messages)));
+
+// Z.ai and OpenRouter ask for a round's reasoning back with the tool results;
+// a model that does not get it no longer knows why it made the call.
+const orSet = { ...openaiSet, baseUrl: 'https://openrouter.ai/api/v1' };
+const details = [{ type: 'reasoning.text', text: 'I should look.', format: 'unknown', index: 0 }];
+const withDetails = { ...toolTalk, messages: toolTalk.messages.map(m => (m.tool_calls ? { ...m, reasoning_details: details } : m)) };
+for (const [label, s] of [['Z.ai', labSet('zai')], ['OpenRouter', orSet]]) {
     sent = await sentTo(s, toolTalk);
-    check(`${label} is sent no reasoning_content (a field it never asked for)`, sent && sent.messages.every(m => !('reasoning_content' in m)), JSON.stringify(sent?.messages?.[3]));
+    check(`${label} gets the round's reasoning back on the tool-call message`, asst(sent)[1]?.reasoning_content === 'I should look.', JSON.stringify(asst(sent)[1]));
+    check(`…nothing is made up for an answer stored without any (${label})`, !('reasoning_content' in asst(sent)[0]), JSON.stringify(asst(sent)[0]));
+    check(`…and none of the app's own fields (${label})`, !JSON.stringify(sent.messages).includes('reasoning_model'));
+    sent = await sentTo(s, { ...withDetails, model: 'another' });
+    check(`reasoning another model wrote stays here (${label})`, !/reasoning/.test(JSON.stringify(sent.messages)), JSON.stringify(asst(sent)[1]));
+}
+sent = await sentTo(orSet, withDetails);
+check('OpenRouter\'s own blocks go back as they came, in place of the text', JSON.stringify(asst(sent)[1]?.reasoning_details) === JSON.stringify(details) && !('reasoning_content' in asst(sent)[1]), JSON.stringify(asst(sent)[1]));
+sent = await sentTo(labSet('zai'), withDetails);
+check('…and to nobody else', !('reasoning_details' in asst(sent)[1]) && asst(sent)[1].reasoning_content === 'I should look.', JSON.stringify(asst(sent)[1]));
+
+for (const [label, s] of [['OpenAI', openaiSet], ['a server of one\'s own', { ...openaiSet, baseUrl: 'http://127.0.0.1:1234/v1' }], ['Qwen', labSet('qwen')]]) {
+    sent = await sentTo(s, withDetails);
+    check(`${label} is sent no reasoning (a field it never asked for)`, sent && !/reasoning/.test(JSON.stringify(sent.messages)), JSON.stringify(sent?.messages?.[3]));
 }
 
 // The assistant's tool loop keeps each round's thinking for the next request.
@@ -1047,12 +1068,51 @@ await runNativeAgentTurn({
         seenRounds.push(JSON.parse(JSON.stringify(msgs)));
         if (seenRounds.length === 1) {
             yield { type: 'thinking', content: 'Round one thinking.' };
-            yield { type: 'tool_calls', calls: [{ id: 't1', name: 'no_such_tool', arguments: '{}' }] };
+            yield { type: 'tool_calls', calls: [{ id: 't1', name: 'no_such_tool', arguments: '{}' }], model: 'm', reasoningDetails: details };
         } else yield { type: 'content', content: 'Done.' };
     },
 });
 const carried = seenRounds[1]?.find(m => m.role === 'assistant' && m.tool_calls);
 check('the tool loop sends a round\'s thinking back with its tool calls', carried?.reasoning_content === 'Round one thinking.', JSON.stringify(carried));
+check('…with the blocks it streamed and the model that wrote them', carried?.reasoning_model === 'm' && JSON.stringify(carried?.reasoning_details) === JSON.stringify(details), JSON.stringify(carried));
+
+// A refusal over that reasoning costs one more request, never the turn.
+const aiRows = db.prepare("SELECT key, value FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\'").all();
+const keyBefore = ai.activeKey();
+put('ai_provider', 'openai'); put('ai_openai_base_url', LAB_BASE + LAB_PATHS.zai); put('ai_api_format', 'zai'); put('ai_openai_model', 'm');
+ai.saveActiveKey('good-zai', LAB_BASE);
+const refusal = { status: 400, body: { error: { message: 'Invalid signature in thinking block' } } };
+const askZai = async (prompt, refused = refusal) => {
+    lab.zai.requests = [];
+    lab.zai.failNext = [refused];
+    try { for await (const _ of ai.streamResponse(prompt, '', [])) { /* the stub's one line is not a stream */ } } catch { /* counted below */ }
+    lab.zai.failNext = [];
+    return posts('zai').map(q => JSON.stringify(q.body.messages));
+};
+let tries = await askZai(toolTalk.messages);
+check('reasoning an endpoint refuses is left out and the round asked once more', tries.length === 2 && tries[0].includes('I should look') && !tries[1].includes('reasoning'), JSON.stringify(tries));
+// OpenRouter answers 200 first and names the refusal inside the stream.
+tries = await askZai(toolTalk.messages, { inStream: true, body: { error: { code: 400, message: 'Provider returned error', metadata: { raw: 'Invalid signature in thinking block' } } } });
+check('…also when the refusal arrives inside the stream', tries.length === 2 && tries[0].includes('I should look') && !tries[1].includes('reasoning'), JSON.stringify(tries));
+check('…on the two wires that send it and no other', eq(['openrouter', 'zai', 'deepseek', 'kimi', 'anthropic', 'openai', 'generic'].filter(w => wire.refusesReasoning(w, toolTalk.messages, 400, 'bad reasoning')), ['openrouter', 'zai']));
+tries = await askZai('Hi');
+check('…and a request that carried none is not asked again', tries.length === 1, String(tries.length));
+for (const { key } of db.prepare("SELECT key FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\'").all()) db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+for (const { key, value } of aiRows) put(key, value);
+ai.saveActiveKey(keyBefore.key, keyBefore.origin);
+
+// OpenRouter streams one block as many pieces that share an index: joined by
+// type, a signature closes a block, an encrypted block is never joined.
+const blocks = [];
+wire.addReasoningDetails(blocks, [{ type: 'reasoning.text', text: 'Think', index: 0 }]);
+wire.addReasoningDetails(blocks, [{ type: 'reasoning.text', text: 'ing.', index: 0 }, { type: 'reasoning.text', text: '', signature: 'sig', format: 'anthropic-claude-v1', index: 0 }]);
+wire.addReasoningDetails(blocks, [{ type: 'reasoning.text', text: 'Again.', index: 0 }]);
+wire.addReasoningDetails(blocks, [{ type: 'reasoning.summary', summary: 'Sum', index: 0 }, { type: 'reasoning.summary', summary: 'med.', index: 0 }]);
+wire.addReasoningDetails(blocks, [{ type: 'reasoning.encrypted', data: 'AAA', id: 'e1' }, { type: 'reasoning.encrypted', data: 'BBB', id: 'e2' }]);
+wire.addReasoningDetails(blocks, null);
+wire.addReasoningDetails(blocks, [null, 'x']);
+check('streamed reasoning pieces are put back into their blocks, in order', JSON.stringify(blocks.map(b => b.text ?? b.summary ?? b.data)) === JSON.stringify(['Thinking.', 'Again.', 'Summed.', 'AAA', 'BBB']), JSON.stringify(blocks));
+check('…a signature stays with the block it closes', blocks[0]?.signature === 'sig' && blocks[0]?.format === 'anthropic-claude-v1' && !blocks[1]?.signature, JSON.stringify(blocks));
 
 // Testing a lab: the list may be missing, then the typed model's one short reply decides.
 let t = await conns.testSettings(labSet('zai'));

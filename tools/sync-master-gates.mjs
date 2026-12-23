@@ -33,6 +33,8 @@
 //     elsewhere; claims; an answer taken out replays the topic; an estimate
 //     moved by itself asks for the master's; a copy's score, counters or
 //     strange columns are refused;
+//   * a setting the deployment's extension refuses is neither written nor
+//     removed by a computer, never goes down, and stays as it is on each;
 //   * hostile requests are refused with a reason;
 //   * the master's copy of softDelete.js TAKES is the same; turning sync off
 //     drops every table the round added;
@@ -42,7 +44,7 @@
 // No model calls, no network. Libraries made by the app's own start in a child
 // process, copied in memory.
 
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -53,7 +55,9 @@ const SELF = fileURLToPath(import.meta.url);
 const B = new URL('../server/', import.meta.url).href;
 const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
 const { masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
-const { syncRound, queueWholeLibrary, roundState } = await import(B + 'syncDevice.js');
+const { replaceRound, syncRound, queueWholeLibrary, roundState } = await import(B + 'syncDevice.js');
+const { emptyLibrary } = await import(B + 'syncLibrary.js');
+const { loadExtension } = await import(B + 'extension.js');
 const { enableSync, disableSync } = await import(B + 'syncChanges.js');
 const { DECLARATION_DIGESTS, WIRE_PROTOCOL, cachedCount, wireContext, writeRow } = await import(B + 'syncWire.js');
 const { MAX_PUSH_BYTES } = await import(B + 'syncProtocol.js');
@@ -1410,6 +1414,127 @@ for (const lose of [false, true]) {
     check('...as is one with more right than asked', pushAs(w, d1, [answerLine(1e6, 1)]), [['refused', 'bad_value', 'score']]);
     check('...nothing of it written', [estimateOn(w.master, X).mastery_score, estimateOn(w.master, X).total_attempts], [estimateOn(d1, X).mastery_score, 1]);
     w.close();
+}
+
+console.log('--- settings the deployment keeps for itself ---');
+{
+    // The hook is the master's only: it answers while a request is served, so
+    // the desktops in this process have none, as a desktop at home.
+    const dir = mkdtempSync(join(tmpdir(), 'sync-master-gates-ext-'));
+    const file = join(dir, 'extension.mjs');
+    writeFileSync(file, `export default { settingRefusal(spec, key) {
+        if (!globalThis.__atMaster) return null;
+        if (globalThis.__hookBroken) throw new Error('refusal hook broke');
+        return (spec.sensitivity === 'ai' && key !== 'ai_web_search') || spec.sensitivity === 'learning' && key.startsWith('desired_retention_') ? 'Set by this site' : null;
+    } };\n`);
+    await loadExtension(file);
+    const atMaster = (fn) => (...args) => {
+        globalThis.__atMaster = true;
+        try { return fn(...args); } finally { globalThis.__atMaster = false; }
+    };
+    const w = world();
+    const [d1, d2] = w.ds;
+    for (const call of ['hello', 'push', 'pull']) w.net[call] = atMaster(w.net[call]);
+    const put = (c, key, value) => c.stamp(() => c.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value));
+    const get = (c, key) => c.one('SELECT value FROM settings WHERE key = ?', key)?.value ?? null;
+    const EFFORT = 'ai_reasoning_effort';
+
+    await w.settle();
+    w.later();
+    put(d1, EFFORT, 'high');
+    put(d1, 'ai_provider_sort', 'price');
+    put(d1, 'decay_days', '40');
+    await w.settle();
+    check('a computer cannot write a setting the deployment refuses; the others still arrive',
+        [get(w.master, EFFORT), get(w.master, 'ai_provider_sort'), get(w.master, 'decay_days'), get(d2, 'decay_days')], [null, null, '40', '40']);
+    check('...it keeps its own value, nothing waits and nothing is listed as kept',
+        [get(d1, EFFORT), get(d1, 'ai_provider_sort'), kept(d1), roundState(d1.db).lines, roundState(d1.db).inbox], ['high', 'price', [], 0, 0]);
+
+    w.later();
+    put(w.master, EFFORT, 'low');
+    put(w.master, 'decay_days', '50');
+    await w.settle();
+    check('the deployment\'s own value goes down to no computer, and takes none away',
+        [get(d1, EFFORT), get(d2, EFFORT), get(d1, 'decay_days'), get(d2, 'decay_days')], ['high', null, '50', '50']);
+
+    w.later();
+    put(d1, EFFORT, 'medium');
+    await w.settle();
+    check('a later change there stays there too', [get(w.master, EFFORT), get(d1, EFFORT), kept(d1), roundState(d1.db).lines], ['low', 'medium', [], 0]);
+    w.later();
+    d1.stamp(() => d1.run('DELETE FROM settings WHERE key = ?', EFFORT));
+    await w.settle();
+    check('removed on a computer, it stays in the deployment\'s library', [get(w.master, EFFORT), get(d1, EFFORT), kept(d1), roundState(d1.db).lines], ['low', null, [], 0]);
+
+    w.later();
+    put(d1, EFFORT, 'low');
+    await w.settle();
+    w.later();
+    d1.stamp(() => d1.run('DELETE FROM settings WHERE key = ?', EFFORT));
+    const pull = w.net.pull;
+    w.net.pull = () => { throw new Error('offline'); };
+    try { await w.sync(d1); } catch { /* the push went, the pull did not */ }
+    w.net.pull = pull;
+    w.later();
+    put(d1, EFFORT, 'high');
+    await w.settle();
+    check('a value set again after a removal whose round was cut short stays', [get(d1, EFFORT), roundState(d1.db).lines, roundState(d1.db).inbox], ['high', 0, 0]);
+
+    // A master of an older version refuses a setting it does not know with the
+    // same reason, and does not name it in its hello.
+    const hello = w.net.hello;
+    w.net.hello = async (req) => { const { settingsKept: _, ...rest } = await hello(req); return rest; };
+    w.later();
+    put(d1, 'ai_provider_sort', 'latency');
+    await w.settle();
+    check('a setting refused by a server that does not say it keeps it stays here and is listed as kept, once',
+        [get(d1, 'ai_provider_sort'), kept(d1).map(r => [r.tbl, r.reason, r.data.value]), roundState(d1.db).lines, roundState(d1.db).inbox],
+        ['latency', [['settings', 'unknown_column', 'latency']], 0, 0]);
+    w.later();
+    d1.stamp(() => d1.run('DELETE FROM settings WHERE key = ?', 'ai_provider_sort'));
+    w.net.pull = () => { throw new Error('offline'); };
+    try { await w.sync(d1); } catch { /* the push went, the pull did not */ }
+    w.net.pull = pull;
+    w.later();
+    put(d1, 'ai_provider_sort', 'price');
+    await w.settle();
+    check('...and one set again after a removal whose round was cut short stays too', [get(d1, 'ai_provider_sort'), roundState(d1.db).lines, roundState(d1.db).inbox], ['price', 0, 0]);
+    w.net.hello = hello;
+    w.later();
+    put(d1, 'ai_provider_sort', 'latency');
+    await w.settle();
+    check('...and once the server says it keeps the setting, it is no longer listed', [get(d1, 'ai_provider_sort'), kept(d1), roundState(d1.db).lines], ['latency', [], 0]);
+
+    const { P } = course(d1);
+    put(d1, `desired_retention_${P}`, '0.85');
+    await w.settle();
+    check('a course\'s own setting goes with its course: the hook is not asked about it',
+        [get(w.master, `desired_retention_${P}`), get(d2, `desired_retention_${P}`)], ['0.85', '0.85']);
+
+    w.later();
+    put(d2, EFFORT, 'high');
+    put(d2, 'feed_practice', '0');
+    d2.run('DELETE FROM sync_rows');
+    d2.run("UPDATE sync_meta SET value = '0' WHERE name = 'pulled'");
+    const swap = await replaceRound(d2.db, w.net, { now: d2.time(), pageRows: 5 });
+    check('taking the account\'s library in place of this one keeps the computer\'s own value of such a setting, and no other',
+        [swap.swapped, get(d2, EFFORT), get(d2, 'feed_practice'), get(d2, 'decay_days')], [true, 'high', null, '50']);
+
+    w.later();
+    globalThis.__hookBroken = true;
+    put(d1, 'decay_days', '60');
+    let broke = null;
+    try { await w.sync(d1); } catch (e) { broke = e.message; }
+    check('while the hook breaks the round fails: nothing is taken, the change still waits',
+        [broke, get(w.master, 'decay_days'), get(d1, 'decay_days'), roundState(d1.db).lines], ['refusal hook broke', '50', '60', 1]);
+    globalThis.__hookBroken = false;
+    await w.settle();
+    check('...and goes up once it works again', [get(w.master, 'decay_days'), get(d2, 'decay_days')], ['60', '60']);
+
+    atMaster(emptyLibrary)(w.master.db);
+    check('emptying the deployment\'s library for another keeps the deployment\'s value', [get(w.master, EFFORT), get(w.master, 'decay_days')], ['low', null]);
+    w.close();
+    rmSync(dir, { recursive: true, force: true });
 }
 
 console.log('--- the simulator, a short seeded run ---');

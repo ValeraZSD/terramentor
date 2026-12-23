@@ -199,9 +199,14 @@ function isLoopbackSocket(req) {
  * a page on disk, so the browser calls it cross-site. It carries a one-use
  * proof only the owner can make, so it passes the origin check as a top-level
  * navigation only. Host checks still apply.
+ *
+ * The browser's way back from the account's site when sync is turned on
+ * (server/routes/sync.js `/api/sync-client/return`) arrives from that site the
+ * same way. It finishes only a hand-over this app started, whose random state
+ * the request must carry, so it passes on the same terms.
  */
 function isLaunchNavigation(req) {
-    return req.method === 'GET' && req.path === '/auth/launch'
+    return req.method === 'GET' && (req.path === '/auth/launch' || req.path === '/sync-client/return')
         && String(req.headers['sec-fetch-mode'] || 'navigate').toLowerCase() === 'navigate';
 }
 

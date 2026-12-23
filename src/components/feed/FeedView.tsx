@@ -5,18 +5,14 @@ import { courseBlocks, groupCards, groupLead, type ChapterCard, type FeedGroup, 
 import CourseBlock from './CourseBlock';
 import FeedHeader from './FeedHeader';
 import ChapterGroup, { ChapterSection, lessonParts } from './ChapterGroup';
-import LessonCard from './LessonCard';
-import QuestionCard from './QuestionCard';
-import FlashcardFeedCard from './FlashcardFeedCard';
-import CheckpointCard from './CheckpointCard';
-import PracticeCard from './PracticeCard';
+import { CheckpointCard, FlashcardFeedCard, LessonCard, MockSittingScreen, PracticeCard, QuestionCard } from './feedCards';
+import BuildingFeed from './BuildingFeed';
 import RevisitCard from './RevisitCard';
 import NoticeCard from './NoticeCard';
 import LookBackCard from './LookBackCard';
 import StreamRoundHeader from './StreamRoundHeader';
 import LessonsEnd from './LessonsEnd';
 import { STREAM_SCROLL_MARGIN as CARD_SCROLL_MARGIN, StandaloneHeading, StreamCourse } from './streamCourse';
-import MockSittingScreen from '../mockExam/MockSittingScreen';
 import OnboardingCard from './OnboardingCard';
 import { stepTargets } from './onboardingSteps';
 import LibraryNoticeCard from './LibraryNoticeCard';
@@ -516,14 +512,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     if (failedHere && !feedHeader) return failedPage;
 
     if ((feedLoading && feedCards.length === 0) || (scoped && !scopeMatches)) {
-        return (
-            <div className="h-full flex items-center justify-center page-canvas">
-                <div className="text-center">
-                    <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
-                    <p className="text-slate-600 dark:text-slate-300 font-medium">{tr("Building your feed…")}</p>
-                </div>
-            </div>
-        );
+        return <BuildingFeed />;
     }
 
     // The topic's first lesson is being written, or failed to be: nothing to
@@ -915,6 +904,7 @@ function standaloneCard(card: StandaloneCard, done: boolean, onDone: (key: strin
         case 'flashcard':
             return <FlashcardFeedCard card={card} done={done} onDone={onDone} />;
         case 'recall':
+        case 'reask':
             return <QuestionCard card={card} done={done} onDone={onDone} />;
         case 'notice':
             return <NoticeCard card={card} />;

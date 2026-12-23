@@ -76,7 +76,7 @@ app.post('/api/srs/optimize', async (req, res) => {
     try {
         const result = await new Promise((resolve, reject) => {
             worker.on('message', (m) => {
-                if (m.progress) handle.update({ percent: Math.min(99, Math.round(m.progress.step / 2)), message: `step ${m.progress.step} · loss ${m.progress.best.toFixed(4)}` });
+                if (m.progress) handle.update({ percent: Math.min(99, Math.round(m.progress.step / 2)), message: `step ${m.progress.step} · loss ${m.progress.best.toFixed(4)}`, messageKey: 'Fitting the review times to your answers' });
                 if (m.result) resolve(m.result);
                 if (m.error) reject(new Error(m.error));
             });

@@ -54,8 +54,9 @@ export default function TopicPhotosSection({ nodeId }: { nodeId: number }) {
     }, [load]);
 
     // A run has no stream of its own: check back while it works on this
-    // topic, or while it is still deciding which topics get photos.
-    const pending = data?.state === 'pending' || !!data?.planning;
+    // topic, while it is still deciding which topics get photos, or while it
+    // marks this topic's photos.
+    const pending = data?.state === 'pending' || !!data?.planning || !!data?.marking;
     useEffect(() => {
         if (!pending) return;
         const timer = setInterval(() => { void load({ tick: true }); }, 3000);

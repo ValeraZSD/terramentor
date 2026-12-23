@@ -111,7 +111,9 @@ function PromptBox({ prompt, loading, error, onRetry }: {
                 {/* The app's own chevron, not the browser's ▸. */}
                 <summary className="text-sm text-slate-500 dark:text-slate-400 cursor-pointer min-h-[44px] flex items-center gap-1.5 list-none hover:text-slate-700 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
                     <ChevronRight className="w-4 h-4 shrink-0 transition-transform [details[open]>summary>&]:rotate-90" aria-hidden="true" />
-                    {tr("Read it first (")}{num(Math.round(prompt.length / 1000))}{tr("k characters)")}
+                    {/* One string with its count: "(" and "k characters)" glued around a
+                        number left every language an English "k" and a half sentence. */}
+                    {tr("Read it first ({{fmt}} characters)", { count: prompt.length, fmt: num(prompt.length) })}
                 </summary>
                 <pre className="mt-2 max-h-64 overflow-auto text-2xs leading-relaxed whitespace-pre-wrap break-words bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-slate-600 dark:text-slate-300">
                     {prompt}
@@ -354,7 +356,7 @@ export function OutlineBriefPanel({
     return (
         <div className="space-y-5">
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {tr("A chat model writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.")}
+                {tr("A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.")}
             </p>
 
             <Step n={1} title={tr("Describe the course")}>
@@ -395,7 +397,7 @@ export function OutlineBriefPanel({
 
             <Step n={3} title={tr("Paste the reply back")}>
                 <ReplyBox
-                    label={tr("The model's reply")}
+                    label={tr("The chatbot's reply")}
                     placeholder={tr("{ \"project\": { … }, \"nodes\": [ … ] }")}
                     busy={busy}
                     error={error}
@@ -500,7 +502,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
     return (
         <div className="space-y-5">
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {tr("One phase per reply. A chat model cannot write a whole course's teaching in one go. Come back and do the next phase whenever you like.")}
+                {tr("One phase per reply. A chatbot cannot write a whole course's teaching in one go. Come back and do the next phase whenever you like.")}
             </p>
 
             {/* The phase list could not be read again (after a merge, say): the
@@ -551,7 +553,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
 
             <Step n={3} title={tr("Paste the reply back")}>
                 <ReplyBox
-                    label={tr("The model's reply")}
+                    label={tr("The chatbot's reply")}
                     placeholder={tr("{ \"leaves\": [ { \"title\": \"…\", \"overview\": \"…\" } ] }")}
                     busy={busy}
                     error={error}

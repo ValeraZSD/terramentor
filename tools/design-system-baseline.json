@@ -25,8 +25,8 @@
   "dark": 3
  },
  "src/components/AssistantDrawer.tsx": {
-  "raw": 67,
-  "dark": 39,
+  "raw": 65,
+  "dark": 38,
   "tiny": 1
  },
  "src/components/AssistantProposals.tsx": {
@@ -135,8 +135,8 @@
   "dark": 8
  },
  "src/components/GlobalFlashcardReview.tsx": {
-  "raw": 71,
-  "dark": 44,
+  "raw": 55,
+  "dark": 36,
   "hex": 1,
   "tiny": 4
  },
@@ -153,8 +153,8 @@
   "dark": 6
  },
  "src/components/Markdown.tsx": {
-  "raw": 60,
-  "dark": 31
+  "raw": 58,
+  "dark": 30
  },
  "src/components/MarkdownNotes.tsx": {
   "raw": 50,
@@ -162,8 +162,8 @@
   "tiny": 6
  },
  "src/components/MasteryGateModal.tsx": {
-  "raw": 74,
-  "dark": 43
+  "raw": 72,
+  "dark": 42
  },
  "src/components/Modal.tsx": {
   "raw": 7,
@@ -260,7 +260,7 @@
  },
  "src/components/SecuritySettings.tsx": {
   "raw": 12,
-  "dark": 11
+  "dark": 10
  },
  "src/components/SelectionExplain.tsx": {
   "raw": 20,
@@ -291,11 +291,6 @@
  "src/components/TaskDetailModal.tsx": {
   "raw": 25,
   "dark": 13
- },
- "src/components/TaskDock.tsx": {
-  "raw": 54,
-  "dark": 29,
-  "tiny": 2
  },
  "src/components/TaskFailureModal.tsx": {
   "raw": 47,
@@ -607,8 +602,8 @@
   "dark": 6
  },
  "src/components/feed/FeedView.tsx": {
-  "raw": 37,
-  "dark": 18
+  "raw": 35,
+  "dark": 17
  },
  "src/components/feed/FlashcardFeedCard.tsx": {
   "raw": 12,
@@ -705,7 +700,7 @@
   "hex": 2
  },
  "src/components/live/TeacherView.tsx": {
-  "raw": 91,
+  "raw": 90,
   "dark": 52
  },
  "src/components/mockExam/AddPaperDialog.tsx": {
@@ -788,8 +783,8 @@
   "dark": 4
  },
  "src/components/settings/FeedSettingsPanel.tsx": {
-  "raw": 14,
-  "dark": 7
+  "raw": 12,
+  "dark": 6
  },
  "src/components/settings/ImageDescriptionsDialog.tsx": {
   "raw": 12,
@@ -800,12 +795,12 @@
   "dark": 18
  },
  "src/components/settings/LabsPanel.tsx": {
-  "raw": 6,
-  "dark": 4
+  "raw": 4,
+  "dark": 2
  },
  "src/components/settings/LearningSettings.tsx": {
-  "raw": 30,
-  "dark": 16
+  "raw": 18,
+  "dark": 10
  },
  "src/components/settings/LibrarySettings.tsx": {
   "raw": 22,
@@ -931,8 +926,8 @@
   "dark": 2
  },
  "src/components/visuals/VisualBlock.tsx": {
-  "raw": 64,
-  "dark": 35,
+  "raw": 60,
+  "dark": 33,
   "tiny": 2
  },
  "src/components/visuals/chartTitle.ts": {
@@ -952,12 +947,18 @@
  "src/components/visuals/renderP5.ts": {
   "hex": 2
  },
+ "src/components/visuals/renderScene3d.ts": {
+  "hex": 11
+ },
  "src/components/visuals/renderWidget.ts": {
   "raw": 4,
   "dark": 2
  },
  "src/components/visuals/sandboxTheme.ts": {
   "hex": 29
+ },
+ "src/components/visuals/scene3dKit.ts": {
+  "hex": 1
  },
  "src/components/visuals/widgetTheme.ts": {
   "hex": 1
