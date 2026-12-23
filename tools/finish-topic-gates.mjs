@@ -23,7 +23,11 @@
 //   * a closed topic offers nothing that closes it again;
 //   * inside the check (questions, a failed result, a check that could not be
 //     drawn), no way out of it is ever the primary; where the check could not
-//     be drawn, the one way past is outlined beside Try again.
+//     be drawn, the one way past is outlined beside Try again;
+//   * without the computer nothing on the card is offered that could only fail:
+//     the check of a course kept on this device stays, every other way to close
+//     the topic waits greyed in its place, and where none is left the card says
+//     for what.
 //
 //   node tools/finish-topic-gates.mjs               # this checkout
 //   node tools/finish-topic-gates.mjs --root DIR    # another checkout (the pre-fix tree)
@@ -113,6 +117,8 @@ try {
                 import { useStore } from './src/store';
                 import CheckpointCard from './src/components/feed/CheckpointCard';
                 import MasteryGateModal from './src/components/MasteryGateModal';
+                import { noteSilence, noteAnswered } from './src/utils/serverReach';
+                export const computer = (there) => React.act(() => (there ? noteAnswered() : noteSilence()));
                 export { CONTROL_VARIANT } from './src/components/ui/vocabulary';
                 export const ready = () => i18nReady;
                 export const gate = () => useStore.getState().masteryGate;
@@ -571,6 +577,46 @@ try {
         }
     }
     g.__width = 0;
+
+    console.log('\n--- the end card without the computer ---');
+    const WAITS = 'You can finish this topic once your computer can be reached.';
+    const keep = (id) => (id == null ? g.localStorage.removeItem('terramentor.courses')
+        : g.localStorage.setItem('terramentor.courses', JSON.stringify([{ id, uuid: 'kept-course', tag: 'a tag', name: 'How Bread Rises' }])));
+    // With the computer back a kept course looks for its files, which are none here.
+    const said = console.error;
+    console.error = (...a) => { if (!String(a[0]).startsWith('[courses]')) said(...a); };
+    const works = (bs) => bs.filter(b => !b.el.disabled).map(b => b.label).join();
+    const here = 'Take the mastery check';
+    for (const [what, over, kept, live, says] of [
+        ['advisory, unproven, a course kept here', { gateMode: 'advisory' }, 1, here, /Pass it to show you know it/],
+        ['enforced, unproven, a course kept here', { gateMode: 'enforced' }, 1, here, /Pass it to finish the topic/],
+        ['advisory, unproven, another course is kept', { gateMode: 'advisory' }, 2, '', WAITS],
+        ['enforced, unproven, no course is kept', { gateMode: 'enforced' }, null, '', WAITS],
+        ['skipped, a course kept here', { gateMode: 'enforced', nodeStatus: 'skipped' }, 1, here, /Skipped/],
+        ['proven, a course kept here', { gateMode: 'enforced', eligible: true, masteryScore: 0.9 }, 1, here, WAITS],
+        ['the test switched off', { gateMode: 'off' }, 1, '', WAITS],
+        ['completed without proof, a course kept here', { nodeStatus: 'completed' }, 1, here, /Completed, not proven yet/],
+    ]) {
+        const h = harness();
+        keep(kept);
+        await withCard(card(over), async (el) => {
+            const before = buttonsIn(el);
+            check(`${what}: everything works while the computer is there`, before.length > 0 && before.every(b => !b.el.disabled) && !el.textContent.includes(WAITS), describe(before));
+            await app.computer(false);
+            const bs = buttonsIn(el);
+            check(`${what}: without it, ${live ? 'only the check can be pressed' : 'nothing can be pressed'}, and every button stays in its place`,
+                works(bs) === live && describe(bs) === describe(before), `works: ${works(bs) || '(none)'} · ${describe(bs)}`);
+            check(`${what}: the card says ${says === WAITS ? 'what it waits for, once' : 'what it said'}`,
+                says === WAITS ? el.textContent.split(WAITS).length === 2 : says.test(el.textContent) && !el.textContent.includes(WAITS), el.textContent.slice(0, 260));
+            for (const b of bs) if (b.el.disabled) await click(b.el);
+            check(`${what}: a press on a greyed one asks the computer for nothing`, !h.calls.some(c => c[0] === 'updateNode' || c[0] === 'skipNode'), JSON.stringify(h.calls));
+            await app.computer(true);
+            const after = buttonsIn(el);
+            check(`${what}: with the computer back everything works again`, after.every(b => !b.el.disabled) && !el.textContent.includes(WAITS), describe(after));
+        });
+    }
+    keep(null);
+    console.error = said;
 
     // -- 2. inside the check ------------------------------------------------------
     console.log('\n--- inside the check: no way out is the primary ---');

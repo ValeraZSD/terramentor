@@ -8,7 +8,7 @@
 import { api } from '../api';
 import { confirmUnreachable, noteSilence, serverDown } from '../utils/serverReach';
 import { giveAnswer } from './answerSender';
-import { useWaiting } from './answerStore';
+import { allAnswers, useWaiting } from './answerStore';
 import { keptHere } from './courses';
 import { deviceTake } from './engineClient';
 import { topicName } from './topicNames';
@@ -58,3 +58,7 @@ export async function giveCheck(...given: Required<Parameters<typeof api.submitM
 /** Does this check wait to be sent, or was it saved after it had waited? */
 export const useCheckWaits = (id: string | null): 'waits' | 'saved' | null =>
     useWaiting((waiting, saved) => (waiting.some(a => a.id === id) ? 'waits' : saved.some(a => a.id === id) ? 'saved' : null));
+
+/** What the computer said when it would not take this check after it had waited here; null while it has not. */
+export const useCheckRefused = (id: string | null): string | null =>
+    useWaiting(() => allAnswers().find(a => a.id === id)?.refused ?? null);

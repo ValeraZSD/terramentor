@@ -811,12 +811,14 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                             {!feedCards.every(c => c.kind === 'notice') && (
                                 <p className="text-sm text-slate-600 dark:text-slate-300">
                                     {/* The checkpoint sentence is only true when
-                                        a checkpoint was actually served — a topic
-                                        with four cards and no gate ended on
-                                        "its checkpoint above is where you prove
-                                        it" pointing at nothing. */}
+                                        a checkpoint was actually served and still
+                                        asks for the check: a topic with four cards
+                                        and no gate ended on "its checkpoint above
+                                        is where you prove it" pointing at nothing,
+                                        and a passed one under "Topic completed". */}
                                     {studying
-                                        ? (feedCards.some(c => c.kind === 'checkpoint')
+                                        ? (feedCards.some(c => c.kind === 'checkpoint' && c.gateMode !== 'off' && !c.eligible
+                                            && c.nodeStatus !== 'completed' && !feedDone[c.key])
                                             ? tr("That's all of this topic. The mastery check above is where you prove it.")
                                             : tr("That's all of this topic."))
                                         : tr("That's everything this course has ready right now.")}

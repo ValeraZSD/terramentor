@@ -1134,6 +1134,8 @@ scenario('a lesson, a review and a mastery check in the app, from a cold start w
     c.check(`its topic is on the screen (${ms} ms)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)));
     const did = await studyTopic(p);
     c.check('its lesson is read, its question answered and its two cards rated', did.lesson && did.question && did.cards === 2, did);
+    const ending = () => p.tab.run(() => /That's all of this topic\.( The mastery check above is where you prove it\.)?/.exec(document.body.innerText)?.[0]);
+    c.check('the topic ends on its check', await until(async () => await ending() === 'That\'s all of this topic. The mastery check above is where you prove it.', 10_000), await ending());
     await p.press('Take the mastery check');
     c.check('the check asks its eight questions', await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT)) === 8, await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
@@ -1141,6 +1143,8 @@ scenario('a lesson, a review and a mastery check in the app, from a cold start w
     const waiting = ['check', 'feed', 'feed', 'rating', 'rating'];
     c.check('everything waits on the phone', await until(async () => same(await answersWaiting(p), waiting), 10_000), await answersWaiting(p));
     c.check('nothing of the check is at the computer', same(checksOf(mine.topic), { evidence: 0, attempts: 0, answers: 0, status: 'not_started' }), checksOf(mine.topic));
+    await p.press('Continue', DIALOG);
+    c.check('…and once it is passed, nothing says that it is still to be proven', await until(async () => await p.tab.run(onScreen.says, 'Topic completed') && await ending() === 'That\'s all of this topic.', 10_000), await ending());
 
     const again = await p.coldStart(`/project/${mine.id}/outline/${mine.topic}`, mine.title);
     const status = () => p.tab.run(() => [...document.querySelectorAll('button[aria-pressed="true"]')].map((b) => b.getAttribute('aria-label') ?? '').filter((w) => /^(Completed|Not started|In progress|Skipped)/.test(w)));
@@ -1180,6 +1184,8 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. If you submit now, they\'re left out of the score.'), await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
     c.check('handed in, it is scored on the six others', await saysThere(p, 'You scored 6/6') && await saysThere(p, 'Kept on this device'), await dialogText(p));
+    const said = await dialogText(p);
+    c.check('…and the two are said to be the computer\'s to mark, in the result and on their rows, not a model\'s that is out of reach', said.includes('2 answers can only be marked on your computer, so they are left out of the score.') && said.split('This answer can only be marked on your computer, so it is left out of the score.').length === 3 && !/could not be reached/.test(said), said);
     await p.g.back();
     await isBack(p);
     c.check('sent with the dialog open: it says that it is saved', await saysThere(p, 'Saved on your computer'), await dialogText(p));
@@ -1189,6 +1195,30 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     c.check('…once, scored on six, with the two others noted as not marked', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'completed' }) && db.prepare('SELECT total FROM mastery_evidence WHERE node_id = ? AND evidence_type = ?').get(mine.topic, 'mastery_check').total === 6 && verdicts.length === 2 && verdicts.some((v) => v.n === 2), [held, verdicts]);
     const wrong = p.errors();
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('a mastery check passed in the app, of a topic that is gone from the computer', async (c) => {
+    const mine = await withCheck(some(6, closed), 0);
+    const p = await realPhone(c, 'gone');
+    await p.keep(mine.id);
+    p.g.close();
+    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    await answerAll(p);
+    await p.press('Submit mastery check', DIALOG);
+    c.check('passed here, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'this topic is marked completed'), await dialogText(p));
+    softDelete('nodes', mine.topic);
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer has no such topic: the result says that it does not count, and why', await saysThere(p, 'Your computer did not save this check, so it does not count. That topic no longer exists.'), await dialogText(p));
+    const said = await dialogText(p);
+    c.check('…and neither that the topic is completed nor that the check is kept or saved', !/marked completed|Kept on this device|Saved on your computer/.test(said), said);
+    await p.press('Continue', DIALOG);
+    await until(() => p.tab.run(() => !document.querySelector('[role="dialog"]')), 10_000);
+    await sleep(1_000);
+    c.check('closed, no card says that the topic is completed', !await p.tab.run(onScreen.says, 'Topic completed'), await p.tab.run(() => document.body.innerText.slice(-600)));
+    c.check('nothing of a check was recorded', same(checksOf(mine.topic), { evidence: 0, attempts: 0, answers: 0, status: 'not_started' }), checksOf(mine.topic));
 });
 
 scenario('a mastery check this phone has too few questions for, in the app', async (c) => {

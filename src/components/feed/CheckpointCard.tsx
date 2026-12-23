@@ -11,6 +11,8 @@ import { isReadyToProve } from '../../utils/tree';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { useServerDown } from '../../hooks/useServerDown';
+import { keptHere } from '../../offline/courses';
 
 /**
  * Under this width (in rem) the two actions stack, each the card's width, the
@@ -37,6 +39,10 @@ interface Props {
  * test looked skippable, so the check is the filled primary; a quiet way out,
  * with no edge, read as a caption. Proven, or with the gate off, completing is
  * the finish and leads. Guard: `tools/finish-topic-gates.mjs`.
+ *
+ * Without the computer only the check of a course kept on this device can be
+ * taken; closing the topic any other way is the computer's to write, so those
+ * buttons wait, greyed, and where none is left the card says for what.
  *
  * "Take the mastery check" opens the gate modal RIGHT HERE. Navigating into the
  * workspace instead would leave the learner staring at a node detail panel,
@@ -88,6 +94,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const openMasteryGate = useStore(s => s.openMasteryGate);
     const skipNode = useStore(s => s.skipNode);
     const [saving, setSaving] = useState(false);
+    const down = useServerDown();
+    const checkAway = down && !keptHere(card.projectId);
     const [gateMsg, setGateMsg] = useState<{ advisory: boolean; masteryScore: number; threshold: number } | null>(null);
     // Skipped from this card: `done` alone would print "Topic completed".
     const [skippedHere, setSkippedHere] = useState(false);
@@ -201,7 +209,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const row = `flex gap-2 ${stack ? 'flex-col' : 'flex-wrap items-center justify-end'}`;
     const inOrder = (...buttons: React.ReactNode[]) => (stack ? buttons.reverse() : buttons);
     const checkButton = (variant: 'primary' | 'neutral') => (
-        <Button key="check" variant={variant} block={stack} wrap={stack} onClick={startMasteryCheck} disabled={saving}>
+        <Button key="check" variant={variant} block={stack} wrap={stack} onClick={startMasteryCheck} disabled={saving || checkAway}>
             {t("Take the mastery check")}
         </Button>
     );
@@ -303,6 +311,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                             to finish" would contradict the button beside it. */}
                         {skipped
                             ? t("Skipped — moved on without proving it")
+                            : checkAway
+                            ? t("You can finish this topic once your computer can be reached.")
                             : gateMode === 'advisory'
                                 ? t("The mastery check is a short test on this topic. Pass it to show you know it.")
                                 : t("The mastery check is a short test on this topic. Pass it to finish the topic.")}
@@ -314,11 +324,11 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                     <div className={row}>
                         {inOrder(
                             skipped ? null : gateMode === 'advisory' ? (
-                                <Button key="out" block={stack} wrap={stack} onClick={() => complete(true)} busy={saving}>
+                                <Button key="out" block={stack} wrap={stack} onClick={() => complete(true)} busy={saving} disabled={down}>
                                     {t("Mark done without the check")}
                                 </Button>
                             ) : (
-                                <Button key="out" block={stack} wrap={stack} onClick={skip} busy={saving}>
+                                <Button key="out" block={stack} wrap={stack} onClick={skip} busy={saving} disabled={down}>
                                     {t("Skip topic")}
                                 </Button>
                             ),
@@ -332,13 +342,15 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                 // the test switched off it is not offered (two strangers read a
                 // test button there as a test they had to take, twice).
                 <>
-                    {skipped && (
-                        <p className="mb-3 text-sm text-secondary">{t("Skipped — moved on without proving it")}</p>
+                    {(skipped || down) && (
+                        <p className="mb-3 text-sm text-secondary">
+                            {skipped ? t("Skipped — moved on without proving it") : t("You can finish this topic once your computer can be reached.")}
+                        </p>
                     )}
                     <div className={row}>
                         {inOrder(
                             gateMode !== 'off' && checkButton('neutral'),
-                            <Button key="complete" variant="primary" block={stack} wrap={stack} onClick={() => complete(false)} busy={saving}>
+                            <Button key="complete" variant="primary" block={stack} wrap={stack} onClick={() => complete(false)} busy={saving} disabled={down}>
                                 {t("Complete topic")}
                             </Button>,
                         )}

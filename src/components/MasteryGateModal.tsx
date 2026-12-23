@@ -24,7 +24,7 @@ import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { KeptNote, UncheckedNote } from './ConnectionLine';
 import { useReloadOnReturn } from './LoadFailed';
 import { useServerDown } from '../hooks/useServerDown';
-import { giveCheck, useCheckWaits } from '../offline/checks';
+import { giveCheck, useCheckRefused, useCheckWaits } from '../offline/checks';
 import { keptHere } from '../offline/courses';
 import { fromDevice } from '../offline/fromDevice';
 import { gotNoAnswer, isSlowCheck, serverDown } from '../utils/serverReach';
@@ -39,8 +39,9 @@ import type { AnswerTiming } from '../utils/answerClock';
 
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
 /** `helped`: Explain was pressed on the question before Submit; marked and
- *  shown, and left out of the score like an answer nobody marked. */
-type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+ *  shown, and left out of the score like an answer nobody marked.
+ *  `unmarked: 'computer'`: handed in without the computer, which alone can mark it. */
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -149,16 +150,17 @@ export default function MasteryGateModal({
     const uncheckedMessage = (someChecked = false) => someChecked
         ? t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later.")
         : t("None of these questions could be checked yet, so they cannot count as a mastery check. They will be checked again in the background. Try again later.");
-    // Completed by this check's pass: a question reported on the result screen
-    // can take the score back under the bar, but the topic stays completed,
-    // and a completed topic is neither skipped nor marked done again.
-    const completedHere = !retake && !!result?.completed;
     // The check on screen by its attempt id, from when it was handed in until
     // the computer has it and has said what it came to (`offline/checks.ts`).
     // Without a result the answers stay as they were given; it comes once the
     // computer has them. `saved`: it has them, and its reply was lost.
     const [handedIn, setHandedIn] = useState<{ id: string; saved: boolean } | null>(null);
     const handedInWaits = useCheckWaits(handedIn?.id ?? null);
+    const checkRefused = useCheckRefused(handedIn?.id ?? null);
+    // Completed by this check's pass: a question reported on the result screen
+    // can take the score back under the bar, but the topic stays completed,
+    // and a completed topic is neither skipped nor marked done again.
+    const completedHere = !retake && !!result?.completed && !checkRefused;
     const locked = handedIn !== null && !result;
     // Neither way past the check can be written without the computer, and one
     // that has been handed in is not passed by.
@@ -588,7 +590,7 @@ export default function MasteryGateModal({
                 const userAnswer = answers[i] || defaultAnswer(q);
                 const wasHelped = helped.has(i) ? { helped: true } : {};
                 if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation, ...wasHelped }; continue; }
-                if (away && needsComputer(q)) { results[i] = { correct: false, unmarked: true, ...wasHelped }; continue; }
+                if (away && needsComputer(q)) { results[i] = { correct: false, unmarked: 'computer', ...wasHelped }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
                 if (graded.correct && !helped.has(i)) correct++;
                 results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true } : {}), ...wasHelped, explanation: graded.explanation, run: graded.run };
@@ -696,6 +698,8 @@ export default function MasteryGateModal({
     })();
     // Answers the checker gave no verdict on, left out of the score.
     const unmarkedCount = Object.values(answerResults).filter(r => r.unmarked).length;
+    // One reason for all of them: a check is handed in with the computer or without.
+    const computerMarks = Object.values(answerResults).some(r => r.unmarked === 'computer');
     // Answers given after Explain on their question, left out of it too.
     const helpedCount = Object.values(answerResults).filter(r => r.helped && !r.unmarked).length;
     // The result as it stands now: a question reported on the results screen
@@ -726,7 +730,8 @@ export default function MasteryGateModal({
     // server completes the topic with the pass itself, so onPassed is told
     // and only refreshes: a second write could undo a skip made since in
     // another tab. A retake has nothing to finish.
-    const leave = submitted && !retake && (shownResult?.passed || completedHere) ? () => onPassed(completedHere) : onClose;
+    // One the computer refused later finished nothing: the card asks anew.
+    const leave = submitted && !retake && !checkRefused && (shownResult?.passed || completedHere) ? () => onPassed(completedHere) : onClose;
 
     // The shared dialog contract. Escape closes it only while nothing typed
     // would go with it: half-answered, the X is the deliberate way out.
@@ -1003,13 +1008,13 @@ export default function MasteryGateModal({
                                         <p className="text-slate-600 dark:text-slate-300">
                                             {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math.round((result.score / result.total) * 100) })}
                                         </p>
-                                        <p className="text-sm text-emerald-500 dark:text-emerald-400 mt-1">
+                                        {!checkRefused && <p className="text-sm text-emerald-500 dark:text-emerald-400 mt-1">
                                             {retake
                                                 ? t("You proved it again — the topic stays completed.")
                                                 : result.completed
                                                     ? t("You proved it — this topic is marked completed.")
                                                     : t("You proved it — this topic will be marked completed.")}
-                                        </p>
+                                        </p>}
                                     </>
                                 ) : (
                                     <>
@@ -1025,7 +1030,7 @@ export default function MasteryGateModal({
                                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                                             {t("You need at least {{round}}% to pass this mastery check.", { round: Math.round(result.passThreshold * 100) })}
                                         </p>
-                                        {(retake || completedHere) && (
+                                        {((retake && !checkRefused) || completedHere) && (
                                             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                                                 {t("The topic stays completed. This score goes into its mastery estimate.")}
                                             </p>
@@ -1033,14 +1038,25 @@ export default function MasteryGateModal({
                                     </>
                                 )}
                                 {handedInWaits && <KeptNote saved={handedInWaits === 'saved'} centred className="mt-3" />}
+                                {/* Judged here, and not taken by the computer when it
+                                    was sent: the topic is gone from it, or is one no
+                                    longer. The score stands, and counts nowhere. */}
+                                {checkRefused && (
+                                    <p role="alert" className="text-sm font-medium text-warning text-balance mt-3">
+                                        <AlertTriangle className="w-4 h-4 inline-block me-1.5 -mt-0.5" aria-hidden="true" />
+                                        {t("Your computer did not save this check, so it does not count.")} {checkRefused}
+                                    </p>
+                                )}
                                 {/* The score counts fewer than were answered: why, once. */}
                                 {!result.tooFew && unmarkedCount > 0 && (
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
-                                        {t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
+                                    <p className="text-sm text-slate-500 dark:text-slate-400 text-balance mt-3">
+                                        {computerMarks
+                                            ? t("{{count}} answers can only be marked on your computer, so they are left out of the score.", { count: unmarkedCount })
+                                            : t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
                                     </p>
                                 )}
                                 {!result.tooFew && helpedCount > 0 && (
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
+                                    <p className="text-sm text-slate-500 dark:text-slate-400 text-balance mt-3">
                                         {t("{{count}} answers came after you used Explain on their question, so they are left out of the score.", { count: helpedCount })}
                                     </p>
                                 )}
