@@ -16,7 +16,7 @@ function PartRow({ part }: { part: Part }) {
     const home = part.url ?? `https://www.npmjs.com/package/${part.name}/v/${part.version}`;
     return (
         <Explain
-            summary={<>{part.name} {part.version} <span className="font-normal text-muted">{part.identifier}</span></>}
+            summary={<>{part.name} {part.version} <span className="inline-block font-normal text-muted">{part.identifier}</span></>}
             onToggle={(e) => { if (e.currentTarget.open) setOpened(true); }}
         >
             {opened && (
