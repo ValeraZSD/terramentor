@@ -682,13 +682,6 @@ check('a leg with no corner in it is the great circle', (() => {
         && !/journeyPlace/.test(flightSrc)
         && !/journeyPlace/.test(globeSrc)
         && /const dirOf = \(id: number\): Vec3 \| null => traceAt\.get\(id\)\?\.u \?\? null;/.test(globeSrc));
-    // The other half of the same bargain: in a country too small for cities the
-    // route's own topics are marked at every distance, or the line ends at places
-    // with nothing on them. (With the cities in, the route's beads mark them:
-    // the harness counts those on a drawn frame.)
-    check('…and the route’s own dots are drawn however far out the reader is',
-        /if \(detail > 0\.01 \|\| traceAt\) \{/.test(globeSrc)
-        && /const solid = traceAt && onCourse \? Math\.max\(detail, TRACE_DOT_MIN\) : detail;/.test(globeSrc));
 }
 
 check('slerp crosses at a constant angular speed', (() => {
@@ -855,7 +848,8 @@ console.log('\n--- the sea and the land\'s lines');
     await esbuild.build({
         stdin: {
             contents: `export * from './src/components/atlas/globeSea.ts';
-export { ramp, globeRamp, courseFill, mixCourseHue, regionColor, GLOBE_PALEST } from './src/components/atlas/atlasColors.ts';
+export { courseFill, accentHue, GLOBE_PALEST } from './src/components/atlas/atlasColors.ts';
+export { groundOf } from './src/components/atlas/cityLook.ts';
 export { regionNamesShown } from './src/components/atlas/atlasSettings.ts';
 export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
             resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts',
@@ -899,7 +893,22 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
     // Every course on Terra, not only the grey that stands in for them: a
     // saturated hue can miss its target luminance by clipping.
     const HUES = Array.from({ length: 24 }, (_, i) => ({ h: i / 24, s: 1 }));
-    const STEPS = [0, 1, 2, 3, 4];
+    // The land as it is painted: a whole country with none, some and all of it
+    // proven, and the ground of a proven and an untouched city in an open one.
+    const known = new Map();
+    const landsOf = (dark, mode, accent) => {
+        const key = `${dark} ${mode} ${mode === 'course' ? '' : accent}`;
+        if (known.has(key)) return known.get(key);
+        const out = (mode === 'course' ? HUES : [HUES[0]]).flatMap(hue => [0, 1, 2, 3, 4].flatMap(done => {
+            const g = S.groundOf(Array.from({ length: 4 }, (_, i) => ({ id: i, projectId: 1, share: i < done ? 1 : 0 })),
+                [{ id: 1, count: 4 }], mode, new Map([[1, hue]]), accent, dark);
+            return [g.country, ...new Set(g.cities.values())];
+        }));
+        known.set(key, out);
+        return out;
+    };
+    /** The control's land: the pale end of a fixed-lightness ramp, as it was. */
+    const oldPale = (h, s, dark) => `rgb(${S.hslToRgb(h, s, dark ? 0.18 : 0.9).join(', ')})`;
     for (const dark of [false, true]) {
         const surf = SURF[dark ? 'dark' : 'light'];
         // Behind the planet on a dark page: the page darkened 65% (GlobeMap).
@@ -912,11 +921,9 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
             if (dark) backdropWorst = Math.min(backdropWorst, ratio(lum(sea), lum(backdrop)));
             for (const accent of ACCENTS) {
                 for (const mode of ['mastery', 'course']) {
-                    // EVERY rung, not only the palest: a sea inside the ladder
+                    // EVERY share, not only none: a sea inside the ladder
                     // parts from the untouched land and meets a started one.
-                    const lands = mode === 'course'
-                        ? [undefined, ...HUES].flatMap(h => STEPS.map(st => S.courseFill(h, st, dark, 'globe')))
-                        : S.globeRamp(accent, dark);
+                    const lands = landsOf(dark, mode, accent);
                     for (const l of lands) if (dark ? lum(sea) >= lum(l) : lum(sea) <= lum(l)) wrongSide++;
                     // …and AS DRAWN: the colour laid over bare ground at every
                     // presence, so a faded country never turns into water.
@@ -942,9 +949,8 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
                     // A border is measured on the PALEST land: on a new library
                     // that is every country there is, and where the old pale
                     // border vanished.
-                    const palest = mode === 'course'
-                        ? [undefined, ...HUES].map(h => S.courseFill(h, 0, dark, 'globe'))
-                        : [S.globeRamp(accent, dark)[0]];
+                    const palest = (mode === 'course' ? [undefined, ...HUES] : [S.accentHue(accent)])
+                        .map(h => S.courseFill(h, 0, dark));
                     const { border } = S.landLines(dark, surf.ink, surf.lit);
                     const oldBorder = `rgba(${S.parseColour(surf.lit).join(',')},${dark ? 0.9 : 0.85})`;
                     for (const p of palest) {
@@ -952,11 +958,9 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
                         if (b < borderWorst) { borderWorst = b; borderAt = `${dark ? 'dark' : 'light'} ${accent} ${mode} ${p}`; }
                     }
                     // The control is the pre-fix PAIR: the old border on the
-                    // land Terra painted then, the flat map's ladder.
-                    const oldPalest = mode === 'course'
-                        ? [undefined, ...HUES].map(h => S.courseFill(h, 0, dark))
-                        : [S.ramp(accent, dark)[0]];
-                    for (const p of oldPalest) oldBorderWorst = Math.min(oldBorderWorst, ratio(lum(over(oldBorder, p)), lum(p)));
+                    // pale land it was drawn over then.
+                    const a = S.accentHue(accent);
+                    oldBorderWorst = Math.min(oldBorderWorst, ratio(lum(over(oldBorder, oldPale(a.h, a.s, dark))), lum(oldPale(a.h, a.s, dark))));
                 }
             }
         }
@@ -982,53 +986,7 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
         const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
         check('GlobeMap paints bare ground with terraGround at the palest rung',
             /ground:\s*terraGround\(\s*seaLit,\s*dark \? GLOBE_PALEST\.dark : GLOBE_PALEST\.light\s*\)/.test(globeSrc));
-        check('…and lays a region\'s colour over it at its presence alone, no zoom fade',
-            /ctx\.globalAlpha = dim;\s*\r?\n\s*ctx\.fillStyle = landPaint\(/.test(globeSrc)
-            // landPaint keeps regionColor's answer per region for as long as
-            // the colours it reads stay the same; it is that call, once.
-            && /known = regionColor\(region, paint, courseHue, accent, dark, 'globe'\);/.test(globeSrc));
-        // Terra's colours are the GLOBE's ladder at every call site; one left
-        // on the flat map's would paint land the sea was never measured against.
-        const calls = [
-            ['GlobeMap.tsx', globeSrc, /\b(regionColor|courseFill)\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g],
-        ];
-        for (const [file, src, re] of calls) {
-            const sites = [...src.matchAll(re)];
-            check(`${file}: every regionColor/courseFill call names the 'globe' surface (${sites.length} sites)`,
-                sites.length >= 2 && sites.every(m => /'globe'\s*$/.test(m[2])),
-                sites.filter(m => !/'globe'\s*$/.test(m[2])).map(m => m[0]).join(' | '));
-        }
-        const listSrc = readFileSync(new URL('../src/components/atlas/RegionList.tsx', import.meta.url), 'utf8');
-        const viewSrc = readFileSync(new URL('../src/components/AtlasView.tsx', import.meta.url), 'utf8');
-        check('the region list\'s swatch follows the surface it sits beside',
-            /regionColor\([^)]*,\s*surface\s*\)/.test(listSrc));
-        check('the legend\'s swatches follow the surface on screen',
-            /courseSwatches\([\s\S]{0,200}?(surface|colourSurface)/.test(viewSrc));
     }
-
-    // Course colour on Terra: untouched land is a pale TINT of the course,
-    // never the near-grey the flat map's bottom rung is (held down by the
-    // page there), and a shared region keeps its main course's hue.
-    const course = { h: 0.75, s: 0.7 };
-    let ladderOk = true;
-    for (const dark of [false, true]) {
-        const lums = [0, 1, 2, 3, 4].map(st => lum(S.courseFill(course, st, dark, 'globe')));
-        for (let i = 1; i < 5; i++) if (dark ? lums[i] <= lums[i - 1] : lums[i] >= lums[i - 1]) ladderOk = false;
-    }
-    check('Terra\'s course ladder still steps one way with mastery, both modes', ladderOk);
-    check('…its untouched rung is a PALE tint, lighter than the flat map\'s (light mode)',
-        lum(S.courseFill(course, 0, false, 'globe')) >= lum(S.courseFill(course, 0, false)) + 0.08,
-        `${lum(S.courseFill(course, 0, false, 'globe')).toFixed(3)} vs ${lum(S.courseFill(course, 0, false)).toFixed(3)}`);
-    check('…and it carries the course\'s colour (≥2× the flat map\'s)',
-        sat(S.courseFill(course, 0, false, 'globe')) >= 2 * sat(S.courseFill(course, 0, false)),
-        `${sat(S.courseFill(course, 0, false, 'globe')).toFixed(2)} vs ${sat(S.courseFill(course, 0, false)).toFixed(2)}`);
-    const shared = [{ id: 1, count: 6 }, { id: 2, count: 5 }];
-    const hues = new Map([[1, { h: 0.33, s: 0.8 }], [2, { h: 0.83, s: 0.8 }]]);
-    const onGlobe = S.mixCourseHue(shared, hues, 'globe'), onMap = S.mixCourseHue(shared, hues);
-    check('a region two opposite courses share keeps the main one\'s hue on Terra, not grey',
-        Math.abs(onGlobe.h - 0.33) < 1e-9 && onGlobe.s >= 0.6 * 0.8 - 1e-9, JSON.stringify(onGlobe));
-    check('…while the flat map\'s mean of them is the near-grey Terra no longer draws (the control)',
-        onMap.s < 0.2, JSON.stringify(onMap));
 
     // The names switch is about a traced course; with none, names always show.
     check('region names show with no course traced, whatever the switch says',
@@ -1038,12 +996,7 @@ export { relLum, hexToRgb, hslToRgb, rgbToHsl } from './src/utils/color.ts';`,
     check('the sea keeps the tint\'s HUE — its volume and lightness are what move', hueKept);
     check('a green page + a green accent is parted',
         ratio(lum(S.terraSea({ dark: false, tint: '#caf2d9', untinted: SURF.light.untinted })),
-            lum(S.globeRamp('#047857', false)[0])) >= S.SEA_LAND_CONTRAST - 1e-3);
-    // App colour climbs the globe's ladder, which is what the sea was measured
-    // against above.
-    const region = { mastery: { proven: 0 }, size: 10, projects: [] };
-    check('App colour paints the globe ladder',
-        S.regionColor(region, 'mastery', new Map(), '#047857', false, 'globe') === S.globeRamp('#047857', false)[0]);
+            lum(S.courseFill(S.accentHue('#047857'), 0, false))) >= S.SEA_LAND_CONTRAST - 1e-3);
     // The names rule is only a rule if the map asks it, with its trace.
     check('GlobeMap.tsx decides its names through regionNamesShown(…, !!tracing)',
         /regionNamesShown\(\s*\w+,\s*!!tracing\s*\)/.test(readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8')));

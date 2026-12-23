@@ -101,6 +101,8 @@ const MIN_WRAP_WIDTH = 96;
  * nothing to show for it.
  */
 export const VISIBLE_ALPHA = 0.04;
+/** A country's name in more lines than this is a column of words. */
+const MOST_LINES = 3;
 /**
  * The ladder a region name climbs down when the centre it wants is taken:
  * `size` scales the type, `room` the width it wraps into (a narrower wrap is a
@@ -109,8 +111,6 @@ export const VISIBLE_ALPHA = 0.04;
  * one above. The last rung is a genuinely small name — still readable, still
  * saying which region this is, which is the whole argument for having one.
  */
-/** A country's name in more lines than this is a column of words. */
-const MOST_LINES = 3;
 const ATTEMPTS: { size: number; room: number; lines: number }[] = [
     { size: 1, room: 1, lines: 0 },
     { size: 1, room: 0.68, lines: 1 },
@@ -134,8 +134,6 @@ export const MAX_NAME_PX = 17;
 export const TOPIC_NAME_PX = 12;
 /** A bubble smaller than this radius (screen px) gets no name at all. */
 export const MIN_NAMED_RADIUS = 7;
-/** Where a name starts fading in as the map resolves into topics. */
-export const NAME_FADE_START = 0.55;
 /** How fast a topic name's own fade eases, per frame. */
 export const NAME_EASE = 0.16;
 
@@ -324,6 +322,24 @@ export function createLabeller(
         return lines.filter(Boolean);
     };
 
+    /**
+     * The name whole in at most `maxLines`, in the least room from `room` up
+     * that holds it: a name is whole or absent, never "Debugging with
+     * Breakpo…". Its longest word always gets the room it needs, and a name of
+     * many words gets a wider block instead of a fourth line.
+     */
+    const wrapWhole = (name: string, room: number, maxLines: number): string[] => {
+        const all = measure(name);
+        // One line is better than two when the whole name fits on one: a
+        // wrapped name is harder to read and takes more of the map.
+        if (all <= room) return [name];
+        for (let r = Math.max(room, ...name.split(' ').map(measure)); r < all; r *= 1.15) {
+            const lines = wrapNow(name, r, maxLines);
+            if (name.endsWith('…') || !lines.some(l => l.endsWith('…'))) return lines;
+        }
+        return [name];
+    };
+
     /** Where these lines would land. Assumes the font is already set. */
     const boxOf = (lines: readonly string[], cx: number, cy: number, size: number, align: 'baseline' | 'middle') => {
         const lh = size * 1.16;
@@ -456,8 +472,7 @@ export function createLabeller(
         if (!name) return null;
         applied = '';
         setFont(style.size, style.weight);
-        const room = Math.max(radius * OVERFLOW, MIN_WRAP_WIDTH, ...name.split(' ').map(measure));
-        const lines = measure(name) <= room ? [name] : wrapNow(name, room, maxLines);
+        const lines = wrapWhole(name, Math.max(radius * OVERFLOW, MIN_WRAP_WIDTH), maxLines);
         const { dx: _dx, ...box } = slideIn(boxOf(lines, cx, cy, style.size, 'middle'), cy);
         return box;
     };
@@ -492,17 +507,7 @@ export function createLabeller(
             // Not kept: the room follows the region's size on screen, which
             // changes every frame of a zoom, and each frame's answers would
             // push the topic names out of the cache.
-            let lines = wrapNow(name, room, Math.max(maxLines, Math.min(MOST_LINES, maxLines + step.lines)));
-            // One line is better than two when the whole name fits on one: a
-            // wrapped name is harder to read and takes more of the map.
-            if (lines.length > 1 && measure(name) <= room) lines = [name];
-            // A name is whole or absent, never "Debugging with Breakpo…": the
-            // one word too long for the room gets the room it needs.
-            if (lines.some(l => l.endsWith('…')) && !name.endsWith('…')) {
-                lines = wrapNow(name, Math.max(room, ...name.split(' ').map(measure)), Math.max(maxLines, Math.min(MOST_LINES, maxLines + step.lines)));
-                if (lines.some(l => l.endsWith('…'))) continue;
-            }
-            if (!lines.length) continue;
+            const lines = wrapWhole(name, room, Math.max(maxLines, Math.min(MOST_LINES, maxLines + step.lines)));
 
             const attempt = { ...style, size };
             const lh = size * 1.16;

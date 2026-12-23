@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { AtlasColorMode, AtlasRegion } from '../../types';
 import { useStore } from '../../store';
-import type { ColourSurface, CourseHue } from './atlasColors';
+import type { CourseHue } from './atlasColors';
 import { countryColor } from './cityLook';
 import TopicRow from './TopicRow';
 import { ChevronDown, Check, Pencil, RotateCcw, X } from 'lucide-react';
@@ -23,8 +23,6 @@ interface Props {
     colorMode: AtlasColorMode;
     /** The map's course hues, so the swatch is the colour actually drawn. */
     hues: Map<number, CourseHue>;
-    /** Which surface is on screen: Terra paints its own ladder. */
-    surface: ColourSurface;
     /** Name a region by hand. */
     onRename: (region: AtlasRegion, label: string) => Promise<boolean>;
     /** Hand it back to the map: the medoid now, a model name on the next sweep. */
@@ -180,7 +178,7 @@ const explored = (r: AtlasRegion) => r.mastery.proven + r.mastery.learning > 0;
  * makes this list the map's key), the name, and the count — proven of all in
  * explored land, the size alone where nothing is proven to count.
  */
-export default function RegionList({ regions, selectedId, onSelect, dark, accent, colorMode, hues, surface, onRename, onResetName }: Props) {
+export default function RegionList({ regions, selectedId, onSelect, dark, accent, colorMode, hues, onRename, onResetName }: Props) {
     const { t: tr } = useTranslation();
     const num = useNumberFormat();
     const openProjectNode = useStore(s => s.openProjectNode);

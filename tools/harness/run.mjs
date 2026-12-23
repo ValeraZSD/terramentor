@@ -91,7 +91,7 @@ const ctx = new Proxy({
     // measures its foreshortening.
     ellipse(x, y, rx, ry) {
         const p = map(x, y);
-        rec.arcs.push({ x: p.x, y: p.y, r: Math.sqrt(Math.abs(rx * ry)), a: ctxState.globalAlpha });
+        rec.arcs.push({ x: p.x, y: p.y, r: Math.sqrt(Math.abs(rx * ry)), a: ctxState.globalAlpha, frame: rec.rects });
     },
     clip() { clips++; },
     rect() { },
@@ -144,6 +144,9 @@ const ctx = new Proxy({
         rec.texts.push({
             t, x, y, a: ctxState.globalAlpha,
             size: Number((/(\d+(?:\.\d+)?)px/.exec(this.font) || [])[1]) || 12,
+            // A topic's name is lighter than its country's, which can be the
+            // very same words.
+            weight: Number(/^\d+/.exec(this.font)?.[0]) || 400,
         });
     },
     save() { tfStack.push({ ...tf }); clipStack.push(clips); },
@@ -396,14 +399,20 @@ const regionLabel = (snap) => {
     }).filter(Boolean);
     return named.sort((a, b) => b.region.size - a.region.size)[0] || null;
 };
-/** How far the MAP moved between two frames, on a label both of them drew — a
- *  name is identified by its own text. */
-const labelShift = (a, b) => {
-    for (const t of a.texts) {
-        const twin = b.texts.find(o => o.t === t.t);
-        if (twin) return { dx: twin.x - t.x, dy: twin.y - t.y };
-    }
-    return null;
+/** How far the MAP moved between two frames: the shift most of its circles
+ *  agree on, or most of its names while no circle is out. One name is not
+ *  enough: it may slide on its own land to a better place as the map moves. */
+const mapShift = (a, b) => {
+    // A snapshot can hold several frames; the last one is where the map is.
+    const circles = (snap) => {
+        const all = snap.arcs.filter(c => c.frame && c.r > 2 && c.r < 12);
+        const last = Math.max(...all.map(c => c.frame));
+        return all.filter(c => c.frame === last);
+    };
+    let pairs = circles(a).flatMap(p => circles(b).map(q => ({ dx: q.x - p.x, dy: q.y - p.y })));
+    if (!pairs.length) pairs = a.texts.flatMap(p => b.texts.filter(q => q.t === p.t).map(q => ({ dx: q.x - p.x, dy: q.y - p.y })));
+    const agree = (s) => pairs.filter(o => Math.hypot(o.dx - s.dx, o.dy - s.dy) < 1.5).length;
+    return pairs.map(s => ({ ...s, n: agree(s) })).sort((x, y) => y.n - x.n)[0] ?? null;
 };
 const inFrame = (p, m = 0) => p.x > -m && p.x < 900 + m && p.y > -m && p.y < 600 + m;
 
@@ -450,9 +459,9 @@ pointer('pointerdown', 450, 300);
 pointer('pointermove', 250, 200);
 pointer('pointerup', 250, 200);
 const panned = settle();
-const dragShift = labelShift(first, panned);
+const dragShift = mapShift(first, panned);
 check('dragging pans the map', !!dragShift && Math.hypot(dragShift.dx, dragShift.dy) > 100,
-    dragShift ? `moved ${Math.hypot(dragShift.dx, dragShift.dy).toFixed(0)}px` : 'no label drawn in both frames');
+    dragShift ? `moved ${Math.hypot(dragShift.dx, dragShift.dy).toFixed(0)}px` : 'nothing drawn in both frames');
 check('a drag does NOT select anything (it is a pan, not a click)', selections.length === 0,
     JSON.stringify(selections));
 
@@ -553,7 +562,7 @@ console.log('\n--- topic names arrive by fading, never in one frame ---');
 // blobs' text appears in an instant, wrong". Zoom in one jump (a wheel notch is
 // instant, exactly like a pinch), then walk the frames: the names must climb,
 // not appear.
-const isTopicName = (t) => atlas.regions.some(r => r.topics.some(
+const isTopicName = (t) => t.weight < 700 && atlas.regions.some(r => r.topics.some(
     tp => tp.title.startsWith(t.t.replace(/…$/, '')) && t.t.length > 3));
 const nameAlphas = () => snapshot().texts.filter(isTopicName).map(t => t.a);
 // Zoom AT a country's name: the sheet keeps the ground under the pointer where
@@ -662,6 +671,13 @@ console.log('\n--- search lights up the map ---');
     check('non-matching regions are dimmed rather than removed',
         land.some(f => f.a < 0.3) && land.some(f => f.a > 0.8),
         `alphas ${Math.min(...land.map(f => f.a)).toFixed(2)}..${Math.max(...land.map(f => f.a)).toFixed(2)}`);
+    // What was found shows its circle in a country that is still closed, and
+    // pointing at it has to answer with the topic, not the country round it.
+    const found = searched.arcs.filter(a => a.r > 2 && a.r < 12 && a.a > 0.5 && inFrame(a));
+    const said = found.map(a => { pointer('pointermove', a.x, a.y); flush(2); return card(); });
+    check('zoomed out, a topic the search found answers a hover itself', said.length > 0 && said.every(k => k === 'topic'),
+        `${said.length} found circles say ${said.join(', ')}`);
+    pointer('pointermove', 3, 3);
     renderWith({ matches: null });
 }
 
@@ -706,6 +722,9 @@ const traceable = [...courses].sort((a, b) => b.finished - a.finished)[0];
 const trace = globalThis.__coursePaths.traceCourse(atlas.regions, traceable.id);
 console.log(`  tracing "${traceable.name}": ${traceable.topics} topics, ${trace.journey.length} finished`);
 
+/** How many circles on the frame are filled as proven. */
+const PROVEN = globalThis.__proofColor(undefined, 'mastery', sheetProps.accent, true);
+const fullCircles = (snap) => snap.fills.filter(f => f.f === PROVEN && f.a > 0.5).length;
 /** The walked route: every stroke in the page's ink. */
 const inkOf = (snap) => snap.strokes.filter(s => s.s === INK);
 const samePts = (a, b) => a.pts.length === b.pts.length
@@ -744,12 +763,12 @@ check('framing the course puts every step of the route on screen',
     const { seen, bare } = endsOnDots(framed);
     check('every leg runs from one marked topic to the next', seen > 0 && bare === 0,
         `${bare} of ${seen} leg ends on screen are away from a dot`);
-    // The mark is in the line's own ink. In the topic's colour it stood on a
-    // city of that same colour and could not be seen.
-    const beads = framed.arcs.filter(a => a.f === INK && a.r < 3);
-    check('…and each stop on it is a bead in the ink of the line',
-        trace.journey.length > 1 && beads.length >= trace.journey.length - 1,
-        `${beads.length} beads for ${trace.journey.length} stops`);
+    // A picked course's countries are open from any distance, so each stop is
+    // the topic's own circle, and one the walk has been to is a full one.
+    const full = fullCircles(framed);
+    check('…and each stop on it is a full circle, however far out the course is framed',
+        trace.journey.length > 1 && full >= new Set(trace.journey).size,
+        `${full} full circles for ${trace.journey.length} stops`);
 }
 {
     const land = landColours(framed);
@@ -810,6 +829,9 @@ check('a replay at its last step draws the whole path', (() => {
     const whole = settle();
     return inkOf(whole).length === inkOf(atEnd).length && inkOf(atEnd).length > 0;
 })(), 'the finished replay and the resting path disagree');
+check('a replay fills the course\'s circles as it reaches them, not before',
+    fullCircles(atStart) >= 1 && fullCircles(atStart) < fullCircles(atEnd),
+    `${fullCircles(atStart)} full at its first step, ${fullCircles(atEnd)} at its last`);
 check('the step on screen is named while the replay runs', (() => {
     renderWith({ trace, journeyStep: 2 });
     const mid = settle();
@@ -1405,10 +1427,10 @@ pointer('pointermove', 380, 340, { pointerId: 11 });
 pointer('pointermove', 580, 340, { pointerId: 12 });
 flush(4);
 const dragged = snapshot();
-const carried = labelShift(pinched, dragged);
+const carried = mapShift(pinched, dragged);
 check('two fingers moving together carry the map with them',
     !!carried && Math.abs(carried.dx - 30) < 8 && Math.abs(carried.dy - 40) < 8,
-    carried ? `moved ${carried.dx.toFixed(1)}, ${carried.dy.toFixed(1)}px for fingers moved 30, 40px` : 'no label drawn in both frames');
+    carried ? `moved ${carried.dx.toFixed(1)}, ${carried.dy.toFixed(1)}px for fingers moved 30, 40px` : 'nothing drawn in both frames');
 
 // The lurch: lift one finger, nudge the one that stayed.
 reset();
@@ -1416,7 +1438,7 @@ pointer('pointerup', 380, 340, { pointerId: 11 });
 pointer('pointermove', 586, 340, { pointerId: 12 });
 flush(4);
 const resumed = snapshot();
-const nudge = labelShift(dragged, resumed);
+const nudge = mapShift(dragged, resumed);
 const jump = nudge ? Math.hypot(nudge.dx, nudge.dy) : 0;
 check('lifting one finger does not jerk the map', !!nudge && jump < 20,
     `a 6px nudge moved the map ${jump.toFixed(0)}px`);
@@ -1537,24 +1559,23 @@ console.log('\n--- the planet draws what shows ---');
     check('zoomed out, the planet projects fewer of a coast\'s points than zoomed in on the same side',
         nFar > 10 && nFar < nNear * 0.9,
         `${nFar.toFixed(1)} points a coast at k ${k0.toFixed(2)}, ${nNear.toFixed(1)} at ${(k0 * 2.5).toFixed(2)}`);
-    // A country is its cities at every zoom: the same cells in the same colours
-    // far out and close up. A city is a fill one clip deeper than the land; a dot
-    // on it would be a small arc.
-    const cityColours = (snap) => {
+    // Far out a country is one colour with nothing on it. Closer, it opens: a
+    // city is a fill one clip deeper than the land, and stands on the colour the
+    // whole country had, with a circle in every city that is on the frame.
+    const cityFills = (snap) => {
         const land = snap.fills.filter(f => f.rule === 'evenodd' && f.n > 8);
         const depth = Math.min(...land.map(f => f.clips));
-        return snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth);
+        return snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth).length;
     };
-    const away = zoomTo(k0), near = zoomTo(k0 * 2);
-    const farCities = cityColours(away), nearCities = cityColours(near);
-    const farColours = new Set(farCities.map(f => f.f));
-    check('zoomed out, the countries are drawn as their cities', farCities.length > 20,
-        `${farCities.length} city fills at k ${k0.toFixed(2)}, ${nearCities.length} at ${(k0 * 2).toFixed(2)}`);
-    check('…in the colours they have up close', nearCities.length > 0 && nearCities.every(f => farColours.has(f.f)),
-        [...new Set(nearCities.map(f => f.f))].filter(c => !farColours.has(c)).join(', '));
     const spots = (snap) => snap.arcs.filter(a => a.r < 30 && a.f).length;
-    check('…with no dot on every one of them, at either zoom', spots(away) === 0 && spots(near) === 0,
-        `${spots(away)} far out, ${spots(near)} close`);
+    const colours = (snap) => new Set(landColours(snap).map(f => f.f));
+    const away = zoomTo(k0), near = zoomTo(k0 * 2.5);
+    check('far out every country is whole: no cities, no circles', cityFills(away) === 0 && spots(away) === 0,
+        `${cityFills(away)} cities, ${spots(away)} circles at k ${k0.toFixed(2)}`);
+    check('…closer they open into cities, each with its circle', cityFills(near) > 0 && spots(near) > 0,
+        `${cityFills(near)} cities, ${spots(near)} circles at k ${(k0 * 2.5).toFixed(2)}`);
+    check('…and the country keeps its colour as it opens', [...colours(near)].every(f => colours(away).has(f)),
+        [...colours(near)].filter(f => !colours(away).has(f)).join(', '));
 
     // A search still marks what it found. Before the change the fixture painted
     // 33 dots here, 26 of them off the frame.

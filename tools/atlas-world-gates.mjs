@@ -294,7 +294,7 @@ if (C && T && P && libraries.length) {
         return inside;
     };
     let worstSpread = 0, worstName = '', gaps = 0, overlaps = 0, inside = 0, asked = 0, wrongCity = 0;
-    let countWrong = 0, centreAstray = 0, centreOff = 0, built = 0, ms = 0, pastCap = 0;
+    let countWrong = 0, centreAstray = 0, centreOff = 0, built = 0, ms = 0;
     const r = rng(11);
     for (const c of countries) {
         const territory = land.get(c.id);
@@ -312,7 +312,6 @@ if (C && T && P && libraries.length) {
             const city = byId.get(t.id);
             if (!ctr || !city || !inLoops(patch, city.loops, ctr)) centreAstray++;
             if (!ctr || terrain.ownerAt(ctr) !== c.id) centreOff++;
-            if (ctr && angle(ctr, c.u) > c.cap) pastCap++;
         }
         if (c.topics.length < 2) continue;
         // Monte Carlo over the country: uniform points in a cap that holds it.
@@ -351,15 +350,6 @@ if (C && T && P && libraries.length) {
     check('every topic\'s dot stands inside its own city', centreAstray === 0, `${centreAstray} do not`);
     check('every topic\'s dot stands on its own country', centreOff === 0, `${centreOff} do not`);
     console.log(`        (${built} countries cut in ${ms.toFixed(0)} ms)`);
-    // A city fills its country out to the coast, so the cities carry dots past
-    // the cap (455 of 2,490 on one real library). The pick must look as far as
-    // the dots: a pre-filter at the cap left those topics unpickable.
-    check('cities carry dots past their cap (why the pick must not stop there)', pastCap > 0, `${pastCap} past the cap`);
-    const mapSrc = read('src/components/atlas/GlobeMap.tsx') || '';
-    check('the pick looks as far as the region\'s furthest dot, not its cap',
-        /spread = Math\.max\(spread, angleBetween\(t\.u, p\.u\)\)/.test(mapSrc)
-        && /angleBetween\(world, p\.u\) > p\.spread \+ slack/.test(mapSrc)
-        && !/angleBetween\(world, p\.u\) > p\.cap \+ p\.dotAngle/.test(mapSrc));
     // The same country is cut the same way on every visit: the borders are
     // a function of the country, never of the frame or the order of visits.
     const c = countries.find(x => x.topics.length >= 8);
@@ -571,27 +561,20 @@ if (J) {
     check('the route is a thin line over the cities (≤ 2.4 px at its widest, halo ≤ 2.4)',
         J.JOURNEY_MAX_WIDTH <= 2.4 && J.JOURNEY_HALO_WIDTH <= 2.4, `${J.JOURNEY_MAX_WIDTH} + halo ${J.JOURNEY_HALO_WIDTH}`);
 }
-const LL = await load('src/components/atlas/cityLines.ts', ['cityLines', 'citiesShown', 'waterlines']);
+const LL = await load('src/components/atlas/cityLines.ts', ['cityLines', 'waterlines']);
 if (LL) {
-    // A country is its cities at every zoom. The size of a city on the screen
-    // decides, so the one thing that hides them is being too small to see.
-    check('a city 4 px across is not drawn, one of 12 px is there in full',
-        LL.citiesShown(2) === 0 && LL.citiesShown(6) === 1, `${LL.citiesShown(2)} and ${LL.citiesShown(6)}`);
-    const sizes = [1, 2, 3, 4, 5, 8, 20, 80];
-    check('…and a larger city is never less there than a smaller one',
-        sizes.every((s, i) => i === 0 || LL.citiesShown(s) >= LL.citiesShown(sizes[i - 1])));
     check('zoomed out the sea keeps its waterlines, up close none crosses a strait',
         LL.waterlines(0) === 1 && LL.waterlines(1) === 0 && LL.waterlines(0.5) > 0 && LL.waterlines(0.5) < 1);
     const far = LL.cityLines(0, 1), close = LL.cityLines(1, 40), mid = LL.cityLines(0.5, 40);
     check('a country drawn whole has a grey border 1 px wide, and no city borders',
-        far.surface === 0 && far.borderWidth === 1 && far.cityBorderAlpha === 0);
+        far.bold === 0 && far.borderWidth === 1 && far.cityBorderAlpha === 0);
     const small = LL.cityLines(1, 6);
     check('small cities get thinner borders, still thinner than their country\'s',
         small.cityBorderWidth < close.cityBorderWidth && small.borderWidth > small.cityBorderWidth,
         `${small.cityBorderWidth} in ${small.borderWidth}, up close ${close.cityBorderWidth} in ${close.borderWidth}`);
-    check('…and the country border is the surface colour, wider than any city border',
-        close.surface === 1 && close.borderWidth > close.cityBorderWidth, `${close.borderWidth} vs ${close.cityBorderWidth}`);
-    check('…getting there smoothly', mid.surface > 0 && mid.surface < 1);
+    check('…and an open country\'s border is wider than any city border',
+        close.bold === 1 && close.borderWidth > close.cityBorderWidth, `${close.borderWidth} vs ${close.cityBorderWidth}`);
+    check('…getting there smoothly', mid.bold > 0 && mid.bold < 1);
 }
 
 // ---- a drag redraws only what shows ------------------------------------------
@@ -827,22 +810,8 @@ if (LB) {
     check('…and the map reserves every panel floating over it before placing names',
         /querySelectorAll\('\[data-map-chrome\] \.pointer-events-auto'\)[\s\S]{0,400}labeller\.reserve\(/.test(globeLabels));
 
-    // Up close every city wears its own topic's colour, not only a started one:
-    // an untouched city of one course inside a country shared with another
-    // kept the country's mixed colour while its dot said which course it was.
-    check('every city is filled in its topic\'s colour, started or not',
-        /const \{ fill \} = dotPaint\(topic\);\s*if \(fill === ground/.test(globeLabels)
-        && !/if \(step === 0\) continue;/.test(globeLabels));
     check('a dot whose name is on the map is ringed in the name\'s ink',
         /if \(placedName && ring\) named\.push/.test(globeLabels) && /ctx\.strokeStyle = palette\.ink;\s*ctx\.lineWidth = 1\.5;/.test(globeLabels));
-    check('…and the name stands above its dot, so the ring is not printed through its letters',
-        /wrapLabel\(topic\.title, x, y - lift,[^;]*'bottom',\s*dotReach != null \?/.test(globeLabels));
-    // A picked, hovered, searched or lit dot is drawn with the accent ring and
-    // is the one the reader is looking at: its name is lifted by its real size
-    // and its dot kept clear, the same as an unmarked dot.
-    check('…including a dot drawn with the accent ring, measured to its outer edge',
-        /dotReach = Math\.max\(shape\.rx, shape\.ry, 2\.5\) \+ \(lit > 0\.02 \? 5\.25/.test(globeLabels)
-        && /const dotR = \(dotReach \?\? 2\.5\) \+ 1;/.test(globeLabels));
 }
 
 // ---- what to study next -------------------------------------------------------
@@ -1148,8 +1117,8 @@ if (existsSync(at('src/components/atlas/StudyNext.tsx'))) {
             onRestart() {}, onOpenSettings() {}, progressAt: () => null,
         });
         await React.act(async () => r.render(React.createElement(TracePanel, props(null))));
-        check('the finished count follows the number style', host.textContent.includes('1.234 finished'), host.textContent);
-        check('the undated count follows it too', host.textContent.includes('2.345 finished with no date'), host.textContent);
+        check('the proven count follows the number style', host.textContent.includes('1.234 proven'), host.textContent);
+        check('the undated count follows it too', host.textContent.includes('2.345 proven with no date'), host.textContent);
         await React.act(async () => r.render(React.createElement(TracePanel, props(5))));
         check('the step counter follows it, both as drawn and as spoken',
             host.textContent.includes('5/1.234') && host.textContent.includes('Step 5 of 1.234'), host.textContent);

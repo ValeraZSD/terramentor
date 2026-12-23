@@ -13,14 +13,14 @@
  */
 import type { AtlasRegion, AtlasTopic } from '../../types';
 import { topicDotStatus } from './topicStatus';
-import { AtlasColorMode, CourseHue, accentHue, courseFill, fillAtLuminance, globeRamp, mixCourseHue } from './atlasColors';
+import { AtlasColorMode, CourseHue, accentHue, courseFill, fillAtLuminance, mixCourseHue } from './atlasColors';
 
 type Rgb = [number, number, number];
 type Lab = [number, number, number];
 
 /** How far up the ladder ground may climb: the last stretch belongs to circles
  *  alone, so a finished topic still stands on a finished country. */
-export const GROUND_TOP = 2.5;
+export const GROUND_TOP = 2.4;
 /** How bright a proven circle is: past the ladder's own end on either theme, so
  *  it stands 3:1 off the strongest ground there is (`GROUND_TOP`). */
 export const PROOF_LUMINANCE = { light: 0.06, dark: 0.88 };
@@ -45,7 +45,7 @@ export interface Opening {
     ground: number;
     /** The circles. */
     circles: number;
-    /** The topics' names; the country's own name leaves as they come. */
+    /** The topics' names. */
     names: number;
 }
 export const CLOSED: Opening = { borders: 0, ground: 0, circles: 0, names: 0 };
@@ -124,8 +124,8 @@ export interface Ground { country: string; cities: Map<number, string> }
 
 /** One course's (or the app colour's) ladder, read between its rungs. */
 function ladder(hue: CourseHue | undefined, mode: AtlasColorMode, accent: string, dark: boolean) {
-    const rungs = (mode === 'course' ? [0, 1, 2, 3, 4].map(s => courseFill(hue, s, dark, 'globe')) : globeRamp(accent, dark))
-        .map(c => toLab(parse(c)))
+    const of = mode === 'course' ? hue : accentHue(accent);
+    const rungs = [0, 1, 2, 3, 4].map(step => toLab(parse(courseFill(of, step, dark))))
         .map(([l, a, b], i): Lab => {
             const loud = dark ? Math.hypot(a, b) / DARK_CHROMA[i] : 0;
             return loud > 1 ? [l, a / loud, b / loud] : [l, a, b];
@@ -150,11 +150,40 @@ export const topicShare = (topic: AtlasTopic): number => {
 const meanOf = (shares: number[]) => (shares.length ? shares.reduce((a, b) => a + b, 0) / shares.length : 0);
 const countryLab = (mean: number, projects: { id: number; count: number }[], mode: AtlasColorMode,
     hues: Map<number, CourseHue>, accent: string, dark: boolean): Lab =>
-    ladder(mixCourseHue(projects, hues, 'globe'), mode, accent, dark)(mean * GROUND_TOP);
+    ladder(mixCourseHue(projects, hues), mode, accent, dark)(mean * GROUND_TOP);
 
 /** The colour the map gives a whole country, for the index's swatch beside its name. */
 export const countryColor = (region: AtlasRegion, mode: AtlasColorMode, hues: Map<number, CourseHue>, accent: string, dark: boolean): string =>
     toCss(countryLab(meanOf(region.topics.map(topicShare)), region.projects, mode, hues, accent, dark));
+
+/**
+ * The key's five colours: a country of one course with nothing proven, a
+ * quarter, half, three quarters and all of it. In the app's own colour the
+ * course does not matter.
+ */
+export const keySteps = (hue: CourseHue | undefined, mode: AtlasColorMode, accent: string, dark: boolean): string[] => {
+    const of = ladder(hue, mode, accent, dark);
+    return [0, 0.25, 0.5, 0.75, 1].map(share => toCss(of(share * GROUND_TOP)));
+};
+
+export interface CourseSwatch {
+    id: number;
+    name: string;
+    /** The colour that names the course: its hue, strong enough to tell from the next. */
+    color: string;
+    /** …and its countries', none proven to all proven. */
+    steps: string[];
+}
+
+/** Every course beside the colours the map gives it. */
+export const courseSwatches = (
+    projects: { id: number; name: string }[], hues: Map<number, CourseHue>, accent: string, dark: boolean,
+): CourseSwatch[] => projects.map(p => ({
+    id: p.id,
+    name: p.name,
+    color: courseFill(hues.get(p.id), dark ? 4 : 3, dark),
+    steps: keySteps(hues.get(p.id), 'course', accent, dark),
+}));
 
 /** A country's colour, the average of its topics, and each city's ground. */
 export function groundOf(

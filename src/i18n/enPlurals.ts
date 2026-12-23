@@ -232,8 +232,6 @@ const enPlurals: Record<string, string> = {
     "{{documents}} documents_other": "{{documents}} documents",
     "{{done}} / {{total}} topics_one": "{{done}} / {{total}} topic",
     "{{done}} / {{total}} topics_other": "{{done}} / {{total}} topics",
-    "{{done}} of {{count}} topics finished_one": "{{done}} of {{count}} topic finished",
-    "{{done}} of {{count}} topics finished_other": "{{done}} of {{count}} topics finished",
     "{{fmt}} cards wait for an example sentence._one": "{{fmt}} card waits for an example sentence.",
     "{{fmt}} cards wait for an example sentence._other": "{{fmt}} cards wait for an example sentence.",
     "{{fmt}} cards_one": "{{fmt}} card",

@@ -14,7 +14,8 @@ import { CourseTrace, listCourses, traceCourse } from './atlas/coursePaths';
 import { AtlasStage, useJourneyReplay } from './atlas/useJourneyReplay';
 import { paceOf } from './atlas/atlasSettings';
 import AtlasSettingsModal from './atlas/AtlasSettingsModal';
-import { ColourSurface, courseHues, courseSwatches, globeRamp } from './atlas/atlasColors';
+import { accentHue, courseFill, courseHues } from './atlas/atlasColors';
+import { courseSwatches, keySteps } from './atlas/cityLook';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { Button } from './ui/Button';
 import { TextInput } from './ui/Field';
@@ -93,13 +94,6 @@ const SHEET_BELOW_REM = 44;
  * off the bottom edge, which `min` counts only while the card is there.
  */
 const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';
-
-/**
- * Which ladder the index's swatches and bars are painted in. Both surfaces are
- * the planet (the Map is it unrolled), so land stands on sea on both and both
- * paint Terra's ladder; the index has to show the colours the map uses.
- */
-const colourSurface: ColourSurface = 'globe';
 
 /**
  * Measures the box it draws and hands its children the answer.
@@ -460,8 +454,8 @@ export default function AtlasView() {
         }
         return courseSwatches(
             [...byId.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
-            hues, dark, colourSurface);
-    }, [data, hues, dark, colorMode]);
+            hues, accentColor, dark);
+    }, [data, hues, accentColor, dark, colorMode]);
 
     const selectFromList = (id: number | null) => {
         setSelectedId(id);
@@ -694,9 +688,8 @@ export default function AtlasView() {
 
     if (!data) return null;
     const { stats } = data;
-    // The ladder the map paints in the app's colour — the progress bar is drawn
-    // in it, which makes the bar the map's key without a legend of its own.
-    const steps = globeRamp(accentColor, dark);
+    // The bar is drawn in the app's colour, not started to proven.
+    const bar = (rung: number) => courseFill(accentHue(accentColor), rung, dark);
     const total = stats.proven + stats.learning + stats.untouched;
     const share = (n: number) => (total > 0 ? `${(n / total) * 100}%` : '0%');
 
@@ -784,33 +777,32 @@ export default function AtlasView() {
         />
     );
 
-    // How much of the library is proven: one line and one bar, the bar in the
-    // map's own ladder (proven at the top rung, in progress mid-way, the rest
-    // the bottom rung). The line is the information; the bar is its picture,
-    // so a screen reader reads the line once and skips the bar.
+    // How much of the library is proven: one line and one bar. The line is the
+    // information, each number beside the circle its topics wear on the map;
+    // the bar is its picture, so a screen reader reads the line and skips it.
     const progress = (
         <div className="space-y-1.5">
             <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                {([['completed', tr("{{count}} proven", { count: stats.proven })],
-                    ['in_progress', tr("{{count}} in progress", { count: stats.learning })],
-                    ['not_started', tr("{{count}} not started", { count: stats.untouched })]] as const).map(([status, words]) => (
+                {([['completed', tr("{{proven}} proven", { proven: num(stats.proven) })],
+                    ['in_progress', tr("{{learning}} in progress", { learning: num(stats.learning) })],
+                    ['not_started', tr("{{untouched}} not started", { untouched: num(stats.untouched) })]] as const).map(([status, words]) => (
                     <span key={status} className="inline-flex items-center gap-1.5 whitespace-nowrap"><TopicMark status={status} />{words}</span>
                 ))}
             </p>
             <div
                 aria-hidden="true"
                 className="flex h-2 rounded-full overflow-hidden ring-1 ring-black/5 dark:ring-white/10"
-                style={{ background: steps[0] }}
+                style={{ background: bar(0) }}
             >
-                <span style={{ width: share(stats.proven), background: steps[4] }} />
-                <span style={{ width: share(stats.learning), background: steps[2] }} />
+                <span style={{ width: share(stats.proven), background: bar(4) }} />
+                <span style={{ width: share(stats.learning), background: bar(2) }} />
             </div>
         </div>
     );
 
     // What the colours on the map mean, in one line, under the switch that
-    // changes them. In the app's colour that is the ladder itself, from none of
-    // a region proven to all of it. In course colour the hue is the course and
+    // changes them. In the app's colour that is a country's own five colours,
+    // from none of it proven to all of it. In course colour the hue is the course and
     // the strength of it is still how much is proven ("stronger", not "deeper":
     // on a dark page a proven region is the BRIGHTER one); which course is which is the
     // Courses tab directly under this line, each course beside its own ladder,
@@ -821,7 +813,7 @@ export default function AtlasView() {
             {colorMode === 'mastery' ? (<>
                 <span className="shrink-0">{tr("None proven")}</span>
                 <span aria-hidden="true" className="flex flex-1 max-w-[9rem] h-2 rounded-full overflow-hidden ring-1 ring-black/5 dark:ring-white/10">
-                    {steps.map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}
+                    {keySteps(undefined, 'mastery', accentColor, dark).map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}
                 </span>
                 <span className="shrink-0">{tr("All proven")}</span>
             </>) : (<>
@@ -885,7 +877,6 @@ export default function AtlasView() {
                         accent={accentColor}
                         colorMode={colorMode}
                         hues={hues}
-                        surface={colourSurface}
                         onRename={renameRegion}
                         onResetName={resetRegionName}
                     />

@@ -134,20 +134,6 @@ export function paintHead(
 
 /** How far the rest of the library fades while one course is traced. */
 export const TRACE_REGION_DIM = 0.28;
-export const TRACE_TOPIC_DIM = 0.18;
-/**
- * How solidly a TRACED course's own topics are drawn when the zoom says the
- * topic layer is not there yet.
- *
- * Only for a country too small on the screen to be drawn as its cities: with the
- * cities in, the traced topics ARE cities and carry no dot. The journey runs
- * between those places at every distance, so they are marked at every distance:
- * the ends of a line have to be somewhere. Not 1: zoomed right
- * out they are a handful of pinpricks inside their bubbles, and at full strength
- * they read as a second kind of region rather than as the places the line lands
- * on.
- */
-export const TRACE_DOT_MIN = 0.85;
 
 // ---- the camera's window on the journey -------------------------------------
 
