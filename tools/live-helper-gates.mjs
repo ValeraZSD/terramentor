@@ -1090,12 +1090,18 @@ async function realHelper(exe, fixtureExe) {
         const ringBox = { left: k(btn.l - 6, ext.l, ext.r), top: k(btn.t - 6, ext.t, ext.b), right: k(btn.r + 6, ext.l, ext.r), bottom: k(btn.b + 6, ext.t, ext.b) };
         r = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm1', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('a ring round the button is drawn', r?.shown === true, JSON.stringify(r));
-        // A slow computer (a busy test runner) can run out of the lookup's time on its first call into the
-        // program, and the mark is then drawn where it was put. Only then is it asked once more, so a
-        // wrong control still fails and a slow one is told apart from it.
+        // A slow computer (a busy test runner) can run out of the lookup's time, more than once in a row
+        // (windows-latest did), and the mark is then drawn where it was put. It is asked again only after
+        // an answer that ran out of time, for at most 20 s: a lookup that answers in time with no control,
+        // or with the wrong one, fails at once, and one that never answers in time fails at the end.
+        const timeouts = () => logs.filter(l => l.includes('ui automation gave no answer')).length;
         let ringOn = r;
-        if (!r?.element && logs.some(l => l.includes('ui automation gave no answer'))) {
-            console.log('  note  the first lookup ran out of time on this computer; asked once more');
+        let seen = 0;
+        // The helper's note comes over another pipe than its answer, so it may land a moment later.
+        for (const from = Date.now(); !ringOn?.element && Date.now() - from < 20_000 && await until(() => timeouts() > seen, 500);) {
+            seen = timeouts();
+            console.log(`  note  lookup ${seen} ran out of time on this computer; asked again`);
+            await wait(500);
             ringOn = await link.request('mark', { mark: { kind: 'ring', box: ringBox, id: 'm1', seconds: 30, why: 'Export' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         }
         ok('on the button, found by name and role', ringOn?.element?.role === 'button' && ringOn.element.name === 'Export', `${JSON.stringify(ringOn?.element)} / ${logs.join('|')}`);
