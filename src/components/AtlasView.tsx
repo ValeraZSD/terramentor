@@ -22,6 +22,7 @@ import { TextInput } from './ui/Field';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { Globe2, Loader2, Map as MapIcon, RefreshCw, Search, Settings as SettingsIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useElementHeight, useElementWidth } from '../hooks/useElementWidth';
@@ -196,6 +197,8 @@ export default function AtlasView() {
 
     const [data, setData] = useState<AtlasData | null>(lastAtlas);
     const [loading, setLoading] = useState(false);
+    /** The server has answered since the page opened: `data` is not only the last visit's. */
+    const [answered, setAnswered] = useState(false);
     /** The failed first load, for `LoadFailed` to read its reason from. */
     const [error, setError] = useState<unknown>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -293,6 +296,7 @@ export default function AtlasView() {
             const next = await api.getAtlas({ refresh });
             lastAtlas = next;
             setData(next);
+            setAnswered(true);
         } catch (e: any) {
             // A revalidation that fails behind an already-drawn map is not an
             // error the reader can act on — the map on screen is still true.
@@ -457,7 +461,8 @@ export default function AtlasView() {
         stageRef.current?.flyTo(id);
     };
 
-    const selectFromMap = (id: number | null) => {
+    /** `topic`: the place in its region of the topic whose row is asked for too. */
+    const selectFromMap = (id: number | null, topic?: number) => {
         setSelectedId(id);
         if (id == null) return;
         // The answer to a tap on a region is its row, so the index shows the
@@ -470,10 +475,40 @@ export default function AtlasView() {
         requestAnimationFrame(() => {
             const row = listRef.current?.querySelector<HTMLElement>('[aria-expanded="true"]');
             scrollIntoViewWithin(row, {
-                boundary: listRef.current, block: 'start', behavior: 'smooth',
+                boundary: listRef.current, block: 'start', behavior: topic == null ? 'smooth' : 'auto',
             });
+            if (topic == null) return;
+            scrollIntoViewWithin(row?.parentElement?.querySelectorAll<HTMLElement>(':scope li [data-row]')[topic] ?? null, { boundary: listRef.current });
         });
     };
+
+    /**
+     * `/atlas?topic=ID` opens the map on that topic: its region faces the
+     * reader and is open in the list. A finished mastery check links here.
+     *
+     * Used once and taken out of the address, so Back and a reload open the
+     * map plain. A topic with no place on the map leaves the plain map too,
+     * but only once the server has answered: the copy kept from the last visit
+     * can be older than the topic's place.
+     */
+    const [params] = useSearchParams();
+    const linked = params.get('topic');
+    const followed = useRef<string | null>(null);
+    useEffect(() => {
+        if (linked == null) followed.current = null;
+        if (linked == null || !data || followed.current === linked) return;
+        const id = Number(linked);
+        const region = data.available ? data.regions.find(r => r.topics.some(t => t.id === id)) : undefined;
+        if (!region && !answered) return;
+        followed.current = linked;
+        void navigate('/atlas', { replace: true });
+        if (!region) return;
+        setQuery('');
+        selectFromMap(region.id, region.topics.findIndex(t => t.id === id));
+        stageRef.current?.flyTo(region.id);
+        // The three things the link waits for; the rest is this render's own.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linked, data, answered]);
 
     const traceCourseById = (id: number | null, narrow: boolean) => {
         setTraceId(id);

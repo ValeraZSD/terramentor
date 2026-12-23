@@ -417,6 +417,107 @@ for (const [name, opts, shown] of [
     m.done();
 }
 
+console.log('--- the Atlas line opens the map on the topic ---');
+// The real Atlas page with its canvas swapped for one that notes where it was
+// asked to fly. `list` is what the list scrolled to: jsdom lays nothing out.
+{
+    const bundle = (await esbuild.build({
+        stdin: {
+            contents: `
+                import AtlasView from './src/components/AtlasView';
+                import { createElement as h, act, StrictMode } from 'react'; import { createRoot } from 'react-dom/client';
+                import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+                function Where() { window.__at = useLocation(); window.__go = useNavigate(); return null; }
+                function Page() { return useLocation().pathname === '/atlas' ? h(AtlasView) : null; }
+                window.__gate = { act, mount: (el, entries) => { const r = createRoot(el); act(() => r.render(h(StrictMode, null, h(MemoryRouter, { initialEntries: entries, initialIndex: entries.length - 1 }, h(Where), h(Page))))); return r; } };`,
+            resolveDir: ROOT, loader: 'tsx',
+        },
+        bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
+        define: { 'process.env.NODE_ENV': '"development"' },
+        loader: { '.css': 'empty', '.svg': 'dataurl' },
+        nodePaths: [join(repo, 'node_modules')],
+        plugins: [{
+            name: 'no-canvas', setup(b) {
+                b.onLoad({ filter: /[\\/]atlas[\\/]GlobeMap\.tsx$/ }, () => ({
+                    loader: 'tsx', resolveDir: join(ROOT, 'src/components/atlas'),
+                    contents: `import { forwardRef, useImperativeHandle } from 'react';
+                        export default forwardRef(function GlobeMap(props, ref) {
+                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null }));
+                            return <div data-map={String(props.selectedId)} />;
+                        });`,
+                }));
+                b.onLoad({ filter: /[\\/]utils[\\/]scrollWithin\.ts$/ }, () => ({
+                    loader: 'ts', contents: `export const scrollIntoViewWithin = (el) => { window.__rows.push(el ? el.textContent : null); }; export const scrollRailTo = () => { };`,
+                }));
+            },
+        }],
+    })).outputFiles[0].text;
+    const topic = (id) => ({ id, title: `Topic ${id}`, projectId: 1, projectName: 'Course', status: 'in_progress', x: 0, y: 0 });
+    const region = (id, ids) => ({
+        id, signature: `s${id}`, label: `Region ${id}`, medoidLabel: `Region ${id}`, labelSource: 'model', size: ids.length, x: id, y: 0, r: 1,
+        topics: ids.map(topic), projects: [{ id: 1, name: 'Course', color: '#7c3aed', count: ids.length }],
+        mastery: { proven: 1, learning: 0, untouched: ids.length - 1, score: 0.5 },
+    });
+    const MAP = { available: true, regions: [region(0, [1, 2]), region(1, [3, 10, 4])], bridges: [], next: [], topicCount: 5, projectCount: 1, stats: {}, links: [] };
+    const NONE = { available: false, reason: 'No topics have been mapped yet.', regions: [], bridges: [], next: [] };
+    /** The page at `entries`' last address, the server's atlas being `atlas`. */
+    const atlasPage = async (entries, atlas, width = 1280) => {
+        const d = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
+        const w = d.window;
+        w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+        w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+        Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => width });
+        w.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: 700, width, height: 700 });
+        w.IS_REACT_ACT_ENVIRONMENT = true; w.MessageChannel = MessageChannel;
+        w.__flights = []; w.__rows = [];
+        w.fetch = async (url) => {
+            const body = /\/atlas(\?|$)/.test(String(url)) ? atlas : {};
+            if (body === 'gone') throw new TypeError('Failed to fetch');
+            return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+        };
+        w.eval(bundle);
+        const flush = () => w.__gate.act(() => new Promise(r => setTimeout(r, 80)));
+        let root = w.__gate.mount(w.document.getElementById('root'), entries);
+        await flush();
+        const at = () => w.__at.pathname + w.__at.search;
+        return { w, flush, at, map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
+            again: async (e, next) => { atlas = next; w.__gate.act(() => root.unmount()); w.__flights.length = w.__rows.length = 0; root = w.__gate.mount(w.document.getElementById('root'), e); await flush(); },
+            close: () => { w.__gate.act(() => root.unmount()); w.close(); } };
+    };
+    for (const [size, width] of [['computer', 1280], ['phone', 390]]) {
+        const p = await atlasPage(['/project/1/study/10', '/atlas?topic=10'], MAP, width);
+        check(`${size}: the map flies to the topic's region once and has it selected`, p.w.__flights.join() === '1' && p.map() === '1', `${p.w.__flights} / ${p.map()}`);
+        check(`${size}: the topic is out of the address, so a reload opens the map plain`, p.at() === '/atlas', p.at());
+        for (let i = 0; i < 40 && p.w.__rows.length < 2; i++) await p.flush();
+        if (size === 'computer') check('computer: the list goes to the region, then to the row of the topic itself', /Region 1/.test(p.w.__rows.at(-2)) && /Topic 10/.test(p.w.__rows.at(-1)) && !/Topic 3/.test(p.w.__rows.at(-1)), JSON.stringify(p.w.__rows));
+        await p.w.__gate.act(async () => { p.w.__go(-1); });
+        const back = p.at();
+        await p.w.__gate.act(async () => { p.w.__go(1); });
+        await p.flush();
+        check(`${size}: Back leaves for the lesson, and forward again does not fly`, back === '/project/1/study/10' && p.at() === '/atlas' && p.w.__flights.length === 1, `${back} ${p.at()} ${p.w.__flights}`);
+        p.close();
+    }
+    for (const [what, link, atlas] of [['a topic that is not on the map', '99', MAP], ['an address that names no topic', 'x', MAP], ['no atlas to draw', '10', NONE]]) {
+        const p = await atlasPage(['/atlas?topic=' + link], atlas);
+        check(`${what}: the plain Atlas, nothing selected, no error`, p.at() === '/atlas' && !p.w.__flights.length && [undefined, 'null'].includes(p.map()) && !/Couldn't load/.test(p.text()), `${p.at()} ${p.w.__flights} ${p.map()}`);
+        p.close();
+    }
+    {
+        // The page draws its last visit's copy first; the topic got its place since.
+        const p = await atlasPage(['/atlas'], { ...MAP, regions: [MAP.regions[0]] });
+        await p.again(['/atlas?topic=10'], MAP);
+        check('a topic newer than the kept map: found when the fresh one arrives', p.w.__flights.join() === '1' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        await p.again(['/atlas?topic=10'], MAP);
+        check('...and one the kept map has: at once, and once', p.w.__flights.join() === '1' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        p.close();
+    }
+    {
+        const p = await atlasPage(['/atlas?topic=10'], 'gone');
+        check('the atlas could not be read: the page says so and keeps the address for its own retry', p.at() === '/atlas?topic=10' && /Couldn't load the atlas|Waiting for the atlas/.test(p.text()), `${p.at()} ${p.text().slice(0, 200)}`);
+        p.close();
+    }
+}
+
 console.log('--- the ring ---');
 {
     // A length that is not a number draws nothing, and the canvas says nothing about it.
