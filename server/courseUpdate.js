@@ -269,7 +269,7 @@ function takeUndoSnapshot(projectId) {
 // Fingerprint of the course's author-owned rows, recorded right after an update:
 // undo is refused once anything here moved since. A column newer than stored
 // undo records counts only when set, so older updates stay undoable.
-const LATER_COLUMNS = new Set(['say']);
+const LATER_COLUMNS = new Set(['say', 'covers']);
 function courseFingerprint(projectId) {
     const h = createHash('sha256');
     h.update(JSON.stringify(prep('SELECT name, description, content_language, learning_language, version FROM live_projects projects WHERE id = ?').get(projectId)));

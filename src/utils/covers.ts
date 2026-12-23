@@ -1,5 +1,5 @@
 import type { PhotoCreditFields } from '../types';
-import { coverState as stateOf, nameOfCover, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
+import { COVER_NAME_MAX, coverState as stateOf, nameOfCover, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
 
 /**
  * Pictures with covered parts, as the page draws and edits them. The rules (what
@@ -21,7 +21,7 @@ export interface CardCovers { ask: number; hide: 'all' | 'one'; w: number | null
 
 export const parseCovers = (raw: unknown) => parse(raw) as CardCovers | null;
 export const coverState = (shape: Cover, covers: CardCovers, flipped: boolean) => stateOf(shape, covers, flipped) as 'asked' | 'covered' | 'answer' | null;
-export { nameOfCover, nextCoverNumber };
+export { COVER_NAME_MAX, nameOfCover, nextCoverNumber };
 
 /** A list of cards as its rows: the cards of one picture are one row, at the place of the first. */
 export function cardRows<C extends { id: number; covers?: string | null; cover_set?: string | null }>(cards: C[]): { card: C; picture: C[] | null }[] {

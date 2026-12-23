@@ -28,12 +28,13 @@ import { pictureCredit } from './pictureCovers.js';
 import { statusError } from './clientError.js';
 
 /**
- * Commons for a learner's words. Its full search is often too busy to answer,
+ * Commons for a learner's words, ranked by the words: a diagram's file name and
+ * description say what it shows. The full search can still be too busy to answer,
  * its title lookup hardly ever is: the lookup answers then, and the full search
  * is asked again only when no file's name starts with the words.
  */
 async function searchTitlesToo(words, ask) {
-    const many = { ...ask, results: 20, shown: 20 };
+    const many = { ...ask, results: 20, shown: 20, byText: true };
     try {
         return await searchCommons(words, { ...many, patient: false });
     } catch (err) {
