@@ -1206,6 +1206,16 @@ if (colors && look && pages) {
                 pointed.push(contrast(proof, washed(g)));
             }
         }
+        // …beside a course of any other: a mixed country's ground leans away from
+        // the colour its courses share, further than one course alone takes it.
+        for (let i = 0; i < 36; i++) for (let j = 0; j < 36; j++) {
+            const two = new Map([[1, { h: i / 36, s: 1 }], [2, { h: j / 36, s: 1 }]]);
+            const { cities } = groundOf([{ id: 1, projectId: 1, share: 1 }, { id: 2, projectId: 2, share: 1 }],
+                [{ id: 1, count: 1 }, { id: 2, count: 1 }], 'course', two, '#0E7490', dark);
+            const proof = proofColor(two.get(1), 'course', '#0E7490', dark), g = cities.get(1);
+            marks.push(contrast(proof, g));
+            pointed.push(contrast(proof, washed(g)));
+        }
         check(`…and off the ground of the city being pointed at (${theme})`, Math.min(...pointed) >= 3,
             Math.min(...pointed).toFixed(2));
         check(`a proven circle stands 3:1 off every ground it can be on (${theme})`, Math.min(...marks) >= 3,
@@ -1448,6 +1458,37 @@ const stubCtx = () => {
         fillText(t, x, y) { drawn.push({ t, x, y, font: this.font }); },
     };
 };
+const homes = await bundleTs('src/components/atlas/topicNames.ts', scratch,
+    { what: 'a topic\'s name inside its city', needs: ['placesRound', 'placeOffset', 'rectInside', 'nameInside', 'overCost'] });
+if (homes) {
+    const { placesRound, placeOffset, rectInside, nameInside, overCost } = homes;
+    const layout = (n, w) => ({ lines: Array(n).fill('x'), widths: Array(n).fill(w), w: w + 6, h: 14 * n, lineH: 14 });
+    const box = (x0, y0, x1, y1) => [x0, y0, x1, y0, x1, y1, x0, y1];
+    const city = [box(0, 0, 100, 60)];
+    check('a name well inside a city is inside', rectInside(city, 10, 10, 90, 24));
+    check('…across its border is not, nor one the whole city fits in', !rectInside(city, 60, 10, 120, 24) && !rectInside(city, -10, -10, 110, 70));
+    check('…nor beside it', !rectInside(city, 110, 10, 150, 24));
+    check('…nor in a hole in it, or over one', !rectInside([...city, box(20, 5, 80, 40)], 30, 10, 70, 24)
+        && !rectInside([...city, box(40, 12, 44, 16)], 10, 10, 90, 24));
+    // A notch that comes in between a rectangle's corners, which corners alone miss.
+    check('…nor over a notch between its corners', !rectInside([[0, 0, 45, 0, 50, 20, 55, 0, 100, 0, 100, 60, 0, 60]], 10, 10, 90, 24));
+    const layouts = [layout(1, 120), layout(2, 60), layout(3, 40)];
+    const REACH = 6, all = placesRound(layouts), off = (p) => placeOffset(p, REACH);
+    check('a name tries above its circle first, in one line', off(all[0]).dx === 0 && off(all[0]).dy < 0 && all[0].layout === layouts[0]);
+    check('no place covers the circle', all.every(p => {
+        const { dx, dy } = off(p);
+        return Math.hypot(Math.max(0, Math.abs(dx) - p.layout.w / 2), Math.max(0, Math.abs(dy) - p.layout.h / 2)) >= REACH - 1;
+    }));
+    const fit = (outline, lands = () => true) => all.find(p => nameInside(outline, p, 50 + off(p).dx, 40 + off(p).dy, lands));
+    check('a city too narrow for one line takes two', fit(city)?.layout === layouts[1], JSON.stringify(fit(city)));
+    check('…and one with no room takes none', !fit([box(35, 25, 65, 55)]));
+    check('…where crossing the border costs more the more of the name is over it', (() => {
+        const land = () => true, over = (x) => overCost(city, all[0], x, 30, land);
+        return overCost(city, all.find(p => p.layout === layouts[2]), 50, 30, land) === 0 && overCost(city, all[0], 50, 30, () => false) > over(100) && over(50) > 0 && over(100) > over(50) && over(400) > over(100);
+    })());
+    check('the sea is no room, though the city runs on under it', !fit(city, () => false));
+}
+
 const { createLabeller = null } = await bundleTs('src/components/atlas/mapLabels.ts', scratch,
     { what: 'label placement', needs: ['createLabeller'] }) ?? {};
 
@@ -1555,6 +1596,18 @@ if (createLabeller) {
     check('it never shrinks a name below the readable floor',
         ctx.drawn.slice(1).every(d => parseFloat(d.font.match(/(\d+(?:\.\d+)?)px/)?.[1] || '0') >= 9),
         JSON.stringify(ctx.drawn.slice(1).map(d => d.font)));
+
+    // A topic's name is offered whole, in one line and in more.
+    ctx = stubCtx();
+    lab = createLabeller(ctx, surface);
+    const ways = lab.layouts('Magnetic Fields and Induction', style);
+    check('a topic\'s name comes whole in one, two and three lines, each narrower than the last',
+        ways.map(l => l.lines.length).join() === '1,2,3' && ways.every(l => l.lines.join(' ') === 'Magnetic Fields and Induction')
+        && ways[0].w > ways[1].w && ways[1].w > ways[2].w, JSON.stringify(ways.map(l => l.lines)));
+    check('…a one-word name in one', lab.layouts('Geometry', style).length === 1);
+    check('…and is set only on free ground, clear of its own circle and the edge',
+        lab.placeLayout(ways[1], 200, 150, style) && !lab.placeLayout(ways[1], 200, 155, style)
+        && !lab.placeLayout(ways[1], 10, 60, style) && !lab.placeLayout(ways[1], 200, 60, style, { x0: 195, y0: 145, x1: 205, y1: 155 }));
 
     // Measured, not counted: a wide surface must not truncate a name that fits.
     ctx = stubCtx();

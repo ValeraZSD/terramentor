@@ -23,8 +23,8 @@ type Lab = [number, number, number];
 export const GROUND_TOP = 2.4;
 /** How bright a proven circle is: past the ladder's own end on either theme, so
  *  it stands 3:1 off the strongest ground there is (`GROUND_TOP`), a course of
- *  the purest pink included. */
-export const PROOF_LUMINANCE = { light: 0.06, dark: 0.9 };
+ *  the purest pink beside any other included. */
+export const PROOF_LUMINANCE = { light: 0.06, dark: 0.91 };
 /**
  * The most colour each rung of ground may carry on a dark page. Equal
  * brightness is not equal loudness: an untouched indigo carried two and a half

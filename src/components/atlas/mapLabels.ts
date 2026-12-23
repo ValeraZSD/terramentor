@@ -37,6 +37,7 @@
  *    list would let faded-out region names blank the topic names underneath
  *    them.
  */
+import type { NameLayout } from './topicNames';
 
 export interface LabelStyle {
     size: number;
@@ -60,6 +61,11 @@ export interface Labeller {
         /** Refuse a place the name may not cover. */
         clear?: (box: Box) => boolean,
     ) => boolean;
+    /** The name whole in one line, in two and in three, each as narrow as it
+     *  goes; fewer when it has fewer words. */
+    layouts: (text: string, style: Pick<LabelStyle, 'size' | 'weight'>) => readonly NameLayout[];
+    /** One of those, its middle on the point, if that ground is free. `mark` and `clear` as in `wrapLabel`. */
+    placeLayout: (layout: NameLayout, cx: number, cy: number, style: LabelStyle, mark?: Box, clear?: (box: Box) => boolean) => boolean;
     /** A region name, centred on its bubble — overflowing it if it must. */
     placeRegion: (
         text: string, cx: number, cy: number, radius: number, style: LabelStyle,
@@ -244,6 +250,9 @@ const WRAPS_MAX = 8_000;
  *  hair on every frame of a turn, so it is rounded up to a step of `ROOM_STEP`. */
 const wholes = new Map<string, readonly string[]>();
 const ROOM_STEP = 4;
+/** A topic's name in one, two and three lines, by font and text: asked for every
+ *  name on screen each time the map comes to rest. */
+const layoutsOf = new Map<string, readonly NameLayout[]>();
 
 export function createLabeller(
     ctx: CanvasRenderingContext2D,
@@ -377,6 +386,11 @@ export function createLabeller(
         return true;
     };
 
+    /** Whether a name covers this mark. Asked without the gap names keep from
+     *  each other: a dot only has to stay uncovered, and its name stands right
+     *  beside it. */
+    const covered = (m: Box) => boxes.some(b => m.x0 < b.x1 && m.x1 > b.x0 && m.y0 < b.y1 && m.y1 > b.y0);
+
     /** Put the ink down. The font is set here, not assumed, because a deferred
      *  label is painted long after the call that measured it. */
     const render = (lines: readonly string[], cx: number, box: Box, style: LabelStyle) => {
@@ -456,15 +470,44 @@ export function createLabeller(
         if (cx < shifted.x0 + keep || cx > shifted.x1 - keep) return false;
         if (shifted.y0 < 0 || shifted.y1 > height) return false;
         if (!free(shifted)) return false;
-        if (mark) {
-            // Checked without the gap names keep from each other: a dot only
-            // has to stay uncovered, and the name stands right on top of it.
-            for (const b of boxes) {
-                if (mark.x0 < b.x1 && mark.x1 > b.x0 && mark.y0 < b.y1 && mark.y1 > b.y0) return false;
-            }
-        }
+        if (mark && covered(mark)) return false;
         if (clear && !clear(shifted)) return false;
         draw(lines, cx + dx, shifted, style);
+        if (mark) boxes.push(mark);
+        return true;
+    };
+
+    const layouts: Labeller['layouts'] = (text, style) => {
+        applied = '';
+        setFont(style.size, style.weight);
+        const name = text.replace(/\s+/g, ' ').trim(), key = `${font}|${name}`;
+        const known = layoutsOf.get(key);
+        if (known) return known;
+        const out: NameLayout[] = [], all = name ? measure(name) : 0;
+        const words = name ? name.split(' ') : [], longest = Math.max(0, ...words.map(measure));
+        for (let n = 1; n <= Math.min(MOST_LINES, words.length); n++) {
+            let lines: string[] = [name];
+            if (n > 1) for (let room = Math.max(longest, all / n); ; room *= 1.06) {
+                lines = wrapNow(name, room, n);
+                // Whole: the words are all there, none cut to make the room.
+                if (room >= all || lines.join(' ') === name) break;
+            }
+            if (lines.length !== n) continue;
+            const widths = lines.map(measure), lineH = style.size * 1.16;
+            out.push({ lines, widths, w: Math.max(...widths) + 6, h: lineH * n, lineH });
+        }
+        if (layoutsOf.size >= WRAPS_MAX) layoutsOf.clear();
+        layoutsOf.set(key, out);
+        return out;
+    };
+
+    const placeLayout: Labeller['placeLayout'] = (layout, cx, cy, style, mark, clear) => {
+        if (style.alpha < VISIBLE_ALPHA) return false;
+        applied = '';
+        const box = { x0: cx - layout.w / 2, y0: cy - layout.h / 2, x1: cx + layout.w / 2, y1: cy + layout.h / 2 };
+        if (box.x0 < EDGE_PX || box.x1 > width - EDGE_PX || box.y0 < 0 || box.y1 > height) return false;
+        if (!free(box) || (mark && covered(mark)) || (clear && !clear(box))) return false;
+        draw(layout.lines, cx, box, style);
         if (mark) boxes.push(mark);
         return true;
     };
@@ -568,5 +611,5 @@ export function createLabeller(
         boxes.push({ x0, y0, x1, y1 });
     };
 
-    return { label, wrapLabel, placeRegion, regionBox, free, reserve, flush };
+    return { label, wrapLabel, layouts, placeLayout, placeRegion, regionBox, free, reserve, flush };
 }

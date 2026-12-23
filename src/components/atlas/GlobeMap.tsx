@@ -36,6 +36,7 @@ import { cityAt } from './globeCities';
 import { cityLines, waterlines, type CityLines } from './cityLines';
 import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
 import { newNameSpots, spotFor } from './countryNames';
+import { STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { landView, flatHomeYaw } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
@@ -471,6 +472,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const nameAlphaRef = useRef(new Map<number, number>());
     /** Topics whose name stands under its circle, because above had no room. */
     const nameBelowRef = useRef(new Set<number>());
+    /** Where each topic's name stands round its circle (`topicNames.ts`), whether
+     *  that is inside its city, and the view it was looked for in. */
+    const topicSpotsRef = useRef(new Map<number, { view: string; at: NamePlace | null; inside: boolean }>());
     /** Where each country's name stands on its land (`countryNames.ts`). */
     const nameSpotsRef = useRef(newNameSpots());
     /**
@@ -2217,7 +2221,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
             /** Every circle there is to see, faint or named or neither: no topic's name stands on one. */
             const drawn: { id: number; x: number; y: number; r: number }[] = [];
-            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; said: boolean; claim?: LabelClaim }[] = [];
+            const wanted: { topic: AtlasTopic; region: number; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; said: boolean; claim?: LabelClaim }[] = [];
             for (const { p, v: cv } of visible) {
                 if (cv[2] < -0.02) continue;
                 const its = cities.get(p.region.id);
@@ -2286,7 +2290,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                         ctx.stroke();
                     }
                     if (nameable && edge > 0.5 && onCourse) {
-                        wanted.push({ topic, x: sx, y: sy, slot: slot++, dot: edge * its!.open.names,
+                        wanted.push({ topic, region: p.region.id, x: sx, y: sy, slot: slot++, dot: edge * its!.open.names,
                             ring: shown ? { x: sx, y: sy, ...shape, a: alpha } : null, dotReach: shown ? Math.max(shape.rx, shape.ry) + 1 : null,
                             said: landNamed.get(p.region.id) === topic.title });
                     }
@@ -2311,7 +2315,31 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const fades = nameAlphaRef.current;
             const onScreen = new Set<number>();
             const named: { ring: Ring; a: number }[] = [];
-            for (const { topic, x, y, dot, ring, dotReach, said } of wanted) {
+            const style = { size: labelPx(TOPIC_NAME_PX), weight: 500 };
+            const spots = topicSpotsRef.current;
+            const viewNow = `${cam.yaw} ${cam.pitch} ${cam.k} ${w} ${h} ${flat} ${style.size}`;
+            const sheetW = 2 * Math.PI * FLAT_DX_DLON * R;
+            /** A city's border on screen, or null when part of it is round the back. */
+            const outlineOf = (region: number, id: number, x: number) => {
+                const city = cityMap?.get(region)?.cities.find(c => c.id === id);
+                if (!city) return null;
+                const loops: number[][] = [];
+                for (const { pts } of city.loops) {
+                    const loop: number[] = [];
+                    for (let i = 0; i < pts.length; i += 3) {
+                        const v = turn([pts[i], pts[i + 1], pts[i + 2]]);
+                        if (!flat && v[2] <= 0) return null;
+                        const px = cx + v[0] * R;
+                        // Across the sheet's seam the rest of the city is a world away.
+                        loop.push(flat ? px - Math.round((px - x) / sheetW) * sheetW : px, cy - v[1] * R);
+                    }
+                    loops.push(loop);
+                }
+                return loops;
+            };
+            /** Names with no room in their own city, placed once every name that has it is. */
+            const over: (() => void)[] = [];
+            for (const { topic, region, x, y, dot, ring, dotReach, said } of wanted) {
                 if (said) continue;
                 onScreen.add(topic.id);
                 const want = dot * (matched && !matched.has(topic.id) ? 0.3 : 1)
@@ -2345,20 +2373,77 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // where its dot is uncovered, and no later name crosses it.
                 // Nor does it cover another topic's: it goes under its own circle
                 // when above has no room, and keeps its side while that holds.
-                const place = (under: boolean) => labeller.wrapLabel(topic.title, x, under ? y + lift : y - lift, {
-                    size: labelPx(TOPIC_NAME_PX), weight: 500, alpha: Math.max(next, 0.05),
-                }, Math.min(w * 0.5, 210), 2, under ? 'top' : 'bottom',
-                dotReach != null ? { x0: x - dotR, y0: y - dotR, x1: x + dotR, y1: y + dotR } : undefined,
-                box => !drawn.some(c => c.id !== topic.id && c.x > box.x0 - c.r && c.x < box.x1 + c.r && c.y > box.y0 - c.r && c.y < box.y1 + c.r));
-                const below = nameBelowRef.current;
-                const was = below.has(topic.id);
-                const held = place(was);
-                const placedName = held || place(!was);
-                if (!held && placedName) { if (was) below.delete(topic.id); else below.add(topic.id); }
-                fades.set(topic.id, placedName ? next : 0);
-                if (placedName && Math.abs(next - want) > 0.01) fading = true;
-                if (placedName && ring) named.push({ ring, a: ring.a * Math.min(1, next) });
+                const mark = dotReach != null ? { x0: x - dotR, y0: y - dotR, x1: x + dotR, y1: y + dotR } : undefined;
+                const clear = (box: Box) => !drawn.some(c => c.id !== topic.id && c.x > box.x0 - c.r && c.x < box.x1 + c.r && c.y > box.y0 - c.r && c.y < box.y1 + c.r);
+                const finish = (placedName: boolean, alpha: number) => {
+                    fades.set(topic.id, placedName ? alpha : 0);
+                    if (placedName && Math.abs(alpha - want) > 0.01) fading = true;
+                    if (placedName && ring) named.push({ ring, a: ring.a * Math.min(1, alpha) });
+                };
+                // Inside its own city first. While the view is changing a name
+                // keeps the place it has, and looks again once the map rests.
+                const had = spots.get(topic.id), held = had?.at ?? null;
+                const look = !had || (settled && had.view !== viewNow);
+                if (!look && had.view !== viewNow && want > 0) waiting = true;
+                const put = (at: NamePlace, alpha = next) => {
+                    const { dx, dy } = placeOffset(at, lift);
+                    return labeller.placeLayout(at.layout, x + dx, y + dy, { ...style, alpha: Math.max(alpha, 0.05) }, mark, clear);
+                };
+                /** Take the first of these with free ground. Anywhere but where it
+                 *  was, the name comes in from nothing: it never hops. */
+                const take = (places: readonly NamePlace[], inside: boolean) => {
+                    for (const at of places) {
+                        const alpha = !held || samePlace(at, held) || reduceMotion ? next : Math.min(next, 0.05);
+                        if (!put(at, alpha)) continue;
+                        // The first look is taken while other names are still finding
+                        // their places, so it is taken once more at rest.
+                        spots.set(topic.id, { view: settled ? viewNow : '', at, inside });
+                        if (!settled) waiting = true;
+                        finish(true, alpha);
+                        return true;
+                    }
+                    return false;
+                };
+                /** The one it has first, unless another is a good deal plainer. */
+                const ranked = (places: { at: NamePlace; cost: number }[]) => places
+                    .map(p => (held && samePlace(p.at, held) ? { ...p, cost: p.cost - STAY } : p))
+                    .sort((a, b) => a.cost - b.cost).map(p => p.at);
+                if (!look && had.inside && held && put(held)) { finish(true, next); continue; }
+                // In the view it was placed in, only a card opened over it can be
+                // in its way, and pointing moves no name: it is left out.
+                const covered = held && had?.view === viewNow;
+                const outline = want > 0 && !covered && (look || held) ? outlineOf(region, topic.id, x) : null;
+                const all = outline ? placesRound(labeller.layouts(topic.title, style)) : [];
+                const middle = (at: NamePlace) => { const { dx, dy } = placeOffset(at, lift); return [x + dx, y + dy] as const; };
+                const lands = (px: number, py: number) => {
+                    const at = worldAt(px, py);
+                    return !!at && terrain.ownerNear(at, NAME_GROUND_PX / R) === region;
+                };
+                if (outline && (look || had.inside)) {
+                    if (take(ranked(all.filter(at => nameInside(outline, at, ...middle(at), lands)).map(at => ({ at, cost: at.cost }))), true)) continue;
+                }
+                const place = (under: boolean) => labeller.wrapLabel(topic.title, x, under ? y + lift : y - lift,
+                    { ...style, alpha: Math.max(next, 0.05) }, Math.min(w * 0.5, 210), 2, under ? 'top' : 'bottom', mark, clear);
+                const outside = () => {
+                    if (!look && held && put(held)) { finish(true, next); return; }
+                    if (covered) { finish(false, next); return; }
+                    if (outline && take(ranked(all.map(at => ({ at, cost: at.cost + overCost(outline, at, ...middle(at), lands) }))), false)) return;
+                    if (want > 0) {
+                        spots.set(topic.id, { view: settled ? viewNow : '', at: null, inside: false });
+                        if (!settled && look) waiting = true;
+                    }
+                    const below = nameBelowRef.current;
+                    const was = below.has(topic.id);
+                    const kept = place(was);
+                    const placedName = kept || place(!was);
+                    if (!kept && placedName) { if (was) below.delete(topic.id); else below.add(topic.id); }
+                    finish(placedName, next);
+                };
+                // The topic the reader picked or searched for waits for nobody.
+                if (matched?.has(topic.id) || pinnedRef.current?.topic?.id === topic.id) outside(); else over.push(outside);
             }
+            for (const outside of over) outside();
+            for (const id of [...spots.keys()]) if (!onScreen.has(id)) spots.delete(id);
             for (const id of [...fades.keys()]) if (!onScreen.has(id)) fades.delete(id);
             // A dot whose name is on the map wears a ring in the name's own
             // ink, so it reads as the place that name belongs to; the rest

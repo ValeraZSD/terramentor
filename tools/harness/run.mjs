@@ -108,7 +108,7 @@ const ctx = new Proxy({
         if (last && last.f === undefined) last.f = this.fillStyle;
         rec.fills.push({
             f: this.fillStyle, a: ctxState.globalAlpha, n: pathPts.length,
-            x0: pathPts[0]?.x, y0: pathPts[0]?.y, rule, clips, disc,
+            x0: pathPts[0]?.x, y0: pathPts[0]?.y, rule, clips, disc, pts: pathPts,
         });
     },
     stroke() {
@@ -1737,6 +1737,61 @@ console.log('\n--- the planet draws what shows ---');
     check('…nor one a search has dimmed', searched.asked > 10 && searched.touched.length === 0, searched.said);
     globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref })));
     flush(5);
+
+    // A name stands inside its own city where the city has the room. Asked of
+    // the borders as they were drawn: at rest, close in, most names cross none.
+    // The map looks for the place once it has rested, so the check waits.
+    const crossed = (snap) => {
+        const depth = Math.min(...snap.fills.filter(f => f.rule === 'evenodd' && f.n > 8).map(f => f.clips));
+        const cities = snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth);
+        return snap.texts.filter(isTopicName).map(t => {
+            const half = t.t.length * 6.2 / 2, x0 = t.x - half, x1 = t.x + half, y0 = t.y - t.size * 0.7, y1 = t.y;
+            const cuts = cities.some(({ pts }) => {
+                let from = pts[0], start = pts[0];
+                const enters = (a, b) => {
+                    for (let i = 0; i <= 40; i++) {
+                        const x = a.x + (b.x - a.x) * i / 40, y = a.y + (b.y - a.y) * i / 40;
+                        if (x > x0 && x < x1 && y > y0 && y < y1) return true;
+                    }
+                    return false;
+                };
+                for (const p of pts.slice(1)) {
+                    if (p.move) { if (enters(from, start)) return true; start = p; } else if (enters(from, p)) return true;
+                    from = p;
+                }
+                return enters(from, start);
+            });
+            return { ...t, cuts };
+        });
+    };
+    // A map at rest draws nothing until it is asked to: the frame's own size,
+    // said again, asks for the same picture once more.
+    const redrawn = () => {
+        reset();
+        resizeTo(frameBox.w, frameBox.h);
+        flush(1);
+        return snapshot();
+    };
+    const rested = async (to) => {
+        zoomTo(to);
+        for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 110)); flush(40); }
+        return redrawn();
+    };
+    const homes = [];
+    for (const to of [4, 5, 6, 7]) homes.push(...crossed(await rested(k0 * to)));
+    const over = homes.filter(t => t.cuts);
+    check('close in, topics\' names stand inside their own borders', homes.length > 10 && over.length < homes.length * 0.25,
+        `${over.length} of ${homes.length} lines cross a border: ${over.slice(0, 4).map(t => t.t).join(', ')}`);
+    // Pointing at things moves no name.
+    const spotsOf = (snap) => snap.texts.filter(isTopicName).map(t => `${t.t} ${t.x.toFixed(1)} ${t.y.toFixed(1)}`).sort().join('|');
+    const rest = snapshot(), before = spotsOf(rest);
+    const pointed = rest.arcs.filter(c => c.r > 2 && c.r < 12).slice(0, 6).map(c => {
+        globalThis.__act(() => canvas4.dispatchEvent(new PointerEventPolyfill('pointermove', { clientX: c.x, clientY: c.y, bubbles: true })));
+        flush(20);
+        return spotsOf(redrawn());
+    });
+    check('…and none moves when the pointer crosses the circles', pointed.length > 2 && pointed.every(s => s === before),
+        `${pointed.filter(s => s !== before).length} of ${pointed.length} times`);
     globalThis.__act(() => g.ref.current.reset());
     flush(120);
     zoomTo(k0 * 2.5);
