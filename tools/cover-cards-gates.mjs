@@ -453,6 +453,7 @@ section('the page: moving, stretching, listing');
         const over = page.takeIn(two, [0.09, 0.19, 0.29, 0.29], null, none);
         ok('a box drawn over two covers makes one part of them, named in reading order', over && JSON.stringify(over.shapes.map(s => [s.n, s.name])) === JSON.stringify([[1, 'Superior vena cava'], [2, 'Aorta']]) && over.place === 0, over);
         ok('…and covers all the two did', over && near(over.shapes[0].at, [0.09, 0.19, 0.3, 0.29]), over?.shapes[0].at);
+        same('…a wide cover under a small box keeps its own edge', page.takeIn(two, [0.115, 0.19, 0.29, 0.29], null, none)?.shapes[0].at[0], 0.1);
         same('…under the number that has a card, so its reviews stay', page.takeIn(two, [0.09, 0.19, 0.31, 0.29], null, new Set([2, 3]))?.shapes.map(s => s.n), [3, 2]);
         same('a box over no cover, or over a corner of one, takes nothing in', [page.takeIn(two, [0.7, 0.7, 0.8, 0.8], null, none), page.takeIn(two, [0.55, 0.2, 0.9, 0.24], null, none)], [null, null]);
         const line = [{ n: 1, kind: 'box', at: [0.3, 0.5, 0.4, 0.54], name: 'ventricle' }, { n: 2, kind: 'box', at: [0.18, 0.505, 0.41, 0.545], name: 'Left' }];
@@ -475,7 +476,7 @@ section('the page: moving, stretching, listing');
 section('a picture found in the archive');
 {
     const { setPhotoFetchForTest } = await import(`${B}topicPhotos.js`);
-    const { forgetFound, searchWords } = await import(`${B}pictureSources.js`);
+    const { closestFirst, forgetFound, searchWords } = await import(`${B}pictureSources.js`);
     const page = (index, title, licence = 'CC BY-SA 4.0', artist = 'A. Author') => ({
         index, title: `File:${title}`,
         imageinfo: [{
@@ -528,12 +529,18 @@ section('a picture found in the archive');
     ]), ['Weierstrass', '~Satellite integration', '~Pascal triangle']);
     same('…and is left out when enough others have them all', await said('The lungs', [page(1, 'Lungshan temple.png'), page(2, 'Lung, front.png'), page(3, 'Lungs, back.png'), about(page(4, 'Chest.png'), 'Both lungs'), page(5, 'Lungs of a dog.png')]),
         ['Lung, front', 'Lungs, back', 'Lungs of a dog', 'Chest']);
-    same('a drawing goes before a photo, and before a sign for the thing', await said('heart', [page(1, 'Heart icon.svg'), page(2, 'Heart nebula.png'), page(3, 'Heart diagram.png')]), ['Heart diagram', 'Heart icon', 'Heart nebula']);
+    same('a drawing goes before a photo, and before a sign for the thing', await said('heart', [page(1, 'Heart drawing icon.svg'), page(2, 'Heart nebula.png'), page(3, 'Heart diagram.png')]), ['Heart diagram', 'Heart drawing icon', 'Heart nebula']);
     same('…unless a photo was asked for', await said('heart photo', [page(1, 'Heart model.png'), page(2, 'Heart diagram.png')]), ['Heart model', 'Heart diagram']);
     db.prepare('UPDATE projects SET name = ? WHERE id = (SELECT project_id FROM nodes WHERE id = ?)').run('Human anatomy', sectionNode);
     same('a picture from the course\'s own field goes before one that is not', await said('eye', [page(1, 'Eye diagram.png'), about(page(2, 'Eye chart.png'), '', 'Human anatomy|Eyes')]), ['Eye chart', 'Eye diagram']);
     same('accents and one or several make no other word', await said('Neurônes', [page(1, 'Muscle.png'), page(2, 'Neurone.png')]), ['Neurone', '~Muscle']);
     same('a name in a script without spaces is found inside a longer one', await said('心臓', [page(1, '脳の図.png'), page(2, '人間の心臓の図.png')]), ['人間の心臓の図', '~脳の図']);
+    const order = (list, search, about) => closestFirst(list.map(([title, description = '']) => ({ title: `File:${title}.png`, description })), [search], about).map(c => (c.close ? '' : '~') + c.title.slice(5, -4));
+    same('two of three words are close, one of two is not', order([['Left lung'], ['Lung']], 'left lung veins', []), ['Left lung', '~Lung']);
+    same('close comes before a better name of fewer words', order([['Eye anatomy drawing', 'front'], ['Plate 9', 'human eye muscles']], 'human eye muscles', ['Anatomy']), ['Plate 9', '~Eye anatomy drawing']);
+    same('arteries are the arteries of an artery', order([['Vein'], ['Arteries']], 'artery', []), ['Arteries', '~Vein']);
+    same('the words in the name count more than the course\'s field', order([['Plate 4', 'eye, anatomy'], ['Eye']], 'eye', ['Human anatomy']), ['Eye', 'Plate 4']);
+    same('a word searched for is no sign of the course\'s field', order([['Plate 1', 'heart'], ['Plate 2', 'heart valves']], 'heart', ['Heart', 'Valves']), ['Plate 2', 'Plate 1']);
     const { authorOf } = await import(`${B}topicPhotos.js`);
     same('a script\'s empty value is nobody\'s name', [authorOf({ Artist: { value: 'undefined' } }), authorOf({ Artist: { value: 'Ann Null' } })], [null, 'Ann Null']);
 
