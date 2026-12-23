@@ -39,7 +39,7 @@ import { buildSourceMap, pageSpans, withoutPageMarks } from './sourceMap.js';
 import { claimStaged, discardStaged, loadStaged, stagedLanguage, stagedSummary, stageFile } from './stagedDocuments.js';
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
-import { KeyedError, k } from './clientError.js';
+import { KeyedError, errorFields, k } from './clientError.js';
 import { SHORT_TOPICS } from './courseSize.js';
 import { shortTopicsWithin, windowOf } from './courseTime.js';
 import { placeComparison, saveComparison, topicNumber } from './comparisonTopics.js';
@@ -74,6 +74,12 @@ export class ShortCourseError extends KeyedError {
         this.extra = extra;
     }
 }
+
+/** Reasons that are not the source's fault: said in the server's own words. */
+const NOT_ITS_FAULT = { no_room: 413, not_kept: 500 };
+/** A source that was read but could not be kept, as the refusal of the course. */
+const notKept = (read) => Object.assign(
+    new ShortCourseError(NOT_ITS_FAULT[read.reason], read.messageKey ?? read.error, { reason: read.reason }, read.params), { expose: true });
 
 /** A video transcript's time marks, which are not words. */
 const TIME_MARK = /\[\d{1,2}:\d\d(?::\d\d)?\]\s*/g;
@@ -240,8 +246,10 @@ function pickParts(text, map, picks) {
 }
 
 /** Stage bytes as a file; a file with no text says so and keeps nothing. */
-async function stageBytes(buffer, filename, hint) {
-    const staged = await stageFile(buffer, filename, Date.now(), { hint });
+async function stageBytes(buffer, filename, hint, { pasted = false } = {}) {
+    const staged = await stageFile(buffer, filename, Date.now(), { hint, pasted });
+    // Said in its own words: they name the numbers and what makes room.
+    if (NOT_ITS_FAULT[staged.reason]) return { ok: false, reason: staged.reason, fix: null, title: staged.title, ...errorFields(staged) };
     if (!staged.ok) return { ok: false, reason: staged.reason === 'no_text' ? 'no_text' : 'unreadable', fix: null, title: staged.title };
     return staged;
 }
@@ -262,7 +270,7 @@ export async function readSource({ url, transcript, title, buffer, filename } = 
         const link = url ? parseLink(url) : null;
         const at = link?.ok ? link : null;
         const name = String(title || '').trim().slice(0, 300) || partTitle(text) || 'Transcript';
-        const staged = await stageBytes(Buffer.from(text, 'utf8'), fileNameFor(name, 'txt'), hint);
+        const staged = await stageBytes(Buffer.from(text, 'utf8'), fileNameFor(name, 'txt'), hint, { pasted: true });
         if (!staged.ok) return staged;
         return finishStaging(staged.id, {
             kind: at?.video || !at ? 'video' : 'page',
@@ -397,6 +405,7 @@ export async function createShortCourse(body = {}, { acceptLanguage = '', origin
         if (!bytes) throw new ShortCourseError(404, 'That file is no longer in the conversation.');
         if (!aiConfigured()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
         const read = await readSource({ buffer: bytes, filename: att.name }, { acceptLanguage });
+        if (NOT_ITS_FAULT[read.reason]) throw notKept(read);
         if (!read.ok) throw new ShortCourseError(422, 'That file has no text to build a course from.', { reason: read.reason, fix: read.fix });
         staged = loadStaged([read.stagedId])[0];
         readHere = true;
@@ -404,6 +413,7 @@ export async function createShortCourse(body = {}, { acceptLanguage = '', origin
     } else if (typeof url === 'string' && url.trim()) {
         if (!aiConfigured()) throw new ShortCourseError(409, 'No AI is connected.', { reason: 'no_ai' });
         const read = await readSource({ url }, { acceptLanguage, signal });
+        if (NOT_ITS_FAULT[read.reason]) throw notKept(read);
         if (!read.ok) throw new ShortCourseError(422, 'That link could not be read.', { reason: read.reason, fix: read.fix, title: read.title });
         staged = loadStaged([read.stagedId])[0];
         readHere = true;

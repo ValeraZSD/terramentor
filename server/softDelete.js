@@ -17,6 +17,7 @@ import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { clearProjectSetting } from './projectSettings.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { sweepOrphanMedia } from './ankiImport.js';
+import { importsInTurn } from './storageRoom.js';
 import { stampUnstampedLessons } from './topicSource.js';
 import { statementCache } from './statements.js';
 
@@ -200,7 +201,8 @@ export function purge(table, id, { listed = false } = {}) {
         prep(`DELETE FROM ${table} WHERE id = ?`).run(id);
     })();
     freeDocumentAssets(docs, chunkIds);
-    if (hadMedia) sweepOrphanMedia({ allowEmpty: true });
+    // In turn: an import under way has written pictures its rows do not name yet.
+    if (hadMedia) void importsInTurn(async () => sweepOrphanMedia({ allowEmpty: true }));
     return { purged: true, docs: docs.length, media: hadMedia };
 }
 

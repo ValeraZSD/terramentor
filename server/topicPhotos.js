@@ -39,7 +39,8 @@ import { structureCall } from './creationCalls.js';
 import { safeFetch } from './netSafety.js';
 import { boundedResponse, readCappedJson } from './httpBody.js';
 import { makeThrottledQueue } from './searchBackends.js';
-import { mediaStorage, sha256 } from './vaultStorage.js';
+import { sha256 } from './vaultStorage.js';
+import { NoRoomError, keepFile, noRoomBody } from './storageRoom.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { appVersion, REPO_URL } from './version.js';
 import { failureFacts, logActivity } from './activityLog.js';
@@ -557,7 +558,7 @@ const fileNameFor = (candidate, ext) => {
 };
 
 function keepPhoto(projectId, row, candidate, buf, type, checkedBy) {
-    const { hash, size } = mediaStorage.put(buf);
+    const { hash, size } = keepFile('media', buf);
     stmt(`INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size)
         VALUES (?, ?, ?, ?, 'image', ?)`).run(projectId, hash, fileNameFor(candidate, type.ext), type.mime, size);
     stmt(`UPDATE node_photos SET status = 'found', hash = ?, width = ?, height = ?, file_title = ?,
@@ -612,6 +613,8 @@ export const photosRunning = (projectId) => running.has(Number(projectId));
  */
 const lastRuns = new Map();
 export const lastPhotoRun = (projectId) => lastRuns.get(Number(projectId)) ?? null;
+/** Topics whose last search ended for want of room, since the server started: id -> what the learner reads. */
+const noRoomFor = new Map();
 
 /** Courses a whole-course run went through to the end: ONE settings row
  *  holding their ids (as `placement_dismissed`). Their page stops offering
@@ -821,16 +824,30 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
             nodes = ordered.filter(n => again.has(n.id) || planned.has(n.id));
         }
         topics = nodes.length;
-        for (const n of nodes) state?.nodes.add(n.id);
+        for (const n of nodes) { state?.nodes.add(n.id); noRoomFor.delete(n.id); }
         let done = 0;
         let topicsFailed = 0;
         let lastFailure = null;
+        let full = false;
         for (const n of nodes) {
             if (run.signal.aborted) break;
             try {
                 await findForTopic(projectId, n, run);
             } catch (err) {
                 if (err instanceof ArchiveBusy) { outcome = 'busy'; reason = err.message; break; }
+                // The next photo would not fit either.
+                if (err instanceof NoRoomError) {
+                    outcome = 'failed'; reason = noRoomBody(err); facts = 'no room'; full = true;
+                    // Said now, not after the marks: these topics are searched no more.
+                    for (const left of nodes.slice(nodes.indexOf(n))) {
+                        state?.nodes.delete(left.id);
+                        // Asked for again meanwhile: the next run answers for it.
+                        if (state?.followUp?.ids.has(left.id)) continue;
+                        noRoomFor.set(left.id, reason);
+                        stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`).run(left.id);
+                    }
+                    break;
+                }
                 if (err?.name === 'AbortError' || run.signal.aborted) break;
                 run.stats.failed++;
                 topicsFailed++;
@@ -852,8 +869,10 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
         // left out for good and a search for one topic stays short.
         // A run the archive paused marks only the photos an earlier run left to
         // it, which need no search: that run is over, and no other owes them.
+        // One stopped because a photo did not fit marks as a finished run does:
+        // marks take no file, and a full library would leave them for good.
         const paused = outcome === 'busy';
-        if (marking && (outcome === 'done' || (paused && markNodes.length)) && !run.signal.aborted) {
+        if (marking && (outcome === 'done' || full || (paused && markNodes.length)) && !run.signal.aborted) {
             const lang = getProjectLanguage(projectId);
             // The topics searched, then those whose marks an earlier run left to this one.
             const first = new Map([...new Set([...(paused ? [] : nodes.map(n => n.id)), ...markNodes])].map((id, i) => [id, i]));
@@ -956,6 +975,8 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
 export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin } = {}) {
     projectId = Number(projectId);
     if (!getAISettings().enabled) return { started: false, reason: 'ai_off' };
+    // Asked again, so what the last search said is over, even if this one is stopped before it starts.
+    for (const id of nodeIds ?? []) noRoomFor.delete(Number(id));
     const current = running.get(projectId);
     if (current) {
         if (!nodeIds?.length) return { started: false, reason: 'running' };
@@ -1001,7 +1022,12 @@ export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin 
     const p = chain.then(() => runPhotos(projectId, { nodeIds, markNodes, controller, handle, searched }))
         .then((result) => {
             if (!nodeIds && result) {
-                lastRuns.set(projectId, { outcome: result.outcome, topics: result.topics, found: result.found });
+                lastRuns.set(projectId, {
+                    outcome: result.outcome, topics: result.topics, found: result.found,
+                    // Kept for the button that asked: with no photo kept it can be pressed again,
+                    // else each topic left out says so itself and has its own Look again.
+                    ...(result.reason?.reason === 'no_room' ? { refusal: result.reason } : {}),
+                });
                 if (result.outcome === 'done') { try { markLookedFor(projectId); } catch { /* offered again: harmless */ } }
             }
             // A run the archive stopped, or one that failed, says so in the
@@ -1080,21 +1106,25 @@ export function photoView(r) {
     };
 }
 
-/** A topic's photos for a screen: `{ state, photos, planning, marking }`.
+/** A topic's photos for a screen: `{ state, photos, planning, marking, refusal? }`.
  *  `planning`: the course's run has not yet decided which topics are learned
  *  by sight, so a topic with no examples may still get some. `marking`: the
  *  run may mark, will mark or is marking photos, and some of this topic's
- *  have no marks yet. Either way the screen checks back. */
+ *  have no marks yet. Either way the screen checks back. `refusal`: none,
+ *  because a photo found for it did not fit. */
 export function topicPhotos(nodeId) {
     const rows = rowsOf(nodeId);
+    const state = photoState(nodeId, rows);
+    const refusal = state === 'none' ? noRoomFor.get(Number(nodeId)) : undefined;
     const row = stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId);
     const run = row ? running.get(row.project_id) : null;
     const shown = rows.filter(r => r.status === 'found' && r.hash);
     return {
-        state: photoState(nodeId, rows),
+        state,
         photos: shown.map(photoView),
         planning: !rows.length && !!run && !run.planned,
         marking: !!run?.marking && shown.some(r => r.marks == null),
+        ...(refusal ? { refusal } : {}),
     };
 }
 

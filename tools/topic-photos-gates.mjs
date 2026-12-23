@@ -86,7 +86,7 @@
 // the gate reads SECURITY.md and src/ beside it);
 // that code is expected to FAIL.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -451,6 +451,13 @@ setSetting.run('ai_enabled', 'true');
 setSetting.run('creation_find_resources', 'false');
 setSetting.run('embedding_enabled', 'false');
 setSetting.run('ui_language', 'en');
+// A library with a limit on its files, off until section 22 turns it on.
+// `roomFor`: how many more files fit.
+let noRoom = false;
+let roomFor = Infinity;
+globalThis.__photoRoom = () => (noRoom || roomFor-- <= 0 ? { error: 'Gate: full.', messageKey: 'Gate: full.' } : null);
+writeFileSync(join(scratch, 'room.mjs'), 'export default { fileRefusal: () => globalThis.__photoRoom() };\n');
+const roomHook = await import(`${B}extension.js`).then(m => m.loadExtension(join(scratch, 'room.mjs'))).then(() => true, () => false);
 const { createApp } = await import(`${B}app.js`);
 const tasks = await import(`${B}tasks.js`);
 const { AI_PROMPTS } = await import(`${B}ai.js`);
@@ -1152,6 +1159,41 @@ const fetched = archive.requests.slice(from20).filter(r => r.url.hostname === 'u
 ok('an example named twice by the chooser gets no more than two downloads', twice?.started === true && twiceTask?.status === 'done'
     && fetched.length === 2, JSON.stringify({ twice, status: twiceTask?.status, fetched: fetched.map(r => r.url.pathname) }));
 archive.later = {};
+// A photo that does not fit: the topic says why it has none, until it is searched again.
+{
+    ok('the app can be given a limit on its files (server/extension.js fileRefusal)', roomHook);
+    const photosOf = (node) => fetch(`${base}/api/nodes/${node.id}/photos`).then(r => r.json());
+    archive.later[HALL_Q] = [31, 32].map(i => page(i, `Taihedian full ${i}.jpg`, { lic: 'CC0', code: 'cc0' }));
+    choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1, 2] }] });
+    reset20(busyHalls);
+    noRoom = true;
+    await lookAgain(busyHalls);
+    const fullTask = await settle();
+    const full = await photosOf(busyHalls);
+    ok('a photo with no room for it ends the search as failed, and the topic says why it has none', fullTask?.status === 'error'
+        && full.state === 'none' && full.refusal?.messageKey === 'Gate: full.' && full.refusal?.reason === 'no_room', JSON.stringify({ status: fullTask?.status, full }));
+    noRoom = false;
+    // Asked again behind another course's run, and stopped before it starts.
+    let freeFull = () => { };
+    archive.hold = new Promise(r => { freeFull = r; });
+    const askedFull = archive.requests.length;
+    reset20(keptTopic);
+    const ahead = await lookAgain(keptTopic);
+    await until(() => archive.requests.length > askedFull, ahead?.started ? 15_000 : 0);
+    await lookAgain(busyHalls);
+    const behind = photoTask();
+    const cut = behind?.origin?.nodeId === busyHalls?.id ? tasks.cancelTask(behind.id) : null;
+    freeFull();
+    archive.hold = null;
+    await until(() => tasks.listTasks().every(t => t.kind !== 'find_photos' || t.status !== 'running'));
+    const unsaid = await photosOf(busyHalls);
+    ok('...nor does it say so once it was asked again, even if that search was stopped before it started', ahead?.started === true && cut?.ok === true && unsaid.state === 'none' && !unsaid.refusal, JSON.stringify({ ahead, cut, unsaid }).slice(0, 300));
+    await lookAgain(busyHalls);
+    await settle();
+    const again = await photosOf(busyHalls);
+    ok('...and once there is room the next search finds it and says nothing of it', again.state !== 'none' && again.photos.length > 0 && !again.refusal, JSON.stringify(again).slice(0, 300));
+    archive.later = {};
+}
 // The chooser fails for the only topic searched: the task says failed.
 choiceReply = null;
 reset20(busyHalls);
@@ -2368,6 +2410,42 @@ if (hasMarkCol && photos?.startPhotos) {
         && photoRows(askedTopic.id)[0]?.status === 'none' && photoRows(fullTopic.id).every(r => r.marks === '[]'),
         JSON.stringify({ busy: archive.busy, rows: [...photoRows(fullTopic.id), ...photoRows(askedTopic.id)].map(r => [r.subject, r.status, r.marks]) }));
     archive.busy = 0;
+
+    // The same, but one photo of the search asked for fits and the next does
+    // not: the photos left to that run and the one it kept are marked, and it
+    // still ends as failed.
+    db.prepare('UPDATE node_photos SET marks = NULL WHERE node_id = ?').run(fullTopic.id);
+    db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL, marks = NULL WHERE node_id = ?`).run(askedTopic.id);
+    // Not the file kept above: one the store holds takes no room.
+    ARCHIVE['Marked Linnet'] = [page(1, 'Marked linnet two.jpg', { w: 1210, h: 900 })];
+    ARCHIVE['Marked Twite'] = [page(1, 'Marked twite.jpg', { w: 1100, h: 900 })];
+    db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, status) VALUES (?, 1, 'Twite', 'Marked Twite', 'The head.', 'none')`).run(askedTopic.id);
+    db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, status) VALUES (?, 10, 'Siskin', 'Marked Siskin', 'The head.', 'none')`).run(besideTopic.id);
+    choiceReply = pickFirst(2);
+    // What the page of a topic never reached says once the search has stopped.
+    const unreached = new Set();
+    markReply = () => {
+        if (roomFor < 0) unreached.add(photos.topicPhotos(besideTopic.id).state);
+        return '{"marks": []}';
+    };
+    markHold = new Promise(r => { letGo = r; });
+    calls = [];
+    const third = photos.startPhotos(busy.id, { nodeIds: [fullTopic.id] });
+    await until(() => calls.some(c => c.kind === 'photo_marks'));
+    photos.startPhotos(busy.id, { nodeIds: [askedTopic.id, besideTopic.id] });
+    roomFor = 1;
+    markHold = null;
+    letGo();
+    await third.done;
+    await until(() => photoRows(fullTopic.id).every(r => r.marks != null), 15_000);
+    const fullTask = await settle();
+    roomFor = Infinity;
+    const askedRows = photoRows(askedTopic.id);
+    ok('...and when a photo of that search does not fit, they are marked all the same, with the one it kept, and it ends as failed',
+        fullTask?.status === 'error' && photoRows(fullTopic.id).every(r => r.marks === '[]')
+        && same(askedRows.map(r => r.status).sort(), ['found', 'none']) && askedRows.find(r => r.status === 'found')?.marks === '[]',
+        JSON.stringify({ task: fullTask?.status, rows: [...photoRows(fullTopic.id), ...askedRows].map(r => [r.subject, r.status, r.marks]) }));
+    ok('...while a topic it never reached is not said to be searched for any more', same([...unreached], ['found']), JSON.stringify([...unreached]));
 }
 
 // A model that answers no call at all is not asked about every photo.
