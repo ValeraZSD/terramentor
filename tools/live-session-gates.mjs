@@ -57,7 +57,7 @@
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1570,6 +1570,8 @@ section('9. the page: what it shares and sends');
     };
     const folders = [folder('a', 'one.db'), folder('a', 'other.db'), folder('b', 'one.db'), folder('a', 'one')];
     ok('no two libraries share a folder of session records', folders.every(Boolean) && new Set(folders.map(d => d.toLowerCase())).size === folders.length, folders.join(' '));
+    ok('and each is beside its own database, so a library moved with its folder keeps its records',
+        folders.every((d, i) => dirname(dirname(d)).toLowerCase() === join(scratch, ['a', 'a', 'b', 'a'][i]).toLowerCase()), folders.join(' '));
     ok('and all are under live-records, which no build or image takes', folders.every(d => /[\\/]live-records[\\/]/.test(d)), folders.join(' '));
 }
 

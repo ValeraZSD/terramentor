@@ -504,8 +504,8 @@ globalThis.fetch = realFetchForDialog;
     let release = null;
     const asked = [];
     // Modules loaded earlier may still send requests of their own; only asks
-    // about this block's items are counted.
-    const isAsk = (url) => /\/item-reports\?refs=fi%3A/.test(String(url));
+    // about this block's items (fi:7 to fi:10) are counted.
+    const isAsk = (url) => /\/item-reports\?refs=fi%3A(7|8|9|10)(&|%2C|$)/.test(String(url));
     const unrelated = () => new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } });
     const answer = (url, model) => {
         const refs = new URL(url, 'http://localhost/').searchParams.get('refs').split(',');
