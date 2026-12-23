@@ -38,8 +38,8 @@ import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { RATING_ORDER, RATING_STYLES as DIFFICULTY_CONFIG } from './flashcards/ratingStyles';
-import AnsweredCardsDialog from './flashcards/AnsweredCardsDialog';
-import { answeredCards, cardsRated, type SessionAnswer } from './flashcards/answeredCards';
+import SessionAnswers from './flashcards/SessionAnswers';
+import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
 import { ContentLang } from '../utils/contentLang';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import ReadAloudButton from './ui/ReadAloudButton';
@@ -238,9 +238,6 @@ function readyIn(at: number, now: number): string {
 const difficultyTone = (d: number): ChipTone => (d >= 3 ? 'hard' : d >= 2 ? 'medium' : 'easy');
 const difficultyLabel = (d: number): string => (d >= 3 ? k("Hard") : d >= 2 ? k("Medium") : k("Easy"));
 
-/** Four counts where four do not fit (15.5rem) stand two and two, not three and one. */
-const FOUR_OR_TWO = 'basis-[clamp(3.5rem,calc((15.5rem-100%)*99),calc(50%-0.25rem))]';
-
 /** A report keeps its card out of the session until the learner's edit settles it. */
 const holds = (report: ItemReport | null | undefined) => !!report && report.rewrite?.state !== 'edited';
 
@@ -289,8 +286,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      */
     const [answers, setAnswers] = useState<SessionAnswer[]>([]);
     const nextAnswer = useRef(0);
-    /** The answer whose cards are listed over the finish screen. */
-    const [listed, setListed] = useState<ReviewRating | null>(null);
 
     const queue = useReviewQueue(cards.length);
     // One entry per step taken, newest last — the same shape as the queue's own
@@ -659,7 +654,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         const reportedAt = (i: number) => holds(reports[flashcardRef(cards[i]) ?? '']);
         const reported = flagged.filter(reportedAt);
         const answered = answeredCards(answers, [...removed, ...passed, ...reported]);
-        const tiles = RATING_ORDER.map(rating => ({ rating, count: cardsRated(answered, rating).length })).filter(tile => tile.count > 0);
         // Three states reached this screen and only two messages existed, so
         // ending a session early with nothing reviewed announced "No cards due
         // - all flashcards are up to date", which is the one thing that is
@@ -710,26 +704,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         )}
                     </div>
 
-                    {answered.length > 0 && (
-                        <div>
-                            {/* Named: a card asked again can have two answers and is counted under
-                                both, so these can add up to more than the cards above. */}
-                            <p id="session-answers" className="mb-2 text-sm text-muted">{t("Your answers")}</p>
-                            <div role="group" aria-labelledby="session-answers" className="flex flex-wrap justify-center gap-2 sm:gap-3">
-                                {tiles.map(({ rating, count }) => {
-                                    const config = DIFFICULTY_CONFIG[rating];
-                                    return (
-                                        // Not while an undo is on its way: it leaves this screen for the card.
-                                        <button key={rating} type="button" data-lists={rating} aria-haspopup="dialog" onClick={() => { if (!writing.current) setListed(rating); }}
-                                            className={cx('flex-1 min-w-14 max-w-24 px-1 py-3 rounded-xl border can-hover:hover:brightness-95 active:brightness-90 [touch-action:manipulation]', tiles.length === 4 && FOUR_OR_TWO, config.border, config.tint, FOCUS_RING)}>
-                                            <span className={`block text-2xl font-bold ${config.color}`}>{count}</span>{' '}
-                                            <span className={`block text-xs font-medium ${config.color} mt-1`}>{t(config.label)}</span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
+                    <SessionAnswers answered={answered} cardAt={i => cards[i]} projectId={projectId} held={() => writing.current} />
 
                     {/* A mis-tap on the last card: with keys, Z takes it back
                         from here; without them this is the only way. It sits with
@@ -785,14 +760,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         )}
                     </div>
                 </div>
-                {listed && (
-                    <AnsweredCardsDialog
-                        rating={listed}
-                        rows={cardsRated(answered, listed).map(r => ({ card: cards[r.index], ratings: r.ratings }))}
-                        projectId={projectId}
-                        onClose={() => setListed(null)}
-                    />
-                )}
             </SessionSurface>
         );
     }

@@ -607,6 +607,34 @@ const finish = async (doc) => { for (let i = 0; i < 6 && !text(doc.body).include
     check('Escape goes back to the finish screen, and the keyboard to what opened the list', !doc.querySelector('[role="dialog"]') && text(doc.body).includes('Session complete') && doc.activeElement?.dataset.lists === doors[0], doc.activeElement?.outerHTML.slice(0, 80));
     m.unmount();
 }
+
+console.log('\n--- FlashcardView: a topic\'s run ends on the same lists ---');
+{
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    const over = () => text(doc.body).includes('You reviewed all');
+    const toTheEnd = async () => { for (let i = 0; i < 6 && !over(); i++) await rate('4'); };
+    await rate('1'); await rate('4');
+    await click(undoButton(doc));
+    // On screen with its answer open; Hard settles it, so Easy is for the other two.
+    await key('2'); await toTheEnd();
+    const counts = answersOn(doc);
+    check('each answer is counted once a card, without the one taken back', JSON.stringify(counts) === '{"Again":1,"Hard":1,"Easy":2}', JSON.stringify(counts));
+    await openList(doc, 'again');
+    const missed = listRows(doc);
+    check('the missed card is listed with every answer it got', missed.length === 1 && missed[0].front === 'Question 1' && missed[0].answers.includes('Again') && missed[0].answers.includes('Easy'), JSON.stringify(missed.map(r => [r.front, r.answers])));
+    await key('Escape');
+    await click(button(doc.body, 'Study again'));
+    await click(button(doc.body, 'Edit this card'));
+    await click(doc.querySelector('button[aria-label="Delete this card"]'));
+    await flush();
+    await toTheEnd();
+    const again = answersOn(doc);
+    check('a second run counts only itself, in its own words, without the card deleted in it', JSON.stringify(again) === '{"Knew it":2}', JSON.stringify(again));
+    m.unmount();
+}
 {
     // Pictures and sounds: both sides on screen at once, and several cards of them.
     reset();
