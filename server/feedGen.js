@@ -2248,6 +2248,8 @@ async function runBurst() {
                 // breathing "running" dot is worse than one reading 97%.
                 percent: Math.min(99, Math.round((buffer.ready / buffer.total) * 100)),
                 message: `${buffer.ready}/${buffer.total} lessons ready · ${target.title} — ${detail}`,
+                messageKey: '{{ready}} of {{total}} lessons ready. Now: “{{title}}”',
+                params: { ready: buffer.ready, total: buffer.total, title: target.title },
             });
 
             try {

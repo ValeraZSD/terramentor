@@ -417,7 +417,7 @@ async function runRecovery(documentId, { force }) {
                 if (!isLiveDoc(documentId)) { deleted = true; break; }
 
                 done++;
-                handle.update({ phase: 'recover', message: `Page ${p.page} of ${analysis.numPages}`, percent: Math.round((done / total) * 100) });
+                handle.update({ phase: 'recover', message: `Page ${p.page} of ${analysis.numPages}`, messageKey: 'Page {{page}} of {{total}}', params: { page: p.page, total: analysis.numPages }, percent: Math.round((done / total) * 100) });
 
                 let recovered = '';
                 let method = '';

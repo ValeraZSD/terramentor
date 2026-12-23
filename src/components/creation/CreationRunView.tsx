@@ -235,7 +235,7 @@ export default function CreationRunView() {
                             outline, so the steps below are not a scroll away.
                             Keyed on that, since Explain reads defaultOpen once. */}
                         {run.thinking && (
-                            <Explain key={hasOutline ? 'outlined' : 'planning'} summary={t("Model thinking")} defaultOpen={!hasOutline}>
+                            <Explain key={hasOutline ? 'outlined' : 'planning'} summary={t("Planning notes")} defaultOpen={!hasOutline}>
                                 <p className="whitespace-pre-wrap leading-relaxed">{run.thinking.trim()}</p>
                             </Explain>
                         )}

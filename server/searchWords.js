@@ -288,7 +288,7 @@ export async function runSearchWordsSweep({ model = wordsModel() } = {}) {
             handle.update({ progress: percent, percent });
         }
         if (abort.signal.aborted) handle.cancelled();
-        else if (unreachable >= MAX_CONSECUTIVE_FAILURES) handle.fail(keyed('The AI endpoint could not be reached'), lastError);
+        else if (unreachable >= MAX_CONSECUTIVE_FAILURES) handle.fail(keyed('The AI model could not be reached.'), lastError);
         else {
             handle.finish();
             // A full list may have left courses behind it.

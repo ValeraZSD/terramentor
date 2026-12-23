@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Gauge, History, ListChecks, Repeat } from 'lucide-react';
 import { api, EVIDENCE_CHANGED } from '../../api';
+import { barLine } from './barLine';
+import { levelLine } from './levelLine';
 import type { EstimateLevel, EvidenceRow, EvidenceTrail, ShakyQuestion } from '../../types';
 import { uiLocale } from '../../utils/locale';
 import { k } from '../../i18n';
@@ -79,34 +81,6 @@ function useDay() {
     }, [i18n.language]);
 }
 
-/** The line under the word: what the estimate rests on and what moves it. */
-function levelLine(t: (s: string, o?: Record<string, unknown>) => string, trail: EvidenceTrail, day: (iso: string) => string): string {
-    const deck = trail.projectKind === 'deck';
-    const { estimate } = trail;
-    switch (estimate.level) {
-        case 'none': return deck
-            ? t("Rate its cards and the app starts an estimate.")
-            : t("Answer a question on this topic and the app starts an estimate.");
-        case 'borrowed': return estimate.seed === 'transfer'
-            ? t("Borrowed from a course where you proved it. Your own answers here will replace it.")
-            : t("From your placement answers. Your own answers here will replace it.");
-        case 'proven': return estimate.byCheck
-            ? t("A passed mastery check proved it.")
-            : t("Your answers here cleared the bar.");
-        case 'fading': return estimate.lastEvidenceAt
-            ? t("Last answered {{date}}. A recall question will bring it back to your feed.", { date: day(estimate.lastEvidenceAt) })
-            : t("A recall question will bring it back to your feed.");
-        case 'practice': return deck
-            ? t("These are your own ratings of its cards, not a test.")
-            : t("Your cards and drills say you know it. A quiz or the mastery check proves it.");
-        case 'few': return t("A few more answers and the app can tell.");
-        case 'close': return deck
-            ? t("Keep rating its cards.")
-            : t("More right answers, or the mastery check, will prove it.");
-        case 'early': return t("Your answers so far say you are still learning it.");
-    }
-}
-
 /** The word, the number and the line: the same block on the panel and atop the dialog. */
 function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
     const { t } = useTranslation();
@@ -181,7 +155,7 @@ function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
                                 ? t("The app was {{pct}}% sure when you last answered it", { pct: pct(value) })
                                 : t("The app is {{pct}}% sure you know it", { pct: pct(value) })}
                         {/* The line goes with the bar: a fading topic has none and is already proven. */}
-                        {bar && !deck && <> · {t("{{bar}}% counts as proven", { bar: pct(trail.threshold) })}</>}
+                        {bar && !deck && <> · {barLine(t, trail)}</>}
                     </p>
                     {lifted && estimate.answersScore != null && (
                         <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">

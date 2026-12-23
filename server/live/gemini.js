@@ -21,7 +21,9 @@
 // connection pinned to the vetted address, as every other outbound call is.
 //
 // Events, in the engine-neutral vocabulary server/live/session.js reads:
-//   { type: 'link', up }                 the engine can (not) take input now
+//   { type: 'link', up, planned? }       the engine can (not) take input now; `planned` marks the
+//                                        swap to a new socket the adapter makes itself (going
+//                                        away, a new setup), which is no dropped link
 //   { type: 'audio', data }              the teacher's voice, base64 24 kHz PCM
 //   { type: 'said', text } / { type: 'heard', text }   transcript pieces
 //   { type: 'interrupted' } / { type: 'turn' }
@@ -166,7 +168,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     let setupTimer = null;
 
     const emit = (/** @type {any} */ e) => { try { onEvent(e); } catch (err) { console.error('[live] event handler failed:', /** @type {Error} */ (err)?.message); } };
-    const linkDown = () => { if (ready) { ready = false; emit({ type: 'link', up: false }); } };
+    const linkDown = (planned = false) => { if (ready) { ready = false; emit(planned ? { type: 'link', up: false, planned: true } : { type: 'link', up: false }); } };
     const clearSetupTimer = () => { if (setupTimer) { clearTimeout(setupTimer); setupTimer = null; } };
 
     /** @param {EngineError} [error] */
@@ -317,7 +319,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         if (wanted !== 'open') return;
         const old = ws;
         ws = null;
-        linkDown();
+        linkDown(true);
         clearSetupTimer();
         try { old?.close(1000, 'resuming'); } catch { }
         connect();

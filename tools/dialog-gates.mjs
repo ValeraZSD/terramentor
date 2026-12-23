@@ -1233,7 +1233,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const m = mountNode(h(surfaces.BulkGenerateModal, { projectId: 1, onClose() { } }));
         await settle();
         const dlg = () => dialogOf(BULK);
-        const capNote = () => /Capped at/.test(textOf(dlg()));
+        const capNote = () => /At most .+ topics at a time/.test(textOf(dlg()));
         const row = (n) => [...dlg().querySelectorAll('label')].find(l => l.textContent.includes(`Topic ${n}`))?.querySelector('input');
         const sectionBox = () => dlg().querySelector('input[aria-label^="Select every topic in"]');
         check('the opening selection of 3 topics under a cap of 2 says it is capped', capNote());

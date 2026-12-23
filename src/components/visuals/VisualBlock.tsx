@@ -12,9 +12,8 @@ import { textTwinFor, twinHasBody, type TextTwin } from './textTwin';
 import { useStore, themeKeyOf } from '../../store';
 import { api } from '../../api';
 import { copyText } from '../../utils/clipboard';
-import { repairPercent, progressCounter, type RepairProgress } from './repairProgress';
+import { repairPercent, type RepairProgress } from './repairProgress';
 import { useTranslation } from 'react-i18next';
-import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { Button, IconButton } from '../ui/Button';
 import { TextArea } from '../ui/Field';
 import { FOCUS_RING } from '../ui/vocabulary';
@@ -252,7 +251,6 @@ let blockSeq = 0;
 
 const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = false, autoBuild = autoRepair, onRepaired, surface, nodeId, messageId }: VisualBlockProps) => {
     const { t: tr, i18n } = useTranslation();
-    const num = useNumberFormat();
     const containerRef = useRef<HTMLDivElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
     // The toolbar folds Save, Code and Copy under "…" when its whole row does
@@ -1635,8 +1633,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                                 onClick={requestDraw}
                                 className="mt-1"
                                 title={kind === 'widget'
-                                    ? tr("One pass of your model builds this widget from its spec")
-                                    : tr("One pass of your model draws the {{noun}} from this description", { noun: undrawnNoun })}
+                                    ? tr("Your model builds this widget from its description")
+                                    : tr("Your model draws the {{noun}} from this description", { noun: undrawnNoun })}
                                 icon={<Brush size={14} aria-hidden="true" />}
                             >
                                 {undrawn.reason === 'failed' ? tr("Try again")
@@ -1662,18 +1660,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         ? <>
                             {feedbackSent ? tr("Rebuilding") : tr("Repairing")} {labelInSentence}…
                             {repairProgress && <span className="tabular-nums text-slate-500 dark:text-slate-300"> {repairPercent(repairProgress)}%</span>}
-                            {/* The percentage can legitimately sit still for a
-                                while near the knee, or while the model is still
-                                reasoning; a character count that keeps climbing
-                                is what says the request is alive, not hung. */}
-                            {repairProgress && progressCounter(repairProgress) && (
-                                <span className="tabular-nums text-slate-500 dark:text-slate-400"> · {progressCounter(repairProgress)}</span>
-                            )}
                         </>
                         : progressMsg
                             ? <span className="tabular-nums">{progressMsg}</span>
                             : live
-                                ? <>{tr("Generating {{label}}…", { label: labelInSentence })}{' '}<span className="tabular-nums text-slate-500 dark:text-slate-300">{tr("{{length}} chars", { count: code.length, length: num(code.length) })}</span></>
+                                ? tr("Generating {{label}}…", { label: labelInSentence })
                                 : tr("Rendering {{label}}…", { label: labelInSentence })}
                     {repairing && (
                         <Button size="sm" variant="quiet" onClick={cancelRepair} title={tr("Stop the AI fix")}>

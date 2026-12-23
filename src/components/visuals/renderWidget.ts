@@ -12,7 +12,6 @@ import { api } from '../../api';
 import { createAnswerClock } from '../../utils/answerClock';
 import { newAttemptId } from '../../utils/attemptId';
 import i18n from '../../i18n';
-import { num } from '../../utils/numberFormat';
 import { reportFrameActivity } from '../../utils/frameActivity';
 import { VisualUndrawnError, isUndrawnError, isConnectionFailure, declinedReason, waitsForPermission } from './resolveBrief';
 
@@ -227,8 +226,8 @@ function progressReporter(onProgress?: (message: string) => void, onBuildKey?: (
         } else if (evt.status === 'running') {
             onProgress(i18n.t("Building widget…"));
         }
-        if (typeof evt.thinking === 'number') onProgress(i18n.t("Designing the widget… {{chars}} chars of reasoning", { count: evt.thinking, chars: num(evt.thinking) }));
-        if (typeof evt.progress === 'number') onProgress(i18n.t("Building widget… {{chars}} chars", { count: evt.progress, chars: num(evt.progress) }));
+        if (typeof evt.thinking === 'number') onProgress(i18n.t("Designing the widget…"));
+        if (typeof evt.progress === 'number') onProgress(i18n.t("Building widget…"));
     };
 }
 
