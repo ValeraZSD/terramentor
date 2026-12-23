@@ -14,6 +14,10 @@ interface Props {
     isOpen: boolean;
     onClose: () => void;
     title: string;
+    /** A mark before the title and one quiet line under it: what the dialog
+     *  is about, when its title is one word (a rating, and how many cards). */
+    icon?: ReactNode;
+    note?: ReactNode;
     children: ReactNode;
     maxWidth?: string;
     className?: string;
@@ -50,7 +54,7 @@ interface Props {
     onBack?: () => void;
 }
 
-export default function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, closeButton = true, layer = 'z-50', onBack }: Props) {
+export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, closeButton = true, layer = 'z-50', onBack }: Props) {
     const { t } = useTranslation();
     // The dialog's name, focus, Tab containment, Escape (topmost only), the
     // counted scroll lock and the focus hand-back: `useDialogFocus`, shared with
@@ -90,6 +94,7 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth = 'ma
 
     if (!isOpen) return null;
 
+    const heading = <h2 id={titleId} className="min-w-0 break-words text-lg font-semibold text-slate-900 dark:text-white">{title}</h2>;
     return (
         <>
             <span ref={anchor} className="hidden" aria-hidden="true" />
@@ -116,7 +121,8 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth = 'ma
                                         className="-ms-1.5"
                                     />
                                 )}
-                                <h2 id={titleId} className="min-w-0 break-words text-lg font-semibold text-slate-900 dark:text-white">{title}</h2>
+                                {icon && <span aria-hidden="true" className="me-1 shrink-0">{icon}</span>}
+                                {note ? <div className="min-w-0">{heading}<p className="text-help text-muted">{note}</p></div> : heading}
                             </div>
                             {closable && closeButton && (
                                 <IconButton

@@ -82,6 +82,11 @@ export const probeRef = (probeId: number | null | undefined, index: number): str
 export const photoRef = (uuid: string | null | undefined): string | null =>
     uuid && isItemRef(`photo:${uuid}`) ? `photo:${uuid}` : null;
 
+/** A flashcard on a review screen. One made from a topic's photo is reported as that photo:
+ *  "wrong" is about the picture, which leaves practice with the card (server/itemReports.js). */
+export const flashcardRef = (card: { id: number; photo_uuid?: string | null } | null | undefined): string | null =>
+    photoRef(card?.photo_uuid) || cardRef(card?.id);
+
 export const drillRef = (nodeId: number | null | undefined, drillKey: string | null | undefined, itemKey: string): string | null => {
     const ref = `drill:${nodeId}:${drillKey}:${itemKey}`;
     return isItemRef(ref) ? ref : null;
