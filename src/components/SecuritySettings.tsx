@@ -5,6 +5,7 @@ import { api } from '../api';
 import { clientExtension } from '../clientExtension';
 import { copyText } from '../utils/clipboard';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../utils/settingTarget';
 import { Button, IconButton } from './ui/Button';
 import { PasswordInput, TextInput } from './ui/Field';
 import { cx, FIELD_SIZE } from './ui/vocabulary';
@@ -177,7 +178,7 @@ function PasswordSecurity() {
                 </div>
             )}
 
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
+            <div id={settingTargetId('password')} className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
                 {!authEnabled ? (
                     <Block
                         title={t("Set a password")}
@@ -229,6 +230,7 @@ function PasswordSecurity() {
                         </Block>
 
                         <Block
+                            id={settingTargetId('api-key')}
                             title={<span className="flex items-center gap-2"><KeyRound className="w-4 h-4" aria-hidden="true" /> {t("API key")}</span>}
                             hint={<>{t("For scripts and bots. Send it as")}{' '}<code className="px-1 rounded bg-slate-100 dark:bg-slate-700">Authorization: Bearer &lt;key&gt;</code>.</>}
                         >
@@ -291,9 +293,9 @@ function PasswordSecurity() {
 }
 
 /** One job on the card: its name, one line on what it does, then the controls. */
-function Block({ title, hint, children }: { title: ReactNode; hint: ReactNode; children: ReactNode }) {
+function Block({ id, title, hint, children }: { id?: string; title: ReactNode; hint: ReactNode; children: ReactNode }) {
     return (
-        <div className="p-4">
+        <div id={id} className="p-4">
             <p className="font-medium text-slate-900 dark:text-white">{title}</p>
             <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{hint}</p>
             <div className="mt-3">{children}</div>
