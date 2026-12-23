@@ -1147,7 +1147,7 @@ scenario('a lesson, a review and a mastery check in the app, from a cold start w
     c.check('…and once it is passed, nothing says that it is still to be proven', await until(async () => await ending() === 'Topic completed: your answers prove you know it.', 10_000), await ending());
 
     const again = await p.coldStart(`/project/${mine.id}/outline/${mine.topic}`, mine.title);
-    const status = () => p.tab.run(() => [...document.querySelectorAll('button[aria-pressed="true"]')].map((b) => b.getAttribute('aria-label') ?? '').filter((w) => /^(Completed|Not started|In progress|Skipped)/.test(w)));
+    const status = () => p.tab.run(() => [...document.querySelectorAll('[aria-labelledby~="topic-status-label"]')].map((e) => (e.selectedOptions?.[0]?.textContent ?? e.innerText).trim()));
     c.check(`killed and started again: the topic is completed (${again} ms)`, await until(async () => same(await status(), ['Completed']), 15_000), [await status(), await p.tab.run(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 900))]);
     c.check('…and all of it still waits', same(await answersWaiting(p), waiting), await answersWaiting(p));
 
