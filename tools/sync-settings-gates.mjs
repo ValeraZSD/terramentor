@@ -18,7 +18,8 @@
 //   - a refusal at the click and a hand-over that came back empty say why;
 //   - turning it off asks first, and only "Turn off" disconnects;
 //   - counts read as English, "1 course", "3 courses";
-//   - the kept list shows each item and Dismiss forgets it;
+//   - the kept list shows each item, Dismiss forgets it, and Restore is there
+//     only where it works; elsewhere the item says why;
 //   - the section is listed only where it can be used or has something to show;
 //   - the server's own /connect page refuses an incomplete or non-local link,
 //     sends Connect to the offer and the browser on to the computer, and
@@ -121,7 +122,7 @@ async function show(what, routes, url = 'http://localhost/settings#sync', layout
         const method = String(init.method || 'GET').toUpperCase();
         let body = null;
         try { body = init.body ? JSON.parse(init.body) : null; } catch { body = init.body; }
-        calls.push({ method, path, body });
+        calls.push({ method, path, body, query: new URL(String(u), 'http://localhost').search });
         let a = routes[`${method} ${path}`];
         if (typeof a === 'function') a = await a({ method, path, body });
         if (a === undefined) return new Response(JSON.stringify({ error: 'no route' }), { status: 404, headers: { 'content-type': 'application/json' } });
@@ -516,7 +517,7 @@ if (bundle) {
         const s = await show('sync', { [STATE]: on({ kept: 1 }), 'GET /api/sync-client/kept': { kept } });
         await s.press(s.sw());
         check('the dialog says the kept list is deleted, and what to do first',
-            (s.dialog()?.textContent ?? '').includes('What is listed under Kept on this computer is deleted too. Copy what you need into your course first.'), s.dialog()?.textContent);
+            (s.dialog()?.textContent ?? '').includes('What is listed under Kept on this computer is deleted too. Restore or copy what you need first.'), s.dialog()?.textContent);
         s.close();
     }
 
@@ -747,8 +748,8 @@ if (bundle) {
     section('the kept list');
     {
         const kept = [
-            { id: 7, table: 'flashcards', group: null, reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00Z', title: 'Photosynthesis', fields: [{ column: 'front', text: 'What makes ATP?' }] },
-            { id: 8, table: 'nodes', group: null, reason: 'gone', detail: null, keptAt: '2026-12-20T09:05:00Z', title: null, fields: [] },
+            { id: 7, table: 'flashcards', group: null, reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00Z', title: 'Photosynthesis', fields: [{ column: 'front', text: 'What makes ATP?' }], restore: 'ready' },
+            { id: 8, table: 'nodes', group: null, reason: 'gone', detail: null, keptAt: '2026-12-20T09:05:00Z', title: null, fields: [], restore: 'no_text' },
         ];
         const routes = {
             [STATE]: on({ kept: 2 }),
@@ -757,9 +758,9 @@ if (bundle) {
         };
         const s = await show('sync', routes);
         check('a list headed "Kept on this computer"', /Kept on this computer/.test(s.text()));
-        // "Versions your account did not take" lost every reader, and none knew where to copy to.
-        check('it says what the list holds and what Dismiss does',
-            s.text().includes('Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.'), s.text());
+        // "Versions your account did not take" lost every reader.
+        check('it says what the list holds and what each press does',
+            s.text().includes('Text that did not go online or was replaced, kept here so nothing is lost. Restore puts it back into your course, and the text it replaces moves to this list. Dismiss takes an item off this list; nothing else changes.'), s.text());
         check('each item says what it is and why', /Photosynthesis/.test(s.text()) && /Changed on another device at the same time/.test(s.text())
             && /Its course or topic was deleted on another device/.test(s.text()), s.text());
         // An item with no text of its own is headed by its kind ("Topic"); the line
@@ -782,7 +783,8 @@ if (bundle) {
         routes[STATE] = on({ kept: 1 });
         routes['GET /api/sync-client/kept'] = { kept: [kept[1]] };
         if (dismiss[0]) await s.press(dismiss[0]);
-        check('Dismiss forgets that item on the computer', s.sent('DELETE', '/api/sync-client/kept/7').length === 1);
+        check('Dismiss forgets that item on the computer, named by its number and its time', s.sent('DELETE', '/api/sync-client/kept/7').length === 1
+            && s.sent('DELETE', '/api/sync-client/kept/7')[0].query === '?at=2026-12-20T09%3A00%3A00Z', JSON.stringify(s.sent('DELETE', '/api/sync-client/kept/7')));
         check('…and it leaves the list', !/Photosynthesis/.test(s.text()), s.text());
         // The computer numbers kept versions again from the highest left: a
         // new one can take the number an item had when it was dismissed.
@@ -805,6 +807,58 @@ if (bundle) {
         const e = await show('sync', { [STATE]: on({ kept: 0 }), 'GET /api/sync-client/kept': { kept: [] } });
         check('nothing kept: no list', !/Kept on this computer/.test(e.text()));
         e.close();
+    }
+
+    section('Restore on a kept item');
+    {
+        const item = (id, title, restore, more) => ({ id, table: 'nodes', group: 'row', reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00.000Z', title, fields: [{ column: 'description', text: `text of ${title}` }], restore, ...more });
+        const labels = (s, word) => s.q('button').filter(b => b.textContent.trim() === word);
+        const one = 'POST /api/sync-client/kept/1/restore';
+        const routes = { [STATE]: on({ kept: 2 }), 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready'), item(2, 'Enzymes', 'ready')] } };
+        const s = await show('sync', routes);
+        check('a Restore per item, each named by its item', labels(s, 'Restore').map(b => b.getAttribute('aria-label')).join('|') === 'Restore: Cells|Restore: Enzymes');
+        // Busy until the computer has answered and the list is read again.
+        let answer;
+        routes[one] = () => new Promise(r => { answer = r; });
+        await s.press(labels(s, 'Restore')[0]);
+        check('while it runs: that one is busy, and no other press is open',
+            labels(s, 'Restore')[0]?.getAttribute('aria-busy') === 'true' && [...labels(s, 'Restore'), ...labels(s, 'Dismiss')].every(b => b.disabled));
+        // The count is the same after it: one item went, the text it replaced came.
+        routes['GET /api/sync-client/kept'] = { kept: [item(3, 'Cells', 'ready', { reason: 'replaced' }), item(2, 'Enzymes', 'ready')] };
+        await s.w.__gate.act(async () => { answer({ ok: true, table: 'nodes', made: false, replaced: true }); await settle(s.w); });
+        const sent = s.sent('POST', '/api/sync-client/kept/1/restore');
+        check('it was sent once, with the time that names it', sent.length === 1 && sent[0].body?.keptAt === '2026-12-20T09:00:00.000Z', JSON.stringify(sent));
+        check('done: the text it replaced is on the list, though the count did not change', s.text().includes('Replaced when you restored another version'), s.text());
+        check('…it says what came back', s.w.__gate.toasts().some(m => m === 'Restored “Cells”'), JSON.stringify(s.w.__gate.toasts()));
+        check('…and the presses are open again', labels(s, 'Restore').length === 2 && labels(s, 'Restore').every(b => !b.disabled));
+        // Failed: nothing leaves the list.
+        routes['POST /api/sync-client/kept/3/restore'] = { status: 500, body: { error: 'disk full' } };
+        await s.press(labels(s, 'Restore')[0]);
+        check('a Restore that failed leaves the item and says so', labels(s, 'Restore').length === 2 && s.w.__gate.toasts().some(m => m.includes('That did not go through')), JSON.stringify(s.w.__gate.toasts()));
+        // Dismissed in another window meanwhile.
+        routes['POST /api/sync-client/kept/3/restore'] = { ok: false, why: 'not_listed' };
+        routes['GET /api/sync-client/kept'] = { kept: [item(2, 'Enzymes', 'ready')] };
+        await s.press(labels(s, 'Restore')[0]);
+        check('an item no longer there: said, and the list is read again', s.w.__gate.toasts().some(m => m === 'This item is no longer on the list.') && labels(s, 'Restore').length === 1, JSON.stringify(s.w.__gate.toasts()));
+        s.close();
+
+        const why = {
+            same: 'Your course already has this text.', deleted: 'This is in Recently deleted. Put it back from there first.',
+            topic_first: 'Its topic is on this list too. Restore the topic first.',
+            no_place: 'The course or topic it belongs to is gone. Copy the text if you need it.',
+            clock: 'Set the right date and time on this computer, then sync. After that you can restore this.',
+            by_hand: 'This cannot be put back from here. Copy the text if you need it.',
+        };
+        const all = { kept: Object.keys(why).map((r, i) => item(i + 1, `Item ${r}`, r)) };
+        const n = await show('sync', { [STATE]: on({ kept: 6 }), 'GET /api/sync-client/kept': all });
+        check('where it cannot work there is no Restore, and the item says why', labels(n, 'Restore').length === 0 && Object.values(why).every(x => n.text().includes(x)), n.text());
+        check('…nor does the list speak of one', !n.text().includes('Restore puts it back'), n.text());
+        n.close();
+        // A phone that reads this library: the presses are the computer's.
+        const p = await show('sync', { [STATE]: { ...on({ kept: 1 }), onComputer: false, mayPress: false }, 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready')] } });
+        check('a device that may not press reads the text and sees no press, nor a word about one', p.text().includes('text of Cells') && labels(p, 'Restore').length + labels(p, 'Dismiss').length === 0
+            && !p.text().includes('Restore puts it back') && !p.text().includes('Dismiss takes'), p.text());
+        p.close();
     }
 
     section('the state is read again after a first read that failed');

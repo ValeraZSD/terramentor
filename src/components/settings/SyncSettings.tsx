@@ -18,7 +18,9 @@ import ProgressBar from '../ui/ProgressBar';
 import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
-import type { SyncBeginRefusal, SyncKeptItem, SyncLibraryCounts, SyncState } from '../../types';
+import { StateRow } from './SettingsParts';
+import SyncKeptList from './SyncKeptList';
+import type { SyncBeginRefusal, SyncLibraryCounts, SyncState } from '../../types';
 
 /**
  * Settings → Account & sync: this library online, in the person's account,
@@ -237,7 +239,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                 {state.backup && <BackupRow backup={state.backup} locale={locale} onComputer={state.onComputer} />}
             </SettingGroup>
 
-            {connected && (state.kept ?? 0) > 0 && <KeptList active={active} press={press} count={state.kept ?? 0} locale={locale} />}
+            {connected && (state.kept ?? 0) > 0 && <SyncKeptList active={active} press={press} count={state.kept ?? 0} locale={locale} />}
 
             <Modal
                 isOpen={asking}
@@ -269,7 +271,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                         <p>{t("This computer keeps what it holds now, and so does your account at {{host}}. Anything not synced yet stays on one side only. Changes stop going between them.", { host })}</p>
                     )}
                     {/* Turning off drops the kept list with every sync table (server/syncChanges.js disableSync). */}
-                    {(state.kept ?? 0) > 0 && <p>{t("What is listed under Kept on this computer is deleted too. Copy what you need into your course first.")}</p>}
+                    {(state.kept ?? 0) > 0 && <p>{t("What is listed under Kept on this computer is deleted too. Restore or copy what you need first.")}</p>}
                     <p>{t("If you turn sync on again later, you choose which of the two libraries to keep.")}</p>
                 </div>
             </Modal>
@@ -331,19 +333,6 @@ function phoneCanReach(url: string): boolean {
 function EarlyAccess() {
     const { t } = useTranslation();
     return <span className="rounded-full bg-fill px-2 py-0.5 text-caption font-medium text-secondary">{t("Early access")}</span>;
-}
-
-/** A row that says what is happening now, with the spinner when it is under way. */
-function StateRow({ label, detail, busy = false }: { label: string; detail?: React.ReactNode; busy?: boolean }) {
-    return (
-        <div className="flex items-start gap-3 px-4 py-3" role="status">
-            {busy && <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-accent-fg motion-off:animate-none" aria-hidden="true" />}
-            <div className="min-w-0">
-                <p className="font-medium text-strong">{label}</p>
-                {detail && <div className="mt-0.5 text-help text-muted">{detail}</div>}
-            </div>
-        </div>
-    );
 }
 
 // Keyed by the server's reason codes, quoted: `offline` and `refused` are also
@@ -726,97 +715,6 @@ function BackupRow({ backup, locale, onComputer }: { backup: { file: string; at:
     );
 }
 
-const TABLE_WORD: Record<string, string> = {
-    projects: k("Course"), nodes: k("Topic"), flashcards: k("Card"), quizzes: k("Quiz"), documents: k("Document"),
-    lessons: k("Lesson"), resources: k("Resource"), settings: k("Setting"), exam_papers: k("Exam paper"), node_photos: k("Photo"),
-};
-/** A kept field under the name its editor gives it (server/syncDriver.js `WRITTEN_COLUMNS`). */
-const FIELD_WORD: Record<string, string> = {
-    // A card's two sides as its editor names them: "Back" is the word of a Back button in most languages.
-    name: k("Title"), title: k("Title"), part_title: k("Title"), front: k("Question"), back: k("Answer"),
-    description: k("Description"), summary: k("Summary"), notes: k("My notes"), content: k("Text"), url: k("Link"),
-};
-const KEPT_REASON: Record<string, string> = {
-    conflict: k("Changed on another device at the same time"),
-    gone: k("Its course or topic was deleted on another device"),
-    too_large: k("Too large to sync"),
-    too_far_ahead: k("Saved while this computer's clock was ahead"),
-};
-
-/** Versions the account did not take, kept here so nothing is lost. */
-function KeptList({ active, press, count, locale }: { active: boolean; press: boolean; count: number; locale: string }) {
-    const { t } = useTranslation();
-    const addToast = useStore(s => s.addToast);
-    const [items, setItems] = useState<SyncKeptItem[] | null>(null);
-    // A list that did not load is not an empty list: the section stays, with Try again.
-    const [failed, setFailed] = useState(false);
-    const [attempt, setAttempt] = useState(0);
-    // Only dismissals still on their way: a later version can take a freed id.
-    const [gone, setGone] = useState<Set<number>>(new Set());
-    useEffect(() => {
-        if (!active) return;
-        let live = true;
-        api.getSyncKept()
-            .then(r => { if (live) { setItems(r.kept); setFailed(false); } })
-            .catch(() => { if (live) setFailed(true); });
-        return () => { live = false; };
-    }, [active, count, attempt]);
-    const shown = (items ?? []).filter(i => !gone.has(i.id));
-    if (!failed && items && shown.length === 0) return null;
-    const dismiss = async (id: number) => {
-        setGone(s => new Set(s).add(id));
-        let done = false;
-        try { await api.forgetSyncKept(id); done = true; } catch { addToast('error', t("That did not go through. Try again.")); }
-        if (done) setItems(list => list?.filter(i => i.id !== id) ?? list);
-        setGone(s => { const n = new Set(s); n.delete(id); return n; });
-        void refreshSyncState();
-    };
-    return (
-        <SettingGroup
-            title={t("Kept on this computer")}
-            // It explains the items and their Dismiss: not said over a list that is not there.
-            intro={shown.length > 0 && t("Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.")}
-        >
-                {items === null && !failed && <StateRow busy label={t("Loading…")} />}
-                {failed && (
-                    <SettingRow
-                        label={t("Could not load this list")}
-                        control={<Button onClick={() => setAttempt(n => n + 1)}>{t("Try again")}</Button>}
-                    />
-                )}
-                {shown.map(item => {
-                    const kind = t(TABLE_WORD[item.table] ?? k("Item"));
-                    // With no text of its own the kind heads the item; the line under it
-                    // does not say it again.
-                    const why = [item.title ? kind : null, t(KEPT_REASON[item.reason] ?? k("Not accepted by the server")), day(item.keptAt, locale)];
-                    return (
-                        <SettingRow
-                            key={item.id}
-                            label={item.title ?? kind}
-                            alignTop
-                            detail={<>
-                                <p>{why.filter(Boolean).join(' · ')}</p>
-                                {item.fields.length > 0 && (
-                                    <Explain summary={t("Show what was kept")} className="mt-1">
-                                        <dl className="space-y-2">
-                                            {item.fields.map(f => (
-                                                <div key={f.column}>
-                                                    <dt className="text-caption font-medium text-muted">{t(FIELD_WORD[f.column] ?? k("Text"))}</dt>
-                                                    <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.text}</dd>
-                                                </div>
-                                            ))}
-                                        </dl>
-                                    </Explain>
-                                )}
-                            </>}
-                            control={press ? <Button size="sm" onClick={() => void dismiss(item.id)}>{t("Dismiss")}</Button> : null}
-                        />
-                    );
-                })}
-        </SettingGroup>
-    );
-}
-
 // ---- words for times and sizes -------------------------------------------------------
 
 function hostOf(address: string): string | null {
@@ -838,7 +736,6 @@ function ago(at: number, locale: string, t: (key: string) => string): string {
 }
 
 const clock = (at: number, locale: string) => new Date(at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
-const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** 42.5 MB, 1.2 GB: decimal units, as the account's storage is counted. */
 function bytes(n: number, locale: string): string {

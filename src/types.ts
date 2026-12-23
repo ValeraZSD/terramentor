@@ -3118,7 +3118,16 @@ export interface SyncKeptItem {
     keptAt: string;
     title: string | null;
     fields: { column: string; text: string }[];
+    /** What Restore can do with it now (server/syncRestore.js). */
+    restore?: SyncRestoreState;
 }
+
+export type SyncRestoreState = 'ready' | 'same' | 'deleted' | 'topic_first' | 'no_place' | 'clock' | 'by_hand' | 'no_text';
+
+/** `made`: the row was gone and is made again; `replaced`: the text it took the place of is on the list now. */
+export type SyncRestoreResult =
+    | { ok: true; table: string; made: boolean; replaced: boolean }
+    | { ok: false; why: Exclude<SyncRestoreState, 'ready'> | 'not_listed' };
 
 /**
  * A QR code's address, or why there is none: `url` null and `tailscale` true
