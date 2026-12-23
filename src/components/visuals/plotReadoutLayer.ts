@@ -1,8 +1,13 @@
 /**
  * A function graph's key and readouts (PlotReadoutPanel.tsx), mounted under the
- * graph, and the marks its answers put on the graph: a dashed guide at the
- * typed x and y, a dot where each answer is, the tangent at x and the area
- * between two x values shaded down to the x axis.
+ * graph, and the marks its answers put on the graph: a line at each value asked
+ * about, a dot where each answer is, the tangent at x and the area between two
+ * x values shaded down to the x axis.
+ *
+ * Each line is also how its value is moved: a mouse drags the line anywhere
+ * along it, a finger its knob at the plot's edge (the rest of the line stays
+ * the page's to scroll, plotGestures.ts). The line stops at round numbers and
+ * is caught by a named point beside it, whose exact coordinate it takes.
  *
  * The marks are the screen's, never the lesson's: a saved picture leaves them
  * out (SCREEN_ONLY_ATTR), as it leaves out the key points. They follow a pan
@@ -15,8 +20,9 @@ import { createRoot } from 'react-dom/client';
 import type { VisualPalette } from './palette';
 import type { PlotEvaluator } from './plotDomain';
 import type { KeyPointChart } from './plotKeyPointLayer';
-import PlotReadoutPanel, { type ReadoutController, type ReadoutMarks } from './PlotReadoutPanel';
+import PlotReadoutPanel, { NO_MARKS, type ReadoutController, type ReadoutField, type ReadoutMarks } from './PlotReadoutPanel';
 import { keyCurves } from './plotReadouts';
+import { dragValue } from './plotReadoutSteps';
 import { SCREEN_ONLY_ATTR } from './svgFrames';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -26,13 +32,23 @@ const SETTLE_MS = 120;
 const TANGENT_HALF = 0.22;
 /** A coordinate far past the plot is drawn at this many pixels, which the clip hides. */
 const FAR_PX = 1e4;
-/** The fields a redraw puts the typing back into (PlotReadoutPanel's names). */
+/** Which of the panel's controls had the focus, for a redraw to give it back: the same question draws the same ones. */
 const FOCUS_KEEP = 'plot-readouts-focus';
 /** Pixels between an area's hatch lines, and each area's angle in turn. */
 const HATCH_GAP = 7;
 const HATCH_ANGLES = [45, -45, 90, 15, -75, 0];
 /** A curve this close to its tangent along the drawn length is straight there. */
 const HUG_PX = 1.5;
+/** The knob a line is dragged by, and how far round it a press still takes it: a mouse, a fingertip (44px across). */
+const KNOB_PX = 6.5;
+const GRAB_MOUSE_PX = 12;
+const GRAB_TOUCH_PX = 22;
+/** How far either side of a line a mouse takes hold of it. */
+const LINE_GRAB_PX = 6;
+/** A press that moved less than this was a click, which the key points may still pin. */
+const DRAG_SLOP_PX = 3;
+/** Answers of Find x past this many are not led down to the axis one by one. */
+const DROP_LINES = 4;
 /** Pattern ids are page-wide: each layer has its own. */
 let layers = 0;
 
@@ -47,9 +63,11 @@ export interface ReadoutLayerOptions {
     keep?: Map<string, unknown>;
     /** Told each time the dots change, so a hover, tap or arrow key can name them as it names the key points. */
     onDots?: (dots: ReadoutMarks['dots']) => void;
+    /** The graph's named points now, which a dragged line is caught by. */
+    namedPoints?: () => { x: number; y: number }[];
 }
 
-export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots }: ReadoutLayerOptions): () => void {
+export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots, namedPoints }: ReadoutLayerOptions): () => void {
     const curves = keyCurves(data);
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
@@ -74,7 +92,19 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
 
     const isLog = (s: unknown) => typeof (s as { base?: unknown }).base === 'function';
     const hatchId = `vb-readout-hatch-${++layers}`;
-    let marks: ReadoutMarks = { x: null, y: null, dots: [], tangents: [], areas: [] };
+    let marks: ReadoutMarks = NO_MARKS;
+    // The handles stay the same elements while their lines are redrawn, or a
+    // drag would lose the element that holds the pointer.
+    const grips = document.createElementNS(SVG_NS, 'g');
+    grips.setAttribute('class', 'vb-readout-grips');
+    grips.setAttribute('aria-hidden', 'true');
+    grips.setAttribute(SCREEN_ONLY_ATTR, '');
+    canvas.appendChild(grips);
+    // The line is held by a mouse alone; under a finger it is not there, so a
+    // pinch or a swipe that starts on it is the graph's or the page's.
+    const byMouse = (e: PointerEvent) => grips.classList.toggle('by-mouse', e.pointerType === 'mouse');
+    svg.addEventListener('pointermove', byMouse, true);
+    svg.addEventListener('pointerdown', byMouse, true);
 
     const node = (name: string, attrs: Record<string, string | number>) => {
         const n = document.createElementNS(SVG_NS, name);
@@ -145,11 +175,12 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
             if (Math.min(a.a, a.b) >= x0) under.appendChild(node('line', { class: 'vb-readout-edge', x1: first, x2: first, y1: base, y2: firstY, stroke: a.color }));
             if (Math.max(a.a, a.b) <= x1) under.appendChild(node('line', { class: 'vb-readout-edge', x1: last, x2: last, y1: base, y2: lastY, stroke: a.color }));
         });
-        if (marks.x !== null && marks.x >= x0 && marks.x <= x1) {
-            under.appendChild(node('line', { class: 'vb-keypoint-guide', x1: xs(marks.x), x2: xs(marks.x), y1: top, y2: bottom }));
-        }
-        if (marks.y !== null && marks.y >= y0 && marks.y <= y1) {
-            under.appendChild(node('line', { class: 'vb-keypoint-guide', x1: left, x2: right, y1: ys(marks.y), y2: ys(marks.y) }));
+        for (const g of marks.guides) {
+            const [lo, hi] = g.axis === 'x' ? [x0, x1] : [y0, y1];
+            if (g.at < lo || g.at > hi) continue;
+            under.appendChild(node('line', g.axis === 'x'
+                ? { class: 'vb-readout-guide', x1: xs(g.at), x2: xs(g.at), y1: top, y2: bottom }
+                : { class: 'vb-readout-guide', x1: left, x2: right, y1: ys(g.at), y2: ys(g.at) }));
         }
         for (const t of marks.tangents) {
             // The direction the curve takes on screen at the point, drawn a
@@ -170,12 +201,165 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
                 stroke: t.color,
             }));
         }
-        for (const d of marks.dots) {
-            if (d.x < x0 || d.x > x1 || d.y < y0 || d.y > y1) continue;
+        const dots = marks.dots.filter(d => d.x >= x0 && d.x <= x1 && d.y >= y0 && d.y <= y1);
+        // Where a level is reached is read on the x axis: a dashed line down
+        // to it from each dot, while they are few enough to follow.
+        if (dots.length <= DROP_LINES && marks.guides.some(g => g.axis === 'y')) {
+            const axisY = ys(chart.options?.xAxis?.position === 'sticky' ? Math.min(y1, Math.max(y0, 0)) : y0);
+            for (const d of dots) under.appendChild(node('line', { class: 'vb-keypoint-guide', x1: xs(d.x), x2: xs(d.x), y1: ys(d.y), y2: axisY }));
+        }
+        for (const d of dots) {
             over.appendChild(node('circle', {
                 class: 'vb-keypoint-dot', cx: xs(d.x), cy: ys(d.y), r: 4.5, fill: d.color, stroke: palette.bg,
             }));
         }
+        placeGrips(x0, x1, y0, y1, left, right, top, bottom);
+    };
+
+    interface Grip { g: SVGElement; line: SVGElement; grab: SVGElement; knob: SVGElement; axis: 'x' | 'y' }
+    const gripOf = new Map<ReadoutField, Grip>();
+    let onDragged: Parameters<ReadoutController['onDrag']>[0] = null;
+    let held: { field: ReadoutField; pointer: number; from: number; moved: boolean; at: number } | null = null;
+    let onDragStart: ((field: ReadoutField) => void) | null = null;
+    let frame = 0;
+
+    const placeGrips = (x0: number, x1: number, y0: number, y1: number, left: number, right: number, top: number, bottom: number) => {
+        for (const [field, grip] of gripOf) if (!marks.guides.some(g => g.field === field)) {
+            // Another question chosen mid-drag: the drag ends with its line.
+            if (held?.field === field) letGo();
+            grip.g.remove();
+            gripOf.delete(field);
+        }
+        for (const { field, axis, at } of marks.guides) {
+            const grip = gripOf.get(field) ?? makeGrip(field, axis);
+            const [lo, hi] = axis === 'x' ? [x0, x1] : [y0, y1];
+            // A value past the window keeps its knob, at the edge it is past:
+            // there is always something to drag it back by.
+            const off = at < lo || at > hi;
+            grip.g.classList.toggle('is-past', off);
+            grip.line.setAttribute('display', off ? 'none' : 'inline');
+            const shown = Math.min(hi, Math.max(lo, at));
+            // The knob on the edge away from the scale, so neither it nor the
+            // finger on it hides the number the line points at.
+            const [cx, cy] = axis === 'x' ? [chart.meta.xScale(shown), top] : [right, chart.meta.yScale(shown)];
+            const ends = axis === 'x' ? [cx, cx, top, bottom] : [left, right, cy, cy];
+            ['x1', 'x2', 'y1', 'y2'].forEach((a, k) => grip.line.setAttribute(a, String(ends[k])));
+            grip.grab.setAttribute('cx', String(cx));
+            grip.grab.setAttribute('cy', String(cy));
+            grip.knob.setAttribute('transform', `translate(${cx},${cy})`);
+        }
+    };
+
+    const makeGrip = (field: ReadoutField, axis: 'x' | 'y'): Grip => {
+        const cursor = axis === 'x' ? 'ew-resize' : 'ns-resize';
+        const g = node('g', { 'data-grip': field });
+        g.setAttribute('style', `cursor:${cursor}`);
+        // A press beside the line is the line's: transparent strokes and discs
+        // take it. The page keeps a finger's scroll along the line itself.
+        const line = node('line', { stroke: 'transparent', 'stroke-width': LINE_GRAB_PX * 2, class: 'vb-readout-line' });
+        const grab = node('circle', { r: GRAB_MOUSE_PX, fill: 'transparent', style: `pointer-events:all;touch-action:${axis === 'x' ? 'pan-y' : 'none'}` });
+        if (window.matchMedia?.('(any-pointer: coarse)').matches) grab.setAttribute('r', String(GRAB_TOUCH_PX));
+        // The knob with an arrowhead each way it goes.
+        const knob = node('g', { style: 'pointer-events:none' });
+        const arrow = `M${KNOB_PX + 4},-3.5L${KNOB_PX + 8},0L${KNOB_PX + 4},3.5Z`;
+        for (const turn of axis === 'x' ? [0, 180] : [90, 270]) knob.appendChild(node('path', { class: 'vb-readout-arrow', d: arrow, transform: `rotate(${turn})`, fill: palette.fg }));
+        knob.appendChild(node('circle', { class: 'vb-readout-knob', r: KNOB_PX, fill: palette.bg, stroke: palette.fg }));
+        g.append(line, grab, knob);
+        grips.appendChild(g);
+        // `touch-action` alone does not hold a finger here: the browser still took
+        // the drag for a scroll after a few pixels and cancelled the pointer.
+        grab.addEventListener('touchstart', (e: TouchEvent) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+        g.addEventListener('pointerdown', e => take(e, field, axis, e.target === line));
+        g.addEventListener('pointermove', move);
+        g.addEventListener('pointerup', release);
+        g.addEventListener('pointercancel', cancel);
+        g.addEventListener('lostpointercapture', e => { if ((e as PointerEvent).pointerId === held?.pointer) letGo(); });
+        // A zoom that starts over the line is still the graph's, not the page's.
+        g.addEventListener('wheel', (e: WheelEvent) => {
+            if (!e.ctrlKey && !e.metaKey) return;
+            const surface = canvas.querySelector('rect.zoom-and-drag');
+            if (!surface) return;
+            e.preventDefault();
+            surface.dispatchEvent(new WheelEvent('wheel', e));
+        }, { passive: false });
+        const grip = { g, line, grab, knob, axis };
+        gripOf.set(field, grip);
+        return grip;
+    };
+
+    /** The pointer's place along the axis, in the plot's own pixels. */
+    const along = (e: PointerEvent, axis: 'x' | 'y') => {
+        const m = canvas.getScreenCTM();
+        if (!m) return 0;
+        const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+        return axis === 'x' ? p.x : p.y;
+    };
+    const scaleOf = (axis: 'x' | 'y') => (axis === 'x' ? chart.meta.xScale : chart.meta.yScale);
+    const take = (e: PointerEvent, field: ReadoutField, axis: 'x' | 'y', onLine: boolean) => {
+        if (!e.isPrimary || e.button !== 0 || held || (onLine && e.pointerType !== 'mouse')) return;
+        const guide = marks.guides.find(g => g.field === field);
+        if (!guide) return;
+        // No text selected and no focus moved by the drag.
+        e.preventDefault();
+        const at = along(e, axis);
+        // The line keeps its distance from the pointer: a press beside it does not make it jump.
+        const d = scaleOf(axis).domain();
+        const shown = Math.min(Math.max(d[0], d[1]), Math.max(Math.min(d[0], d[1]), guide.at));
+        held = { field, pointer: e.pointerId, from: at - scaleOf(axis)(shown), moved: false, at };
+        (e.currentTarget as SVGElement).setPointerCapture?.(e.pointerId);
+    };
+    const report = (field: ReadoutField, value: number | null) => {
+        // In this frame: the line under the finger and its numbers move as one.
+        flushSync(() => onDragged?.(field, value));
+    };
+    const move = (e: PointerEvent) => {
+        if (!held || e.pointerId !== held.pointer) return;
+        const axis = gripOf.get(held.field)?.axis ?? 'x';
+        const at = along(e, axis);
+        if (!held.moved && Math.abs(at - held.at) < DRAG_SLOP_PX) return;
+        if (!held.moved) {
+            gripOf.get(held.field)?.g.classList.add('is-held');
+            onDragStart?.(held.field);
+        }
+        held.moved = true;
+        held.at = at;
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+            frame = 0;
+            settleDrag();
+        });
+    };
+    /** Only a point the learner can see catches the line. */
+    const inView = (p: { x: number; y: number }) => {
+        const within = (v: number, d: number[]) => v >= Math.min(d[0], d[1]) && v <= Math.max(d[0], d[1]);
+        return within(p.x, chart.meta.xScale.domain()) && within(p.y, chart.meta.yScale.domain());
+    };
+    const settleDrag = () => {
+        if (!held?.moved) return;
+        const { field, at, from } = held;
+        const axis = gripOf.get(field)?.axis ?? 'x', scale = scaleOf(axis);
+        const d = scale.domain();
+        const next = dragValue(at - from, scale, [Math.min(d[0], d[1]), Math.max(d[0], d[1])], (namedPoints?.() ?? []).filter(inView).map(p => p[axis]), isLog(scale));
+        if (marks.guides.find(g => g.field === field)?.at !== next.value) report(field, next.value);
+    };
+    const letGo = () => {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        if (held) gripOf.get(held.field)?.g.classList.remove('is-held');
+        held = null;
+    };
+    const release = (e: PointerEvent) => {
+        if (!held || e.pointerId !== held.pointer) return;
+        // A drag is no click: the point under it is not pinned.
+        if (held.moved) { e.stopPropagation(); settleDrag(); }
+        letGo();
+    };
+    // The browser took the touch for a scroll: the line goes back to where it was.
+    const cancel = (e: PointerEvent) => {
+        if (!held || e.pointerId !== held.pointer) return;
+        const { field, moved } = held;
+        letGo();
+        if (moved) report(field, null);
     };
 
     // The panel is told whenever a pan or zoom has rested, back where it last
@@ -207,6 +391,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
         version: () => version,
         draw: (next) => { marks = next; drawMarks(); onDots?.(next.dots); },
+        onDrag: (listener, onStart = null) => { onDragged = listener; onDragStart = onStart; },
         keep,
     };
 
@@ -228,9 +413,10 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     keep?.delete(FOCUS_KEEP);
     // Still owed if this picture is redrawn again before its first frame.
     let owed = typeof restore === 'string' ? restore : undefined;
+    const controls = () => [...footer.querySelectorAll<HTMLElement>('button, input')];
     const focusFrame = typeof restore === 'string' ? requestAnimationFrame(() => {
         owed = undefined;
-        const field = footer.querySelector<HTMLElement>(`[data-readout="${restore}"]`);
+        const field = controls()[Number(restore)];
         if (!field || !footer.isConnected) return;
         field.focus({ preventScroll: true });
         if (field instanceof HTMLInputElement) field.setSelectionRange(field.value.length, field.value.length);
@@ -239,13 +425,17 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     return () => {
         clearTimeout(settle);
         cancelAnimationFrame(focusFrame);
+        letGo();
         chart.removeListener?.('after:draw', onDraw);
         listeners.clear();
         const focused = document.activeElement instanceof HTMLElement && footer.contains(document.activeElement)
-            ? document.activeElement.dataset.readout : owed;
+            ? String(controls().indexOf(document.activeElement)) : owed;
         if (focused) keep?.set(FOCUS_KEEP, focused);
         under.remove();
         over.remove();
+        grips.remove();
+        svg.removeEventListener('pointermove', byMouse, true);
+        svg.removeEventListener('pointerdown', byMouse, true);
         // The old picture stays on the page until its redraw replaces it
         // (VisualBlock): a still copy of the key holds its place meanwhile,
         // so the row under the graph does not blink out and back.

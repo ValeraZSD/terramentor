@@ -1022,7 +1022,7 @@ html[data-larger-ui] [data-switch-spill] {
   [data-segmented="track"] {
     border: 1px solid ButtonText;
   }
-  [data-segmented="chips"] > button[data-segment] {
+  [data-segmented="chips"] button[data-segment] {
     border: 1px solid ButtonText;
   }
   /* A rail scrolls sideways, and overflow-x clips its top and bottom too:
@@ -2000,6 +2000,48 @@ body > div[id^="dvisual-mermaid-"] {
 }
 .visual-block-stage .vb-readout-edge {
   stroke-width: 1.25px;
+}
+/* A line at a value asked about, and the knob that moves it: solid, so it reads
+   as a thing to take hold of beside the dashed lines that only point. */
+.visual-block-stage .vb-readout-guide {
+  stroke: var(--vb-muted);
+  stroke-width: 1.25px;
+  opacity: 0.65;
+}
+.visual-block-stage .vb-readout-knob {
+  stroke-width: 2px;
+  transition: r 120ms ease-out;
+}
+.visual-block-stage .vb-readout-grips g:hover .vb-readout-knob,
+.visual-block-stage .vb-readout-grips .is-held .vb-readout-knob {
+  r: 8.5px;
+}
+.visual-block-stage .vb-readout-grips .is-past .vb-readout-knob {
+  stroke-dasharray: 3 2.5;
+}
+/* The line itself is taken by a mouse only (plotReadoutLayer.ts). */
+.vb-readout-grips .vb-readout-line {
+  pointer-events: none;
+}
+.vb-readout-grips.by-mouse .vb-readout-line {
+  pointer-events: stroke;
+}
+/* An asked value's coordinates beside its dot: plainer than a named point's
+   label, which says more and is opened on purpose. */
+.vb-keypoint-label.is-value {
+  z-index: 0;
+  padding: 0 0.25rem;
+  border-color: transparent;
+  background: rgb(var(--c-white) / 0.85);
+  box-shadow: none;
+}
+.dark .vb-keypoint-label.is-value {
+  border-color: transparent;
+  background: rgb(var(--c-slate-900) / 0.85);
+  box-shadow: none;
+}
+.vb-keypoint-label.is-value .vb-keypoint-kind {
+  display: none;
 }
 /* The readouts' columns of numbers are interface, not course text: each cell
    keeps the left-to-right direction it is given (PlotReadoutPanel.tsx) instead

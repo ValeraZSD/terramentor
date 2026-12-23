@@ -81,7 +81,7 @@ export interface LevelHits {
     outside: boolean;
     /** More than LEVEL_CAP: the first ones are listed. */
     more: boolean;
-    /** Nothing found: the widest stretch of x searched, which is all it can say. */
+    /** Nothing found: the widest stretch of x searched, which is all it can say; null where none can be. */
     searched: Domain | null;
 }
 
@@ -98,6 +98,8 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
         const y = valueAt(datum, x, evaluate);
         return y === null ? NaN : y - level;
     };
+    // A level line (y = 10) at another height never reaches this one: there is no search to report.
+    if (typeof datum.fn === 'string' && !/x/i.test(datum.fn) && Number.isFinite(f(window[0])) && f(window[0]) !== 0) return none;
     const r = ownRange(datum);
     const clip = (w: Domain): Domain | null => {
         const lo = r ? Math.max(w[0], r[0]) : w[0];
@@ -237,6 +239,21 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
     };
     const L = endpoint(lo, 1), H = endpoint(hi, -1);
     if (!L || !H) return null;
+    // What the hair left out, by the power the curve climbs with there: like
+    // 1/√x it is a finite sliver to add, like 1/x or steeper it has no end,
+    // and neither has the area.
+    let slivers = 0;
+    for (const [end, [t, y], inward] of [[lo, L, 1], [hi, H, -1]] as const) {
+        const d = Math.abs(t - end);
+        if (!d || y === 0) continue;
+        const near = valueAt(datum, end + inward * d * 100, evaluate), far = valueAt(datum, end + inward * d * 1e4, evaluate);
+        const climb = (a: number, b: number | null) => (b ? Math.log10(Math.abs(a / b)) / 2 : 0);
+        const power = climb(y, near);
+        // A power that still changes is no power: 1/(x ln x) climbs by 0.97
+        // here and has no area all the same. No number, then, over a wrong one.
+        if (power > 0.99 || (power > 0.8 && near && Math.abs(power - climb(near, far)) > 0.005)) return null;
+        slivers += y * d / (1 - Math.max(0, power));
+    }
     lo = L[0];
     hi = H[0];
     const simpson = (x0: number, x2: number, f0: number, f1: number, f2: number) => (x2 - x0) / 6 * (f0 + 4 * f1 + f2);
@@ -263,6 +280,7 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
             const mid = (xs[i] + xs[i + 1]) / 2, fm = f(mid);
             total += step(xs[i], xs[i + 1], ys[i], fm, ys[i + 1], simpson(xs[i], xs[i + 1], ys[i], fm, ys[i + 1]), tol / PANELS, 40);
         }
+        total += slivers;
         return Number.isFinite(total) ? sign * total : null;
     } catch {
         return null;

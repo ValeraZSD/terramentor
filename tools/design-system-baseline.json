@@ -802,10 +802,6 @@
   "raw": 29,
   "dark": 14
  },
- "src/components/visuals/PlotReadoutPanel.tsx": {
-  "raw": 26,
-  "dark": 17
- },
  "src/components/visuals/ScrollMeter.tsx": {
   "raw": 4,
   "dark": 2

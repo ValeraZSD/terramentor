@@ -177,7 +177,25 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     let drawn: Chart | null = null;
     const tip = options.tip && typeof options.tip === 'object' && !Array.isArray(options.tip) ? options.tip as Record<string, unknown> : {};
     if (typeof tip.renderer !== 'function') {
-        options.tip = { ...tip, renderer: (x: number, y: number) => drawn ? coordinatesAt(drawn, x, y) : `(${x.toFixed(3)}, ${y.toFixed(3)})` };
+        options.tip = {
+            ...tip,
+            renderer: (x: number, y: number) => {
+                if (!drawn) return `(${x.toFixed(3)}, ${y.toFixed(3)})`;
+                const said = coordinatesAt(drawn, x, y);
+                // function-plot writes it up and to the right of the ring,
+                // where the plot's edge cut it off: near an edge it goes on
+                // the ring's other side.
+                const text = stage.querySelector<SVGTextElement>('g.tip text');
+                if (text) {
+                    text.textContent = said;
+                    const wide = text.getComputedTextLength() + 8, scale = drawn.meta.xScale, ends = scale.domain().map(v => scale(v));
+                    const flip = scale(x) + wide > Math.max(...ends) && scale(x) - wide > 0;
+                    text.setAttribute('text-anchor', flip ? 'end' : 'start');
+                    text.setAttribute('transform', `translate(${flip ? -7 : 5},${drawn.meta.yScale(y) < 18 ? 16 : -5})`);
+                }
+                return said;
+            },
+        };
     }
     const draw = (): Chart => functionPlot({
         grid: true,
@@ -247,7 +265,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     const points = attachKeyPoints({ stage, chart, data, evaluate, xLog: xAxis.type === 'log', palette: ctx.palette, keep: ctx.keep });
     let readouts: () => void;
     try {
-        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep, onDots: points.setValuePoints });
+        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep, onDots: points.setValuePoints, namedPoints: points.named });
     } catch (err) {
         points.detach();
         throw err;

@@ -161,7 +161,7 @@ section('6b. high contrast fills only the chosen segment and the armed rating');
         /\.outline-none:where\(:not\(:focus-visible, button, a,[^)]*\[role="button"\][^)]*\)\) \{\s*outline-style: none;/.test(block)
         && block.indexOf('outline-style: none') > rest && block.indexOf('outline-style: none') < block.indexOf('[aria-current="page"]'));
     check('a segmented row gets one frame (track) or one per chip',
-        /\[data-segmented="track"\] \{\s*border: 1px solid ButtonText/.test(block) && /\[data-segmented="chips"\] > button\[data-segment\] \{\s*border: 1px solid ButtonText/.test(block)
+        /\[data-segmented="track"\] \{\s*border: 1px solid ButtonText/.test(block) && /\[data-segmented="chips"\] button\[data-segment\] \{\s*border: 1px solid ButtonText/.test(block)
         && /data-segmented=\{track && !wrapped \? 'track' : 'chips'\}/.test(read('src/components/ui/SegmentedControl.tsx')));
     // `button` outweighs a hover:bg-* utility (0,2,0, later in the file).
     check('the fill outweighs a hover background', /button\[data-rating\]\[data-armed\] \{[^}]*background: Highlight/.test(block));

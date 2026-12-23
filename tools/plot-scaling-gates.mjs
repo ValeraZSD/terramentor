@@ -44,6 +44,7 @@ const { functionPlotParts } = await load('functionPlotModule');
 const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
 const { formulaTex } = await load('plotFormula');
 const { valueAt, xsAt, slopeAt, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, keyCurves } = await load('plotReadouts');
+const { niceStep, stepFrom, dragValue, startX, startY, startSpan, dipsBelow, asksLevel } = await load('plotReadoutSteps');
 const { isQuestionSurface } = await load('registry');
 rmSync(scratch, { recursive: true, force: true });
 
@@ -456,6 +457,12 @@ section('plot — a typed number is answered on every curve');
     const back = areaUnder({ fn: 'x^2' }, 3, 0, evaluate);
     check('an area typed right to left is still an area (9), the integral turns (−9)', back && near(back.area, 9) && near(back.integral, -9), JSON.stringify(back));
     check('…and across a pole there is neither', areaUnder({ fn: '1/x' }, -1, 1, evaluate) === null);
+    // An end the curve has no value at: a finite area only where the climb is
+    // slow enough. The amounts are the antiderivatives'.
+    check('1/x and 1/x² from 0 have no area, however close to 0 they are followed (they read 20.7 and 5 × 10⁸)',
+        areaBetween({ fn: '1/x' }, 0, 2, evaluate) === null && areaBetween({ fn: '1/x^2' }, 0, 2, evaluate) === null && areaBetween({ fn: '1/(x-2)' }, 0, 2, evaluate) === null);
+    const roots = [areaBetween({ fn: '1/sqrt(x)' }, 0, 4, evaluate), areaBetween({ fn: 'x^(-0.9)' }, 0, 1, evaluate)];
+    check('…while 1/√x from 0 to 4 is 4 and x^−0.9 from 0 to 1 is 10', near(roots[0], 4, 1e-6) && near(roots[1], 10, 1e-4), roots.join(' | '));
     // typing
     const typed = {
         '3': 3, '−2': -2, '.25': 0.25, 'pi/2': Math.PI / 2, '3pi/2': 3 * Math.PI / 2, '2π': 2 * Math.PI, 'sqrt(2)': Math.SQRT2, '2e': 2 * Math.E, '2e5/2': 1e5, '1.5×10⁻⁷': 1.5e-7,
@@ -506,6 +513,49 @@ section('plot — a typed number is answered on every curve');
     const pasted = '1'.repeat(16000) + 'q', t0 = performance.now(), pastedRead = readTyped(pasted, evaluate), took = performance.now() - t0;
     check(`a pasted wall of digits is no number, read at once (${took.toFixed(1)} ms)`, Number.isNaN(pastedRead) && took < 20);
     check('(x!)! keeps its brackets: x!! is the double factorial', /\\left\(x!\\right\)!/.test(formulaTex('(x!)!') ?? '') && /x!$/.test(formulaTex('x!') ?? ''), `${formulaTex('(x!)!')} | ${formulaTex('x!')}`);
+}
+
+section('plot — the values asked about before anything is typed, and how they move');
+{
+    const evaluate = require('function-plot').EvalBuiltIn;
+    const curves = (...fns) => fns.map((fn, index) => ({ datum: { fn }, fn, color: '#111', name: null, index }));
+    const window = (x, y, log = false) => ({ x, y, xLog: log, yLog: log });
+    const exp = curves('2^x', '10'), expView = window([-1, 5], [0, 34]);
+    check('2^x beside y = 10: x starts at 3, y at the 10 the graph was drawn to ask, an area from 1 to 3',
+        startX(exp, expView, evaluate) === 3 && startY(exp, expView, evaluate) === 10 && startSpan(exp, expView, evaluate).join() === '1,3',
+        [startX(exp, expView, evaluate), startY(exp, expView, evaluate), startSpan(exp, expView, evaluate)].join(' | '));
+    check('a horizontal line drawn across a curve asks where it is reached; two curves, or a line out of reach, do not',
+        asksLevel(exp, expView, evaluate) && !asksLevel(curves('x^2-4', '2x+1'), window([-4, 4], [-8, 12]), evaluate) && !asksLevel(curves('x^2', '-3'), window([-4, 4], [-5, 12]), evaluate));
+    // A logarithm on top of a power: the area is infinite (or was not settled), never a number.
+    const near0 = ['1/(x*log(x))', '1/(x*sqrt(-log(x)))'].map(fn => areaBetween({ fn }, 0, 0.5, evaluate));
+    check('no number for an area whose climb a logarithm bends: 1/(x ln x) from 0', near0.every(v => v === null), near0.join());
+    const roots = [[0.5, 2], [0.9, 10]].map(([p, want]) => [areaBetween({ fn: `x^(-${p})` }, 0, 1, evaluate), want]);
+    check('...while a true power still has its area: x^-0.5 is 2 and x^-0.9 is 10 from 0 to 1', roots.every(([v, want]) => v !== null && Math.abs(v - want) < 0.01), roots.join(' | '));
+    const flat = xsAt({ fn: '10' }, 2.3, [-1, 5], evaluate), above = xsAt({ fn: 'x^2+3' }, 2.3, [-1, 5], evaluate);
+    check('a coefficient on x is still an x: 2x + 1 is 5 at 2', xsAt({ fn: '2x+1' }, 5, [-4, 4], evaluate).xs.length === 1);
+    check('y = 10 never reaches 2.3, with no searched range to report; x² + 3 says where it was looked for', !flat.xs.length && flat.searched === null && above.searched !== null, JSON.stringify([flat, above]));
+    // Every start value has an answer: the first round one does not here.
+    const root = curves('sqrt(x)'), rootView = window([-10, 2], [-1, 2]);
+    const rx = startX(root, rootView, evaluate), ra = startSpan(root, rootView, evaluate);
+    check('√x seen mostly left of 0 still starts where it has a value', valueAt({ fn: 'sqrt(x)' }, rx, evaluate) !== null, `${rx} | ${ra}`);
+    const pole = startSpan(curves('1/x'), window([-3, 3], [-5, 5]), evaluate);
+    check('1/x first asks for an area that exists, not one across its pole', areaBetween({ fn: '1/x' }, pole[0], pole[1], evaluate) !== null, pole.join());
+    const decades = startX(curves('x^2'), window([0.01, 1000], [1e-4, 1e6], true), evaluate);
+    check('on a log axis the start is a 1, 2 or 5 of its decade', /^[125]0*$/.test(String(decades)), String(decades));
+    check('steps are 1, 2 or 5 of a decade, without a binary tail', [0.03, 0.2, 0.7, 7, 40, 0].map(niceStep).join() === '0.02,0.2,0.5,5,20,1', [0.03, 0.2, 0.7, 7, 40, 0].map(niceStep).join());
+    check('+ and − go to the next round value from one that is not: 3.322 to 3.5 and 3; and 0.1 + 0.1 + 0.1 is 0.3',
+        stepFrom(3.322, 1, [-1, 5]) === 3.5 && stepFrom(3.322, -1, [-1, 5]) === 3 && stepFrom(stepFrom(0.1, 1, [0, 1.5]), 1, [0, 1.5]) === 0.3,
+        [stepFrom(3.322, 1, [-1, 5]), stepFrom(3.322, -1, [-1, 5]), stepFrom(stepFrom(0.1, 1, [0, 1.5]), 1, [0, 1.5])].join());
+    check('…on a log axis in the value\'s own leading digit, never to 0: 9, 10, 20 and 10, 9; 1, 0.9',
+        [stepFrom(9, 1, [1, 1000], true), stepFrom(10, 1, [1, 1000], true), stepFrom(10, -1, [1, 1000], true), stepFrom(1, -1, [0.01, 1000], true)].join() === '10,20,9,0.9');
+    // 100px a unit.
+    const scale = Object.assign((v) => v * 100, { invert: (px) => px / 100 });
+    const at = (px, points = [3.3219]) => dragValue(px, scale, [-1, 5], points);
+    check('a dragged line stops at round values and takes a named point\'s own x within 6px of it',
+        at(250.4).value === 2.5 && !at(250.4).named && at(328).value === 3.3219 && at(328).named && at(339).value !== 3.3219, JSON.stringify([at(250.4), at(328), at(339)]));
+    check('…and never leaves the window', at(900).value === 5 && at(-900).value === -1);
+    check('only a curve that goes under the x axis in view parts the area from the integral',
+        dipsBelow(curves('x^2-4')[0], window([-4, 4], [-5, 12]), evaluate) && !dipsBelow(exp[0], expView, evaluate));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

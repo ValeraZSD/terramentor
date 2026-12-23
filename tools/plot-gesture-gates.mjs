@@ -300,106 +300,75 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const high = await page.evaluate(pins);
             check(`two minima a billion up are two pins, not one let go by the other (${JSON.stringify(high)})`, high.length === 2);
 
-            // ---- 3. the key and its readouts (PlotReadoutPanel), in the same phone-wide block ----
-            section('the key under the graph and its readouts, at 358px');
+            // ---- 3. the key and its values (PlotReadoutPanel), in the same phone-wide block ----
+            section('the key under the graph and its values, at 358px');
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2 - 4"},{"fn":"2x + 1"}],"xAxis":{"domain":[-4,4]}}'));
-            const q =(js) => page.evaluate(`(() => { const k = document.querySelector('.vb-plot-key'); ${js} })()`);
+            const q = (js) => page.evaluate(`(() => { const k = document.querySelector('.vb-plot-key'); ${js} })()`);
             // The field and the text go in as arguments, never spliced into code.
             const type = async (field, text) => {
                 const { result: global } = await page.send('Runtime.evaluate', { expression: 'globalThis' });
                 await page.send('Runtime.callFunctionOn', {
                     objectId: global.objectId, arguments: [{ value: field }, { value: text }],
                     functionDeclaration: `function (field, text) {
-                        const e = [...document.querySelector('.vb-plot-key').querySelectorAll('[data-readout]')].find(i => i.dataset.readout === field);
+                        const e = [...document.querySelectorAll('.vb-plot-key input')].find(i => i.dataset.readout === field);
                         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, text);
                         e.dispatchEvent(new Event('input', { bubbles: true }));
                     }`,
                 });
                 await sleep(150);
             };
-            // One question's answers, curve by curve, in either layout: a row of
-            // columns, or one line per curve under the question's name.
-            const ask = (key) => q(`const t = k.querySelector('table'); const cells = t.dataset.layout === 'stacked' ? [...t.querySelectorAll('tr[data-ask-curve="${key}"] td')] : [...(t.querySelector('tr[data-ask="${key}"]')?.querySelectorAll('td') ?? [])]; return cells.map(c => c.textContent.trim().replace(/\\s+/g, ' ')).join(' | ');`);
-            // Every question asked: its answers, curve by curve.
-            const cells = () => q(`return [...k.querySelectorAll('tr[data-ask]')].map(r => r.dataset.ask).join();`)
-                .then(async keys => (await Promise.all(keys.split(',').filter(Boolean).map(async key => `${key}: ${await ask(key)}`))).join('; '));
-            // Words as a screen reader hears them, one space between pieces
-            // however they are laid out: nothing aria-hidden or unseen (this
-            // page has no stylesheet, so unseen is read from the class).
-            const words = `const words = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); const out = []; while (w.nextNode()) { if (w.currentNode.parentElement.closest('[aria-hidden="true"], .invisible')) continue; const s = w.currentNode.textContent.trim(); if (s) out.push(s); } return out.join(' ').replace(/\\s+/g, ' '); };`;
-            // Each question's name as the eye reads it, its own spaces and none
-            // added: what only a screen reader hears, and what is unseen, left out.
-            const seen = () => q(`return [...k.querySelectorAll('tr[data-ask] th')].map(e => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let s = ''; while (w.nextNode()) if (!w.currentNode.parentElement.closest('.sr-only, .invisible')) s += w.currentNode.textContent; return s.replace(/\\s+/g, ' ').trim(); }).join(' | ');`);
-            const heads = () => q(`${words} return [...k.querySelectorAll('tr[data-ask] th')].map(words).join(' | ');`);
-            // Where the y box stands: the rows under the x box keep their
-            // place, so typing an answer into being moves no box.
-            // Measured from the x box, so a scroll of the page is not a move.
-            const yBoxTop = () => q(`return Math.round(k.querySelector('[data-readout="y"]').getBoundingClientRect().top - k.querySelector('[data-readout="x"]').getBoundingClientRect().top);`);
+            const box = (field) => q(`return k.querySelector('input[data-readout="${field}"]')?.value ?? null;`);
+            const number = async (field) => Number((await box(field)).replace('−', '-'));
+            // One column's answers, curve by curve.
+            const ask = (key) => q(`return [...k.querySelectorAll('td[data-ask="${key}"]')].map(c => c.textContent.trim().replace(/\\s+/g, ' ')).join(' | ');`);
+            const tab = (n) => q(`k.querySelectorAll('[role="radio"]')[${n}].click();`).then(() => sleep(150));
             const marks = (what) => page.evaluate(`document.querySelectorAll('#g g.vb-readouts ${what}').length`);
+            const knob = (field) => page.evaluate(`(() => { const b = document.querySelector('[data-grip="${field}"] .vb-readout-knob').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+            const named3 = `[...document.querySelectorAll('.vb-keypoint-label:not(.is-value)')].filter(l => !l.hidden).map(l => l.textContent)`;
+            const tags = () => page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-value')].filter(l => !l.hidden).map(l => l.lastElementChild.textContent)`);
+
             const atRest = await q(`return { items: k.querySelectorAll('li').length, open: k.querySelector('[data-readout="values"]')?.getAttribute('aria-expanded'), fields: k.querySelectorAll('input').length };`);
             check(`at rest: the key names both curves and one closed Values button, no fields (${JSON.stringify(atRest)})`,
                 atRest.items === 2 && atRest.open === 'false' && atRest.fields === 0);
             await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
-            const opened = await q(`return { open: k.querySelector('[data-readout="values"]').getAttribute('aria-expanded'), focus: document.activeElement?.dataset?.readout };`);
-            check(`Values opens the boxes and puts the typing in x (${JSON.stringify(opened)})`, opened.open === 'true' && opened.focus === 'x');
-            const yBefore = await yBoxTop();
-            await type('x', '1');
+            const opened = await q(`return { open: k.querySelector('[data-readout="values"]').getAttribute('aria-expanded'), focus: document.activeElement?.dataset?.readout, x: k.querySelector('input').value, fields: k.querySelectorAll('input').length, tabs: k.querySelectorAll('[role="radio"]').length };`);
+            check(`Values opens on one question of four, its box already holding a value; focus stays on the button, so no phone keyboard comes up (${JSON.stringify(opened)})`,
+                opened.open === 'true' && opened.focus === 'values' && opened.x === '1' && opened.fields === 1 && opened.tabs === 4);
             let got = await ask('y');
-            check(`x = 1 gives y on each curve: −3 and 3 (${got})`, got === '−3 | 3');
+            check(`...and the answers are there before anything is typed: −3 and 3 at x = 1 (${got})`, got === '−3 | 3');
             check('...with a dot on each curve', await marks('circle') === 2);
-            got = await heads();
-            check(`...in the row the x box heads, named as the question: y at x = 1; the y box's row, asked nothing yet, keeps its place unnamed (${got})`, got === 'y at x = 1 | ');
-            check(`...and the answer coming moved no box: the y box stands where it stood (${yBefore} -> ${await yBoxTop()})`, await yBoxTop() === yBefore);
-            got = await q(`return ['y', 'x'].map(a => k.querySelector('tr[data-ask="' + a + '"]').closest('tbody').querySelector('input')?.dataset.readout).join();`);
-            check(`...each box heads the rows it answers: y under the x box, x under the y box (${got})`, got === 'x,y');
+            got = await tags();
+            check(`...each dot wearing its coordinates on the graph (${got.join(' ')})`, [...got].sort().join() === ['(1, 3)', '(1, −3)'].sort().join());
             // x spans 8 (three decimals), y about 20 (two): both are read to
             // the finer, as a named point's label reads its pair.
             await type('x', '0.1234');
             got = await ask('y');
             check(`...both coordinates read to one precision, as a point's label: −3.985 and 1.247, not −3.98 and 1.25 (${got})`, got === '−3.985 | 1.247');
             await type('x', '1');
-            await type('y', '5');
-            got = await cells();
-            check(`y = 5 gives every x each curve reaches it: −3, 3 and 2 (${got})`, got === 'y: −3 | 3; x: −3, 3 | 2');
-            got = await heads();
-            check(`...named x at y = 5, under y at x = 1, so the letters are not read crossed (${got})`, got === 'y at x = 1 | x at y = 5');
-            // A dot the readouts put on a curve is reached for as a key point
-            // is: the mouse near it names it as its row does, at the value
-            // typed, not the cursor's own readout beside it (4.965 for x = 5),
-            // and a click pins it until the value it answers changes.
-            const lineDot = await page.evaluate(`(() => {
-                const r = [...document.querySelectorAll('#g g.vb-readouts circle')].map(c => c.getBoundingClientRect()).map(b => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 }));
-                const atX = r.filter(p => r.some(q => q !== p && Math.abs(q.x - p.x) < 0.5));
-                const top = atX.sort((a, b) => a.y - b.y)[0];
-                return top ? { x: Math.round(top.x) + 3, y: Math.round(top.y) - 2 } : null;
-            })()`);
-            const label = `[...document.querySelectorAll('.vb-keypoint-label')].filter(l => !l.hidden).map(l => l.textContent)`;
+            // A dot is reached for as a key point is: the mouse near it names
+            // it by its question, at the value asked, and a click pins it
+            // until the value it answers changes.
+            const upperDot = `(() => { const r = [...document.querySelectorAll('#g g.vb-readouts circle')].map(c => c.getBoundingClientRect()).sort((a, b) => a.top - b.top)[0]; return { x: Math.round(r.left + r.width / 2) + 3, y: Math.round(r.top + r.height / 2) - 2 }; })()`;
+            const lineDot = await page.evaluate(upperDot);
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
             await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: lineDot.x, y: lineDot.y }); await sleep(100);
-            const hovered = { named: await page.evaluate(label), snapped: await page.evaluate(`!!document.querySelector('#g .vb-kp-snapped, #g.vb-kp-snapped')`) };
-            check(`the mouse beside the dot on 2x + 1 names it as its row: y at x = 1, (1, 3), and the cursor's own readout steps aside (${JSON.stringify(hovered)})`,
-                hovered.named.length === 1 && hovered.named[0] === 'y at x = 1(1, 3)' && hovered.snapped);
-            for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: lineDot.x, y: lineDot.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+            const hovered = { named: await page.evaluate(named3), tags: await tags(), snapped: await page.evaluate(`!!document.querySelector('#g .vb-kp-snapped, #g.vb-kp-snapped')`) };
+            check(`the mouse beside the dot on 2x + 1 names it: y at x = 1, (1, 3), said once, and the cursor's own readout steps aside (${JSON.stringify(hovered)})`,
+                hovered.named.length === 1 && hovered.named[0] === 'y at x = 1(1, 3)' && !hovered.tags.includes('(1, 3)') && hovered.snapped);
+            await mouse(lineDot);
             await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await sleep(100);
-            const pinnedDot = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
-            check(`...a click pins it (${JSON.stringify(pinnedDot)})`, pinnedDot.length === 1 && pinnedDot[0] === 'y at x = 1(1, 3)');
-            // y = 3 puts "x at y = 3" on the same spot; once x moves on, that
-            // dot is still there, and the pin, made for x, goes all the same.
-            await type('y', '3');
+            const pinnedDot = await page.evaluate(pins);
+            check(`...a click pins it, though the line to drag passes under it (${JSON.stringify(pinnedDot)})`, pinnedDot.length === 1 && pinnedDot[0] === 'y at x = 1(1, 3)');
             await type('x', '2');
-            const movedOn = await page.evaluate(`[...document.querySelectorAll('.vb-keypoint-label.is-pinned')].filter(l => !l.hidden).map(l => l.textContent)`);
-            check(`...and another x lets the pin go with the dot it named, though x at y = 3 stands on its spot (${JSON.stringify(movedOn)})`, movedOn.length === 0);
-            await type('y', '5');
-            // A Values dot a few pixels off a key point is drawn while the
+            const movedOn = await page.evaluate(pins);
+            check(`...and another x lets the pin go with the dot it named (${JSON.stringify(movedOn)})`, movedOn.length === 0);
+            // A value's dot a few pixels off a key point is drawn while the
             // crowd thins the key points: the mouse on it names it, never the
             // y-intercept beside it.
             await type('x', '0.05');
-            const nearIntercept = await page.evaluate(`(() => {
-                const r = [...document.querySelectorAll('#g g.vb-readouts circle')].map(c => c.getBoundingClientRect()).map(b => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 }));
-                const atX = r.filter(p => r.some(q => q !== p && Math.abs(q.x - p.x) < 0.5));
-                return atX.sort((a, b) => a.y - b.y)[0];
-            })()`);
-            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nearIntercept.x, y: nearIntercept.y }); await sleep(100);
-            const hoveredNear = await page.evaluate(label);
+            const nearIntercept = await page.evaluate(upperDot);
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nearIntercept.x - 3, y: nearIntercept.y + 2 }); await sleep(100);
+            const hoveredNear = await page.evaluate(named3);
             check(`the mouse on the dot at x = 0.05, beside the line's y-intercept, names the dot (${JSON.stringify(hoveredNear)})`,
                 hoveredNear.length === 1 && hoveredNear[0].startsWith('y at x = 0.05'));
             await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await sleep(100);
@@ -409,50 +378,157 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await page.evaluate(`document.getElementById('g').focus()`);
             const heard = [];
             for (let i = 0; i < 24; i++) {
-                for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-                await sleep(40);
-                const said = await page.evaluate(`[...document.querySelectorAll('.sr-only[aria-live]')].map(l => l.textContent).find(t => /\\)$/.test(t)) ?? ''`);
-                if (heard.length && said === heard[0]) break;
-                heard.push(said);
+                await key('ArrowRight', 39);
+                const spoken = await page.evaluate(`[...document.querySelectorAll('.sr-only[aria-live]')].map(l => l.textContent).find(t => /\\)$/.test(t)) ?? ''`);
+                if (heard.length && spoken === heard[0]) break;
+                heard.push(spoken);
             }
             const xsHeard = heard.map(s => Number(s.slice(s.lastIndexOf('(') + 1).split(',')[0].replace('−', '-')));
             const spots = heard.map(s => s.slice(s.lastIndexOf('(')));
             check(`...the arrow keys step to them, left to right, one stop per spot (${heard.join('; ')})`,
-                heard.some(s => s.startsWith('y at x = 1 ')) && heard.some(s => s.startsWith('x at y = 5 '))
+                heard.filter(s => s.startsWith('y at x = 1 ')).length === 2
                 && xsHeard.every((v, i) => i === 0 || v >= xsHeard[i - 1]) && new Set(spots).size === spots.length);
             await page.evaluate(`document.activeElement.blur()`);
-            const tick = (name) => q(`[...k.querySelectorAll('label')].find(l => l.textContent.trim() === '${name}').querySelector('input').click();`).then(() => sleep(150));
-            await tick('Slope');
-            check(`the slope draws a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,
-                await marks('line.vb-readout-tangent') === 1);
-            await tick('Area');
-            got = await q(`return k.querySelector('[data-readout="from"]').closest('tbody').querySelectorAll('tr[data-ask]').length;`);
-            check(`...Area adds its two bounds over the two rows they answer (${got} rows)`, got === 2);
-            await type('from', '-2'); await type('to', '2');
-            got = await cells();
-            check(`from −2 to 2 the integral is −10.67 and the area 10.67 under the parabola, 4 and 8.5 under the line, a row each (${got})`,
-                got === 'y: −3 | 3; slope: 2 | 2; x: −3, 3 | 2; integral: −10.67 | 4; area: 10.67 | 8.5');
-            got = await heads();
-            check(`...each row named with its question: the slope the tangent's, integral and area with their bounds (${got})`,
-                got === 'y at x = 1 | Slope of the tangent at x = 1 | x at y = 5 | Integral from −2 to 2 | Area from −2 to 2');
-            got = await seen();
-            check(`...and on screen, the slope's shorter, the line showing the tangent (${got})`,
-                got === 'y at x = 1 | Slope at x = 1 | x at y = 5 | Integral from −2 to 2 | Area from −2 to 2');
-            got = await q(`return k.querySelector('table').nextElementSibling?.textContent ?? '';`);
-            check(`...and where the two part ways, one line says how each counts the parts below the axis (${got})`, got === 'Parts below the x-axis count as negative in the integral and as positive in the area.');
-            check(`...its sides drawn from the axis to the curve, no guide across the plot there (guides ${await marks('line.vb-keypoint-guide')}, sides ${await marks('line.vb-readout-edge')})`,
-                await marks('line.vb-keypoint-guide') === 2 && await marks('line.vb-readout-edge') === 4);
-            check('...each area hatched in its own pattern', await marks('path.vb-readout-area') === 2 && await marks('pattern') === 2);
+
+            // ---- moving a value: the ends of its box, the arrow keys, the line on the graph ----
+            await q(`k.querySelector('[data-stepper] button:last-child').click();`); await sleep(100);
+            got = await box('x');
+            check(`+ takes x to the next round value of the axis (1 -> ${got})`, got === '1.5');
+            await q(`k.querySelector('input[data-readout="x"]').focus();`);
+            await key('ArrowUp', 38);
+            got = await box('x');
+            await page.send('Input.insertText', { text: '3' }); await sleep(100);
+            check(`...so does ↑ in the box, and a digit typed next replaces the value, never joins it (${got} -> ${await box('x')})`, got === '2' && await box('x') === '3');
+            await type('x', ''); await q(`k.querySelector('input[data-readout="x"]').blur();`); await sleep(100);
+            got = `${await box('x')}: ${await ask('y')}`;
+            check(`...and a box left empty asks its first value again, never nothing (${got})`, got === '1: −3 | 3');
+
+            // Pixels per unit, read off the line itself.
+            await type('x', '2'); const at2 = await knob('x');
+            await type('x', '1'); const at1 = await knob('x');
+            const ppu = at2.x - at1.x;
+            const drag = async (from, dx, dy = 0) => {
+                await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+                await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+                for (let i = 1; i <= 8; i++) { await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + dx * i / 8, y: from.y + dy * i / 8, button: 'left', buttons: 1 }); await sleep(20); }
+                await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x + dx, y: from.y + dy, button: 'left', buttons: 0, clickCount: 1 });
+                await sleep(150);
+            };
+            const graph0 = await page.evaluate(state);
+            await drag({ x: at1.x + 2, y: at1.y + 60 }, ppu * 1.5);
+            let x = await number('x'), ys = await ask('y');
+            const graph1 = await page.evaluate(state);
+            const reads = (xv) => { const [a, b] = ys.split(' | ').map(s => Number(s.replace('−', '-'))); return Math.abs(a - (xv * xv - 4)) < 0.006 && Math.abs(b - (2 * xv + 1)) < 0.006; };
+            check(`the mouse drags the line from anywhere along it: 1.5 to the right of 1 is ${x}, answered there (${ys})`, Math.abs(x - 2.5) < 0.1 && reads(x));
+            check(`...the graph under it neither pans nor pins (${graph1.x - graph0.x}px, ${JSON.stringify(await page.evaluate(pins))})`, graph1.x === graph0.x && (await page.evaluate(pins)).length === 0);
+            // The curves cross at 1 + √6 = 3.449: dropped 4px short of it, the line is caught by it.
+            await type('x', '3'); const at3 = await knob('x');
+            await drag({ x: at3.x, y: at3.y + 60 }, ppu * (1 + Math.sqrt(6) - 3) - 4);
+            got = `${await box('x')}: ${await ask('y')}`;
+            check(`...and a line let go 4px from where the curves cross takes the crossing's own x (${got})`, got === '3.449: 7.899 | 7.899');
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+            await page.evaluate(`document.getElementById('g').scrollIntoView({ block: 'center' })`); await sleep(150);
+            await type('x', '1');
+            let k1 = await knob('x'), before = await page.evaluate(state);
+            await fingers('touchStart', [[k1.x + 6, k1.y + 6]]); await sleep(30);
+            for (let i = 1; i <= 10; i++) { await fingers('touchMove', [[k1.x + 6 - ppu * 2.5 * i / 10, k1.y + 6 + i]]); await sleep(20); }
+            await fingers('touchEnd', []); await sleep(200);
+            x = await number('x'); ys = await ask('y');
+            let after = await page.evaluate(state);
+            check(`a finger drags it by its knob: 2.5 to the left of 1 is ${x} (${ys}), the page still (${after.scrollY - before.scrollY}px)`,
+                Math.abs(x + 1.5) < 0.12 && reads(x) && after.scrollY === before.scrollY);
+            // The line below the knob is the page's to scroll.
+            k1 = await knob('x'); before = after; const was = await box('x');
+            await fingers('touchStart', [[k1.x, k1.y + 120]]); await sleep(30);
+            for (let i = 1; i <= 12; i++) { await fingers('touchMove', [[k1.x + i, k1.y + 120 - i * 10]]); await sleep(16); }
+            await fingers('touchEnd', []); await sleep(300);
+            after = await page.evaluate(state);
+            check(`...and a swipe up along the line scrolls the page and leaves the value (${after.scrollY - before.scrollY}px, ${was} -> ${await box('x')})`,
+                after.scrollY - before.scrollY >= 80 && await box('x') === was);
+            await page.evaluate(`document.getElementById('g').scrollIntoView({ block: 'center' })`); await sleep(150);
+            // A touch the system takes over (pointercancel) puts the value back.
+            await type('x', '1');
+            k1 = await knob('x');
+            const point = (t, px) => page.evaluate(`document.querySelector('[data-grip="x"] circle').dispatchEvent(new PointerEvent('${t}', { pointerId: 77, isPrimary: true, pointerType: 'touch', button: 0, clientX: ${px}, clientY: ${k1.y}, bubbles: true, cancelable: true }))`).then(() => sleep(60));
+            await page.evaluate(`Element.prototype.setPointerCapture = () => {}`);
+            await point('pointerdown', k1.x); await point('pointermove', k1.x + ppu);
+            const mid = await box('x');
+            await point('pointercancel', k1.x + ppu);
+            check(`...and a drag the system cancels goes back to where it began (${mid} -> ${await box('x')})`, mid === '2' && await box('x') === '1');
+            await type('x', 'pi/2');
+            k1 = await knob('x');
+            await point('pointerdown', k1.x); await point('pointermove', k1.x + ppu); await point('pointercancel', k1.x + ppu);
+            check(`...as it was typed (${await box('x')})`, await box('x') === 'pi/2');
+            // Another question mid-drag takes the line away: the next drag still starts.
+            await type('x', '1');
+            k1 = await knob('x');
+            await point('pointerdown', k1.x); await point('pointermove', k1.x + ppu / 2);
+            await tab(1); await tab(0); await type('x', '1');
+            k1 = await knob('x');
+            await point('pointerdown', k1.x); await point('pointermove', k1.x + ppu); await point('pointerup', k1.x + ppu);
+            check(`...a question changed mid-drag ends it, and the next drag works (${await box('x')})`, await box('x') === '2');
+            // Past the window the knob waits at the edge and brings the value back.
+            await type('x', '10');
+            const edge = await knob('x');
+            await point('pointerdown', edge.x); await point('pointermove', edge.x - ppu); await point('pointerup', edge.x - ppu);
+            check(`a value past the window keeps its knob at the edge, and it drags back in (10 -> ${await box('x')})`, await box('x') === '3');
+
+            // ---- the other three questions ----
+            await tab(1);
+            await type('y', '5');
+            got = await ask('x');
+            check(`Find x: y = 5 gives every x each curve reaches it: −3, 3 and 2 (${got})`, got === '−3, 3 | 2');
+            const lineY = await knob('y');
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+            await drag({ x: lineY.x - 60, y: lineY.y }, 0, 40);
+            const y = await number('y'), xs = await ask('x');
+            check(`...its line drags up and down: ${y}, reached at ${xs}`, y < 5 && Math.abs(Number(xs.split(' | ')[1].replace('−', '-')) - (y - 1) / 2) < 0.006);
             await type('y', '-5');
             got = await ask('x');
             check(`a level a curve never reaches is said in words, with where it was looked for, never as "no solution": the parabola at −5 (${got})`,
                 got === 'none found from −256 to 256 | −3');
-            // "−" is on the way to −0.5: nothing is called wrong while the typing goes on.
-            // `inPlace`: the message stands in the box's own group, right under
-            // its row, in place of the answers it cannot give.
-            const verdict = (field) => q(`const e = k.querySelector('[data-readout="${field}"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); const row = e.closest('tr'); return { invalid: e.getAttribute('aria-invalid'), message: m?.textContent ?? null, alert: m?.getAttribute('role') ?? null, inPlace: !!m && !!row.nextElementSibling?.contains(m) && row.parentElement.querySelectorAll('tr[data-ask]').length === 0 };`);
-            const layout = () => q(`return k.querySelector('table').dataset.layout + '/' + k.querySelectorAll('tbody[data-group="x"] tr').length;`);
-            const yAnswered = await yBoxTop(), layoutBefore = await layout();
+            // (−0.5, 0) once stood right above the parabola's own dot at (−2, 0).
+            // The label's own look, which places it: this page has not the app's stylesheet.
+            await page.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style id="labels">#g .is-value{position:absolute;font:600 14px sans-serif;white-space:nowrap}#g .is-value .vb-keypoint-kind{display:none}</style>')`);
+            await type('y', '0');
+            const strays = await page.evaluate(`(() => {
+                const c = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+                const dots = [...document.querySelectorAll('#g g.vb-readouts circle')].map(e => c(e.getBoundingClientRect())).sort((a, b) => a.x - b.x);
+                const away = (r, p) => Math.hypot(Math.max(r.left - p.x, 0, p.x - r.right), Math.max(r.top - p.y, 0, p.y - r.bottom));
+                return [...document.querySelectorAll('#g .is-value')].filter(l => !l.hidden).map(l => {
+                    const own = [-2, -0.5, 2].indexOf(Number(l.textContent.split('(').pop().split(',')[0].replace('−', '-')));
+                    const ds = dots.map(d => away(l.getBoundingClientRect(), d));
+                    return { text: l.textContent, ok: ds.length === 3 && own >= 0 && ds.indexOf(Math.min(...ds)) === own };
+                });
+            })()`);
+            check(`every answer's coordinates stand nearest their own dot (${JSON.stringify(strays)})`, strays.length === 3 && strays.every(s => s.ok));
+            // Low on the graph, they never lie over the x axis's numbers.
+            await tab(0); await type('x', '-1');
+            const low = await page.evaluate(`(() => { const ticks = [...document.querySelectorAll('#g .x.axis .tick text')].map(t => t.getBoundingClientRect()), over = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+                return [...document.querySelectorAll('#g .is-value')].filter(l => !l.hidden && ticks.some(t => over(t, l.getBoundingClientRect()))).map(l => l.textContent); })()`);
+            check(`...nor over the numbers of the x axis (${low.join()})`, low.length === 0);
+            await page.evaluate(`document.getElementById('labels').remove()`);
+            await tab(0); await type('x', '1');
+            await tab(2);
+            got = `${await box('x')}: ${await ask('y')}; ${await ask('slope')}`;
+            check(`Slope keeps the x asked under Find y, and gives y and the slope there (${got})`, got === '1: −3 | 3; 2 | 2');
+            check(`...a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,
+                await marks('line.vb-readout-tangent') === 1);
+            await tab(3);
+            const span = [await box('from'), await box('to')];
+            check(`Area opens on an interval of its own (${span.join(' to ')}), both columns answered (${await ask('integral')}; ${await ask('area')})`,
+                span.join() === '−1,1' && await ask('integral') === '−7.333 | 2' && await ask('area') === '7.333 | 2.5');
+            await type('from', '-2'); await type('to', '2');
+            got = `${await ask('integral')}; ${await ask('area')}`;
+            check(`from −2 to 2 the integral is −10.67 and the area 10.67 under the parabola, 4 and 8.5 under the line (${got})`, got === '−10.67 | 4; 10.67 | 8.5');
+            const note = () => q(`return k.querySelector('table').nextElementSibling?.textContent ?? '';`);
+            got = await note();
+            check(`...and where the two part ways, one line says how each counts the parts below the axis (${got})`, got === 'Parts below the x-axis count as negative in the integral and as positive in the area.');
+            check('...each area hatched in its own pattern between its two sides', await marks('path.vb-readout-area') === 2 && await marks('pattern') === 2 && await marks('line.vb-readout-edge') === 4);
+
+            // ---- what is not a number ----
+            await tab(0);
+            const verdict = (field) => q(`const e = k.querySelector('input[data-readout="${field}"]'); const m = document.getElementById(e.getAttribute('aria-describedby') ?? ''); return { invalid: e.getAttribute('aria-invalid'), message: m?.textContent ?? null, alert: m?.getAttribute('role') ?? null };`);
             // The panel's wait for the typing to rest (REST_MS, 900 ms) is held
             // here, never left to the clock: a slow runner cannot let it run out
             // before a "not yet" check reads the box, and `rest()` is the instant
@@ -471,12 +547,8 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`...nor while it still might be one: "abc" unmarked until the typing rests (${JSON.stringify(unrested)})`, unrested.invalid === null);
             await rest();
             const wrong = await verdict('x');
-            check(`...but once the typing rests, a box that holds no number is marked, and the alert right under it quotes it (${JSON.stringify(wrong)})`,
-                wrong.invalid === 'true' && wrong.alert === 'alert' && wrong.inPlace && wrong.message?.startsWith('“abc”'));
-            got = await yBoxTop();
-            const layoutWrong = await layout();
-            check(`...and no empty rows under it: the group is its box and the message, the y box comes up, the columns stay (${yAnswered} -> ${got}; ${layoutBefore} -> ${layoutWrong})`,
-                got < yAnswered && layoutWrong === `${layoutBefore.split('/')[0]}/2`);
+            check(`...but once the typing rests, a box that holds no number is marked, and the alert quotes it (${JSON.stringify(wrong)})`,
+                wrong.invalid === 'true' && wrong.alert === 'alert' && wrong.message?.startsWith('“abc”'));
             // A redraw mid-word (a new width, the theme) builds the panel anew:
             // the typing carries over, so the box is still not marked at once.
             // Some browsers (the CI runner's Chrome) blur a focused box as the
@@ -484,41 +556,29 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             // wherever it runs.
             await page.evaluate(`(() => { const replace = Element.prototype.replaceWith; window.__unblur = () => { Element.prototype.replaceWith = replace; };
                 Element.prototype.replaceWith = function (...nodes) { const a = document.activeElement; if (a && this.contains(a)) { a.dispatchEvent(new FocusEvent('blur')); a.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); } return replace.apply(this, nodes); }; })()`);
-            await q(`k.querySelector('[data-readout="x"]').focus();`);
+            await q(`k.querySelector('input[data-readout="x"]').focus();`);
             await type('x', 'pi/');
             await page.evaluate('window.__redraw()'); await sleep(150);
             await page.evaluate('window.__unblur()');
-            const midWord = await verdict('x');
+            const midWord = { ...await verdict('x'), text: await box('x') };
             await rest();
             const restedAgain = await verdict('x');
-            check(`...a redraw mid-word marks nothing at once, even where the old box is blurred on its way out; only once the typing rests (${JSON.stringify(midWord)} -> ${restedAgain.invalid})`,
-                midWord.invalid === null && midWord.message === null && restedAgain.invalid === 'true');
-            await type('x', '1'); await type('to', 'q');
-            await q(`k.querySelector('[data-readout="to"]').dispatchEvent(new FocusEvent('focusout', { bubbles: true }));`); await sleep(150);
-            const wrongTo = { ...await verdict('to'), x: await q(`return k.querySelector('[data-readout="x"]').getAttribute('aria-describedby');`) };
-            check(`...leaving a bad area bound says so at once, right under its row, and the good x box points at none (${JSON.stringify(wrongTo)})`,
-                wrongTo.message?.startsWith('“q”') && wrongTo.inPlace && wrongTo.x === null);
-            await type('x', '2');
-            check('...and typing in another box leaves it marked', (await verdict('to')).invalid === 'true');
-            // Two groups wrong at once: each says so in its own place, each box
-            // pointing at its own message, and each group just its box row and
-            // its message, no empty rows kept for the answers.
-            await type('y', 'zz'); await rest();
+            check(`...a redraw mid-word keeps it and marks nothing at once, even where the old box is blurred on its way out; only once the typing rests (${JSON.stringify(midWord)} -> ${restedAgain.invalid})`,
+                midWord.text === 'pi/' && midWord.invalid === null && midWord.message === null && restedAgain.invalid === 'true');
+            await type('x', '1');
+            await tab(3); await type('to', 'q');
+            await q(`k.querySelector('input[data-readout="to"]').dispatchEvent(new FocusEvent('focusout', { bubbles: true }));`); await sleep(150);
+            const wrongTo = { ...await verdict('to'), from: (await verdict('from')).invalid, answers: `${await ask('integral')}${await ask('area')}` };
+            check(`...leaving a bad area bound says so at once, the good one beside it unmarked, and no area is given (${JSON.stringify(wrongTo)})`,
+                wrongTo.message?.startsWith('“q”') && wrongTo.from === null && !/\d/.test(wrongTo.answers));
             await page.evaluate('window.__clock()');
-            const both = {
-                y: await verdict('y'), to: await verdict('to'),
-                alerts: await q(`return k.querySelectorAll('[role="alert"]').length;`),
-                ids: await q(`return ['y', 'to'].map(f => k.querySelector('[data-readout="' + f + '"]').getAttribute('aria-describedby')).join();`),
-                rows: await q(`return ['y', 'to'].map(f => k.querySelector('[data-readout="' + f + '"]').closest('tbody').querySelectorAll('tr').length).join();`),
-            };
-            check(`...two groups wrong at once give two messages, each under its own row and named by its own box, no blank rows (${JSON.stringify(both)})`,
-                both.y.message?.startsWith('“zz”') && both.y.inPlace && both.to.message?.startsWith('“q”') && both.to.inPlace
-                && both.alerts === 2 && new Set(both.ids.split(',')).size === 2 && both.rows === '2,2');
+
             // max(0, x) lies on 0 from the window's left edge to 0: a dot where
             // it leaves the level, none where the window only cuts it.
             await open('#' + encodeURIComponent('{"data":[{"fn":"max(0,x)"}],"xAxis":{"domain":[-4,4]}}'));
             await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
-            await type('y', '0');
+            check('another graph opens on the question last chosen', await box('from') !== null);
+            await tab(1); await type('y', '0');
             const stretchDots = await page.evaluate(`[...document.querySelectorAll('#g g.vb-readouts circle')].map(c => Number(c.getAttribute('cx')).toFixed(0))`);
             check(`a stretch the window cuts is marked only where the curve leaves the level (dots at ${stretchDots.join(', ')})`, stretchDots.length === 1);
             // ...and that one dot stands at x = 0, over the axis's own 0.
@@ -529,16 +589,22 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             })()`);
             check(`...at x = 0, where max(0, x) leaves 0 (${JSON.stringify(dotAt)})`, !!dotAt && Math.abs(dotAt.dot - dotAt.zero) <= 1);
             // Bounds typed right to left flip the integral's sign; with no part
-            // below the axis, no line about how the two count such parts. Area
-            // is remembered ticked from above.
-            const areaOn = await q(`return [...k.querySelectorAll('label')].find(l => l.textContent.trim() === 'Area').querySelector('input').checked;`);
-            if (!areaOn) await tick('Area');
-            await type('from', '3'); await type('to', '1');
-            const reversed = { integral: await ask('integral'), area: await ask('area'), note: await q(`return k.querySelector('table').nextElementSibling?.textContent ?? '';`) };
+            // below the axis, no line about how the two count such parts.
+            await tab(3); await type('from', '3'); await type('to', '1');
+            const reversed = { integral: await ask('integral'), area: await ask('area'), note: await note() };
             check(`max(0, x) from 3 to 1: integral −4, area 4, and no line about parts below the axis, as there are none (${JSON.stringify(reversed)})`,
                 reversed.integral === '−4' && reversed.area === '4' && !/below the x-axis/.test(reversed.note));
+            await open('#' + encodeURIComponent('{"data":[{"fn":"2^x"},{"fn":"10"}],"xAxis":{"domain":[-1,5]}}'));
+            // The cursor's coordinates near the right edge stay whole.
+            const plot = await page.evaluate(`(() => { const r = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { left: r.left, right: r.right, y: r.top + r.height / 2 }; })()`);
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: plot.right - 12, y: plot.y }); await sleep(100);
+            const cut = await page.evaluate(`(() => { const t = document.querySelector('#g g.tip text'), r = t.getBoundingClientRect(); return { text: t.textContent, left: r.left, right: r.right }; })()`);
+            check(`the cursor's coordinates beside the right edge are not cut off (${cut.text}, ${Math.round(plot.right - cut.right)}px inside)`, cut.text.endsWith(')') && cut.right <= plot.right && cut.left >= plot.left);
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
+            got = `${await box('y')}: ${await ask('x')}`;
+            check(`2^x beside y = 10 opens on what it was drawn to ask, where the curve reaches 10 (${got})`, got.startsWith('10: 3.322'));
             await page.evaluate('window.__dispose()'); await sleep(100);
-            check('disposed, the graph keeps none of the readouts\' marks', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts').length`) === 0);
+            check('disposed, the graph keeps none of the values\' marks, handles or coordinates', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts, #g g.vb-readout-grips, #g .is-value').length`) === 0);
         } catch (err) {
             check('the browser half ran', false, err.message.split('\n')[0]);
         } finally {
