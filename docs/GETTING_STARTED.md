@@ -126,7 +126,7 @@ topics you have finished:
   weighs as many as it has cards, so 50 cards weigh as much as 50 other topics.
 
 For example, 6 of 41 topics finished is about 15%. The card can say 13% when one of the open topics
-is only flashcards you have not reviewed yet, and more than 15% once you have reviewed cards in the
+is six flashcards you have not reviewed yet, and more than 15% once you have reviewed cards in the
 open topics.
 
 **New course** first asks whether to create a course or import one. **Create a course** asks for
@@ -165,14 +165,16 @@ takes no share.
 
 **Open plan** shows that verdict with a chart of your weeks and what you can do about it:
 
-- **Plan N a week**: lay the open topics out from today to the date.
-- **Check what you already know**: a quick check; a topic you pass is closed without studying it.
-- **Study the N topics that fit**: when the rest cannot fit, choose in the outline what to study.
+- **Study only the topics that fit**: when they cannot all fit, choose in the outline what to study
+  and skip the rest.
+- **Plan your weeks**: lay the open topics out on your study days, up to the date.
+- **Check what you already know**: a quick check across the course. A topic you already know gets a
+  head start: a short review, then its mastery check.
 - **Move the date**: only for a date you set yourself.
 
 Tick **Exam date, cannot move** for a date that is not yours to change. The app then never offers
-to move it. The date stays locked until you take the tick off, and **Remove schedule** comes back once
-you save that.
+to move it, the date is locked, and there is no **Remove schedule**. Take the tick off to change the
+date; **Remove schedule** is back once you save.
 
 ## Proving it: the mastery gate
 

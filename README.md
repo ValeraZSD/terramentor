@@ -143,11 +143,11 @@ each close in meaning to one you have finished. Drawing it takes an embedding mo
 small model that groups topics by meaning ([where to get one](#the-model-is-the-teacher));
 everything else works without it.
 
-Here nine example courses take their own colours, then Physics replays its 14 finished topics in order:
+The clip shows nine example courses taking their own colours, then Physics replaying its 14 finished topics in order:
 
 <picture>
   <source type="image/avif" srcset="docs/screenshots/atlas-replay.avif">
-  <img src="docs/screenshots/atlas.webp" alt="A library of nine courses as named territories on a planet. As the planet turns, each course takes its own colour, then the physics course replays topic by topic in the order they were finished.">
+  <img src="docs/screenshots/atlas.webp" alt="A library of nine courses as named territories on a planet, stronger in colour where more is proven, beside a list of regions that opens with three topics to study next.">
 </picture>
 
 ### Built like a course, not a chatbot
