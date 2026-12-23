@@ -200,6 +200,14 @@ function noteEvidenceWrite(url: string, method?: string) {
     if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
 }
 
+/** How far a quiz being written and checked is, in questions. */
+export interface QuizSteps {
+    written?: number;
+    verified?: number;
+    verifyTotal?: number;
+    replacing?: number;
+}
+
 /** What the server says after a study-clock flush (server/studyTime.js). */
 export interface StudyTimeFlushResult {
     duplicate: boolean;
@@ -1572,10 +1580,11 @@ export const api = {
         // Fires while the model server is loading the model (cold swap), before
         // the first token — lets the UI show a "warming up" state instead of a
         // dead-looking 0-char spinner. `waitedMs` is time elapsed since request.
-        // `detail` carries the verification pass's progress ({verified, verifyTotal}) —
-        // that pass runs AFTER the last token, so the character counter has stopped
-        // and without it the modal would sit on a frozen number for a minute.
-        onPhase?: (phase: string, waitedMs: number, detail?: { verified?: number; verifyTotal?: number }) => void,
+        // `detail` says how far the set is: `written` and `verified` of `verifyTotal`
+        // questions, and how many are being written in place of failed ones
+        // (`replacing`). An older server sends `verified` and `verifyTotal` only,
+        // and only once every question is written.
+        onPhase?: (phase: string, waitedMs: number, detail?: QuizSteps) => void,
         opts?: {
             /** Labels the background task "mastery check" in the dock. */
             masteryCheck?: boolean;
@@ -1620,7 +1629,7 @@ export const api = {
             if (typeof json.progress === 'number') onProgress?.(json.progress);
             if (typeof json.thinking === 'number') onThinking?.(json.thinking);
             if (typeof json.phase === 'string') {
-                onPhase?.(json.phase, json.waitedMs ?? 0, { verified: json.verified, verifyTotal: json.verifyTotal });
+                onPhase?.(json.phase, json.waitedMs ?? 0, { verified: json.verified, verifyTotal: json.verifyTotal, written: json.written, replacing: json.replacing });
             }
             if (json.cancelled) {
                 // Explicit cancel (task dock ✕) — distinguishable from a failure.
