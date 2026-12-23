@@ -186,8 +186,10 @@ If they did not ask for it, or it cannot be done, leave the claim out. Do not me
 /** Added for an answer that also prepared boxes: they stay, whatever is written again. */
 export const BOXES_KEPT_NOTE = 'The box your answer prepared for something else (a card, a change to an outline) is kept and is shown under the new answer, waiting for a press. Do not write it again; you may say it is there.';
 
-/** Added where parts were marked on a photo: that work stands, and what it found is said again. */
-export const MARKS_KEPT_NOTE = 'What was marked on a photo stands and is shown with the new answer. Say again what your answer said about the photo, also about a part that was not found or not certain, and keep its [[photo:N]] marker.';
+/** Added where parts were marked on a photo: that work stands. */
+export const MARKS_KEPT_NOTE = 'What was marked on a photo stands and is shown with the new answer.';
+/** Added where marks were asked for, found or not: the second answer is not shown those results again. */
+export const MARKS_SAID_NOTE = 'Say again what your answer said about the photo, also about a part that was not found or not certain, and keep its [[photo:N]] marker.';
 
 /** The app's own row beside an answer that claims a change after all: "Setting · not changed". */
 export const NOT_CHANGED_ROW = Object.freeze({ tool: 'change_setting', arg: '', summary: 'not changed', count: 0, state: 'done' });

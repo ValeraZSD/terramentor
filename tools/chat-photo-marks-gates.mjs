@@ -263,7 +263,14 @@ ok('a sent photo with nothing found stays where the answer shows it, without the
     const { claimsChange } = await import('../server/changeClaims.js');
     requests.length = 0;
     await claimsChange({ text: 'I marked the bell.', message: 'Mark the bell.', marked: ['bell'] });
-    ok('the check for a claimed change is told what was marked', /"marked":\["bell"\]/.test(promptOf(requests[0])) && /NOT a claim/.test(promptOf(requests[0])), promptOf(requests[0]).slice(-300));
+    const reader = () => requests.map(promptOf).find(t => /In that answer the app changed NOTHING/.test(t)) ?? '';
+    const told = reader();
+    script.call = { photo: '1', parts: 'tail; bell' };
+    script.place = () => ({ subject: SUBJECT, marks: [box(1, 200, 200, 400, 400), { part: 2, found: false }] });
+    script.answer = 'I marked it. See your photos. [[go:settings:theme]]';
+    r = await ask('Mark the tail and the bell on the photo.', { nodeId: topic });
+    ok('...only what is on the photo, not a part that was not found', /"marked":\["tail"\]/.test(reader()), reader().slice(-300));
+    ok('the check for a claimed change is told what was marked', /"marked":\["bell"\]/.test(told) && /"marked" names[^\n]*NOT a claim/.test(told), told.slice(-300));
 }
 
 // ---- 3. an ordinary question -----------------------------------------------------

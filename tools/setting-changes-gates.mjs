@@ -937,12 +937,12 @@ ok('...claimed twice, the app says so beside it', r.last?.content.endsWith(CARD)
         course: ['name', 'goal', 'icon', 'language'], short: ['name', 'from', 'topics', 'source', 'topics'], save: ['file', 'attachment id', 'to', 'description'], wrong: ['item', 'reason', 'undo', 'note'],
         report: ['kind', 'title', 'what happened', 'steps', 'environment', 'idea'], outline: ['course', 'add', 'section', 'move', 'describe', 'remove', 'skip'], remember: ['line', 'sentence'],
     };
-    const VALUES = ['', '1:2', '1 : 2', '3', '#5', '0', 'Birds', 'A new topic', 'https://x.org', 'https://x.org a note', 'top | A', '12 | A | what it covers', '#4 | under 7', '4 | after x', '4 | ', 'new | B', 'bug', 'an idea', 'bug (broken)', 'card:3', '[card:3]', 'card:x', 'x'.repeat(201), 'x'.repeat(2001), '\n- One\n- Two\n- Three', '\n- One\n- Two', '\n1. One\n2. One\n3. Two', '\nWhat does this print?\n\nprint(1)', ' \n1:2', '\nBirds'];
+    const VALUES = ['', '1:2', '1 : 2', '3', '#5', '0', 'Birds', 'A new topic', 'https://x.org', 'https://x.org a note', 'top | A', '12 | A | what it covers', '#4 | under 7', '4 | after x', '4 | ', 'new | B', 'bug', 'constructor', 'an idea', 'bug (broken)', 'card:3', '[card:3]', 'card:x', 'x'.repeat(201), 'x'.repeat(2001), '\n- One\n- Two\n- Three', '\n- One\n- Two', '\n1. One\n2. One\n3. Two', '\nWhat does this print?\n\nprint(1)', ' \n1:2', '\nBirds'];
     const apart = [];
     let boxed = 0;
     for (const kind of Object.keys(KEYS)) for (let i = 0; i < 1500; i++) {
         const lines = i < 40 && kind !== 'remember' ? FULL[kind].split('\n') : [];
-        for (let n = pick([0, 1, 2, 3, 4]); n >= 0; n--) lines.push(`${pick(['', '', '', '- ', '  '])}${pick(KEYS[kind])}${pick([':', ':', ' :', ''])} ${pick(VALUES)}`);
+        for (let n = pick([0, 1, 2, 3, 4]); n >= 0; n--) lines.push(`${pick(['', '', '', '- ', '  '])}${pick([...KEYS[kind], ...KEYS[kind], 'constructor'])}${pick([':', ':', ' :', ''])} ${pick(VALUES)}`);
         const t = `\`\`\`${kind}\n${pick(['', '', 'Here:\n'])}${lines.join('\n')}\n\`\`\``;
         const there = drawn(t);
         boxed += there;

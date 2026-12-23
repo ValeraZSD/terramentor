@@ -21,7 +21,7 @@ import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
 import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
 import { typedMessages } from './askedFor.js';
-import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, MARKS_KEPT_NOTE, boxesIn, changedSomething, claimsChange, mayClaimChange, withBoxesOf } from './changeClaims.js';
+import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, MARKS_KEPT_NOTE, MARKS_SAID_NOTE, boxesIn, changedSomething, claimsChange, mayClaimChange, withBoxesOf } from './changeClaims.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingMarkersIn, settingsBefore } from './assistantSettings.js';
 import {
@@ -755,7 +755,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             || !mayClaimChange({ text: first, message, calls: toolCalls, afterChange: !!changedEarlier.at(-1)?.length, acceptLanguage })) return;
         const earlier = changedEarlier.flat();
         const marks = toolCalls.filter(c => c.tool === 'mark_photo');
-        const marked = marks.filter(c => c.count).map(c => c.label ?? '').filter(Boolean);
+        // What is on the photos now, not what was asked for: a part can be missing.
+        const marked = photoTurn.list.flatMap(e => (e?.asked ? e.photoMarks ?? [] : []).map(m => m.label));
         const claims = () => claimsChange({ text: answerText(), message, typed: String(typed().at(-1) ?? ''), earlier, marked, signal });
         const standCorrected = () => {
             toolCalls.push({ ...NOT_CHANGED_ROW, at: { reasoning: thinkingText.length, content: fullResponse.length } });
@@ -765,7 +766,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         try {
             claimed = await claims();
             if (!claimed) return;
-            const note = [CLAIM_NOTE, ...(boxesIn(first).length ? [BOXES_KEPT_NOTE] : []), ...(marks.length ? [MARKS_KEPT_NOTE] : [])].join('\n');
+            const note = [CLAIM_NOTE, ...(boxesIn(first).length ? [BOXES_KEPT_NOTE] : []), ...(marked.length ? [MARKS_KEPT_NOTE] : []), ...(marks.length ? [MARKS_SAID_NOTE] : [])].join('\n');
             const before = toolCalls.length;
             const thought = thinkingText.length;
             const hist = [...history, { role: 'user', content: user, ...(images.length ? { images } : {}) }, { role: 'assistant', content: first }];
