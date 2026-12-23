@@ -58,7 +58,7 @@ try {
 }
 
 /** Read as text, or skip: a binary is not prose and `.png` has no sentences. */
-const BINARY = /\.(png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|mp3|mp4|wav|zip|gz|br|db|pdf|apkg)$/i;
+const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|icns|woff2?|ttf|otf|mp3|mp4|wav|zip|gz|br|db|pdf|apkg)$/i;
 // A lockfile is 20k lines of registry URLs and is not written by anyone.
 // Licence texts of others are kept word for word.
 const SKIP = [/^package-lock\.json$/, /^THIRD_PARTY_NOTICES\.md$/, /ThirdPartyNotices\.txt$/];

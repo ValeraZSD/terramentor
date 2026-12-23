@@ -508,6 +508,18 @@ export const STATES = {
         await sleep(3000);
     },
 
+    // The clip's second half: a colour per course, and one course's path with its player.
+    async 'atlas-course'(page, ctx) {
+        const inIndex = (re) => byText('aside[aria-label="Atlas index"] button', re);
+        await STATES['atlas-terra'](page, ctx);
+        await page.press(inIndex('/^Course colour$/'), 'Course colour');
+        await page.press(inIndex('/^Courses$/'), 'the Courses list');
+        await page.waitFor(`document.querySelector('aside [role="option"]')`, 'the courses');
+        await page.press(`document.querySelector('aside [role="option"]')`, 'the first course');
+        await page.waitFor(`document.querySelector('[aria-label="Course player"]')`, "the course's player");
+        await sleep(2500);
+    },
+
     async projects(page) {
         await page.go('/projects', 'New');
     },
