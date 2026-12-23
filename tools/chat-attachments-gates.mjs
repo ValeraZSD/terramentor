@@ -1030,7 +1030,8 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
     await swipe(700, [690, 680]);
     ok('a short move springs back without turning the page', counter() === '1 of 3', counter());
     await swipe(700, [690, 400], { ys: [330, 700] });
-    ok('a move more up or down than sideways turns nothing', counter() === '1 of 3', counter());
+    ok('a drag further up or down than sideways, let go far enough, closes the view', !dialog(), counter());
+    await click(sent()[0]);
     await swipe(700, [650, 500, 300], { type: 'mouse' });
     ok('a mouse drag turns nothing (a mouse has the arrows)', counter() === '1 of 3', counter());
     // The browser takes the finger mid-swipe (a second finger starts a pinch): nothing was let go.

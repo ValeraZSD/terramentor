@@ -30,18 +30,22 @@ function when(iso: string): string {
     return new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d);
 }
 
-/** The past sessions, read once `active` (the panel is shown); none until read, or when the read fails. */
+/** The past sessions, read once `active` (the panel is shown); none until read, or when the read fails.
+ *  `switchRefused`, `recordRefused`: this server refuses the Labs switch, or the one that keeps
+ *  records (false until read). */
 export function usePastSessions(active: boolean) {
     const [sessions, setSessions] = useState<LivePastSession[]>([]);
+    const [switchRefused, setSwitchRefused] = useState(false);
+    const [recordRefused, setRecordRefused] = useState(false);
     useEffect(() => {
         if (!active) return;
         let gone = false;
-        api.liveHistory().then((h) => { if (!gone) setSessions(h.sessions); }).catch(() => { });
+        api.liveHistory().then((h) => { if (!gone) { setSessions(h.sessions); setSwitchRefused(h.switchRefused); setRecordRefused(h.recordRefused); } }).catch(() => { });
         return () => { gone = true; };
     }, [active]);
     /** Session `id` no longer has a record. */
     const recordGone = useCallback((id: number) => setSessions(list => list.map(s => (s.id === id ? { ...s, recorded: false } : s))), []);
-    return { sessions, recordGone };
+    return { sessions, switchRefused, recordRefused, recordGone };
 }
 
 /**

@@ -400,6 +400,8 @@ interface Props {
      * where a picture only shows that media came across.
      */
     size?: 'feed' | 'review' | 'preview';
+    /** What the card says its picture is (its answer): the name a credited photo opens under. */
+    title?: string;
     className?: string;
 }
 
@@ -415,7 +417,7 @@ export default function CardMedia(props: Props) {
     );
 }
 
-function MediaRegion({ media, size = 'feed', className = '' }: Props) {
+function MediaRegion({ media, size = 'feed', title, className = '' }: Props) {
     const images = useMemo(() => media.filter(m => m.kind === 'image'), [media]);
     const audio = useMemo(() => media.filter(m => m.kind === 'audio'), [media]);
     if (!media.length) return null;
@@ -432,7 +434,7 @@ function MediaRegion({ media, size = 'feed', className = '' }: Props) {
                     {audio.map((item, i) => <AudioClipButton key={`${item.hash}-${i}`} item={item} number={audio.length > 1 ? i + 1 : undefined} />)}
                 </div>
             )}
-            {images.map((m, i) => <CardImage key={`${m.hash}-${i}`} item={m} size={size} />)}
+            {images.map((m, i) => <CardImage key={`${m.hash}-${i}`} item={m} size={size} title={title} />)}
         </div>
     );
 }
@@ -479,7 +481,7 @@ function useFitInCard(img: HTMLImageElement | null, on: boolean) {
     }, [img, on]);
 }
 
-function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review' | 'preview' }) {
+function CardImage({ item, size, title }: { item: CardMediaRef; size: 'feed' | 'review' | 'preview'; title?: string }) {
     const { t } = useTranslation();
     const [failed, setFailed] = useState(false);
     const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
@@ -525,7 +527,7 @@ function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review'
     // A topic photo on the side that names it opens full screen, its credit
     // there (TopicPhoto.tsx). The press is the button's own, so it does not
     // turn the card (useTapGuard), and nor does a press in the viewer.
-    const name = item.alt?.trim() || info?.description?.trim() || alt;
+    const name = item.alt?.trim() || title?.trim() || info?.description?.trim() || alt;
     return (
         <PhotoOpener picture={creditedPicture({ hash: item.hash, ...item.credit }, name)} className="rounded-xl">
             {img}

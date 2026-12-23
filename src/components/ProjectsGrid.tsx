@@ -15,7 +15,6 @@ import {
     useEffect,
     useEffectEvent,
     useCallback,
-    useMemo,
     useRef,
     type CSSProperties,
     type ReactNode,
@@ -41,8 +40,6 @@ import { ArrowUpDown, Check, Plus } from 'lucide-react';
 import { Button, IconButton } from './ui/Button';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { cx } from './ui/vocabulary';
-import { useElementWidth } from '../hooks/useElementWidth';
-import { useRootFontSize } from '../hooks/useRootFontSize';
 import { RecordCard } from './projects/RecordCard';
 import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
@@ -97,6 +94,9 @@ const showFrom = (search: string): Show => {
 // MAIN COMPONENT
 // --------------
 
+/** The schedule's rows as last read, kept while another page is open. */
+let lastSchedule: ReadonlyMap<number, ScheduleOverviewRow> = new Map();
+
 export default function ProjectsGrid() {
     const { t } = useTranslation();
     const serverDown = useServerDown();
@@ -125,13 +125,6 @@ export default function ProjectsGrid() {
     const openCourseUpdate = useStore(s => s.openCourseUpdate);
     // Reorder mode: the active courses as rows with a handle and arrows, until Done.
     const [reordering, setReordering] = useState(false);
-    // The behind row's own width (not the window's): room for the opened list
-    // beside Reorder is 48 text widths, so larger text narrows it too. The row
-    // appears only once there are courses, after the hook's first layout: a
-    // ref object that changes with the element makes it measure then.
-    const [behindRowEl, behindRow] = useState<HTMLDivElement | null>(null);
-    const behindRowRef = useMemo(() => ({ current: behindRowEl }), [behindRowEl]);
-    const roomyRow = useElementWidth(behindRowRef) >= 48 * useRootFontSize();
 
     // Each project's pace and topic extent (`calculatePace` and two grouped
     // counts, server-side), read for the one "behind schedule" line. A failed
@@ -141,13 +134,17 @@ export default function ProjectsGrid() {
     // closes: a reschedule inside the same window changes none of those
     // fields. Only the LATEST request may land, and the key is sorted by id
     // so a new order of the same projects asks nothing.
-    const [schedule, setSchedule] = useState<Map<number, ScheduleOverviewRow>>(() => new Map());
+    // It opens on the last answer, so coming back to the page does not push the
+    // cards down when the line arrives.
+    const [schedule, setSchedule] = useState(lastSchedule);
     const scheduleSeq = useRef(0);
     const loadSchedule = useCallback(async () => {
         const seq = ++scheduleSeq.current;
         try {
             const data = await api.getScheduleOverview();
-            if (seq === scheduleSeq.current) setSchedule(new Map(data.projects.map(r => [r.id, r])));
+            if (seq !== scheduleSeq.current) return;
+            lastSchedule = new Map(data.projects.map(r => [r.id, r]));
+            setSchedule(lastSchedule);
         } catch { /* the cards keep their dates; the pills wait for the next load */ }
     }, []);
     const scheduleKey = [...projects].sort((a, b) => a.id - b.id)
@@ -392,15 +389,18 @@ export default function ProjectsGrid() {
     // RENDER
     // ------
 
-    // On a phone the top bar names the page, so New course has no heading to
-    // stand beside and left half a row empty. While there
-    // is only Active it is the button in words, as wide as the page; once
-    // something is finished or archived it is "New" at the end of the row of
-    // views, and a plus alone where the word has no room. With no room for the
-    // views on one line beside even that, or the page's own words sending the
-    // reader to "New course", it is in words again.
+    // Reorder and New course are one row, in that order, at every width: a
+    // button alone in a row leaves the rest of it empty. On a PC they end the
+    // heading's row. On a phone the top bar names the page, so there is no
+    // heading to stand beside: they share a row of their own, half each, and a
+    // pair of long names (a language, larger text) takes a line each. In
+    // Reorder mode Done has the row to itself. With one course in Active there
+    // is nothing to reorder: New course fills the row while there is only
+    // Active, and once something is finished or archived it is "New" at the end
+    // of the row of views, a plus alone where the word has no room, and in
+    // words again where the views do not fit beside even that.
     const viewName: Record<Show, string> = { active: t("Active"), finished: t("Finished"), archived: t("Archived") };
-    const inRowMay = phoneNav && hasRecords && counts.active > 0;
+    const inRowMay = phoneNav && hasRecords && counts.active === 1;
     const newWord = t("New", { context: 'course' });
     const plusGhost = useRef<HTMLDivElement | null>(null);
     const newGhost = useRef<HTMLDivElement | null>(null);
@@ -408,6 +408,36 @@ export default function ProjectsGrid() {
     const plusFits = useWordsFit(plusGhost, `${inRowMay}|${viewWords}`);
     const newFits = useWordsFit(newGhost, `${inRowMay}|${newWord}|${viewWords}`);
     const newCourse = !inRowMay || !plusFits ? 'words' : newFits ? 'new' : 'plus';
+    const shared = phoneNav && 'grow basis-16 min-w-fit';
+    const actions = newCourse === 'words' && (
+        <div className={cx('flex flex-wrap gap-2', phoneNav ? 'mb-4' : 'ms-auto justify-end')}>
+            {canReorder && (
+                <Button
+                    variant={inReorder ? 'primary' : 'neutral'}
+                    block={phoneNav}
+                    className={cx('whitespace-nowrap', shared)}
+                    // A button that says what it does next, not a toggle:
+                    // a pressed state on a name that changes reads
+                    // "Done, pressed" to a screen reader.
+                    data-reorder-toggle={inReorder ? 'on' : 'off'}
+                    icon={inReorder ? <Check className="w-4 h-4" aria-hidden="true" /> : <ArrowUpDown className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => setReordering(!inReorder)}
+                >
+                    {inReorder ? t("Done") : t("Reorder")}
+                </Button>
+            )}
+            {/* Not while the order is being changed: Done is the one way on.
+                One line at every width: a button is a fixed height, so a
+                wrapped label is two lines pressed into 40px. On a phone its
+                place waits empty until the list says which size it is, so it
+                never shrinks before the learner's eyes. */}
+            {!inReorder && (
+                <Button variant="primary" block={phoneNav} className={cx('whitespace-nowrap', shared, phoneNav && !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                    {t("New course")}
+                </Button>
+            )}
+        </div>
+    );
     // The views on one line with the button after them, at their natural
     // widths and a hair of room for rounding: measured, never drawn.
     const viewsGhost = (ref: RefObject<HTMLDivElement | null>, end: ReactNode) => (
@@ -443,27 +473,18 @@ export default function ProjectsGrid() {
                         starts a course • Tap a card to manage it") told what
                         the labelled Study button and a pressable card already
                         say. */}
-                    <div className={cx('flex items-center justify-between gap-4', newCourse === 'words' && 'mb-6')}>
+                    <div className={cx('flex flex-wrap items-center gap-x-4 gap-y-3', !phoneNav && 'mb-6')}>
                         {/* On a phone the top bar already names the page
                             (PhoneNavBar's places are at the bottom): the
                             heading stays for a screen reader only. */}
                         <h2 className="text-2xl font-bold text-slate-900 dark:text-white max-sm:sr-only">
                             {t("Your Courses")}
                         </h2>
-                        {/* One line at every width: a button is a fixed height,
-                            so a wrapped label is two lines pressed into 40px.
-                            The heading beside it wraps instead. On a phone its
-                            place waits empty until the list says which size it
-                            is, so it never shrinks before the learner's eyes. */}
-                        {newCourse === 'words' && (
-                            <Button variant="primary" block={phoneNav} className={cx('shrink-0 whitespace-nowrap', phoneNav && !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
-                                {t("New course")}
-                            </Button>
-                        )}
+                        {!phoneNav && actions}
                     </div>
 
                     {hasRecords && (
-                        <div className="relative flex items-start gap-2 mb-6">
+                        <div className={cx('relative flex items-start gap-2', phoneNav && actions ? 'mb-3' : 'mb-6')}>
                             {inRowMay && viewsGhost(plusGhost, <span className="w-11" />)}
                             {inRowMay && viewsGhost(newGhost, <span className="flex gap-1.5 px-3.5"><span className="w-4" />{newWord}</span>)}
                             {/* Its own block: the switch fills the line it stands in. */}
@@ -495,42 +516,15 @@ export default function ProjectsGrid() {
                         </div>
                     )}
 
+                    {phoneNav && actions}
+
                     {show === 'active' && (
                         <>
-                            {/* One row over the cards: the courses behind
-                                schedule, said once, and Reorder at its end.
-                                Opened in a wide row, the list stays beside
-                                Reorder, capped at a reading width so each pace
-                                sits near its name and the button does not move.
-                                In a narrow row it takes the whole row and
-                                Reorder steps under it: beside the button it was
-                                a column half a phone wide that cut every name.
-                                In Reorder mode the row is as wide as the list,
-                                so Done ends where the list does. Only Active is
-                                put in order: Finished and Archived are in the
-                                order they ended, and a course changes view by
-                                its menu. */}
-                            {(canReorder || behind.length > 0) && (
-                                <div ref={behindRow} data-behind-row={roomyRow ? 'wide' : 'narrow'} className={cx('flex flex-wrap items-start gap-3 mb-4', inReorder && 'mx-auto max-w-2xl')}>
-                                    <div className={cx('min-w-0 flex-1', roomyRow ? 'max-w-2xl' : 'has-[details[open]]:basis-full')}>
-                                        {!inReorder && <BehindLine items={behind} onRescheduled={() => { void loadSchedule(); }} />}
-                                    </div>
-                                    {canReorder && (
-                                        <Button
-                                            variant="neutral"
-                                            size="sm"
-                                            className="shrink-0 ms-auto"
-                                            // A button that says what it does next, not a toggle:
-                                            // a pressed state on a name that changes reads
-                                            // "Done, pressed" to a screen reader.
-                                            data-reorder-toggle={inReorder ? 'on' : 'off'}
-                                            icon={inReorder ? <Check className="w-4 h-4" aria-hidden="true" /> : <ArrowUpDown className="w-4 h-4" aria-hidden="true" />}
-                                            onClick={() => setReordering(!inReorder)}
-                                        >
-                                            {inReorder ? t("Done") : t("Reorder")}
-                                        </Button>
-                                    )}
-                                </div>
+                            {/* Over the cards: the courses behind schedule, said
+                                once, at a reading width so each pace sits near
+                                its name. */}
+                            {!inReorder && behind.length > 0 && (
+                                <BehindLine items={behind} onRescheduled={() => { void loadSchedule(); }} className="mb-4 max-w-2xl" />
                             )}
                             {inReorder ? (
                                 <ReorderList

@@ -71,7 +71,9 @@
 //   fileRefusal({ store, hash, size })  asked before a file the learner adds
 //                             is written (storageRoom.js): course material, a
 //                             file in the chat, card pictures and sounds, an
-//                             imported course's files, the page's photo. A
+//                             imported course's files, the page's photo, a
+//                             photo the assistant shows in an answer (one
+//                             refused is left out of it). A
 //                             refusal (clientError.js `keyed`) keeps it out and
 //                             is what the learner reads; null lets it in. For a
 //                             deployment that gives each library a share of a
@@ -151,8 +153,18 @@ export function extension() {
  * was asked about, never a screen that only reads.
  */
 export function modelFixed() {
+    return settingRefused('ai_provider');
+}
+
+/**
+ * Whether this deployment refuses a write to the settings row `key`, for a
+ * screen that would offer it. A hook that throws counts as "not refused", as
+ * for `modelFixed`.
+ * @param {string} key
+ */
+export function settingRefused(key) {
     try {
-        return !!loaded.settingRefusal?.(settingSpec('ai_provider'), 'ai_provider');
+        return !!loaded.settingRefusal?.(settingSpec(key), key);
     } catch (err) {
         console.error('[extension] settingRefusal threw:', err?.message || err);
         return false;

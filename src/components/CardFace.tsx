@@ -90,6 +90,8 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     const width = inList ? 'w-full' : 'max-w-lg';
     const question = inList ? 'text-body font-semibold text-strong' : `${big} text-slate-800 dark:text-slate-100`;
     const answer = inList ? 'text-body text-normal' : `${big} text-accent-fg font-medium`;
+    // What a credited photo opens under: the answer, once it is on screen.
+    const photoTitle = flipped ? stripCardMarkup(back) : undefined;
     const sideMedia = flipped ? media.back : media.front;
     const { t, i18n } = useTranslation();
     // A card whose front is only the photo asked about (server/photoCards.js).
@@ -271,7 +273,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
             {/* The question's own picture, above the answer to it: named by it, no
                 longer the thing to guess. A clip with a line drawn further down is
                 that line's, which claims it only after this has rendered. */}
-            {inList && <MediaRegion media={media.front.filter(m => !lineOf(m)).map(m => (m.prompt ? { ...m, prompt: false } : m))} placed={placed} size={size} fit />}
+            {inList && <MediaRegion media={media.front.filter(m => !lineOf(m)).map(m => (m.prompt ? { ...m, prompt: false } : m))} placed={placed} size={size} fit title={photoTitle} />}
 
             {flipped && (
                 <>
@@ -293,7 +295,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                 space around the media too. Only the play/stop BUTTONS are interactive,
                 so only they stop propagation (see CardMedia); an image is inert
                 and clicking it should flip like any other part of the card. */}
-            <MediaRegion media={sideMedia} placed={placed} size={size} fit={inList} />
+            <MediaRegion media={sideMedia} placed={placed} size={size} fit={inList} title={photoTitle} />
         </div>
         </CardAudioProvider>
     );
@@ -305,12 +307,12 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
  * claimed their clips — a sibling expression in the same JSX would evaluate
  * before them.
  */
-function MediaRegion({ media, placed, size, fit }: { media: CardMediaRef[]; placed: Set<CardMediaRef>; size: 'feed' | 'review'; fit: boolean }) {
+function MediaRegion({ media, placed, size, fit, title }: { media: CardMediaRef[]; placed: Set<CardMediaRef>; size: 'feed' | 'review'; fit: boolean; title?: string }) {
     const rest = media.filter(m => m.kind !== 'audio' || !placed.has(m));
     if (!rest.length) return null;
     return (
         <div className={fit ? 'w-fit max-w-full py-1' : 'flex w-full min-w-0 justify-center'}>
-            <CardMedia media={rest} size={size} />
+            <CardMedia media={rest} size={size} title={title} />
         </div>
     );
 }

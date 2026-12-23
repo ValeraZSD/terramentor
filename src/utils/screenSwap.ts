@@ -70,6 +70,9 @@ function screenBusy(within = 'main'): boolean {
 }
 
 let swapSeq = 0;
+/** The move whose old screen is on view now, or 0. */
+let holding = 0;
+export const holdingScreen = () => holding > 0;
 
 /** The screen on view changed without a swap (a move back to it, or within
  *  it): a swap still waiting must not hold the page for a screen it no longer
@@ -121,9 +124,15 @@ const LEAVE_SLACK_MS = 1000;
  * something drawn at all: before the app knows whether a password or the
  * welcome comes first it draws nothing. Then the drawing fades out and the app
  * in.
+ * Resolves when it is shown. `covered`: something opaque is over the whole page
+ * meanwhile (the film of an update, utils/updateMoment.ts). Then everything is
+ * waited for up to the cap, the stream's cards too, so that it never leaves to
+ * show a spinner; and nothing fades, since what covers the page reveals it.
  */
-export function revealFirstScreen(): void {
+export function revealFirstScreen({ covered = false } = {}): Promise<void> {
     const root = document.documentElement;
+    let shown = () => {};
+    const promise = new Promise<void>((resolve) => { shown = resolve; });
     let leaving = false;
     const done = () => {
         leaving = false;
@@ -132,12 +141,13 @@ export function revealFirstScreen(): void {
         root.removeAttribute('data-first-screen');
         root.style.removeProperty('--start-from');
         root.style.removeProperty('--first-screen-ms');
+        shown();
     };
     // The fade's own end, not a timer of its length: a slow phone draws its
     // first frame late, and a timer would cut the fade short there.
     const ended = (e: Event) => { if (e.target === e.currentTarget) done(); };
     const reveal = () => {
-        if (root.getAttribute('data-motion') === 'reduce') return done();
+        if (covered || root.getAttribute('data-motion') === 'reduce') return done();
         // An app at opacity 0 has never been painted, and on a slow device its
         // first paint can take half the fade's length: a fade started now would
         // be seen from its middle. So it is painted first, too faint to see.
@@ -166,8 +176,8 @@ export function revealFirstScreen(): void {
         const waited = performance.now() - started;
         if (waited >= FIRST_SCREEN_CAP_MS) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
-        const unfinished = waited < FIRST_SCREEN_READS_MS
-            ? readsOpenSince(0) > 0 || screenBusy('#root')
+        const unfinished = covered || waited < FIRST_SCREEN_READS_MS
+            ? readsOpenSince(0) > 0 || screenBusy('#root') || (covered && !!document.querySelector('#root [data-feed-building]'))
             : !!document.querySelector('#root [data-code-loading]');
         quiet = !drawn || unfinished ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
@@ -175,6 +185,7 @@ export function revealFirstScreen(): void {
     };
     root.setAttribute('data-first-screen', 'pending');
     setTimeout(check, CHECK_MS);
+    return promise;
 }
 
 type ViewTransitionStart = (update: () => Promise<void>) => {
@@ -191,6 +202,7 @@ export function swapScreen(draw: () => void): void {
     const start = (document as Document & { startViewTransition?: ViewTransitionStart }).startViewTransition;
     if (typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
     let drawn = false;
+    holding = seq;
     try {
         const transition = start.call(document, async () => {
             const since = performance.now();
@@ -202,8 +214,10 @@ export function swapScreen(draw: () => void): void {
         // rejects these; the screen is drawn either way.
         transition.ready.catch(() => {});
         transition.finished.catch(() => {});
-        transition.updateCallbackDone.catch(() => {});
+        const release = () => { if (holding === seq) holding = 0; };
+        transition.updateCallbackDone.then(release, release);
     } catch {
+        holding = 0;
         if (!drawn) draw();
     }
 }

@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { resumePendingRecovery } from './pdfRecovery.js';
 import { resumeWordListWork } from './wordListDeck.js';
 import { settleStalePhotos } from './topicPhotos.js';
+import { sweepChatPhotos } from './chatPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
 import { refreshDesktopIcon } from './desktopIcon.js';
@@ -42,6 +43,7 @@ import { sweepStaged } from './stagedDocuments.js';
 import { startSync, stopSync } from './routes/sync.js';
 // For the desktop launcher, the one caller that can start the updater.
 export { setUpdateInstaller } from './appUpdate.js';
+export { ownWindowSeen } from './desktop.js';
 
 bootMark('modules run');
 
@@ -301,6 +303,8 @@ if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /*
 // Topic photos a stopped process left waiting: no run survives a restart
 // (server/topicPhotos.js), so they read as none and offer Look again.
 try { settleStalePhotos(); } catch { /* never fatal */ }
+// Photos of answers whose message is gone (a topic's chat removed with it).
+try { sweepChatPhotos(); } catch { /* never fatal */ }
 
 // Card media the database no longer points at: a crash or restart between
 // inspect and commit of a staged import strands them. Deferred past boot because
