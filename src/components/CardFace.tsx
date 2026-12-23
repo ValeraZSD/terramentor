@@ -280,7 +280,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                 space around the media too. Only the play/stop BUTTONS are interactive,
                 so only they stop propagation (see CardMedia); an image is inert
                 and clicking it should flip like any other part of the card. */}
-            <MediaRegion media={sideMedia} placed={placed} size={size} />
+            <MediaRegion media={sideMedia} placed={placed} size={size} title={flipped ? stripCardMarkup(back) : undefined} />
         </div>
         </CardAudioProvider>
     );
@@ -292,12 +292,12 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
  * claimed their clips — a sibling expression in the same JSX would evaluate
  * before them.
  */
-function MediaRegion({ media, placed, size }: { media: CardMediaRef[]; placed: Set<CardMediaRef>; size: 'feed' | 'review' }) {
+function MediaRegion({ media, placed, size, title }: { media: CardMediaRef[]; placed: Set<CardMediaRef>; size: 'feed' | 'review'; title?: string }) {
     const rest = media.filter(m => m.kind !== 'audio' || !placed.has(m));
     if (!rest.length) return null;
     return (
         <div className="flex w-full min-w-0 justify-center">
-            <CardMedia media={rest} size={size} />
+            <CardMedia media={rest} size={size} title={title} />
         </div>
     );
 }

@@ -2607,7 +2607,7 @@ try {
 ok('the marks layer exists (src/components/PhotoMarks.tsx)', typeof marksLayer?.default === 'function');
 {
     const layer = readFileSync(join(srcRoot, 'components/PhotoMarks.tsx'), 'utf8'), css = readFileSync(join(srcRoot, 'index.css'), 'utf8');
-    const vars = [...new Set(layer.match(/var\(--[\w-]+/g) ?? [])].map(v => v.slice(4));
+    const vars = [...new Set(layer.match(/var\(--photo-mark[\w-]*/g) ?? [])].map(v => v.slice(4));
     const times = (text, v) => (text.match(new RegExp(`${v}:\\s*\\d+ \\d+ \\d+;`, 'g')) ?? []).length;
     // Once in the whole file, and that once on `:root` alone: under `.dark` the light theme would have none.
     const root = (css.match(/^:root \{[^}]*\}/gm) ?? []).join('\n');
@@ -2655,6 +2655,8 @@ if (typeof marksLayer?.default === 'function') {
             const root = createRoot(host);
             const arrow = (x0) => ({ kind: 'arrow', at: [x0, 0.5, 0.5, 0.5], label: 'Throat' });
             await React.act(async () => { root.render(React.createElement(marksLayer.default, { marks: [arrow(0.2), arrow(0.48)] })); });
+            drawn.held = [...host.querySelectorAll('[data-mark-shape] > *')].map(el => el.getAttribute('style') ?? '');
+            drawn.anchored = [...host.querySelectorAll('[data-mark-label]')].map(l => [l.style.transform, l.style.transformOrigin, l.style.left, l.style.top]);
             drawn.tips = [...host.querySelectorAll('[data-mark-shape="arrow"]')].map(g => [...g.querySelectorAll('polygon')].map(p => p.getAttribute('points').split(' ')[0].split(',').map(Number)));
             await React.act(async () => { root.unmount(); });
         }
@@ -2691,6 +2693,12 @@ if (typeof marksLayer?.default === 'function') {
     ok('an arrow stops just before the middle of its part, so its head does not cover it; a very short one keeps most of its length',
         longTips?.length === 2 && longTips.every(([px, py]) => px >= 150 && px <= 155 && py === 100)
         && shortTips?.length === 2 && shortTips.every(([px]) => px > 157 && px < 160), JSON.stringify(drawn.tips));
+    ok('in the viewer a zoom leaves every line, arrow head and label its size on the screen, each label about its own arrow\'s start',
+        drawn.held?.length === 8 && drawn.held.every(s => s.includes('var(--mark-zoom, 1)'))
+        && drawn.anchored?.length === 2 && drawn.anchored.every(([scale, origin, left, top], i) => {
+            const [x, y] = (origin ?? '').split(' ').map(parseFloat);
+            return scale.includes('var(--mark-zoom, 1)') && Math.abs(parseFloat(left) + x - 320 * [0.2, 0.48][i]) <= 0.5 && Math.abs(parseFloat(top) + y - 100) <= 0.5;
+        }), JSON.stringify({ held: drawn.held, anchored: drawn.anchored }));
     ok('one shape and one label for each mark, the layer hidden from a screen reader (the photo\'s text names the marks)', drawn.ltr.shapes === 3
         && drawn.ltr.labels.length === 3 && drawn.ltr.hidden === 'true', JSON.stringify(drawn.ltr));
     ok('in right to left the layer stays left to right: every shape and label where it is left to right, each label reading its own way',
