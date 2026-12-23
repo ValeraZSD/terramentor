@@ -16,6 +16,7 @@ import { scheduleNodeSync } from './nodeEmbeddings.js';
 import { scheduleSearchWords } from './searchWords.js';
 import { scheduleTransferSweep } from './masteryTransfer.js';
 import { sweepOrphanMedia } from './ankiImport.js';
+import { importsInTurn } from './storageRoom.js';
 import { buildAtlas } from './atlas.js';
 import { backfillNodeRoles } from './nodeRole.js';
 import { syncAllPhotoCards } from './photoCards.js';
@@ -303,11 +304,12 @@ try { settleStalePhotos(); } catch { /* never fatal */ }
 
 // Card media the database no longer points at: a crash or restart between
 // inspect and commit of a staged import strands them. Deferred past boot because
-// it walks the media directory.
-setTimeout(() => {
+// it walks the media directory, and in turn: an import under way has written
+// pictures no row names yet.
+setTimeout(() => void importsInTurn(async () => {
     const { removed, bytes } = sweepOrphanMedia();
     if (removed) console.log(`[Media] swept ${removed} unreferenced file(s), ${(bytes / 1048576).toFixed(1)} MB`);
-}, 12000);
+}), 12000);
 // Staged sources past their day. A read cancelled before its id came back
 // cannot be discarded by the page, so the sweep also runs at startup and
 // hourly.

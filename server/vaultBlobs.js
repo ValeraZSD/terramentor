@@ -4,7 +4,7 @@
 // file, held by every row naming its hash. A blob is deleted only when no row
 // (storedFiles.js `FILE_ROWS`) names it. Every place that drops such a row frees through here.
 import db from './database.js';
-import vaultStorage from './vaultStorage.js';
+import vaultStorage, { mediaStorage } from './vaultStorage.js';
 import { fileNamed } from './storedFiles.js';
 
 /** Does any row still name these bytes? */
@@ -16,5 +16,12 @@ export function blobHeld(hash) {
 export function freeVaultBlobs(hashes) {
     for (const hash of new Set((hashes || []).filter(Boolean))) {
         if (!blobHeld(hash)) vaultStorage.remove(hash);
+    }
+}
+
+/** The same for the media store: card media and topics' photos. */
+export function freeMediaFiles(hashes) {
+    for (const hash of new Set((hashes || []).filter(Boolean))) {
+        if (!fileNamed(db, 'media', hash)) mediaStorage.remove(hash);
     }
 }
