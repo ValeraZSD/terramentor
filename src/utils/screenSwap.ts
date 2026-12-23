@@ -38,10 +38,11 @@ let readSeq = 0;
  * Reads no screen waits on to look whole: anything that may go to a model
  * provider over the network (health probes, model lists, thinking levels,
  * serving endpoints: hundreds of ms to seconds), the update and build checks,
- * and the report marks on items, which add a small badge. Waiting on these
+ * the list of computers that sync, asked of the sync server, and the report
+ * marks on items, which add a small badge. Waiting on these
  * held every visit to the home page and to Settings to the cap.
  */
-const BACKGROUND_READ = /^\/api\/(?:ai\/(?:status|generation-status|models|endpoints|efforts|model-facts|connections\/\d+\/models)|embeddings\/(?:status|models)|media-descriptions\/status|updates|build|version|item-reports)(?:[/?]|$)/;
+const BACKGROUND_READ = /^\/api\/(?:ai\/(?:status|generation-status|models|endpoints|efforts|model-facts|connections\/\d+\/models)|embeddings\/(?:status|models)|media-descriptions\/status|updates|build|version|item-reports|sync-client\/computers)(?:[/?]|$)/;
 
 /** Count a read while it is open. Only GETs: a screen waits on what it reads. */
 export function trackRead<T>(work: Promise<T>, method?: string, url?: string): Promise<T> {
