@@ -1,7 +1,8 @@
 name: Phone app
 
-# Tests and builds the apps under mobile/ when a pull request changes them or
-# what they are made from. The builds are unsigned or signed with a debug key
+# Tests and builds the apps under mobile/ when a pull request changes them or a
+# file their tools read. A change of the web client alone does not start it: the
+# client has its own checks. The builds are unsigned or signed with a debug key
 # made on the runner: no secret is read and nothing is published. It is not a
 # required check, and a pull request that leaves the apps alone does not start it.
 #
@@ -15,6 +16,8 @@ on:
       - 'mobile/**'
       - src/phoneApp.ts
       - src/appRoutes.json
+      - server/buildId.js
+      - server/iconArt.js
       - server/pageHeaders.js
       - server/runnerFrame.js
       - server/sandboxFrame.js
@@ -89,6 +92,7 @@ jobs:
 
   iphone:
     name: iPhone app, for the simulator
+    needs: iphone-logic
     # Capacitor 9 asks for Xcode 27.
     runs-on: xcode-27
     timeout-minutes: 45

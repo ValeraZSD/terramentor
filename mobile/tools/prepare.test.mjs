@@ -43,6 +43,14 @@ function client(changes = {}) {
     return { dist, out: join(root, `out-${made}`) };
 }
 
+// The one program in the repository that nobody can read. Its sum is at
+// https://services.gradle.org/distributions/gradle-<version>-wrapper.jar.sha256
+test("the Gradle wrapper is Gradle's own", () => {
+    const wrapper = join(import.meta.dirname, '../android/gradle/wrapper');
+    assert.equal(createHash('sha256').update(readFileSync(join(wrapper, 'gradle-wrapper.jar'))).digest('hex'), '3b8a25775a69158b5ad2b1d17a80a88dc7b40a352a73eb27d06c612a7ce68e98');
+    assert.match(readFileSync(join(wrapper, 'gradle-wrapper.properties'), 'utf8'), /^distributionUrl=https\\:\/\/services\.gradle\.org\/distributions\/gradle-9\.8\.2-all\.zip$[^]*^distributionSha256Sum=[0-9a-f]{64}$/m);
+});
+
 test('the files of the build, and only those', async () => {
     const { dist, out } = client();
     mkdirSync(join(out, 'client'), { recursive: true });
