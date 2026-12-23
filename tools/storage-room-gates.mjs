@@ -498,6 +498,24 @@ for (const [name, answer] of [
     ok('no upload left its temporary file', temp.length === 0, temp.join(', '));
 }
 
+section('6b. photos an answer placed');
+{
+    const { keepChatPhotos } = await import('../server/chatPhotos.js');
+    const conversationId = Number(db.prepare("INSERT INTO chat_conversations (title, created_at, updated_at) VALUES ('Signs', ?, ?)").run(new Date(0).toISOString(), new Date(0).toISOString()).lastInsertRowid);
+    const messageId = Number(db.prepare("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'assistant', 'Look.')").run(conversationId).lastInsertRowid);
+    const [first, full, last] = [png(), png(), png()];
+    const before = kept().length;
+    room((file) => (file.hash === sha(full) ? NO_ROOM() : null));
+    let views, threw = null;
+    try { views = keepChatPhotos([first, full, last].map((buf, i) => ({ buf, uuid: `photo-${i}`, title: `Photo ${i}` })), { conversationId, messageId }); } catch (e) { threw = e.message; }
+    const names = db.prepare('SELECT uuid FROM chat_photos WHERE message_id = ? ORDER BY id').all(messageId).map(r => r.uuid);
+    ok('each photo is asked about, and one that does not fit is left out alone: the others are kept',
+        !threw && views?.length === 2 && names.join() === 'photo-0,photo-2' && asked().length === 3 && asked().every(f => f.store === 'vault')
+        && kept().length === before + 2 && !vaultStorage.exists(sha(full)),
+        JSON.stringify({ threw, views: views?.length, names, asked: asked().length, files: kept().length - before }));
+    room();
+}
+
 section('7. every write into a store goes through storageRoom.js');
 {
     // Named with why: an answer is never refused for room, and a file that

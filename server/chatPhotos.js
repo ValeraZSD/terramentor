@@ -25,7 +25,8 @@
 
 import { randomUUID } from 'node:crypto';
 import db from './database.js';
-import vaultStorage, { mediaStorage } from './vaultStorage.js';
+import { mediaStorage } from './vaultStorage.js';
+import { NoRoomError, keepFile } from './storageRoom.js';
 import { freeVaultBlobs } from './vaultBlobs.js';
 import { downloadPhoto, plainText, searchCommons, untilAborted } from './topicPhotos.js';
 import { webSearchEnabled, webSearchLeave } from './webContext.js';
@@ -760,8 +761,9 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
 /**
  * Keep the photos an answer placed: each one's bytes in the library's blob
  * store (a kept photo's copied from the media store, so the answer keeps it
- * when its course goes) and its credit in `chat_photos`. Returns what the
- * screen is handed (`photoView`).
+ * when its course goes) and its credit in `chat_photos`. One the library has no
+ * room for is left out, the others stay. Returns what the screen is handed
+ * (`photoView`).
  */
 export function keepChatPhotos(placed, { conversationId, messageId }) {
     if (!placed?.length) return [];
@@ -776,8 +778,12 @@ export function keepChatPhotos(placed, { conversationId, messageId }) {
             if (!buf) continue;
             const type = sniffMediaType(buf);
             if (!type || !PHOTO_TYPES.has(type.mime)) continue;
-            const { hash } = vaultStorage.put(buf);
-            kept.push({ ...p, hash, mime: type.mime });
+            let file;
+            try { file = keepFile('vault', buf); } catch (err) {
+                if (err instanceof NoRoomError) continue;
+                throw err;
+            }
+            kept.push({ ...p, hash: file.hash, mime: type.mime });
         }
         db.transaction(() => {
             for (const p of kept) {
