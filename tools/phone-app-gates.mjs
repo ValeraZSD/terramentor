@@ -295,6 +295,22 @@ section('signed out');
         }
         check('  the screen has one heading', p.w.document.querySelectorAll('h1').length, 1);
     }
+    {
+        const p = await gate({ account: { state: 'out' } });
+        // Each picture of the start screen plays on a tap, once, and is left to finish.
+        const pictures = [...p.w.document.querySelectorAll('[data-picture]')];
+        const playing = () => pictures.filter((g) => g.classList.contains('playing')).length;
+        const tap = (g) => p.g.act(async () => { g.lastElementChild.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true })); });
+        const ends = (at) => p.g.act(async () => { for (const name of ['animationend', 'webkitAnimationEnd']) at.dispatchEvent(new p.w.Event(name, { bubbles: true })); });
+        const seen = [pictures.length, playing()];
+        for (const g of pictures) { await tap(g); seen.push(playing()); }
+        await tap(pictures[0]);
+        await ends(pictures[0].firstElementChild);
+        seen.push(playing());
+        for (const g of pictures) await ends(g);
+        check('  every picture plays when tapped, until its own end', [...seen, playing()], [9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 0]);
+        check('  and they stay out of the way of a screen reader and the keyboard', [...p.w.document.querySelectorAll('svg[aria-hidden="true"] [data-picture]')].length === 9 && !p.w.document.querySelector('[data-picture][tabindex], [data-picture] [tabindex]'), true);
+    }
     const START = 'Finish in the browser. Your courses then open here.';
     const waiting = await gate({ account: { state: 'out' } });
     await waiting.press(HAVE);
