@@ -3804,6 +3804,7 @@
   "That's everything this course has ready right now.": "ตอนนี้คอร์สนี้มีเนื้อหาพร้อมเท่านี้",
   "That's today's cards done — more come back tomorrow.": "การ์ดของวันนี้ครบแล้ว — พรุ่งนี้จะมีการ์ดกลับมาอีก",
   "The {{componentName}} section encountered an unexpected error.": "ส่วน {{componentName}} พบข้อผิดพลาดที่ไม่คาดคิด",
+  "The account at the AI provider is out of credit.": "บัญชีที่ผู้ให้บริการ AI ไม่มีเครดิตเหลือแล้ว",
   "The address changed, so paste the key again: a saved key is sent only to the address it was saved for.": "ที่อยู่เปลี่ยนไปแล้ว จึงต้องวางคีย์ใหม่อีกครั้ง: คีย์ที่บันทึกไว้จะถูกส่งไปยังที่อยู่ที่บันทึกไว้เท่านั้น",
   "The address ends in /v1 on most servers.": "ที่อยู่ของเซิร์ฟเวอร์ส่วนใหญ่ลงท้ายด้วย /v1",
   "The AI could not draft a caption.": "AI ไม่สามารถร่างคำบรรยายได้",

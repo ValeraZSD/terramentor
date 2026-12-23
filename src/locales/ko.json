@@ -3804,6 +3804,7 @@
   "That's everything this course has ready right now.": "이 코스에서 지금 준비된 내용은 여기까지예요.",
   "That's today's cards done — more come back tomorrow.": "오늘 카드를 모두 끝냈어요. 내일 또 나와요.",
   "The {{componentName}} section encountered an unexpected error.": "{{componentName}} 섹션에서 예기치 않은 오류가 발생했어요.",
+  "The account at the AI provider is out of credit.": "AI 제공업체 계정의 크레딧이 모두 소진되었어요.",
   "The address changed, so paste the key again: a saved key is sent only to the address it was saved for.": "주소가 바뀌었으니 키를 다시 붙여넣어 주세요. 저장된 키는 저장 당시의 주소로만 전송돼요.",
   "The address ends in /v1 on most servers.": "대부분의 서버에서 주소는 /v1로 끝나요.",
   "The AI could not draft a caption.": "AI가 캡션 초안을 작성하지 못했어요.",

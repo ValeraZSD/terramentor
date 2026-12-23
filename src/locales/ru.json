@@ -4566,6 +4566,7 @@
   "That's everything this course has ready right now.": "Это всё, что в курсе готово на данный момент.",
   "That's today's cards done — more come back tomorrow.": "Карточки на сегодня пройдены — завтра вернутся следующие.",
   "The {{componentName}} section encountered an unexpected error.": "В разделе {{componentName}} произошла непредвиденная ошибка.",
+  "The account at the AI provider is out of credit.": "На счёте у провайдера ИИ закончились средства.",
   "The address changed, so paste the key again: a saved key is sent only to the address it was saved for.": "Адрес изменился, поэтому вставьте ключ снова: сохранённый ключ отправляется только на тот адрес, для которого его сохранили.",
   "The address ends in /v1 on most servers.": "У большинства серверов адрес заканчивается на /v1.",
   "The AI could not draft a caption.": "ИИ не смог составить подпись.",

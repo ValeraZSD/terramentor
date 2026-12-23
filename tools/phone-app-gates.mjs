@@ -505,11 +505,13 @@ section('nobody is sent to pay elsewhere');
         const stop = await p.g.mount(createElement(ChatTurnError, { failure, message: failure.message, onRetry() { }, onDismiss() { } }));
         const links = [...p.w.document.querySelectorAll('a')].map((a) => a.href);
         const retry = !!p.button('Try again');
+        const why = p.text().match(/[^/.]*out of credit\.( Add credit there)?/)?.[0];
         await stop();
-        return [/add credit on openrouter/.test(form), /paid as you use/.test(form), /Or paste a key you already have/.test(form), way, links, retry];
+        return [/add credit on openrouter/.test(form), /paid as you use/.test(form), /Or paste a key you already have/.test(form), way, links, retry, why];
     };
-    check('the app names no price and links no page to add credit', await said({}), [false, false, true, true, [], true]);
-    check('a browser says what OpenRouter costs and links its credits page', await said(null), [true, true, true, true, ['https://openrouter.ai/settings/credits'], true]);
+    check('the app names no price and sends nobody to add credit', await said({}), [false, false, true, true, [], true, 'The account at the AI provider is out of credit.']);
+    check('a browser says what OpenRouter costs and links its credits page', await said(null),
+        [true, true, true, true, ['https://openrouter.ai/settings/credits'], true, 'Your account at the AI provider is out of credit. Add credit there']);
 }
 
 section('opening and saving files');
@@ -968,9 +970,10 @@ section('due times for the reminder');
     await p.settle();
     check('  after a review session', [opened, during, p.handed()], [1, 1, 2]);
     p = page({ answer: () => ({ body: { id: 1 } }) });
-    await (await p.g.mount(p.g.createElement(p.g.PhoneGate, null, 'THE APP')))();
+    const close = await p.g.mount(p.g.createElement(p.g.PhoneGate, null, 'THE APP'));
     await p.g.api.updateFlashcard(1, { rating: 3 });
     await p.show(false);
+    await close();
     check('a browser asks for none', p.fetched.filter(([u]) => /due-times/.test(u)).length, 0);
 }
 
