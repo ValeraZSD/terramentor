@@ -1212,16 +1212,16 @@ scenario('the site\'s data is cleared, and one tab holds an answer the other has
     const g = await c.device();
     const [one, two] = [await c.open(g), await c.open(g)];
     g.rule = GONE;
-    const [early, hers, his] = [feed(), feed(), feed()];
-    c.expect(early, hers, his);
+    const [early, fromTwo, fromOne] = [feed(), feed(), feed()];
+    c.expect(early, fromTwo, fromOne);
     await c.give(one, early);
     await until(() => one.run(() => t.serverDown()));
     // From now on this tab is slow to look: its timers rest, as a hidden tab's do.
     await one.run(() => { const own = window.setTimeout; window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 60_000 : ms, ...a); });
-    await c.give(two, hers);
-    await c.give(one, his);
-    const all = [early.id, hers.id, his.id];
-    c.check('one tab knows all three, the other its own', await until(async () => same(await two.run(inPage.all), all), 10_000) && same(await one.run(inPage.all), [early.id, his.id]), await one.run(inPage.all));
+    await c.give(two, fromTwo);
+    await c.give(one, fromOne);
+    const all = [early.id, fromTwo.id, fromOne.id];
+    c.check('one tab knows all three, the other its own', await until(async () => same(await two.run(inPage.all), all), 10_000) && same(await one.run(inPage.all), [early.id, fromOne.id]), await one.run(inPage.all));
     // Nobody tells this tab. The other has seen it, and has put the number back before this one looks.
     await two.run(deaf);
     await one.run(clearUnheard);
