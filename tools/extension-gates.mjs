@@ -229,12 +229,14 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
 
     // Runs queued behind a hook that stopped answering are turned away at
     // once after the first one's wait: about one wait for all, not one each.
+    // The ceiling sits far from both, 4.5 s and 12 s, so a machine that
+    // stalls for seconds is not read as a wait each.
     released.length = 0;
     const lates = [];
     globalThis.__slot = () => new Promise((r) => { lates.push(r); });
     const queuedAt = now();
-    const queued = [1, 2, 3].map((n) => runIsolated(child, { marker: marker(`queued-${n}`) }, { ...limits, slotWaitMs: 1500 }).then(() => 'ran', (e) => e.message));
-    const allGone = await settled(Promise.all(queued), 3500);
+    const queued = [1, 2, 3].map((n) => runIsolated(child, { marker: marker(`queued-${n}`) }, { ...limits, slotWaitMs: 4000 }).then(() => 'ran', (e) => e.message));
+    const allGone = await settled(Promise.all(queued), 10_000);
     const took = Math.round(now() - queuedAt);
     const said = await Promise.race([Promise.all(queued), pause(8000).then(() => [])]);
     ok('runs queued behind a hook that stopped answering are all turned away within about one wait, not one wait each, and none starts a child',
