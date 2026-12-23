@@ -63,7 +63,7 @@ final class PhonePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func signIn(_ call: CAPPluginCall) {
         answer(call) { shell in
-            guard shell.signIn.start() else { throw Refusal.failed }
+            guard shell.signIn.start(create: call.getBool("create") ?? false) else { throw Refusal.failed }
             return ["started": true]
         }
     }

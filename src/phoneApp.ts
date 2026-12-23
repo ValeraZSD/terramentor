@@ -30,8 +30,8 @@ export interface PhoneNative {
     /** The app looks for a newer build of the client, if it did not just do so; `tm:build` follows when there is one (src/utils/appBuild.ts). Android only. */
     lookForBuild(): Promise<void>;
     account(): Promise<PhoneAccount>;
-    /** Opens the phone's browser; the app reloads the page once signed in. */
-    signIn(): Promise<{ started: boolean }>;
+    /** Opens the phone's browser, on the page for a new account with `create`; the app reloads the page once signed in. */
+    signIn(o: { create: boolean }): Promise<{ started: boolean }>;
     /** Ends the session on the site, clears the app's data and reloads. */
     signOut(): Promise<void>;
     /** The site answered "signed out" (src/phoneSession.ts). */

@@ -112,6 +112,8 @@ final class SignInTests: XCTestCase {
             "https://learn.example/connect?v=1&kind=app&app=com.terramentor.app&platform=ios&state=st&challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&name=A%2BB%20%26%20C",
             url.absoluteString
         )
+        let new = try XCTUnwrap(SiteSignIn.connect(site: "learn.example", app: "com.terramentor.app", device: "A+B & C", pending: known, create: true))
+        XCTAssertEqual(url.absoluteString + "&new=1", new.absoluteString)
     }
 
     func testOnlyTheSitesAnswerIsOne() {

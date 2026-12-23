@@ -109,7 +109,7 @@ public class PhonePlugin extends Plugin {
     @PluginMethod
     public void signIn(PluginCall call) {
         Background.onScreen(() -> answer(call, () -> {
-            if (!SignIn.start(app())) throw new FilesOut.Refused("no_app");
+            if (!SignIn.start(app(), Boolean.TRUE.equals(call.getBoolean("create", false)))) throw new FilesOut.Refused("no_app");
             call.resolve(new JSObject().put("started", true));
         }));
     }

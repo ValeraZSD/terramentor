@@ -226,7 +226,7 @@ there; it is there on the way back.
 
 ## 16. Leaving
 
-Settings, "Sign out". The app shows its start screen with "Sign in", not an empty page, and:
+Settings, "Sign out". The app shows its start screen with "Create an account" and "I already have an account", not an empty page, and:
 
 ```sh
 in "[location.pathname, (await Capacitor.Plugins.Phone.account()).state, (await indexedDB.databases()).length, localStorage.length]"

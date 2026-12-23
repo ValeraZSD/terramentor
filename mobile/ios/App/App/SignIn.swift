@@ -26,11 +26,11 @@ final class SignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
 
     private static let app = Bundle.main.bundleIdentifier ?? ""
 
-    /// Opens the browser. False when the phone would not.
-    func start() -> Bool {
+    /// Opens the browser, on the page for a new account with `create`. False when the phone would not.
+    func start(create: Bool) -> Bool {
         drop()
         let next = PendingSignIn(now: .now)
-        guard let page = SiteSignIn.connect(site: Site.host, app: Self.app, device: UIDevice.current.model, pending: next) else { return false }
+        guard let page = SiteSignIn.connect(site: Site.host, app: Self.app, device: UIDevice.current.model, pending: next, create: create) else { return false }
         let session = ASWebAuthenticationSession(url: page, callback: .https(host: Site.host, path: SiteSignIn.returnPath)) { [weak self] back, error in
             DispatchQueue.main.async { self?.cameBack(back, error, next.state) }
         }

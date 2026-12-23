@@ -6,7 +6,7 @@ public enum SiteSignIn {
     /// The page of the site the browser goes back to; the site sends `code` or `error`, and `state`.
     public static let returnPath = "/site/app/signed-in"
 
-    public static func connect(site: String, app: String, device: String, pending: PendingSignIn) -> URL? {
+    public static func connect(site: String, app: String, device: String, pending: PendingSignIn, create: Bool = false) -> URL? {
         var parts = URLComponents()
         parts.path = "/connect"
         parts.queryItems = [
@@ -18,6 +18,7 @@ public enum SiteSignIn {
             URLQueryItem(name: "challenge", value: pending.challenge),
             URLQueryItem(name: "name", value: String(device.prefix(60)))
         ]
+        if create { parts.queryItems?.append(URLQueryItem(name: "new", value: "1")) }
         // URLComponents leaves "+" as it is, and the site reads it as a space.
         return parts.string.flatMap { URL(string: "https://\(site)\($0.replacingOccurrences(of: "+", with: "%2B"))") }
     }

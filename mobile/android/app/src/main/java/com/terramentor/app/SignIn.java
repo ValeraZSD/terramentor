@@ -60,22 +60,22 @@ final class SignIn {
     /** The site gives a session for a code once, so it must not go to a screen that is no longer there. */
     static final Handover<Outcome> ENDED = new Handover<>();
 
-    /** Opens the browser. False when the phone has none. */
-    static boolean start(MainActivity activity) {
+    /** Opens the browser, on the page for a new account with `create`. False when the phone has none. */
+    static boolean start(MainActivity activity, boolean create) {
         PendingSignIn pending = PendingSignIn.start(new SecureRandom(), System.currentTimeMillis());
         if (!keep(activity, pending)) return false;
-        Uri page = Uri.parse(SiteClient.ORIGIN + "/connect").buildUpon()
+        Uri.Builder page = Uri.parse(SiteClient.ORIGIN + "/connect").buildUpon()
             .appendQueryParameter("v", "1")
             .appendQueryParameter("kind", "app")
             .appendQueryParameter("app", activity.getPackageName())
             .appendQueryParameter("platform", "android")
             .appendQueryParameter("state", pending.state)
             .appendQueryParameter("challenge", pending.challenge())
-            .appendQueryParameter("name", phoneName())
-            .build();
+            .appendQueryParameter("name", phoneName());
+        if (create) page.appendQueryParameter("new", "1");
         try {
             // A browser without custom tabs opens the same request as an ordinary page.
-            new CustomTabsIntent.Builder().setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).build().launchUrl(activity, page);
+            new CustomTabsIntent.Builder().setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).build().launchUrl(activity, page.build());
             return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             drop(activity);

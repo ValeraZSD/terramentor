@@ -278,26 +278,36 @@ section('signed out');
     };
     const browser = await gate(null);
     check('a browser goes straight to the app', /THE APP/.test(browser.text()), true);
-    for (const state of ['out', 'ended']) {
+    const NEW = 'Create an account', HAVE = 'I already have an account';
+    for (const [state, ways] of [['out', { [NEW]: true, [HAVE]: false }], ['ended', { 'Sign in': false }]]) {
         const p = await gate({ account: { state } });
         check(`"${state}" at start: the start screen, and nothing asked of the site`,
-            [/THE APP/.test(p.text()), [...p.w.document.querySelectorAll('button')].map((b) => b.textContent), p.fetched.length], [false, ['Sign in'], 0]);
-        await p.press('Sign in');
-        check('  its button starts the sign-in', p.named('signIn').length, 1);
+            [/THE APP/.test(p.text()), [...p.w.document.querySelectorAll('button')].map((b) => b.textContent), p.fetched.length], [false, Object.keys(ways), 0]);
+        for (const [words, create] of Object.entries(ways)) {
+            await p.press(words);
+            check(`  "${words}" opens the browser on ${create ? 'the page for a new account' : 'the sign-in page'}`, p.named('signIn').at(-1), ['signIn', { create }]);
+        }
+        for (const [words, create] of Object.entries(ways)) {
+            const again = await gate({ account: { state } });
+            await again.press(words);
+            await again.press('Open the browser again');
+            check(`  waiting after "${words}", the same page opens again`, again.named('signIn'), [['signIn', { create }], ['signIn', { create }]]);
+        }
+        check('  the screen has one heading', p.w.document.querySelectorAll('h1').length, 1);
     }
     const START = 'Finish in the browser. Your courses then open here.';
     const waiting = await gate({ account: { state: 'out' } });
-    await waiting.press('Sign in');
+    await waiting.press(HAVE);
     const before = waiting.text().includes(START);
     await waiting.send('tm:signin', { code: 'denied' });
-    check('a sign-in the person cancelled is not an error: the first screen again', [before, waiting.text().includes(START), waiting.says(), !!waiting.button('Sign in')], [true, false, null, true]);
+    check('a sign-in the person cancelled is not an error: the first screen again', [before, waiting.text().includes(START), waiting.says(), !!waiting.button(HAVE)], [true, false, null, true]);
     for (const [code, words] of [['offline', /could not reach the site/], ['failed', /sign-in did not finish/]]) {
-        await waiting.press('Sign in');
+        await waiting.press(HAVE);
         await waiting.send('tm:signin', { code });
-        check(`a sign-in that ended with "${code}" says so, and stops waiting`, [words.test(waiting.says() ?? ''), waiting.text().includes(START), !!waiting.button('Sign in')], [true, false, true]);
+        check(`a sign-in that ended with "${code}" says so, and stops waiting`, [words.test(waiting.says() ?? ''), waiting.text().includes(START), !!waiting.button(HAVE)], [true, false, true]);
     }
     const noBrowser = await gate({ account: { state: 'out' }, signIn: failing('no_app') });
-    await noBrowser.press('Sign in');
+    await noBrowser.press(NEW);
     check('no browser on the phone: said as that', /web browser/.test(noBrowser.says() ?? ''), true);
 
     const left = await gate({});
@@ -324,9 +334,9 @@ section('signed out');
     check('  one that never answers, or cannot, leaves it to the site', [/THE APP/.test(silent.text()), /THE APP/.test((await gate({ account: failing('failed') })).text())], [true, true]);
 
     const failed = await gate({ account: { state: 'out' }, signIn: failing('offline') });
-    await failed.press('Sign in');
+    await failed.press(NEW);
     check('a sign-in that could not start says so and can be pressed again',
-        [!!failed.w.document.querySelector('[role="alert"]')?.textContent, await failed.press('Sign in'), failed.named('signIn').length], [true, true, 2]);
+        [!!failed.w.document.querySelector('[role="alert"]')?.textContent, await failed.press(NEW), failed.named('signIn').length], [true, true, 2]);
 
     // Every kind of request can bring the answer.
     const kinds = {
