@@ -10,6 +10,7 @@
  *     same files come back, so it would reload for ever;
  *   - a signed-out answer that leads anywhere but the app's own start screen;
  *   - a file link or a blob download, which a web view ignores;
+ *   - a form with a file sent by the page of an iPhone, which loses its bytes;
  *   - a shared file let go before it is anywhere else, or read at an address
  *     that is no longer good;
  *   - due times that the phone's reminder never gets;
@@ -58,6 +59,9 @@ const bundle = (await esbuild.build({
             import * as files from './src/utils/openOrSave';
             import { registerSW } from './src/sw-register';
             import * as freshness from './src/utils/freshness';
+            import { setModelPermissionHandler } from './src/modelPermission';
+            import { isUnreached } from './src/utils/serverReach';
+            import { onPlanChanged } from './src/utils/dueChanged';
             import { installNewBuild } from './src/utils/installUpdate';
             import { exportBundleToFile as exportBundle } from './src/utils/projectFiles';
             import PhoneGate from './src/components/phone/PhoneGate';
@@ -76,7 +80,7 @@ const bundle = (await esbuild.build({
                 await act(async () => { root.render(createElement(MemoryRouter, { initialEntries: [location.pathname + location.search] }, createElement(Path), ...children)); });
                 return () => act(async () => { root.unmount(); });
             };
-            window.gate = { api, setAuthRequiredHandler, useStore, phone, session, files, registerSW, freshness, installNewBuild,
+            window.gate = { api, setAuthRequiredHandler, setModelPermissionHandler, isUnreached, onPlanChanged, useStore, phone, session, files, registerSW, freshness, installNewBuild,
                 PhoneGate, ThisPhoneSection, AboutSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, ChatTurnError, ConnectionLine, exportBundle, createElement, useState, act, mount };`,
         resolveDir: root, loader: 'tsx',
     },
@@ -114,6 +118,7 @@ function page({ native = null, extension = null, answer = () => ({ status: 200, 
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
     w.Headers = Headers;
+    w.Response = Response;
     w.isSecureContext = true;
     const reg = { waiting: null, addEventListener() { }, unregister: async () => { p.workers.unregistered++; return true; } };
     Object.defineProperty(w.navigator, 'serviceWorker', {
@@ -558,6 +563,58 @@ section('uploads');
     void p.g.api.inspectAnkiDeck(new p.w.File(['x'], 'a.apkg'), (n) => percent.push(n)).catch(() => { });
     p.xhr.at(-1).upload.onprogress({ lengthComputable: true, loaded: 1, total: 4 });
     check('an Anki deck reports it in percent', percent, [25]);
+}
+{
+    // The iPhone's web view loses a file's bytes on their way to the app, so the page hands the form over in pieces.
+    const site = { answers: [], headers: { 'Content-Type': 'application/json' } };
+    const iphone = async (native = {}) => {
+        const p = page({ native: { uploadStart: { id: 'u1' }, uploadPart: undefined, uploadDrop: undefined, uploadSend: () => ({ status: 200, headers: site.headers, body: '{"documents":[]}', ...site.answers.shift() }), ...native } });
+        await p.g.session.askPhoneSession();
+        return p;
+    };
+    const within = (work) => Promise.race([work, wait(1000).then(() => 'still waiting')]);
+    const MIB = 1024 * 1024;
+    const bytes = Buffer.alloc(2 * MIB + 5, 7);
+    bytes.write('%PDF-1.7');
+    let p = await iphone();
+    const plans = [];
+    p.g.onPlanChanged(() => plans.push('plan'));
+    const said = await p.g.api.uploadDocumentFiles([new p.w.File([p.w.Uint8Array.from(bytes)], 'big.pdf', { type: 'application/pdf' }), new p.w.File([], 'empty'), new p.w.File(['ab'], 'b.txt', { type: 'text/plain' })], { projectId: 3 });
+    const start = p.named('uploadStart')[0]?.[1];
+    check('on an iPhone a form goes through the app, file by file', [start?.path, start?.zone, start?.parts, said, p.fetched.length, p.xhr.length], ['/api/documents/upload', Intl.DateTimeFormat().resolvedOptions().timeZone, [
+        { name: 'files', filename: 'big.pdf', type: 'application/pdf', size: bytes.length }, { name: 'files', filename: 'empty', type: 'application/octet-stream', size: 0 }, { name: 'files', filename: 'b.txt', type: 'text/plain', size: 2 },
+        { name: 'projectId', value: '3' }], { documents: [] }, 0, 0]);
+    const pieces = p.named('uploadPart').map(([, { part, base64 }]) => [part, Buffer.from(base64, 'base64')]);
+    check('  in pieces, in order and whole', [pieces.map(([part, b]) => [part, b.length]), Buffer.concat(pieces.filter(([part]) => part === 0).map(([, b]) => b)).equals(bytes), String(pieces.at(-1)?.[1])], [[[0, MIB], [0, MIB], [0, 5], [2, 2]], true, 'ab']);
+    await p.g.api.importBundle(new p.w.File(['x'], 'a.zip'));
+    check('  and a write that moves what is due is told', plans, ['plan']);
+
+    site.answers = [{ status: 403, headers: { ...site.headers, 'X-Model-Permission': 'needed' }, body: '{"error":"Not yet"}' }];
+    let asked = 0;
+    p.g.setModelPermissionHandler(async () => { asked++; return 'allowed'; });
+    await p.g.api.gradePaperAttempt(4, new p.w.Blob(['x'], { type: 'image/jpeg' }));
+    check('  a form that waits for the yes to the model is sent again after it', [asked, p.named('uploadStart').slice(2).map(([, { path, parts }]) => [path, parts[0].filename])], [1, [['/api/paper/4/grade', 'scan.jpg'], ['/api/paper/4/grade', 'scan.jpg']]]);
+
+    let refuse = () => { };
+    p = await iphone({ uploadSend: () => new Promise((_, no) => { refuse = no; }) });
+    const seen = [];
+    const stop = new p.w.AbortController();
+    const work = p.g.api.uploadAttachment(new p.w.Blob(['x']), 'a.png', { onProgress: (f) => seen.push(f), signal: stop.signal }).catch((e) => e.name);
+    await p.settle();
+    await p.send('tm:upload', { id: 'another', fraction: 0.9 });
+    await p.send('tm:upload', { id: 'u1', fraction: 0.25 });
+    stop.abort();
+    refuse(failing('failed'));
+    check('  its progress is its own, and a stop drops it', [seen, await within(work), p.named('uploadDrop')], [[0.25], 'AbortError', [['uploadDrop', { id: 'u1' }]]]);
+
+    const refused = async (code, at = 'uploadSend') => { p = await iphone({ [at]: failing(code) }); return within(p.g.api.uploadAttachment(new p.w.Blob(['x']), 'a.png').then((r) => r.reason, (e) => [e.message, p.g.isUnreached(e)])); };
+    check('  no connection is no answer; what the app cannot do is not', [await refused('offline'), await refused('failed'), await refused('too_big', 'uploadStart')],
+        [['The upload could not reach the app.', true], ['The upload could not reach the app.', false], 'too_large']);
+    site.answers = [{ status: 401, body: JSON.stringify(SIGNED_OUT.body) }];
+    p = await iphone();
+    await within(p.g.api.uploadAttachment(new p.w.Blob(['x']), 'a.png').catch(() => { }));
+    await p.settle();
+    check('  and a session that is over ends in the app', p.named('sessionEnded').length, 1);
 }
 
 const COURSES = [

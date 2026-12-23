@@ -10,9 +10,10 @@ import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
-import { phoneApp, type DueTimes } from './phoneApp';
+import { phoneApp, PhoneError, takesForms, type DueTimes } from './phoneApp';
 import { phoneSignedOut, takeSignedOut } from './phoneSession';
 import { filenameFrom, saveBlob } from './utils/openOrSave';
+import { sendFormThroughApp } from './utils/formThroughApp';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { askForModel, asksForModel, keepRefusalQuiet, needsModelPermission } from './modelPermission';
 import { trackRead } from './utils/screenSwap';
@@ -95,12 +96,14 @@ function clientTimeZone(): string | undefined {
  * A request that waits for the learner's yes to the model asks for it and is
  * sent again once (`modelPermission.ts`); after "Not now" its caller gets the
  * refusal. `clock` stops a caller's own timeout while the question is open.
- * `unasked`: nobody pressed for this request, so nobody is asked.
+ * `unasked`: nobody pressed for this request, so nobody is asked. `carry` sends
+ * it in the place of `fetch`.
  */
-interface AskFirst { unasked?: boolean; clock?: { stop: () => void; start: () => void } }
-async function apiFetch(url: string, init: RequestInit = {}, background = false, { unasked = false, clock }: AskFirst = {}): Promise<Response> {
+type Carry = (url: string, init: RequestInit) => Promise<Response>;
+interface AskFirst { unasked?: boolean; clock?: { stop: () => void; start: () => void }; carry?: Carry }
+async function apiFetch(url: string, init: RequestInit = {}, background = false, { unasked = false, clock, carry }: AskFirst = {}): Promise<Response> {
     const sentAt = performance.now();
-    const res = await sendOnce(url, init, background);
+    const res = await sendOnce(url, init, background, carry);
     if (!needsModelPermission(res) || unasked || background) return res;
     clock?.stop();
     const answer = await askForModel(sentAt);
@@ -108,13 +111,13 @@ async function apiFetch(url: string, init: RequestInit = {}, background = false,
     if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (answer === 'allowed') {
         clock?.start();
-        return sendOnce(url, init, background);
+        return sendOnce(url, init, background, carry);
     }
     if (answer === 'declined') await keepRefusalQuiet(res, serverText);
     return res;
 }
 
-function sendOnce(url: string, init: RequestInit, background: boolean): Promise<Response> {
+function sendOnce(url: string, init: RequestInit, background: boolean, carry: Carry = fetch): Promise<Response> {
     const refusal = signedOutRefusal();
     if (refusal) return Promise.reject(refusal);
     const headers = new Headers(init.headers);
@@ -124,7 +127,7 @@ function sendOnce(url: string, init: RequestInit, background: boolean): Promise<
     // which decides when to say the computer cannot be reached. A request the
     // caller (or our own timeout) aborted is not a silence here: `sendRequest`
     // reports its timeouts itself, and a caller's abort says nothing.
-    return fetch(url, { ...init, headers }).then(
+    return carry(url, { ...init, headers }).then(
         (res) => {
             if (answeredByServer(res)) noteAnswered();
             else noteNoAnswer(undefined, background);
@@ -136,7 +139,8 @@ function sendOnce(url: string, init: RequestInit, background: boolean): Promise<
             return res;
         },
         (err) => {
-            if (!init.signal?.aborted) {
+            // Nor is what the app itself could not do.
+            if (!init.signal?.aborted && !(err instanceof PhoneError && err.code !== 'offline')) {
                 noteNoAnswer(undefined, background);
                 markUnreached(err, background);
             }
@@ -148,21 +152,24 @@ function sendOnce(url: string, init: RequestInit, background: boolean): Promise<
 type UploadAnswer = Pick<Response, 'ok' | 'status' | 'json'>;
 
 /**
- * Every upload: one form, one POST. A phone build that cannot send a file from
- * the page replaces this function alone.
+ * Every upload: one form, one POST. In the iPhone app the app sends it.
  *
  * With `onProgress` (a fraction) it goes by XMLHttpRequest, because fetch
  * cannot report how far an upload is. A stop through `signal` rejects with an
  * AbortError; no answer at all rejects, in the words of `unreached` for one
- * with progress.
+ * with progress and one the app sends.
  */
 function sendUpload(
     path: string,
     form: FormData,
     { signal, onProgress, unreached = 'The upload could not reach the app.' }: { signal?: AbortSignal; onProgress?: (fraction: number) => void; unreached?: string } = {},
 ): Promise<UploadAnswer> {
-    if (!onProgress) {
-        return apiFetch(`${BASE}${path}`, { method: 'POST', body: form, signal }).then((res) => {
+    const phone = phoneApp();
+    const carry: Carry | undefined = phone && takesForms()
+        ? (url, init) => sendFormThroughApp(phone, url, form, init, onProgress).catch((e) => { throw e instanceof PhoneError ? new PhoneError(e.code, unreached) : e; })
+        : undefined;
+    if (!onProgress || carry) {
+        return apiFetch(`${BASE}${path}`, { method: 'POST', body: form, signal }, false, { carry }).then((res) => {
             if (res.ok) noteDueWrite(path, 'POST');
             return res;
         });

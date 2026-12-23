@@ -6,6 +6,8 @@ import UIKit
 @MainActor
 final class Uploads: NSObject {
 
+    typealias Answer = (status: Int, headers: [String: String], body: String)
+
     private final class Upload {
         let request: URLRequest
         let file: URL
@@ -14,7 +16,7 @@ final class Uploads: NSObject {
         var task: URLSessionUploadTask?
         var answer = Data()
         var stay = UIBackgroundTaskIdentifier.invalid
-        var done: CheckedContinuation<(status: Int, body: String), Error>?
+        var done: CheckedContinuation<Answer, Error>?
 
         init(request: URLRequest, file: URL, out: FileHandle, form: UploadForm) {
             self.request = request
@@ -24,7 +26,8 @@ final class Uploads: NSObject {
         }
     }
 
-    private static let most = 4
+    /// A message takes ten files, each a form of its own.
+    private static let most = 16
     private static let largestAnswer = 8 * 1024 * 1024
     private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("upload", isDirectory: true)
 
@@ -68,7 +71,7 @@ final class Uploads: NSObject {
     }
 
     /// The site's answer, whatever its status.
-    func send(_ id: String?) async throws -> (status: Int, body: String) {
+    func send(_ id: String?) async throws -> Answer {
         guard let id, let upload = open[id], upload.task == nil else { throw Refusal.failed }
         defer { drop(id) }
         try upload.out.write(contentsOf: upload.form.finish())
@@ -137,7 +140,7 @@ extension Uploads: URLSessionDataDelegate {
                 done.resume(throwing: error)
             } else if let answer = task.response as? HTTPURLResponse {
                 SiteCookies.app.follow(answer)
-                done.resume(returning: (answer.statusCode, String(decoding: upload.answer, as: UTF8.self)))
+                done.resume(returning: (answer.statusCode, answer.headersForPage, String(decoding: upload.answer, as: UTF8.self)))
             } else {
                 done.resume(throwing: URLError(.badServerResponse))
             }

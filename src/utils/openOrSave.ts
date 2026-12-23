@@ -35,7 +35,7 @@ function refused(e: unknown, doing: 'open' | 'save'): PhoneError {
     return new PhoneError(code, text);
 }
 
-function base64Of(blob: Blob): Promise<string> {
+export function base64Of(blob: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');

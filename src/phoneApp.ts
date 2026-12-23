@@ -22,6 +22,9 @@ export interface SharedFile { id: string; name: string; size: number; url: strin
 /** GET /api/due-times: what is owed at `at`, then [epoch seconds, how many] up to `until`; and how many topics the plan has on `from` ('YYYY-MM-DD') and each day after it. */
 export interface DueTimes { v: 1; at: string; owed: number; due: [number, number][]; until: number; topics?: { from: string; days: number[] } }
 
+/** One field of a form: a text, or a file whose bytes follow. */
+export type FormPart = { name: string; value: string } | { name: string; filename: string; type: string; size: number };
+
 export interface PhoneNative {
     info(): Promise<PhoneInfo>;
     /** The app looks for a newer build of the client, if it did not just do so; `tm:build` follows when there is one (src/utils/appBuild.ts). Android only. */
@@ -52,6 +55,14 @@ export interface PhoneNative {
     /** The theme on the screen: the phone's own clock and icons are drawn to be read on it.
      *  One that follows the phone may be the other one at the next start. */
     look(o: { dark: boolean; followsPhone: boolean }): Promise<void>;
+    // A form with files, handed over in pieces (src/utils/formThroughApp.ts). iPhone only.
+    /** `path` is one under /api/. */
+    uploadStart(o: { path: string; zone?: string; parts: FormPart[] }): Promise<{ id: string }>;
+    /** The next piece of the file that is number `part` of the form. */
+    uploadPart(o: { id: string; part: number; base64: string }): Promise<void>;
+    /** The site's answer, whatever its status. */
+    uploadSend(o: { id: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
+    uploadDrop(o: { id: string }): Promise<void>;
 }
 
 const CODES = ['offline', 'denied', 'too_big', 'not_pdf', 'no_app', 'busy', 'failed'] as const;
@@ -81,6 +92,7 @@ declare global {
 const METHODS: readonly (keyof PhoneNative)[] = [
     'info', 'lookForBuild', 'account', 'signIn', 'signOut', 'sessionEnded', 'reminder', 'setReminder', 'openNotificationSettings', 'setDue',
     'shared', 'sharedDone', 'openFile', 'saveFile', 'openOutside', 'ready', 'look',
+    'uploadStart', 'uploadPart', 'uploadSend', 'uploadDrop',
 ];
 
 let made: { plugin: unknown; phone: PhoneNative } | null = null;
@@ -103,6 +115,10 @@ export function phoneApp(): PhoneNative | null {
     return made.phone;
 }
 
+/** Has this app a way of its own for a form with files? An iPhone's has: WebKit loses a file's bytes on their way to the app. */
+export const takesForms = (): boolean =>
+    typeof (window.Capacitor?.Plugins?.Phone as Partial<Plugin> | undefined)?.uploadStart === 'function';
+
 function on(event: string, cb: (detail: Record<string, unknown>) => void): () => void {
     const heard = (e: Event) => cb(((e as CustomEvent).detail ?? {}) as Record<string, unknown>);
     window.addEventListener(event, heard);
@@ -118,5 +134,7 @@ export const onToday = (cb: () => void) => on('tm:today', cb);
 /** Who is signed in, at start and on every change; null once signed out on purpose. Returns the unsubscribe. */
 export const onAccount = (cb: (accountId: string | null) => void) =>
     on('tm:account', ({ accountId }) => cb(typeof accountId === 'string' ? accountId : null));
+/** How far a form is on its way, as a fraction. Returns the unsubscribe. */
+export const onUpload = (cb: (id: unknown, fraction: number) => void) => on('tm:upload', ({ id, fraction }) => cb(id, Number(fraction)));
 /** The browser came back without an account: `denied` when the person cancelled. Returns the unsubscribe. */
 export const onSignInEnded = (cb: (code: PhoneErrorCode) => void) => on('tm:signin', (detail) => cb(phoneErrorCode(detail)));

@@ -199,7 +199,7 @@ final class PhonePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func uploadSend(_ call: CAPPluginCall) {
         answer(call) { shell in
             let answer = try await shell.uploads.send(call.getString("id"))
-            return ["status": answer.status, "body": answer.body]
+            return ["status": answer.status, "headers": answer.headers, "body": answer.body]
         }
     }
 

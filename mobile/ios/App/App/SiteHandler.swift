@@ -199,6 +199,15 @@ final class SiteHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
+extension HTTPURLResponse {
+    /// What of the site's headers the page gets.
+    var headersForPage: [String: String] {
+        var headers: [String: String] = [:]
+        for case (let name as String, let value as String) in allHeaderFields { headers[name] = value }
+        return OwnRequest.toPage(headers)
+    }
+}
+
 /// The session calls these on the main queue (`delegateQueue`).
 extension SiteHandler: URLSessionDataDelegate {
 
@@ -218,9 +227,7 @@ extension SiteHandler: URLSessionDataDelegate {
                 return
             }
             SiteCookies.app.follow(answer)
-            var headers: [String: String] = [:]
-            for case (let name as String, let value as String) in answer.allHeaderFields { headers[name] = value }
-            completionHandler(say(job, answer.statusCode, OwnRequest.toPage(headers)) ? .allow : .cancel)
+            completionHandler(say(job, answer.statusCode, answer.headersForPage) ? .allow : .cancel)
         }
     }
 

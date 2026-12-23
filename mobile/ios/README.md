@@ -25,7 +25,8 @@ reads through `App/CapApp-SPM`.
   scheme of its own. Every request of the page therefore goes through `SiteHandler`, over `URLSession`.
 - The session's cookie is in the keychain and in `URLSession`, never in the web view.
 - WebKit drops the bytes of a form with a file before the app sees them, so the page hands such a form
-  over in pieces: `uploadStart`, `uploadPart`, `uploadSend`, `uploadDrop`.
+  over in pieces: `uploadStart`, `uploadPart`, `uploadSend`, `uploadDrop` (`src/utils/formThroughApp.ts`).
+  A body that is a `Blob` arrives empty for the same reason: send its `ArrayBuffer`.
 - An iPhone app cannot count when a reminder rings. The next 14 are planned one by one, each with its
   words written then, and planned anew whenever the app learns something. After 14 days without the app
   they stop.
