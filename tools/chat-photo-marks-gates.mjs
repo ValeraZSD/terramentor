@@ -359,6 +359,15 @@ else {
 }
 
 // ---- 7. the screen -----------------------------------------------------------------
+{
+    const { photoName } = chatPhotos;
+    const line = 'Chaffinch — Look for the bright red breast and face in males, with grey wings and two bars';
+    ok('a name copied with its whole caption keeps the name', photoName(`|${line}`) === 'Chaffinch', photoName(`|${line}`));
+    const long = photoName(`|${'wing '.repeat(30)}`);
+    ok('a name too long is cut between words, and says so', /wing…$/.test(long) && long.length <= 80, long);
+    ok('a name that fits keeps its dash', photoName('|Rook — adult') === 'Rook — adult');
+}
+
 section('7. the screen');
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outDir = join(root, 'temp', `chat-photo-marks-gates-${process.pid}`);

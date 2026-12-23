@@ -667,7 +667,15 @@ const pieceWords = (s) => s.slice(0, 400).replace(CITATION_MARKER, '');
 /** What the answer calls the photo: the marker's first piece, where that is words and not a box. */
 export function photoName(raw) {
     const first = pieceWords(String(raw ?? '').replace(/^\s*\|/, '').split('|', 1)[0]);
-    return boxOf(first) || !/\p{L}/u.test(first) ? '' : plainText(first, PHOTO_NAME_MAX);
+    if (boxOf(first) || !/\p{L}/u.test(first)) return '';
+    const name = plainText(first, 400);
+    if (name.length <= PHOTO_NAME_MAX) return name;
+    // Too long: often the list's whole line, copied ("Chaffinch — Look for the
+    // …"). The name stands before the dash; else it ends between words.
+    const head = name.split(/\s[—–]\s/, 1)[0].trim();
+    if (head && head.length <= PHOTO_NAME_MAX) return head;
+    const cut = name.slice(0, PHOTO_NAME_MAX - 1);
+    return `${cut.slice(0, cut.lastIndexOf(' ') > 40 ? cut.lastIndexOf(' ') : undefined).trimEnd()}…`;
 }
 /**
  * The parts a marker boxes: `x0,y0,x1,y1|label`, over and over, each box as
