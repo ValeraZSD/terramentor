@@ -438,7 +438,7 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
 
     // Store the PROCESSED image before grading, so a failed model call leaves
     // the attempt retryable without a re-shoot.
-    const { hash } = vaultStorage.put(imageBuffer);
+    const { hash } = vaultStorage.put(imageBuffer, { rowLater: true });
 
     // The transcription follows the page; the feedback is read by the learner, so
     // it follows the PROJECT's language.

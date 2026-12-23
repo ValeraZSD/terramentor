@@ -32,7 +32,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import db, { DB_PATH } from './database.js';
-import { backupMediaHashes } from './syncLibrary.js';
+import { savedLibraryFiles } from './syncLibrary.js';
 import { readCollectionIsolated } from './ankiCollection.js';
 import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
@@ -600,7 +600,13 @@ export function sweepOrphanMedia({ allowEmpty = false } = {}) {
         }
         // The library saved before a sync replaced it (syncLibrary.js) keeps
         // its media: put back, its cards still show their pictures.
-        for (const hash of backupMediaHashes(dirname(DB_PATH))) referenced.add(hash);
+        // One that cannot be read may name any of them, so nothing goes.
+        const saved = savedLibraryFiles(dirname(DB_PATH));
+        if (saved.unreadable) {
+            console.warn(`[Anki] media sweep skipped: ${saved.unreadable} saved library file(s) (before-sync-*.db) could not be read`);
+            return { removed: 0, bytes: 0, skipped: onDisk.length };
+        }
+        for (const hash of saved.media) referenced.add(hash);
         for (const hash of onDisk) {
             if (referenced.has(hash)) continue;
             try { bytes += statSync(mediaStorage.pathFor(hash)).size; } catch { }
