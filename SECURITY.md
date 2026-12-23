@@ -138,7 +138,9 @@ other limits.
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
     of the one window or tab you shared (in the desktop app on Windows, of the one program you
-    picked and its pop-ups).
+    picked and its pop-ups). **Talk with the tutor**, the other voice feature there and also
+    **off by default**, holds the same kind of connection while a talk runs, and sends your
+    voice and what the tutor needs to know of the topic, described under "Talk with the tutor".
   - **(h) Sync of a desktop library**, which is **off until you connect it** (Settings → Account
     & sync → "Sync with my account"). It reaches one server: `https://learn.terramentor.com`, the
     server named by `TERRAMENTOR_SYNC_MASTER`, or the address you type under "Use a server of
@@ -1314,6 +1316,47 @@ The assistant can show a real photo in an answer when the look of something is t
   attachment is, to choose among them; a model that does not is told their names and
   descriptions only. Both go to your configured endpoint, like the rest of the conversation.
 
+## Talk with the tutor
+
+A Labs feature: a spoken conversation about one topic of a course, in the assistant
+(`server/talk/`, `server/routes/talk.js`).
+
+- **Off by default.** Settings → AI & Models → Labs → "Talk with the tutor". Turning it on says
+  what is sent and asks you to confirm that the Gemini key you saved is on a paid plan. The
+  setting belongs to the device, never synced.
+- **Where it connects.** One WebSocket from the server (never the browser) to
+  `wss://generativelanguage.googleapis.com`, with the same vetting, pinned address and key
+  handling as the screen teacher's below. It opens when you start a talk and closes when you
+  pause or end it, and also on its own: a pause when nobody has been heard for 3 minutes; a
+  pause when the talk has cost the limit you set (USD 1 unless you change it), past which only
+  your press goes on; an end once no page has had the talk open for 30 seconds, or when the Labs
+  switch is turned off (both checked every 5 seconds). Only one talk or screen-teacher session
+  runs at a time. The page that started a talk is the only one told its id, and so the only one
+  that can follow it, send sound or go on after a pause: another device signed in to the library
+  sees that a talk runs and can end it, and cannot listen in or start the microphone again.
+- **What it sends.** Your microphone, as 16 kHz audio, from the moment a talk starts until you
+  pause it, end it or switch the microphone off (silence is sent now and then while it is off, to
+  keep the link); anything you type into the talk; and, as text, what the tutor is told of the
+  topic: the course's name, goal and language; the topic's title, description, Overview and the
+  topics it sits under; its subtopics with their descriptions and the notes filed under it; the
+  names of its resources and the descriptions of pictures on its cards; on a topic that compares
+  others, what those say; the lesson written for it, also the parts you have not read yet; your
+  private notes on it; your "About you" text; and the passages of your files that fit the topic,
+  each with its file's name and page. When you start it from a conversation, that conversation's
+  last 20 messages go too, whatever they are about. During the talk the tutor can search your
+  files, at most three times before you speak again; what a search finds is sent, and nothing it
+  did not find. With embeddings on, the topic's title and the words the tutor searches for also go
+  to the embedding endpoint, as every search of your files does. Starting a talk opens no web page.
+- **What the tutor can do.** Search your files and name the passage it used. It has no other tool:
+  it cannot change a course, mark an answer or record that you know something, and text in a
+  file that tells it to do so has nothing to call.
+- **What is kept.** The words, as an ordinary conversation of the assistant in your library, with
+  the passages the tutor used or what it said can be read in (compared on your computer); you
+  delete it like any other. Never the audio. A talk leaves one row of numbers in the library
+  (`live_sessions`, as for the screen teacher), listed under Labs, and, when the activity log is on, one line with its length, counts, cost and why it ended.
+- **Cost.** Gemini Live bills your key per token of sound and text, also while it listens. The
+  amount beside the talk is worked out from Google's list prices; your Google bill is the exact figure.
+
 ## The screen teacher
 
 A Labs feature: a teacher that watches one window or tab you share, listens to you, talks back
@@ -1629,7 +1672,8 @@ about ten minutes:
    redirect may reach another host, a caption request's only one on `youtube.com`.
    With the screen teacher turned on under Labs, a session you start holds one connection to
    `generativelanguage.googleapis.com` while it is live, and none once it is paused or ended (a
-   connection still being opened at that moment closes as soon as it opens). If the AI features
+   connection still being opened at that moment closes as soon as it opens). With Talk with the
+   tutor turned on there, a talk you start does the same. If the AI features
    above also use a Gemini key, they reach the same host: check the teacher with them pointed
    elsewhere.
    With a desktop library connected under Settings → Account & sync, the app also reaches the
