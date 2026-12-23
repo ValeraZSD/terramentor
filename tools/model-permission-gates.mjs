@@ -68,6 +68,8 @@ const SENDERS = [
     } },
     { what: 'fetch under another name', re: /\bglobal(?:This)?\.fetch\b|\b(?:const|let|var)\s+\w+\s*=\s*fetch\b(?!\()/g, known: {
         'server/version.js': [1, 'the newest release, asked of GitHub'],
+        'server/syncDriver.js': [1, 'sync: the library, to the copy its owner connected it to'],
+        'server/syncHttp.js': [1, 'sync, the same'],
     } },
     { what: 'safeFetch', re: /\bsafeFetch\(/g, known: {
         'server/ai.js': [1, 'a web page opened'],
@@ -79,6 +81,7 @@ const SENDERS = [
         'server/ai.js': [1, 'the owner\'s own search address'],
         'server/ollamaClient.js': [1, 'every Ollama request, checked there'],
         'server/routes/providers.js': [1, 'a search address tested'],
+        'server/routes/sync.js': [1, 'sync, the same'],
     } },
     { what: 'modelFetch', re: /\bmodelFetch\(/g, known: { 'server/aiWire.js': [3, 'under wireFetch, checked there'] } },
     { what: 'wireFetchOf', re: /\bwireFetchOf\(/g, known: { 'server/aiWire.js': [2, 'under wireFetch, checked there'] } },

@@ -143,6 +143,31 @@ different cases, covered with the other limits under "What is NOT protected".
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
     of the one window or tab you shared (in the desktop app on Windows, of the one program you
     picked and its pop-ups).
+  - **(h) Sync of a desktop library**, which is **off until you connect it** (Settings → Account
+    & sync → "Sync with my account"). It reaches one server: `https://learn.terramentor.com`, the
+    server named by `TERRAMENTOR_SYNC_MASTER`, or the address you type under "Use a server of
+    your own". That address must be `https`; plain `http` is
+    accepted only on this machine or with `TERRAMENTOR_SYNC_ALLOW_HTTP=1`. Connecting opens
+    that server's sign-in page in your browser and then sends it the one-time code, a PKCE
+    verifier, this library's device ID and the computer name you see in Settings; the server
+    answers with a key for this computer. The browser's way back
+    (`/api/sync-client/return`, which needs no sign-in and no same-origin header because the
+    browser arrives from the server's page) is accepted only from this computer and only with
+    the secret of the connection it started, so another device cannot finish it with an account
+    of its own. On Linux and macOS it must also come from a program of the account the app runs
+    under, since other accounts on the computer can read a browser's command line; inside WSL a
+    browser on Windows arrives through a relay that runs as root, which is accepted too.
+    While connected, the server receives the library's
+    changes (courses, cards, notes, progress and the library's own settings) and the stored files
+    they use, and sends back the changes and files made on your other devices, plus the
+    account label and storage used shown on the Sync screen. The key and the address live in
+    the credentials file (`server/secrets.js`), never in the library, and go only to that
+    address as a `Bearer` header. Every request goes through `localEndpointFetch`
+    (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
+    followed. **Turn off** stops all of it at once and asks the server to drop this computer's
+    key; when the server cannot be reached then, the key stays listed there until it is
+    removed on the server. Before a library is replaced by the other one, it is saved whole beside
+    the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -283,7 +308,9 @@ different cases, covered with the other limits under "What is NOT protected".
     With a password set, saving or clearing the model key or a search key, adding a model
     connection, giving one a new key, address or region, removing one, starting the OpenRouter
     or ChatGPT sign-in, changing the model provider (`ai_provider`) or the model's, Ollama's or
-    SearXNG's address in the settings, and choosing the embeddings provider are refused until
+    SearXNG's address in the settings, choosing the embeddings provider, connecting this library
+    to a sync server, choosing which of two libraries to keep, and giving another computer a key
+    to this library are refused until
     that sign-in (or that API key) has typed the password within the last five minutes. The
     window belongs to the one sign-in that typed it and is not extended by use; a password
     change, **Sign out everywhere** or removing the password closes every window. Wrong
@@ -386,7 +413,7 @@ different cases, covered with the other limits under "What is NOT protected".
   `terramentor.db.pre-<version>.bak`, or a copy you took yourself) still hold the keys of their
   time: the app does not change them; the three it keeps itself are replaced by later snapshots
   over the next upgrades. If one has left your machine, revoke the keys it holds.
-- **Two ways in without the password** (`server/devices.js`), each holding a proof a stranger
+- **Three ways in without the password** (`server/devices.js`), each holding a proof a stranger
   on the network does not have:
   - A **connected device**: Settings shows a QR code holding a one-time code (24 random bytes,
     in the URL fragment so it reaches no log, ten minutes, one use, a new one retires the old,
@@ -409,6 +436,16 @@ different cases, covered with the other limits under "What is NOT protected".
     key cannot lock the owner's other devices out. On the plain-HTTP local-network path the
     key crosses the network in clear, like a password does, and like every cookie it is sent to any other
     site on the same host name whatever its port.
+  - A **computer that syncs with this library**: another Terramentor desktop connected to it from
+    this library's `/connect` page (a one-time code, ten minutes, bound to that computer by PKCE;
+    with a password set, the page takes the password again first, and with none, a machine that
+    only reached an app opened with `AUTH_ALLOW_OPEN_REMOTE` gets no code). The computer gets a
+    32-byte key, of which the library stores only the SHA-256. The key opens the sync routes
+    (`/api/sync/*`) and nothing else of the app, and only for the computer it was made for; there
+    it reads and writes the whole library and may replace it, after a backup is saved here. It is listed
+    with a Remove that ends it on its next request, and a changed password or **Sign out
+    everywhere** ends it too. It does not run out when unused: a laptop back after half a year
+    still holds its edits, so remove a computer you no longer have.
   - The **computer's own Tailscale account**, **only while no password is set**:
     `tailscale serve` strips any incoming `Tailscale-User-Login` and sets the real one (none for
     tagged devices or Funnel). The app believes it only on a request that arrived over loopback
@@ -1580,6 +1617,9 @@ about ten minutes:
    connection still being opened at that moment closes as soon as it opens). If the AI features
    above also use a Gemini key, they reach the same host: check the teacher with them pointed
    elsewhere.
+   With a desktop library connected under Settings → Account & sync, the app also reaches the
+   sync server it connected to (`learn.terramentor.com`, unless `TERRAMENTOR_SYNC_MASTER` or
+   "Use a server of your own" named another), and nothing after the one request **Turn off** sends.
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.

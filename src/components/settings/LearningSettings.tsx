@@ -87,7 +87,14 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         }
     };
 
+    // What each number was when its field was entered: a field left as it was
+    // writes nothing, or the number on this screen would go back over one
+    // changed on another computer since the screen opened.
+    const enteredWith = useRef<string | null>(null);
+    const unsaved = useRef(new Set<string>());
+
     const saveGateNumber = async (key: 'mastery_threshold' | 'mastery_check_pass' | 'mastery_check_size' | 'decay_days', raw: string) => {
+        if (raw === enteredWith.current && !unsaved.current.has(key)) return;
         // The clamped number goes back into the field once it is saved: the
         // sentence above it and the stored value must say what the field says,
         // and a save that failed must not leave a number on screen that was never
@@ -118,8 +125,10 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         }
         try {
             await api.setSetting(key, value);
+            unsaved.current.delete(key);
             setField(show);
         } catch (e: any) {
+            unsaved.current.add(key);
             addToast('error', tr("Failed to save"), e.message);
         }
     };
@@ -182,6 +191,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         type="number" min={1} max={100}
                                         value={masteryThreshold}
                                         onChange={(e) => setMasteryThreshold(e.target.value)}
+                                        onFocus={() => { enteredWith.current = masteryThreshold; }}
                                         onBlur={() => saveGateNumber('mastery_threshold', masteryThreshold)}
                                     />}
                                 </Field>
@@ -190,6 +200,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         type="number" min={1} max={100}
                                         value={checkPass}
                                         onChange={(e) => setCheckPass(e.target.value)}
+                                        onFocus={() => { enteredWith.current = checkPass; }}
                                         onBlur={() => saveGateNumber('mastery_check_pass', checkPass)}
                                     />}
                                 </Field>
@@ -198,6 +209,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         type="number" min={4} max={30}
                                         value={checkSize}
                                         onChange={(e) => setCheckSize(e.target.value)}
+                                        onFocus={() => { enteredWith.current = checkSize; }}
                                         onBlur={() => saveGateNumber('mastery_check_size', checkSize)}
                                     />}
                                 </Field>
@@ -206,6 +218,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         type="number" min={1} max={365}
                                         value={decayDays}
                                         onChange={(e) => setDecayDays(e.target.value)}
+                                        onFocus={() => { enteredWith.current = decayDays; }}
                                         onBlur={() => saveGateNumber('decay_days', decayDays)}
                                     />}
                                 </Field>
