@@ -590,7 +590,8 @@ console.log('--- a kept card with a picture is restored ---');
 
 console.log('--- a kept text naming a file is restored over another ---');
 {
-    clock = Date.now();
+    // Two rounds back, so both edits below lie in the past: the site cuts a time ahead of its own clock to now.
+    clock = Date.now() - 120_000;
     const c = course(site, 'Replaced text');
     const { hash } = c.files.picture;
     await A.sync();
