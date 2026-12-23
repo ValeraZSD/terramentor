@@ -32,6 +32,7 @@ import { questionTopic } from '../utils/questionTopic';
 import { useExplainHelp } from '../hooks/useExplainHelp';
 import { useAnswerClocks } from '../hooks/useAnswerClock';
 import type { AnswerTiming } from '../utils/answerClock';
+import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } from './QuestionsProgress';
 
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
 /** `helped`: Explain was pressed on the question before Submit; marked and
@@ -125,8 +126,9 @@ export default function MasteryGateModal({
     // True while the model server is loading the model (cold swap) before the
     // first token — a reachable-but-warming state, distinct from a failure.
     const [loadingModel, setLoadingModel] = useState(false);
-    // Progress of the post-generation answer check ({done, total}), null until it starts.
-    const [verifying, setVerifying] = useState<{ done: number; total: number } | null>(null);
+    // How many questions are written and ready, null until the first words of one.
+    const [step, setStep] = useState<QuestionsStep | null>(null);
+    const stepTitle = useStepTitle();
     const [rawOutput, setRawOutput] = useState<string | null>(null);
     const [showRawOutput, setShowRawOutput] = useState(false);
     // The topic was already completed when the check opened: this is a
@@ -200,7 +202,7 @@ export default function MasteryGateModal({
         setLoadingModel(false);
         // A redraw from a bank the last run wrote must not inherit that run's
         // "checking every answer" progress.
-        setVerifying(null);
+        setStep(null);
         setRawOutput(null);
         setShowRawOutput(false);
         setRetake(false);
@@ -289,7 +291,7 @@ export default function MasteryGateModal({
                         let contentStarted = false;
                         setCharCount(0);
                         setThinkingChars(0);
-                        setVerifying(null);
+                        setStep(null);
                         try {
                             // Stream generation so the loading state shows a live
                             // character count. The mastery check never includes ghost
@@ -318,14 +320,11 @@ export default function MasteryGateModal({
                                 (phase, _waited, detail) => {
                                     if (cancelled) return;
                                     if (phase === 'loading_model') { setLoadingModel(true); disarmSlowTimer(); }
-                                    else if (phase === 'generating') { setLoadingModel(false); armSlowTimer(); }
-                                    else if (phase === 'verifying') {
-                                        // Generation is done; every question is now being
-                                        // solved cold by a second pass. Its own clock, or
-                                        // the "still working" hint would blame the wrong step.
+                                    else if (phase === 'generating' || phase === 'verifying') {
                                         setLoadingModel(false);
-                                        armSlowTimer();
-                                        setVerifying({ done: detail?.verified ?? 0, total: detail?.verifyTotal ?? 0 });
+                                        const now = questionsStep(phase, detail);
+                                        // The count replaces the clock's "still working" lines.
+                                        if (now) setStep(now); else armSlowTimer();
                                     }
                                 },
                                 { masteryCheck: true, joinOnly },
@@ -815,14 +814,14 @@ export default function MasteryGateModal({
                 <div inert={submitting} className="flex-1 min-h-0 overflow-auto px-6 py-4">
                     {loading && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12">
-                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent" />
-                            <span className="ms-3 text-slate-500 dark:text-slate-200">
-                                {verifying
-                                    ? t("Checking the questions…")
+                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent-fg" />
+                            <span className="mt-3 text-center text-slate-500 dark:text-slate-200">
+                                {step
+                                    ? stepTitle(step)
                                     : loadingModel && charCount === 0 && thinkingChars === 0
                                     ? t("Starting…")
                                     : charCount > 0
-                                        ? (generating === 'timeout' ? t("Still writing your questions…") : t("Writing your questions…"))
+                                        ? t("Writing your questions…")
                                         : thinkingChars > 0
                                             ? (generating === 'timeout' ? t("Still thinking about the topic…") : t("Thinking about the topic…"))
                                             : (generating === 'timeout' ? t("Still working…") : t("Loading questions..."))}
@@ -837,27 +836,20 @@ export default function MasteryGateModal({
                                         : t("This can take a little while. You can close this and come back.")}
                                 </p>
                             )}
-                            {verifying && (
+                            {step && (
                                 <>
-                                    <span className="mt-2 text-xs font-mono tabular-nums text-accent-fg">
-                                        {t("{{done}} of {{total}} checked", { done: verifying.done, total: verifying.total })}
-                                    </span>
-                                    <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
-                                        {t("Each question is solved once more before you see it, and one with a wrong or unclear answer is dropped. You can close this and come back.")}
+                                    <QuestionsProgress step={step} centred className="mt-4 w-full max-w-xs" />
+                                    <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center text-balance">
+                                        {t("Each question is checked before you see it, and one that fails is replaced. You can leave and come back.")}
                                     </p>
                                 </>
                             )}
                             {/* With no thinking either, the work waits its turn behind another. */}
-                            {generating === 'timeout' && !loadingModel && !verifying && charCount === 0 && (
+                            {generating === 'timeout' && !loadingModel && !step && charCount === 0 && (
                                 <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
                                     {thinkingChars > 0
                                         ? t("Working out good questions can take a couple of minutes on a hard topic. You can close this and come back.")
                                         : t("This can take a little while. You can close this and come back.")}
-                                </p>
-                            )}
-                            {generating === 'timeout' && !loadingModel && !verifying && charCount > 0 && (
-                                <p className="mt-3 text-sm text-slate-500 dark:text-slate-400 max-w-sm text-center">
-                                    {t("Writing all the questions can take another minute or two. You can close this and come back.")}
                                 </p>
                             )}
                         </div>

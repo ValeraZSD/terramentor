@@ -127,15 +127,21 @@ const NOUN_STAYS_SINGULAR = new Set(['tr', 'fa', 'hi']);
  *  An entry is a prefix of the base; one ending in `$` is the whole base, for a
  *  short base that other keys start with ("{{count}} items" vs "{{count}} items added"). */
 const SAME_BY_DESIGN = {
-    // German: "Zeichen" does not change in the plural.
-    de: ['{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
+    // German: "Zeichen" does not change in the plural, nor does a participle
+    // with no noun ("3 vom Server nicht angenommen").
+    de: ['{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway',
+        '{{count}} not taken by the server'],
     es: ['{{name}} —'],
-    fr: ['{{name}} —'],
+    // French: "cours" is the same word in the plural.
+    fr: ['{{name}} —', '{{count}} courses'],
     // Italian nouns ending in a consonant are invariable (le flashcard), so the
     // loanword reads the same after 1 and after 3 — that is the language, not a lapse.
     it: ['{{name}} —', '{{count}} AI tasks', 'Attaching',
-        'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.'],
-    nl: ['{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
+        'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.',
+        '{{count}} files'],
+    // Dutch: a participle with no noun ("3 niet aangenomen door de server").
+    nl: ['{{name}} —', '{{count}} occurrences', 'Show them now anyway',
+        '{{count}} not taken by the server'],
     pl: ['{{name}} —', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
     pt: ['{{name}} —', 'Show them now anyway'],
     ru: ['{{name}} —', 'Show them now anyway', 'and keep their'],
@@ -153,9 +159,11 @@ const SAME_BY_DESIGN = {
         'and keep their', '{{count}} questions', 'Added {{added}} readings', 'Describe {{pending}} pictures',
         'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings',
         'Generate {{count}} questions'],
-    // English: the sentence reads its numbers out of two placeholders that
-    // are formatted before they get here, so no noun follows the count.
-    en: ['{{name}} —'],
+    // English: the first sentence reads its numbers out of two placeholders
+    // that are formatted before they get here, so no noun follows the count.
+    // "Could not be read" and "not taken" carry no noun and no verb that
+    // agrees with the count.
+    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server'],
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same

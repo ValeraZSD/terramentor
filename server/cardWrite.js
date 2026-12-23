@@ -37,9 +37,10 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
     // The row as it was: the review log needs the pre-update state.
     const before = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(id);
     if (!before) {
-        // Only a rating or its undo is told about the report: an edit has nothing to undo.
-        const rates = rating !== undefined || !!undo_review || undo_of !== undefined || writesSchedule(body);
-        return rates ? cardGone(id) : { status: 404, json: keyed('Flashcard not found') };
+        // Only an undo is told about the report: it can wait for the card to come
+        // back. A session that rates the card goes on past it, as past a deleted one.
+        const undoes = rating === undefined && (!!undo_review || undo_of !== undefined || writesSchedule(body));
+        return undoes ? cardGone(id) : { status: 404, json: keyed('Flashcard not found') };
     }
     // The two traces are one memory state: a fast trace written beside a slow
     // one from another review would describe neither. The scheduler and the

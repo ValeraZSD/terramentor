@@ -389,10 +389,11 @@ export function pulledLessonWrites<W extends { state: string }>(
  * lesson replaced (`replaceStandIn`). The server reads a held `read-N` as "this
  * chapter closed over a stand-in, so what is written since still comes"
  * (composeFeed's `closedOverStandIn`); without it the question written just
- * after the lesson was refused once the checkpoint was held.
+ * after the lesson was refused once the checkpoint was held. The cards come last, in page order:
+ * the server counts what follows a missed question (server/reask.js).
  */
 export function heldKeys(cards: FeedCard[], replaced: readonly string[]): string[] {
-    return [...cards.map(c => c.key), ...replaced];
+    return [...replaced, ...cards.map(c => c.key)];
 }
 
 /** Keys a merge left out of the held cards: the stand-in a lesson replaced. */

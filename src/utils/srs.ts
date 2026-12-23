@@ -643,6 +643,11 @@ export function retryOrNew(
     return unsent.current;
 }
 
+/** The server no longer has the card: it was deleted in another window or on another device. */
+export function isCardGone(error: unknown): boolean {
+    return (error as { data?: { messageKey?: string } } | null)?.data?.messageKey === 'Flashcard not found';
+}
+
 /**
  * Whether a rating in a run through ALL of a topic's cards (the topic panel's
  * Practise all) leaves the card's schedule as it is.

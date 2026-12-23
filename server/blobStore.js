@@ -39,9 +39,17 @@ const sizeOf = (file) => {
     try { return fs.statSync(file).size; } catch { return null; }
 };
 
+/**
+ * How long a file put with `rowLater` is held for its row: past an import's
+ * preview (ankiImport.js STAGING_TTL_MS, 30 minutes) and any grading.
+ */
+export const ROW_LATER_MS = 60 * 60_000;
+
 export class LocalDiskDriver {
     constructor(root) {
         this.root = root;
+        /** @type {Map<string, number>} files put for a row that comes later -> when */
+        this.rowLater = new Map();
         // The originals and the card media are the learner's own files:
         // owner-only, the vault folder above them included (privateFiles.js).
         makePrivateDir(this.root);
@@ -68,8 +76,12 @@ export class LocalDiskDriver {
     }
 
     // Idempotent: identical bytes are a no-op returning the same hash.
-    put(buffer) {
+    // `rowLater`: the row that names the file is written after an await, so
+    // until then a clean-up must not take the file for one nobody names
+    // (syncFreed.js). In memory: a restart ends the work it waits for too.
+    put(buffer, { rowLater = false } = {}) {
         const hash = sha256(buffer);
+        if (rowLater) this._holdForRow(hash);
         const dest = this._pathFor(hash);
         if (!fs.existsSync(dest)) {
             makePrivateDir(path.dirname(dest));
@@ -80,6 +92,21 @@ export class LocalDiskDriver {
             fs.renameSync(tmp, dest);
         }
         return { hash, size: buffer.length };
+    }
+
+    _holdForRow(hash, now = Date.now()) {
+        for (const [h, at] of this.rowLater) {
+            if (now - at <= ROW_LATER_MS) break; // oldest first
+            this.rowLater.delete(h);
+        }
+        this.rowLater.delete(hash); // to the end: the newest
+        this.rowLater.set(hash, now);
+    }
+
+    /** Was this file put for a row that may still come? */
+    awaitsRow(hash, now = Date.now()) {
+        const at = this.rowLater.get(hash);
+        return at != null && now - at <= ROW_LATER_MS;
     }
 
     // Absolute path for streaming (e.g. res.sendFile / fs.createReadStream).

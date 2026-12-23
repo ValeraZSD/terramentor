@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Lock, Gauge } from 'lucide-react';
@@ -87,7 +88,14 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         }
     };
 
+    // What each number was when its field was entered: a field left as it was
+    // writes nothing, or the number on this screen would go back over one
+    // changed on another computer since the screen opened.
+    const enteredWith = useRef<string | null>(null);
+    const unsaved = useRef(new Set<string>());
+
     const saveGateNumber = async (key: 'mastery_threshold' | 'mastery_check_pass' | 'mastery_check_size' | 'decay_days', raw: string) => {
+        if (raw === enteredWith.current && !unsaved.current.has(key)) return;
         // The clamped number goes back into the field once it is saved: the
         // sentence above it and the stored value must say what the field says,
         // and a save that failed must not leave a number on screen that was never
@@ -118,8 +126,10 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         }
         try {
             await api.setSetting(key, value);
+            unsaved.current.delete(key);
             setField(show);
         } catch (e: any) {
+            unsaved.current.add(key);
             addToast('error', tr("Failed to save"), e.message);
         }
     };
@@ -142,7 +152,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 almost everyone; the sentence is what makes changing
                 one of them safe, because it shows the consequence. */}
             <section className={active ? '' : 'hidden'}>
-                <SettingGroup title={tr("Proving a topic")}>
+                <SettingGroup id={settingTargetId('proving')} title={tr("Proving a topic")}>
                 <div className="p-4 space-y-4">
                     <ProvingModeCards gateMode={gateMode} onChange={saveGateMode} />
 
@@ -161,7 +171,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                     threshold: masteryThreshold || '85', pass: checkPass || '80', days: decayDays || '14',
                                 })}
                             </p>
-                            <Explain summary={tr("Fine-tune these numbers")}>
+                            <Explain id={settingTargetId('mastery-numbers')} summary={tr("Fine-tune these numbers")}>
                             {/* Two by two while the box has room, one per line
                                 when not; measured on the box (`auto-fit`, at
                                 most two since a column takes 45%). Three
@@ -182,6 +192,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         type="number" min={1} max={100}
                                         value={masteryThreshold}
                                         onChange={(e) => setMasteryThreshold(e.target.value)}
+                                        onFocus={() => { enteredWith.current = masteryThreshold; }}
                                         onBlur={() => saveGateNumber('mastery_threshold', masteryThreshold)}
                                     />}
                                 </Field>
@@ -190,6 +201,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         type="number" min={1} max={100}
                                         value={checkPass}
                                         onChange={(e) => setCheckPass(e.target.value)}
+                                        onFocus={() => { enteredWith.current = checkPass; }}
                                         onBlur={() => saveGateNumber('mastery_check_pass', checkPass)}
                                     />}
                                 </Field>
@@ -198,6 +210,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         type="number" min={4} max={30}
                                         value={checkSize}
                                         onChange={(e) => setCheckSize(e.target.value)}
+                                        onFocus={() => { enteredWith.current = checkSize; }}
                                         onBlur={() => saveGateNumber('mastery_check_size', checkSize)}
                                     />}
                                 </Field>
@@ -206,6 +219,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         type="number" min={1} max={365}
                                         value={decayDays}
                                         onChange={(e) => setDecayDays(e.target.value)}
+                                        onFocus={() => { enteredWith.current = decayDays; }}
                                         onBlur={() => saveGateNumber('decay_days', decayDays)}
                                     />}
                                 </Field>
@@ -228,6 +242,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             <section className={active ? 'mb-section' : 'hidden'}>
                 <SettingGroup title={tr("Typed answers")}>
                     <SettingRow
+                        id={settingTargetId('spelling')}
                         label={tr("Forgive spelling slips")}
                         htmlFor="setting-forgive-spelling"
                         hint={tr("One small slip in a longer word counts as right, and the right spelling is shown. A wrong letter in place of another still counts as wrong. Leave this off when spelling is what you are learning.")}
@@ -241,6 +256,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             <section className={active ? 'mb-section' : 'hidden'}>
                 <SettingGroup title={tr("Code answers")}>
                     <SettingRow
+                        id={settingTargetId('run-code')}
                         label={tr("Run code answers")}
                         htmlFor="setting-code-runner"
                         hint={tr("Python and JavaScript answers run on this device, checked against the question's tests. When an answer cannot be checked that way, or this is off, the AI judges it instead.")}
@@ -261,6 +277,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 between the two engines (`TuningBlock`). */}
             <section className={active ? 'mb-section' : 'hidden'}>
                 <ExpandableSection
+                    id={settingTargetId('fit-engine')}
                     icon={Gauge}
                     title={tr("Fit the engine to your history")}
                     desc={tr("Tunes review timing and topic progress to you. Optional: the defaults already work.")}
@@ -276,6 +293,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             {/* ABOUT YOU */}
             <section className={active ? '' : 'hidden'}>
                 <SettingGroup
+                    id={settingTargetId('learner-profile')}
                     title={tr("Learner profile")}
                     intro={tr("Your background and experience, so the tutor pitches lessons at your level. Stored on this computer and sent only to the AI provider you connect.")}
                 >

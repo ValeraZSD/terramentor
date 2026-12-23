@@ -59,14 +59,14 @@
             if (tool === 'review_undo' && view.undone === true && state.told && !view.done) {
                 state.told = false;
                 tellModel(`The learner took back their last rating and is reviewing again: ${view.rated} rating${view.rated === 1 ? '' : 's'} so far, `
-                    + `${view.finished} of ${view.total} cards done.`,
-                { rated: view.rated, reviewed: view.finished, total: view.total, done: false });
+                    + `${finished(view)} of ${view.total} cards done.`,
+                { rated: view.rated, reviewed: finished(view), total: view.total, done: false });
             }
             if (view.done && !state.told) {
                 state.told = true;
                 tellModel(`The learner finished the card review: ${view.rated} rating${view.rated === 1 ? '' : 's'}, `
-                    + `${view.finished} of ${view.total} cards done${view.waiting ? `, ${view.waiting.count} still being learned` : ''}. Terramentor scheduled each card.`,
-                { rated: view.rated, reviewed: view.finished, total: view.total });
+                    + `${finished(view)} of ${view.total} cards done${view.waiting ? `, ${view.waiting.count} still being learned` : ''}. Terramentor scheduled each card.`,
+                { rated: view.rated, reviewed: finished(view), total: view.total });
             }
         } catch (err) {
             state.notice = String((err && err.message) || err);
@@ -135,11 +135,17 @@
                     h('div', { class: 'ratings' }, RATINGS.map(([key, label], i) => h('button', {
                         type: 'button', class: `button rating rating-${key}`, 'data-focus': `rate-${key}`, disabled: state.busy,
                         title: `${t(label)} (${i + 1})`, onClick: () => rate(key),
-                    }, h('span', {}, t(label)), h('span', { class: 'hint' }, v.intervals && v.intervals[key] ? gapInWords(v.intervals[key]) : '')))))
+                    }, h('span', {}, t(label)), h('span', { class: 'hint' }, said((v.gaps || v.intervals || {})[key], gapInWords))))))
                 : h('footer', { class: 'actions single' },
                     h('button', { type: 'button', class: 'button primary wide', 'data-focus': 'reveal', disabled: state.busy, title: `${t('Reveal answer')} (Space)`, onClick: reveal }, t('Reveal answer'))),
         ];
     }
+
+    // The view and the app can be of different versions: the connector runs on
+    // through an update of the app. An older app sends an interval as text and
+    // no `finished`.
+    const said = (gap, inWords) => (gap && typeof gap === 'object' ? inWords(gap) : gap || '');
+    const finished = (v) => v.finished ?? v.reviewed;
 
     /** The view's language for Intl, in the Western digits every {{count}} uses (Persian would bring its own). */
     const intlTag = () => `${document.documentElement.lang || 'en'}-u-nu-latn`;
@@ -164,8 +170,8 @@
                 h('div', {},
                     h('h2', { class: 'outcome-title' }, t('Session complete')),
                     // Cards finished, not ratings: a card rated Again comes back and is rated twice.
-                    v.finished > 0 ? h('p', {}, t('You reviewed {{count}} flashcards', { count: v.finished })) : null,
-                    v.waiting ? h('p', { class: 'muted' }, t('{{count}} cards are still being learned and come back {{readyIn}}.', { count: v.waiting.count, readyIn: comesBackIn(v.waiting.readyIn) })) : null)),
+                    finished(v) > 0 ? h('p', {}, t('You reviewed {{count}} flashcards', { count: finished(v) })) : null,
+                    v.waiting ? h('p', { class: 'muted' }, t('{{count}} cards are still being learned and come back {{readyIn}}.', { count: v.waiting.count, readyIn: said(v.waiting.readyInGap || v.waiting.readyIn, comesBackIn) })) : null)),
             v.waiting
                 ? h('footer', { class: 'actions single' },
                     h('button', { type: 'button', class: 'button', 'data-focus': 'anyway', disabled: state.busy, onClick: () => { state.told = false; run('review_next', { anyway: true }); } }, t('Show them now anyway', { count: v.waiting.count })))
