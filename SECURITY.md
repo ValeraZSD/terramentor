@@ -80,7 +80,7 @@ different cases, covered with the other limits under "What is NOT protected".
     and its public model list for the thinking levels a model offers), and with *Continue with
     ChatGPT* the sign-in, token refresh and revocation at `auth.openai.com` (all below).
   - **(b) Resource curation while the AI creates a project**, which is **on by default**
-    (Settings → AI & Models → "Find resources"), and the same curation for one topic when you
+    (Settings → AI & Models → Model jobs → "Resource hunting"), and the same curation for one topic when you
     press **Find resources** on it, whether that switch is on or not. It sends search queries
     the model writes from each topic's *title* (and, while a project is being created, the
     one-line description the AI has just written for it), never your notes or documents, to
@@ -1622,7 +1622,7 @@ Submit on GitHub.
 
 ## The activity log
 
-Settings → Library & about → **Activity log** keeps a local record of what the app did: model calls (which
+Settings → Library & about → Records & diagnostics → **Activity log** keeps a local record of what the app did: model calls (which
 provider, which model id, which operation, how long, how much came back, the tokens in and out
 when the endpoint reports them, and the cost in US dollars when the endpoint is OpenRouter, which
 sends it with every answer; the app keeps no price list of its own), background jobs and
