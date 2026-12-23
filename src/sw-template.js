@@ -1,6 +1,6 @@
 /* eslint-disable */
 // Service worker SOURCE. Not shipped as-is: `tools/vite-plugin-sw.mjs` fills the
-// two placeholders below at build time and emits the result as `dist/sw.js`. It
+// three placeholders below at build time and emits the result as `dist/sw.js`. It
 // is not a module the app imports — the placeholders would be nonsense inside
 // the bundle — and it lives in `src/` only because it is app source, not a
 // static file to copy.
@@ -34,6 +34,9 @@ const CACHE = `terramentor-${BUILD}`;
 // chunks Vite marked as loaded up front. Precached on install so the fallback
 // below is never a guess.
 const PRECACHE = __PRECACHE__;
+// The part of it every page of this build has loaded: the entry, what it
+// imports up front, and their stylesheets. The rest is kept for offline.
+const STARTUP = __STARTUP__;
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
@@ -62,12 +65,15 @@ self.addEventListener('install', (event) => {
 self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
     // "Are you the build I am already running?" — asked by a page that loaded its
-    // document from the network while this worker was still waiting. Every script
-    // and stylesheet that document loaded being in this build's shell says yes,
-    // and the page then hands over without a reload (src/sw-register.ts).
+    // document from the network while this worker was still waiting. Yes when it
+    // has loaded every script and stylesheet a page of this build starts with,
+    // and it then hands over without a reload (src/sw-register.ts). What it
+    // loaded beyond those says nothing: by the time a slow connection has this
+    // worker installed, the page has opened parts of the app with files of
+    // their own, and a no because of those loaded the page a second time.
     if (event.data && event.data.type === 'HOLDS' && event.ports && event.ports[0]) {
         const urls = Array.isArray(event.data.urls) ? event.data.urls : [];
-        event.ports[0].postMessage(urls.length > 0 && urls.every((u) => PRECACHE.includes(u)));
+        event.ports[0].postMessage(STARTUP.length > 0 && STARTUP.every((u) => urls.includes(u)));
     }
 });
 
@@ -166,6 +172,9 @@ self.addEventListener('fetch', (event) => {
                     // the cached shell the next visitor sees; nor does a file
                     // opened as a page (the icon, a script in the address bar).
                     if (res.ok && !res.redirected && isPage(res) && !res.headers.has('X-Not-App-Shell')) keep('/', res.clone());
+                    // A proxy answering for a server that is away (in the middle
+                    // of an update): the app's own page, as when offline.
+                    if (res.status >= 500) return (await fromCache('/')) || res;
                     return res;
                 } catch {
                     return (await fromCache('/')) || (await fromCache('/index.html')) || Response.error();
@@ -189,7 +198,13 @@ self.addEventListener('fetch', (event) => {
     // missing file with the app's page (200, text/html); kept under a script's
     // name, that page was refused as a script on every start after, offline
     // included.
-    const hashed = url.pathname.startsWith('/assets/');
+    // The film an update is installed behind (public/update-moment.js) is served
+    // like the hashed files: it is wanted while the server is away or has just
+    // come back, the page waits for it, and this worker stored its build's own.
+    // Not stored, it is asked for with an end to the wait: the page can start
+    // without it, and does not start until it has an answer.
+    const film = url.pathname === '/update-moment.js';
+    const hashed = film || url.pathname.startsWith('/assets/');
     event.respondWith(
         (async () => {
             if (hashed) {
@@ -197,7 +212,7 @@ self.addEventListener('fetch', (event) => {
                 if (cached) return cached;
             }
             try {
-                const res = hashed ? await fetch(req) : await fetchWithTimeout(req, 3500);
+                const res = hashed && !film ? await fetch(req) : await fetchWithTimeout(req, 3500);
                 if (res && res.ok && res.type === 'basic' && !isPage(res)) keep(req, res.clone());
                 // A 5xx is a proxy in front (tailscale serve) answering for a
                 // server that is not there: the copy, as when the network is

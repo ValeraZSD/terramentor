@@ -296,6 +296,9 @@ export const SETTINGS = {
     phone_nav_icons_only: client('ui', bool),
     atlas_viewer: client('ui', json(4096, isPlainObject)),
     welcome_done: client('ui', bool),
+    // Today still has About you to ask for: written as the welcome ends ('true' when it was
+    // skipped there), then 'false' once answered or put away. An older library has no row.
+    about_you_ask: client('ui', bool),
     ai_setup_dismissed: client('ui', bool),
     // The library folder the notice was dismissed for, or '' to show it again.
     library_notice_dismissed: client('ui', text(4096)),
@@ -305,6 +308,8 @@ export const SETTINGS = {
     activity_log_enabled: client('ui', bool),
 
     user_profile: client('learning', text(20000, { lines: true })),
+    // Whether the assistant may offer a sentence for About you (server/rememberOffers.js).
+    remember_offers: client('learning', bool),
     mastery_gate_mode: client('learning', oneOf('off', 'advisory', 'enforced')),
     mastery_threshold: client('learning', fraction),
     mastery_check_pass: client('learning', fraction),
@@ -450,11 +455,11 @@ export const PROJECT_SETTING_PREFIXES = SETTING_FAMILIES.filter(f => f.perProjec
  */
 export const SETTING_SCOPES = Object.freeze({
     library: [
-        'ui_language', 'number_format', 'key_shortcuts', 'welcome_done',
+        'ui_language', 'number_format', 'key_shortcuts', 'welcome_done', 'about_you_ask',
         // What a person needs to use the app at all travels with them.
         'motion', 'contrast', 'letter_spacing', 'word_spacing', 'line_spacing', 'reading_line',
         'read_aloud', 'speech_rate', 'card_audio_autoplay', 'confirm_answers', 'larger_ui',
-        'user_profile', 'mastery_gate_mode', 'mastery_threshold', 'mastery_check_pass', 'mastery_check_size',
+        'user_profile', 'remember_offers', 'mastery_gate_mode', 'mastery_threshold', 'mastery_check_pass', 'mastery_check_size',
         'decay_days', ...Object.keys(FEED_NUMBERS), 'feed_practice', 'feed_widgets', 'feed_prepare_check',
         'feed_prepare_cards', 'feed_draw_ahead', 'creation_find_resources', 'creation_find_photos', 'lesson_reads_links', 'drill_time_scale', 'code_runner', 'forgive_spelling',
         'visual_kinds_off', 'visual_tier', 'pdf_math_recovery', 'pdf_recovery_vision', 'paper_vision', 'deck_new_per_day',

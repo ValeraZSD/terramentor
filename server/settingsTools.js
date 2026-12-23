@@ -20,12 +20,14 @@ import { readSettable } from './assistantSettings.js';
 import { getAISettings } from './ai.js';
 import { appIconFromSettings, ICON_SETTING_KEYS } from './iconArt.js';
 import { isTrayHosted, loginItemState } from './desktop.js';
+import { settingRefused } from './extension.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { listProviders } from './searchProviders.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
 import { syncIsOn } from './syncChanges.js';
 import { isMaster } from './syncMaster.js';
+import { offersRemembering } from './rememberOffers.js';
 import { languagesFromAcceptHeader } from './creationLanguage.js';
 import { baseLanguage, searchSettings, settingNames } from './settingsSearch.js';
 
@@ -128,6 +130,8 @@ function valueOf(key, now) {
     // A tray icon keeps the app running whatever the switch holds, and the
     // page hides the switch then (desktop.js `keepRunning`).
     if (key === 'desktop_keep_running' && isTrayHosted()) return 'on: the tray icon keeps it running (no switch is shown)';
+    // Its default is the deployment's (extension.js `rememberOffers`).
+    if (key === 'remember_offers') return show(offersRemembering());
     if (Object.hasOwn(now.settable, key)) return show(now.settable[key]);
     if (Object.hasOwn(FEED_NAME, key)) return show(now.feed[FEED_NAME[key]]);
     if (Object.hasOwn(GATE_NAME, key)) return show(now.gate[GATE_NAME[key]]);
@@ -149,7 +153,7 @@ function connectionsText() {
     const saved = rows.map(r => `${Object.hasOwn(KIND_NAMES, r.kind) ? KIND_NAMES[r.kind] : 'a connection'}${modelName(r.model) ? ` (model ${modelName(r.model)})` : ''}`);
     return [
         saved.length ? `saved connections: ${saved.join('; ')}` : 'no connection saved',
-        `model in use: ${model || 'none chosen'}`,
+        `main model in use: ${model || 'none chosen'}`,
     ].join(' · ');
 }
 
@@ -160,7 +164,7 @@ function connectionsText() {
 function modelText() {
     const ai = getAISettings();
     return [
-        `model in use: ${modelName(ai.model ?? '') || 'none chosen'}`,
+        `main model in use: ${modelName(ai.model ?? '') || 'none chosen'}`,
         `runs on: ${ai.provider === 'openai' ? 'the connected AI service or server' : 'Ollama'}`,
         `reasoning level: ${modelName(ai.reasoningEffort) || 'the model\'s own'}`,
         `which host is preferred: ${modelName(ai.providerSort) || 'no preference'}`,
@@ -228,7 +232,7 @@ export const onDesktop = () => process.env.TERRAMENTOR_DESKTOP === '1';
 
 /** The pages this copy draws a setting on: "Account & sync" is the desktop app's. */
 const pagesHere = () => {
-    const drawn = new Set(offeredEntries({ desktop: onDesktop() }).map(e => e.page));
+    const drawn = new Set(offeredEntries({ desktop: onDesktop(), refused: settingRefused }).map(e => e.page));
     return Object.entries(SETTINGS_PAGES).filter(([id]) => drawn.has(/** @type {import('./settingsIndex.js').SettingsPage} */ (id)));
 };
 
@@ -288,7 +292,7 @@ export function readSettings(arg, { acceptLanguage = '' } = {}) {
     const parts = asked.split(/[\s,;]+/).filter(Boolean).slice(0, READ_MAX);
     // Only the rows this copy of the app draws: a desktop row read on the web
     // would give a button to nothing.
-    const offered = offeredEntries({ desktop: onDesktop() });
+    const offered = offeredEntries({ desktop: onDesktop(), refused: settingRefused });
     /** @type {SettingsIndexEntry[]} */
     let entries;
     /** @type {string[]} */

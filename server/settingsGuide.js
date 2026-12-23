@@ -145,6 +145,8 @@ export const SETTINGS_GUIDE = {
         readOnly: 'It is an analysis they start and compare on its own page before accepting, not a value to set.' },
     'learner-profile': { does: 'What they wrote about themselves, which every lesson and answer is pitched to.', changes: 'How the tutor explains things, from the next message on.',
         readOnly: 'The words are theirs. A sentence they said about themselves can be offered with the remember block; anything else they type on the page.' },
+    'remember-offers': { act: 'ask', does: 'Whether the assistant may offer to add a sentence they said about themselves to About you. Nothing is added until they press Add.', changes: 'Off, no such line is offered in answers from now on. What About you already holds stays.',
+        rows: { remember_offers: onOff(k("Let the assistant suggest lines")) } },
 
     // ---- AI & Models ----------------------------------------------------------
     'ai-enabled': { act: 'ask', does: 'The one switch for every AI feature: lessons, questions, checks and this assistant.', changes: 'Off, this conversation stops working too, and only the page can switch it on again. Saved courses, notes and flashcards still open.',
@@ -155,11 +157,13 @@ export const SETTINGS_GUIDE = {
         readOnly: 'It is picked from the list the connected service offers, with prices, on its page; it decides what they are billed.' },
     'job-models': { does: 'Which model does each kind of work, and which one steps in when another fails.', changes: 'The cost and quality of each kind of work.',
         readOnly: 'Each model is picked from the connected service\'s list on the page, and decides what they are billed.' },
-    visuals: { act: 'ask', does: 'Which kinds of picture the tutor may draw, and whether simulations, 3D models and widgets are offered to every model or only to one named 14B or larger.', changes: 'What new lessons and answers may contain. Anything already drawn stays.',
+    visuals: { act: 'ask', does: 'Which kinds of picture the tutor may draw, and whether simulations, 3D models and widgets are left out for a small model (one not named 14B or larger).', changes: 'What new lessons and answers may contain. Anything already drawn stays.',
         rows: {
             visual_kinds_off: { label: k("Kinds of picture switched off"), lists: 'the kinds that are switched OFF. Give the whole new list, or none to switch every kind on',
                 values: { mermaid: k("Diagrams"), 'vega-lite': k("Charts"), plot: k("Function graphs"), smiles: k("Molecules"), drill: k("Practice drills"), animation: k("Animations"), p5: k("Simulations"), scene3d: k("3D models"), widget: k("Interactive widgets") } },
-            visual_tier: { label: k("Offer simulations and widgets to any model"), values: { full: k("On"), auto: k("Off"), basic: k("Off") }, offer: ['full', 'auto'] },
+            // The page's switch stands the other way round from the row: ON is 'auto'.
+            visual_tier: { label: k("Leave out simulations, 3D models and widgets for small models"), values: { full: k("Off"), auto: k("On"), basic: k("On") }, offer: ['full', 'auto'],
+                words: { full: 'offered to every model', auto: 'left out for small models', basic: 'left out for every model' } },
         } },
     'resource-hunting': { act: 'ask', does: 'Whether links are searched for every topic while a course is created, and whether a lesson reads its topic\'s first two links before it is written.', changes: 'Courses created and lessons written from now on. Both open web pages, so both take time.',
         rows: {

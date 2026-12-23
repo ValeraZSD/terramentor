@@ -149,7 +149,7 @@ const table = [
     ['page_pattern_strength', '7', '70'], ['page_pattern_strength', '0', undefined], ['page_pattern_strength', '11', undefined], ['page_pattern_size', '3', '100'], ['page_pattern_size', '10', '477'],
     ['app_icon_bg', '#0af', '#00aaff'], ['app_icon_bg', 'cornflower', '#6e98cf'], ['app_icon_bg', 'nice', undefined], ['app_icon_bg', 'url(https://x)', undefined],
     ['visual_kinds_off', 'widget, mermaid', 'mermaid,widget'], ['visual_kinds_off', 'none', ''], ['visual_kinds_off', 'Simulations', 'p5'], ['visual_kinds_off', 'widget, hologram', undefined],
-    ['visual_tier', 'on', 'full'], ['visual_tier', 'off', 'auto'], ['visual_tier', 'basic', undefined],
+    ['visual_tier', 'offered to every model', 'full'], ['visual_tier', 'left out for small models', 'auto'], ['visual_tier', 'on', undefined], ['visual_tier', 'basic', undefined],
 ];
 const badValues = table.filter(([key, words, want]) => said(key, words) !== want).map(([key, words, want]) => `${key} "${words}" → ${said(key, words)}, not ${want}`);
 ok(`${table.length} values read as the row stores them, or refused`, badValues.length === 0, badValues.join(' | '));

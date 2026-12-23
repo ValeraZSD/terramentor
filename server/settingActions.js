@@ -27,6 +27,7 @@ import { askedFor } from './askedFor.js';
 import { SETTABLE_KEYS, readSettable, settingMarkersIn } from './assistantSettings.js';
 import { fillKey } from './clientError.js';
 import { listProviders } from './searchProviders.js';
+import { settingRefused } from './extension.js';
 import { offeredEntries, settingEntry } from './settingsIndex.js';
 import { changeableRow, settingGuide } from './settingsGuide.js';
 import { searchSettings, settingNames } from './settingsSearch.js';
@@ -88,7 +89,7 @@ const asKey = (text) => plainId(text).replace(/[\s-]+/g, '_');
 
 /** The entry an id, a row's name, a search link's name or a few words mean, with the other matches. */
 function resolveEntry(words, lang) {
-    const offered = offeredEntries({ desktop: onDesktop() });
+    const offered = offeredEntries({ desktop: onDesktop(), refused: settingRefused });
     const id = plainId(words);
     const exact = offered.find(e => e.id === id || e.id === id.replace(/[\s_]+/g, '-')) ?? offered.find(e => (e.keys ?? []).includes(asKey(words)));
     if (exact) return { entry: exact, others: [] };

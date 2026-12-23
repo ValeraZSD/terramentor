@@ -14,6 +14,8 @@ import { currentAppIcon } from './appIconSettings.js';
 import { scheduleSearchWords } from './searchWords.js';
 import { scheduleWordListResume } from './wordListDeck.js';
 import { statusError } from './clientError.js';
+import { webSearchEnabled, webSearchTurnedOff } from './webContext.js';
+import { forgetRemovedLines } from './rememberLine.js';
 
 /** The settings that decide which model answers (`getAISettings`). */
 const AI_MODEL_KEYS = ['ai_enabled', 'ai_provider', 'ai_model', 'ai_openai_model', 'ai_openai_base_url', 'ai_ollama_url'];
@@ -59,6 +61,10 @@ function afterWrite(key) {
     if (key === 'ai_provider' || key === 'ai_openai_base_url') {
         db.prepare("DELETE FROM settings WHERE key = 'ai_api_format'").run();
     }
+    // Requests still waiting to go to the web stay unsent, even if it is turned on again.
+    if (key === 'ai_web_search' && !webSearchEnabled()) webSearchTurnedOff();
+    // A line taken out of About you is gone from where Add kept it too.
+    if (key === 'user_profile') forgetRemovedLines();
     // The log reads its own switch through a cache, so the switch has to say
     // when it moved. (Before any log line about the change, so turning it ON
     // records that it was turned on and turning it OFF records nothing.)

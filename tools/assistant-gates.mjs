@@ -623,7 +623,7 @@ section('the chat draws the timeline, and the terminal frame pairs text with row
         // A piece is a paragraph run, or (since attachments) the text between
         // two pictures the answer pointed into — stripped one piece at a time either way.
         /setStreamed\(full\)/.test(drawerSrc) && !/setStreamed\(stripCitationMarkers/.test(drawerSrc) && /const drawn = renderBody\((?:part|seg)\.text, arriving/.test(drawerSrc));
-    check('…including the old tutor\'s markers in the conversations it left behind', /splitTutorActions\(content, streaming\)/.test(drawerSrc));
+    check('…including the old tutor\'s markers in the conversations it left behind', /splitTutorActions\(withoutPhotoDrafts\(content, streaming\), streaming\)/.test(drawerSrc));
     check('the tutor panel is gone, so there is one chat surface', !existsSync(fileURLToPath(new URL('../src/components/AIPanel.tsx', import.meta.url))));
 }
 

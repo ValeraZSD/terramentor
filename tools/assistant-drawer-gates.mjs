@@ -650,6 +650,39 @@ section('settings and search links the server changed or prepared');
     fresh.close();
 }
 
+section('a photo and a change in the same answer');
+{
+    const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const photo = { uuid, src: `/api/ai/photos/${uuid}`, title: 'A green lizard', width: 640, height: 480 };
+    const STORED = `Here it is.\n\n[[photo:${uuid}]]\n\nThe page is dark now. [[set:theme:dark]]`;
+    const photos = (p) => [...p.w.document.querySelectorAll(`[data-chat-photo="${uuid}"] img`)];
+    const rows = (p) => [...p.w.document.querySelectorAll('button')].filter(b => /^Undo/.test(b.textContent || '')).length;
+    const open = async (history) => {
+        const p = page();
+        await p.mount();
+        await p.answer(/\/ai\/conversations$/, json([conv(7, 'Lizards')]));
+        await p.answer(/\/ai\/conversations\/7\/messages$/, json(history));
+        return p;
+    };
+    const live = await open([]);
+    await live.type('show me one, and make it dark');
+    const s = live.stream();
+    await live.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: 't-photo' });
+    await s.frame({ conversationId: 7 });
+    await s.frame({ chunk: 'Here it is.\n\n[[photo:1]]\n\nThe page is dark now. [[set:theme:dark]]' });
+    check('while it arrives, neither marker is on screen', !/\[\[/.test(live.text()) && photos(live).length === 0, live.text().slice(-200));
+    await s.frame({ done: true, content: STORED, assistantMessageId: 42, photos: [photo], settingsBefore: { theme: 'light' } });
+    await live.answer(/\/settings\/theme$/, json({ ok: true }));
+    check('settled: the photo is drawn once and the change is applied, with Undo', photos(live).length === 1 && live.useStore.getState().themeChoice === 'dark' && rows(live) === 1 && !/\[\[/.test(live.text()), `${photos(live).length} photos, theme ${live.useStore.getState().themeChoice}, ${rows(live)} Undo`);
+    live.close();
+
+    const old = await open([msg(41, 'user', 'show me one, and make it dark'), { ...msg(42, 'assistant', STORED), photos: [photo], settings_before: { theme: 'light' } }]);
+    await old.act(async () => { old.useStore.setState({ themeChoice: 'dark' }); await settle(); });
+    check('read back from history: both are there and nothing is written', photos(old).length === 1 && rows(old) === 1 && old.themeWrites() === 0 && !/\[\[/.test(old.text()), `${photos(old).length} photos, ${rows(old)} Undo, ${old.themeWrites()} writes`);
+    old.close();
+}
+
 section('the models a chat used are named where it changed');
 {
     const A = { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' };
@@ -824,6 +857,38 @@ section('a stopped question too long for its record is still offered again');
         check(`${label} asked since is not offered as the stopped one`, !later.button(/^Try again$/));
         later.close();
     }
+}
+
+section('a status check that keeps failing does not move the title');
+{
+    const p = page();
+    await p.mount();
+    const line = () => p.w.document.querySelector('header h2').parentElement.querySelectorAll(':scope > .text-caption[aria-hidden]').length;
+    check('the first check keeps the line under the title', line() === 1, `${line()}`);
+    check('…and it fails', await p.refuse(/\/ai\/status/));
+    check('…the line goes', line() === 0, `${line()}`);
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    check('the next check does not bring it back', line() === 0, `${line()}`);
+    check('…while it waits', await p.refuse(/\/ai\/status/));
+    p.close();
+
+    // A model was named, then the server stops answering: the name stays, its dot no longer vouches.
+    const q = page();
+    await q.mount();
+    await q.answer(/\/ai\/status/, json({ provider: 'openai', baseUrl: 'https://api.anthropic.com/v1', model: 'model-a', enabled: true, available: true, connected: true, chatReady: true, hasApiKey: true, chatModel: { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' } }));
+    const shown = () => q.w.document.querySelector('header').textContent;
+    const breathes = () => !!q.w.document.querySelector('header [role="img"].animate-pulse');
+    const again = async () => { await q.act(async () => { q.w.document.dispatchEvent(new q.w.Event('visibilitychange')); await settle(); }); };
+    const named = shown();
+    check('the model is named, its dot steady', /model-a/.test(named) && !breathes(), named);
+    await again();
+    check('a later check fails', await q.refuse(/\/ai\/status/));
+    check('…the name stays', shown() === named, shown());
+    check('…and its dot breathes', breathes());
+    await again();
+    await q.answer(/\/ai\/status/, json({ provider: 'openai', baseUrl: 'https://api.anthropic.com/v1', model: 'model-a', enabled: true, available: true, connected: true, chatReady: true, hasApiKey: true, chatModel: { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' } }));
+    check('the next good check steadies it', shown() === named && !breathes());
+    q.close();
 }
 
 section('a stopped question answered elsewhere loses its card');
@@ -1201,6 +1266,27 @@ section('a question the learner asked in search goes out by itself, once, when i
         await s.hand();
         await s.p.refuse(/\/ai\/status/);
         check('a failed check sends nothing', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        // The name a failed check leaves in the header is not a model that answers.
+        const s = await start();
+        const again = () => s.p.act(async () => { s.p.w.document.dispatchEvent(new s.p.w.Event('visibilitychange')); await settle(); });
+        await s.p.mount(); await s.status(); await s.list();
+        await again();
+        await s.hand();
+        check('a check still running holds it, though a model was named before', s.sends() === 0 && s.box().value === Q);
+        await s.p.refuse(/\/ai\/status/);
+        check('…and when that check fails it stays in the box', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.status(); await s.list();
+        await s.p.act(async () => { s.p.w.document.dispatchEvent(new s.p.w.Event('visibilitychange')); await settle(); });
+        await s.p.refuse(/\/ai\/status/);
+        await s.hand();
+        check('one asked after a failed check stays in the box too', s.sends() === 0 && s.box().value === Q);
         s.p.close();
     }
     {

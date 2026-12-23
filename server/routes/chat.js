@@ -14,6 +14,7 @@ import { listConversations, searchConversations } from '../chatSearch.js';
 import {
     ATTACH_MAX_FILES, attachmentsByMessage, deleteConversationAttachments, getAttachment, unavailableAttachments,
 } from '../chatAttachments.js';
+import { chatPhotosByMessage, deleteConversationPhotos } from '../chatPhotos.js';
 import { notifyChatChanged } from '../chatEvents.js';
 import { attachTaskStream } from './taskStream.js';
 import { routeTable } from './routeTable.js';
@@ -146,12 +147,14 @@ app.get('/api/ai/conversations/:id/messages', (req, res) => {
         ORDER BY created_at, id
     `).all(id);
     const files = attachmentsByMessage(id);
+    const photos = chatPhotosByMessage(id);
     res.json(messages.map(({ generated_by, asked_with, settings_before, ...m }) => ({
         ...withActions(m),
         answered_by: readChatStamp(generated_by),
         asked_with: readChatStamp(asked_with),
         settings_before: readSettingsBefore(settings_before),
         ...(files.has(m.id) ? { attachments: files.get(m.id) } : {}),
+        ...(photos.has(m.id) ? { photos: photos.get(m.id) } : {}),
     })));
 });
 
@@ -165,8 +168,11 @@ app.delete('/api/ai/conversations/:id', (req, res) => {
         return db.prepare('DELETE FROM chat_conversations WHERE id = ?').run(id).changes;
     })();
     if (!removed) return res.status(404).json(keyed('Conversation not found'));
-    // Its files go with it, and their bytes unless a library document holds them.
-    deleteConversationAttachments(id);
+    // Its files and the photos its answers showed go with it, and their bytes
+    // unless a library document holds them.
+    // Each on its own: one that throws never keeps the other's files.
+    try { deleteConversationAttachments(id); } catch (e) { console.error('[chat] could not free the conversation\'s files:', e.message); }
+    try { deleteConversationPhotos(id); } catch (e) { console.error('[chat] could not free the conversation\'s photos:', e.message); }
     res.json({ success: true });
 });
 

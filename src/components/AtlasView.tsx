@@ -193,7 +193,7 @@ export default function AtlasView() {
     const dark = isDarkTheme(theme);
     // Not read here: handed to the canvas so its palette memo re-resolves when
     // the surfaces change. See `GlobeMap`'s prop doc.
-    const themeTint = useStore(s => s.themeTint);
+    const themeTint = useStore(s => s.pageTint);
     // The two dials the replay's arithmetic takes, rebuilt only when they move:
     // the surfaces hold it in a ref that is read every frame, and the clock
     // schedules on it, so a new object each render would rearm the timeout.

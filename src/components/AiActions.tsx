@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX, SlidersHorizontal } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX, Images, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -35,6 +35,7 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     read_document: FileText,
     read_topic: BookOpen,
     find_in_chats: MessagesSquare,
+    find_photos: Images,
     // Not `History`: that clock is the drawer header's chat-list button.
     past_mistakes: ListX,
     calculate_exact: Calculator,
@@ -67,6 +68,10 @@ export default function AiActions({ actions, className = '', compact = false }: 
     return (
         <ul className={`space-y-1 ${className}`}>
             {actions.map((a, i) => {
+                // "4 found", not "4 photos": the answer places only the ones
+                // that fit, so "4 photos" over one shown photo reads as three lost.
+                // A plain value, so the key stays one string with no plural forms.
+                const photosFound = (n: number) => tr("{{photos}} found", { photos: num(n) });
                 const Icon = TOOL_ICON[a.tool] ?? Search;
                 const running = a.state === 'running';
                 // A lookup that could not run (an engine that refused, a tool
@@ -80,6 +85,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 const verb = a.tool === 'search_web' ? tr("Searched the web")
                     : a.tool === 'find_in_library' ? tr("Looked through your library")
                     : a.tool === 'find_in_chats' ? tr("Looked through your old chats")
+                    : a.tool === 'find_photos' ? tr("Looked for photos of")
                         // A label, not a verb: "Read the state of" before a
                         // quoted name has an English word order.
                         : a.tool === 'project_state' ? tr("Course state")
@@ -119,6 +125,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         : oneThing ? partText
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
                                 : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
+                                : a.tool === 'find_photos' ? photosFound(a.count)
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
                 // The mark sits INSIDE the text, after its last word: a mark
                 // beside a wrapped text box lands at the panel's far edge,
@@ -144,14 +151,15 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         <span className="min-w-0 break-words">
                             <span className="text-slate-600 dark:text-slate-300">{verb}</span>
                             {' '}
-                            {/* The dot and the count with its word wrap as one
-                                (never "· 7" ending a line and "wrong answers"
-                                starting the next), and the mark wraps with
-                                whatever ends the row, never alone. */}
+                            {/* The count and its word wrap as one (never "7"
+                                ending a line and "wrong answers" starting the
+                                next), and the mark wraps with whatever ends the
+                                row, never alone. A colon, which stays with the
+                                name: a dot between them began the next line. */}
                             {outcome ? (
                                 <>
-                                    {quoted && <><span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>{' '}</>}
-                                    <span className="whitespace-nowrap">· {outcome}{mark}</span>
+                                    {quoted ? <><span className="text-slate-500 dark:text-slate-400">“{quoted}”:</span>{' '}</> : '· '}
+                                    <span className="whitespace-nowrap">{outcome}{mark}</span>
                                 </>
                             ) : !quoted ? mark : (
                                 <span className="text-slate-500 dark:text-slate-400">
@@ -189,6 +197,8 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("looked through your library {{count}} times", { count });
             case 'find_in_chats':
                 return tr("looked through your old chats {{count}} times", { count });
+            case 'find_photos':
+                return tr("looked for photos {{count}} times", { count });
             case 'past_mistakes':
                 return tr("looked through your past answers {{count}} times", { count });
             case 'calculate_exact':

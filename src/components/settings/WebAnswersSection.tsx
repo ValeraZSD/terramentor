@@ -333,7 +333,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         // Under the switch it is about, folded: read once.
                         more={
                             <Explain summary={tr("What is sent")}>
-                                {tr("With it on, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub, plus any engine under Advanced search, and it opens the pages it picks. The terms may include words from your question, and every answer lists the terms it used. Off, answers send nothing to a search engine.")}
+                                {tr("With it on, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub, plus any engine under Advanced search, and it opens the pages it picks. The terms may include words from your question, and every answer lists the terms it used. Off, answers send nothing to a search engine. Photos for answers are looked up on Wikimedia Commons under the same switch.")}
                             </Explain>
                         }
                     />

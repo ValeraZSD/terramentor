@@ -95,10 +95,10 @@ const ext = await import(B + 'extension.js');
     try { await ext.loadExtension(bare); } catch (e) { refused = e.message; }
     ok('a module with no default object is refused', /has no default export object/.test(refused), refused);
     const mistyped = join(scratch, 'mistyped.mjs');
-    writeFileSync(mistyped, "export default { requestGuard: true, listenPath: 5, serverControls: 'no', trustProxy: 'loopback' };\n");
+    writeFileSync(mistyped, "export default { requestGuard: true, listenPath: 5, serverControls: 'no', trustProxy: 'loopback', fileRefusal: 'full', rememberOffers: 'off' };\n");
     refused = '';
     try { await ext.loadExtension(mistyped); } catch (e) { refused = e.message; }
-    ok('a hook of the wrong type is refused by name', /wrong type: requestGuard, listenPath, serverControls$/.test(refused), refused);
+    ok('a hook of the wrong type is refused by name', /wrong type: requestGuard, listenPath, serverControls, fileRefusal, rememberOffers$/.test(refused), refused);
     refused = '';
     try { await ext.loadExtension('extension.mjs'); } catch (e) { refused = e.message; }
     ok('a relative path is refused, before anything is loaded', /is not an absolute path/.test(refused), refused);
@@ -229,12 +229,14 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
 
     // Runs queued behind a hook that stopped answering are turned away at
     // once after the first one's wait: about one wait for all, not one each.
+    // One wait for all takes about 4.5 s, one each 12 s; the 10 s ceiling
+    // leaves room for a machine that stalls.
     released.length = 0;
     const lates = [];
     globalThis.__slot = () => new Promise((r) => { lates.push(r); });
     const queuedAt = now();
-    const queued = [1, 2, 3].map((n) => runIsolated(child, { marker: marker(`queued-${n}`) }, { ...limits, slotWaitMs: 1500 }).then(() => 'ran', (e) => e.message));
-    const allGone = await settled(Promise.all(queued), 3500);
+    const queued = [1, 2, 3].map((n) => runIsolated(child, { marker: marker(`queued-${n}`) }, { ...limits, slotWaitMs: 4000 }).then(() => 'ran', (e) => e.message));
+    const allGone = await settled(Promise.all(queued), 10_000);
     const took = Math.round(now() - queuedAt);
     const said = await Promise.race([Promise.all(queued), pause(8000).then(() => [])]);
     ok('runs queued behind a hook that stopped answering are all turned away within about one wait, not one wait each, and none starts a child',
@@ -284,6 +286,8 @@ export default {
     settingRefusal(spec, key) {
         if (globalThis.__refusalThrows) throw new Error('refusal hook broke');
         if (key === 'theme_tint' || key === 'feed_due_per_day') return 'Not on this copy';
+        if (globalThis.__labsRefused && key === 'labs_screen_teacher') return 'Not on this copy';
+        if (globalThis.__recordRefused && key === 'labs_screen_teacher_record') return 'Not on this copy';
         if (globalThis.__fixedModel && key === 'ai_provider' && spec != null) return 'Not on this copy';
         return null;
     },
@@ -442,24 +446,58 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('the model status says the library chooses its own model when the module allows it', free.status === 200 && free.json?.modelFixed === false, JSON.stringify(free.json?.modelFixed));
     const freeList = await call('/api/ai/connections');
     ok('...and so does the connections list Settings draws', freeList.status === 200 && freeList.json?.modelFixed === false && Array.isArray(freeList.json?.connections), JSON.stringify(freeList.json?.modelFixed));
-    let fixed, fixedList, fixedWrite, refusalThrew, threwList;
+    // The two Labs rows, as the search box finds them and as the assistant reads them.
+    const LABS_ROWS = ['labs-screen-teacher', 'labs-screen-teacher-record'];
+    const { readSettings } = await import('../server/settingsTools.js');
+    const labsFound = async () => {
+        const answers = await Promise.all(['screen teacher', 'keep a record of each session'].map((q) => call(`/api/search?q=${encodeURIComponent(q)}`)));
+        const ids = answers.flatMap((a) => (a.json?.settings ?? []).map((s) => s.id));
+        return LABS_ROWS.filter((id) => ids.includes(id)).length;
+    };
+    const labsRead = () => LABS_ROWS.filter((id) => readSettings(id).count === 1).length;
+    let labsFree, labsWithFixed, labsRefused, labsThrew, foundFree, foundRefused, readFree, readRefused, recordRefused, foundNoRecord, readNoRecord, fixed, fixedList, fixedWrite, refusalThrew, threwList;
     try {
+        labsFree = await call('/api/live/history');
+        foundFree = await labsFound();
+        readFree = labsRead();
         globalThis.__fixedModel = true;
+        labsWithFixed = await call('/api/live/history');
         fixed = await call('/api/ai/status');
         fixedList = await call('/api/ai/connections');
         fixedWrite = await call('/api/settings/ai_provider', { method: 'PUT', body: { value: 'ollama' } });
         globalThis.__fixedModel = false;
+        globalThis.__labsRefused = true;
+        labsRefused = await call('/api/live/history');
+        foundRefused = await labsFound();
+        readRefused = labsRead();
+        globalThis.__labsRefused = false;
+        globalThis.__recordRefused = true;
+        recordRefused = await call('/api/live/history');
+        foundNoRecord = await labsFound();
+        readNoRecord = labsRead();
+        globalThis.__recordRefused = false;
         globalThis.__refusalThrows = true;
+        labsThrew = await call('/api/live/history');
         refusalThrew = await call('/api/ai/status');
         threwList = await call('/api/ai/connections');
     } finally {
         globalThis.__fixedModel = false;
+        globalThis.__labsRefused = false;
+        globalThis.__recordRefused = false;
         globalThis.__refusalThrows = false;
     }
     ok('...and fixed when the module refuses the provider setting, as that write is', fixed.status === 200 && fixed.json?.modelFixed === true && fixedWrite.status === 403, `${JSON.stringify(fixed.json?.modelFixed)} ${fixedWrite.status}`);
     ok('...and a refusal hook that throws leaves the status answering, as not fixed', refusalThrew.status === 200 && refusalThrew.json?.modelFixed === false, `${refusalThrew.status} ${JSON.stringify(refusalThrew.json?.modelFixed)}`);
     ok('...the connections list says fixed too, so Settings offers no connection the server would refuse', fixedList.status === 200 && fixedList.json?.modelFixed === true, `${fixedList.status} ${JSON.stringify(fixedList.json?.modelFixed)}`);
     ok('...and lists them as not fixed when the hook throws', threwList.status === 200 && threwList.json?.modelFixed === false, `${threwList.status} ${JSON.stringify(threwList.json?.modelFixed)}`);
+
+    ok('the Labs switch reads as refused only when the module refuses that row, not when it fixes the model',
+        labsFree.json?.switchRefused === false && labsWithFixed.json?.switchRefused === false && labsRefused.json?.switchRefused === true && labsThrew.status === 200 && labsThrew.json?.switchRefused === false,
+        JSON.stringify([labsFree, labsWithFixed, labsRefused, labsThrew].map((r) => [r.status, r.json?.switchRefused])));
+    ok('...and the record switch is asked about on its own', labsFree.json?.recordRefused === false && labsRefused.json?.recordRefused === false && recordRefused.json?.recordRefused === true && recordRefused.json?.switchRefused === false, JSON.stringify([labsFree, labsRefused, recordRefused].map((r) => r.json?.recordRefused)));
+    ok('...the search box and the assistant offer both Labs rows, and neither where the switch is refused',
+        foundFree === 2 && readFree === 2 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
+    ok('...and only the Labs switch where the record switch alone is refused', foundNoRecord === 1 && readNoRecord === 1, JSON.stringify({ foundNoRecord, readNoRecord }));
 
     // The status names the assistant's model, which asks the chain hook.
     globalThis.__chainBroken = true;

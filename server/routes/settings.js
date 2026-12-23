@@ -7,6 +7,7 @@ import {
 } from '../activityLog.js';
 import { activityExport } from '../studySummary.js';
 import { knownTimeZone } from '../chatContext.js';
+import { offersRemembering } from '../rememberOffers.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, KeyedError, keyed } from '../clientError.js';
 
@@ -23,6 +24,8 @@ app.get('/api/settings', (req, res) => {
         // /api/auth/*, the provider key via /api/ai/key (/api/ai/status says
         // only whether one is saved).
         settings.forEach(s => { if (!isSecretSettingKey(s.key)) result[s.key] = s.value; });
+        // The switch shows what holds before the learner has touched it.
+        result.remember_offers ??= String(offersRemembering());
         res.json(result);
     } catch (err) {
         console.error('[Settings] DB error:', err.message);

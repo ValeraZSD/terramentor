@@ -74,14 +74,17 @@ export function ThemeCards() {
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-3">
                 {THEME_META.map(({ id, label, icon: Icon }) => {
                     const p = themePreview(id, themeTint);
-                    const selected = theme === id;
+                    // The mode just pressed is ticked at once; the page
+                    // itself changes when its background is ready.
+                    const selected = (following ? theme : themeChoice) === id;
                     return (
                         <button
                             key={id}
                             type="button"
                             onClick={() => setTheme(id)}
                             aria-pressed={selected}
-                            // The selected card is always the CURRENT mode's, so its mark
+                            // The selected card is the CURRENT mode's (but for the moment
+                            // the page takes to follow a press), so its mark
                             // is the accent as solved for this page (`accent-fg`), never
                             // the solid: the solid is only ever darkened, and a near-black
                             // accent drew the Dark card's border and tick black on black.

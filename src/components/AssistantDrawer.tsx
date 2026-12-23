@@ -22,19 +22,22 @@ import AttachMenu from './attachments/AttachMenu';
 import AttachmentChips from './attachments/AttachmentChips';
 import MessageAttachments from './attachments/MessageAttachments';
 import AttachmentFigure from './attachments/AttachmentFigure';
+import { ChatPhotoFigure } from './ChatPhoto';
 import { useComposerAttachments, type ComposerFile } from '../hooks/useComposerAttachments';
-import { ATTACH_MAX_FILES, isFileDrag, nextDragDepth, pastedFiles, splitImageMarkers } from '../utils/attachments';
+import { ATTACH_MAX_FILES, isFileDrag, nextDragDepth, pastedFiles, splitImageMarkers, type AnswerSegment } from '../utils/attachments';
 import { hasPhysicalKeyboard } from '../utils/platform';
 import { stripCitationMarkers } from '../utils/citations';
 import { failureText } from '../utils/failureText';
 import { readableAnswer } from '../utils/answerText';
+import { photoSegments } from '../utils/photoMarkers';
+import { withoutPhotoDrafts } from '../utils/chatPhotos';
 import { speakable } from '../utils/speakable';
 import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalescer';
 import { taskStateKey } from '../utils/taskList';
 import SettingChanges from './SettingChanges';
 import AssistantChanges, { adoptSaved, changesOf } from './AssistantChanges';
 import AiActions from './AiActions';
-import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment } from '../types';
+import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto } from '../types';
 import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
@@ -883,7 +886,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The model a message sent now goes to, for async code that must read it late. */
     const chatModelRef = useRef<ModelIdentity | null>(null);
     chatModelRef.current = status?.chatModel ?? null;
+    /** Until the first check ends: a later one that fails must not move the title. */
     const [statusLoading, setStatusLoading] = useState(true);
+    /** The last check got no answer: the name stays, and its dot stops vouching for it. */
+    const [statusStale, setStatusStale] = useState(false);
+    /** Any check is on its way: a question that sends itself waits for what it says. */
+    const [checking, setChecking] = useState(false);
 
     const abortRef = useRef<AbortController | null>(null);
     /** The task the panel is showing live, sent or followed — what Stop cancels. */
@@ -1110,13 +1118,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (!open) return;
         let alive = true;
         const check = () => {
-            setStatusLoading(true);
+            setChecking(true);
             const asked = api.getAIStatus({ fresh: freshCheckOwed.current });
             freshCheckOwed.current = false;
             asked
-                .then(s => { if (alive) setStatus(s); })
-                .catch(() => { if (alive) setStatus(null); })
-                .finally(() => { if (alive) setStatusLoading(false); });
+                .then(s => { if (alive) { setStatus(s); setStatusStale(false); } })
+                .catch(() => { if (alive) setStatusStale(true); })
+                .finally(() => { if (alive) { setStatusLoading(false); setChecking(false); } });
         };
         check();
         const id = window.setInterval(check, 60_000);
@@ -1489,6 +1497,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // citation markers, and a row's position belongs to one of them.
         let settledContent: string | null = null;
         let settledActions: AiAction[] | null = null;
+        let settledPhotos: ChatPhoto[] | null = null;
         // The row the server stored the answer under (the terminal frame
         // carries what the turn returned, its id among it).
         let savedId: number | null = null;
@@ -1501,6 +1510,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     stopped = !!evt.cancelled;
                     if (typeof evt.content === 'string' && evt.content.trim()) {
                         settledContent = evt.content;
+                        settledPhotos = Array.isArray(evt.photos) ? evt.photos as ChatPhoto[] : null;
                     }
                     settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
@@ -1566,6 +1576,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     id: assistantId, role: 'assistant', content: shown,
                     actions: rows,
                     ...wroteIt,
+                    ...(settledContent != null && settledPhotos?.length ? { photos: settledPhotos } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(shown);
@@ -1870,6 +1881,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let settledActions: AiAction[] | null = null;
         // Who wrote it, and what the settings it changes held before.
         let wroteIt: Pick<ChatMessage, 'answered_by' | 'settings_before'> = {};
+        // …and the photos THAT text places (server/chatPhotos.js).
+        let settledPhotos: ChatPhoto[] | null = null;
         // Reasoning arrived: the server keeps a failed turn that got this far
         // (its question and the trace), so its failure is read from history.
         let reasoned = false;
@@ -1889,7 +1902,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; terminal = true; stopped = !!meta.cancelled; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -1990,6 +2003,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // here — it would narrow both to their `null` initialisers.
                 const settledText = settled as string | null;
                 const settledRows = settledActions as AiAction[] | null;
+                const settledPics = settledPhotos as ChatPhoto[] | null;
                 const stored = !!settledText?.trim() || (!full.trim() && !!settledRows);
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant',
@@ -2002,6 +2016,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // the streamed — never one of each.
                     actions: stored && settledRows ? settledRows : (looked.length ? looked : null),
                     ...wroteIt,
+                    ...(stored && settledPics?.length ? { photos: settledPics } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(stored && settledText ? settledText : full);
@@ -2096,10 +2111,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (asking === null) return;
         const mine = open && input === asking && !holdsFiles;
-        if (mine && !turnRunning && (loadingHistory || statusLoading)) return;
+        if (mine && !turnRunning && (loadingHistory || checking)) return;
         setAsking(null);
-        if (mine && !unreadRef.current && status && !cannotAnswer && !turnRunning) void send(asking);
-    }, [asking, open, input, holdsFiles, loadingHistory, status, statusLoading, cannotAnswer, turnRunning, send]);
+        if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning) void send(asking);
+    }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
     // page while another app is in front; whatever this panel showed at that
@@ -2328,7 +2343,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // so a block here is a list.
     const renderBody = (content: string, streaming = false, buttons = true) =>
         stripCitationMarkers(splitChoices(splitWriteBlocks(splitChecks(splitSettingChanges(splitDestinations(
-            splitOpenTargets(splitTutorActions(content, streaming).body, streaming).body, streaming).body, streaming).body, streaming).body, streaming).body, streaming, buttons).body);
+            splitOpenTargets(splitTutorActions(withoutPhotoDrafts(content, streaming), streaming).body, streaming).body, streaming).body, streaming).body, streaming).body, streaming).body, streaming, buttons).body);
 
     // Every file this conversation holds, by id: what a `[[img:…]]` in an
     // answer and a prepared Save may name. An id from anywhere else draws nothing.
@@ -2456,7 +2471,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 />
             )}
 
-            <AssistantHeader status={status} loading={statusLoading && !status}>
+            <AssistantHeader status={status} loading={status ? statusStale : statusLoading}>
                 <div className="flex items-center gap-1 shrink-0">
                     {/* Both lock while a turn streams: the answer being written
                         belongs to the conversation on screen. */}
@@ -2619,13 +2634,21 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                         // Only the last piece can still be arriving.
                                         const arriving = isStreaming && i === timeline.answer.length - 1;
                                         // A picture the answer pointed into is drawn WHERE it
-                                        // put it, between its paragraphs (`[[img:…]]`).
-                                        const pieces = splitImageMarkers(part.text, arriving).segments;
+                                        // put it, between its paragraphs (`[[img:…]]`), and
+                                        // so is a photo it placed (`[[photo:<id>]]`, stored
+                                        // only: a number still arriving is never drawn).
+                                        const cut = photoSegments(part.text);
+                                        const pieces = cut.flatMap<AnswerSegment | { kind: 'photo'; uuid: string }>((ps, k) => ('photo' in ps
+                                            ? [{ kind: 'photo' as const, uuid: ps.photo }]
+                                            : splitImageMarkers(ps.text, arriving && k === cut.length - 1).segments));
                                         return (
                                             <Fragment key={part.key}>
                                                 {pieces.map((seg, j) => {
                                                     if (seg.kind === 'image') {
                                                         return <AttachmentFigure key={j} marker={seg} attachment={conversationFiles.get(seg.attachmentId)} />;
+                                                    }
+                                                    if (seg.kind === 'photo') {
+                                                        return <ChatPhotoFigure key={seg.uuid} photo={m.photos?.find(p => p.uuid === seg.uuid)} album={m.photos} />;
                                                     }
                                                     const drawn = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
                                                     const shown = settings.length ? plainSettingWords(drawn) : drawn;
