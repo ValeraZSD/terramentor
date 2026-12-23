@@ -24,7 +24,7 @@ export const READY = {
     vault: `document.body.innerText.includes('Drop files or click to upload')`,
     // A phone keeps the region list in a closed sheet: the count line is drawn
     // on both, and reads all zeros until the library has arrived.
-    atlas: `document.querySelector('[role="application"]') && /[1-9]/.test((document.body.innerText.match(/\\d+ proven · \\d+ in progress · \\d+ not started/) || [''])[0])`,
+    atlas: `document.querySelector('[role="application"]') && /[1-9]/.test((document.body.innerText.match(/\\d+ proven\\s+\\d+ in progress\\s+\\d+ not started/) || [''])[0])`,
     'card-front': `document.querySelector('[data-review-card]')`,
     'card-answer': `document.querySelector('[data-review-card]') && document.querySelector('[role="group"]:not([aria-hidden="true"]) [data-rating]')`,
     assistant: `document.querySelector('aside[aria-label="Assistant"] textarea')`,
