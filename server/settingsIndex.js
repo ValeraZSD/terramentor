@@ -211,6 +211,12 @@ export const SETTINGS_INDEX = [
     { id: 'labs-screen-teacher-record', page: 'ai', group: k("Labs"), label: k("Keep a record of each session"), within: 'labs-screen-teacher',
         words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'],
         unlessRefused: ['labs_screen_teacher', 'labs_screen_teacher_record'] },
+    { id: 'labs-talk', page: 'ai', group: k("Labs"), label: k("Talk with the tutor"),
+        words: k("voice, speak, spoken conversation, microphone, oral practice"), terms: ['Gemini Live'], keys: ['labs_talk'],
+        unlessRefused: ['labs_talk'] },
+    { id: 'labs-talk-limit', page: 'ai', group: k("Labs"), label: k("Pause a talk when it has cost"), within: 'labs-talk',
+        words: k("spending limit, voice cost, price of a talk"), keys: ['labs_talk_limit'],
+        unlessRefused: ['labs_talk'] },
 
     // ---- Account & sync -------------------------------------------------------
     { id: 'sync-account', page: 'sync', group: k("Sync"), label: k("Sync with my account"), only: 'desktop', needs: 'sync',

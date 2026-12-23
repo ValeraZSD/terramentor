@@ -367,6 +367,7 @@ const itemScenarios = (C) => [
 
 // The rows not driven here, and why. A new row is driven or named here.
 const NOT_DRIVEN = {
+    'talk.start': 'a spoken talk: its words go over the voice engine\'s socket, covered by talk-gates',
     'create.identity': 'course creation: a run of its own, covered by the creation gates',
     'create.shape': 'course creation',
     'create.thinking': 'course creation',
