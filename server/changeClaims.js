@@ -60,35 +60,57 @@ const namesSetting = (message, lang) => message.length <= REQUEST_MAX && longWor
 /** Something this turn, or its answer, really changed or left ready to press. */
 export const changedSomething = (calls, text) => calls.some(c => c.change) || settingKeysIn(text).length > 0;
 
-/** The opening line of a block an answer draws as a box of its own with a press (src/utils/assistantWrites.ts). */
-const BOX_OPENS = /^[ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*$/i;
+/** The opening line of a block the page draws as a box of its own with a press, and its end: read as src/utils/assistantWrites.ts reads them. */
+const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
+const BOX_CLOSES = /```[ \t]*(?=\n|$)/g;
+/** What a box needs before the page draws it, where a model often leaves it out. */
+const TOPIC = /^[ \t]*topic[ \t]*:[ \t]*\d+[ \t]*:[ \t]*\d+[ \t]*$/im;
+const DRAWN = {
+    card: (t) => TOPIC.test(t) && /^[ \t]*front[ \t]*:/im.test(t) && /^[ \t]*back[ \t]*:/im.test(t),
+    link: (t) => TOPIC.test(t) && /^[ \t]*(?:url|link|page)[ \t]*:[ \t]*\S/im.test(t),
+    remember: (t) => /\S/.test(t) && !t.trim().includes('\n'),
+};
 /**
- * The boxes the answer holds, each whole; one never closed runs to the end, as the page
- * reads it. None changes a setting or a search link.
- * @returns {{ kind: string, text: string }[]}
+ * The boxes the answer holds, each whole; one never closed runs to the end. None changes
+ * a setting or a search link.
+ * @returns {{ kind: string, start: number, end: number, text: string }[]}
  */
 export function boxesIn(text) {
+    const src = String(text);
     const boxes = [];
-    let open = null;
-    const close = () => {
-        // A course link says its topic; without one the page draws nothing.
-        if (open.kind !== 'link' || open.lines.some(l => /^[ \t]*topic[ \t]*:/i.test(l))) boxes.push({ kind: open.kind, text: [...open.lines, '```'].join('\n') });
-        open = null;
-    };
-    for (const line of String(text).split(/\r?\n/)) {
-        if (!open) {
-            const kind = BOX_OPENS.exec(line)?.[1].toLowerCase();
-            if (kind) open = { kind, lines: [line] };
-        } else if (line.trim() === '```') close();
-        else open.lines.push(line);
+    BOX_OPENS.lastIndex = 0;
+    for (let open; (open = BOX_OPENS.exec(src));) {
+        const start = open.index + open[0].length - open[1].length;
+        const inside = open.index + open[0].length;
+        BOX_CLOSES.lastIndex = inside;
+        const close = BOX_CLOSES.exec(src);
+        const end = close ? close.index + close[0].length : src.length;
+        const kind = open[2].toLowerCase();
+        if (DRAWN[kind]?.(src.slice(inside, close ? close.index : end)) ?? true) boxes.push({ kind, start, end, text: close ? src.slice(start, end) : `${src.slice(start).trimEnd()}\n\`\`\`` });
+        BOX_OPENS.lastIndex = end;
     }
-    if (open) close();
     return boxes;
 }
-/** `second` with the boxes of `first` it did not prepare again. */
+/**
+ * The second answer with the first one's boxes under it. A box of the same kind it wrote
+ * itself goes: the first is what was prepared. `place(o)`: where offset `o` of `second` falls.
+ */
 export function withBoxesOf(first, second) {
-    const again = new Set(boxesIn(second).map(b => b.kind));
-    return [second.trimEnd(), ...boxesIn(first).filter(b => !again.has(b.kind)).map(b => b.text)].filter(Boolean).join('\n\n');
+    const kept = boxesIn(first);
+    if (!kept.length) return { text: second, place: (o) => o };
+    const kinds = new Set(kept.map(b => b.kind));
+    const mine = boxesIn(second);
+    const gone = mine.filter(b => kinds.has(b.kind));
+    let body = '', from = 0;
+    for (const b of gone) { body += second.slice(from, b.start); from = b.end; }
+    body = (body + second.slice(from)).trimEnd();
+    // One it left open would take in what is put under it.
+    const last = mine.at(-1);
+    if (last && !gone.includes(last) && last.end === second.length && !second.trimEnd().endsWith('```')) body += '\n```';
+    return {
+        text: [body, ...kept.map(b => b.text)].filter(Boolean).join('\n\n'),
+        place: (o) => Math.min(body.length, gone.reduce((at, b) => at - Math.max(0, Math.min(o, b.end) - b.start), o)),
+    };
 }
 
 /**
@@ -130,9 +152,12 @@ const BOXES_NOTE = `
 export async function claimsChange({ text, message = '', typed = '', earlier = [], signal }) {
     // Only asked of a turn that changed nothing, so a marker here is one the app does not know.
     if (NAMED_AS_TEXT.test(text) || SET_MARKER.test(text)) return true;
-    const said = text.length > 2 * EDGE ? `${text.slice(0, EDGE)}\n[…]\n${text.slice(-EDGE)}` : text;
+    const held = boxesIn(text);
+    // A long answer is read at its edges, and a box at its end is not its words.
+    const words = text.length > 2 * EDGE ? held.reduceRight((t, b) => t.slice(0, b.start) + t.slice(b.end), text).trim() : text;
+    const said = words.length > 2 * EDGE ? `${words.slice(0, EDGE)}\n[…]\n${words.slice(-EDGE)}` : words;
     const links = linksNamed(said);
-    const boxes = [...new Set(boxesIn(text).map(b => b.kind))];
+    const boxes = [...new Set(held.map(b => b.kind))];
     try {
         const resp = await generateResponse(
             JSON.stringify({ asked: message.slice(0, ASKED_SHOWN), links: links.map(p => p.name), before: earlier, ...(boxes.length && { boxes }), answer: said }),

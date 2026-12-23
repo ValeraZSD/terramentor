@@ -789,7 +789,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             }
             // Its rows stand where the answer that is kept begins or was interrupted.
             toolCalls.forEach((c, i) => { if (c.at) c.at = i < before ? { ...c.at, content: 0 } : { ...c.at, reasoning: thought }; });
-            if (second.trim() || changesMade().length) fullResponse = withBoxesOf(first, second);
+            if (second.trim() || changesMade().length) {
+                const whole = withBoxesOf(first, second);
+                fullResponse = whole.text;
+                toolCalls.forEach((c, i) => { if (c.at && i >= before) c.at = { ...c.at, content: whole.place(c.at.content) }; });
+            }
             else for (const c of toolCalls) if (c.at) c.at = { ...c.at, content: fullResponse.length };
             ragSources = formatSourceContext(ragItems).sources;
             if (none() && (fullResponse === first || await claims())) standCorrected();

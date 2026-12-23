@@ -900,6 +900,26 @@ ok('...a card nobody closed too', r.last?.content === `Google is still on.\n\n${
 script = [`I turned Google off.\n\n${CARD}`, 'I turned it off.'];
 r = await chat('turn Google off');
 ok('...claimed twice, the app says so beside it', r.last?.content.endsWith(CARD) && notChanged(r.last).length === 1, js(r.last));
+{
+    const { boxesIn, withBoxesOf } = await import('../server/changeClaims.js');
+    const card = (front, end = '\n```') => `\`\`\`card\ntopic: 1:1\nfront: ${front}\nback: B${end}`;
+    const kinds = (t) => js(boxesIn(t).map(b => b.kind));
+    const under = (a, b) => withBoxesOf(a, b).text;
+    ok('a box ends where the page ends it: on the last line of its words, or on four marks', [card('A', '```'), card('A', '\n````')].every(c => under(`${c}\nI turned Google off.`, 'It is on.') === `It is on.\n\n${c}`));
+    ok('two cards stay two when the second answer repeats one, or breaks it', under(`${card('A')}\n\n${card('B')}`, `On.\n\n${card('A')}`) === `On.\n\n${card('A')}\n\n${card('B')}`
+        && under(card('A'), 'On.\n\n```card\nfront: A\n```').endsWith(card('A')));
+    ok('one the second answer left open does not take it in', kinds(under(card('A'), 'On.\n\n```outline\ncourse: 1\nadd: top | A')) === js(['outline', 'card']));
+    ok('what the page would not draw is no box', kinds('```link\ntopic: search links\nurl: https://x.org\n```\n```remember\none\ntwo\n```\n```card\nfront: A\nback: B\n```') === '[]');
+    const { text, place } = withBoxesOf(card('A'), `On.\n\n${card('A')}\n\nThen this.`);
+    ok('...and a place after a box that went is still at its words', text.slice(place(`On.\n\n${card('A')}\n\n`.length)).startsWith('Then this.'), js(text));
+    const t = Date.now();
+    boxesIn(`\`\`\`card\n${' '.repeat(200000)}x`);
+    ok('...read at once, however long', Date.now() - t < 500, Date.now() - t);
+    claimed = (read) => /turned Google off/.test(read.answer);
+    script = [`I turned Google off.\n\n${CARD.replace('A ring', 'A ring. '.repeat(170))}`, `${'Benzene is flat. '.repeat(95)}I turned Google off.`];
+    r = await chat('turn Google off');
+    ok('a claim at the end of a long answer is read, a long card under it or not', notChanged(r.last).length === 1 && requests.length === 2, js(r.last?.actions));
+}
 claimed = (read) => /press Add/.test(read.answer);
 script = ['I prepared it, press Add.\n\n```link\nname: PubChem\nurl: https://pubchem.ncbi.nlm.nih.gov/\n```', OPEN, { calls: [{ name: 'add_search_link', args: PUB }] }, 'PubChem is added.'];
 r = await chat('add PubChem to my search links');
