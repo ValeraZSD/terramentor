@@ -634,6 +634,16 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await q(`k.querySelector('[data-stepper] button:last-child').click();`); await sleep(150);
             got = await q(`return k.querySelector('[role="status"]')?.textContent ?? '';`);
             check(`+ is heard with the value and its answers (${got})`, /^y = \d+: .*x [=≈]\s/.test(got));
+            // Large text or a small phone: rows too wide for the panel are stacked, never cut off at its edge.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"1000*(1+0.05)^x"},{"fn":"1000+50x"}],"xAxis":{"domain":[0,30]}}'));
+            await page.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>.vb-plot-key table{width:100%;font-size:18px}.vb-plot-key :is(td,th,label){white-space:nowrap}.vb-plot-key .katex-html{display:none}</style>')`);
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(2);
+            const rows = () => q(`return { over: k.querySelector('table').offsetWidth - k.clientWidth, beside: k.querySelectorAll('th[scope="row"]').length, above: k.querySelectorAll('th[scope="rowgroup"]').length, answers: k.querySelectorAll('td[data-ask="slope"]').length };`);
+            const room = async (px) => { await page.evaluate(`document.getElementById('g').style.width = '${px}px'`); await sleep(300); return rows(); };
+            const roomy = await room(700), narrow = await room(260), back = await room(700);
+            check(`with room each formula stands beside its answers (${JSON.stringify(roomy)})`, roomy.over <= 0 && roomy.beside === 2 && roomy.above === 0);
+            check(`...too narrow for that, it stands above them and nothing passes the edge (${JSON.stringify(narrow)})`, narrow.over <= 0 && narrow.above === 2 && narrow.beside === 0 && narrow.answers === 2);
+            check(`...and beside them again once there is room (${JSON.stringify(back)})`, back.beside === 2 && back.above === 0);
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the values\' marks, handles or coordinates', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts, #g g.vb-readout-grips, #g .is-value').length`) === 0);
         } catch (err) {

@@ -178,6 +178,9 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const wide = width >= 34 * rem;
     // A small phone, or large text: the two area boxes take a line above their columns.
     const tight = width < 19 * rem;
+    const tableRef = useRef<HTMLTableElement>(null);
+    // How far the rows are stacked, by what was too wide before (see `stack`).
+    const [grown, setGrown] = useState({ of: '', by: 0 });
 
     const { open, question } = asked;
     const update = (change: (prev: Asked) => Asked) => setAsked(prev => {
@@ -453,7 +456,17 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         />
     );
     const spanSentence = t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), ...NO_ESCAPE });
-    const boxesAbove = question === 'area' && tight;
+    // A width in rem cannot know how long a formula or an answer is, so the
+    // rows are measured: too wide for the panel, the boxes take their own line,
+    // then each formula stands above its answers. It never goes back for the
+    // same question and room, so a drag past a short number moves nothing.
+    const stackOf = `${question}|${width}|${rem}|${i18n.language}|${curves.map(c => `${c.name}:${c.fn}`).join('|')}`;
+    const stack = Math.max(question === 'area' && tight ? 1 : 0, grown.of === stackOf ? grown.by : 0);
+    useLayoutEffect(() => {
+        const table = tableRef.current, room = rootRef.current?.clientWidth ?? 0;
+        if (table && room && stack < 2 && table.offsetWidth > room) setGrown({ of: stackOf, by: stack + 1 });
+    });
+    const boxesAbove = stack >= 1, formulasAbove = stack === 2;
     const spanBox = { start: stepper('from', t('Area from x =')), end: stepper('to', t('Area to x =')) };
     // One line where the panel has the room; on a phone one box under the
     // other, on one edge, the words before or after them as the language has it.
@@ -467,6 +480,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                 </span>
             )
         : <><label htmlFor={boxId} className="whitespace-nowrap" dir="ltr"><Var>{question === 'x' ? 'y' : 'x'}</Var> =</label>{stepper(fields[0], question === 'x' ? 'y' : 'x')}</>;
+    // "x = 3" reads left to right in every language; "from … to …" as the page does.
+    const asking = <span className="inline-flex items-center gap-2" dir={question === 'area' ? undefined : 'ltr'}>{boxes}</span>;
 
     const choose = (q: Question) => { saveQuestion(q); setTyping(null); update(prev => ({ ...filled(prev, q), picked: true })); };
     const toggle = () => { setTyping(null); update(prev => (prev.open ? { ...prev, open: false } : { ...filled(prev, prev.picked ? prev.question : firstQuestion()), open: true })); };
@@ -484,7 +499,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         // `relative`: the stage scrolls sideways, and an sr-only cell must be
         // placed inside it, not at the foot of the page.
         <div ref={rootRef} className="vb-plot-key relative mt-2 text-sm text-normal">
-            <div className="flex items-start justify-between gap-x-3">
+            <div className={`flex items-start justify-between gap-x-3 ${open ? '' : 'flex-wrap'}`}>
                 {open ? (
                     <SegmentedControl
                         label={t('Values')}
@@ -501,7 +516,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                         ]}
                     />
                 ) : (
-                    <ul className="flex min-h-10 min-w-0 touch:min-h-11 flex-wrap content-center items-center gap-x-5 gap-y-1 py-1">
+                    // A formula too wide to stand beside the button sends it to the next line, never under itself.
+                    <ul className="flex min-h-10 grow basis-[min-content] touch:min-h-11 flex-wrap content-center items-center gap-x-5 gap-y-1 py-1">
                         {curves.map(c => (
                             <li key={c.index} className="inline-flex min-w-0 items-center gap-2">
                                 <Swatch color={c.color} />
@@ -516,13 +532,12 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             </div>
             {open && (
                 <>
-                    <table className="mt-3 w-full border-collapse" data-question={question}>
+                    <table ref={tableRef} className="mt-3 w-full border-collapse" data-question={question}>
                         <thead>
-                            {boxesAbove && <tr><td colSpan={columns.length + 1} className="p-0 pb-2">{boxes}</td></tr>}
+                            {boxesAbove && <tr><td colSpan={columns.length + 1} className="p-0 pb-2">{asking}</td></tr>}
                             <tr>
-                                {/* "x = 3" reads left to right in every language; "from … to …" as the page does. */}
                                 <td className="p-0 pb-2 text-start">
-                                    {!boxesAbove && <span className="inline-flex items-center gap-2" dir={question === 'area' ? undefined : 'ltr'}>{boxes}</span>}
+                                    {!boxesAbove && asking}
                                 </td>
                                 {columns.map(col => (
                                     <th key={col.key} scope="col" className="ps-4 pb-3 text-end align-bottom font-normal text-muted">{col.head}</th>
@@ -541,18 +556,19 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                                 </tr>
                             )}
                         </thead>
-                        <tbody>
-                            {curves.map((c, i) => (
-                                <tr key={c.index} data-curve={c.index} className="border-t border-line">
-                                    <th scope="row" className="py-2 text-start font-normal">
-                                        <span className="flex min-h-6 items-center gap-2"><Swatch color={c.color} /><CurveLabel curve={c} decimalComma={decimalComma} /></span>
-                                    </th>
-                                    {columns.map(col => (
-                                        <td key={col.key} data-ask={col.key} className="py-2 ps-4 text-end text-base font-medium tabular-nums text-strong"><span dir="ltr">{col.cell(i)}</span></td>
-                                    ))}
-                                </tr>
-                            ))}
-                        </tbody>
+                        {curves.map((c, i) => {
+                            const formula = <span className="flex min-h-6 items-center gap-2"><Swatch color={c.color} /><CurveLabel curve={c} decimalComma={decimalComma} /></span>;
+                            const answers = columns.map(col => (
+                                <td key={col.key} data-ask={col.key} className={`${formulasAbove ? 'pb-2' : 'py-2'} ps-4 text-end text-base font-medium tabular-nums text-strong`}><span dir="ltr">{col.cell(i)}</span></td>
+                            ));
+                            return (
+                                <tbody key={c.index} data-curve={c.index} className="border-t border-line">
+                                    {formulasAbove
+                                        ? <><tr><th scope="rowgroup" colSpan={columns.length + 1} className="pt-2 text-start font-normal">{formula}</th></tr><tr><td className="p-0" />{answers}</tr></>
+                                        : <tr><th scope="row" className="py-2 text-start font-normal">{formula}</th>{answers}</tr>}
+                                </tbody>
+                            );
+                        })}
                     </table>
                     {question === 'slope' && (
                         <p className="mt-1 text-sm text-muted">{t('The slope is how much y changes for each 1 that x grows, along the tangent.')}</p>
