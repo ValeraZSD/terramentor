@@ -77,13 +77,14 @@ const appPort = await listen(app);
 const built = await buildStudyEngine();
 const FILES = { '/assets/study-engine-suite.js': ['text/javascript', built.code], '/assets/study-sqlite-suite.wasm': ['application/wasm', built.wasm] };
 const { build } = await import('esbuild');
-const bundle = async (contents) => (await build({
+/** `dev`: as in development, where no service worker keeps the app: this suite's page has none to ask. */
+const bundle = async (contents, dev) => (await build({
     stdin: { contents, resolveDir: ROOT, loader: 'ts' },
     bundle: true, write: false, format: 'iife', globalName: 't', platform: 'browser', logLevel: 'silent',
-    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': `${dev}`, 'import.meta.env.PROD': `${!dev}` },
     loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.png': 'empty' },
 })).outputFiles[0].text;
-const script = await bundle(`
+const modules = `
     import './src/offline/deviceReplies';
     export * from './src/offline/courses';
     export { askDevice, deviceTake } from './src/offline/engineClient';
@@ -91,9 +92,13 @@ const script = await bundle(`
     export { rateCard, unrateCard } from './src/offline/ratings';
     export { giveAnswer, sendWaiting } from './src/offline/answerSender';
     export { isUnreached, serverDown } from './src/utils/serverReach';
-    export { api } from './src/api';`);
+    export { api } from './src/api';`;
+const script = await bundle(modules, true);
+/** The same with the app's store, which signs in and out and reads again what this device showed (`?store`). */
+const withStore = await bundle(`${modules}
+    export { useStore, setFeedReaderFront } from './src/store';`, true);
 /** In the built app: its own modules cannot be reached from outside, so the course is kept by a second copy of them. */
-const keeper = await bundle(`export { downloadCourse } from './src/offline/courses';`);
+const keeper = await bundle(`export { downloadCourse } from './src/offline/courses';`, false);
 
 /** Runs before the page's own script: what is wrong with this phone (`?room=none`), or that this page is the kept one (`?copy`). */
 function phone() {
@@ -104,14 +109,14 @@ function phone() {
         IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); };
     }
 }
-const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><meta name="study-engine" content="${Object.keys(FILES).join(' ')}"><script>(${phone})()</script><script src="/page.js"></script>`;
+const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><meta name="study-engine" content="${Object.keys(FILES).join(' ')}"><script>(${phone})()</script><script>document.write('<script src="/' + (new URLSearchParams(location.search).has('store') ? 'store' : 'page') + '.js"><\\/script>')</script>`;
 
 /** A device on the suite's own page. `files` stands in for what the build put there. */
 async function device() {
     const files = { ...FILES };
     const g = await gateway(appPort, (path, res) => {
         if (path.startsWith('/api/')) return false;
-        const [type, body] = path === '/page.js' ? ['text/javascript', script] : files[path] ?? ['text/html', path.startsWith('/assets/') ? '<p>not here' : HTML];
+        const [type, body] = path === '/page.js' ? ['text/javascript', script] : path === '/store.js' ? ['text/javascript', withStore] : files[path] ?? ['text/html', path.startsWith('/assets/') ? '<p>not here' : HTML];
         res.writeHead(200, { 'content-type': type });
         res.end(body);
         return true;
@@ -120,8 +125,9 @@ async function device() {
 }
 const GONE = () => 'cut';
 const UP = () => 'pass';
+const isCopy = (r) => r.path.endsWith('/offline');
 /** The computer is there, and no newer copy of a course comes from it. */
-const NO_COPY = (r) => (r.path.endsWith('/offline') ? 'cut' : 'pass');
+const NO_COPY = (r) => (isCopy(r) ? 'cut' : 'pass');
 
 // ---- the library ---------------------------------------------------------------
 
@@ -164,6 +170,28 @@ const inPage = {
     journal: () => t.journalAnswers().then((a) => a.length),
     caches: async () => { const kept = {}; for (const k of await caches.keys()) kept[k] = (await (await caches.open(k)).keys()).length; return kept; },
     refresh: () => t.refreshCourses(),
+    /** What the phone's disk has in this store: every row, or the one under `key`. Only once a course has been kept. */
+    onDisk: (store, key) => new Promise((ok, bad) => {
+        const r = indexedDB.open('terramentor-courses');
+        r.onerror = bad;
+        r.onsuccess = () => {
+            const s = r.result.transaction(store).objectStore(store), q = key === undefined ? s.getAll() : s.get(key);
+            q.onsuccess = () => { r.result.close(); ok(q.result ?? null); };
+            q.onerror = bad;
+        };
+    }),
+    /** Empty a store of it, and put this row there instead. */
+    setDisk: (store, row, beside) => new Promise((ok, bad) => {
+        const r = indexedDB.open('terramentor-courses');
+        r.onerror = bad;
+        r.onsuccess = () => {
+            const tx = r.result.transaction(store, 'readwrite');
+            if (!beside) tx.objectStore(store).clear();
+            if (row) tx.objectStore(store).put(row);
+            tx.oncomplete = () => { r.result.close(); ok(); };
+            tx.onerror = bad;
+        };
+    }),
     down: () => t.serverDown(),
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -342,6 +370,122 @@ scenario('answers given without the computer are in what the phone shows, before
     await c.back(g, tab);
 });
 
+scenario('an answer the computer takes while the course is on its way', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course(2), second = course(2);
+    let arrive, asked = 0;
+    const late = new Promise((ok) => { arrive = ok; });
+    c.atEnd(() => arrive());
+    g.rule = (r) => (isCopy(r) && ++asked === 1 ? { reply: late } : 'pass');
+    const keeping = tab.run(inPage.keep, mine.id);
+    // The copy is made, without the answer, and has not arrived.
+    await until(() => g.log.some((r) => isCopy(r) && r.outcome !== undefined));
+    const first = await tab.run(inPage.rate, mine.node, mine.cards[0], 'easy');
+    await until(() => ratingHeld(first.name) === 1);
+    arrive();
+    await keeping;
+    await c.off(g, tab);
+    c.check('the first course: its card is not asked again', same(await tab.run(inPage.due, mine.id), [mine.cards[1]]), await tab.run(inPage.due, mine.id));
+    await c.back(g, tab);
+
+    // Asked once more after it came, whether that is still it. Now the connection breaks there.
+    let copies = 0;
+    g.rule = (r) => (r.path === `/api/projects/${second.id}/offline` && ++copies > 1 ? 'cut' : 'pass');
+    c.check('a course kept as the connection breaks is kept', (await tab.run(inPage.keep, second.id)).id === second.id);
+    const at = (id) => tab.run((id) => t.heldCourses().find((h) => h.id === id)?.at, id);
+    c.check('…and counts as never looked at', await at(second.id) === 0, await at(second.id));
+    const given = await tab.run(inPage.rate, second.node, second.cards[0], 'easy');
+    c.expect(first.name, given.name);
+    await c.back(g, tab);
+    await tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    c.check('…so the next look at the page asks again', await until(async () => (await at(second.id)) > 0, 20_000), await at(second.id));
+});
+
+scenario('a page closed as the computer takes an answer', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course(2);
+    await tab.run(inPage.keep, mine.id);
+    let arrive;
+    const late = new Promise((ok) => { arrive = ok; });
+    c.atEnd(() => arrive());
+    g.rule = (r) => (isCopy(r) ? 'cut' : r.id ? { reply: late } : 'pass');
+    // The note of it cannot be written yet: something else is writing there.
+    await tab.run(() => new Promise((ok) => {
+        const r = indexedDB.open('terramentor-courses');
+        r.onsuccess = () => { const s = r.result.transaction('journal', 'readwrite').objectStore('journal'); (function on() { s.count().onsuccess = () => { ok(); on(); }; })(); };
+    }));
+    await tab.run((node, card) => {
+        void t.api.getFlashcards(node).then((all) => t.rateCard(all.find((f) => f.id === card), 'easy', 0.9)).catch(() => { });
+        // Gone from the page the moment the computer has it; a page that is closed then has had no time to note it.
+        const left = setInterval(() => {
+            if (!globalThis.sent) { globalThis.sent = t.allAnswers().length > 0; return; }
+            if (t.allAnswers().length) return;
+            clearInterval(left);
+            setTimeout(() => { location.href = '/assets/none'; }, 250);
+        }, 5);
+    }, mine.node, mine.cards[0]);
+    await until(() => g.log.some((r) => r.id && r.outcome !== undefined));
+    const { id } = g.log.find((r) => r.id);
+    g.rule = (r) => (r.id ? { reply: late } : 'cut');
+    arrive();
+    c.check('the page is closed', await until(() => tab.run(() => location.pathname === '/assets/none').catch(() => false)));
+    g.rule = GONE;
+    await tab.go(`${g.url}/`);
+    await tab.run(() => t.answersRead);
+    await c.off(g, tab);
+    c.check('the next one does not ask the card again', same(await tab.run(inPage.due, mine.id), [mine.cards[1]]), await tab.run(inPage.due, mine.id));
+    await c.back(g, tab);
+    await until(async () => (await tab.run(inPage.waiting)) === 0);
+    c.expect(id);
+});
+
+scenario('what the phone showed is read again when the computer is back', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course(4), other = course(1);
+    const state = (fn, ...a) => tab.run(`(...a) => (${fn})(t.useStore.getState(), ...a)`, ...a);
+    const [scale, model] = ['drill_time_scale', 'ai_model'].map((key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null);
+    const set = (key, value) => (value === null ? db.prepare('DELETE FROM settings WHERE key = ?').run(key) : db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value));
+    c.atEnd(() => { set('drill_time_scale', scale); set('ai_model', model); });
+    set('drill_time_scale', '2');
+    set('ai_model', 'one-of-the-computers');
+    await tab.run(inPage.keep, mine.id);
+    const load = () => tab.run(async (project) => { const s = t.useStore.getState(); await s.loadSettings(); await s.loadProjects(); await s.openProject(project); await s.loadFeed({ kind: 'project', id: project }); }, mine.id);
+    await load();
+    const model1 = await state((s) => s.aiModel);
+    const courses = (id) => state((s, id) => s.projects.some((p) => p.id === id), id);
+    await c.off(g, tab);
+    await load();
+    const cards = () => state((s) => s.feedCards.filter((f) => f.kind === 'flashcard').map((f) => f.card.id));
+    const shown = await cards();
+    c.check('without it the course is read here', shown.length === 4 && await state((s) => s.drillTimeScale) === '2', shown);
+    c.check('…the courses that are not here stay on the list', await courses(other.id) && await courses(mine.id));
+    c.check('…and which model answers is not made up', model1 === 'one-of-the-computers' && await state((s) => s.aiModel) === model1, [model1, await state((s) => s.aiModel)]);
+
+    // On the computer, meanwhile: a setting, the outline, one card studied and one new.
+    set('drill_time_scale', '3');
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed there', mine.node);
+    softDelete('flashcards', shown[0]);
+    softDelete('flashcards', shown[3]);
+    const fresh = insert('flashcards', { node_id: mine.node, front: 'Written there', back: 'Back' });
+    // The reader is at the second card; the first is on the screen too.
+    await tab.run((id) => { const at = t.useStore.getState().feedCards.findIndex((f) => f.card?.id === id); const { key } = t.useStore.getState().feedCards[at]; globalThis.first = t.useStore.getState().feedCards[0]; t.setFeedReaderFront(() => key); }, shown[1]);
+    await c.back(g, tab, NO_COPY);
+    c.check('back: the settings are read again', await until(async () => (await state((s) => s.drillTimeScale)) === '3', 15_000), await state((s) => s.drillTimeScale));
+    c.check('…and the outline', await until(async () => (await state((s) => s.nodes[0]?.title)) === 'Renamed there', 15_000), await state((s) => s.nodes[0]?.title));
+    c.check('…and the stream below the screen: what is new there is in it, what is gone is not', await until(async () => { const now = await cards(); return now.includes(fresh) && !now.includes(shown[3]); }, 15_000), [shown, fresh, await cards()]);
+    c.check('…while the card on the screen stays, though it is gone there', await state((s) => s.feedCards[0] === globalThis.first), await cards());
+    // Nobody is reading it: all of it is the computer's.
+    await tab.run(() => { t.setFeedReaderFront(null); });
+    await c.off(g, tab);
+    await tab.run((project) => t.useStore.getState().loadFeed({ kind: 'project', id: project }), mine.id);
+    c.check('gone again: what the copy has', (await cards()).includes(shown[3]), await cards());
+    await c.back(g, tab, NO_COPY);
+    c.check('back, and nobody on the page: all of it is read again', await until(async () => { const now = await cards(); return now.includes(fresh) && !now.includes(shown[0]); }, 15_000), await cards());
+});
+
 scenario('an answer the computer refuses no longer counts on the phone', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -410,10 +554,12 @@ scenario('the browser cleared the texts', async (c) => {
     const tab = await c.open(g);
     const mine = course();
     await tab.run(inPage.keep, mine.id);
-    await tab.run(() => new Promise((ok, bad) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const tx = r.result.transaction('copies', 'readwrite'); tx.objectStore('copies').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; tx.onerror = bad; }; }));
+    await tab.run(inPage.setDisk, 'copies');
     await c.off(g, tab);
     const r = await tab.run(inPage.read, 'getNodes', mine.id);
-    c.check('the course needs the computer, and is no longer said to be here', r.unreached === true && same(await tab.run(inPage.held), []), [r, await tab.run(inPage.held)]);
+    c.check('the course needs the computer', r.unreached === true, r);
+    // Not waited for by the read: another tab may be long about a course.
+    c.check('…and is no longer said to be here', await until(async () => same(await tab.run(inPage.held), []), 10_000), await tab.run(inPage.held));
 });
 
 scenario('signed out', async (c) => {
@@ -430,6 +576,66 @@ scenario('signed out', async (c) => {
     c.check('signed out on purpose: it is gone', same([await tab.run(inPage.held), await tab.run(inPage.caches)], [[], {}]));
 });
 
+scenario('signing in and out, as the app does it', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    /** What stands in for a computer with a password. */
+    let inside = true;
+    g.rule = (r) => (r.path === '/api/auth/status' ? { status: 200, body: JSON.stringify({ enabled: true, authenticated: inside }) }
+        : r.path === '/api/auth/login' ? { status: 200, body: '{"success":true}' } : r.path === '/api/auth/logout' ? { status: 200, body: '{"success":true}' }
+            : inside ? 'pass' : { status: 401, body: '{"error":"Sign in","authRequired":true}' });
+    const open = () => tab.run(() => t.coursesOpen());
+    await tab.run(() => t.useStore.getState().loadAuth());
+    c.check('signed in: it opens', await open());
+    inside = false;
+    await tab.run(() => t.useStore.getState().loadAuth());
+    c.check('the computer says that this phone is signed out: shut, and still kept', !(await open()) && same(await tab.run(inPage.held), [mine.id]));
+    inside = true;
+    await tab.run(() => t.useStore.getState().login('secret'));
+    c.check('signed in with the password: it opens', await open());
+    inside = false;
+    await tab.run(() => t.api.getProjects().catch(() => { }));
+    c.check('any request the computer refuses for want of a sign-in shuts it', !(await open()));
+    inside = true;
+    await tab.run(() => t.useStore.getState().login('secret'));
+    await tab.run(() => t.useStore.getState().logout());
+    c.check('signed out here: it is shut at once', !(await open()));
+    c.check('…and leaves the phone', await until(async () => same([await tab.run(inPage.held), await tab.run(inPage.caches), await tab.run(inPage.onDisk, 'copies')], [[], {}, []]), 10_000), [await tab.run(inPage.held), await tab.run(inPage.caches)]);
+    c.check('…and one kept by another page meanwhile would not open either', await until(() => tab.run(() => / shut$/.test(localStorage.getItem('terramentor.coursesClosed'))), 5_000), await tab.run(() => localStorage.getItem('terramentor.coursesClosed')));
+});
+
+scenario('signed out, and the page closed before the courses were gone', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course();
+    const left = async () => [await tab.run(inPage.held), await tab.run(inPage.caches), (await tab.run(inPage.onDisk, 'copies')).length];
+    await tab.run(inPage.keep, mine.id);
+    // Another tab is at work on them, so this page cannot finish.
+    const shut = await tab.run(async () => {
+        await new Promise((ok) => { navigator.locks.request('terramentor-courses', () => { ok(); return new Promise(() => { }); }); });
+        void t.forgetCourses();
+        return !t.coursesOpen();
+    });
+    c.check('none opens from that moment', shut && same((await left())[0], [mine.id]), await left());
+    c.check('…and the disk knows it at once, whatever that tab is doing', await until(async () => (await tab.run(inPage.onDisk, 'state', 'shut')).is === 'gone', 5_000), await tab.run(inPage.onDisk, 'state', 'shut'));
+    await tab.go(`${g.url}/`);
+    c.check('the next page takes them away', await until(async () => same(await left(), [[], {}, 0]), 10_000), await left());
+    const word = () => tab.run(() => localStorage.getItem('terramentor.coursesClosed'));
+    c.check('…and it stays shut until the computer says who is signed in', /shut$/.test(await word()), await word());
+    await tab.run(() => t.closeCourses(false));
+    await tab.run(inPage.keep, mine.id);
+    c.check('signed in again, one is kept as before', same((await left())[0], [mine.id]) && await tab.run(() => t.coursesOpen()));
+    // The browser was killed: only the disk knows that it was signed out.
+    const before = await tab.run(() => ({ ...localStorage }));
+    const { n } = await tab.run(inPage.onDisk, 'state', 'shut');
+    await tab.run(inPage.setDisk, 'state', { name: 'shut', n: n + 1, is: 'gone' });
+    await tab.run((was) => { for (const [k, v] of Object.entries(was)) localStorage.setItem(k, v); }, before);
+    await tab.go(`${g.url}/`);
+    c.check('killed at once, and only the disk knows of it: they go all the same', await until(async () => same(await left(), [[], {}, 0]), 10_000), await left());
+});
+
 scenario('a browser that was killed before it wrote its localStorage', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -443,7 +649,7 @@ scenario('a browser that was killed before it wrote its localStorage', async (c)
         return { opens: r.got?.length === 1, held: (await tab.run(inPage.held)).sort(), r };
     };
     const now = (key) => tab.run((k) => localStorage.getItem(k), key);
-    const onDisk = () => tab.run(() => new Promise((ok, bad) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const q = r.result.transaction('state').objectStore('state').get('shut'); q.onsuccess = () => { r.result.close(); ok(q.result?.shut); }; q.onerror = bad; }; }));
+    const says = (what) => until(async () => (await tab.run(inPage.onDisk, 'state', 'shut'))?.is === what, 10_000);
     await tab.run(inPage.keep, one.id);
     const afterOne = await now(LIST);
     await tab.run(inPage.keep, two.id);
@@ -454,29 +660,31 @@ scenario('a browser that was killed before it wrote its localStorage', async (c)
     c.check('the list is older than the last download: both all the same', older.opens && same(older.held, [one.id, two.id].sort()), older);
 
     await tab.run(() => t.closeCourses(true));
-    await until(onDisk);
+    await says('shut');
     const shut = await now(SHUT), list = await now(LIST);
     const lost = await startWith({ [LIST]: list }, one.id);
     c.check('signed out, and that is gone: what is kept stays shut', lost.r.unreached === true, lost);
     await tab.run(() => t.closeCourses(false));
-    await until(async () => (await onDisk()) === false);
+    await says('open');
     const again = await startWith({ [LIST]: list, [SHUT]: shut }, one.id);
     c.check('signed in since, and that is gone: it opens', again.opens, again);
     // The other way round: the browser has it, the disk could not take it.
     await tab.run(() => { t.closeCourses(true); });
     const said = await now(SHUT);
-    await until(onDisk);
-    await tab.run(() => new Promise((ok, bad) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const tx = r.result.transaction('state', 'readwrite'); tx.objectStore('state').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; tx.onerror = bad; }; }));
+    await says('shut');
+    await tab.run(inPage.setDisk, 'state');
     const kept = await startWith({ [LIST]: list, [SHUT]: said }, one.id);
     c.check('signed out, and the disk does not know: shut', kept.r.unreached === true, kept);
     // The computer's word comes before the disk's: the page asks for both when it opens.
+    await tab.run(() => t.closeCourses(false));
+    await says('open');
     await tab.run(() => t.closeCourses(true));
-    await until(onDisk);
+    c.check('signed out: the disk has it too', await says('shut'));
     await tab.run(() => localStorage.removeItem('terramentor.coursesClosed'));
     await tab.go(`${g.url}/`);
     await tab.run(() => { t.closeCourses(false); });
     await tab.run(() => t.listKnown());
-    c.check('the computer says that it is signed in: an older word on the disk does not shut it', await tab.run(() => t.coursesOpen()) && await until(async () => (await onDisk()) === false), await now(SHUT));
+    c.check('the computer says that it is signed in: an older word on the disk does not shut it', await tab.run(() => t.coursesOpen()) && await says('open'), await now(SHUT));
 });
 
 scenario('two tabs', async (c) => {
@@ -497,6 +705,22 @@ scenario('two tabs', async (c) => {
     g.rule = GONE;
     await until(() => b.run(async () => { await t.api.getBuild().catch(() => { }); return t.serverDown(); }));
     c.check('sent by one: the other keeps showing it', same(await b.run(inPage.due, one.id), [one.cards[1]]), await b.run(inPage.due, one.id));
+    // Each notes what the computer took from it, and the first has not looked since the second did.
+    await c.back(g, a, NO_COPY);
+    await until(async () => !(await b.run(inPage.down)));
+    const theirs = await b.run(inPage.rate, two.node, two.cards[0], 'easy');
+    await until(async () => (await b.run(inPage.journal)) === 2);
+    const mine = await a.run(inPage.rate, two.node, two.cards[1], 'easy');
+    c.expect(theirs.name, mine.name);
+    c.check('each had one taken: the first knows of both', await until(async () => (await a.run(inPage.journal)) === 3, 5_000), await a.run(inPage.journal));
+    await c.off(g, a);
+    c.check('…and asks neither card again', same(await a.run(inPage.due, two.id), []), await a.run(inPage.due, two.id));
+    await c.back(g, a, NO_COPY);
+    // A mark that the first tab's own mark replaced before it was seen: only the entry is there.
+    const [entry] = await a.run(inPage.onDisk, 'journal');
+    await a.run(inPage.setDisk, 'journal', { ...entry, id: randomUUID() }, true);
+    c.expect((await a.run(inPage.rate, two.node, two.cards[0], 'good')).name);
+    c.check('both wrote at the same moment: the first knows of both all the same', await until(async () => (await a.run(inPage.journal)) === 5, 5_000), await a.run(inPage.journal));
     await c.back(g, a);
 });
 
@@ -507,7 +731,11 @@ const sample = JSON.parse(readFileSync(join(ROOT, 'src/samples/how-memory-works.
 async function imported() {
     const { id } = await (await fetch(`http://127.0.0.1:${appPort}/api/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sample) })).json();
     const topic = db.prepare("SELECT id, title FROM nodes WHERE project_id = ? AND is_note = 0 AND id NOT IN (SELECT parent_id FROM nodes WHERE parent_id IS NOT NULL AND is_note = 0) ORDER BY position, id").get(id);
-    return { id, topic: topic.id, title: topic.title };
+    // Its first topic has a lesson written for it, with a question.
+    const item = (kind, seq, content, meta) => insert('feed_items', { node_id: topic.id, kind, seq, status: 'ready', content, meta: JSON.stringify({ partIndex: 1, partCount: 1, ...meta }) });
+    const lesson = item('lesson', 10, 'Hermann Ebbinghaus learned lists of syllables and measured what was left of them.', { partTitle: 'Who measured it' });
+    const question = item('question', 12, JSON.stringify({ uuid: randomUUID(), question: 'What did he learn by heart?', type: 'multiple_choice', options: ['Poems', 'Syllables', 'Names', 'Dates'], correct_answer: 'Syllables', explanation: 'They mean nothing by themselves.' }), { questionType: 'multiple_choice' });
+    return { id, topic: topic.id, title: topic.title, lesson, question };
 }
 const onScreen = {
     says: (words) => document.body?.innerText.includes(words) ?? false,
@@ -527,9 +755,13 @@ async function realPhone(c, name) {
     let on = await startTabs(exe, profile);
     c.atEnd(async () => { await on.close(); g.close(); });
     const p = { g, tab: await on.open(`${g.url}/`) };
+    const before = [];
+    /** What went wrong in any page of it, killed ones too. */
+    p.errors = () => [...before, ...p.tab.errors];
     /** Kill the browser and start it again, on `path`; milliseconds until the page says `words`. */
     p.coldStart = async (path, words) => {
         await on.kill();
+        before.push(...p.tab.errors);
         on = await startTabs(exe, profile);
         p.tab = await on.open('about:blank');
         const from = Date.now();
@@ -558,6 +790,7 @@ scenario('the app, from a cold start with the computer off', async (c) => {
     c.check('…in the colours and the language set on the computer', await p.tab.run(() => document.documentElement.classList.contains('dark') && document.documentElement.lang === 'en'));
     c.check('…from the engine, a worker that ran under its own policy', await p.tab.run(async () => (await (await caches.open('terramentor-offline')).match(document.querySelector('meta[name="study-engine"]').content.split(' ')[0])).headers.get('content-security-policy')) === "default-src 'none'; script-src 'wasm-unsafe-eval'");
     c.check('a lesson read', await p.press('Got it, continue'));
+    c.check('a question of it answered', await p.press('Syllables') && await until(() => p.tab.run(onScreen.says, 'They mean nothing by themselves.'), 10_000), await p.tab.run(() => document.body.innerText.slice(0, 900)));
     let rated = 0;
     for (; rated < 2; rated++) {
         if (!await p.press('Reveal answer')) break;
@@ -577,16 +810,23 @@ scenario('the app, from a cold start with the computer off', async (c) => {
     await p.tab.go(`${p.g.url}/project/${other.id}/dashboard`);
     c.check('a course that is not here waits for the computer', await until(() => p.tab.run(onScreen.says, 'once your computer can be reached'), 15_000), await p.tab.run(() => document.body.innerText.slice(0, 400)));
 
+    // The computer has a newer text of the topic than the one on the screen.
+    await p.tab.go(`${p.g.url}/project/${mine.id}/outline/${mine.topic}`);
+    db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run('Noted on the computer meanwhile', mine.topic);
+    const editors = () => p.tab.run(() => [...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Edit' && b.offsetParent).map((b) => b.disabled));
+    c.check('a topic opened here can be read, and neither text of it changed', await until(async () => same(await editors(), [true, true]), 15_000), await editors());
+
     await p.g.back();
     await p.tab.run(() => { dispatchEvent(new Event('online')); });
     c.check('the computer is on: nothing waits any more', await until(async () => (await waiting()).length === 0), await waiting());
+    c.check('…the text is read again, and then it can be changed', await until(async () => same(await editors(), [false, false]) && await p.tab.run(onScreen.says, 'Noted on the computer meanwhile'), 15_000), await editors());
     // Of this course: the scenarios beside this one review cards of their own.
-    const answers = count('SELECT COUNT(*) AS n FROM answer_log WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)', mine.id);
+    const read = count("SELECT COUNT(*) AS n FROM feed_items WHERE id = ? AND status = 'consumed'", mine.lesson);
+    const answered = count("SELECT COUNT(*) AS n FROM answer_log WHERE node_id = ? AND surface = 'feed'", mine.topic);
     const reviews = count('SELECT COUNT(*) AS n FROM review_log WHERE card_id IN (SELECT id FROM flashcards WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?))', mine.id);
-    given += 2; heldOnce += Math.min(reviews, 2);
-    c.say(`the server holds ${reviews} card reviews and ${answers} feed answers from that phone`);
-    c.check('…and the server holds the two reviews, once', reviews === 2, reviews);
-    const wrong = p.tab.errors;
+    given += 4; heldOnce += Math.min(reviews, 2) + read + Math.min(answered, 1);
+    c.check('…and the server holds the lesson, the answer and the two reviews, once', reviews === 2 && read === 1 && answered === 1, { reviews, read, answered });
+    const wrong = p.errors();
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });
 

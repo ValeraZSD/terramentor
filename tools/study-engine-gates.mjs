@@ -465,6 +465,8 @@ section('6. courses downloaded at different times');
         given.push(request);
         return onServer(...request);
     };
+    /** Given to a phone as its page does it (`asRequest` in engineClient.ts): the time it leaves is now, whenever that is. */
+    const asGiven = ([method, path, body, headers]) => [method, path, body, { 'x-answer': JSON.stringify({ ...JSON.parse(headers['x-answer']), sent: Date.now() }) }];
     const said = [];
     for (const topic of [mine, theirs]) {
         const course = topic === mine ? studied : other;
@@ -480,7 +482,7 @@ section('6. courses downloaded at different times');
     for (const [what, fresh] of [['neither course has them', []], ['only the first has them', [studied.id]], ['only the second has them', [other.id]], ['both have them', [studied.id, other.id]]]) {
         const two = await phoneWith(everywhere.map(id => (fresh.includes(id) ? newer : older).get(id)));
         const replies = [];
-        for (const request of given) replies.push(await two.ask(...request));
+        for (const request of given) replies.push(await two.ask(...asGiven(request)));
         await compare(two, `${what}, and all are given to the phone`);
         const [a, b] = [fresh.includes(studied.id), fresh.includes(other.id)];
         const theComputers = [a, a, a, a, b, b, b, b, a && b];
