@@ -139,6 +139,12 @@ const checkOf = (topic, right, n = topic.questions.length) => {
     };
 };
 
+/** Questions no device marks by itself, and one that a browser does: it is run against its tests. */
+const inWords = ['Why is it de?', 'When is it het?'].map(question => ({ question, type: 'short_answer', correct_answer: 'It depends on the noun.', explanation: 'It does.' }));
+const calls = (...n) => n.map(x => ({ call: `one(${x})`, expect: '1' }));
+const runnable = { question: 'Write one(x), which returns 1.', type: 'code', language: 'python', correct_answer: 'def one(x):\n    return 1', explanation: 'It returns 1.', tests: calls(1, 2, 3) };
+const inC = { ...runnable, language: 'c', correct_answer: 'int one(int x) { return 1; }' };
+
 const studied = course('Dutch articles', '', ['Chairs', 'Tables', 'Lamps', 'Windows', 'Doors']);
 const other = course('Secret plans', ` ${PRIVATE}`, ['Alpha', 'Beta']);
 const shelved = course('Old French', '', ['Le', 'La']);
@@ -166,6 +172,7 @@ const setUp = [];
         insert('explain_backs', { node_id: a.id, part_index: 1, explanation: 'It is de because it is.', verdict: 'weak', reason: 'No reason given.', created_at: isoAgo(6 * DAY), uuid: randomUUID() });
         insert('mastery_claims', { node_id: d.id, source: 'chat', correct: 1, mastery_before: 0.2, mastery_after: 0.3, created_at: isoAgo(4 * DAY), uuid: randomUUID() });
         insert('topic_comparisons', { node_id: e.id, compared_id: d.id, position: 0 });
+        insert('quizzes', { node_id: d.id, title: 'Words of your own', questions: [...inWords, runnable, inC].map(q => ({ ...q, uuid: randomUUID() })) });
         insert('node_photos', { uuid: randomUUID(), node_id: d.id, subject: 'A lamp', shows: 'a lamp on a desk', status: 'found', hash: 'a'.repeat(64), width: 800, height: 600, file_title: 'Lamp.jpg', author: 'A. Maker', licence: 'CC0', source_url: 'https://example.org/lamp', answer: 'lamp' });
         await said(onServer('PUT', `/api/nodes/${e.id}`, { status: 'in_progress' }));
     }
@@ -404,7 +411,9 @@ const inTheStream = (i) => (i.key === 'notice-ai' ? { ...i, message: AWAY } : i.
 const everywhere = [sampleId, studied.id, other.id, shelved.id];
 /** Where a head start came from, without the name of the other course: that is looked up when it is shown. */
 const unnamed = (sources) => sources && JSON.stringify(JSON.parse(sources).map(({ title, project_id, project_name, project_color, ...rest }) => rest));
-const hereOnly = (body, url) => (url.startsWith('/api/today/activity') ? { ...body, time: null }
+/** Topics whose check asks fewer questions here: what a device cannot mark stays out (below). */
+const mixed = [studied, other].flatMap(c => c.topics.slice(2, 4)).map(topic => `/api/nodes/${topic.id}/mastery-check/draw`);
+const hereOnly = (body, url) => (mixed.includes(url) ? SKIP : url.startsWith('/api/today/activity') ? { ...body, time: null }
     : /^\/api\/nodes\/\d+\/mastery$/.test(url) ? { ...body, transfer_sources: unnamed(body.transfer_sources) }
     : /^\/api\/feed\?/.test(url) ? { ...body, items: body.items.map(inTheStream) } : body);
 /** The preferences of the page and of these courses; the zone is the one both sides were asked in. */
@@ -435,6 +444,24 @@ const phone = await phoneWith([...copies.values()].map(c => c.text));
 const opened = (await phone.ask('GET', `/api/today/sittings/${sittingsOf(studied.id)[0]}`))?.body;
 check('a check of the day opens with its questions and what was answered', opened?.items?.length === 8 && opened.items.some(i => i.correct && i.answer) && opened.items.some(i => !i.correct && i.answer), JSON.stringify(opened)?.slice(0, 300));
 await compare(phone, 'after the download');
+{
+    const draw = async (ask, topic) => (await ask('GET', `/api/nodes/${topic.id}/mastery-check/draw`)).body;
+    const kinds = (d) => d.questions.map(q => (q.type === 'code' ? q.language : q.type)).sort().join();
+    const [, , lamps, windows] = studied.topics;
+    const closed = (n) => Array(n).fill('multiple_choice').join();
+    const [there, here] = [await draw(onServer, lamps), await draw(phone.ask, lamps)];
+    check('a check on the phone asks what the phone can mark: choices, and code it runs', kinds(here) === `${closed(8)},python`, kinds(here));
+    check('...says how many of the topic\'s questions wait for the computer, and how many there are', here.needsComputer === 3 && here.bankSize === 12 && there.bankSize === 12, JSON.stringify({ ...here, questions: undefined }));
+    check('...and the computer asks all of them', there.needsComputer === undefined && there.questions.length === 10 && /short_answer|\bc\b/.test(kinds(there)), kinds(there));
+    const both = await draw(phone.ask, windows);
+    check('the check of a topic that compares two leaves them out of either', both.questions.length === 10 && kinds(both).replace(',python', ',multiple_choice') === closed(10) && both.needsComputer === 3, JSON.stringify([kinds(both), both.needsComputer]));
+    setSetting('code_runner', 'off');
+    const still = await phoneWith([(await download(studied.id)).text]);
+    check('with running code switched off, no code is asked', kinds(await draw(still.ask, lamps)) === closed(8), kinds(await draw(still.ask, lamps)));
+    await still.close();
+    // Gone again, not "on": the copy that answers below was made without the row.
+    db.prepare('DELETE FROM settings WHERE key = ?').run('code_runner');
+}
 console.log(`        ${Math.round(performance.now() / 1000)} s so far`);
 
 // ============================================================================

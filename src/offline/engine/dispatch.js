@@ -6,9 +6,11 @@ import { answerClock } from '../../../server/answerTime.js';
 import { errorBody } from '../../../server/clientError.js';
 import { isOtherRow } from '../../../server/rowIdentity.js';
 import { recordIsPartial } from '../../../server/pace.js';
+import { askOnly } from '../../../server/questionLog.js';
 import { learnerClock } from '../../../server/studyDay.js';
 import { NEVER_HERE, WITHOUT_EVERY_COURSE, WITHOUT_THE_RECORD } from './across.js';
 import { uncounted } from './counted.js';
+import { marksHere } from './marks.js';
 import { neededSince } from './needsComputer.js';
 import { paramsOf } from './reads.js';
 import { isHere, runsHere, table } from './routes.js';
@@ -59,6 +61,7 @@ export function dispatcher(copies, { everyCourse, wholeRecord }) {
     const left = uncounted(copies);
     const without = [NEVER_HERE, ...(everyCourse ? [] : [WITHOUT_EVERY_COURSE]), ...(wholeRecord ? [] : [WITHOUT_THE_RECORD])];
     if (!wholeRecord) recordIsPartial();
+    askOnly(marksHere);
 
     async function run({ method = 'GET', url, headers = {}, body }) {
         const at = new URL(url, 'http://phone');

@@ -155,7 +155,7 @@ export function onUnverifiedHeldBack(fn) {
     return () => unverifiedListeners.delete(fn);
 }
 
-function proofDraw(nodeId, bank, size, { practice = false, ...opts } = {}) {
+function proofDraw(nodeId, bank, size, { practice = false, only = null, ...opts } = {}) {
     const provable = bank.filter(b => !isUnverified(b.question));
     const held = bank.length - provable.length;
     if (held > 0 && nodeId != null) {
@@ -164,7 +164,8 @@ function proofDraw(nodeId, bank, size, { practice = false, ...opts } = {}) {
         }
     }
     const pool = practice ? bank : provable;
-    return { bankSize: pool.length, unverified: held, questions: orderForAsking(pool, opts).slice(0, Math.max(0, size)) };
+    const asked = only ? pool.filter(b => only(b.question)) : pool;
+    return { bankSize: pool.length, unverified: held, needsComputer: pool.length - asked.length, questions: orderForAsking(asked, opts).slice(0, Math.max(0, size)) };
 }
 
 /**
@@ -180,6 +181,10 @@ export function bankPartLookup(planMeta, partCount) {
     };
 }
 
+let markable = null;
+/** This library is on a device without a model (src/offline/engine): a check there asks only the questions `test` says it can mark. */
+export function askOnly(test) { markable = test; }
+
 /** Draw `size` questions from a node's whole bank. */
 export function drawFromNode(nodeId, size, opts = {}) {
     return proofDraw(nodeId, bankOf(nodeId), size, opts);
@@ -190,15 +195,18 @@ export function drawFromNode(nodeId, size, opts = {}) {
  * (comparisonTopics.js) its own bank plus each compared topic's, interleaved.
  * Counts cover every bank drawn from. A comparison topic with no bank of its
  * own draws nothing, so its check writes comparison questions first.
+ * `needsComputer`: how many of them were left out by `askOnly`.
  */
 export function drawForCheck(nodeId, size, opts = {}) {
     const ids = checkNodeIds(nodeId);
+    if (markable) opts = { ...opts, only: markable };
     const own = drawFromNode(nodeId, size, opts);
     if (ids.length === 1 || (own.bankSize === 0 && own.unverified === 0)) return own;
     const draws = [own, ...ids.slice(1).map(id => drawFromNode(id, size, opts))];
     return {
         bankSize: draws.reduce((n, d) => n + d.bankSize, 0),
         unverified: draws.reduce((n, d) => n + d.unverified, 0),
+        needsComputer: draws.reduce((n, d) => n + d.needsComputer, 0),
         questions: interleave(draws.map(d => d.questions), size),
     };
 }
