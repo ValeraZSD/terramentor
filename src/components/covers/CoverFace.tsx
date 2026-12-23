@@ -114,7 +114,7 @@ function useSteadyPicture(face: HTMLElement | null, img: HTMLImageElement | null
  * A press on the picture opens it full screen with its covers on
  * (`ImageViewer`): labels on a diagram are small on a phone.
  */
-export default function CoverFace({ covers, picture, heading, name, note, flipped, size }: {
+export default function CoverFace({ covers, picture, heading, name, note, flipped, size, inList = false }: {
     covers: CardCovers;
     picture: CardMediaRef;
     heading: string;
@@ -122,6 +122,8 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
     note?: string | null;
     flipped: boolean;
     size: 'feed' | 'review';
+    /** One of many in a list to read: small, start-aligned, the part's name under the picture. */
+    inList?: boolean;
 }) {
     const { t, i18n } = useTranslation();
     const num = useNumberFormat();
@@ -146,25 +148,26 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
     const alt = [heading.trim(), t("Picture with a covered part."), place].filter(Boolean).join(' ');
     const question = t("Which part is this?");
     const line = `${review ? 'text-xl sm:text-2xl' : 'text-base'} leading-relaxed max-w-lg [overflow-wrap:anywhere]`;
+    const answer = inList ? 'font-semibold text-strong' : 'font-medium text-accent-fg';
     const layer = { covers, flipped, lifted };
 
     return (
         <div ref={setFace} lang={lang} data-cover-card={beside ? 'beside' : 'over'}
-            className={cx('w-full min-w-0 text-center', beside
-                ? 'grid grid-cols-[minmax(14rem,20rem)_auto] grid-rows-[1fr_auto_auto_auto_auto_1fr] items-center justify-center justify-items-center gap-x-6'
-                : cx('flex flex-col items-center', review ? 'gap-3' : 'gap-2'))}>
+            className={cx('w-full min-w-0', beside
+                ? 'grid text-center grid-cols-[minmax(14rem,20rem)_auto] grid-rows-[1fr_auto_auto_auto_auto_1fr] items-center justify-center justify-items-center gap-x-6'
+                : cx('flex flex-col', inList ? 'items-start gap-1.5 text-start' : 'items-center text-center', !inList && (review ? 'gap-3' : 'gap-2')))}>
             {heading.trim() && (
                 <p dir={contentDirection(heading)} data-read-skip={flipped || undefined} className={cx(review ? 'text-base' : 'text-sm', 'max-w-lg text-secondary [overflow-wrap:anywhere]', beside && 'row-start-2 mb-2')}>
                     <CardText content={heading} />
                 </p>
             )}
             {/* The question and the answer lie in one place, as high as the higher of the two. */}
-            <div className={cx('grid items-center justify-items-center [&>*]:[grid-area:1/1]', beside && 'row-start-3')}>
+            <div className={cx('grid items-center [&>*]:[grid-area:1/1]', inList ? 'order-1' : 'justify-items-center', beside && 'row-start-3')}>
                 {(!flipped || review) && (
                     <p lang={i18n.language} className={cx(line, 'text-strong', flipped && 'invisible')} aria-hidden={flipped || undefined} data-read-skip={flipped || undefined}>{question}</p>
                 )}
                 {(flipped || review) && (name.trim()
-                    ? <p dir={contentDirection(name)} className={cx(line, 'font-medium text-accent-fg', !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}><CardText content={name} /></p>
+                    ? <p dir={contentDirection(name)} className={cx(line, answer, !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}><CardText content={name} /></p>
                     : <p lang={i18n.language} className={cx(line, 'text-secondary', !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}>{t("Shown on the picture")}</p>)}
             </div>
             {failed ? (
@@ -189,7 +192,7 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
                             height={covers.h ?? undefined}
                             draggable={false}
                             onError={() => setFailed(true)}
-                            className={`block h-auto w-auto max-w-full rounded-lg bg-[rgb(var(--picture-page))] ${review ? (beside ? '' : 'max-h-[60vh]') : 'max-h-80'}`}
+                            className={`block h-auto w-auto max-w-full rounded-lg bg-[rgb(var(--picture-page))] ${review ? (beside ? '' : 'max-h-[60vh]') : inList ? 'max-h-48' : 'max-h-80'}`}
                         />
                     </PhotoOpener>
                     <CoverLayer {...layer} onLift={n => setLifted(was => (was === 'all' ? was : new Set([...was, n])))} />
@@ -197,15 +200,15 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
             )}
             {/* On a review plate the answer's button and note hold their place before the turn, so
                 turning the card moves nothing. */}
-            {(flipped || review) && !failed && others > 0 && (
+            {(flipped || review) && !inList && !failed && others > 0 && (
                 <Button size="sm" variant="neutral" aria-pressed={lifted === 'all'} className={cx(!flipped && 'invisible', beside && 'row-start-5 mt-4')} data-read-skip={flipped ? undefined : true}
                     onClick={e => { e.stopPropagation(); setLifted(lifted === 'all' ? new Set() : 'all'); }}>
                     {lifted === 'all' ? t("Cover the other parts") : t("Show the other parts")}
                 </Button>
             )}
             {(flipped || review) && note?.trim() && (
-                <div ref={noteRef} className={cx(!flipped && 'invisible', beside && 'row-start-4 mt-2')} aria-hidden={!flipped} data-read-skip={flipped ? undefined : true}>
-                    <CardExtra text={note} size={size} className="max-w-lg text-center" />
+                <div ref={noteRef} className={cx(!flipped && 'invisible', inList && 'order-2', beside && 'row-start-4 mt-2')} aria-hidden={!flipped} data-read-skip={flipped ? undefined : true}>
+                    <CardExtra text={note} size={size} className={inList ? '' : 'max-w-lg text-center'} />
                 </div>
             )}
         </div>

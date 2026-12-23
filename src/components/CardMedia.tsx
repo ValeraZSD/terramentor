@@ -114,6 +114,9 @@ interface AudioEngine {
     stop: () => void;
 }
 
+/** The provider that is playing: several cards can be on one screen, and one sound plays at a time. */
+let sounding: { owner: object; stop: () => void } | null = null;
+
 const AudioCtx = createContext<AudioEngine | null>(null);
 
 /**
@@ -162,6 +165,7 @@ export function CardAudioProvider({ items: own, replay, autoPlay = false, lineOf
         refs.current.forEach(a => { if (a) { a.pause(); a.currentTime = 0; } });
         chaining.current = false;
         current.current = null;
+        if (sounding?.owner === refs) sounding = null;
         setPlaying(null);
     };
 
@@ -171,6 +175,8 @@ export function CardAudioProvider({ items: own, replay, autoPlay = false, lineOf
         if (!el) return;
         // One sound at a time: a clip silences a line the device was saying.
         stopSpeaking();
+        if (sounding && sounding.owner !== refs) sounding.stop();
+        sounding = { owner: refs, stop: stopAll };
         el.currentTime = 0;
         chaining.current = chain;
         current.current = i;
@@ -366,6 +372,7 @@ export function SpeakLineButton({ text, lang }: { text: string; lang: string }) 
     const press = () => {
         if (speaking) { stopSpeaking(); return; }
         engine?.stop();
+        sounding?.stop();
         speak(id, text, lang, rate);
     };
     return (

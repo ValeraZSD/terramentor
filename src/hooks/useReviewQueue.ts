@@ -53,6 +53,8 @@ export interface ReviewQueue {
     index: number;
     flipped: boolean;
     reviewedCount: number;
+    /** Whether the card at this place is done with for the session. */
+    isReviewed: (index: number) => boolean;
     total: number;
     isComplete: boolean;
     /** How many cards are on a (re)learning ladder and will come round again. */
@@ -347,6 +349,7 @@ export function useReviewQueue(total: number): ReviewQueue {
         flipped,
         setFlipped,
         reviewedCount: reviewed.size,
+        isReviewed: (i: number) => reviewed.has(i),
         total,
         // A card still on a ladder has not left the session, so a session with
         // one relearning card left is not complete however many have graduated.
