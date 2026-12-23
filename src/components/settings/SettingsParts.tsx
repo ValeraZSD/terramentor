@@ -6,14 +6,16 @@ import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 // Animated show/hide for the content "owned" by an enable toggle (CSS
 // grid-rows trick — no height measuring). While closed the content is made
 // `inert` so it drops out of tab order and the accessibility tree.
-export function Collapse({ open, children }: { open: boolean; children: React.ReactNode }) {
+// `bleed` widens the clipped box by 0.5rem a side (and pads it back), so a
+// row inside can draw the search jump's ring with room around its text.
+export function Collapse({ open, bleed = false, children }: { open: boolean; bleed?: boolean; children: React.ReactNode }) {
     return (
         <div
             className={`!mt-0 grid transition-[grid-template-rows] duration-300 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
             aria-hidden={!open}
         >
             <div
-                className="overflow-hidden min-h-0"
+                className={`overflow-hidden min-h-0${bleed ? ' -mx-2 px-2' : ''}`}
                 ref={el => {
                     if (!el) return;
                     if (open) el.removeAttribute('inert');

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import type { TFunction } from 'i18next';
 import { ScrollText, RefreshCw, Download, Trash2 } from 'lucide-react';
 import { api, type ConnectionKind } from '../../api';
@@ -161,7 +162,7 @@ export default function ActivityLogPanel() {
     // the card it introduced. One root element, and the parent owns the
     // spacing between blocks.
     return (
-        <div className="px-4 py-4">
+        <div id={settingTargetId('activity-log')} className="px-4 py-4">
             {/* The name and the switch share a line; the explanation runs the
                 full width under both, so four lines of prose never push the
                 switch into the middle of a paragraph. */}
