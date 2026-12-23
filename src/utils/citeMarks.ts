@@ -22,8 +22,8 @@ export const CITE_TAG = 'cite-mark';
 const CLOSING = /[.,;:!?…。！？、，؟।”’"'»」』)\]]/;
 /** Markdown that must close before the next character: `**Done.**¹` would not close. */
 const EMPHASIS = /[*_~]/;
-/** A fence, whose text is code or a drawing. A side-by-side card is prose and is not skipped. */
-const FENCE = /(^|\n)(```|~~~)(?!compare\b)[\s\S]*?(?:\n\2|$)/g;
+/** A fence, whose text is code or a drawing. A side-by-side card numbers its own sides (`sideCitations`), but for a pair drawn as its changed words. */
+const FENCE = /(^|\n)(```|~~~)[\s\S]*?(?:\n\2|$)/g;
 const BLOCK_MATH = /\$\$[\s\S]*?(?:\$\$|$)/g;
 
 function spansOf(text: string): [number, number][] {
@@ -98,6 +98,15 @@ export function placeCiteMarks(text: string, citations: readonly Citation[] | nu
         from = at;
     }
     return out + clean.slice(from);
+}
+
+/**
+ * The citations for one side of a side-by-side card. The words before a mark
+ * were kept from the card's source, where a side's name can stand on the same
+ * line ("Wrong: ..."), so a side is also looked through without it.
+ */
+export function sideCitations(side: string, citations: readonly Citation[]): Citation[] {
+    return citations.map(c => (side.includes(c.near) ? c : { ...c, near: c.near.replace(/^[^:\n]{1,40}:\s+/, '') }));
 }
 
 interface HastNode {

@@ -261,6 +261,7 @@ export function claimStaged(ids, projectId, jobs = null, { all = false } = {}) {
     const take = db.transaction(() => {
         const rows = loadStaged(ids);
         if (all && rows.length !== new Set(ids.map(String)).size) throw new StagedClaimedError();
+        const keepAddress = db.prepare('INSERT INTO document_addresses (document_id, url) VALUES (?, ?)');
         for (const row of rows) {
             const gone = db.prepare('DELETE FROM staged_documents WHERE id = ?').run(row.id);
             if (!gone.changes) continue;
@@ -270,7 +271,7 @@ export function claimStaged(ids, projectId, jobs = null, { all = false } = {}) {
                 .run(projectId, row.title, row.content, row.file_type, row.original_filename, row.file_hash, row.file_size, row.page_count);
             const docId = r.lastInsertRowid;
             const address = pageOf(row.origin);
-            if (address) db.prepare('INSERT INTO document_addresses (document_id, url) VALUES (?, ?)').run(docId, address);
+            if (address) keepAddress.run(docId, address);
             const insertChunk = db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, ?, ?)');
             chunkText(row.content).forEach((c, i) => insertChunk.run(docId, i, c));
             claimed.set(row.id, { docId: Number(docId), kind: row.file_type });

@@ -302,14 +302,18 @@ export function resolveCitations(text, sources = [], contents = null) {
         if (isCode(m, at)) return m;
         before = (before + marked.slice(last, at)).slice(-2000);
         last = at + m.length;
-        for (const source of meantBy(markerBody, sources, contents)) {
+        const cites = meantBy(markerBody, sources, contents);
+        // Words the sentence was built on stay in it (`keptWords`).
+        const kept = keptWords(before, m, marked.slice(last, last + 8), quoteIn(markerBody), cites, contents);
+        before += kept;
+        for (const source of cites) {
             const rendered = sourceEntry(source);
             if (!rendered) continue;
             if (!cited.includes(rendered)) cited.push(rendered);
             const near = nearOf(before);
             if (near) marks.push({ n: source.n, entry: cited.indexOf(rendered), near, sentence: sentenceBefore(before), quote: quoteIn(markerBody) });
         }
-        return '';
+        return kept;
     }));
 
     if (!cited.length) return { text: stripped.trimEnd(), cited: [], marks: [] };
@@ -345,6 +349,21 @@ function speaksThrough(before, gap, after, quote) {
     return LEADS_ON.test(line) || (said.length > 0 && said.length <= 2 && /\p{Ll}$/u.test(line) && /^\p{Ll}/u.test(quote));
 }
 
+/**
+ * What a marker leaves in the text: nothing, or, where the writer made its
+ * words part of the sentence, those words, in quotation marks when they are
+ * the source's.
+ */
+function keptWords(before, marker, after, quote, cited, contents) {
+    const gap = /^\s*/.exec(marker)[0];
+    if (!quote || !speaksThrough(before, gap, after, quote)) return '';
+    const words = quote.replace(/\s+/g, ' ');
+    return `${gap}${cited.some(s => contents && findQuote(contents[s.n - 1], quote)) ? `\u201C${words}\u201D` : words}`;
+}
+
+/** `text` with every marker out and no Sources line of its own: an answer about to be written on from. */
+export const withoutCitations = (text) => resolveCitations(text, [{ n: NaN, title: '' }]).text;
+
 /** A marked sentence as its quote is filed: its source and the letters just before the mark. */
 const quoteKey = (n, near) => `${n}:${near.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(-32)}`;
 
@@ -372,13 +391,8 @@ export function liftQuotes(text, sources = [], contents = null) {
         if (!quote) return m;
         const cited = meantBy(markerBody, sources, contents);
         const gap = /^\s*/.exec(m)[0];
-        let kept = '';
-        if (speaksThrough(before, gap, body.slice(last, last + 8), quote)) {
-            const own = cited.some(s => contents && findQuote(contents[s.n - 1], quote));
-            const words = quote.replace(/\s+/g, ' ');
-            kept = `${gap}${own ? `\u201C${words}\u201D` : words}`;
-            before += kept;
-        }
+        const kept = keptWords(before, m, body.slice(last, last + 8), quote, cited, contents);
+        before += kept;
         for (const s of cited) {
             const key = quoteKey(s.n, nearOf(before));
             quotes.set(key, [...(quotes.get(key) ?? []), quote]);
@@ -409,19 +423,30 @@ export function returnQuotes(marks, quotes) {
  * A lookup row records how much answer text the turn had produced when it ran
  * (server/aiTools.js `runToolCalls` `at.content`), counted as streamed, markers
  * included. The stored answer has every `[[src:N]]` resolved out, so each
- * position moves back by the marker characters before it. Stripping the prefix
- * measures that exactly, because a marker never spans a lookup. Clamped to the
- * stored text, whose trailing whitespace `resolveCitations` trims.
+ * position moves back by the marker characters before it, less the words a
+ * marker left in its sentence. Clamped to the stored text, whose trailing
+ * whitespace `resolveCitations` trims.
  *
  * @param {string} raw the answer as it streamed
  * @param {number} offset a position in `raw`
  * @param {number} [storedLength] the stored answer's length (the sources line is
  *   appended after every position, so it never moves one)
+ * @param {{n: number}[]} [sources] and [contents], as `resolveCitations` had them
  */
-export function resolvedOffset(raw, offset, storedLength = Infinity) {
+export function resolvedOffset(raw, offset, storedLength = Infinity, sources = [], contents = null) {
     const text = String(raw ?? '');
     const at = Math.max(0, Math.min(Number(offset) || 0, text.length));
-    const moved = text.slice(0, at).replace(CITATION_MARKER, '').length;
+    const isCode = isCodeNotMarker(text, sources);
+    let moved = at, before = '', last = 0;
+    for (const m of text.matchAll(CITATION_MARKER)) {
+        if (m.index >= at) break;
+        if (isCode(m[0], m.index)) continue;
+        before = (before + text.slice(last, m.index)).slice(-2000);
+        last = m.index + m[0].length;
+        const kept = keptWords(before, m[0], text.slice(last, last + 8), quoteIn(m[1]), meantBy(m[1], sources, contents), contents);
+        before += kept;
+        moved += kept.length - (Math.min(last, at) - m.index);
+    }
     return Math.min(moved, storedLength);
 }
 

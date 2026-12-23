@@ -32,7 +32,7 @@ process.env.DB_PATH = join(dbScratch, 'test.db');
 process.env.VAULT_ROOT = join(dbScratch, 'vault');
 process.on('exit', () => { try { rmSync(dbScratch, { recursive: true, force: true }); } catch { /* Windows holds the open database */ } });
 
-const { resolveCitations, formatSourceContext, citedDocumentReadings, liftQuotes, returnQuotes, MARKER_RULE } = await import(new URL('../server/citations.js', import.meta.url).href);
+const { resolveCitations, formatSourceContext, citedDocumentReadings, liftQuotes, returnQuotes, resolvedOffset, withoutCitations, MARKER_RULE } = await import(new URL('../server/citations.js', import.meta.url).href);
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -220,6 +220,12 @@ check('...and they return to the sentence they stood after', back[0].quote === '
         ['| Lava, [[src:1 "at the low end"]] | hot |', '| Lava, | hot |'],
     ];
     for (const [md, want] of whole) check(`a sentence complete without them gains nothing: ${want}`, read(md) === want, read(md));
+    // A chat answer has no lifting step: its markers are resolved with the words in them.
+    const chat = (md) => resolveCitations(md, SAYS, TEXT).text.split('\n\n---\n')[0];
+    for (const [md, want] of [...holes, ...whole]) check(`...and in a chat answer: ${want}`, chat(md) === want, chat(md));
+    const lookup = `${holes[0][0]} Then a lookup.`;
+    check('a lookup row after such a sentence keeps its place', chat(lookup).slice(resolvedOffset(lookup, lookup.indexOf(' Then'), Infinity, SAYS, TEXT)) === ' Then a lookup.');
+    check('an answer written on from keeps no marker in any spelling', withoutCitations('It is so. [[1 "smooth and often ropey"]] And [[src:1]] more.') === 'It is so. And more.', withoutCitations('It is so. [[1 "smooth and often ropey"]] And [[src:1]] more.'));
     const d = liftQuotes(holes[0][0], SAYS, TEXT);
     check('...and the mark still finds its words', returnQuotes(resolveCitations(d.text, SAYS).marks, d.quotes)[0]?.quote === 'acts as a precursor for glutathione');
 }
@@ -247,7 +253,6 @@ check('adjacent markers in mixed spellings: none survives, each source listed on
 const huge = resolveCitations('Claim. [[src:1-999999999]]', SOURCES);
 check('a range naming a billion sources is resolved against what was retrieved, not walked',
     JSON.stringify(huge.cited) === JSON.stringify([TITLES[1], TITLES[2]]), JSON.stringify(huge));
-const { resolvedOffset } = await import(new URL('../server/citations.js', import.meta.url).href);
 const rawStream = 'A [[SRC: 1, 2]] B';
 check('a lookup row\'s position moves back by a listed marker too', resolvedOffset(rawStream, rawStream.length) === 'A B'.length,
     String(resolvedOffset(rawStream, rawStream.length)));

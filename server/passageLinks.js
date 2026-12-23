@@ -27,7 +27,7 @@ const NEARBY = 20_000;
 
 const docByIdStmt = lazyStatement('SELECT uuid, content FROM live_documents documents WHERE id = ?');
 const docByUuidStmt = lazyStatement(`
-    SELECT documents.id, title, original_filename, content, file_type, file_hash, project_id, a.url AS source_url
+    SELECT documents.id, title, original_filename, content, file_type, file_hash, project_id, documents.created_at, a.url AS source_url
     FROM live_documents documents LEFT JOIN document_addresses a ON a.document_id = documents.id WHERE uuid = ?`);
 
 /** The first characters of a part, kept to tell it from what a changed file has there now. */
@@ -119,10 +119,12 @@ function secondsAt(content, offset) {
 function addressOf(doc) {
     let url = doc.source_url;
     if (!url && doc.project_id != null) {
-        const p = db.prepare('SELECT made_from FROM live_projects projects WHERE id = ?').get(doc.project_id);
+        const p = db.prepare(`SELECT made_from, datetime(created_at) >= datetime(?, '-2 minutes') AS together
+            FROM live_projects projects WHERE id = ?`).get(doc.created_at, doc.project_id);
         let from = null;
         try { from = JSON.parse(p?.made_from || 'null'); } catch { /* not JSON: no address */ }
-        const only = from?.url && ['page', 'video'].includes(from.kind) && !from.sources
+        // Its own first document, made with it: one added later was read from elsewhere.
+        const only = p?.together && from?.url && ['page', 'video'].includes(from.kind) && !from.sources
             && db.prepare('SELECT COUNT(*) AS n FROM live_documents documents WHERE project_id = ?').get(doc.project_id).n === 1;
         if (only) url = from.url;
     }
@@ -145,13 +147,20 @@ function pageAddress(doc, content, start) {
 function standing(content, { from, text }) {
     if (content.slice(from, from + text.length) === text) return { start: from, end: from + text.length };
     const left = Math.max(0, from - NEARBY);
-    const near = findQuote(content.slice(left, from + text.length + NEARBY), text);
-    const at = near ? { start: left + near.start, end: left + near.end } : findQuote(content, text);
+    // The same words may stand twice: the copy nearest the place they had.
+    const near = findQuote(content.slice(left, from + text.length + NEARBY), text, from - left);
+    const at = near ? { start: left + near.start, end: left + near.end } : findQuote(content, text, from);
     if (!at) return null;
     // `findQuote` reads letters alone, so a dose is never found inside a longer
     // number; the full stop after them is the sentence's too.
     const tail = /[^\p{L}\p{N}\p{M}]*$/u.exec(text)[0];
     return tail && content.startsWith(tail, at.end) ? { start: at.start, end: at.end + tail.length } : at;
+}
+
+/** Where `begins` stands closest to `from`, or -1. */
+function nearestStart(content, begins, from) {
+    const after = content.indexOf(begins, from), before = from > 0 ? content.lastIndexOf(begins, from - 1) : -1;
+    return after === -1 || (before !== -1 && from - before < after - from) ? before : after;
 }
 
 /**
@@ -168,7 +177,7 @@ export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
     const content = String(doc.content ?? '');
     const place = text ? standing(content, { from, text }) : null;
     // A part that moved opens where it stands now; one that is gone is not guessed at.
-    const part = text || !begins ? from : content.startsWith(begins, from) ? from : content.indexOf(begins);
+    const part = text || !begins ? from : nearestStart(content, begins, from);
     const status = place ? 'found' : text || part === -1 ? 'changed' : 'part';
     const start = place?.start ?? Math.min(Math.max(0, part === -1 ? from : part), content.length);
     const spans = pageSpans(content);

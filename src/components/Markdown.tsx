@@ -36,7 +36,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { isInertOwnAddress, isSameOrigin, planLink } from '../utils/sameOrigin';
 import { splitSourcesTail } from '../utils/citations';
-import { CITE_TAG, placeCiteMarks } from '../utils/citeMarks';
+import { CITE_TAG, placeCiteMarks, sideCitations } from '../utils/citeMarks';
 import { stripPhotoMarkers } from '../utils/photoMarkers';
 import { listSide, numberRoom } from '../utils/listSide';
 import SourceList from './SourceList';
@@ -268,13 +268,15 @@ const InCompareContext = createContext(false);
  * repair layers off it, so they run here, on the side alone.
  */
 const SideMarkdown = memo(function SideMarkdown({ content }: { content: string }) {
+    const cites = useContext(CiteContext);
+    const numbered = cites ? placeCiteMarks(content, sideCitations(content, cites.list)) : content;
     return (
         // An inline `code` in a side is inline: the card sits inside the
         // answer's <pre> context, and would hand it on.
         <BlockContext.Provider value={false}>
             <InCompareContext.Provider value={true}>
                 <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]} rehypePlugins={markdownRehypePlugins} components={components}>
-                    {expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(content)), { streaming: false })}
+                    {expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(numbered)), { streaming: false })}
                 </ReactMarkdown>
             </InCompareContext.Provider>
         </BlockContext.Provider>

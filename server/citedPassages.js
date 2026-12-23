@@ -97,9 +97,10 @@ function splits(before, after, beyondBefore, beyondAfter) {
  * An ellipsis is a cut: each side is looked for, in order, and the stretch runs
  * from the first to the last when they stand close together, else is the longer
  * side. Never part of a word or a number, and never with another sign in it: `x > 5`
- * is not `x < 5`.
+ * is not `x < 5`. Words that stand there more than once are taken where they
+ * come first, or closest to `near`.
  */
-export function findQuote(text, quote) {
+export function findQuote(text, quote, near = null) {
     const raw = String(text ?? '');
     const wanted = String(quote ?? '').slice(0, QUOTE_MAX);
     const unspaced = UNSPACED.test(wanted);
@@ -108,24 +109,36 @@ export function findQuote(text, quote) {
     const told = parts.length > 1 ? parts.filter(p => p.letters.length >= (unspaced ? PART_MIN_UNSPACED : PART_MIN)) : parts;
     if (told.reduce((n, p) => n + p.letters.length, 0) < (unspaced ? QUOTE_MIN_UNSPACED : QUOTE_MIN)) return null;
     const source = lettersOf(raw);
-    const spans = [];
-    let from = 0;
-    for (const { said, letters } of told) {
-        let span = null;
-        for (let i = source.letters.indexOf(letters, from); i !== -1 && !span; i = source.letters.indexOf(letters, i + 1)) {
-            const start = source.at[i], last = source.at[i + letters.length - 1];
-            const end = last + String.fromCodePoint(raw.codePointAt(last)).length;
-            if (splits(raw[start - 1], raw[start], raw[start - 2]) || splits(raw[end - 1], raw[end], null, raw[end + 1])) continue;
-            if (!sameSigns(raw, start, end, said)) continue;
-            span = { start, end };
-            from = i + letters.length;
+    const read = (from) => {
+        const spans = [];
+        let first = -1;
+        for (const { said, letters } of told) {
+            let span = null;
+            for (let i = source.letters.indexOf(letters, from); i !== -1 && !span; i = source.letters.indexOf(letters, i + 1)) {
+                const start = source.at[i], last = source.at[i + letters.length - 1];
+                const end = last + String.fromCodePoint(raw.codePointAt(last)).length;
+                if (splits(raw[start - 1], raw[start], raw[start - 2]) || splits(raw[end - 1], raw[end], null, raw[end + 1])) continue;
+                if (!sameSigns(raw, start, end, said)) continue;
+                span = { start, end };
+                if (first < 0) first = i;
+                from = i + letters.length;
+            }
+            if (!span) return null;
+            spans.push(span);
         }
-        if (!span) return null;
-        spans.push(span);
+        const whole = { start: spans[0].start, end: spans[spans.length - 1].end };
+        return {
+            first,
+            at: whole.end - whole.start <= SPAN_MAX * 2 ? whole
+                : spans.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a)),
+        };
+    };
+    let best = null;
+    for (let r = read(0); r; r = read(r.first + 1)) {
+        if (!best || Math.abs(r.at.start - near) < Math.abs(best.start - near)) best = r.at;
+        if (near == null || r.at.start >= near) break;
     }
-    const whole = { start: spans[0].start, end: spans[spans.length - 1].end };
-    if (whole.end - whole.start <= SPAN_MAX * 2) return whole;
-    return spans.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
+    return best;
 }
 
 /** The sentences (or table lines, list items, slide lines) of `text`, with their offsets. */
@@ -138,7 +151,7 @@ export function sentencesOf(text) {
         if (b > a) out.push({ start: a, end: b });
     };
     let start = 0;
-    const END = /[.!?\u061F]["'\u201D\u2019)\]]*(?:\[[^\]\n]{1,8}\])*(?=\s|$)|[\u3002\uFF01\uFF1F][\u300D\u300F]*|\n\s*\n|\n(?=\s*(?:[-*\u2013\u2014\u2022\u25CF\u25AA]|\d+[.)]|#{1,6})\s)|\n(?=\[(?:\d+:)?\d{1,2}:\d\d\]|Notes: )|\n(?=\[Page \d|-- \d)|(?<=^|\n)(?:#{1,6} [^\n]*|-- \d+ of \d+ --|\[Page \d+\])\n/g;
+    const END = /[.!?\u061F\u0964]["'\u201D\u2019)\]]*(?:\[[^\]\n]{1,8}\])*(?=\s|$)|[\u3002\uFF01\uFF1F][\u300D\u300F]*|\n\s*\n|\n(?=\s*(?:[-*\u2013\u2014\u2022\u25CF\u25AA]|\d+[.)]|#{1,6})\s)|\n(?=\[(?:\d+:)?\d{1,2}:\d\d\]|Notes: )|\n(?=\[Page \d|-- \d)|(?<=^|\n)(?:#{1,6} [^\n]*|-- \d+ of \d+ --|\[Page \d+\])\n/g;
     for (const m of s.matchAll(END)) {
         const end = m.index + m[0].length;
         // "e.g. ", "Fig. 3", "(See Sec. 10)" end no sentence.

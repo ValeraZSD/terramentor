@@ -157,6 +157,21 @@ setText(pdf, PDF.replace('within one hour', 'within two hours'));
 const changed = await open(kept);
 check('changed: words no longer in the file are not marked on others', changed.status === 'changed' && changed.start === changed.end, JSON.stringify({ s: changed.status, w: words(changed) }));
 setText(pdf, PDF);
+{
+    const rule = 'Do not exceed 4 g in a day.', text = `Adults\n\n${rule}\n\nChildren\n\n${rule}\n\nEnd.`;
+    const both = addDoc('Leaflet', text), second = { doc: both.uuid, from: text.lastIndexOf(rule), text: rule };
+    setText(both, `A new line.\n\n${text}`);
+    const r = await open(second);
+    check('words that stand twice and moved open at their own copy', r.status === 'found' && r.start === r.content.lastIndexOf(rule), JSON.stringify(r));
+    const p = await open({ doc: both.uuid, from: second.from, text: '', begins: rule });
+    check('...and so does a part that begins alike', p.status === 'part' && p.start === p.content.lastIndexOf(rule), JSON.stringify(p));
+    const course = Number(db.prepare("INSERT INTO projects (name, made_from) VALUES ('Dikes', ?)").run(JSON.stringify({ kind: 'page', url: 'https://example.org/first' })).lastInsertRowid);
+    const its = addDoc('First page', 'A dike keeps the water out.');
+    db.prepare('UPDATE documents SET project_id = ? WHERE id = ?').run(course, its.id);
+    check('a course made from one page before addresses were kept: its document has that address', (await open({ doc: its.uuid, from: 0, text: 'A dike keeps the water' })).address?.url === 'https://example.org/first');
+    db.prepare("UPDATE documents SET created_at = datetime('now', '+1 day') WHERE id = ?").run(its.id);
+    check('...and a document added to it later does not', (await open({ doc: its.uuid, from: 0, text: 'A dike keeps the water' })).address === null);
+}
 const dose = addDoc('Doses', 'Adults\n\n5 mg twice a day.\n\nChildren: ask first.');
 setText(dose, 'All adults\n\n15 mg twice a day.\n\nChildren: ask first.');
 check('a dose changed from 5 to 15 mg is changed, never found inside the new number', (await open({ doc: dose.uuid, from: 8, text: '5 mg twice a day.' })).status === 'changed');
@@ -309,6 +324,13 @@ const two = cite('Rinse it and report it within the hour. [[src:1 "Report it wit
     m.unmount();
 }
 {
+    const text = '```compare\ntitle: Two rules\nWrong: Swallow them whole with an evening meal.\nRight: Measure two spoons with the cup in the box.\n```\n\nThat is the rule.';
+    const m = mount({ content: text, surface: 'assistant', citations: [c('Right: Measure two spoons with the cup in the box.', 1), c('That is the rule.')] }); await settle();
+    const card = m.host.querySelector('[data-compare]');
+    check('a side of a side-by-side card has its number, and the text after the card its own', card && numbers(card).join() === '2' && numbers(m.host).join() === '2,1' && !/[\u{10F000}-\u{10F0FF}]/u.test(m.host.innerHTML), m.host.innerHTML.slice(0, 600));
+    m.unmount();
+}
+{
     const m = mount({ content: 'A <cite-mark index="0"></cite-mark> tag typed in the text.', citations: [c('nowhere in it')] }); await settle();
     check('a text cannot write a number itself', numbers(m.host).length === 0); m.unmount();
 }
@@ -317,7 +339,7 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const b = m.host.querySelector('[data-cite] button');
     if (b) await press(b);
     const d = dialog();
-    const out = { text: d?.textContent ?? '', mark: d?.querySelector('mark')?.textContent ?? null, quote: d?.querySelector('blockquote')?.textContent ?? null, links: [...(d?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href')) };
+    const out = { text: d?.textContent ?? '', mark: d?.querySelector('mark')?.textContent ?? null, quote: d?.querySelector('blockquote')?.textContent ?? null, described: d?.querySelector('[role="region"][aria-describedby]') ? document.getElementById(d.querySelector('[role="region"]').getAttribute('aria-describedby'))?.textContent : null, links: [...(d?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href')) };
     await close(); m.unmount(); return out;
 };
 {
@@ -325,7 +347,7 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     check('words not found: it says so and marks none', /weren't found/.test(p.text) && p.mark === null && p.quote === null, p.text.slice(0, 160));
     setText(pdf, PDF.replace('within one hour', 'within two hours'));
     const ch = await says(kept); setText(pdf, PDF);
-    check('a changed file: it says so, shows the words the answer used, marks none', /has changed since/.test(ch.text) && ch.quote === kept.text && ch.mark === null, ch.text.slice(0, 160));
+    check('a changed file: it says so, shows the words the answer used, marks none', /has changed since/.test(ch.text) && /has changed since/.test(ch.described ?? '') && ch.quote === kept.text && ch.mark === null, ch.text.slice(0, 160));
     const gone = await says({ ...kept, doc: 'deleted-since' });
     check('a deleted file: it says so and still shows the words', /no longer in your library/.test(gone.text) && gone.quote === kept.text && gone.links.length === 0, gone.text.slice(0, 160));
     const v = await says({ doc: video.uuid, from: video.content.indexOf('Caffeine blocks'), to: 0, text: 'Caffeine blocks adenosine receptors.' });
@@ -338,6 +360,7 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
     const floors = [...css.matchAll(/html\[data-larger-ui\] :is\(([^{}]*)\{\s*min-(?:height|width): var\(--target-floor\)/g)];
     check('larger buttons leave the number in its line', floors.length === 2 && floors.every(m => m[1].includes('[data-cite-number]')), String(floors.length));
+    check('...at a finger\'s 24px', /html\[data-larger-ui\] \[data-cite-number\] \{[^}]*height: 1\.5rem;[^}]*min-width: 1\.5rem;/.test(css));
     check('...and it is not coloured as a link in the text', /\.prose a:not\([^)]*\[data-cite-number\]/.test(css));
 }
 

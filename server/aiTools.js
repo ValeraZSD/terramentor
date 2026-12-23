@@ -662,7 +662,7 @@ export async function runToolCalls({ wanted, tools, calls, items, context, own =
  * (`resolvedOffset`) and clamped to the kept reasoning. A row with no position
  * is returned as is.
  */
-export function storedActions(calls = [], { raw = '', stored = '', reasoning = '' } = {}) {
+export function storedActions(calls = [], { raw = '', stored = '', reasoning = '', sources = [], contents = null } = {}) {
     const keptReasoning = String(reasoning ?? '').length;
     const storedLength = String(stored ?? '').length;
     return calls.map(c => {
@@ -671,7 +671,7 @@ export function storedActions(calls = [], { raw = '', stored = '', reasoning = '
             ...c,
             at: {
                 reasoning: Math.min(c.at.reasoning, keptReasoning),
-                content: resolvedOffset(raw, c.at.content, storedLength),
+                content: resolvedOffset(raw, c.at.content, storedLength, sources, contents),
             },
         };
     });

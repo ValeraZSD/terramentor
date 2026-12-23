@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import Modal from './Modal';
@@ -96,6 +96,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
     const [loaded, setLoaded] = useState<{ of: Citation; passage: OpenedPassage | null } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const body = useRef<HTMLDivElement>(null);
+    const noteId = useId();
     const current = loaded && loaded.of === citation ? loaded : null;
     const passage = current?.passage ?? null;
     const doc = passage && passage.status !== 'missing' ? passage : null;
@@ -155,12 +156,13 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
     // What it is and the way on. Kept words follow their "It said:" here, before
     // the button. Over a changed file's text the whole of it scrolls with the
     // text: a long quote would leave a small screen no room to read in.
+    // The note arrives with it, so the text, which takes the focus, is described by it.
     const scrolls = fill && passage?.status === 'changed';
     const head = (
         <div className={cx('flex shrink-0 flex-wrap gap-x-4 gap-y-3', quoted ? 'items-start' : 'items-center',
             scrolls ? 'mb-5 border-b border-line pb-5' : fill && 'border-b border-line px-6 py-3')}>
             <div className="min-w-0 flex-1 basis-56">
-                <p className="text-sm text-secondary" aria-live="polite">
+                <p id={noteId} className="text-sm text-secondary" aria-live={scrolls ? undefined : 'polite'}>
                     {place && <span className="font-medium tabular-nums text-strong">{place}<span aria-hidden="true"> · </span></span>}
                     {says}
                 </p>
@@ -178,7 +180,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
         <Modal isOpen={!!citation} onClose={onClose} title={name} maxWidth="max-w-2xl" fill={fill}>
             {!scrolls && head}
             {fill && (
-                <ScrollShade tabIndex={0} role="region" aria-label={name} frameClassName="flex min-h-0 flex-1 flex-col"
+                <ScrollShade tabIndex={0} role="region" aria-label={name} aria-describedby={scrolls ? noteId : undefined} frameClassName="flex min-h-0 flex-1 flex-col"
                     className={cx('min-h-0 flex-1 px-6 py-4', FOCUS_RING, 'focus-visible:ring-inset')}>
                     <div ref={body}>
                     {!current ? (

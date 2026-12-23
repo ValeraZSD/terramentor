@@ -7,7 +7,7 @@ import {
 } from './ai.js';
 import { firstChoice } from './aiJobs.js';
 import { buildTodayBriefingContext } from './today.js';
-import { formatSourceContext, resolveCitations } from './citations.js';
+import { formatSourceContext, resolveCitations, withoutCitations } from './citations.js';
 import { webSearchEnabled } from './webContext.js';
 import {
     alreadyRan, chatTools, createTailGuard, extractToolTail, hasDocumentTools, hasWebTool, isToolRefusalError,
@@ -643,7 +643,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             const calls = placedText.placed.length || placedText.text !== fullResponse
                 ? toolCalls.map(c => (c?.at && Number.isFinite(c.at.content) ? { ...c, at: { ...c.at, content: placedText.mapOffset(c.at.content) } } : c))
                 : toolCalls;
-            return { content, citations: citations.length ? citations : null, actions: toolCalls.length ? storedActions(calls, { raw: placedText.text, stored: content, reasoning: keptReasoning || '' }) : null };
+            return { content, citations: citations.length ? citations : null, actions: toolCalls.length ? storedActions(calls, { raw: placedText.text, stored: content, reasoning: keptReasoning || '', sources: ragSources, contents: ragItems.map(i => i.content) }) : null };
         };
         const whole = { append: !signal.aborted };
         const photos = photoTurn.place(fullResponse, whole);
@@ -1011,7 +1011,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             // A lookup line held back from the screen is no part of it.
             const guarded = !tryNativeTools || nativeRefusedNow || !ragTools.length;
             const streamed = guarded ? extractToolTail(fullResponse, ragTools).head : fullResponse;
-            const unmarked = (text) => (text.trim() ? resolveCitations(placeChatPhotos(text, []).text, []).text : '');
+            const unmarked = (text) => (text.trim() ? withoutCitations(placeChatPhotos(text, []).text) : '');
             fullResponse = unmarked(streamed);
             streamedMore = fullResponse ? streamed.length - fullResponse.length : 0;
             thinkingChars = thinkingText.length;
