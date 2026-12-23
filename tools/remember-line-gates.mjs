@@ -21,7 +21,10 @@
 //      health, religion, origin, sexuality and politics. A model check that
 //      cannot give a verdict means no offer;
 //   3. Add appends the line once, refuses what the check refuses, keeps About
-//      you under its cap, and Undo takes back only the line it added;
+//      you under its cap, and Undo takes back only the line it added. A line
+//      deleted in Settings is deleted from what Add kept for Undo too. With the
+//      offers switched off, by the learner or by the copy until the learner
+//      chooses, nothing is prepared, checked or added;
 //   4. About you never reaches a grader, a verifier or a question source, and
 //      the words that hand it to a model say it never softens a verdict;
 //   5. the composer's untyped text is stored with the message, the parser
@@ -302,6 +305,44 @@ ok('an old card\'s Undo leaves a later card\'s line alone', oldUndo.json?.gone =
 const newUndo = await call('POST', '/api/assistant/remember/undo', { edit: secondCard.json?.edit });
 ok('...and that card\'s Undo takes it back', newUndo.json?.removed === true && profile() === 'I study in the evenings.', `${JSON.stringify(newUndo.json)} ${JSON.stringify(profile())}`);
 setSetting.run('user_profile', 'I study in the evenings.');
+{
+    // Deleting a line in Settings deletes it: Add's own copies go with it.
+    const put = (key, value) => call('PUT', `/api/settings/${key}`, { value });
+    const copies = (words) => db.prepare("SELECT COUNT(*) n FROM assistant_edits WHERE kind = 'about_you' AND after LIKE ?").get(`%${words}%`).n
+        + db.prepare("SELECT COUNT(*) n FROM assistant_checks WHERE kind = 'remember' AND (key LIKE ? OR verdict LIKE ?)").get(`%${words}%`, `%${words}%`).n;
+    const checks = () => db.prepare("SELECT COUNT(*) n FROM assistant_checks WHERE kind = 'remember'").get().n;
+    const held = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
+    const before = checks();
+    ok('(a line Add wrote is kept for its Undo)', copies('new to statistics') >= 1 && before >= 1, `${copies('new to statistics')} ${before}`);
+    await put('user_profile', 'I study in the evenings, mostly.\nI am new to statistics');
+    ok('an edit that leaves the line keeps its Undo', copies('new to statistics') >= 1);
+    await put('user_profile', 'I study in the evenings, mostly.');
+    ok('a line deleted in Settings is gone from what Add kept, and so is the verdict on it', copies('new to statistics') === 0 && checks() === before - 1, `${copies('new to statistics')} copies, ${checks()} verdicts of ${before}`);
+    const late = await call('POST', '/api/assistant/remember/undo', { edit: held.json?.edit });
+    ok('...and the card\'s Undo then finds nothing to take back', late.json?.gone === true && profile() === 'I study in the evenings, mostly.', JSON.stringify(late.json));
+
+    // The switch.
+    const shown = async () => (await call('GET', '/api/settings')).json?.remember_offers;
+    const offeredNow = () => check(C, 'I am new to statistics');
+    ok('offers are on until switched off', await shown() === 'true' && (await offeredNow()).verdict === 'ok', await shown());
+    await put('remember_offers', 'false');
+    const calls = modelCalls.length;
+    const off = await offeredNow();
+    const offAdd = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
+    ok('switched off, no sentence is checked, added or sent to a model', off.verdict === 'refused' && off.why === 'off' && offAdd.status === 409 && modelCalls.length === calls && !profile().includes('statistics'), `${JSON.stringify(off)} ${offAdd.status}`);
+    db.prepare("DELETE FROM settings WHERE key = 'remember_offers'").run();
+    const quietFile = join(scratch, 'quiet.mjs');
+    writeFileSync(quietFile, 'export default { rememberOffers: false };\n');
+    await loadExtension(quietFile);
+    ok('a copy can start with the offers off, and Settings shows them off', await shown() === 'false' && (await offeredNow()).why === 'off', await shown());
+    const { readSettings } = await import('../server/settingsTools.js');
+    ok('...and the assistant reads them as off there', readSettings('remember-offers').context.includes('remember_offers = off'));
+    await put('remember_offers', 'true');
+    ok('...until the learner turns them on', await shown() === 'true' && (await offeredNow()).verdict === 'ok', await shown());
+    db.prepare("DELETE FROM settings WHERE key = 'remember_offers'").run();
+    await loadExtension(plainFile);
+    setSetting.run('user_profile', 'I study in the evenings.');
+}
 const proposals = read('src/components/AssistantProposals.tsx');
 ok('the card tells an Undo of a line already gone apart from a removal', /\.gone\b/.test(proposals.slice(proposals.indexOf('function RememberPreview'))));
 ok('a check that could not run keeps the card; only a refusal takes it away', /why\s*!==\s*'unchecked'/.test(proposals.slice(proposals.indexOf('function RememberPreview'))));
@@ -310,9 +351,9 @@ ok('a check that could not run keeps the card; only a refusal takes it away', /w
     // "Already in About you" card ask again, and the card's Undo names its edit.
     const card = proposals.slice(proposals.indexOf('function RememberPreview'));
     const store = read('src/utils/aboutYou.ts');
-    ok('a save of About you makes the card ask again; Undo sends the card\'s own edit',
+    ok('a save of About you, or offers turned on again, makes the card ask again; Undo sends the card\'s own edit',
         /saves: s\.saves \+ 1/.test(store) && /useAboutYou\(s => s\.saves\)/.test(card)
-        && /\[key, conversationId, sentence, saves\]/.test(card) && /api\.undoRememberLine\(edit\)/.test(card));
+        && /\[key, conversationId, sentence, saves, offers\]/.test(card) && /api\.undoRememberLine\(edit\)/.test(card));
 }
 
 // ---- 4. About you never reaches a grader, a verifier or a question source ------------
@@ -372,6 +413,13 @@ ok('the assistant is taught the ```remember block', sys.includes('```remember'),
 ok('...and to copy one stretch of what they typed, cut only at its ends', sys.includes('Copy one stretch of what they typed in this conversation word for word: you may cut words off its start or its end, never leave out, add, change or reorder a word inside it'));
 ok('...and the kinds it never offers', sys.includes('Never offer an ID, account or card number, a password, an address, a phone number or an e-mail, anything about another person, a date or a deadline'));
 ok('...and that About you never softens a verdict', /learnerProfile[^\n]*never soften/i.test(sys) || /About you[^\n]*never soften/i.test(sys));
+
+modelCalls.length = 0;
+setSetting.run('remember_offers', 'false');
+await turn({ message: 'Another plain question' });
+const quietSys = (modelCalls.find(r => r.stream)?.messages || []).find(m => m.role === 'system')?.content || '';
+ok('with the offers off, the assistant is not taught the block', quietSys.length > 1000 && !quietSys.includes('```remember'), `${quietSys.length} characters`);
+db.prepare("DELETE FROM settings WHERE key = 'remember_offers'").run();
 
 const outWrites = join(scratch, 'assistantWrites.mjs');
 await esbuild.build({ entryPoints: [join(ROOT, 'src/utils/assistantWrites.ts')], bundle: true, format: 'esm', platform: 'node', outfile: outWrites, logLevel: 'silent' });

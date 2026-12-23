@@ -21,6 +21,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { dataPaths } from './paths.js';
 import { makePrivateDir, PRIVATE_FILE_MODE } from './privateFiles.js';
 import { stillPhotoHeader } from './imageHeader.js';
+import { askForRoom } from './storageRoom.js';
 import { INK_LOOKS, PHOTO_LOOKS, dotsAlpha, lightness, linesAlpha, paintInk, softPixels, tintAlpha, wavesAlpha } from './pagePhotoLooks.js';
 
 /** The long side of the photo as kept, in pixels: sharp on a 1440p screen at 1.5x. */
@@ -114,7 +115,10 @@ export async function storePhoto(buf, { keep = [] } = {}) {
         const bytes = await canvas.encode('webp', 90);
         const id = crypto.createHash('sha256').update(bytes).digest('hex');
         makePrivateDir(rootDir());
-        if (!fs.existsSync(photoPath(id))) writeWhole(photoPath(id), bytes);
+        if (!fs.existsSync(photoPath(id))) {
+            askForRoom({ store: 'page-photo', hash: id, size: bytes.length });
+            writeWhole(photoPath(id), bytes);
+        }
         // The same photo again is uploaded now too: no prune takes it before
         // the setting that is about to name it is written.
         else try { const now = new Date(); fs.utimesSync(photoPath(id), now, now); } catch { /* kept by `keep` below */ }

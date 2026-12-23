@@ -26,10 +26,10 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { humanSize } from '../../utils/fileSize';
 import { serverText } from '../../utils/serverText';
-import { READ_REASON, READ_REASON_OTHER } from '../shortCourses/readReasons';
+import { readReason } from '../shortCourses/readReasons';
 import type { ShortReadFail } from '../shortCourses/shortCourseTypes';
 import OwnLine from '../ui/OwnLine';
-import { KEEP_ORIGINAL_BYTES, LINK_MAX_BYTES } from '../../utils/uploadLimits';
+import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
 import { PROBLEM_BOX, PROBLEM_REASON, PROBLEM_TONE } from './problemStyle';
 
 /** One piece of material: a file or a link, being read, read, or refused. */
@@ -59,7 +59,7 @@ export const usableSource = (f: SourceFile) => f.status === 'done' && !!f.doc?.o
  *  file refused here or by the server. Null for a row Create sends, which
  *  includes a file with no text: the course keeps that one in its Vault. */
 export function whyRefused(f: SourceFile, t: TFunction): string | null {
-    if (f.fail) return t(READ_REASON[f.fail.reason] ?? READ_REASON_OTHER, { size: Math.round(LINK_MAX_BYTES / 1024 / 1024) });
+    if (f.fail) return readReason(f.fail, t);
     const why = f.error ?? (f.doc && !f.doc.ok ? serverText(f.doc) ?? t("It could not be read.") : null);
     // A video file is never read here, whatever stopped it; its link is.
     // Said here, not by the server: the Vault and the chat take no links.

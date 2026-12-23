@@ -92,6 +92,8 @@ const enPlurals: Record<string, string> = {
     "{{count}} files not on this computer yet_other": "{{count}} files not on this computer yet",
     "{{count}} files only on this computer_one": "{{count}} file only on this computer",
     "{{count}} files only on this computer_other": "{{count}} files only on this computer",
+    "{{count}} files were not added_one": "{{count}} file was not added",
+    "{{count}} files were not added_other": "{{count}} files were not added",
     "{{count}} files_one": "{{count}} file",
     "{{count}} files_other": "{{count}} files",
     "{{count}} hours or less_one": "{{count}} hour or less",

@@ -172,6 +172,8 @@ export const SETTINGS_INDEX = [
         words: k("spaced repetition, scheduling, optimise, memory model"), terms: ['FSRS', 'BKT'] },
     { id: 'learner-profile', page: 'learning', group: k("Learner profile"), label: k("Learner profile"),
         words: k("about me, background, my level, profile, tell the tutor"), keys: ['user_profile'] },
+    { id: 'remember-offers', page: 'learning', group: k("Learner profile"), label: k("Let the assistant suggest lines"),
+        words: k("suggestions, remember this, facts about me, offer to add"), keys: ['remember_offers'] },
 
     // ---- AI & Models ----------------------------------------------------------
     { id: 'ai-enabled', page: 'ai', group: k("AI & Models"), label: k("Use AI features"),

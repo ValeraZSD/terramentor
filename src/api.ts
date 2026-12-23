@@ -1372,8 +1372,9 @@ export const api = {
         const res = await sendUpload('/import/bundle', form);
         if (!res.ok) {
             let msg = `Import failed: ${res.status}`;
-            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
-            throw new Error(msg);
+            let data: unknown;
+            try { data = await res.json(); msg = serverText(data) ?? msg; } catch { /* non-JSON */ }
+            throw Object.assign(new Error(msg), { data });
         }
         return res.json();
     },

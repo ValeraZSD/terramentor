@@ -231,8 +231,8 @@ check('every row the server names is classed or a credential',
     }), []);
 check('a credential is in neither list', ['ai_openai_api_key', 'auth_password_hash'].map(settingScope), [null, null]);
 check('the theme stays on its computer; the threshold follows the library',
-    [settingScope('theme'), settingScope('mastery_threshold'), settingScope(`deck_new_per_day_${pUuid}`), settingScope('bulk_avg_ms_flashcards')],
-    ['device', 'library', 'library', 'device']);
+    [settingScope('theme'), settingScope('mastery_threshold'), settingScope('remember_offers'), settingScope(`deck_new_per_day_${pUuid}`), settingScope('bulk_avg_ms_flashcards')],
+    ['device', 'library', 'library', 'library', 'device']);
 check('no row that names an address or a model travels',
     Object.entries(SETTINGS).filter(([k, s]) => (s.sensitivity === 'network' || /_url$|_model$/.test(k)) && settingScope(k) === 'library').map(([k]) => k), []);
 

@@ -296,7 +296,7 @@ export type ImportResult = Project & {
     library?: boolean;
     imported?: { id: number; name: string; questionCount?: number; cardCount?: number; mediaCount?: number; warnings?: string[] }[];
     /** Projects of a library that could not be imported, and why. */
-    failed?: { name: string; error: string }[];
+    failed?: { name: string; error: string; messageKey?: string; params?: Record<string, unknown>; reason?: string }[];
 };
 
 /** One item in a course-update preview. */
@@ -1128,6 +1128,8 @@ export interface TopicPhotos {
     photos: TopicPhoto[];
     /** The course's run is still deciding which topics are learned by sight. */
     planning?: boolean;
+    /** With `none`: a photo was found and did not fit (utils/serverText.ts). */
+    refusal?: { error: string; messageKey?: string; params?: Record<string, unknown> };
     /** The course's run is marking photos, some of this topic's among them. */
     marking?: boolean;
 }
@@ -1142,7 +1144,7 @@ export interface PhotoPracticeState {
     /** A run is looking for the course's photos now. */
     finding?: boolean;
     /** How the course's last whole-course run ended, since the server started. */
-    lastRun?: { outcome: 'done' | 'busy' | 'failed' | 'cancelled'; topics: number; found: number } | null;
+    lastRun?: { outcome: 'done' | 'busy' | 'failed' | 'cancelled'; topics: number; found: number; refusal?: { error: string; messageKey?: string; params?: Record<string, unknown> } } | null;
     /** A whole-course run went through the course: it is not offered again. */
     looked?: boolean;
 }
@@ -2402,6 +2404,8 @@ export interface UploadedDocument {
     error?: string;
     messageKey?: string;
     params?: Record<string, unknown>;
+    /** `no_room`: refused before it was written (server/storageRoom.js). */
+    reason?: string;
 }
 
 /**
@@ -2440,7 +2444,7 @@ export type StagedDocument =
          *  behind a link), or a transcript pasted for a video. Null for a file. */
         source?: { kind: 'page' | 'video' | 'pdf' | 'file'; url: string | null; host: string | null; minutes: number | null; pasted: boolean } | null;
     }
-    | { ok: false; title: string; error: string; reason: 'no_text' | 'unreadable' };
+    | { ok: false; title: string; error: string; reason: 'no_text' | 'unreadable' | 'no_room' | 'not_kept' };
 
 export type AIProvider = 'ollama' | 'openai';
 

@@ -8,6 +8,7 @@ import {
 } from '../pagePhoto.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
+import { NoRoomError, noRoomBody } from '../storageRoom.js';
 import { errorBody, k, keyed } from '../clientError.js';
 
 const app = routeTable('pagePhoto');
@@ -45,6 +46,7 @@ app.post('/api/page-photo', handleUpload, wrap(async (req, res) => {
     try {
         res.json(await storePhoto(req.file.buffer, { keep: [namedPhoto()] }));
     } catch (err) {
+        if (err instanceof NoRoomError) return res.status(413).json(noRoomBody(err));
         if (!(err instanceof PhotoError)) throw err;
         res.status(err.status).json({ ...keyed(REFUSALS[err.reason] ?? REFUSALS.unreadable), reason: err.reason });
     }

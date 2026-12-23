@@ -9,6 +9,7 @@ import Stepper from '../ui/Stepper';
 import { api } from '../../api';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
+import { serverText } from '../../utils/serverText';
 import type { MockExamList } from './mockExamTypes';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
 import { holdReload } from '../../utils/freshness';
@@ -270,7 +271,7 @@ function UploadButton({ projectId, label, saving, onUploaded, onError, onBusy }:
         const limit = setTimeout(() => { timedOut = true; controller.abort(); }, UPLOAD_LIMIT_MS);
         api.uploadDocumentFiles([file], { projectId, signal: controller.signal })
             .then(({ documents: [doc] }) => {
-                if (!doc?.ok) throw new Error(doc?.error || t("That file could not be read."));
+                if (!doc?.ok) throw new Error(serverText(doc) ?? t("That file could not be read."));
                 if (!PAPER_KINDS.includes(doc.file_type ?? '')) throw new Error(t("Upload a PDF or a picture: those open in the browser beside your points."));
                 onUploaded({ id: doc.id, title: doc.title, fileType: doc.file_type! });
             })

@@ -624,16 +624,17 @@ const { PAGE_HEADERS } = await import('../server/pageHeaders.js');
 
     const bundleFrom = indexSrc.indexOf("app.post('/api/import/bundle'");
     ok('the bundle door exists', bundleFrom > 0);
-    // The door is now three pieces: the route (which opens the archive and tells
+    // The door is now four pieces: the route (which opens the archive and tells
     // a course from a library), `importBundleZip` (the ONE bundle parser, which
-    // every course and every entry of a library passes through) and
-    // `importLibraryZip`. The bound has to hold in all of them.
+    // every course and every entry of a library passes through), its
+    // `writeBundle`, which reads the entries, and `importLibraryZip`. The bound
+    // has to hold in all of them.
     const bundleRoute = indexSrc.slice(bundleFrom, indexSrc.indexOf('\napp.', bundleFrom + 10));
     const sliceFn = (name) => { const at = indexSrc.indexOf(`async function ${name}(`); return at < 0 ? '' : indexSrc.slice(at, indexSrc.indexOf('\n}\n', at)); };
-    const bundleBody = [bundleRoute, sliceFn('importBundleZip'), sliceFn('importLibraryZip')].join('\n');
-    ok('the bundle importer and the library reader exist', sliceFn('importBundleZip').length > 0 && sliceFn('importLibraryZip').length > 0);
+    const bundleBody = [bundleRoute, sliceFn('importBundleZip'), sliceFn('writeBundle'), sliceFn('importLibraryZip')].join('\n');
+    ok('the bundle importer and the library reader exist', sliceFn('importBundleZip').includes('writeBundle(') && sliceFn('writeBundle').length > 0 && sliceFn('importLibraryZip').length > 0);
     ok('the bundle door checks the archive before reading it', /assertZipSafe\(/.test(bundleRoute));
-    ok('the bundle door reads entries through readZipEntry', sliceFn('importBundleZip').includes('readZipEntry(') && sliceFn('importLibraryZip').includes('readZipEntry('));
+    ok('the bundle door reads entries through readZipEntry', sliceFn('writeBundle').includes('readZipEntry(') && sliceFn('importLibraryZip').includes('readZipEntry('));
     ok('the bundle door has no unbounded entry read left', !/\.async\('(nodebuffer|string)'\)/.test(bundleBody));
     ok('each project of a library is checked before it is read', /assertZipSafe\(innerZip/.test(sliceFn('importLibraryZip')));
 
