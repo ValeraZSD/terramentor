@@ -45,8 +45,9 @@ export interface WaitingAnswer {
     subject: string;
     /** What the screen shows for it until it is sent. */
     shown?: unknown;
-    /** The server will not take it, in its own words, and since when by this device's clock. */
+    /** The server will not take it, in its own words, the key it knows them by, and since when by this device's clock. */
     refused?: string;
+    refusedKey?: string;
     refusedAt?: number;
 }
 

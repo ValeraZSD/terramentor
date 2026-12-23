@@ -47,7 +47,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
      */
     // `given: null` = a rating that wrote nothing (a card you knew before its
     // day), so undoing it only steps back.
-    const undoSteps = useRef<{ index: number; given: GivenRating | null }[]>([]);
+    const undoSteps = useRef<{ index: number; given: GivenRating | null; refused?: boolean }[]>([]);
     const [undoing, setUndoing] = useState(false);
     const addToast = useStore(s => s.addToast);
     /**
@@ -168,9 +168,10 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                 addToast('info', t("Flashcard deleted"));
                 return;
             }
-            // Reported since: once the report is undone it can be taken back,
-            // so the step stays.
-            if (e?.data?.conflict === 'reported') {
+            // Reported since: once the report is undone it can be taken back, so
+            // the step stays. Refused twice, it makes way for the one under it.
+            if (e?.data?.conflict === 'reported' && !step.refused) {
+                step.refused = true;
                 addToast('error', t("Couldn't undo that"), e?.message);
                 return;
             }
@@ -232,7 +233,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
 
                     <div className="flex gap-3 mt-8 justify-center">
                         {/* An undo landing in the new run would open it on the old card. */}
-                        <Button disabled={undoing} onClick={() => { setFlashcards(given); setDeleted(0); setRatingsGiven(stillWaiting); queue.reset(); }}>
+                        <Button disabled={undoing} onClick={() => { dropped.current.clear(); setFlashcards(given); setDeleted(0); setRatingsGiven(stillWaiting); queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                         <Button variant="primary" onClick={onClose}>

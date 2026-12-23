@@ -84,6 +84,7 @@ const script = (await build({
             import { createElement } from 'react';
             import { createRoot } from 'react-dom/client';
             import { onAnswerSettled, onAnswersStuck, onAnswerUnkept } from './src/offline/answerSender';
+            import { isCardGone } from './src/utils/srs';
             import { useStudyClock, useStudyTimeToday } from './src/hooks/useStudyClock';
             /** A screen that teaches this topic and shows today's study time, in milliseconds. */
             export function study(nodeId) {
@@ -95,7 +96,7 @@ const script = (await build({
             export const unkept = [];
             onAnswerUnkept((a) => unkept.push(a.id));
             export const settled = [];
-            onAnswerSettled((s) => settled.push({ id: s.answer.id, outcome: s.outcome, watched: s.watched, said: s.error?.message }));`,
+            onAnswerSettled((s) => settled.push({ id: s.answer.id, outcome: s.outcome, watched: s.watched, said: s.error?.message, gone: isCardGone(s.error) }));`,
         resolveDir: ROOT, loader: 'ts',
     },
     bundle: true, write: false, format: 'iife', globalName: 't', platform: 'browser', logLevel: 'silent',

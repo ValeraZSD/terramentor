@@ -29,7 +29,7 @@ import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import ProgressBar from './ui/ProgressBar';
 import { RatingButton } from './flashcards/RatingButton';
 import ReportItem, { reportedLine } from './ui/ReportItem';
-import { cardRef, photoRef } from '../utils/itemReports';
+import { cardRef, photoRef, type ItemReport } from '../utils/itemReports';
 import { explainRegion } from '../utils/lessonSelection';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useItemReports, useReportOn } from '../utils/itemReportStore';
@@ -89,7 +89,7 @@ interface Props {
  * shape that matches `history`.
  */
 type UndoStep =
-    | { kind: 'rate'; index: number; rating: ReviewRating; given: GivenRating<EnrichedFlashcard> }
+    | { kind: 'rate'; index: number; rating: ReviewRating; given: GivenRating<EnrichedFlashcard>; refused?: boolean }
     | { kind: 'skip'; index: number }
     /** Moved on from a reported card: nothing was written, so nothing is restored. */
     | { kind: 'pass'; index: number };
@@ -228,6 +228,14 @@ function readyIn(at: number, now: number): string {
 const difficultyTone = (d: number): ChipTone => (d >= 3 ? 'hard' : d >= 2 ? 'medium' : 'easy');
 const difficultyLabel = (d: number): string => (d >= 3 ? k("Hard") : d >= 2 ? k("Medium") : k("Easy"));
 
+/**
+ * What a card is reported as. One made from a topic's photo is reported as that
+ * photo: "wrong" is about the picture, which leaves practice with the card
+ * (server/itemReports.js).
+ */
+const refOf = (card?: EnrichedFlashcard) => (card?.photo_uuid && photoRef(card.photo_uuid)) || cardRef(card?.id);
+const heldByReport = (report?: ItemReport | null) => !!report && report.rewrite?.state !== 'edited';
+
 export default function GlobalFlashcardReview({ projectId, fetchCards, title, onClose, onComplete }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -263,6 +271,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [results, setResults] = useState<Record<ReviewRating, number>>({
         again: 0, hard: 0, good: 0, easy: 0,
     });
+    /** The answers of this round, by the name each was given under. */
+    const ratedAs = useRef(new Map<string, ReviewRating>());
 
     const queue = useReviewQueue(cards.length);
     // One entry per step taken, newest last — the same shape as the queue's own
@@ -339,11 +349,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // gone, the learner's own is set aside until they edit it. It is not rated
     // (a rating would schedule it again); the footer offers Next instead. Once
     // their own card is edited the report is settled and it is rated as usual.
-    // A card made from a topic's photo is reported as that photo: "wrong" is
-    // about the picture, which leaves practice with the card (server/itemReports.js).
-    const currentRef = (currentCard?.photo_uuid && photoRef(currentCard.photo_uuid)) || cardRef(currentCard?.id);
+    const currentRef = refOf(currentCard);
     const currentReport = useReportOn(currentRef);
-    const reportHolds = !!currentReport && currentReport.rewrite?.state !== 'edited';
+    const reportHolds = heldByReport(currentReport);
 
     // Focus follows the session for a keyboard: the flip takes away the Reveal
     // button that held it, so it moves to the ratings; a rating brings the next
@@ -395,7 +403,15 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         undoSteps.current = undoSteps.current.filter(s => s.index !== index);
         queue.drop(index);
     }, [queue, cards]);
-    useDeletedMeanwhile(saving || undoing || editing || moreOpen, (id) => dropCard(cards.findIndex(c => c.id === id)));
+    useDeletedMeanwhile(loading || loadError !== null || saving || undoing || editing || moreOpen, (id, name) => {
+        // That answer counts nowhere.
+        const rating = ratedAs.current.get(name);
+        ratedAs.current.delete(name);
+        if (rating) setResults(prev => ({ ...prev, [rating]: Math.max(0, prev[rating] - 1) }));
+        // A reported card is gone with its report, and leaves by its own button.
+        const index = cards.findIndex(c => c.id === id);
+        if (!heldByReport(useItemReports.getState().byRef[refOf(cards[index]) ?? ''])) dropCard(index);
+    });
     const handleDeleted = useCallback(() => dropCard(queue.index), [queue, dropCard]);
 
     const handleRate = useCallback(async (rating: ReviewRating) => {
@@ -412,6 +428,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             setGiven(prev => [...prev, rated.given.name]);
             undoSteps.current.push({ kind: 'rate', index: queue.index, rating, given: rated.given });
             setResults(prev => ({ ...prev, [rating]: prev[rating] + 1 }));
+            ratedAs.current.set(rated.given.name, rating);
             // A rating that leaves the card on a (re)learning step schedules it
             // minutes out, not days: it stays in the session and comes round
             // again. `backAt` goes by FSRS's state rather than by the interval,
@@ -451,6 +468,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             if (step.kind === 'rate' && card) {
                 const restored = await unrateCard(step.given);
                 setCards(prev => prev.map(c => (c.id === card.id ? { ...c, ...restored } : c)));
+                ratedAs.current.delete(step.given.name);
                 setResults(prev => ({ ...prev, [step.rating]: Math.max(0, prev[step.rating] - 1) }));
             } else if (step.kind === 'skip') {
                 setSkipped(n => Math.max(0, n - 1));
@@ -466,9 +484,10 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 addToast('info', t("Flashcard deleted"));
                 return;
             }
-            // Reported since: once the report is undone it can be taken back,
-            // so the step stays.
-            if (e?.data?.conflict === 'reported') {
+            // Reported since: once the report is undone it can be taken back, so
+            // the step stays. Refused twice, it makes way for the one under it.
+            if (e?.data?.conflict === 'reported' && step.kind === 'rate' && !step.refused) {
+                step.refused = true;
                 addToast('error', t("Couldn't undo that"), e.message);
                 return;
             }
@@ -711,6 +730,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 disabled={undoing}
                                 onClick={() => {
                                     undoSteps.current = [];
+                                    dropped.current.clear();
+                                    ratedAs.current.clear();
                                     setGiven(stillWaiting);
                                     queue.reset();
                                     setSkipped(0);
