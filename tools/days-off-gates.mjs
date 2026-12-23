@@ -1,0 +1,353 @@
+// tools/days-off-gates.mjs — days off set ahead, and the reviews that pile up
+// while a learner is away.
+//
+// Run:  node tools/days-off-gates.mjs
+//
+// Deterministic, no model, no network. What it holds:
+//   1. The arithmetic (server/daysOffModel.js): ranges, how a pile is shared.
+//   2. The stored days off: what is refused, ending early, studying one day.
+//   3. The gate (server/catchUp.js): nothing is asked for on a day off; after an
+//      absence the pile starts itself, oldest first, and no due date is changed;
+//      every count in the app agrees.
+//   4. The plan around days off: topic dates, study days left, the verdict.
+//   5. The routes, the assistant's snapshot, and what sync accepts.
+//
+// The clock is pinned to NOW; the learner's zone is UTC.
+
+import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const scratch = mkdtempSync(join(tmpdir(), 'days-off-gates-'));
+Object.assign(process.env, { DATA_DIR: scratch, DB_PATH: join(scratch, 'gate.db'), VAULT_ROOT: join(scratch, 'vault'), SECRETS_PATH: join(scratch, 'secrets.json'), TZ: 'UTC' });
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra !== '' ? ` — ${typeof extra === 'string' ? extra : JSON.stringify(extra)}` : ''}`); }
+};
+const section = (s) => console.log(`\n--- ${s} ---`);
+
+const DAY = 86_400_000;
+const RealDate = Date;
+let clock = RealDate.parse('2026-06-10T12:00:00.000Z'); // a Wednesday
+globalThis.Date = class extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(clock); }
+    static now() { return clock; }
+};
+const at = (d, h = 12) => new RealDate(RealDate.parse(`${d}T00:00:00.000Z`) + h * 3_600_000).toISOString();
+const plus = (d, n) => new RealDate(RealDate.parse(`${d}T00:00:00.000Z`) + n * DAY).toISOString().slice(0, 10);
+const goTo = (d, h = 12) => { clock = RealDate.parse(at(d, h)); };
+const TODAY = '2026-06-10';
+
+const M = await import('../server/daysOffModel.js');
+const db = (await import('../server/database.js')).default;
+// SQLite reads the computer's own clock for 'now': its date functions go to a
+// second connection with the pinned one written in.
+{
+    const clean = new (db.constructor)(':memory:');
+    for (const name of ['strftime', 'datetime', 'date', 'julianday']) {
+        db.function(name, { varargs: true, deterministic: true }, (...args) =>
+            clean.prepare(`SELECT ${name}(${args.map(() => '?').join(',')}) AS v`).get(...args.map(a => (a === 'now' ? new RealDate(clock).toISOString() : a))).v);
+    }
+}
+const { setSettingValue, getSetting } = await import('../server/settingsStore.js');
+const off = await import('../server/daysOff.js');
+const cu = await import('../server/catchUp.js');
+const decks = await import('../server/decks.js');
+const { loadProjectSummaries } = await import('../server/projectSummary.js');
+const { buildTodayData, buildTodayBriefingContext } = await import('../server/today.js');
+const { countStudyDays } = await import('../server/studyWeek.js');
+const { getValidStudyDates } = await import('../server/scheduling.js');
+const { learnerPace, judgeDate, weeklyTarget } = await import('../server/paceModel.js');
+const { refreshTopicDates } = await import('../server/topicDates.js');
+const sync = await import('../server/syncWire.js');
+const { AI_PROMPTS } = await import('../server/ai.js');
+
+const refused = (fn) => { try { fn(); return null; } catch (e) { return e.messageKey || e.message; } };
+
+// ===========================================================================
+section('ranges');
+{
+    const r = M.offRanges([{ id: 2, first: '2026-07-10', last: '2026-07-12' }, { id: 1, first: '2026-07-01', last: '2026-07-05', study_day: '2026-07-03' }, { id: 3, first: '2026-07-11', last: '2026-07-14' }]);
+    check('sorted, merged where they overlap, a studied day cut out', JSON.stringify(r) === JSON.stringify([
+        { first: '2026-07-01', last: '2026-07-02' }, { first: '2026-07-04', last: '2026-07-05' }, { first: '2026-07-10', last: '2026-07-14' }]), r);
+    check('a stretch of one day that is studied is no range', M.offRanges([{ id: 1, first: TODAY, last: TODAY, study_day: TODAY }]).length === 0);
+    check('isDayOff holds both ends', M.isDayOff('2026-07-01', r) && M.isDayOff('2026-07-14', r) && !M.isDayOff('2026-07-03', r) && !M.isDayOff('2026-07-15', r));
+    check('a list with a wrong date, a twin id or an extra field is no list', !M.isDaysOffList([{ id: 1, first: '2026-02-30', last: '2026-03-02' }])
+        && !M.isDaysOffList([{ id: 1, first: TODAY, last: TODAY }, { id: 1, first: '2026-07-01', last: '2026-07-01' }])
+        && !M.isDaysOffList([{ id: 1, first: TODAY, last: TODAY, note: 'x' }]) && M.isDaysOffList([]));
+}
+
+section('sharing a pile');
+{
+    // 100 owed and 5 more due on each later day: the sum by hand.
+    const coming = Array(60).fill(5);
+    check('five days: (100 + 4 x 5) / 5 = 24 a day', M.perDayFor(5, 100, coming) === 24, M.perDayFor(5, 100, coming));
+    check('…which ends on the fifth day', M.lastDay(24, 100, coming) === 4, M.lastDay(24, 100, coming));
+    // Day 1 off: 100 + 5 x 6 = 130 owed by day 6, 6 days of 24 = 144; by day 5 only 120 of 125.
+    check('a day off in between is no day of study', M.lastDay(24, 100, coming, k => k === 1) === 6, M.lastDay(24, 100, coming, k => k === 1));
+    const s = M.speeds({ owed: 100, coming, usual: 10, current: 24 });
+    check('the choices: all today, the learner\'s own, at most four, no two the same length',
+        s.options[0].days === 1 && s.options[0].perDay === 100 && s.current === 5 && s.options.length <= 4
+        && new Set(s.options.map(o => o.days)).size === s.options.length && s.options.some(o => o.days === 5), s);
+    check('each choice ends when it says', s.options.every(o => o.days === 1 || M.lastDay(o.perDay, 100, coming) === o.days - 1), s.options);
+    // Days 3 to 12 off, days off counted in: 100 + 5 on each of days 1 to 14, on days 0, 1, 2, 13, 14.
+    const away = k => k >= 3 && k <= 12;
+    check('…and those fifteen hold five days of study', M.studyDaysIn(15, away) === 5 && M.studyDaysIn(5) === 5);
+    check('five days of study with ten off in between take fifteen', M.spanOf(5, away) === 15 && M.spanOf(5) === 5, M.spanOf(5, away));
+    check('fifteen days, five of them study: 170 / 5 = 34 a day', M.perDayFor(15, 100, coming, away) === 34, M.perDayFor(15, 100, coming, away));
+    // What a press sends is the length shown; the server works the cards a day out of it again.
+    const moved = [];
+    for (const owed of [21, 57, 100, 142, 400]) for (const due of [0, 1, 5, 9]) for (const [name, isOff] of [['none', () => false], ['ten off', away], ['tomorrow off', k => k === 1]]) {
+        const later = Array(366).fill(due);
+        const first = M.speeds({ owed, coming: later, usual: 10, current: M.perDayFor(M.spanOf(M.suggestedDays(owed, 10), isOff), owed, later, isOff), off: isOff });
+        for (const o of first.options) {
+            const next = M.speeds({ owed, coming: later, usual: 10, current: o.days === 1 ? null : M.perDayFor(o.days, owed, later, isOff), off: isOff });
+            if (next.current !== o.days || JSON.stringify(next.options) !== JSON.stringify(first.options)) moved.push({ owed, due, name, picked: o, first: first.options, next: next.options });
+        }
+    }
+    check('picking a choice leaves all of them as they were, that one chosen', moved.length === 0, moved.slice(0, 2));
+    check('20 cards are one sitting, 21 are not', !M.isPile(20, 5) && M.isPile(21, 5) && !M.isPile(60, 40));
+}
+
+section('the days off a learner stores');
+{
+    check('no days off: nothing stored, nothing read', off.daysOffRanges().length === 0 && off.daysOffOn(TODAY) === null);
+    check('the last day before the first is refused', !!refused(() => off.addDaysOff('2026-06-20', '2026-06-19', TODAY)));
+    check('days gone by are refused', !!refused(() => off.addDaysOff('2026-06-01', '2026-06-09', TODAY)));
+    check('a date that is none is refused', !!refused(() => off.addDaysOff('soon', undefined, TODAY)));
+    check('more than a year is refused', !!refused(() => off.addDaysOff('2026-06-20', '2027-06-21', TODAY)));
+    const id = off.addDaysOff('2026-06-20', '2026-06-25', TODAY);
+    check('added, and read back', off.daysOffOn('2026-06-20')?.id === id && off.daysOffOn('2026-06-25')?.id === id && !off.daysOffOn('2026-06-26'));
+    check('days that touch it are refused', !!refused(() => off.addDaysOff('2026-06-25', '2026-06-30', TODAY)));
+    check('study one of them: that day only', off.studyOnDayOff(id, '2026-06-22') && !off.daysOffOn('2026-06-22') && !!off.daysOffOn('2026-06-23'));
+    check('back early: they end the day before', off.endDaysOff(id, '2026-06-24') && !!off.daysOffOn('2026-06-23') && !off.daysOffOn('2026-06-24'));
+    check('ending days that are over changes nothing', off.endDaysOff(id, '2026-06-24') === false);
+    check('removed', off.removeDaysOff(id, TODAY) && off.storedDaysOff().length === 0 && off.removeDaysOff(id, TODAY) === false);
+    const same = off.addDaysOff(TODAY, plus(TODAY, 3), TODAY);
+    check('back on the first day: they never were', off.endDaysOff(same, TODAY) && off.storedDaysOff().length === 0);
+    setSettingValue('days_off', '{broken');
+    check('a broken setting is no days off, not a crash', off.daysOffRanges().length === 0);
+    setSettingValue('days_off', '[]');
+}
+
+// ===========================================================================
+const mkCourse = (name, deck = false) => {
+    const pid = Number(db.prepare("INSERT INTO projects (name, start_date, deadline, study_days, kind) VALUES (?, '2026-05-01', '2026-07-31', '[1,2,3,4,5,6,7]', ?)").run(name, deck ? 'deck' : 'course').lastInsertRowid);
+    const root = Number(db.prepare("INSERT INTO nodes (project_id, title, position) VALUES (?, 'Phase', 0)").run(pid).lastInsertRowid);
+    const topics = Array.from({ length: 20 }, (_, i) => Number(db.prepare("INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, ?, ?, ?)").run(pid, root, `${name} ${i}`, i).lastInsertRowid));
+    return { pid, topics };
+};
+const insCard = db.prepare(`INSERT INTO flashcards (node_id, front, back, difficulty, last_reviewed, next_review, review_count, stability, fsrs_difficulty, state, last_interval)
+    VALUES (?, ?, 'b', 2, ?, ?, 3, 10, 5, 2, 10)`);
+const insLog = db.prepare("INSERT INTO review_log (card_id, reviewed_at, rating, state_before) VALUES (?, ?, 3, 2)");
+const reviewed = (id, when, next) => { insLog.run(id, when); db.prepare('UPDATE flashcards SET last_reviewed = ?, next_review = ? WHERE id = ?').run(when, next, id); };
+
+const { pid, topics } = mkCourse('Birds');
+const LAST = '2026-06-04'; // five days missed: 5, 6, 7, 8, 9 June
+// 80 cards came due while away, one distinct moment each, ids in the opposite order of their dates.
+const pile = Array.from({ length: 80 }, (_, i) => Number(insCard.run(topics[i % 5], `q${i}`, at('2026-05-20'), new RealDate(RealDate.parse(at('2026-06-09')) - i * 5_400_000).toISOString()).lastInsertRowid));
+for (let d = 20; d > 0; d--) for (let k = 0; k < 10; k++) insLog.run(pile[(d * 7 + k) % 80], at(plus(LAST, -d + 1), 9));
+for (let i = 0; i < 6; i++) db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'new', 'b')").run(topics[0]);
+const dates = () => db.prepare('SELECT id, next_review FROM flashcards ORDER BY id').all();
+const before = JSON.stringify(dates());
+const dueList = () => decks.studyQueue ? db.prepare(`SELECT f.id, f.next_review FROM live_flashcards f WHERE ${decks.reviewDue('f')} ORDER BY f.next_review`).all() : [];
+const everyCount = () => ({
+    sql: dueList().length,
+    summary: loadProjectSummaries().find(p => p.id === pid).due_flashcard_count,
+    today: buildTodayData({ decayDays: 14 }).totals.dueFlashcards,
+    deck: decks.deckCounts(pid).dueReviews,
+});
+const agree = (c, n) => Object.values(c).every(v => v === n);
+
+section('after five days without study');
+{
+    const gate = cu.reviewGate();
+    const view = cu.catchUpView();
+    // 10 a day is usual: 80 / 20 = 4 days, 80 / 4 = 20 a day (nothing else comes due).
+    check('the pile starts to be shared by itself: 20 a day over 4 days', gate.plan?.perDay === 20 && view.days === 4, { plan: gate.plan, view });
+    check('it is the first look since coming back', view.begun === false && view.total === 80 && view.todayLeft === 20, view);
+    const asked = dueList();
+    const oldest = [...pile].reverse().slice(0, 20).sort((a, b) => a - b);
+    check('today asks for the 20 owed longest', JSON.stringify(asked.map(r => r.id).sort((a, b) => a - b)) === JSON.stringify(oldest), asked.length);
+    check('the course list, Today, the deck and a session count the same', agree(everyCount(), 20), everyCount());
+    check('no due date changed', JSON.stringify(dates()) === before);
+    check('new cards wait', cu.newCardsWait() && decks.deckCounts(pid).newRemaining === 0, decks.deckCounts(pid));
+    // Off from June 13: 20 a day on the 10th, 11th and 12th leave 20 of the 80 behind; all of them today leave none.
+    const plan = getSetting('catch_up', ''), slow = cu.waitingAfter('2026-06-13', '2026-06-14').cards;
+    cu.spreadReviews(1);
+    const fast = cu.waitingAfter('2026-06-13', '2026-06-14').cards;
+    check('days off soon: what the catch-up has not reached by then waits too', slow - fast === 20, [slow, fast]);
+    setSettingValue('catch_up', plan);
+    const one = db.prepare('SELECT * FROM flashcards WHERE id = ?');
+    const g = cu.reviewGate();
+    check('a card in hand is judged as the SQL judges it', pile.every(id => cu.passesGate(one.get(id), g) === asked.some(r => r.id === id)));
+}
+
+section('a day of it');
+{
+    const first = dueList().map(r => r.id);
+    for (const id of first.slice(0, 5)) reviewed(id, at(TODAY, 11), at('2026-06-25'));
+    check('five done: fifteen left, not twenty again', agree(everyCount(), 15), everyCount());
+    reviewed(first[5], at(TODAY, 11), at(TODAY, 11.9));
+    check('a card due again today stays open beside the share', dueList().some(r => r.id === first[5]) && cu.catchUpView().todayLeft === 14, [dueList().length, cu.catchUpView().todayLeft]);
+    reviewed(first[5], at(TODAY, 11), at('2026-06-25'));
+    for (const id of first.slice(6)) reviewed(id, at(TODAY, 11), at('2026-06-25'));
+    check('the share done: nothing more today', agree(everyCount(), 0) && cu.catchUpView().todayLeft === 0, everyCount());
+    check('do more today: another share', cu.moreToday() && agree(everyCount(), 20), everyCount());
+    const more = cu.catchUpView();
+    check('…the pace of the days after stays', more.todayLeft === 20 && cu.reviewGate().plan.perDay === 20, more);
+    cu.spreadReviews(1);
+    check('all today: all sixty are asked for', agree(everyCount(), 60) && cu.catchUpView().days === 1, everyCount());
+    check('…and new cards still wait', cu.newCardsWait());
+    cu.spreadReviews(6);
+    // 60 waiting and 20 done today: 80 over 6 days is 14 a day, all of today's done.
+    check('six days: 14 a day, today\'s already done', cu.reviewGate().plan.perDay === 14 && cu.catchUpView().todayLeft === 0, cu.reviewGate().plan);
+    const counts = new Map();
+    for (const day of cu.askedOn(7).values()) counts.set(day, (counts.get(day) ?? 0) + 1);
+    check('the forecast puts the rest on the days that will ask', counts.get(1) === 14 && counts.get(2) === 14 && counts.get(5) === 4 && !counts.get(0), [...counts]);
+}
+
+section('the days after');
+{
+    goTo('2026-06-11');
+    check('the next day asks for its own share', agree(everyCount(), 14), everyCount());
+    check('…and is not a first look any more', cu.catchUpView().begun === true);
+    const kept = getSetting('catch_up', '');
+    const look = cu.spreadPreview(3);
+    // 60 waiting, three days, nothing else due: 20 a day until the 13th.
+    check('a look at three days: 20 a day until June 13, nothing written', look.perDay === 20 && look.days === 3 && look.until === '2026-06-13' && getSetting('catch_up', '') === kept, look);
+    const plan = getSetting('catch_up', '');
+    goTo('2026-06-12');
+    check('one day missed does not start again', cu.reviewGate().plan?.from === TODAY && getSetting('catch_up', '') === plan, getSetting('catch_up', ''));
+    cu.spreadReviews(1);
+    for (const r of dueList()) reviewed(r.id, at('2026-06-12', 11), at('2026-06-28'));
+    check('nothing left: it is over, and new cards come again', cu.catchUpView() === null && !cu.newCardsWait() && decks.deckCounts(pid).newRemaining > 0, decks.deckCounts(pid));
+    goTo('2026-06-13');
+    check('…and it stays over', cu.catchUpView() === null && JSON.parse(getSetting('catch_up', '')).done === true);
+}
+
+section('a day off');
+{
+    // One card comes due inside the days off.
+    db.prepare('UPDATE flashcards SET next_review = ? WHERE id = ?').run(at('2026-06-13', 1), pile[0]);
+    check('one card owed before', agree(everyCount(), 1), everyCount());
+    const id = off.addDaysOff('2026-06-13', '2026-06-14', '2026-06-13');
+    check('nothing is asked for, no new cards', agree(everyCount(), 0) && cu.newCardsWait() && decks.deckCounts(pid).newRemaining === 0, everyCount());
+    check('the card keeps its date', db.prepare('SELECT next_review AS n FROM flashcards WHERE id = ?').get(pile[0]).n === at('2026-06-13', 1));
+    check('the forecast puts it on the first day back', cu.askedOn(7).get(pile[0]) === 2, cu.askedOn(7).get(pile[0]));
+    off.studyOnDayOff(id, '2026-06-13');
+    check('studying that day anyway: it is asked for', agree(everyCount(), 1), everyCount());
+    off.removeDaysOff(id, '2026-06-13');
+    check('two planned days with one card waiting start no catch-up', cu.catchUpView() === null);
+}
+
+section('two days off with a pile');
+{
+    goTo('2026-06-15');
+    reviewed(pile[0], at('2026-06-15', 10), at('2026-07-20'));
+    off.addDaysOff('2026-06-16', '2026-06-17', '2026-06-15');
+    for (let i = 1; i <= 40; i++) db.prepare('UPDATE flashcards SET next_review = ? WHERE id = ?').run(at('2026-06-17', i / 4), pile[i]);
+    const said = cu.waitingAfter('2026-06-16', '2026-06-17');
+    check('beforehand: about how many will wait, and from when', said?.back === '2026-06-18' && said.cards >= 40 && said.days === 2, said);
+    goTo('2026-06-18');
+    const view = cu.catchUpView();
+    check('back from planned days off, two are enough to share the pile', view?.total === 40 && view.days === 2 && view.todayLeft === 20, view);
+    check('no due date changed by it', db.prepare('SELECT next_review AS n FROM flashcards WHERE id = ?').get(pile[1]).n === at('2026-06-17', 1 / 4));
+    setSettingValue('days_off', '[]'); cu.spreadReviews(1);
+    for (const r of dueList()) reviewed(r.id, at('2026-06-18', 11), at('2026-08-20'));
+    check('…done', cu.catchUpView() === null);
+}
+
+// ===========================================================================
+section('the plan around days off');
+{
+    goTo(TODAY);
+    const ranges = [{ first: '2026-06-15', last: '2026-06-21' }];
+    check('a week off is seven study days fewer', countStudyDays('2026-06-10', '2026-06-30', [1, 2, 3, 4, 5, 6, 7], ranges) === 14);
+    check('…and only the ones the learner studies on', countStudyDays('2026-06-10', '2026-06-30', [1, 3], ranges) === countStudyDays('2026-06-10', '2026-06-30', [1, 3]) - 2);
+    check('no topic day is a day off', getValidStudyDates('2026-06-10', '2026-06-30', [1, 2, 3, 4, 5, 6, 7], ranges).every(d => d < '2026-06-15' || d > '2026-06-21'));
+    check('a stretch with nothing but days off keeps its days: the work goes somewhere', getValidStudyDates('2026-06-15', '2026-06-20', [1, 2, 3, 4, 5, 6, 7], ranges).length === 6);
+    const planned = () => { refreshTopicDates({ today: TODAY }); return db.prepare("SELECT scheduled_start AS s, scheduled_end AS e FROM plan_nodes WHERE project_id = ? AND parent_id IS NOT NULL").all(pid); };
+    const free = planned();
+    check('the topics have dates, some of them that week', free.length === 20 && free.some(r => r.e >= '2026-06-15' && r.e <= '2026-06-21'), free.slice(0, 3));
+    const id = off.addDaysOff('2026-06-15', '2026-06-21', TODAY);
+    const moved = planned();
+    check('days off set: none ends in them, none is lost', moved.length === 20 && moved.every(r => r.e && !(r.e >= '2026-06-15' && r.e <= '2026-06-21')), moved.map(r => r.e));
+    const left = buildTodayData({ decayDays: 14 }).projects.find(p => p.id === pid);
+    check('study days left leave them out', left.deadline.studyDaysLeft === 52 - 7, left.deadline);
+    off.removeDaysOff(id, TODAY);
+    check('taken out again: the old dates are back', JSON.stringify(planned()) === JSON.stringify(free));
+}
+
+section('the pace verdict');
+{
+    // Seven a week for eight weeks; 28 open, 28 days left: 7 a week is just enough.
+    const days = Array.from({ length: 56 }, (_, i) => plus(TODAY, -i - 1));
+    const pace = learnerPace(days, { since: plus(TODAY, -56), today: TODAY });
+    const judge = (daysOff) => judgeDate(pace, { open: 28, deadline: plus(TODAY, 28), today: TODAY, daysOff });
+    const week = [{ first: plus(TODAY, 7), last: plus(TODAY, 13) }];
+    check('without days off it is on pace at 7 a week', judge([]).band === 'on_pace' && judge([]).needed === 7, judge([]).needed);
+    check('a week off asks for 28 in three weeks, 9.33', judge(week).needed === 9.33 && judge(week).band !== 'on_pace', judge(week).needed);
+    const free = judge([]).ranges.recent, later = judge(week).ranges.recent;
+    check('the finish moves by that week', later.from === plus(free.from, free.from >= week[0].first ? 7 : 0) && later.to === plus(free.to, 7), [free, later]);
+    const away = days.filter(d => d < plus(TODAY, -7));
+    const quiet = learnerPace(away, { since: plus(TODAY, -56), today: TODAY });
+    const holiday = learnerPace(away, { since: plus(TODAY, -56), today: TODAY, daysOff: [{ first: plus(TODAY, -7), last: plus(TODAY, -1) }] });
+    check('a week of silence slows the pace, a week off does not', quiet.recent < 7 && Math.abs(holiday.recent - 7) < 1e-9, [quiet.recent, holiday.recent]);
+    check('…and is no quiet week', quiet.quietWeeks === 1 && holiday.quietWeeks === 0);
+    check('no days off: the same answer as before', JSON.stringify(learnerPace(days, { since: plus(TODAY, -56), today: TODAY, daysOff: [] })) === JSON.stringify(pace));
+    const target = (daysOff) => weeklyTarget({ open: 28, doneThisWeek: 0, deadline: '2026-07-06', weekStart: '2026-06-08', daysOff });
+    check('this week\'s goal: 7; none when all of it is off', target([]) === 7 && target([{ first: '2026-06-08', last: '2026-06-14' }]) === null, [target([]), target([{ first: '2026-06-08', last: '2026-06-14' }])]);
+}
+
+// ===========================================================================
+section('the routes');
+{
+    const app = (await import('../server/app.js')).createApp();
+    const server = createServer(app);
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const call = async (method, path, body) => {
+        const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', origin: base }, body: body === undefined ? undefined : JSON.stringify(body) });
+        return { status: r.status, body: await r.json().catch(() => null) };
+    };
+    const empty = await call('GET', '/api/breaks');
+    check('GET: nothing set, nothing to catch up', empty.status === 200 && empty.body.breaks.length === 0 && empty.body.current === null, empty.body);
+    const look = await call('GET', '/api/breaks/preview?first=2026-07-20&last=2026-08-05');
+    const e = look.body.effects?.find(x => x.projectId === pid);
+    check('preview: the course whose date is inside, and its last day of study before', look.status === 200 && e?.lastDay === '2026-07-19' && e.after > e.before && e.unit === 'topics', look.body);
+    check('…writes nothing', (await call('GET', '/api/breaks')).body.breaks.length === 0);
+    check('preview of wrong days: a refusal in words', (await call('GET', '/api/breaks/preview?first=2026-07-20&last=2026-07-01')).status === 400);
+    const none = await call('GET', `/api/breaks/preview?first=${TODAY}&last=2026-07-31`);
+    check('no study day left before the date: it does not fit', none.body.effects.find(x => x.projectId === pid)?.fits === false, none.body);
+    const added = await call('POST', '/api/breaks', { first: TODAY, last: '2026-06-12' });
+    check('POST adds them and answers with the plan', added.status === 200 && added.body.current?.first === TODAY && added.body.breaks.length === 1, added.body);
+    const twice = await call('POST', '/api/breaks', { first: '2026-06-12', last: '2026-06-13' });
+    check('an overlap is refused with its words', twice.status === 400 && !!twice.body.messageKey, twice.body);
+    const id = added.body.breaks[0].id;
+    check('study today: no longer resting, still in the list', (await call('POST', `/api/breaks/${id}/study`)).body.current === null);
+    check('DELETE takes them out; a second time is 404', (await call('DELETE', `/api/breaks/${id}`)).body.breaks.length === 0 && (await call('DELETE', `/api/breaks/${id}`)).status === 404);
+    check('spread wants a whole number of days', (await call('POST', '/api/breaks/spread', { days: 0 })).status === 400 && (await call('POST', '/api/breaks/spread', { days: '3' })).status === 400);
+    check('a look at a speed: nothing to catch up is null, no number is refused', (await call('GET', '/api/breaks/spread?days=3')).body === null && (await call('GET', '/api/breaks/spread?days=x')).status === 400 && (await call('GET', '/api/breaks/spread')).status === 400);
+    check('spread and more with nothing to catch up change nothing', (await call('POST', '/api/breaks/spread', { days: 3 })).body.catchUp === null && (await call('POST', '/api/breaks/more')).body.catchUp === null);
+    server.close();
+}
+
+section('the assistant and sync');
+{
+    const quiet = buildTodayBriefingContext({ decayDays: 14 });
+    check('nothing set: the snapshot says nothing of it', !('daysOff' in quiet) && !('catchingUp' in quiet));
+    off.addDaysOff('2026-06-20', '2026-06-22', TODAY);
+    check('days off are in the snapshot with their dates', JSON.stringify(buildTodayBriefingContext({ decayDays: 14 }).daysOff) === JSON.stringify([{ from: '2026-06-20', to: '2026-06-22' }]));
+    const prompt = JSON.stringify(AI_PROMPTS.assistant({}, 'hi'));
+    check('the assistant is taught both blocks', prompt.includes('```break') && prompt.includes('```catchup'), prompt.length);
+    const takes = (key, value) => { try { sync.SERVER_SETTING_CHECKS[key](value); return true; } catch { return false; } };
+    check('sync takes the two settings as this app writes them', takes('days_off', getSetting('days_off', '')) && takes('catch_up', getSetting('catch_up', '')), [getSetting('days_off', ''), getSetting('catch_up', '')]);
+    check('…and refuses anything else', !takes('days_off', '[{"id":1,"first":"x","last":"y"}]') && !takes('days_off', '{}') && !takes('catch_up', '{"perDay":-1}') && !takes('catch_up', 'null'));
+}
+
+console.log(`\ndays-off-gates: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -22,7 +22,8 @@ import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
-import { getNewPerDay } from './decks.js';
+import { getNewPerDay, reviewDue } from './decks.js';
+import { newCardsWait } from './catchUp.js';
 import { projectTeaches } from './nodeRole.js';
 import { IN_DAY, studyDay, studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
@@ -1138,7 +1139,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                p.name AS project_name, p.color AS project_color
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE f.next_review IS NOT NULL AND f.next_review <= ${NOW_ISO} AND ${NOT_PHOTO_CARD}
+        WHERE ${reviewDue('f')} AND ${NOT_PHOTO_CARD}
         ${dueWhere}
         ORDER BY f.next_review ASC, f.difficulty DESC
         LIMIT ?
@@ -1162,9 +1163,11 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // home feed and the project screen ration alike: the project's own setting,
     // else a default by origin (Anki's 20 for an import, the
     // `feed_new_per_project` dial for cards written here).
+    // None on a day off or while catching up (server/catchUp.js).
+    const newWait = newCardsWait({ now });
     const newBudgetFor = new Map();
     const newBudget = (pid) => {
-        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, getNewPerDay(pid));
+        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, newWait ? 0 : getNewPerDay(pid));
         return newBudgetFor.get(pid);
     };
     const candidates = focusIds.length ? db.prepare(`

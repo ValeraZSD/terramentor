@@ -1237,8 +1237,8 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             // Counted from its first day, as the first run counted it: what is
             // still to write is part of the same course.
             time: courseTime({
-                from: project.start_date, deadline: project.deadline,
-                studyDays: readStudyDays(project.study_days), perWeek: newCoursePace().perWeek,
+                ...newCoursePace(), from: project.start_date, deadline: project.deadline,
+                studyDays: readStudyDays(project.study_days),
             }),
             recordSources: sourceRecorder(src, documentIdOf),
             // The links of topics whose phases already exist; a stage that

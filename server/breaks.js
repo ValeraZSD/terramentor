@@ -1,0 +1,57 @@
+// What days off do to the dated courses, worked out before they are saved, and
+// the one answer every screen about days off and catching up reads.
+import db from './database.js';
+import { catchUpView, waitingAfter } from './catchUp.js';
+import { checkDaysOff, daysOffOn, storedDaysOff } from './daysOff.js';
+import { offRanges } from './daysOffModel.js';
+import { libraryPace, projectVerdict } from './pace.js';
+import { getValidStudyDates } from './scheduling.js';
+import { countStudyDays, readStudyDays } from './studyWeek.js';
+import { studyToday } from './studyDay.js';
+
+const shown = ({ id, first, last }) => ({ id, first, last });
+
+/** `BreaksData` (src/components/breaks/breakData.ts). */
+export function breaksView({ now = new Date() } = {}) {
+    const today = studyToday({ now: now.getTime() });
+    const current = daysOffOn(today);
+    return {
+        breaks: storedDaysOff().filter(b => b.last >= today).map(shown),
+        current: current && shown(current),
+        catchUp: catchUpView({ now }),
+    };
+}
+
+/**
+ * What `first` to `last` off would do, on top of the days off already set: each
+ * active course whose date is still ahead when they begin, and the cards that
+ * will be waiting after. Writes nothing.
+ */
+export function previewDaysOff(first, last, { now = new Date() } = {}) {
+    const today = studyToday({ now: now.getTime() });
+    checkDaysOff(first, last, today);
+    const before = offRanges(storedDaysOff());
+    const after = offRanges([...storedDaysOff(), { id: 0, first, last }]);
+    const library = libraryPace({ now: now.getTime() });
+    const courses = db.prepare(`
+        SELECT id, name, deadline, study_days FROM live_projects
+        WHERE COALESCE(status, 'active') = 'active' AND deadline IS NOT NULL AND deadline >= ? AND deadline >= ?
+        ORDER BY deadline, id
+    `).all(first, today);
+    const effects = [];
+    for (const c of courses) {
+        const was = projectVerdict(c.id, { now: now.getTime(), library, offers: false, daysOff: before });
+        const will = projectVerdict(c.id, { now: now.getTime(), library, offers: false, daysOff: after });
+        if (!was || !(will.open > 0)) continue;
+        const studyDays = readStudyDays(c.study_days);
+        const left = countStudyDays(today, c.deadline, studyDays, after);
+        const inside = after.some(r => r.first <= c.deadline && c.deadline <= r.last);
+        effects.push({
+            projectId: c.id, name: c.name, unit: will.unit, deadline: c.deadline,
+            before: was.needed, after: will.needed, best: will.best,
+            fits: left > 0 && will.band !== 'out_of_reach',
+            ...(inside && left > 0 ? { lastDay: getValidStudyDates(today, c.deadline, studyDays, after).at(-1) } : {}),
+        });
+    }
+    return { effects, waiting: waitingAfter(first, last, { now }) };
+}

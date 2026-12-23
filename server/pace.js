@@ -29,6 +29,7 @@ import { dayBounds, learnerTimeZone, localDate, mondayOf, studyToday } from './s
 import { OFFERS, RANGE_FROM_WEEKS, STRIP_BANDS, judgeDate, learnerPace, weeklyTarget } from './paceModel.js';
 import { courseTime } from './courseTime.js';
 import { readStudyDays } from './studyWeek.js';
+import { daysOffRanges } from './daysOff.js';
 
 const BURST_SECONDS = 2;
 // julianday() carries about a tenth of a millisecond of float error: two rows
@@ -172,14 +173,16 @@ export function learnerRecord({ timeZone = learnerTimeZone() } = {}) {
 export function libraryPace({ now = Date.now(), timeZone = learnerTimeZone() } = {}) {
     const today = studyToday({ now, timeZone });
     const s = statements();
+    const daysOff = daysOffRanges();
     let topics, cards;
     return {
         today,
+        daysOff,
         get topics() {
-            return topics ??= learnerPace(toDays(s.topicsClosed.all(), timeZone), { since: recordSince('topics', { timeZone }), today });
+            return topics ??= learnerPace(toDays(s.topicsClosed.all(), timeZone), { since: recordSince('topics', { timeZone }), today, daysOff });
         },
         get cards() {
-            return cards ??= learnerPace(toDays(s.cardsMet.all(), timeZone), { since: recordSince('cards', { timeZone }), today });
+            return cards ??= learnerPace(toDays(s.cardsMet.all(), timeZone), { since: recordSince('cards', { timeZone }), today, daysOff });
         },
     };
 }
@@ -189,7 +192,7 @@ export function libraryPace({ now = Date.now(), timeZone = learnerTimeZone() } =
  * learner's newest dated course (Monday to Friday before one), and their best
  * run of topics a week once there is a month of record, else null.
  *
- * @returns {{ today: string, studyDays: number[], perWeek: number|null }}
+ * @returns {{ today: string, studyDays: number[], perWeek: number|null, daysOff: { first: string, last: string }[] }}
  */
 export function newCoursePace(opts = {}) {
     const { today, topics } = libraryPace(opts);
@@ -197,14 +200,15 @@ export function newCoursePace(opts = {}) {
         today,
         studyDays: readStudyDays(statements().lastWeek.get()?.study_days),
         perWeek: topics.weeksOfData >= RANGE_FROM_WEEKS && topics.best > 0 ? topics.best : null,
+        daysOff: daysOffRanges().filter(r => r.last >= today),
     };
 }
 
 /** The time a course made today has until `deadline` (courseTime.js), or null without one. */
 export function newCourseTime(deadline) {
     if (!deadline) return null;
-    const { today, studyDays, perWeek } = newCoursePace();
-    return courseTime({ from: today, deadline, studyDays, perWeek });
+    const { today, ...pace } = newCoursePace();
+    return courseTime({ from: today, deadline, ...pace });
 }
 
 /**
@@ -224,8 +228,9 @@ function dateOwnership(project) {
  *   `library` lets a screen judging many courses read the record once.
  *   `offers: false` skips the placement probe behind the "check what you
  *   know" offer, for a reader that uses only the band (the feed).
+ *   `daysOff`: the days off to judge it with, for a preview of new ones.
  */
-export function projectVerdict(projectId, { now = Date.now(), timeZone = learnerTimeZone(), library = null, offers = true } = {}) {
+export function projectVerdict(projectId, { now = Date.now(), timeZone = learnerTimeZone(), library = null, offers = true, daysOff = null } = {}) {
     const s = statements();
     const project = s.project.get(projectId);
     if (!project?.deadline) return null;
@@ -238,6 +243,7 @@ export function projectVerdict(projectId, { now = Date.now(), timeZone = learner
         deadline: project.deadline,
         today: lib.today,
         unit: cards ? 'cards' : 'topics',
+        daysOff: daysOff ?? lib.daysOff ?? daysOffRanges(),
         otherCourses,
         ...dateOwnership(project),
     });
@@ -272,7 +278,7 @@ export function weekSoFar(projectId, verdict, { today = null, now = Date.now(), 
     const from = dayBounds(since, timeZone).start;
     const to = dayBounds(today, timeZone).end;
     const row = verdict.unit === 'cards' ? s.cardsMetIn.get(projectId, from, to) : s.topicsClosedIn.get(projectId, from, to);
-    const target = weeklyTarget({ open: verdict.open, doneThisWeek: row.c, deadline: verdict.deadline, weekStart: since });
+    const target = weeklyTarget({ open: verdict.open, doneThisWeek: row.c, deadline: verdict.deadline, weekStart: since, daysOff: daysOffRanges() });
     return { since, count: row.c, target };
 }
 

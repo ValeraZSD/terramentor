@@ -9,6 +9,8 @@ import {
     addDays, countStudyDays, daysBetween, formatDate, getISODay, isScheduleDate, MAX_SCHEDULE_DAYS, parseDate, readStudyDays,
 } from './studyWeek.js';
 
+import { daysOffRanges } from './daysOff.js';
+import { DAYS_OFF_SETTING, isDayOff } from './daysOffModel.js';
 export { countStudyDays, daysBetween, DEFAULT_STUDY_DAYS, isScheduleDate, MAX_SCHEDULE_DAYS, readStudyDays } from './studyWeek.js';
 
 const DEPTH_DISCOUNT_FACTOR = 0.85;
@@ -68,22 +70,25 @@ export function lockedDeadlineError(projectId, deadline, lock) {
 export function studyDayShare(startDate, endDate, todayStr, studyDays) {
     if (todayStr < startDate) return 0;
     if (todayStr >= endDate) return 1;
-    const total = countStudyDays(startDate, endDate, studyDays);
+    const off = daysOffRanges();
+    const total = countStudyDays(startDate, endDate, studyDays, off);
     if (total <= 0) {
         const span = daysBetween(startDate, endDate);
         return span > 0 ? Math.min(1, Math.max(0, daysBetween(startDate, todayStr) / span)) : 1;
     }
-    return countStudyDays(startDate, todayStr, studyDays) / total;
+    return countStudyDays(startDate, todayStr, studyDays, off) / total;
 }
 
 /**
  * Get all valid study dates between start and deadline.
  * studyDays is an array of ISO days: [1,2,3,4,5] = Mon-Fri
+ * The learner's days off are left out, unless they leave no day at all: work
+ * with nowhere to go stays on the plan, and the pace verdict says it is late.
  *
  * Throws on a window longer than MAX_SCHEDULE_DAYS: the routes refuse one
  * first, so reaching this with one means a stored row predates that check.
  */
-export function getValidStudyDates(startDate, endDate, studyDays) {
+export function getValidStudyDates(startDate, endDate, studyDays, off = daysOffRanges()) {
     const dates = [];
     const current = parseDate(startDate);
     const end = parseDate(endDate);
@@ -101,7 +106,8 @@ export function getValidStudyDates(startDate, endDate, studyDays) {
         current.setUTCDate(current.getUTCDate() + 1);
     }
 
-    return dates;
+    const open = off.length ? dates.filter(d => !isDayOff(d, off)) : dates;
+    return open.length ? open : dates;
 }
 
 /**
@@ -497,7 +503,7 @@ function cardTotals(projectId) {
 function allocateCardWindow(projectId, startDate, deadline, studyDays) {
     const windowError = scheduleWindowError(startDate, deadline);
     if (windowError) return { success: false, ...keyed(windowError) };
-    const validDays = countStudyDays(startDate, deadline, studyDays);
+    const validDays = countStudyDays(startDate, deadline, studyDays, daysOffRanges()) || countStudyDays(startDate, deadline, studyDays);
     if (validDays === 0) {
         return { success: false, ...keyed('No valid study days between start date and deadline.') };
     }
@@ -731,7 +737,7 @@ let paceInputsVersion = 0;
 
 // Every table `workOutPace` reads, through the topic dates, progress and the
 // course's shape: a write to any row moves the version. The settings it reads
-// are each course's "teaches" switch. TEMP triggers: this connection only.
+// are each course's "teaches" switch and the days off. TEMP triggers: this connection only.
 // Made at load, as topicDates.js does: made by a first call inside a
 // transaction, a rollback would take them away.
 db.function('pace_inputs_changed', { deterministic: false }, () => {
@@ -740,7 +746,7 @@ db.function('pace_inputs_changed', { deterministic: false }, () => {
 });
 {
     const tables = ['projects', 'nodes', 'flashcards', 'quizzes', 'node_mastery'];
-    const teach = (row) => `${row}.key LIKE '${TEACH_PREFIX}%'`;
+    const teach = (row) => `(${row}.key LIKE '${TEACH_PREFIX}%' OR ${row}.key = '${DAYS_OFF_SETTING}')`;
     db.exec([
         ...tables.flatMap(t => ['INSERT', 'UPDATE', 'DELETE'].map(op =>
             `CREATE TEMP TRIGGER IF NOT EXISTS pace_inputs_${t}_${op.toLowerCase()} AFTER ${op} ON ${t}
@@ -884,7 +890,7 @@ function workOutPace(projectId, todayStr, timeZone) {
     // Days behind are CALENDAR days of the window, which is what every screen
     // says. The same drift in STUDY days compares with "N study days left".
     const daysBehind = totalSpan > 0 ? Math.round((drift / 100) * totalSpan) : 0;
-    const studyDaysBehind = Math.max(0, Math.round((drift / 100) * countStudyDays(startDate, deadline, readStudyDays(project.study_days))));
+    const studyDaysBehind = Math.max(0, Math.round((drift / 100) * countStudyDays(startDate, deadline, readStudyDays(project.study_days), daysOffRanges())));
 
     // Thresholds are also capped in absolute days: a small percentage on a long
     // plan is many real days, so long projects use the tighter of the two.

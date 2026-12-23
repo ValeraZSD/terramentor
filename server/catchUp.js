@@ -1,0 +1,320 @@
+// Which of the cards owed are asked for today.
+//
+// A card's due date is never moved. After days away the pile is shared out: each
+// day asks for the oldest `perDay` cards owed, and the rest wait their turn. On
+// a day off nothing is asked for. Every "due" in the app reads this gate through
+// `reviewDue` / `isDueNow` (server/decks.js), so a badge, a course page and a
+// session always count the same cards.
+//
+// The plan is one library setting (`CatchUpPlan`, server/daysOffModel.js),
+// started by itself on the first look at a day after an absence. New cards wait
+// until it is done.
+import db, { NOW_ISO } from './database.js';
+import { daysOffOn, daysOffRanges, storedDaysOff } from './daysOff.js';
+import {
+    CATCH_UP_SETTING, HORIZON, isCatchUpPlan, isDayOff, isPile, lastDay, LEAST_USUAL, LONGEST_CATCH_UP, MISSED_DAYS, perDayFor, spanOf, speeds, studyDaysIn, suggestedDays,
+} from './daysOffModel.js';
+import { getSetting, setSettingValue } from './settingsStore.js';
+import { statementCache } from './statements.js';
+import { dayBounds, IN_DAY, learnerTimeZone, localDate, studyDay } from './studyDay.js';
+import { addDays, daysBetween } from './studyWeek.js';
+
+/** How far back the learner's usual day of reviews is read. */
+const USUAL_FROM_DAYS = 60;
+
+const stmt = statementCache();
+const ACTIVE_CARDS = `live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+    JOIN live_projects p ON p.id = n.project_id AND COALESCE(p.status, 'active') = 'active'`;
+// A review done in this app goes through FSRS and writes `stability`; an import
+// stamps `last_reviewed` without it.
+// A function: `IN_DAY` may not be there yet while the app loads.
+const doneToday = () => `(f.stability IS NOT NULL AND ${IN_DAY('f.last_reviewed')})`;
+
+function readPlan() {
+    try {
+        const plan = JSON.parse(getSetting(CATCH_UP_SETTING, '') || 'null');
+        return isCatchUpPlan(plan) ? plan : null;
+    } catch { return null; }
+}
+const savePlan = (plan) => setSettingValue(CATCH_UP_SETTING, JSON.stringify(plan));
+
+/** Cards owed and not reviewed yet today, across every active course. */
+const waitingNow = (nowIso, day) => stmt(`
+    SELECT COUNT(*) AS c FROM ${ACTIVE_CARDS}
+    WHERE f.next_review IS NOT NULL AND f.next_review <= ? AND NOT ${doneToday()}
+`).get(nowIso, day.start, day.end).c;
+
+/** Reviews done today, each card once. A card met today for the first time is not one. */
+const reviewedOn = (day) => stmt(`
+    SELECT COUNT(*) AS c FROM ${ACTIVE_CARDS}
+    WHERE ${doneToday()} AND NOT EXISTS (
+        SELECT 1 FROM review_log r
+        WHERE r.card_id = f.id AND r.source = 'app' AND r.state_before = 0 AND ${IN_DAY('r.reviewed_at')})
+`).get(day.start, day.end, day.start, day.end).c;
+
+/** The last day before `day` on which anything was studied, or null. */
+function lastStudied(day) {
+    const at = stmt(`
+        SELECT MAX(jd) AS jd FROM (
+            SELECT MAX(julianday(reviewed_at)) AS jd FROM review_log WHERE source = 'app' AND julianday(reviewed_at) < julianday(@start)
+            UNION ALL SELECT MAX(julianday(created_at)) FROM mastery_evidence WHERE julianday(created_at) < julianday(@start)
+            UNION ALL SELECT MAX(julianday(consumed_at)) FROM feed_items WHERE status = 'consumed' AND julianday(consumed_at) < julianday(@start))
+    `).get({ start: day.start }).jd;
+    return at == null ? null : localDate(Math.round((at - 2440587.5) * 86_400_000), day.timeZone);
+}
+
+/** Reviews on an ordinary day of study, from the weeks before `date`. */
+function usualReviews(date, timeZone) {
+    const to = dayBounds(date, timeZone).end;
+    const from = dayBounds(addDays(date, -USUAL_FROM_DAYS), timeZone).start;
+    const r = stmt(`
+        SELECT COUNT(DISTINCT card_id || '|' || date(reviewed_at)) AS cards, COUNT(DISTINCT date(reviewed_at)) AS days
+        FROM review_log
+        WHERE source = 'app' AND COALESCE(state_before, 1) > 0 AND julianday(reviewed_at) >= julianday(?) AND julianday(reviewed_at) < julianday(?)
+    `).get(from, to);
+    return Math.max(LEAST_USUAL, r.days ? r.cards / r.days : 0);
+}
+
+/** How many cards come due on each day a catch-up can reach; index 0 is what is left of today. */
+function comingDue(nowIso, day, off) {
+    const days = Math.min(HORIZON, Math.max(LONGEST_CATCH_UP * 2, spanOf(LONGEST_CATCH_UP, off)));
+    const out = new Array(days).fill(0);
+    let end = dayBounds(addDays(day.date, days - 1), day.timeZone).end;
+    for (const { at, c } of stmt(`
+        SELECT substr(f.next_review, 1, 16) AS at, COUNT(*) AS c FROM ${ACTIVE_CARDS}
+        WHERE f.next_review > ? AND f.next_review < ? GROUP BY at
+    `).all(nowIso, end)) {
+        const k = daysBetween(day.date, localDate(Date.parse(`${at}:00Z`), day.timeZone));
+        if (k >= 0 && k < days) out[k] += c;
+    }
+    return out;
+}
+
+/**
+ * Start, renew or leave the plan, once a day: after three days or more without
+ * study, or once planned days off are over, when more is waiting than one
+ * sitting holds. The same absence never starts a second one, and a plan nobody
+ * has begun follows the pile as it grows.
+ */
+function startPlan(plan, nowIso, day) {
+    const last = lastStudied(day);
+    if (!last) return plan;
+    const today = day.date;
+    if (plan && last >= plan.from && daysBetween(last, today) - 1 < MISSED_DAYS && !endedDaysOff(last, today)) return plan;
+    if (plan && last < plan.from && (plan.from === today || (plan.chosen && daysBetween(plan.from, today) <= MISSED_DAYS))) return plan;
+    if (daysBetween(last, today) - 1 < MISSED_DAYS && !endedDaysOff(last, today)) return plan;
+    const owed = waitingNow(nowIso, day) + reviewedOn(day);
+    const usual = usualReviews(last, day.timeZone);
+    if (!isPile(owed, usual)) return plan && !plan.done ? { ...plan, done: true } : plan;
+    const off = offFrom(today);
+    return { gap: last, from: today, perDay: perDayFor(spanOf(suggestedDays(owed, usual), off), owed, comingDue(nowIso, day, off), off) };
+}
+const endedDaysOff = (last, today) => storedDaysOff().some(b => b.last > last && b.last < today);
+const offFrom = (today) => { const ranges = daysOffRanges(); return (k) => ranges.length > 0 && isDayOff(addDays(today, k), ranges); };
+
+let startedFor = null;
+let kept = null;
+const totalChanges = () => stmt('SELECT total_changes() AS c').get().c;
+
+/**
+ * The gate as it stands: `off` on a day off (nothing is asked for), `cut` the
+ * last card today asks for (null: no limit), `plan` while catching up.
+ * Kept until the library changes; a library with neither costs two settings reads.
+ */
+export function reviewGate({ now = new Date() } = {}) {
+    const timeZone = learnerTimeZone();
+    const day = studyDay({ now: now.getTime(), timeZone });
+    const version = `${day.date}|${timeZone}|${db.pragma('data_version', { simple: true })}`;
+    if (kept && kept.version === version && kept.changes === totalChanges()) return kept.gate;
+    const nowIso = now.toISOString();
+    const off = daysOffOn(day.date) != null;
+    let plan = readPlan();
+    let left = null;
+    if (!off && !db.inTransaction) {
+        if (startedFor !== version) {
+            const next = startPlan(plan, nowIso, day);
+            if (next !== plan) savePlan(plan = next);
+            startedFor = version;
+        }
+        if (plan && !plan.done && (left = waitingNow(nowIso, day)) === 0) savePlan(plan = { ...plan, done: true });
+    }
+    const active = plan && !plan.done ? plan : null;
+    const gate = { day, off, plan: active, cut: null, left: 0, waiting: 0, done: 0 };
+    if (active && !off) {
+        gate.waiting = left ?? waitingNow(nowIso, day);
+        gate.done = reviewedOn(day);
+        gate.left = gate.waiting;
+        if (active.perDay != null) {
+            const shares = 1 + (active.more?.day === day.date ? active.more.shares : 0);
+            const room = Math.max(0, active.perDay * shares - gate.done);
+            if (room < gate.waiting) {
+                gate.left = room;
+                gate.cut = room === 0 ? { at: '', id: 0 } : stmt(`
+                    SELECT f.next_review AS at, f.id FROM ${ACTIVE_CARDS}
+                    WHERE f.next_review IS NOT NULL AND f.next_review <= ? AND NOT ${doneToday()}
+                    ORDER BY f.next_review, f.id LIMIT 1 OFFSET ?
+                `).get(nowIso, day.start, day.end, room - 1);
+            }
+        }
+    }
+    kept = db.inTransaction ? null : { version, changes: totalChanges(), gate };
+    return gate;
+}
+
+/** Do new cards wait? On a day off, and until a catch-up is done. */
+export const newCardsWait = (opts) => { const g = reviewGate(opts); return g.off || g.plan != null; };
+
+const quoted = (text) => String(text).split("'").join("''");
+
+/**
+ * SQL: is this card's review asked for now? `reviewDue` in decks.js is the name
+ * the app uses. Built when the query is, never at load: the gate moves.
+ */
+export function dueSql(alias) {
+    const due = `${alias}.next_review IS NOT NULL AND ${alias}.next_review <= ${NOW_ISO}`;
+    const { off, cut, day } = reviewGate();
+    if (off) return `(${due} AND 0)`;
+    if (!cut) return `(${due})`;
+    return `(${due} AND (${alias}.next_review < '${quoted(cut.at)}' OR (${alias}.next_review = '${quoted(cut.at)}' AND ${alias}.id <= ${Number(cut.id)})
+        OR (${alias}.stability IS NOT NULL AND julianday(${alias}.last_reviewed) >= julianday('${day.start}') AND julianday(${alias}.last_reviewed) < julianday('${day.end}'))))`;
+}
+
+/** The same for a card in hand. `gate` is read once by a caller with many. */
+export function passesGate(card, gate) {
+    if (gate.off) return false;
+    const { cut, day } = gate;
+    if (!cut || card.next_review < cut.at || (card.next_review === cut.at && card.id <= cut.id)) return true;
+    if (card.stability == null || !card.last_reviewed) return false;
+    const raw = String(card.last_reviewed);
+    const at = Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(raw) ? raw : `${raw.replace(' ', 'T')}Z`);
+    return at >= day.startMs && at < day.endMs;
+}
+
+/**
+ * The day (0 is today) each card owed or coming due is asked for, over the next
+ * `days` days, or null when nothing holds a card back in them. For a forecast.
+ */
+export function askedOn(days, { now = new Date() } = {}) {
+    const gate = reviewGate({ now });
+    const off = offFrom(gate.day.date);
+    const anyOff = Array.from({ length: days }, (_, k) => k).some(off);
+    if (!gate.plan && !anyOff) return null;
+    const end = dayBounds(addDays(gate.day.date, days - 1), gate.day.timeZone).end;
+    const rows = stmt(`
+        SELECT f.id, f.next_review AS at, ${doneToday()} AS again FROM ${ACTIVE_CARDS}
+        WHERE f.next_review IS NOT NULL AND f.next_review < ? AND f.review_count > 0 ORDER BY f.next_review, f.id
+    `).all(gate.day.start, gate.day.end, end);
+    const usual = usualReviews(gate.plan?.gap ?? gate.day.date, gate.day.timeZone);
+    const out = new Map();
+    const queue = [];
+    let next = 0, cap = gate.plan?.perDay ?? Infinity;
+    for (let k = 0; k < days; k++) {
+        const until = dayBounds(addDays(gate.day.date, k), gate.day.timeZone).end;
+        while (next < rows.length && rows[next].at < until) {
+            const r = rows[next++];
+            if (k === 0 && r.again && !off(0)) out.set(r.id, 0);
+            else queue.push(r.id);
+        }
+        if (off(k)) { if (cap === Infinity) cap = 0; continue; }
+        // The first day back: the pile is shared out as it will be then.
+        if (cap === 0) cap = isPile(queue.length, usual) ? Math.ceil(queue.length / suggestedDays(queue.length, usual)) + Math.ceil(usual / 2) : Infinity;
+        const room = k === 0 && gate.plan?.perDay != null ? gate.left : cap;
+        for (const id of queue.splice(0, room)) out.set(id, k);
+        if (queue.length === 0) cap = Infinity;
+    }
+    for (const id of queue) out.set(id, days);
+    return out;
+}
+
+/** The plan as Today draws it (`CatchUp`, src/components/breaks/breakData.ts), or null. */
+export function catchUpView({ now = new Date() } = {}) {
+    const gate = reviewGate({ now });
+    if (!gate.plan || gate.off) return null;
+    const today = gate.day.date;
+    const owed = gate.waiting + gate.done;
+    const off = offFrom(today);
+    const coming = comingDue(now.toISOString(), gate.day, off);
+    const { options, current } = speeds({
+        owed, coming, usual: usualReviews(gate.plan.gap, gate.day.timeZone), current: gate.plan.perDay, off,
+    });
+    return {
+        total: gate.waiting,
+        begun: (lastStudied(gate.day) ?? '') > gate.plan.gap,
+        days: current,
+        options: options.map(o => ({
+            days: o.days, studyDays: studyDaysIn(o.days, off), perDay: o.perDay, until: addDays(today, o.last),
+            coming: coming.slice(1, o.last + 1).reduce((a, b) => a + b, 0),
+        })),
+        todayLeft: gate.left,
+    };
+}
+
+/** What catching up in `days` days would ask, written nowhere. Null when nothing is being caught up. */
+export function spreadPreview(days, { now = new Date() } = {}) {
+    const gate = reviewGate({ now });
+    if (!gate.plan || gate.off) return null;
+    const today = gate.day.date;
+    const owed = gate.waiting + gate.done;
+    if (days <= 1) return { days: 1, studyDays: 1, perDay: gate.waiting, until: today, coming: 0 };
+    const off = offFrom(today);
+    const coming = comingDue(now.toISOString(), gate.day, off);
+    const perDay = perDayFor(days, owed, coming, off);
+    const last = lastDay(perDay, owed, coming, off);
+    return { days: last + 1, studyDays: studyDaysIn(last + 1, off), perDay, until: addDays(today, last), coming: coming.slice(1, last + 1).reduce((a, b) => a + b, 0) };
+}
+
+/** Share the pile out over `days` days from today, days off among them; 1 is all of it today. False when nothing is being caught up. */
+export function spreadReviews(days, { now = new Date() } = {}) {
+    const gate = reviewGate({ now });
+    if (!gate.plan || gate.off) return false;
+    const n = Math.min(HORIZON, Math.max(1, Math.trunc(days)));
+    const off = offFrom(gate.day.date);
+    savePlan({
+        gap: gate.plan.gap, from: gate.day.date, chosen: true,
+        perDay: n === 1 ? null : perDayFor(n, gate.waiting + gate.done, comingDue(now.toISOString(), gate.day, off), off),
+    });
+    return true;
+}
+
+/** Another day's share, today: the days after stay as they are, and the end comes sooner. */
+export function moreToday({ now = new Date() } = {}) {
+    const gate = reviewGate({ now });
+    if (!gate.plan || gate.off || gate.plan.perDay == null) return false;
+    const today = gate.day.date;
+    const shares = (gate.plan.more?.day === today ? gate.plan.more.shares : 0) + 1;
+    savePlan({ ...gate.plan, more: { day: today, shares } });
+    return true;
+}
+
+/** Of a pile being caught up, what is still waiting when `first` comes: a slow plan is not done by then. */
+function leftOver(first, now) {
+    const gate = reviewGate({ now });
+    if (gate.plan?.perDay == null || gate.off) return 0;
+    const today = gate.day.date;
+    const off = offFrom(today);
+    const coming = comingDue(now.toISOString(), gate.day, off);
+    let left = gate.waiting - gate.left;
+    for (let k = 1; k < daysBetween(today, first); k++) {
+        left += coming[k] ?? 0;
+        if (!off(k)) left = Math.max(0, left - gate.plan.perDay);
+    }
+    return left;
+}
+
+/** The cards that will be waiting on the first day back from these days off. About: some of them are reviewed again before. */
+export function waitingAfter(first, last, { now = new Date() } = {}) {
+    const day = studyDay({ now: now.getTime() });
+    const from = first > day.date ? dayBounds(first, day.timeZone).start : null;
+    const back = dayBounds(addDays(last, 1), day.timeZone);
+    const inside = stmt(`SELECT COUNT(*) AS c FROM ${ACTIVE_CARDS} WHERE f.next_review < ? AND f.next_review >= ?`).get(back.end, from ?? '').c;
+    // Reviewed before the days off begin, and coming round again inside them: the
+    // share of its next interval, about twice the last one, that they cover.
+    const again = from == null ? 0 : stmt(`
+        SELECT COALESCE(SUM(MIN(1.0, ? / MAX(1.0, 2.0 * COALESCE(f.last_interval, 0)))), 0) AS c FROM ${ACTIVE_CARDS}
+        WHERE f.next_review < ? AND f.review_count > 0
+    `).get(daysBetween(first, last) + 2, from).c;
+    const cards = Math.round(inside + again + (from == null ? 0 : leftOver(first, now)));
+    if (!cards) return null;
+    const usual = usualReviews(day.date, day.timeZone);
+    return { back: back.date, cards, days: isPile(cards, usual) ? suggestedDays(cards, usual) : 1 };
+}
