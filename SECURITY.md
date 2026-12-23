@@ -1221,8 +1221,8 @@ you set it up and under every message box while it is on.
     how you are scheduled, measured or taught, to the AI switch, to whether answers may use the
     web, or to the activity log.
   - **Never:** passwords, keys, pairing, devices, network settings, sync with your account, AI
-    connections and which model is used, the screen teacher and its session records, updates,
-    import, export and restore. It says where they are and gives you the button.
+    connections and which model is used, the screen teacher and its session records, talking with
+    the tutor and its cost limit, updates, import, export and restore. It says where they are and gives you the button.
 
   Every value is judged by the server under the rules your own edits pass, and compared with
   what is stored at that moment: a press on a change that no longer fits writes nothing and shows
