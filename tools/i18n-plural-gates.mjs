@@ -168,16 +168,16 @@ const SAME_BY_DESIGN = {
 // {{bank}}"), or that avoids agreement with a colon ("выполнено дел: 3"),
 // reads the same for every count by construction.
 const SAME_SINCE_PLURAL_SWEEP = {
-    de: ['({{length}} chars)', '{{charCount}} characters generated', '{{chars}} chars', '{{length}} chars',
-        '{{resourceCount}} links', '{{thinkingChars}} characters', '{{times}} times', '{{totalResources}} links',
-        '{{width}} × {{height}} pixels', 'Building widget…', 'Designing the widget…', 'Drawing…', 'Generating…',
-        'Planning the scene…', 'Reasoning…', 'The model reasoned for', 'It moved on {{count}} times',
+    de: [
+        '{{resourceCount}} links', '{{times}} times', '{{totalResources}} links',
+        '{{width}} × {{height}} pixels',
+        'It moved on {{count}} times',
         // The server's refusals (2026-11-21): "Zeichen" again.
         'At most {{count}} characters', 'New password must be at least', 'Password must be at least',
         // The 2026-12 read: "Kapitel", "Vorkommen" and "Zeichen" do not inflect; "-mal" is an adverb.
         '{{count}} chapters', '{{count}} occurrences', 'Longer than {{count}} characters', 'Read it first ({{fmt}} characters)',
         'listed documents {{count}} times', 'looked through your past answers {{count}} times'],
-    fr: ['({{length}} chars)', '{{chars}} chars', '{{rows}} of {{max}} events', '{{times}} times',
+    fr: ['{{rows}} of {{max}} events', '{{times}} times',
         'Writing search words for {{count}} courses',
         // "mois" is the same word in the plural.
         '{{count}} months',
@@ -192,9 +192,9 @@ const SAME_SINCE_PLURAL_SWEEP = {
     pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read',
         // "{{times}}× standardowej prędkości": the sign, not a counted noun.
         '{{times}} times the standard speed'],
-    ru: ['({{length}} chars)', '{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
-        'A sitting of {{n}}', 'Building widget…', 'Busiest day', 'Designing the widget…', 'Drawing…', 'Generating…',
-        'Planning the scene…', 'You reviewed all {{length}} flashcards'],
+    ru: ['{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
+        'A sitting of {{n}}', 'Busiest day',
+        'You reviewed all {{length}} flashcards'],
     uk: ['{{date}}: {{done}} things done', '{{length}} questions', '{{resourceCount}} links', '{{round}}% recalled over',
         '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
         'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews',
