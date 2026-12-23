@@ -83,7 +83,12 @@ function useSteadyPicture(face: HTMLElement | null, img: HTMLImageElement | null
             const over = face.offsetHeight - h;
             const whole = fitPictureHeight(full, over);
             const peek = Math.min(noteHeight, 40);
-            const height = whole >= full * 0.7 ? whole : fitPictureHeight(full, over - noteHeight + peek);
+            let height = whole >= full * 0.7 ? whole : fitPictureHeight(full, over - noteHeight + peek);
+            // Large text on a small screen: the button goes under the edge too, its top half in sight.
+            if (height < full * 0.6) {
+                const below = face.offsetHeight - (box.offsetTop - face.offsetTop) - box.offsetHeight;
+                height = fitPictureHeight(full, over - below + Math.min(below, 32));
+            }
             if (height < full) img.style.maxHeight = `${height}px`;
         };
         fit();

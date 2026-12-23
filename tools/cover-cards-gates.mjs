@@ -18,13 +18,16 @@
 //      card whose question is a picture, or the covered part's name;
 //   5. a course file carries the picture, the covers and the credit, and a file
 //      without the picture never adds a card that asks nothing nor removes one;
-//   6. a card travels in sync with its covers.
+//   6. a card travels in sync with its covers;
+//   7. the page's own moves (src/utils/covers.ts): a cover stops at the
+//      picture's edge, an outline goes with its box, one picture is one row.
 
 import { mkdtempSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createCanvas } from '@napi-rs/canvas';
+import { bundleTs } from './lib/bundleTs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'cover-cards-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -300,6 +303,26 @@ section('deleting the whole picture');
     const bin = (await call('GET', '/api/deleted')).body.items.filter(i => i.table === 'flashcards').map(i => i.id);
     ok('…each to Recently deleted', ids.every(id => bin.includes(id)), bin);
     ok('one brought back alone is a whole card', (await call('POST', `/api/deleted/flashcards/${ids[1]}/restore`)).status === 200 && (await call('GET', `/api/covered-pictures/${ids[1]}`)).body.cards.length === 1);
+}
+
+// ---------------------------------------------------------------------------
+section('the page: moving, stretching, listing');
+{
+    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'cardRows', 'nameFits'] });
+    if (page) {
+        const near = (a, b) => JSON.stringify(a.flat().map(v => Math.round(v * 1e6))) === JSON.stringify(b.flat().map(v => Math.round(v * 1e6)));
+        const box = { n: 1, kind: 'box', at: [0.6, 0.1, 0.9, 0.2], name: 'Aorta' };
+        const moved = page.moveCover(box, 0.5, -0.5);
+        ok('a cover pushed past the corner stops at it, its size kept', near(moved.at, [0.7, 0, 1, 0.1]) && moved.name === 'Aorta', moved);
+        const poly = { n: 2, kind: 'polygon', at: [0.2, 0.2, 0.4, 0.6], points: [[0.2, 0.2], [0.4, 0.2], [0.3, 0.6]] };
+        ok('an outline moves with its box', near(page.moveCover(poly, 0.1, 0.1).points, [[0.3, 0.3], [0.5, 0.3], [0.4, 0.7]]));
+        const wide = page.fitCover(poly, [0.6, 0.6, 0.2, 0.2]);
+        ok('…stretches with it, also when a corner is dragged past the other', near(wide.at, [0.2, 0.2, 0.6, 0.6]) && near(wide.points, [[0.2, 0.2], [0.6, 0.2], [0.4, 0.6]]), wide);
+        same('two covers with one number are one part, named by either', page.coverParts([{ n: 3, at: [] }, { n: 1, at: [], name: 'a' }, { n: 3, at: [], name: 'b' }]), [{ n: 3, name: 'b' }, { n: 1, name: 'a' }]);
+        const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
+        same('a picture is one row, where its first card stood', page.cardRows([c1, plain, other, c2]).map(r => [r.card.id, r.picture?.map(c => c.id) ?? null]), [[1, [1, 2]], [9, null], [3, [3]]]);
+        same('a name is written on a cover only where it fits', [page.nameFits('Aorta', 60, 16), page.nameFits('Aorta', 30, 16), page.nameFits('Left common carotid', 60, 30), page.nameFits('Left common carotid', 60, 50), page.nameFits('', 60, 60)], [true, false, false, true, false]);
+    }
 }
 
 server.close();

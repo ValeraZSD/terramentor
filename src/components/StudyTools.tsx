@@ -97,7 +97,7 @@ function PictureRowText({ cards }: { cards: Flashcard[] }) {
             )}
             <div className="min-w-0">
                 <p dir="auto" className="line-clamp-2 break-words text-help font-medium text-strong">{cards[0].front.trim() || count}</p>
-                {cards[0].front.trim() && <p className="mt-1 text-help text-muted">{count}</p>}
+                {cards[0].front.trim() && <p className="mt-1 text-help text-muted">{t("{{count}} cards", { count: cards.length })}</p>}
                 {names && <p dir="auto" className="mt-1 line-clamp-1 break-words text-help text-muted">{names}</p>}
             </div>
         </div>

@@ -100,6 +100,8 @@ is drawn, and a variable declared on `:root` would have kept the app's colour.
 Marks drawn on a photo are the one thing no theme changes: the photo is the
 same in all of them. They take `--photo-mark` (the yellow line), `--photo-mark-dark`
 (its rim and the label's chip) and `--photo-mark-text`, set once in `index.css`.
+A cover on a picture card is the same: the part asked for is `--photo-mark` with a
+"?" in the dark rim, the others are the pale `--cover` with a `--cover-edge` line.
 
 The gate measures, in all 68 themes (2 modes x 17 tints x "More contrast"):
 every text tier on each background it is drawn on, each status colour on
