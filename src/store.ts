@@ -1808,10 +1808,13 @@ export const useStore = create<AppState>((set, get) => ({
         // field), so it decides here too — the next call finds the project just
         // as finished as it was.
         if (get().completion) return;
-        if (!canReloadNow()) { set({ completionPending: projectId }); return; }
+        // One that waits already keeps its place; `useFinishedProjects` asks
+        // about the others after it.
+        const waitItsTurn = () => set({ completionPending: get().completionPending ?? projectId });
+        if (!canReloadNow()) { waitItsTurn(); return; }
         // Cleared before the answer, not after: whatever the server says, this
         // project has had its turn and the retry timer must stop.
-        set({ completionPending: null });
+        if (get().completionPending === projectId) set({ completionPending: null });
         try {
             const data = await api.getProjectCompletion(projectId);
             if (!data.complete || data.celebrated) return;
@@ -1822,7 +1825,7 @@ export const useStore = create<AppState>((set, get) => ({
             // ending can have opened since the question. Then it waits its turn.
             const open = get().completion;
             if (open?.project.id === projectId) return;
-            if (open || !canReloadNow()) { set({ completionPending: projectId }); return; }
+            if (open || !canReloadNow()) { waitItsTurn(); return; }
             set({ completion: data });
         } catch { /* a summary that cannot be fetched is not an error worth a toast */ }
     },

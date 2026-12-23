@@ -11,7 +11,9 @@ import { useStore } from '../store';
  * comparison per project over a list the app already has in hand. The float
  * is only a TRIGGER: `complete` is decided exactly, on the server.
  *
- * One at a time, and each one asked about ONCE. Taking only the first
+ * One at a time, and each one asked about ONCE per progress it stands at: a
+ * large deck one card short is already close enough to ask about, and its last
+ * card makes it a new question. Taking only the first
  * candidate would be wrong: a finished project that is dismissed but left
  * in Active stays first in that list forever, so a second project
  * finishing behind it would never get its screen at all. A project that drops
@@ -19,11 +21,11 @@ import { useStore } from '../store';
  */
 export function useFinishedProjects(): void {
     const projects = useStore(s => s.projects);
-    const askedAbout = useRef(new Set<number>());
+    const askedAbout = useRef(new Map<number, number>());
     const candidates = projects
         .filter(p => (p.status ?? 'active') === 'active' && (p.progress_fraction ?? 0) >= 0.999)
-        .map(p => p.id);
-    const candidateKey = candidates.join(',');
+        .map(p => ({ id: p.id, at: p.progress_fraction ?? 0 }));
+    const candidateKey = candidates.map(c => `${c.id}:${c.at}`).join(',');
     const completionOpen = useStore(s => s.completion != null);
     const completionPending = useStore(s => s.completionPending);
 
@@ -47,10 +49,10 @@ export function useFinishedProjects(): void {
         // Asking while one is on screen, put off or on its way would waste the
         // answer; the effect runs again when that is over, and picks up the next.
         if (completionOpen || completionPending != null || asking.current) return;
-        const next = candidates.find(id => !askedAbout.current.has(id));
-        if (next == null) return;
-        askedAbout.current.add(next);
-        ask(next);
+        const next = candidates.find(c => askedAbout.current.get(c.id) !== c.at);
+        if (!next) return;
+        askedAbout.current.set(next.id, next.at);
+        ask(next.id);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [candidateKey, completionOpen, completionPending, turn]);
 

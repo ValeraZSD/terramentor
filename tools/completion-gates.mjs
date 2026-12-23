@@ -44,6 +44,8 @@ const {
     bucketActivity, bucketSizeFor, activitySpan, MAX_BUCKETS, MIN_BUCKETS,
 } = await import(S + 'completion.js');
 
+const { loadProjectSummaries } = await import(S + 'projectSummary.js');
+
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
     if (cond) { pass++; } else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
@@ -255,6 +257,17 @@ section('seen once, and offered again if it is finished again');
     const second = projectCompletion(again);
     check('finishing it again is a fresh ending', second.complete === true && second.celebrated === false);
     check('the first topic is still counted', second.work.topics.completed === 2, String(a));
+
+    // The app lists its courses all the time and reads the summary of an
+    // unfinished one never, so the list has to notice it too.
+    markCelebrated(again);
+    loadProjectSummaries();
+    check('listing a finished course keeps it as shown', celebratedProjects().has(again));
+    const more = mkNode(again, 'one more chapter');
+    loadProjectSummaries();
+    check('listing it with new work in it forgets that', !celebratedProjects().has(again));
+    db.prepare("UPDATE nodes SET status = 'completed', completed_at = '2026-08-01T09:00:00Z' WHERE id = ?").run(more);
+    check('…so the next ending is shown', projectCompletion(again).complete === true && projectCompletion(again).celebrated === false);
 }
 
 /* ── the chart's arithmetic ──────────────────────────────────────────────── */
@@ -672,7 +685,34 @@ section('the screen');
             await until(() => shown() === 1);
             eq('a course opened up again and finished again is offered again', shown(), 1);
         });
-        await run([], [], async ({ state, shown, close }) => {
+        await run([project(1, 0.999)], [], async ({ state, shown, set }) => {
+            // 999 cards of 1000 rounds up to finished here, never on the server.
+            const finished = state.answer;
+            state.answer = (id) => ({ ...finished(id), complete: false });
+            await until(() => state.asked.length === 1);
+            eq('a large deck one card short shows nothing', shown(), null);
+            state.answer = finished;
+            await set([project(1, 1)]);
+            await until(() => shown() === 1);
+            eq('and its last card brings the screen', shown(), 1);
+        });
+        const session = offer.holdReload('gate');
+        await run([project(1, 1), project(2, 0.5)], [], async ({ shown, close }) => {
+            // A topic closed in another course while the first one waits.
+            const { checkProjectCompletion } = offer.useStore.getState();
+            await until(() => offer.useStore.getState().completionPending === 1);
+            await offer.act(() => checkProjectCompletion(2));
+            eq('a waiting ending keeps its place', offer.useStore.getState().completionPending, 1);
+            session();
+            await offer.act(() => checkProjectCompletion(9));
+            // Which of the two comes first is the retry timer's; neither is lost.
+            await until(() => shown() != null);
+            const first = shown();
+            await close();
+            await until(() => shown() != null);
+            eq('an ending that opens beside it does not drop it', [first, shown()].sort().join(','), '1,9');
+        });
+        await run([], [], async ({ shown, close }) => {
             let release = null;
             await offer.act(async () => {
                 const answer = offer.useStore.getState().checkProjectCompletion(4);
