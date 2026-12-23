@@ -1405,8 +1405,10 @@ interface AppState {
     /** The finished-project summary, when one is on screen. */
     completion: ProjectCompletion | null;
     /** A project that finished at a bad moment (mid review session, mid stream).
-     *  Layout retries until the moment is right rather than interrupting. */
+     *  `useFinishedProjects` retries until the moment is right. */
     completionPending: number | null;
+    /** Projects that finished while another already waited, in order. */
+    completionWaiting: number[];
     /** Ask the server whether a project is finished, and open the summary if it
      *  is and has not been seen. Safe to call often — it answers `complete:
      *  false` for everything else and opens nothing. */
@@ -1876,6 +1878,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     completion: null,
     completionPending: null,
+    completionWaiting: [],
 
     checkProjectCompletion: async (projectId) => {
         // Never over the top of something. A project can be finished by the last
@@ -1885,14 +1888,20 @@ export const useStore = create<AppState>((set, get) => ({
         // is a bad moment to interrupt" (a session, a stream, a half-typed
         // field), so it decides here too — the next call finds the project just
         // as finished as it was.
-        if (get().completion) return;
-        // One that waits already keeps its place; `useFinishedProjects` asks
-        // about the others after it.
-        const waitItsTurn = () => set({ completionPending: get().completionPending ?? projectId });
-        if (!canReloadNow()) { waitItsTurn(); return; }
-        // Cleared before the answer, not after: whatever the server says, this
-        // project has had its turn and the retry timer must stop.
-        if (get().completionPending === projectId) set({ completionPending: null });
+        // One that waits already keeps its place; the others line up behind it.
+        const waitItsTurn = () => {
+            const { completionPending: first, completionWaiting: rest } = get();
+            if (first == null) set({ completionPending: projectId });
+            else if (first !== projectId && !rest.includes(projectId)) set({ completionWaiting: [...rest, projectId] });
+        };
+        const shown = get().completion;
+        if (shown?.project.id === projectId) return;
+        if (shown || !canReloadNow()) { waitItsTurn(); return; }
+        // Out of the line before the answer, not after: whatever the server
+        // says, this project has had its turn and the next one moves up.
+        const [first = null, ...rest] = [get().completionPending, ...get().completionWaiting]
+            .filter(id => id != null && id !== projectId) as number[];
+        set({ completionPending: first, completionWaiting: rest });
         try {
             const data = await api.getProjectCompletion(projectId);
             if (!data.complete || data.celebrated) return;
@@ -1905,7 +1914,11 @@ export const useStore = create<AppState>((set, get) => ({
             if (open?.project.id === projectId) return;
             if (open || !canReloadNow()) { waitItsTurn(); return; }
             set({ completion: data });
-        } catch { /* a summary that cannot be fetched is not an error worth a toast */ }
+        } catch (e) {
+            // Not worth a toast. An error with a status is the server's answer;
+            // with none it was away, so the ending goes back in the line.
+            if ((e as { status?: number })?.status === undefined) waitItsTurn();
+        }
     },
 
     openCompletion: async (projectId) => {

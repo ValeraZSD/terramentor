@@ -365,6 +365,9 @@ app.post('/api/nodes', (req, res) => {
             if (refusal) throw new GateRefused(refusal);
         }
         if (first_topic !== undefined) insertTopic(project_id, id, first_topic.trim(), 0);
+        // New work in a finished course: its next ending is a new one. Said here as
+        // well as in the list, since this topic can be done before a list is read.
+        if (!note && status !== 'completed' && status !== 'skipped') clearCelebrated(project_id);
         return id;
     });
     let id;
@@ -374,9 +377,6 @@ app.post('/api/nodes', (req, res) => {
         if (err instanceof GateRefused) return res.status(400).json(err.refusal);
         throw err;
     }
-    // New work in a finished course: its next ending is a new one. Said here as
-    // well as in the list, since this topic can be done before a list is read.
-    if (!note && status !== 'completed' && status !== 'skipped') clearCelebrated(project_id);
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(id);
     scheduleNodeSync();
     // A hand-built course has no search words until a sweep runs.
@@ -655,7 +655,6 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
         // Under the wrapped topic's own line it would go under itself.
         if (lineOf(node.id).has(moving.id)) return res.status(400).json(keyed('A node cannot be moved under one of its own descendants'));
     }
-    if (add !== undefined) clearCelebrated(node.project_id);
     const { container, removed } = db.transaction(() => {
         // The group as it reads now (ties by id; the new row's id is highest),
         // so the new row takes the topic's exact place.
@@ -669,7 +668,11 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
         group.map(s => (s.id === node.id ? { id, position: -1 } : s))
             .forEach((s, idx) => { if (s.position !== idx) nodePositionStmt.run(idx, s.id); });
         let removed = [];
-        if (add !== undefined) insertTopic(node.project_id, id, add.trim(), 1);
+        if (add !== undefined) {
+            insertTopic(node.project_id, id, add.trim(), 1);
+            // In here, so a wrap that fails leaves a finished course finished.
+            clearCelebrated(node.project_id);
+        }
         if (moving) {
             placeNode(moving, id, 1);
             // Renumber the group it left; moving leaves a gap there.

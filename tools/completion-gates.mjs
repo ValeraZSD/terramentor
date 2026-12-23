@@ -289,6 +289,13 @@ section('seen once, and offered again if it is finished again');
     check('which is no new work', celebratedProjects().has(again));
     eq('a topic is added under a studied one', await post(`/${a}/wrap`, { title: 'a section', add: 'deeper' }), 200);
     check('which is', !celebratedProjects().has(again));
+    markCelebrated(again);
+    db.exec("CREATE TEMP TRIGGER refuse_deeper BEFORE INSERT ON nodes WHEN NEW.title = 'refused' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    const quiet = console.error; console.error = () => {};
+    eq('adding one that cannot be saved fails', await post(`/${a}/wrap`, { title: 'a section', add: 'refused' }), 500);
+    console.error = quiet;
+    db.exec('DROP TRIGGER refuse_deeper');
+    check('and leaves the ending as shown', celebratedProjects().has(again));
     server.closeAllConnections();
     server.close();
 }
@@ -669,7 +676,7 @@ section('the screen');
         const run = async (projects, seen, body) => {
             const state = { asked: [], seen: new Set(seen), answer: (id) => ({ complete: true, celebrated: state.seen.has(id), project: { id, status: 'active' } }) };
             g.__offer = state;
-            offer.useStore.setState({ projects, completion: null, completionPending: null });
+            offer.useStore.setState({ projects, completion: null, completionPending: null, completionWaiting: [] });
             const el = doc.createElement('div'); doc.body.append(el);
             const off = offer.mount(el);
             const shown = () => offer.useStore.getState().completion?.project.id ?? null;
@@ -771,6 +778,54 @@ section('the screen');
             await close();
             await until(() => shown() === 6);
             eq('and the other follows it', shown(), 6);
+        });
+        await run([project(2, 1), project(1, 1)], [2], async ({ state, shown, set, close }) => {
+            // An older one gets work and is finished again behind an open screen.
+            await until(() => shown() === 1);
+            state.seen.delete(2); // the server forgets it with the new work
+            await set([project(2, 0.9995), project(1, 1)]);
+            await set([project(2, 1), project(1, 1)]);
+            await close();
+            await until(() => shown() === 2);
+            eq('a small drop and a return behind an open screen is a new ending', shown(), 2);
+        });
+        await run([project(1, 0.5)], [], async ({ state, shown }) => {
+            // The topic's own trigger asks while the server restarts, before
+            // the list says the course is finished.
+            const finished = state.answer;
+            state.answer = () => { throw new Error('offline'); };
+            await offer.act(() => offer.useStore.getState().checkProjectCompletion(1));
+            await wait(300);
+            eq('a question that got no answer is not repeated at once', state.asked.length, 1);
+            state.answer = finished;
+            await until(() => shown() === 1);
+            eq('and is asked again a little later', shown(), 1);
+        });
+        await run([project(1, 1)], [], async ({ state }) => {
+            state.answer = () => { throw Object.assign(new Error('broken'), { status: 500 }); };
+            await until(() => state.asked.length === 1);
+            await wait(2000);
+            eq('an error the server answered with is not asked for ever', state.asked.length, 1);
+        });
+        await run([project(3, 1)], [], async ({ state, shown, close }) => {
+            // Its last topics are skipped, so the first answer is "not finished";
+            // then three courses end at the same moment.
+            const finished = state.answer;
+            state.answer = (id) => ({ ...finished(id), complete: false });
+            await until(() => state.asked.length === 1);
+            state.answer = finished;
+            await offer.act(() => Promise.all([1, 2, 3].map(id => offer.useStore.getState().checkProjectCompletion(id))));
+            const order = [];
+            for (let i = 0; i < 3; i++) { await until(() => shown() != null); order.push(shown()); await close(); }
+            eq('three that end together all get their screen, in order', order.join(','), '1,2,3');
+        });
+        await run([], [], async ({ shown, close }) => {
+            await offer.act(() => offer.useStore.getState().checkProjectCompletion(1));
+            await offer.act(() => offer.useStore.getState().checkProjectCompletion(2));
+            eq('one that ends behind an open screen does not replace it', shown(), 1);
+            await close();
+            await until(() => shown() === 2);
+            eq('and follows when it is closed', shown(), 2);
         });
         const release = offer.holdReload('gate');
         await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
