@@ -151,8 +151,18 @@ export function extension() {
  * was asked about, never a screen that only reads.
  */
 export function modelFixed() {
+    return settingRefused('ai_provider');
+}
+
+/**
+ * Whether this deployment refuses a write to the settings row `key`, for a
+ * screen that would offer it. A hook that throws counts as "not refused", as
+ * for `modelFixed`.
+ * @param {string} key
+ */
+export function settingRefused(key) {
     try {
-        return !!loaded.settingRefusal?.(settingSpec('ai_provider'), 'ai_provider');
+        return !!loaded.settingRefusal?.(settingSpec(key), key);
     } catch (err) {
         console.error('[extension] settingRefusal threw:', err?.message || err);
         return false;
