@@ -24,6 +24,7 @@ import { getGateConfig, getSetting } from './settingsStore.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
 import { syncIsOn } from './syncChanges.js';
 import { isMaster } from './syncMaster.js';
+import { offersRemembering } from './rememberOffers.js';
 import { languagesFromAcceptHeader } from './creationLanguage.js';
 import { baseLanguage, searchSettings, settingNames } from './settingsSearch.js';
 
@@ -124,6 +125,8 @@ function valueOf(key, now) {
     // A tray icon keeps the app running whatever the switch holds, and the
     // page hides the switch then (desktop.js `keepRunning`).
     if (key === 'desktop_keep_running' && isTrayHosted()) return 'on: the tray icon keeps it running (no switch is shown)';
+    // Its default is the deployment's (extension.js `rememberOffers`).
+    if (key === 'remember_offers') return show(offersRemembering());
     if (Object.hasOwn(now.settable, key)) return show(now.settable[key]);
     if (Object.hasOwn(FEED_NAME, key)) return show(now.feed[FEED_NAME[key]]);
     if (Object.hasOwn(GATE_NAME, key)) return show(now.gate[GATE_NAME[key]]);

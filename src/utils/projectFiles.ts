@@ -1,5 +1,6 @@
 import { api } from '../api';
 import type { CourseUpdatePreview, ImportResult } from '../types';
+import { noRoomNotice } from './serverText';
 import { todayStr } from './tree';
 
 /**
@@ -82,6 +83,15 @@ export async function installedEditionOf(file: File): Promise<CourseUpdatePrevie
         if (typeof e?.status === 'number' && e.status < 500) return null;
         throw e;
     }
+}
+
+/**
+ * The courses of a library whose files did not fit, as a notice of its own:
+ * the import went on without them, and they are named with how to make room.
+ */
+export function importNoRoom(result: ImportResult): ReturnType<typeof noRoomNotice> {
+    const noRoom = (result.failed ?? []).filter(f => f.reason === 'no_room');
+    return noRoom.length ? noRoomNotice(noRoom.map(f => ({ ...f, title: f.name }))) : undefined;
 }
 
 /** Import a `.studyvault` (a course or a whole library) or a `.json` file
