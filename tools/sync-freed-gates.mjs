@@ -24,7 +24,8 @@
 //   * a file freed on the site is sent again when a computer that was offline
 //     names it in a new row;
 //   * the storage number the desktop shows is asked again after a removal;
-//   * turning sync off frees what had to wait.
+//   * turning sync off frees what had to wait;
+//   * saved libraries that take long to read are read once, not once a file.
 //
 // No model calls, no network beyond the app on 127.0.0.1.
 
@@ -56,7 +57,7 @@ const { LocalDiskDriver } = await import(B + 'blobStore.js');
 const { createSyncDriver, CONNECTION_SECRET, LOCAL_CHANGE_WAIT_MS, NEWS_EVERY_MS } = await import(B + 'syncDriver.js');
 const { masterPush } = await import(B + 'syncMaster.js');
 const { FILE_PART_BYTES } = await import(B + 'syncFiles.js');
-const { backupName, takeBackup, emptyLibrary } = await import(B + 'syncLibrary.js');
+const { backupName, takeBackup, emptyLibrary, savedLibraryFiles, savedLibraryReader } = await import(B + 'syncLibrary.js');
 const { deviceId } = await import(B + 'syncChanges.js');
 const { WIRE_PROTOCOL } = await import(B + 'syncWire.js');
 const { purge, restore, softDelete } = await import(B + 'softDelete.js');
@@ -327,6 +328,52 @@ console.log('--- the library saved before a sync replaced it ---');
     rmSync(own);
     await A.sync();
     check('...until that copy is gone', which(A, d.files), []);
+}
+
+console.log('--- saved libraries that take long to read ---');
+{
+    const list = Array.from({ length: 5 }, () => ({ store: 'vault', hash: site.stores.vault.put(pdf()).hash }));
+    const slow = () => { const t = performance.now(); while (performance.now() - t < 60) { /* a large library */ } return { vault: new Set(), media: new Set(), unreadable: 0 }; };
+    const go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: list, forMs: 50, saved: slow });
+    check('the time it takes to read them is not taken from the go: more than one file goes', go.files > 1, true);
+    for (const f of go.left) site.stores.vault.remove(f.hash);
+
+    const dir = join(scratch, 'saved');
+    mkdirSync(dir);
+    const c = course(site, 'Read once');
+    const copy = join(dir, backupName(Date.now() - 86_400_000));
+    takeBackup(siteDb, copy);
+    const [held, other] = [{ store: 'vault', hash: c.files.original.hash }, { store: 'vault', hash: sha(randomBytes(8)) }];
+    let reads = 0, at = 0;
+    const names = savedLibraryReader(dir, { read: (d) => { reads++; return savedLibraryFiles(d); }, clock: () => at });
+    const ask = (...files) => { const a = names(files); return [files.map(f => a[f.store].has(f.hash)), a.unreadable, reads]; };
+    check('it tells a file they name from one they do not', ask(held, other), [[true, false], 0, 1]);
+    check('...and asked again, or about some of them, reads nothing', [ask(held, other), ask(other)], [[[true, false], 0, 1], [[false], 0, 1]]);
+    const third = { store: 'media', hash: c.files.picture.hash };
+    check('...a file not asked about before is looked up', ask(held, third), [[true, true], 0, 2]);
+    const second = join(dir, backupName(Date.now()));
+    writeFileSync(second, 'not a library');
+    check('...a new copy is read, and one that cannot be read is told', ask(held), [[true], 1, 3]);
+    check('...not again within the minute', ask(held), [[true], 1, 3]);
+    at = 61_000;
+    check('...again after it', ask(held), [[true], 1, 4]);
+    rmSync(second);
+    rmSync(copy);
+    check('...and with the copies gone nothing is held', ask(held), [[false], 0, 5]);
+
+    // One damaged table: the names in the others still count.
+    const part = join(dir, backupName(Date.now() - 1000));
+    takeBackup(siteDb, part);
+    const db = new Database(part);
+    const roots = db.prepare("SELECT rootpage FROM sqlite_master WHERE tbl_name = 'documents' AND rootpage > 0").pluck().all(); // its indexes too: they hold the names as well
+    const page = db.pragma('page_size', { simple: true });
+    db.close();
+    const bytes = readFileSync(part);
+    for (const root of roots) bytes.fill(0xff, (root - 1) * page, root * page);
+    writeFileSync(part, bytes);
+    const half = savedLibraryFiles(dir);
+    check('a copy with a damaged table counts as unreadable, and its card media are still named', [half.unreadable, half.media.has(third.hash)], [1, true]);
+    forGood(site, c);
 }
 
 console.log('--- a push that failed, a round cut short ---');

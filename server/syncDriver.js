@@ -38,7 +38,7 @@ import { freeUnnamed, unnamedFiles } from './syncFreed.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
 import { isMaster } from './syncMaster.js';
-import { backupName, forgetMaster, holdsLibrary, librarySummary, savedLibraryFiles, takeBackup, waitingLines } from './syncLibrary.js';
+import { backupName, forgetMaster, holdsLibrary, librarySummary, savedLibraryReader, takeBackup, waitingLines } from './syncLibrary.js';
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
 import { HANDOVER_TTL_MS, RETURN_PATH, cleanName, newHandover, sameSecret } from './syncConnect.js';
 
@@ -283,12 +283,13 @@ export function createSyncDriver(deps) {
         if (planRefused || rows.removed || now() - s.accountAt > ACCOUNT_EVERY_MS) await refreshAccount(master);
     }
 
+    const savedNames = savedLibraryReader(backupDir);
     /** Delete the files of rows the account removed (syncFreed.js). Never what fails a round. */
     async function freeFiles(list = null) {
         let files = 0, bytes = 0;
         try {
             do {
-                const freed = freeUnnamed(db, stores, { saved: () => savedLibraryFiles(backupDir), now: now(), files: list });
+                const freed = freeUnnamed(db, stores, { saved: savedNames, now: now(), files: list });
                 files += freed.files;
                 bytes += freed.bytes;
                 list = freed.left;

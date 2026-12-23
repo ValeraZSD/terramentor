@@ -2,7 +2,7 @@
 // originals (`vault`) and the card media (`media`), each kept under the
 // SHA-256 of its bytes (blobStore.js). A file is deleted only when no row here
 // names it. tools/sync-freed-gates.mjs reads the schema and fails when a new
-// column that holds a file's name is missing.
+// column with "hash" in its name is missing: name one that holds a file so.
 //
 // No database import: the sync modules hand in their connection.
 

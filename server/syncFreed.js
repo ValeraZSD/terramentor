@@ -17,7 +17,7 @@
 //     down again when that row goes;
 //   - it was put here for a row that comes later (blobStore.js `awaitsRow`);
 //   - the library saved before a sync replaced it names it (syncLibrary.js
-//     `savedLibraryFiles`), or such a copy cannot be read to say;
+//     `savedLibraryReader`), or such a copy cannot be read to say;
 //   - on a computer, a row still in its inbox names it, or a version kept on
 //     this computer, which the person can still open.
 //
@@ -94,21 +94,22 @@ function namedInRounds(db) {
  * The caller goes on with `left` (`files`) after a turn; each file is judged
  * when it is about to go, so what happened between two goes counts.
  *
- * `saved` answers what the saved libraries name; it is asked only when a file
- * would otherwise go, since it opens each of them. `rounds: false` leaves out
+ * `saved` answers which of the files it is given the saved libraries name; it
+ * is asked only when a file would otherwise go, since it may read each of them
+ * (syncLibrary.js `savedLibraryReader`), and that time is not the go's. `rounds: false` leaves out
  * the inbox and the kept versions: on the site nobody can open a kept version,
  * so a file it held would take room nobody could ever make. `files`: these
  * instead of the whole list (the rest of an earlier go, or the list read
  * before its table went with the rest of sync).
  * @param {import('better-sqlite3').Database} db
  * @param {{ vault: object, media: object }} stores
- * @param {{ saved?: () => { vault: Set<string>, media: Set<string>, unreadable: number }, rounds?: boolean, now?: number, files?: { store: string, hash: string }[] | null, forMs?: number }} opts
+ * @param {{ saved?: (files: { store: string, hash: string }[]) => { vault: Set<string>, media: Set<string>, unreadable: number }, rounds?: boolean, now?: number, files?: { store: string, hash: string }[] | null, forMs?: number }} opts
  */
 export function freeUnnamed(db, stores, { saved = null, rounds = true, now = Date.now(), files = null, forMs = FREE_MS } = {}) {
     const tally = { files: 0, bytes: 0, waiting: 0, left: [] };
     const list = files ?? unnamedFiles(db);
     if (!list.length) return tally;
-    const until = performance.now() + forMs;
+    let until = performance.now() + forMs;
     const strike = !hasTable(db, 'sync_unnamed') ? () => {} : (f) => cached(db, 'DELETE FROM sync_unnamed WHERE store = ? AND hash = ?').run(f.store, f.hash);
     let inRounds = null, inSaved = null;
     for (const [i, f] of list.entries()) {
@@ -117,7 +118,11 @@ export function freeUnnamed(db, stores, { saved = null, rounds = true, now = Dat
         if (fileNamed(db, f.store, f.hash)) { strike(f); continue; }
         if (rounds) inRounds ??= namedInRounds(db);
         const needed = store.awaitsRow?.(f.hash, now) || inRounds?.has(f.hash);
-        if (!needed && saved) inSaved ??= saved();
+        if (!needed && saved && !inSaved) {
+            const asked = performance.now();
+            inSaved = saved(list.slice(i));
+            until += performance.now() - asked;
+        }
         if (needed || inSaved?.unreadable || inSaved?.[f.store].has(f.hash)) { tally.waiting++; continue; }
         const size = store.size(f.hash);
         store.dropPart(f.hash);

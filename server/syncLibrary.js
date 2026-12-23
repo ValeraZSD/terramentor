@@ -17,14 +17,14 @@
 //
 // No database import: the gates and a server both hand in their connection.
 
-import { existsSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { NEW_LINE } from './syncTables.js';
 import { settingScope } from './settingsSchema.js';
 import { quietly, syncIsOn } from './syncChanges.js';
 import { forgetFileMarks } from './syncFiles.js';
-import { FILE_ROWS, namedFiles } from './storedFiles.js';
+import { FILE_ROWS, keyOf, namedFiles } from './storedFiles.js';
 import { WIRE_TABLES } from './syncWire.js';
 import { isMaster } from './syncMaster.js';
 import { scrubLibraryCopy } from './secrets.js';
@@ -139,17 +139,58 @@ export function savedLibraryFiles(dir) {
     for (const f of names) {
         if (!BACKUP_FILE.test(f) || f.endsWith('.partial')) continue;
         let copy = null;
+        let whole = true;
         try {
             copy = new Database(join(dir, f), { readonly: true, fileMustExist: true });
             for (const [store, rows] of Object.entries(FILE_ROWS)) {
                 for (const [table, column] of rows) {
-                    if (!copy.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column)) continue;
-                    for (const h of copy.prepare(`SELECT DISTINCT ${column} FROM ${table} WHERE ${column} IS NOT NULL`).pluck().iterate()) out[store].add(h); /* with deleted */
+                    // Each on its own: a damaged table hides its own names only.
+                    try {
+                        if (!copy.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column)) continue;
+                        for (const h of copy.prepare(`SELECT DISTINCT ${column} FROM ${table} WHERE ${column} IS NOT NULL`).pluck().iterate()) out[store].add(h); /* with deleted */
+                    } catch { whole = false; }
                 }
             }
-        } catch { out.unreadable++; } finally { copy?.close(); }
+        } catch { whole = false; } finally { copy?.close(); }
+        if (!whole) out.unreadable++;
     }
     return out;
+}
+
+/** How long a backup that could not be read is taken at its word: it may only have been held open. */
+const UNREADABLE_MS = 60_000;
+
+/**
+ * `savedLibraryFiles` for a caller that asks again and again about a few
+ * files: reading the backups of a large library takes a second, and they never
+ * change once written. Returns `(files) => { vault, media, unreadable }`, true
+ * for the files asked about only. The backups are read again when one came,
+ * went or changed, when a file is asked about for the first time, and a minute
+ * after one could not be read. Only the answers are remembered, never all the
+ * names.
+ */
+export function savedLibraryReader(dir, { read = savedLibraryFiles, clock = () => performance.now() } = {}) {
+    let last = null;
+    const signature = () => {
+        try {
+            return readdirSync(dir).filter(f => BACKUP_FILE.test(f) && !f.endsWith('.partial')).sort()
+                .map(f => { const { size, mtimeMs } = statSync(join(dir, f)); return `${f} ${size} ${mtimeMs}`; }).join('\n');
+        } catch { return null; } // one went meanwhile, or the folder cannot be listed: nothing to remember by
+    };
+    return (files) => {
+        const sig = signature();
+        const known = last && sig !== null && last.sig === sig && files.every(f => last.asked.has(keyOf(f.store, f.hash)))
+            && !(last.unreadable && clock() - last.at > UNREADABLE_MS);
+        if (!known) {
+            const all = read(dir);
+            last = { sig, at: clock(), asked: new Set(), vault: new Set(), media: new Set(), unreadable: all.unreadable };
+            for (const { store, hash } of files) {
+                last.asked.add(keyOf(store, hash));
+                if (all[store].has(hash)) last[store].add(hash);
+            }
+        }
+        return last;
+    };
 }
 
 /**

@@ -329,13 +329,15 @@ named before it and none names after (`sync_unnamed`, `server/syncFreed.js`
 `notingUnnamed`); an undone transaction writes nothing down. `freeUnnamed`
 deletes them afterwards: on the master after the push, at the start and every
 ten minutes; on a desktop at the end of a whole round, never after one cut
-short, and when sync is turned off. It never compares the store with the
+short, and when sync is turned off (a file that must wait then stays: the list
+goes with sync). It never compares the store with the
 database, so an empty or wrong library frees nothing. A file waits while any
 row names it (`server/storedFiles.js` `FILE_ROWS`: rows in Recently deleted,
 chat attachments and staged sources too), while an import or a grading that
 stored it has not written its row (`put(..., { rowLater: true })`, one hour),
-while a library saved before a replace names it (`savedLibraryFiles`; a saved
-library that cannot be read holds every file), and on a desktop while its inbox
+while a library saved before a replace names it (`savedLibraryReader`, which
+reads those copies again only when one changed or a new file is asked about; a
+saved library that cannot be read holds every file), and on a desktop while its inbox
 or a kept version names it. One go lasts about 200 ms and the rest follows. The
 master may free a file a desktop still marks `both`, so a row the master takes
 clears the marks of the files it names and the next file round asks again.

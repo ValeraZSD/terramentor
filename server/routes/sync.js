@@ -48,7 +48,7 @@ import { checkTrade, enableMaster, isMaster, masterHello, masterPull, masterPush
 import { masterFileGet, masterFilePut, masterFiles } from '../syncFiles.js';
 import { freeUnnamed, unnamedFiles } from '../syncFreed.js';
 import { NEWS_FILE_NAME, markFor, newsOf, writeNews } from '../syncNews.js';
-import { backupName, emptyLibrary, libraryBytes, librarySummary, savedLibraryFiles, takeBackup } from '../syncLibrary.js';
+import { backupName, emptyLibrary, libraryBytes, librarySummary, savedLibraryReader, takeBackup } from '../syncLibrary.js';
 import { cleanName, createOffers, returnAddressOk } from '../syncConnect.js';
 import { CONNECTION_SECRET, createSyncDriver } from '../syncDriver.js';
 import { isUuid } from '../syncWire.js';
@@ -174,12 +174,13 @@ function newsSoon() {
 
 let freeTimer = null;
 let freeRest = null;
+const savedNames = savedLibraryReader(dirname(DB_PATH));
 /** Delete those nothing needs any more (syncFreed.js). Never what fails a push: they stay written down. */
 function freeFiles(files = null) {
     clearTimeout(freeRest);
     try {
         if (!isMaster(db)) return; // a desktop's go at the end of its own round
-        const freed = freeUnnamed(db, stores, { saved: () => savedLibraryFiles(dirname(DB_PATH)), rounds: false, files });
+        const freed = freeUnnamed(db, stores, { saved: savedNames, rounds: false, files });
         if (freed.left.length) { freeRest = setTimeout(() => freeFiles(freed.left), 20); freeRest.unref?.(); }
         if (freed.files) console.log(`[sync] freed ${freed.files} file(s) no row names any more, ${(freed.bytes / 1_048_576).toFixed(1)} MB`);
     } catch (e) {
