@@ -626,8 +626,14 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
     await click(button(doc.body, 'End session'));
     const counts = answersOn(doc);
     check('a card reported on screen and left by Undo is not counted', round && back && !('Again' in counts), `${round} ${back} ${JSON.stringify(counts)} ${text(doc.body).slice(0, 120)}`);
+    check('…nor called due', text(doc.body).includes('1 card still due'), text(doc.body).slice(0, 160));
     await act(async () => { useItemReports.getState().setReport(ref, null); });
     check('…and is counted again once its report is undone', answersOn(doc).Again === 1, JSON.stringify(answersOn(doc)));
+    check('…and due again', text(doc.body).includes('2 cards still due'), text(doc.body).slice(0, 160));
+    // Reported anew from the finish screen, it is a card reported after its answer: it stays.
+    await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    check('a card whose report was undone, reported again from the list, keeps its place there', answersOn(doc).Again === 1, JSON.stringify(answersOn(doc)));
+    await act(async () => { useItemReports.getState().setReport(ref, null); });
     m.unmount();
     desktop = false;
 }

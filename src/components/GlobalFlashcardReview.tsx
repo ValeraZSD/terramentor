@@ -374,6 +374,11 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     useEffect(() => {
         if (reportHolds && cardOnScreen) setFlagged(prev => (prev.includes(queue.index) ? prev : [...prev, queue.index]));
     }, [reportHolds, cardOnScreen, queue.index]);
+    // Once that report is undone or settled the card is like any other: reported
+    // again from the finish screen's list, it keeps its row there, with its Undo.
+    useEffect(() => {
+        setFlagged(prev => (prev.every(i => holds(reports[flashcardRef(cards[i]) ?? ''])) ? prev : prev.filter(i => holds(reports[flashcardRef(cards[i]) ?? '']))));
+    }, [reports, cards]);
 
     // Focus follows the session for a keyboard: the flip takes away the Reveal
     // button that held it, so it moves to the ratings; a rating brings the next
@@ -645,7 +650,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // also offered no way back in, because the resume button was gated on
         // having reviewed something - so a mis-tapped End session read as an
         // empty deck and stranded you on Done.
-        const remaining = cards.length - queue.reviewedCount;
+        // A reported card is not due; one moved past or deleted is in `reviewedCount` already.
+        const remaining = cards.length - queue.reviewedCount - reported.filter(i => !passed.includes(i) && !removed.includes(i)).length;
         const stoppedShort = cards.length > 0 && endedEarly && !queue.isComplete && remaining > 0;
         // Cards finished, not buttons pressed. With a (re)learning ladder one
         // card can take three or four answers, and "you reviewed 92 flashcards"
