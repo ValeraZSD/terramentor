@@ -450,13 +450,31 @@ if (!M.ConnectionLine || !M.reach) {
         let seq = 0;
         const answer = (id, kind, more = {}) => ({ id, seq: ++seq, kind, method: 'POST', path: '/x', body: {}, subject: id, ...more });
         const NOT_COUNTED = [answer('q', 'pre-questions'), answer('s', 'study-time'), answer('b', 'undo'), answer('l', 'feed', { body: { kind: 'lesson' } }), answer('r', 'rating', { refused: 'Not that card.' })];
-        const opened = ({ courses = [COURSE], closed = '', answers = [] }) => {
+        // They share one window and one storage: a page that is left open would go
+        // on sending what a later one keeps, each once more. So it is closed, its
+        // listeners and its timers with it, before the next is opened, and the
+        // last one when this is over.
+        const heard = [];
+        const code = readFileSync(out, 'utf8');
+        let page = null;
+        const own = [window, document].map(t => [t, t.addEventListener]);
+        for (const [t, add] of own) t.addEventListener = (...a) => { heard.push([t, a]); return add.apply(t, a); };
+        const closePage = () => {
+            for (const [t, a] of heard.splice(0)) t.removeEventListener(...a);
             window.localStorage.clear();
+            page?.exports.reach.resetServerReach();
+            if (page) page.open = false;
+            page = null;
+        };
+        const opened = ({ courses = [COURSE], closed = '', answers = [] }) => {
+            closePage();
             if (courses.length) window.localStorage.setItem('terramentor.courses', JSON.stringify(courses));
             if (closed) window.localStorage.setItem('terramentor.coursesClosed', closed);
             for (const a of answers) window.localStorage.setItem(`terramentor.answer.${a.id}`, JSON.stringify(a));
-            delete require.cache[require.resolve(out)];
-            return require(out);
+            const mine = page = { open: true, exports: {} };
+            const later = (fn, ms, ...rest) => setTimeout(() => { if (mine.open) fn(...rest); }, ms);
+            new Function('module', 'exports', 'require', 'setTimeout', code)(mine, mine.exports, require, later);
+            return mine.exports;
         };
         const lineOf = async (P, mode = 'chrome') => {
             reset(mode);
@@ -561,8 +579,8 @@ if (!M.ConnectionLine || !M.reach) {
                 check('from before this page was opened: said, since no card of it does', told(counts, [2]), JSON.stringify(counts));
             }
         }
-        window.localStorage.clear();
-        delete require.cache[require.resolve(out)];
+        closePage();
+        for (const [t, add] of own) t.addEventListener = add;
     }
 
     // The exam in focus mode hides the header, which is what keeps the page
