@@ -29,9 +29,11 @@
  * a spelling the server resolves flashes on screen until the terminal frame;
  * tools/citation-gates.mjs runs one table of spellings through both.
  */
-const MARKER = /\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))(?:[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]))\]\]?/gi;
+const MARKER = /\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))(?:[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\])|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\]))\]\]?/gi;
+/** Fenced blocks and inline code. */
+const CODE = /(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1|$)|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g;
 /** A marker still arriving at the very end of the streamed text, in any of those spellings. */
-const PARTIAL = /\s*\[\[\s*(?:\d{1,3}\s*(?:\]?\s*(?:["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600})?\]?)?|s(?:r(?:c(?![a-z])[^[\]\n"“„«「]*(?:["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600})?\]?)?)?)?$/i;
+const PARTIAL = /\s*\[\[\s*(?:\d{1,3}\s*(?:\]?\s*(?:["“„«「](?:(?!["”“»」]\s*\]\]|\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600})?\]?)?|s(?:r(?:c(?![a-z])[^[\]\n"“„«「]*(?:["“„«「](?:(?!["”“»」]\s*\]\]|\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600})?\]?)?)?)?$/i;
 
 /**
  * The tail the server appends once the markers are resolved (SOURCES_TAIL in
@@ -66,8 +68,9 @@ export function parseSourcesLine(line: string): SourceEntry[] {
             out.push({ kind: 'web', label: unescapeTitle(web[1]), href: web[2] });
             rest = rest.slice(web[0].length);
         } else {
-            // A title holding " · " itself is read as two entries; neither then
-            // finds its document, and both stay text, as every entry was before.
+            // A title's own " · " is written with a no-break space (`sourceEntry`).
+            // An older line has it plain and reads as two entries; neither then
+            // finds its document, and both stay text.
             const at = rest.indexOf(SEPARATOR);
             const entry = (at < 0 ? rest : rest.slice(0, at)).trim();
             if (entry) out.push({ kind: 'doc', entry, label: unescapeTitle(entry) });
@@ -97,5 +100,10 @@ export function splitSourcesTail(text: string): { body: string; sources: SourceE
 /** Remove citation markers, complete or half-arrived, from text being rendered. */
 export function stripCitationMarkers(text: string): string {
     if (typeof text !== 'string' || !text.includes('[[')) return text;
-    return text.replace(MARKER, '').replace(PARTIAL, '');
+    // `[[1 "a"]]` in code is data, as the server reads it (`isCodeNotMarker`).
+    const code = [...text.matchAll(CODE)].map(m => [m.index, m.index + m[0].length]);
+    return text.replace(MARKER, (m, at: number) => {
+        const from = at + m.search(/\S/);
+        return !/^\s*\[\[\s*src/i.test(m) && code.some(([a, b]) => from >= a && from < b) ? m : '';
+    }).replace(PARTIAL, '');
 }

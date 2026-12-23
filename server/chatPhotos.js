@@ -450,7 +450,7 @@ const SPARE_SPACE = [/(?<=\n)[ \t]+(?=\n)/g, /(?<![ \t])[ \t]+(?=\n\n)/g, /(?<=\
  */
 const LINE_PREFIX = /^[ \t]*(?:(?:>|[-*+](?=\s|$)|\d{1,2}[.)](?=\s|$)|#{1,6}(?=\s|$)|\[[ xX]\])[ \t]*)+/;
 /** A citation the answer stopped inside: resolving drops it only at the very end, where a photo may come to stand. */
-const CUT_OFF_CITATION = /\[\[\s*src(?![a-z])[^[\]\n]*$/i;
+const CUT_OFF_CITATION = /\[\[\s*src(?![a-z])(?:[^[\]\n]*|[^[\]\n"“„«「]*["“„«「](?:(?!\]\])[^\n]){0,600})$/i;
 /** Text longer than this in front of a photo is more than a line's own marker (and is not searched for each photo). */
 const LONGEST_PREFIX = 400;
 /**

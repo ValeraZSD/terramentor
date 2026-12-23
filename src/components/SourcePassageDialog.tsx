@@ -126,7 +126,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
     const says = citation?.url ? t("The page said:")
         : passage?.status === 'found' ? t("This came from the marked text.")
         : passage?.status === 'part' ? t("The exact words weren't found. This came from the part with a line beside it.")
-        : passage?.status === 'changed' ? t("This file has changed since. It said:")
+        : passage?.status === 'changed' ? (text ? t("This file has changed since. It said:") : t("This file has changed since."))
         : passage?.status === 'missing' ? (text ? t("This file is no longer in your library. It said:") : t("This file is no longer in your library."))
         : '';
 

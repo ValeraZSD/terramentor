@@ -49,7 +49,7 @@ const { default: db, DB_PATH } = await import(B + 'database.js');
 if (!DB_PATH.startsWith(scratch)) { console.error(`refusing: the library is ${DB_PATH}, not the scratch one`); process.exit(2); }
 const { createApp } = await import(B + 'app.js');
 const { resolveCitations } = await import(B + 'citations.js');
-const { locateSupport } = await import(B + 'citedPassages.js');
+const { findQuote, locateSupport } = await import(B + 'citedPassages.js');
 const { citationsFor, readCitations } = await import(B + 'passageLinks.js');
 
 // ---------------------------------------------------------------------------
@@ -61,10 +61,23 @@ check('copied words are found, and shown as the whole sentence they stand in',
 check('a line the page broke and a hyphen at its end do not hide them',
     at('Wash your hands be-\nfore and after\ntouching a patient.', { quote: 'before and after touching a patient' })?.startsWith('Wash'));
 check('1.5 mg is not found in 15 mg', locateSupport(LABEL, { sentence: 'Give 1.5 mg.', quote: '1.5 mg was given once' })?.how !== 'quote');
-check('with no copied words, the sentence that shares the telling words and the number',
-    at(LABEL, { sentence: 'You take 500 mg of metformin twice a day as the usual dose.' }) === 'The usual dose is 500 mg twice a day.');
+check('with no copied words nothing is marked: a likely sentence is a guess',
+    locateSupport(LABEL, { sentence: 'You take 500 mg of metformin twice a day as the usual dose.' }) === null);
+check('words copied with one slip find their sentence', at('Metformin is negligibly bound to plasma proteins. Rest.', { quote: 'negligibly bound to serum proteins' }) === 'Metformin is negligibly bound to plasma proteins.');
+// Each of these once opened the wrong words as the right ones.
+for (const [name, text, quote] of [
+    ['another dose', 'The maximum daily dose for children is 10 mg. Then rest.', 'maximum daily dose for adults is 40 mg'],
+    ['another version', 'Version 2 of the tool does not support it.', 'Version 3 of the tool does support it'],
+    ['< for >', 'If x < 5 the branch returns early.', 'If x > 5 the branch'],
+    ['a lost minus', 'Cool it to -20 degrees for an hour.', 'to 20 degrees for an hour'],
+    ['another index', 'total = arr[0] + arr[1]', 'total = arr[2] + arr[3]'],
+]) check(`${name} is not the passage`, locateSupport(text, { quote }) === null, at(text, { quote }) ?? '');
+check('a quote never starts inside a word', findQuote('It is unsafe for children under three.', 'safe for children under three') === null);
+check('one short side of an ellipsis does not choose the place',
+    (() => { const t = `Speed limit rules apply. ${'x y z. '.repeat(200)}Asbestos causes cancer.`; const r = findQuote(t, 'it \u2026 asbestos causes cancer'); return r && t.slice(r.start, r.end) === 'Asbestos causes cancer'; })());
+check('a number on the line above is not part of the words', findQuote('See section 3\n10 minutes of contact time', '10 minutes of contact time') !== null);
+check('a footnote in the source does not hide the words', findQuote('The river[2] is long and wide.', 'The river is long and wide') !== null);
 check('a sentence the source does not support marks nothing', locateSupport(LABEL, { sentence: 'Volcanoes form where plates pull apart.' }) === null);
-check('two shared words are not support', locateSupport(LABEL, { sentence: 'In the study metformin 15 patients lost weight and slept longer than the others did.' }) === null);
 check('words the source never said, and a sentence it does not support: nothing',
     locateSupport(LABEL, { sentence: 'Watch for sore legs.', quote: 'watch for tired legs' }) === null);
 const TABLE = 'Disinfection\n\nAgent\n\nContact time\n\nChlorine 1000 ppm\n\n10 minutes\n\nAlcohol 70%\n\n30 seconds';
@@ -99,6 +112,10 @@ const kept = cite('Rinse it and report it within the hour. [[src:1 "Report it wi
 check('the place kept is where the words stand in the document', PDF.slice(kept.from, kept.to) === kept.text && kept.text === 'Report it within one hour.', JSON.stringify(kept));
 const lost = cite('Watch for sore legs. [[src:1 "watch for tired legs"]]', [itemOf(label)]).citations[0];
 check('words that were not found keep the part the model read, and no words', lost && !('text' in lost) && lost.from === 0 && lost.to === LABEL.length, JSON.stringify(lost));
+const twice = addDoc('Twice', `Rinse the wound with clean water.\n\n${'Other text. '.repeat(20)}\n\nKeep it dry for a day.`);
+check('only the passage the model was given is searched', !('text' in cite('Rinse it. [[src:1 "Rinse the wound with clean water"]]', [{ ...itemOf(twice), from: 40, content: twice.content.slice(40) }]).citations[0]));
+const unplaced = cite('Keep it dry. [[src:1 "Keep it dry for a day"]]', [{ title: 'Twice', documentId: twice.id, content: 'Other text. Keep it dry for a day.' }]);
+check('a passage with no known place in its document keeps none', unplaced.citations.length === 0 && unplaced.text.endsWith('Sources: Twice'), JSON.stringify(unplaced));
 check('a citation of nothing offered is not kept', cite('So it is. [[src:9 "anything at all here"]]', [itemOf(pdf)]).citations.length === 0);
 check('a message with no citations, or a broken column, reads as none', [null, '', '[]', '{', '{"a":1}'].every(v => readCitations(v) === null));
 
@@ -112,11 +129,18 @@ const open = async (body) => {
     return { http: r.status, ...(await r.json()) };
 };
 const words = (p) => p.content?.slice(p.start, p.end);
+const setText = (d, text) => db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(text, d.id);
 const found = await open(kept);
 check('found: the text comes back with the words at start to end', found.status === 'found' && words(found) === kept.text);
 check('...on the page they stand on, with the file one press away', found.page === 2 && found.original === true, JSON.stringify({ page: found.page, original: found.original }));
 const part = await open(lost);
 check('part: no words are claimed', part.status === 'part' && part.start === part.end);
+setText(label, `New.\n\n${LABEL}`);
+const partMoved = await open(lost);
+check('a part that moved opens where it stands now', partMoved.status === 'part' && partMoved.content.slice(partMoved.start).startsWith('Metformin is not'), JSON.stringify(partMoved));
+setText(label, 'All of it was rewritten.');
+check('a part that is gone is changed, never another part in its place', (await open(lost)).status === 'changed');
+setText(label, LABEL);
 const secs = async (d, text) => (await open({ doc: d.uuid, from: d.content.indexOf(text), text })).address;
 const atMinute = await secs(video, 'Caffeine blocks adenosine receptors.');
 check('a video opens at the minute the words are said', atMinute.seconds === 135 && new URL(atMinute.url).searchParams.get('t') === '135s' && new URL(atMinute.url).searchParams.get('v') === 'abc123', JSON.stringify(atMinute));
@@ -124,7 +148,6 @@ check('...past the hour too', (await secs(video, 'Thanks for watching.')).second
 check('a web page has its address and no minute', JSON.stringify(await secs(page, 'A dike keeps the water')) === '{"url":"https://example.org/dikes","seconds":null}');
 check('a file has no address', found.address === null);
 
-const setText = (d, text) => db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(text, d.id);
 setText(pdf, `A new first line.\n\n${PDF}`);
 const moved = await open(kept);
 check('words that moved are found where they stand now', moved.status === 'found' && words(moved) === kept.text && moved.start !== kept.from);
@@ -223,6 +246,12 @@ check('the same words twice: each gets its own', shown('Take 5 mg daily. No. Tak
 check('two sources of one sentence stand together', shown('Take 5 mg daily.', [c('Take 5 mg daily.', 0), c('Take 5 mg daily.', 1)]) === 'Take 5 mg daily.[0][1]');
 check('words only in a code block get none', shown('```\nlet x = 1 here\n```\nText.', [c('let x = 1 here')]) === '```\nlet x = 1 here\n```\nText.');
 check('words not in this text get none', shown('Edited since.', [c('It was so.')]) === 'Edited since.');
+for (const [name, text, near, want] of [
+    ['a block of code', '```\ncode\n```\n\nNext.', 'code\n```', '```\ncode\n```\n\n[0]\n\n\nNext.'],
+    ['a formula', '$$\nE = mc^2\n$$\n\nNext.', 'E = mc^2\n$$', '$$\nE = mc^2\n$$\n\n[0]\n\n\nNext.'],
+    ['a rule', 'One.\n\n---\n\nNext.', 'One.\n\n---', 'One.\n\n---\n\n[0]\n\n\nNext.'],
+    ['a table row', '| a | b |\n|---|---|\n| one | two |', '| one | two |', '| a | b |\n|---|---|\n| one | two [0]|'],
+]) check(`after ${name} the number breaks nothing`, shown(text, [{ near, entry: 0 }]) === want, JSON.stringify(shown(text, [{ near, entry: 0 }])));
 check('a text without citations is returned as it was', placeCiteMarks('It is so.', null) === 'It is so.');
 
 section('the text as it is read');

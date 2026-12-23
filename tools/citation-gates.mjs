@@ -32,7 +32,7 @@ process.env.DB_PATH = join(dbScratch, 'test.db');
 process.env.VAULT_ROOT = join(dbScratch, 'vault');
 process.on('exit', () => { try { rmSync(dbScratch, { recursive: true, force: true }); } catch { /* Windows holds the open database */ } });
 
-const { resolveCitations, formatSourceContext, liftQuotes, returnQuotes, MARKER_RULE } = await import(new URL('../server/citations.js', import.meta.url).href);
+const { resolveCitations, formatSourceContext, citedDocumentReadings, liftQuotes, returnQuotes, MARKER_RULE } = await import(new URL('../server/citations.js', import.meta.url).href);
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -94,7 +94,9 @@ const OVERLAP = [{ n: 1, title: 'A' }, { n: 2, title: 'B · C' }, { n: 3, title:
 const overlapOnce = resolveCitations('X. [[src:1]] Y. [[src:2]]', OVERLAP);
 const overlapTwice = resolveCitations(overlapOnce.text, OVERLAP);
 check('a line whose titles hold the separator is kept on a second pass',
-    overlapOnce.text.endsWith('Sources: A · B · C') && overlapTwice.text === overlapOnce.text, JSON.stringify(overlapTwice.text));
+    overlapOnce.text.endsWith('Sources: A · B ·\u00A0C') && overlapTwice.text === overlapOnce.text, JSON.stringify(overlapTwice.text));
+const older = overlapOnce.text.replace('\u00A0', ' ');
+check('...and one stored before a title\'s own was told apart', resolveCitations(older, OVERLAP).text === older);
 // A page's own title must not be able to close its link and open another.
 const BRACKET = [{ n: 1, title: 'x\\](https://evil.example)', url: 'https://real.example/page' }];
 const bracketLine = splitSourcesTail(resolveCitations('A. [[src:1]]', BRACKET).text).sources;
@@ -153,6 +155,10 @@ const SPELLINGS = [
     ['[[src:1 «не более 2 г»]]', [1]],
     ['[[src:1 「水は百度で沸騰する」]]', [1]],
     ['[[src:1 "cut short]]', [1]],
+    ['[[src:1 "grid = [[0] * 3]"]]', [1]],
+    ['[[src:1 "x = m[i[0]] value"]]', [1]],
+    ['[[src:2 "read with a["key"] here"]]', [2]],
+    ["[[src:1 'see [2] there']]", [1]],
     ['[[1 "V = IR"]]', [1]],
     ['[[2] "at most 1 g"]', [2]],
     ['[[1] «не более 2 г»]', [1]],
@@ -175,7 +181,7 @@ check('a quote cut off by the end of the answer still cites, and leaves nothing 
     stopped.text === `The claim holds.\n\n---\nSources: ${TITLES[1]}`
     && stripCitationMarkers('The claim holds. [[src:1 "cut off by the end') === 'The claim holds.', JSON.stringify(stopped));
 // What only looks like one: a list in code, and a bare number.
-for (const kept of ['const a = [[1, "one"], [2, "two"]];', 'np.array([[1]])', 'x = [["1", "2"]]', 'See [1] "Notes".']) {
+for (const kept of ['Data:\n\n```\nm = [[1 "a"]]\n```\n\nand more', 'The matrix `[[1 "a"]]` is data.', 'const a = [[1, "one"], [2, "two"]];', 'np.array([[1]])', 'x = [["1", "2"]]', 'See [1] "Notes".']) {
     check(`${kept} is left as written`, resolveCitations(kept, SOURCES).text === kept && stripCitationMarkers(kept) === kept);
 }
 
@@ -216,6 +222,23 @@ check('...and they return to the sentence they stood after', back[0].quote === '
     for (const [md, want] of whole) check(`a sentence complete without them gains nothing: ${want}`, read(md) === want, read(md));
     const d = liftQuotes(holes[0][0], SAYS, TEXT);
     check('...and the mark still finds its words', returnQuotes(resolveCitations(d.text, SAYS).marks, d.quotes)[0]?.quote === 'acts as a precursor for glutathione');
+}
+
+// A quote with no sources offered is not a marker, and two sentences that end
+// alike each keep their own words.
+check('with no sources, text in double brackets stays', liftQuotes('See [[1 "one"]] there.', []).text === 'See [[1 "one"]] there.' && resolveCitations('See [[1 "one"]] there.', []).text === 'See [[1 "one"]] there.');
+{
+    const twin = 'Tank one holds water at the set level of the main tank. [[src:1 "tank one holds 40 litres"]] Tank two holds water at the set level of the main tank. [[src:1 "tank two holds 90 litres"]]';
+    const d = liftQuotes(twin, SOURCES);
+    const q = returnQuotes(resolveCitations(d.text, SOURCES).marks, d.quotes).map(m => m.quote);
+    check('two sentences that end alike each keep their own words', JSON.stringify(q) === '["tank one holds 40 litres","tank two holds 90 litres"]', JSON.stringify(q));
+}
+// A file called "Week 3 · Notes" is one entry, or every number after it opens another source.
+{
+    const r = resolveCitations('A. [[src:1]] B. [[src:2]]', [{ n: 1, title: 'Week 3 · Notes' }, { n: 2, title: 'Label' }]);
+    const line = splitSourcesTail(r.text).sources;
+    check('a file name holding the separator stays one entry', line.length === 2 && line[1].entry === 'Label', JSON.stringify(line));
+    check('...which still names the file', citedDocumentReadings(line[0].entry)[0].title === 'Week 3 · Notes');
 }
 
 const glued = resolveCitations('One. [[src:1]][[SRC:2]] Two. [[src:1, 2]]', SOURCES);

@@ -29,19 +29,39 @@ import { findQuote } from './citedPassages.js';
  * shape while streaming (src/utils/citations.ts); tools/citation-gates.mjs runs
  * one table of spellings through both.
  *
- * Three bodies, tried in order: a quote that closes before the brackets, one
- * with no bracket in it, a quote cut off at the end of the text. A quote stops
- * at another marker or a blank line, so one left open eats no paragraph.
+ * The bodies, tried in order: a quote that closes before both brackets, and may
+ * hold any bracket itself (`"m[i[0]]"`); one that closes before a single
+ * bracket; no bracket at all; brackets without a quotation mark; a quote cut
+ * off at the end of the text. A quote stops at another marker or a blank line,
+ * so one left open eats no paragraph.
  *
  * A small local model, asked for the words, writes `[[1 "at most 2 g"]]` or
  * `[[1] "at most 2 g"]` as often as not. A number followed straight by a
- * quotation mark is no list in any language, so those are markers too; a bare
- * `[[1]]` could be code and is left alone.
+ * quotation mark is a marker too, where there are sources and it is not in code
+ * (`isCodeNotMarker`: `m = [[1 "a"]]` is data); a bare `[[1]]` is left alone.
  */
-export const CITATION_MARKER = /\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))([^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]|$)|[^[\]\n"“„«「]*["“„«「](?:(?!\]\]|\[\[)[^\n"”»」]){0,600}$)(?:\]\]?|$)/gi;
+export const CITATION_MARKER = /\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))([^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]|$)|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\])|[^[\]\n"“„«「]*["“„«「](?:(?!\]\]|\[\[)[^\n"”»」]){0,600}$)(?:\]\]?|$)/gi;
 const QUOTE_OPENS = /["“„«「]/;
 /** Is there anything marker-shaped in the text at all? */
 const MARKER_HINT = /\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))/i;
+
+/** Fenced blocks and inline code of a text, as [from, to]. */
+function codeSpans(text) {
+    return [...text.matchAll(/(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1|$)|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g)]
+        .map(m => [m.index, m.index + m[0].length]);
+}
+
+/** For `text`: is a match of CITATION_MARKER at `at` code, not a marker? Only the form without `src` can be. */
+function isCodeNotMarker(text, sources) {
+    let spans = null;
+    return (match, at) => {
+        if (/^\s*\[\[\s*src/i.test(match)) return false;
+        if (!sources.length) return true;
+        spans ??= codeSpans(text);
+        const from = at + match.search(/\S/);
+        return spans.some(([a, b]) => from >= a && from < b);
+    };
+}
 
 /**
  * The retrieved sources a marker's body names, in the order it names them:
@@ -56,7 +76,7 @@ function citedIn(body, sources) {
     const out = [];
     const add = (s) => { if (s && !out.includes(s)) out.push(s); };
     // The numbers stand before the quoted words: a "2 g" inside them is no source.
-    for (const [, a, b] of String(body).split(QUOTE_OPENS, 1)[0].matchAll(/(\d+)(?:\s*[-‐-―]\s*(\d+))?/g)) {
+    for (const [, a, b] of String(body).split(/["“„«「'‘]/, 1)[0].matchAll(/(\d+)(?:\s*[-‐-―]\s*(\d+))?/g)) {
         if (b === undefined) { add(sources.find(s => Number(s.n) === Number(a))); continue; }
         const lo = Math.min(Number(a), Number(b)), hi = Math.max(Number(a), Number(b));
         sources.filter(s => Number(s.n) >= lo && Number(s.n) <= hi)
@@ -148,7 +168,7 @@ export const inertTitle = (title) => String(title)
  * @returns {{title: string, page: number|null}[]}
  */
 export function citedDocumentReadings(entry) {
-    const text = String(entry ?? '').trim();
+    const text = String(entry ?? '').trim().replaceAll(' ·\u00A0', ' · ');
     if (!text) return [];
     const out = [{ title: text, page: null }];
     const m = /^(.+?), (?:page (\d+)|pages (\d+)\s*[-–]\s*\d+|characters [\d,]+\s*[-–]\s*[\d,]+ of [\d,]+)$/.exec(text);
@@ -195,11 +215,16 @@ function unclosedFence(text) {
 const inertUrl = (url) => String(url).replace(/[\u0000- \u007f[\]()`<>]/g,
     (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0').toUpperCase()}`);
 
-/** One retrieved source as the Sources line writes it, or '' for one with no title. */
+/**
+ * One retrieved source as the Sources line writes it, or '' for one with no
+ * title. ` · ` parts the entries, so a file's own (`Week 3 · Notes`) is written
+ * with a no-break space: it looks the same and is never read as two sources,
+ * which would hand every entry after it another source's number.
+ */
 function sourceEntry(source) {
     const title = inertTitle(source.title || '');
     if (!title) return '';
-    return source.url ? `[${title}](${inertUrl(source.url)})` : title;
+    return source.url ? `[${title}](${inertUrl(source.url)})` : title.replaceAll(' · ', ' ·\u00A0');
 }
 
 /**
@@ -216,7 +241,9 @@ function sourceEntry(source) {
 function isOwnSourcesTail(text, sources) {
     const m = /\n+---\nSources: ([^\n]*?)\s*$/.exec(text);
     if (!m) return false;
-    const entries = [...new Set(sources.map(sourceEntry).filter(Boolean))];
+    // A line stored before a title's own separator was told apart has plain ones.
+    const plain = (t) => t.replaceAll(' ·\u00A0', ' · ');
+    const entries = [...new Set(sources.map(s => plain(sourceEntry(s))).filter(Boolean))];
     // Remembered per position, so titles built to overlap cannot make it slow.
     const seen = new Map();
     const readsAll = (rest) => {
@@ -227,7 +254,7 @@ function isOwnSourcesTail(text, sources) {
         }));
         return seen.get(rest.length);
     };
-    return m[1] !== '' && readsAll(m[1]);
+    return m[1] !== '' && readsAll(plain(m[1]));
 }
 
 /**
@@ -270,7 +297,9 @@ export function resolveCitations(text, sources = [], contents = null) {
     const marked = withoutRuledSources(body);
     // The text so far with its markers out, kept as it grows: each piece is read once.
     let before = '', last = 0;
+    const isCode = isCodeNotMarker(marked, sources);
     const stripped = withoutRuledSources(marked.replace(CITATION_MARKER, (m, markerBody, at) => {
+        if (isCode(m, at)) return m;
         before = (before + marked.slice(last, at)).slice(-2000);
         last = at + m.length;
         for (const source of meantBy(markerBody, sources, contents)) {
@@ -328,13 +357,15 @@ const quoteKey = (n, near) => `${n}:${near.toLowerCase().replace(/[^\p{L}\p{N}]+
  * source's.
  *
  * @param {string[]} [contents] as in `resolveCitations`
- * @returns {{text: string, quotes: Map<string, string>}}
+ * @returns {{text: string, quotes: Map<string, string[]>}}
  */
 export function liftQuotes(text, sources = [], contents = null) {
     const body = String(text ?? '');
     const quotes = new Map();
     let before = '', last = 0;
+    const isCode = isCodeNotMarker(body, sources);
     const plain = body.replace(CITATION_MARKER, (m, markerBody, at) => {
+        if (isCode(m, at)) return m;
         before = (before + body.slice(last, at)).slice(-2000);
         last = at + m.length;
         const quote = quoteIn(markerBody);
@@ -348,14 +379,29 @@ export function liftQuotes(text, sources = [], contents = null) {
             kept = `${gap}${own ? `\u201C${words}\u201D` : words}`;
             before += kept;
         }
-        for (const s of cited) quotes.set(quoteKey(s.n, nearOf(before)), quote);
+        for (const s of cited) {
+            const key = quoteKey(s.n, nearOf(before));
+            quotes.set(key, [...(quotes.get(key) ?? []), quote]);
+        }
         return `${kept || gap}[[src:${cited.map(s => s.n).join(',')}]]`;
     });
     return { text: plain, quotes };
 }
 
-/** The marks of a resolved text with the words `liftQuotes` filed for them. */
-export const returnQuotes = (marks, quotes) => marks.map(m => (m.quote ? m : { ...m, quote: quotes.get(quoteKey(m.n, m.near)) ?? '' }));
+/**
+ * The marks of a resolved text with the words `liftQuotes` filed for them. Two
+ * sentences that end alike take theirs in the order they stand in.
+ */
+export function returnQuotes(marks, quotes) {
+    const taken = new Map();
+    return marks.map(m => {
+        if (m.quote) return m;
+        const key = quoteKey(m.n, m.near);
+        const at = taken.get(key) ?? 0;
+        taken.set(key, at + 1);
+        return { ...m, quote: quotes.get(key)?.[at] ?? '' };
+    });
+}
 
 /**
  * Where a position in the STREAMED answer lands in the STORED one.

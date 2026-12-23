@@ -6,10 +6,11 @@
 //
 //   1. the words the model copied into its marker (`[[src:2 "at most 2 g"]]`),
 //      accepted only when they really stand in that source;
-//   2. else the sentence of the source that shares the most of the cited
-//      sentence's telling words and numbers, and only when it shares enough;
-//   3. else nothing: the page opens and says the passage was not found. A link
-//      that marks the wrong words is worse than one that marks none.
+//   2. else, for words copied with a slip, the sentence of the source that
+//      holds nearly all of them and every number and sign in them;
+//   3. else nothing: the document opens and says the words were not found. A
+//      link that marks the wrong words is worse than one that marks none, so
+//      the answer's own sentence is never what a passage is looked up by.
 //
 // Pure text in, offsets out: no database, no model.
 
@@ -19,9 +20,10 @@ const QUOTE_MIN = 10;
 const QUOTE_MIN_UNSPACED = 5;
 /** A quote longer than this is read by its first part. */
 export const QUOTE_MAX = 800;
-/** The share of the cited sentence's weight a source sentence must hold. */
-const FLOOR = 0.55;
-/** ...and of a quote's that is in the source only with a slip: its own words, so nearly all of them. */
+/** One side of an ellipsis needs this many characters: "it" stands everywhere. */
+const PART_MIN = 8;
+const PART_MIN_UNSPACED = 4;
+/** The share of a quote's weight the sentence it was copied from with a slip must hold. */
 const QUOTE_FLOOR = 0.7;
 /** A marked stretch grown to whole sentences stays under this. */
 const SPAN_MAX = 420;
@@ -62,41 +64,68 @@ function lettersOf(text) {
     return { letters, at };
 }
 
-/** Where `needle` stands in `hay`, never starting or ending inside a number. */
-function findLetters(hay, needle) {
-    const digit = (c) => c !== undefined && /[\d.]/.test(c);
-    for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1)) {
-        const cutFront = digit(needle[0]) && digit(hay[i - 1]);
-        const cutBack = digit(needle[needle.length - 1]) && digit(hay[i + needle.length]);
-        if (!cutFront && !cutBack) return i;
-    }
-    return -1;
+/** Reference numbers and list indices, `[2]`, and the signs that turn a statement round. A quotation's `>` opens its line. */
+const SIGNS = /\[\d{1,3}\]|<=|>=|(?<!(?:^|\n)[ \t]*)>|[<\u2264\u2265=\u2260+\u00B1]|(?<!\p{N} ?)(?<!\p{L})[-\u2212](?=\d)/gu;
+const signsOf = (text) => (String(text).match(SIGNS) ?? []).map(x => ({ '<=': '\u2264', '>=': '\u2265', '\u2212': '-' }[x] ?? x));
+
+/** The numbers of a text written with a minus. */
+const belowZero = (text) => [...String(text).matchAll(/(?<!\p{N} ?)(?<!\p{L})[-\u2212](\d+(?:[.,]\d+)*)/gu)].map(m => m[1].replace(',', '.'));
+
+/**
+ * Does `text` have, in `start`-`end`, every sign the quote has, and no other?
+ * A `[2]` only the source has is a footnote the quote left out.
+ */
+function sameSigns(text, start, end, quoted) {
+    const wanted = signsOf(quoted), there = signsOf(text.slice(start, end) + (/^(?:\[\d{1,3}\])+/.exec(text.slice(end, end + 40))?.[0] ?? ''));
+    const plain = (list) => list.filter(x => x[0] !== '[').join('');
+    let from = 0;
+    return plain(wanted) === plain(there)
+        && wanted.filter(x => x[0] === '[').every(x => { const i = there.indexOf(x, from); from = i + 1; return i !== -1; });
+}
+
+/** Would a cut between these two characters split a word or a number? Words a file ran together ("doseUse") do not count. */
+function splits(before, after, beyondBefore, beyondAfter) {
+    if (!before || !after) return false;
+    if (/[.,]/.test(before)) return /\d/.test(after) && /\d/.test(beyondBefore ?? '');
+    if (/[.,]/.test(after)) return /\d/.test(before) && /\d/.test(beyondAfter ?? '');
+    if (!/[\p{L}\p{N}\p{M}]/u.test(before) || !/[\p{L}\p{N}\p{M}]/u.test(after)) return false;
+    return !UNSPACED.test(before) && !UNSPACED.test(after) && !(/\p{Ll}/u.test(before) && /\p{Lu}/u.test(after));
 }
 
 /**
  * The stretch of `text` a quote was copied from, or null when it is not there.
  * An ellipsis is a cut: each side is looked for, in order, and the stretch runs
- * from the first to the last when they stand close together.
+ * from the first to the last when they stand close together, else is the longer
+ * side. Never part of a word or a number, and never with another sign in it: `x > 5`
+ * is not `x < 5`.
  */
 export function findQuote(text, quote) {
+    const raw = String(text ?? '');
     const wanted = String(quote ?? '').slice(0, QUOTE_MAX);
-    const source = lettersOf(text);
+    const unspaced = UNSPACED.test(wanted);
     const parts = wanted.split(/\s*(?:\u2026|\.{3,}|\[\u2026\]|\[\.\.\.\])\s*/)
-        .map(p => lettersOf(p).letters).filter(Boolean);
-    const least = UNSPACED.test(wanted) ? QUOTE_MIN_UNSPACED : QUOTE_MIN;
-    if (!parts.length || parts.join('').length < least) return null;
+        .map(p => ({ said: p, letters: lettersOf(p).letters }));
+    const told = parts.length > 1 ? parts.filter(p => p.letters.length >= (unspaced ? PART_MIN_UNSPACED : PART_MIN)) : parts;
+    if (told.reduce((n, p) => n + p.letters.length, 0) < (unspaced ? QUOTE_MIN_UNSPACED : QUOTE_MIN)) return null;
+    const source = lettersOf(raw);
     const spans = [];
     let from = 0;
-    for (const part of parts) {
-        const i = findLetters(source.letters.slice(from), part);
-        if (i === -1) return null;
-        const start = source.at[from + i];
-        const last = source.at[from + i + part.length - 1];
-        spans.push({ start, end: last + 1 });
-        from += i + part.length;
+    for (const { said, letters } of told) {
+        let span = null;
+        for (let i = source.letters.indexOf(letters, from); i !== -1 && !span; i = source.letters.indexOf(letters, i + 1)) {
+            const start = source.at[i], last = source.at[i + letters.length - 1];
+            const end = last + String.fromCodePoint(raw.codePointAt(last)).length;
+            if (splits(raw[start - 1], raw[start], raw[start - 2]) || splits(raw[end - 1], raw[end], null, raw[end + 1])) continue;
+            if (!sameSigns(raw, start, end, said)) continue;
+            span = { start, end };
+            from = i + letters.length;
+        }
+        if (!span) return null;
+        spans.push(span);
     }
     const whole = { start: spans[0].start, end: spans[spans.length - 1].end };
-    return whole.end - whole.start <= SPAN_MAX * 2 ? whole : spans[0];
+    if (whole.end - whole.start <= SPAN_MAX * 2) return whole;
+    return spans.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
 }
 
 /** The sentences (or table lines, list items, slide lines) of `text`, with their offsets. */
@@ -166,10 +195,16 @@ function termsOf(text) {
     return out;
 }
 
-/** The sentence of `text` that says what `sentence` says, or null when none says enough of it. */
-export function matchSentence(text, sentence, floor = FLOOR) {
-    const wanted = termsOf(sentence);
+/**
+ * The sentence of `text` a quote was copied from with a slip, or null. It holds
+ * nearly all of the quote's words, and every number and sign of it: "40 mg" is
+ * never found at "10 mg".
+ */
+export function matchSentence(text, quote) {
+    const wanted = termsOf(quote);
     if (wanted.size < 2) return null;
+    const numbers = [...wanted].filter(t => /^\d/.test(t));
+    const signs = signsOf(quote);
     const units = withTables(text, sentencesOf(text)).map(u => ({ ...u, terms: termsOf(text.slice(u.start, u.end)) }));
     if (!units.length) return null;
     const weight = new Map();
@@ -184,6 +219,11 @@ export function matchSentence(text, sentence, floor = FLOOR) {
     let best = null, bestScore = 0;
     const consider = (list) => {
         const terms = new Set(list.flatMap(u => [...u.terms]));
+        if (!numbers.every(t => terms.has(t))) return;
+        const says = text.slice(list[0].start, list[list.length - 1].end);
+        const there = signsOf(says), below = belowZero(says);
+        if (!signs.every(x => there.includes(x))) return;
+        if (belowZero(quote).join() !== below.filter(n => numbers.includes(n)).join()) return;
         let held = 0, words = 0;
         for (const [t, w] of weight) if (terms.has(t)) { held += w; words++; }
         if (words < 2) return;
@@ -195,7 +235,7 @@ export function matchSentence(text, sentence, floor = FLOOR) {
         consider([u]);
         if (i + 1 < units.length && units[i + 1].end - u.start <= SPAN_MAX) consider([u, units[i + 1]]);
     });
-    return best && bestScore >= floor ? { ...best, score: bestScore } : null;
+    return best && bestScore >= QUOTE_FLOOR ? { ...best, score: bestScore } : null;
 }
 
 /** A quoted stretch grown to the sentence it stands in, so the reader meets a whole statement. */
@@ -209,18 +249,15 @@ export function wholeSentence(text, span) {
 }
 
 /**
- * The words of `text` that support `sentence`.
+ * The words of `text` a marker's quote was copied from, as the whole sentence
+ * they stand in, or null: also for a marker that quoted nothing.
  *
  * @param {string} text the source as it was handed over
- * @param {{sentence?: string, quote?: string}} cited
- * @returns {{start: number, end: number, how: 'quote'|'words'}|null}
+ * @param {{quote?: string}} cited
+ * @returns {{start: number, end: number}|null}
  */
-export function locateSupport(text, { sentence = '', quote = '' } = {}) {
+export function locateSupport(text, { quote = '' } = {}) {
     const source = String(text ?? '');
-    const quoted = quote ? findQuote(source, quote) : null;
-    if (quoted) return { ...wholeSentence(source, quoted), how: 'quote' };
-    // Words copied with a slip still say, in the source's own language, which
-    // sentence was meant; the answer may be in another.
-    const matched = (quote && matchSentence(source, quote, QUOTE_FLOOR)) || matchSentence(source, sentence);
-    return matched ? { ...wholeSentence(source, matched), how: 'words' } : null;
+    const place = quote ? findQuote(source, quote) ?? matchSentence(source, quote) : null;
+    return place ? wholeSentence(source, place) : null;
 }

@@ -692,6 +692,8 @@ export interface Citation {
     url?: string;
     /** The words. Absent when they were not found: `from`–`to` is then the whole part the model was given. */
     text?: string;
+    /** How that part starts, to tell it from what a changed file has there now. */
+    begins?: string;
 }
 
 /** A cited document open at its words (server/passageLinks.js `openPassage`). */

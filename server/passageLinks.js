@@ -30,16 +30,33 @@ const docByUuidStmt = lazyStatement(`
     SELECT documents.id, title, original_filename, content, file_type, file_hash, project_id, a.url AS source_url
     FROM live_documents documents LEFT JOIN document_addresses a ON a.document_id = documents.id WHERE uuid = ?`);
 
+/** The first characters of a part, kept to tell it from what a changed file has there now. */
+const BEGINS = 60;
+
+/** Where the passage a model was given stands in its document: as it was cut, else where its text begins. */
+function stretchOf(content, item) {
+    if (Number.isInteger(item.from) && Number.isInteger(item.to)) {
+        const from = Math.min(Math.max(0, item.from), content.length);
+        return { from, to: Math.min(Math.max(from, item.to), content.length) };
+    }
+    const given = String(item.content ?? '').trim();
+    const from = given ? content.indexOf(given.slice(0, 200)) : -1;
+    return from === -1 ? null : { from, to: Math.min(from + given.length, content.length) };
+}
+
 /** The words of one marked sentence in a library document. */
 function inDocument(mark, item) {
     const doc = docByIdStmt().get(item.documentId);
     if (!doc?.uuid) return null;
     const content = String(doc.content ?? '');
-    const from = Math.min(Math.max(0, item.from ?? 0), content.length);
-    const to = Math.min(Math.max(from, item.to ?? content.length), content.length);
+    // Only what the model was given is searched: the same words elsewhere in
+    // the document are not what it read.
+    const given = stretchOf(content, item);
+    if (!given) return null;
+    const { from, to } = given;
     const out = { near: mark.near, entry: mark.entry, doc: doc.uuid, from, to };
     const found = locateSupport(content.slice(from, to), mark);
-    if (!found) return out;
+    if (!found) return { ...out, begins: content.slice(from, Math.min(to, from + BEGINS)) };
     const left = Math.max(0, from - AROUND);
     const whole = wholeSentence(content.slice(left, to + AROUND), { start: from - left + found.start, end: from - left + found.end });
     const start = left + whole.start, end = left + whole.end;
@@ -51,10 +68,11 @@ function inDocument(mark, item) {
  *
  * @param {{n: number, entry: number, near: string, sentence: string, quote: string}[]} marks citations.js `resolveCitations`
  * @param {object[]} items the sources as they were numbered: item 0 is source 1
- * @returns {{near: string, entry: number, doc?: string, from?: number, to?: number, url?: string, text?: string}[]}
+ * @returns {{near: string, entry: number, doc?: string, from?: number, to?: number, begins?: string, url?: string, text?: string}[]}
  *   `near`: the words before the mark. `entry`: which of the Sources line's
  *   entries it is. `text`: the words that support it, absent when they were not
- *   found; `from`/`to` is then the whole passage the model was given.
+ *   found; `from`/`to` is then the whole passage the model was given, and
+ *   `begins` how it starts.
  */
 export function citationsFor(marks = [], items = []) {
     const out = [];
@@ -136,15 +154,18 @@ function standing(content, { from, text }) {
  *
  * `status`: `found` (`start`–`end` are the words), `part` (the words were never
  * found: `start` is where the passage the model was given begins), `changed`
- * (they are not in the text any more), `missing` (no such document).
+ * (they are not in the text any more, or another part stands there), `missing`
+ * (no such document).
  */
-export function openPassage({ doc: uuid, from = 0, text = '' }) {
+export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
     const doc = docByUuidStmt().get(String(uuid || ''));
     if (!doc) return { status: 'missing' };
     const content = String(doc.content ?? '');
     const place = text ? standing(content, { from, text }) : null;
-    const status = place ? 'found' : text ? 'changed' : 'part';
-    const start = place?.start ?? Math.min(Math.max(0, from), content.length);
+    // A part that moved opens where it stands now; one that is gone is not guessed at.
+    const part = text || !begins ? from : content.startsWith(begins, from) ? from : content.indexOf(begins);
+    const status = place ? 'found' : text || part === -1 ? 'changed' : 'part';
+    const start = place?.start ?? Math.min(Math.max(0, part === -1 ? from : part), content.length);
     const spans = pageSpans(content);
     let left = 0, right = content.length;
     if (content.length > WHOLE_TEXT_MAX) {

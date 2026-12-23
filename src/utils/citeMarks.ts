@@ -32,12 +32,24 @@ function spansOf(text: string): [number, number][] {
     return out;
 }
 
-/** Where the mark stands for `near` ending at `end`: after its full stop, inside closing emphasis. */
-function placeOf(text: string, end: number): number {
+/** A line that closes a block or is a rule: a character on it would break the block. */
+const BLOCK_END = /^\s*(?:`{3,}|~{3,}|(?:[-*_]\s*){3,})\s*$/;
+
+/**
+ * Where the mark stands for `near` ending at `end`: after its full stop, inside
+ * closing emphasis, in a table row's last cell. After a block of code, a
+ * formula or a rule it stands on a line of its own (`own`).
+ */
+function placeOf(text: string, end: number): { at: number; own?: boolean } {
+    const lineStart = text.lastIndexOf('\n', end - 1) + 1;
+    const lineEnd = text.indexOf('\n', end) < 0 ? text.length : text.indexOf('\n', end);
+    const line = text.slice(lineStart, end);
+    if (BLOCK_END.test(line) || /\$\$\s*$/.test(line)) return { at: lineEnd, own: true };
+    if (/^\s*\|/.test(line) && /\|\s*$/.test(line)) return { at: lineStart + line.trimEnd().length - 1 };
     let at = end;
     while (at < text.length && CLOSING.test(text[at])) at++;
     while (at > 0 && EMPHASIS.test(text[at - 1])) at--;
-    return at;
+    return { at };
 }
 
 /**
@@ -57,7 +69,7 @@ export function placeCiteMarks(text: string, citations: readonly Citation[] | nu
         }
         return -1;
     };
-    const placed: { at: number; i: number }[] = [];
+    const placed: { at: number; own?: boolean; i: number }[] = [];
     let last = 0;
     let before: { near: string; entries: Set<number> } | null = null;
     citations.slice(0, MOST).forEach((c, i) => {
@@ -72,16 +84,17 @@ export function placeCiteMarks(text: string, citations: readonly Citation[] | nu
         if (same && !again) before!.entries.add(c.entry);
         else before = { near: c.near, entries: new Set([c.entry]) };
         last = end;
-        placed.push({ at: placeOf(clean, end), i });
+        placed.push({ ...placeOf(clean, end), i });
     });
     placed.sort((a, b) => a.at - b.at || a.i - b.i);
     let out = '';
     let from = 0;
-    for (const { at, i } of placed) {
+    for (const { at, own, i } of placed) {
         out += clean.slice(from, at);
         // A bare address would take the character into its link.
         if (/https?:\/\/\S*$/.test(clean.slice(Math.max(0, at - 300), at))) out += ' ';
-        out += String.fromCodePoint(FIRST + i);
+        const mark = String.fromCodePoint(FIRST + i);
+        out += own ? `\n\n${mark}\n` : mark;
         from = at;
     }
     return out + clean.slice(from);
