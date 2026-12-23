@@ -278,6 +278,7 @@ export const NOT_INDEXED_KEYS = {
     atlas_surface: 'set on the Atlas screen',
     atlas_viewer: 'set on the Atlas screen',
     welcome_done: 'a first-run screen seen',
+    about_you_ask: 'whether Today still asks for About you',
     ai_setup_dismissed: 'a notice dismissed',
     library_notice_dismissed: 'a notice dismissed',
     app_placement_notice_dismissed: 'a notice dismissed',
