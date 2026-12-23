@@ -7,11 +7,11 @@
 // Written twice, for two different losses. localStorage first, because it is
 // done before the press returns: a phone locked the next instant still has the
 // answer. Then the disk (`answerDisk.ts`), because Chromium writes
-// localStorage up to a minute late, unless the page is closed, and one killed
-// before that has lost it; once it is there, the first copy goes. A device
-// where the disk fails keeps the first copy, and the disk is asked again every
-// minute: a phone short of memory answers late, and what an earlier page wrote
-// there is not known until it does.
+// localStorage up to a minute late, or when its last page is closed, and a
+// browser killed before that has lost it; once it is there, the first copy
+// goes. A device where the disk fails keeps the first copy, and the disk is
+// asked again every minute: a phone short of memory answers late, and what an
+// earlier page wrote there is not known until it does.
 //
 // Each answer has a localStorage key of its own, so two tabs writing at once
 // never write over each other's list.
@@ -290,6 +290,12 @@ export function onAnswersChange(fn: () => void): () => void {
 /** What `read` makes of the waiting answers, live. It must return the same value for the same answers. */
 export function useWaiting<T>(read: (answers: readonly WaitingAnswer[]) => T): T {
     const now = () => read(unsent);
+    return useSyncExternalStore(onAnswersChange, now, now);
+}
+
+/** Is there an answer that closing this page would lose, one on its first send included? */
+export function usePageHoldsOne(): boolean {
+    const now = () => loose.size > 0;
     return useSyncExternalStore(onAnswersChange, now, now);
 }
 

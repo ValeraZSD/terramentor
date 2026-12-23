@@ -1490,11 +1490,10 @@ const TOAST_RESUME_FLOOR = 1500;
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** `since` is null while the toast is held (pointer over it, or focus inside it). */
 const toastClock = new Map<string, { left: number; since: number | null }>();
-/** Two sentences are up as long as an error, for the same reason. */
-const LONG_TOAST = 80;
-const toastDuration = (type: Toast['type'], message: string) => (type === 'error' || message.length > LONG_TOAST ? TOAST_ERROR_DURATION : TOAST_DURATION);
-/** True while a held no-answer toast is shown after its probe found the computer there. */
+/** True while a held no-answer toast is shown after its probe found the computer there, or one about kept answers (`sayOfAnswers`). */
 let toastProbed = false;
+/** What is said of kept answers is no error and takes as long to read. */
+const toastDuration = (type: Toast['type']) => (type === 'error' || toastProbed ? TOAST_ERROR_DURATION : TOAST_DURATION);
 function armToast(id: string, ms: number, expire: () => void, held = false) {
     const prev = toastTimers.get(id);
     if (prev) clearTimeout(prev);
@@ -3514,13 +3513,13 @@ export const useStore = create<AppState>((set, get) => ({
             }));
             // A duplicate arriving under the pointer restarts the clock, but does not start it.
             const held = toastClock.get(existing.id)?.since === null;
-            armToast(existing.id, toastDuration(type, message), () => { get().removeToast(existing.id); }, held);
+            armToast(existing.id, toastDuration(type), () => { get().removeToast(existing.id); }, held);
             return;
         }
         const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         const toast: Toast = { id, type, message, details, timestamp: Date.now(), count: 1 };
         set(state => ({ toasts: [...state.toasts, toast] }));
-        armToast(id, toastDuration(type, message), () => { get().removeToast(id); });
+        armToast(id, toastDuration(type), () => { get().removeToast(id); });
     },
 
     removeToast: (id) => {
