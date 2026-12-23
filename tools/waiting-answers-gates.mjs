@@ -70,7 +70,7 @@ const script = (await build({
     stdin: {
         contents: `
             export { giveAnswer, sendWaiting, onAnswerSettled } from './src/offline/answerSender';
-            export { allAnswers, answersRead, forgetAnswer, isOnlyHere, readAnswers, waitingAnswers } from './src/offline/answerStore';
+            export { allAnswers, answersRead, forgetAnswer, isOnlyHere, isStored, onAnswersChange, readAnswers, waitingAnswers } from './src/offline/answerStore';
             export { cardsAsRated, rateCard, unrateCard } from './src/offline/ratings';
             export { lastClockReading } from './src/offline/serverClock';
             export { flushStudyTime } from './src/hooks/useStudyClock';
@@ -861,12 +861,21 @@ scenario('a disk that takes seconds to write, and no room in localStorage', asyn
     const g = await c.device();
     const tab = await c.open(g, 'disk=slow-writes&storage=full&hurry');
     g.rule = GONE;
-    const a = feed();
-    c.expect(a);
-    c.check('the screen goes on before it is written', same(await c.give(tab, a), { saved: false, stored: false }));
-    c.check('it is written', await until(async () => (await tab.run(inPage.stored)).disk.includes(a.id), 20_000), await tab.run(inPage.stored));
-    await sleep(300);
-    c.check('…and nobody has been told that this device could not', same(await tab.run(() => t.unkept), []) && !await tab.run((id) => t.isOnlyHere(id), a.id), await tab.run(() => t.unkept));
+    // The second time the computer is known to be gone: nothing is sent, so nothing reads the disk after the write.
+    for (const known of [false, true]) {
+        const a = feed();
+        c.expect(a);
+        // What a note on the screen finds each time it is told of a change.
+        await tab.run((id) => { window.stopTold?.(); window.told = []; window.stopTold = t.onAnswersChange(() => window.told.push(t.isStored(id))); }, a.id);
+        c.check(`${known ? 'gone, and known to be: ' : ''}the screen goes on before it is written`, same(await c.give(tab, a), { saved: false, stored: false }));
+        const early = await tab.run(() => window.told);
+        c.check('…and is told of an answer that this device does not keep yet', early.length > 0 && !early.includes(true), early);
+        c.check('it is written', await until(async () => (await tab.run(inPage.stored)).disk.includes(a.id), 20_000), await tab.run(inPage.stored));
+        await sleep(300);
+        const late = await tab.run(() => window.told);
+        c.check('…of which the screen is told', late.at(-1) === true, late);
+        c.check('…and nobody has been told that this device could not', same(await tab.run(() => t.unkept), []) && !await tab.run((id) => t.isOnlyHere(id), a.id), await tab.run(() => t.unkept));
+    }
     await c.back(g, tab);
 });
 
@@ -1060,6 +1069,69 @@ scenario('a refused answer, asked about when the server fails', async (c) => {
     await tab.go(g.url + '/');
     await until(() => failed);
     c.check('its card is back, and the same page asks again after the failure', await until(() => a.held() === 1, 15_000), g.sendsOf(a.id));
+});
+
+scenario('a refused answer the server fails on again and again', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard(), a = rating(card), later = rating(card);
+    g.rule = GONE;
+    await c.give(tab, a);
+    softDelete('flashcards', card);
+    await c.back(g, tab);
+    c.check('refused, it stays', await until(async () => (await tab.run(() => t.allAnswers()[0]?.refused)) !== undefined));
+    restore('flashcards', card);
+    c.expect(a, later);
+    const failing = (r) => (r.id === a.id ? { status: 500 } : 'pass');
+    g.rule = failing;
+    await tab.go(g.url + '/');
+    await until(() => g.sendsOf(a.id).length >= 3);
+    g.rule = GONE;
+    await c.give(tab, later);
+    await c.back(g, tab, failing);
+    c.check('a later rating of the same card does not wait for it', await until(() => later.held() === 1, 15_000), g.sendsOf(later.id));
+    const before = g.sendsOf(a.id).length;
+    await until(async () => { await tab.run(() => { dispatchEvent(new Event('online')); }); return g.sendsOf(a.id).length >= before + 6; });
+    c.check('the learner has been told that it failed, and is not told that it will be sent', same(await tab.run(() => t.stuck), []), g.sendsOf(a.id).length);
+    await c.back(g, tab);
+});
+
+scenario('a refused answer, and a page started with no connection', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const card = newCard(), a = rating(card);
+    g.rule = GONE;
+    await c.give(tab, a);
+    softDelete('flashcards', card);
+    await c.back(g, tab);
+    c.check('refused, it stays', await until(async () => (await tab.run(() => t.allAnswers()[0]?.refused)) !== undefined));
+    restore('flashcards', card);
+    c.expect(a);
+    g.rule = GONE;
+    await tab.go(g.url + '/');
+    c.check('the page finds no connection', await until(() => tab.run(() => t.serverDown())));
+    // Past the retry its first look had set: from here on only the connection can bring it.
+    await sleep(7_000);
+    await c.back(g, tab);
+    c.check('its card is back, and so is the connection: it is asked about again', await until(() => a.held() === 1, 15_000), g.sendsOf(a.id));
+});
+
+scenario('the connection comes back while a try is failing', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const a = feed();
+    c.expect(a);
+    const tries = () => g.sendsOf(a.id).length;
+    const nudge = () => tab.run(() => { dispatchEvent(new Event('online')); });
+    g.rule = onAnswers({ status: 500 });
+    await c.give(tab, a);
+    // By now the pause after a failure is longer than the check below waits.
+    await until(async () => { await nudge(); return tries() >= 5; });
+    g.rule = onAnswers({ status: 500, after: 1_500 });
+    const before = tries();
+    await until(async () => { await nudge(); return tries() > before; });
+    await c.back(g, tab);
+    c.check('it is tried again at once, not after the pause of the one that failed', await until(() => a.held() === 1, 8_000), tries());
 });
 
 scenario('an answer that is dropped while others are being sent', async (c) => {
@@ -1267,7 +1339,8 @@ scenario('minutes studied', async (c) => {
     const [node, other] = [topic(), topic()];
     // To the minute: the suite's own running time is counted too.
     const held = (id) => Math.round(count('SELECT COALESCE(SUM(active_ms), 0) AS n FROM study_time WHERE node_id = ?', id) / MIN);
-    let ahead = 0;
+    // The minutes below are to be one day's: shortly before midnight the page's clock starts two hours back.
+    let ahead = new Date().setHours(24, 0, 0, 0) - Date.now() < 2 * HOUR ? -2 * HOUR : 0;
     // The browser of this suite is on nobody's screen.
     const here = () => { for (const [name, value] of [['hasFocus', () => true], ['visibilityState', 'visible']]) Object.defineProperty(document, name, { value, configurable: true }); };
     /** The course page, which says which topics these are. It is all that comes through where the rest does not. */

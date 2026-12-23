@@ -13,7 +13,7 @@ import { newAttemptId } from '../api';
 import type { Flashcard } from '../types';
 import { computeSrsUpdate, requeueAt, SRS_STATE_FIELDS, type ReviewRating, type SrsUpdate } from '../utils/srs';
 import { giveAnswer } from './answerSender';
-import { allAnswers, answersKnown, forgetAnswer, useWaiting, type Named, type WaitingAnswer } from './answerStore';
+import { allAnswers, answersKnown, forgetAnswer, isStored, useWaiting, type Named, type WaitingAnswer } from './answerStore';
 import { topicName } from './topicNames';
 
 /** What Undo needs of a rating: its name, and the card before it. */
@@ -111,6 +111,11 @@ export async function cardsAsRated<C extends Flashcard>(load: () => Promise<C[]>
 /** Does a rating of this card wait to be sent? */
 export const useCardWaits = (cardId: number): boolean =>
     useWaiting(waiting => waiting.some(a => a.kind === 'rating' && a.subject === subjectOf(cardId)));
-/** Does one of these ratings, by name, or its taking back wait to be sent? */
-export const useRatingsWait = (names: readonly string[]): boolean =>
-    useWaiting(waiting => waiting.some(a => names.includes(a.kind === 'undo' ? String(a.body.undo_answer) : a.id)));
+/**
+ * Which of these ratings, by name, wait to be sent? The taking back of one is no
+ * news to a learner who is asked the card again, unless the page has to stay
+ * open for it.
+ */
+export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | null =>
+    useWaiting(waiting => waiting.some(a => names.includes(a.id)) ? 'ratings'
+        : waiting.some(a => a.kind === 'undo' && names.includes(String(a.body.undo_answer)) && !isStored(a.id)) ? 'undo' : null);

@@ -189,9 +189,11 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
 
 const failures = new Map<string, number>();
 const notBefore = new Map<string, number>();
-/** Answers refused since this page opened: it asks no more about them. The next start does, for a topic may have come back out of the bin. */
+/** Answers this page has heard refused: it asks no more about them. The next start does, for a topic may have come back out of the bin. */
 const askedAgain = new Set<string>();
 let stops = 0;
+/** How often everything was to be tried at once (`sendNow`). */
+let nows = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 function again(inMs: number): void {
@@ -212,22 +214,28 @@ async function pass(): Promise<void> {
         if (!a || (a.refused !== undefined && askedAgain.has(id))) continue;
         const wait = (notBefore.get(a.id) ?? 0) - Date.now();
         if (wait > 0) next = Math.min(next, wait);
+        // One the learner has already been told of holds nobody back.
+        const holds = a.refused === undefined;
         if (wait > 0 || sending.has(a.id) || heldBack.has(a.subject) || version === null || version < (KNOWN_FROM[a.kind] ?? 1)) {
-            heldBack.add(a.subject);
+            if (holds) heldBack.add(a.subject);
             continue;
         }
         sending.add(a.id);
+        const asOf = nows;
         const sent = await send(a).finally(() => sending.delete(a.id));
         if (sent.outcome === 'stop') { again(pause(++stops)); return; }
         stops = 0;
         if (sent.outcome === 'wait') {
             const n = (failures.get(a.id) ?? 0) + 1;
             failures.set(a.id, n);
-            notBefore.set(a.id, Date.now() + pause(n));
-            next = Math.min(next, pause(n));
-            heldBack.add(a.subject);
+            // The computer came back while this try was failing: the round after this one tries again, without a pause.
+            if (asOf === nows) {
+                notBefore.set(a.id, Date.now() + pause(n));
+                next = Math.min(next, pause(n));
+            }
+            if (holds) heldBack.add(a.subject);
             // One this device could not store has said so already.
-            if (n >= STUCK_AFTER && !toldStuck && !QUIET.has(a.kind) && !isOnlyHere(a.id)) {
+            if (n >= STUCK_AFTER && holds && !toldStuck && !QUIET.has(a.kind) && !isOnlyHere(a.id)) {
                 toldStuck = true;
                 for (const l of stuck) l();
             }
@@ -281,8 +289,9 @@ export function sendWaiting(): Promise<void> {
 
 /** Something changed for the better: what waits is tried now, whatever pause it was in. */
 function sendNow(): void {
+    nows++;
     notBefore.clear();
-    if (waitingAnswers().length) void sendWaiting();
+    if (allAnswers().some(a => a.refused === undefined || !askedAgain.has(a.id))) void sendWaiting();
 }
 
 if (typeof window !== 'undefined') {
