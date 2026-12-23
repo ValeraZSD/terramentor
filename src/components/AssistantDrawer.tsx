@@ -1,7 +1,7 @@
-import { BreakProposals } from './breaks/BreakProposals';
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { api } from '../api';
+import { BreakProposals } from './breaks/BreakProposals';
 import { useStore } from '../store';
 import Markdown from './Markdown';
 import { splitOpenTargets, splitDestinations, splitTutorActions, type Destination } from '../utils/tutorActions';
@@ -2343,6 +2343,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const key = dayKey(m.created_at);
         if (key && key !== lastDay) { dayStarts.add(m.id); lastDay = key; }
     }
+    // A conversation that is all from today needs no "Today" above it.
+    if (dayStarts.size === 1 && lastDay === dayKey(new Date().toISOString())) dayStarts.clear();
 
     // The in-flight turn is spliced into the list under its reserved id, so
     // when the stream ends the same slot/key hosts the final message and React
@@ -2575,7 +2577,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                 <div className="flex flex-col items-end gap-1.5 w-full">
                                     {m.attachments?.length ? <MessageAttachments attachments={m.attachments} /> : null}
                                     {m.content ? (
-                                        <p className="max-w-[85%] px-3 py-2 rounded-2xl rounded-ee-sm bg-accent text-white text-sm whitespace-pre-wrap break-words select-text">
+                                        <p className="max-w-[85%] px-3 py-2 rounded-2xl rounded-ee-sm bg-accent text-white text-body sm:text-sm whitespace-pre-wrap break-words select-text">
                                             {/* Who is speaking, for a screen reader reading the log. */}
                                             <span className="sr-only">{tr("You said:")} </span>
                                             {m.content}
@@ -2635,7 +2637,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                         <Markdown
                                                             content={shown}
                                                             // `read-answer`: what Read aloud reads.
-                                                            className="read-answer text-sm leading-6 text-slate-700 dark:text-slate-200 select-text"
+                                                            className="read-answer text-body leading-7 sm:text-sm sm:leading-6 text-slate-700 dark:text-slate-200 select-text"
                                                             streaming={arriving && j === pieces.length - 1}
                                                             autoRepair={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             autoBuild={!isStreaming && freshIdsRef.current.has(m.id)}

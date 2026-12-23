@@ -4,33 +4,8 @@ import { Trash2 } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { AddRow } from '../ui/List';
-import { useNumberFormat } from '../../hooks/useNumberFormat';
-import { shortDay } from '../plan/verdict';
+import BreakSummary from './BreakSummary';
 import { dayCount, dayRange, type DaysOffDraft, type DaysOffPreview } from './breakData';
-
-/** What days off do: one line for each dated course, and the cards that will be waiting. */
-export function PreviewLines({ preview: { effects, waiting }, today }: { preview: DaysOffPreview; today: string }) {
-    const { t } = useTranslation();
-    const num = useNumberFormat();
-    if (!effects.length && !waiting) return null;
-    return (
-        <ul className="space-y-1 text-sm text-secondary text-pretty" aria-live="polite">
-            {effects.map(e => (
-                <li key={e.projectId}>
-                    <bdi className="font-medium text-strong">{e.name}</bdi>{': '}
-                    {e.fits
-                        ? t("{{after}} topics a week instead of {{before}}, still done by {{date}}.", { after: num(e.after), before: num(e.before), date: shortDay(e.deadline, today) })
-                        : <>
-                            {t("{{after}} topics a week instead of {{before}}.", { after: num(e.after), before: num(e.before) })}
-                            <span className="text-warning">{' ' + t("Your best weeks were {{best}}, so {{date}} may not hold.", { best: num(e.best), date: shortDay(e.deadline, today) })}</span>
-                        </>}
-                    {e.lastDay && ' ' + t("The last topic is planned for {{day}}, before your days off.", { day: shortDay(e.lastDay, today) })}
-                </li>
-            ))}
-            {waiting && <li><span className="font-medium text-strong">{t("Back on {{day}}", { day: shortDay(waiting.back, today) })}</span>{': '}{t("about {{cards}} cards, shared out over {{days}} days.", { cards: num(waiting.cards), days: num(waiting.days) })}</li>}
-        </ul>
-    );
-}
 
 /**
  * The learner's days off in a course's plan: a holiday set before it starts.
@@ -44,7 +19,7 @@ export default function DaysOffSection(props: RowsProps) {
     return (
         <section aria-labelledby={id}>
             <h3 id={id} className="text-sm font-medium text-normal">{t("Days off")}</h3>
-            <p className="mb-2 text-sm text-muted">{t("For all your courses. Nothing is planned on these days, and reviews wait until you are back.")}</p>
+            <p className="mb-2 text-sm text-muted">{t("For all your courses. Nothing is planned, and reviews wait.")}</p>
             <div className="rounded-xl border border-line divide-y divide-hairline"><DaysOffRows {...props} /></div>
         </section>
     );
@@ -98,23 +73,22 @@ function NewDaysOff({ draft: { first, last }, today, preview, onChange, onRemove
         return () => { live = false; };
     }, [first, last, valid, preview]);
     return (
-        <div className="space-y-3 px-4 pb-3 pt-2">
+        <div className="space-y-3 px-3 pb-4 pt-2">
             <div className="flex items-center gap-3">
-                <span className="min-w-0 flex-1 text-sm font-medium text-strong">{t("New days off")}</span>
-                {valid && <span className="shrink-0 text-sm text-muted">{t("{{count}} days", { count: dayCount(first, last) })}</span>}
+                <span className="min-w-0 flex-1 text-sm font-medium text-strong">{valid ? t("{{count}} days off", { count: dayCount(first, last) }) : t("New days off")}</span>
                 <IconButton size="sm" disabled={disabled} onClick={onRemove} label={t("Remove these days off")} icon={<Trash2 className="w-4 h-4" />} className="-me-1.5" />
             </div>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-3">
-                <div>
-                    <label htmlFor={`${id}-first`} className="block text-xs text-muted mb-1">{t("First day off")}</label>
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                <div className="min-w-0">
+                    <label htmlFor={`${id}-first`} className="block text-xs text-muted mb-1">{t("First day")}</label>
                     <TextInput id={`${id}-first`} type="date" autoFocus value={first} min={today} max={last || undefined} disabled={disabled} onChange={e => onChange({ first: e.target.value, last })} />
                 </div>
-                <div>
-                    <label htmlFor={`${id}-last`} className="block text-xs text-muted mb-1">{t("Last day off")}</label>
+                <div className="min-w-0">
+                    <label htmlFor={`${id}-last`} className="block text-xs text-muted mb-1">{t("Last day")}</label>
                     <TextInput id={`${id}-last`} type="date" value={last} min={first || today} disabled={disabled} onChange={e => onChange({ first, last: e.target.value })} />
                 </div>
             </div>
-            {seen && <PreviewLines preview={seen} today={today} />}
+            {seen && <BreakSummary preview={seen} today={today} />}
             {onSave && <div className="flex justify-end"><Button variant="primary" disabled={!valid || disabled} onClick={onSave}>{t("Save")}</Button></div>}
         </div>
     );

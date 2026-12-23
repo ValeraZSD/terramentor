@@ -404,7 +404,7 @@ export default function ScheduleModal() {
 
                     <section aria-labelledby={`${titleId}-dates`} className="space-y-3">
                         <h3 id={`${titleId}-dates`} className={label}>{t("Dates")}</h3>
-                        <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-3">
+                        <div className="grid grid-cols-2 gap-2 sm:gap-3">
                             <div>
                                 <label htmlFor={`${titleId}-start`} className="block text-xs text-muted mb-1">{t("Start Date")}</label>
                                 {/* Held while a write is in flight: an edit made then

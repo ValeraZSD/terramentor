@@ -3,13 +3,13 @@ import { useTranslation } from 'react-i18next';
 import { Check, CalendarOff, RotateCcw } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { todayStr } from '../../utils/tree';
-import { PreviewLines } from './DaysOffSection';
+import BreakSummary from './BreakSummary';
 import { dayCount, dayRange, type DaysOffPreview } from './breakData';
 import { useBreaks } from './useBreaks';
 
 export interface BreakProposal { first: string; last: string }
 
-/** Days off the assistant prepared: the dates and what they do to each dated course. The press is the learner's. */
+/** Days off the assistant prepared: the dates, what they do, and the press that adds them. */
 export function BreakProposals({ breaks }: { breaks: BreakProposal[] }) {
     return <>{breaks.map(b => <BreakPreview key={b.first + b.last} first={b.first} last={b.last} />)}</>;
 }
@@ -23,23 +23,23 @@ function BreakPreview({ first, last }: BreakProposal) {
     const saved = data?.breaks.find(b => b.first === first && b.last === last);
     const run = async (p: Promise<boolean>) => { setBusy(true); await p; setBusy(false); };
     return (
-        <div className="rounded-xl border border-line bg-surface">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-muted">
-                <CalendarOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{saved ? t("Days off") : t("Days off, not added yet")}</span>
+        <div className="rounded-xl border border-line bg-surface p-4">
+            <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent-fg" aria-hidden="true"><CalendarOff className="h-5 w-5" /></span>
+                <div className="min-w-0">
+                    <p className="text-body font-semibold text-strong">{dayRange(first, last)}</p>
+                    <p className="text-sm text-muted">{t("{{count}} days off", { count: dayCount(first, last) })}</p>
+                </div>
             </div>
-            <div className="space-y-1 px-3 py-2">
-                <p className="text-sm font-medium text-strong">{dayRange(first, last)} · {t("{{count}} days", { count: dayCount(first, last) })}</p>
-                {seen && <PreviewLines preview={seen} today={todayStr()} />}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+            {seen && <div className="mt-4"><BreakSummary preview={seen} today={todayStr()} /></div>}
+            <div className="mt-4 flex min-h-11 items-center">
                 {saved ? (
                     <>
-                        <span className="inline-flex items-center gap-1.5 text-sm text-secondary"><Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Added")}</span>
-                        <Button size="sm" variant="quiet" icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={() => run(write(`/breaks/${saved.id}`, 'DELETE'))}>{t("Undo")}</Button>
+                        <span className="inline-flex flex-1 items-center gap-1.5 text-body sm:text-sm text-strong"><Check className="h-4 w-4 text-success" aria-hidden="true" />{t("Added")}</span>
+                        <Button variant="quiet" icon={<RotateCcw className="h-4 w-4" aria-hidden="true" />} busy={busy} onClick={() => run(write(`/breaks/${saved.id}`, 'DELETE'))}>{t("Undo")}</Button>
                     </>
                 ) : (
-                    <Button size="sm" busy={busy} onClick={() => run(write('/breaks', 'POST', { first, last }))}>{t("Add days off")}</Button>
+                    <Button variant="primary" className="w-full" busy={busy} onClick={() => run(write('/breaks', 'POST', { first, last }))}>{t("Add days off")}</Button>
                 )}
             </div>
         </div>
