@@ -126,16 +126,17 @@ export function fitOf(c, searches) {
  * The search's answers by how well they fit. `close` is false for one that has
  * half of the words or less: it only mentions them somewhere. Among the others
  * a name that says the words goes first, then a picture from the course's own
- * field (`about`: its titles), then a drawing.
+ * field (`about`: its titles), then a drawing, unless a photo was asked for.
  */
 export function closestFirst(list, searches, about = []) {
     const asked = new Set(searches.flatMap(wordsOf));
+    const photo = searches.some(s => /\b(photo\w*|paintings?)\b/i.test(s));
     const field = about.flatMap(wordsOf).filter(w => w.length > 3 && !SMALL_WORDS.has(w) && !asked.has(w));
     return list.map((c, i) => {
         const { share, named } = fitOf(c, searches);
         const own = wordsOf(`${c.title} ${c.description ?? ''} ${(c.categories ?? []).join(' ')}`);
         const title = c.title.replace(/[_-]/g, ' ');
-        const points = named + (field.some(w => own.some(x => sameWord(x, w))) ? 0.25 : 0) + (!SIGN.test(title) && (c.drawing || PICTURE_WORD.test(title)) ? 0.5 : 0);
+        const points = named + (field.some(w => own.some(x => sameWord(x, w))) ? 0.25 : 0) + (!photo && !SIGN.test(title) && (c.drawing || PICTURE_WORD.test(title)) ? 0.5 : 0);
         return { c: { ...c, close: share > 0.5 }, i, points };
     }).sort((a, b) => Number(b.c.close) - Number(a.c.close) || b.points - a.points || a.i - b.i).map(x => x.c);
 }
