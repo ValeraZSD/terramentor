@@ -53,6 +53,13 @@ export const NOTE_TEXT = 'text-help text-muted';
  *  list box inside a row must not be clipped, so the first and last rows round
  *  their own corners instead (`ROW_CORNERS`, `ITEM_CORNERS`). */
 const LIST_CARD = 'divide-y divide-hairline rounded-xl bg-surface shadow-sm';
+/** Rows that are each a thing of their own (a version kept, with what it says
+ *  and two presses) stand apart: a card each, the page between them. A hairline
+ *  between rows this tall read as one more line of the row above. */
+const APART_CARDS = 'flex flex-col gap-stack [&>*]:rounded-xl [&>*]:bg-surface [&>*]:shadow-sm';
+
+/** The tile a row's icon stands in. */
+export const ROW_TILE = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent-fg [&>svg]:h-5 [&>svg]:w-5';
 
 /** A row's own fill (hover, press) follows the card's rounded corners: the
  *  row is the card's child, or its `<li>` is. */
@@ -66,7 +73,7 @@ const ROW_NOTE = 'text-help text-muted can-hover:group-hover/row:text-secondary 
 /** Inside a `list` section the rows are `<li>`s of a `<ul>`. */
 const InList = createContext(false);
 
-export function ListSection({ id, heading, intro, footer, list = false, className, children }: {
+export function ListSection({ id, heading, intro, footer, list = false, apart = false, className, children }: {
     /** For a link into Settings (`utils/settingTarget.ts`) to find it. */
     id?: string;
     /** The caption over the card, an `<h2>`. Leave it out when the page's own
@@ -80,6 +87,8 @@ export function ListSection({ id, heading, intro, footer, list = false, classNam
      *  the card is a `<ul>`, each row an `<li>`, so a screen reader says how
      *  many there are. */
     list?: boolean;
+    /** A card for each row instead of one card for all (`APART_CARDS`). */
+    apart?: boolean;
     /** Spacing from the page around it, never colour or padding: those are
      *  the list's own. It REPLACES the default `mb-section` (`mb-0` for the
      *  last section): two margin classes on one element are settled by the
@@ -100,7 +109,7 @@ export function ListSection({ id, heading, intro, footer, list = false, classNam
                 </div>
             )}
             <InList.Provider value={list}>
-                <Card className={LIST_CARD}>{children}</Card>
+                <Card className={apart ? APART_CARDS : LIST_CARD}>{children}</Card>
             </InList.Provider>
             {footer && <p className={cx('mt-stack px-1', NOTE_TEXT)}>{footer}</p>}
         </section>
@@ -131,7 +140,7 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
     const body = (
         <>
             {icon && (
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent-fg [&>svg]:h-5 [&>svg]:w-5" aria-hidden="true">
+                <span className={ROW_TILE} aria-hidden="true">
                     {icon}
                 </span>
             )}
