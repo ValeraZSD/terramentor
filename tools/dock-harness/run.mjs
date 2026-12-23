@@ -369,12 +369,11 @@ check('...and its button does not call it a failure either', (n => [n.includes('
     check('...and not twice when the running one is what the row says', also(), null);
     globalThis.__pushTasks([failed, done('d9', 'Fresh result', 500)]);
     check('...nor when nothing runs', [also(), $$('[data-task-progress]').length], [null, 0]);
-    globalThis.__pushTasks([]);
-    globalThis.__pushTasks([failed]);
     const why = 'The model stopped answering halfway through the third region. Check that it is still running, then start the names again from the Atlas.';
     globalThis.__pushTasks([]);
     globalThis.__pushTasks([{ ...failed, error: why }]);
-    check('why it failed is on the row, all of it', $$('[data-task-open]')[0].textContent.includes(why), true);
+    check('why it failed is on the row, all of it, and not on a line cut at its end',
+        [$$('[data-task-open]')[0].textContent.includes(why), $$('[data-task-open] .truncate').some(e => e.textContent.includes(why))], [true, false]);
     globalThis.__pushTasks([]);
 }
 // Two tasks become one: the bar is that task's row again, not an open list of one.

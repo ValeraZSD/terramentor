@@ -211,6 +211,11 @@ const fewestPossible = (counts) => {
     const n = counts.reduce((a, b) => a + b, 0), max = Math.max(0, ...counts);
     return Math.max(0, max - (n - max) - 1);
 };
+// Every photo carries marks, as a lesson draws them: practice shows none
+// (they would name the part, and so the answer).
+const MARKED = JSON.stringify([{ kind: 'box', at: [0.1, 0.1, 0.5, 0.5], label: 'The part to look at' }]);
+const hasMarks = hasPhotos && db.prepare('PRAGMA table_info(node_photos)').all().some(c => c.name === 'marks');
+if (hasMarks) db.prepare('UPDATE node_photos SET marks = ?').run(MARKED);
 
 // ---- 1. which courses offer it --------------------------------------------------
 section('1. offered only with two or more topics that have a found photo');
@@ -377,6 +382,10 @@ ok('...each with its author, licence and file page', [shown, picked].every((p, i
     && p?.licence === 'CC BY-SA 4.0' && /^https:\/\/creativecommons\.org\//.test(p?.licenceUrl || '') && /^https:\/\/commons\.wikimedia\.org\//.test(p?.sourceUrl || '')));
 ok('...each topic named', wrong.body?.shown?.topic === japanese.title && wrong.body?.picked?.topic === korean.title, JSON.stringify({ a: wrong.body?.shown?.topic, b: wrong.body?.picked?.topic }));
 ok('a right answer shows no second photo', right.body?.picked == null, JSON.stringify(right.body?.picked));
+const markedRound = await round(asia);
+ok('neither photo, nor a round\'s, carries the marks a lesson draws on it', hasMarks && !!shown && !!picked && !('marks' in shown) && !('marks' in picked)
+    && !('marks' in (right.body?.shown || {})) && markedRound.length > 0 && !/"marks"|The part to look at/.test(JSON.stringify(markedRound)),
+    JSON.stringify({ hasMarks, shown: shown && Object.keys(shown), round: markedRound.length }));
 const viet = await answer(asia, vietnamese.photos[1], chinese.id);
 const vPick = viet.body?.picked;
 ok('a topic with several photos gives one of its own', viet.body?.correct === false && truthOf(vPick?.uuid)?.topic === chinese

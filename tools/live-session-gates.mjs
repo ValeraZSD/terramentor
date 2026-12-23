@@ -55,7 +55,7 @@
 //      frames that did not change, and turns microphone samples into 16 kHz
 //      16-bit audio.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -271,11 +271,13 @@ section('4. the Gemini adapter: reconnecting');
     await settle();
     ok('the held audio follows once it is ready', second.sent.some(m => m.realtimeInput?.audio?.data === Buffer.from([5, 5]).toString('base64')));
     ok('a reconnect is reported', events.some(e => e.type === 'link' && e.up === false) && events.filter(e => e.type === 'link' && e.up).length === 2);
+    ok('going away is a planned swap, not a dropped link', events.filter(e => e.type === 'link' && e.up === false).every(e => e.planned === true));
 
     second.say({ sessionResumptionUpdate: { newHandle: 'h-2', resumable: true } });
     second.drop(1011, 'Internal error');
     await settle();
     ok('a dropped socket with a handle reconnects', FakeSocket.all.length === 3 && FakeSocket.all[2].setup()?.sessionResumption?.handle === 'h-2');
+    ok('and that drop is not a planned one', events.filter(e => e.type === 'link' && e.up === false).at(-1)?.planned === undefined);
     FakeSocket.all[2].say({ setupComplete: {} });
     await settle();
 
@@ -295,6 +297,7 @@ section('4. the Gemini adapter: reconnecting');
     await settle();
     const re = FakeSocket.all[4]?.setup();
     ok('a new help level that changes speaking up reconnects with the handle', re?.proactivity?.proactiveVideo === false && re?.sessionResumption?.handle === 'h-2' && re?.systemInstruction?.parts?.[0]?.text === 'Only when asked.');
+    ok('and says that swap is planned', events.filter(e => e.type === 'link' && e.up === false).at(-1)?.planned === true);
     FakeSocket.all[4].say({ setupComplete: {} });
     await settle();
     engine.close();
@@ -850,6 +853,102 @@ for (const [what, act] of [
 }
 
 // ---------------------------------------------------------------------------
+section('6b. the session: what it costs, and what it counts');
+{
+    const { LIVE_PRICE, emptyUsage, addUsage } = await import('../server/live/price.js');
+    // One turn's counts as Gemini 4 Live sent them on 15 Dec 2026 (Z:/tmp/live-measure): the prompt's
+    // details leave 505 of its 2,284 tokens unnamed, and thinking is counted apart.
+    const turn = {
+        promptTokenCount: 2284, responseTokenCount: 122, totalTokenCount: 2738, thoughtsTokenCount: 332,
+        promptTokensDetails: [{ modality: 'TEXT', tokenCount: 1252 }, { modality: 'IMAGE', tokenCount: 527 }],
+        responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 122 }],
+    };
+    const u = emptyUsage();
+    const usd = addUsage(u, turn);
+    // 1252 + 505 text at 0.75, 527 picture at 1, 122 voice at 12, 332 thinking at 4.5, per million.
+    const want = (1757 * 0.75 + 527 * 1 + 122 * 12 + 332 * 4.5) / 1e6;
+    ok('one turn is priced by kind at Google\'s list prices, the unnamed rest of the prompt as text', Math.abs(usd - want) < 1e-12 && Math.abs(u.usd - want) < 1e-12, `${usd} vs ${want}`);
+    ok('the tokens are kept by kind', u.in.TEXT === 1757 && u.in.IMAGE === 527 && u.out.AUDIO === 122 && u.thoughts === 332, JSON.stringify(u));
+    addUsage(u, { promptTokenCount: 1000, responseTokenCount: 10, promptTokensDetails: [{ modality: 'NEWKIND', tokenCount: 1000 }], responseTokensDetails: [{ modality: 'NEWKIND', tokenCount: 10 }] });
+    ok('a kind the table does not know is priced at the dearest of its side', Math.abs(u.usd - want - (1000 * LIVE_PRICE.in.AUDIO + 10 * LIVE_PRICE.out.AUDIO) / 1e6) < 1e-12, u.usd);
+    {
+        const v = emptyUsage();
+        addUsage(v, { promptTokenCount: 100, promptTokensDetails: [{ modality: 'constructor', tokenCount: 100 }] });
+        ok('a kind named like an object\'s own property is priced as an unknown kind, not as NaN', Math.abs(v.usd - 100 * LIVE_PRICE.in.AUDIO / 1e6) < 1e-12 && v.in.UNKNOWN === 100, JSON.stringify(v));
+    }
+    const before = u.usd;
+    addUsage(u, { promptTokenCount: 'lots', responseTokensDetails: 'none' });
+    addUsage(u, null);
+    ok('counts that are not numbers add nothing', u.usd === before);
+
+    let clock = 0;
+    const f = fakeEngine();
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
+    await s.start();
+    const page = [];
+    s.attach((e) => page.push(e));
+    ok('a session starts at no cost', s.state().usd === 0);
+    f.emit({ type: 'heard', text: 'how do I' });
+    f.emit({ type: 'heard', text: ' cut this clip?' });
+    f.emit({ type: 'audio', data: 'AA' });
+    f.emit({ type: 'turn' });
+    f.emit({ type: 'usage', usage: turn });
+    ok('each turn\'s counts are added to the session\'s cost', Math.abs(s.state().usd - want) < 1e-12, s.state().usd);
+    ok('the page is told the new cost as it comes', page.filter(e => e.type === 'state').at(-1)?.usd === s.state().usd);
+    f.emit({ type: 'heard', text: 'and now?' });
+    f.emit({ type: 'audio', data: 'AA' });
+    f.emit({ type: 'turn' });
+    f.emit({ type: 'usage', usage: turn });
+    ok('the cost is the sum of every turn', Math.abs(s.state().usd - 2 * want) < 1e-12);
+    f.emit({ type: 'tool', id: 'n1', name: 'note', args: { text: 'Mixed up cut and trim' } });
+    s.frame(Buffer.from('f1'));
+    f.emit({ type: 'tool', id: 'l1', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 500, right: 500 } } });
+    await settle();
+    f.emit({ type: 'link', up: false });
+    f.emit({ type: 'link', up: true });
+    clock = 60_000;
+    s.end('learner');
+    const ended = page.find(e => e.type === 'ended')?.summary;
+    ok('the summary says what it cost', Math.abs(ended?.usd - 2 * want) < 1e-12, JSON.stringify(ended));
+    ok('the summary counts the learner\'s turns, close-ups, notes and reconnects', ended?.counts?.spoke === 2 && ended.counts.looks === 1 && ended.counts.noted === 1 && ended.counts.reconnects === 1, JSON.stringify(ended?.counts));
+    ok('the summary keeps the tokens by kind', ended?.usage?.in?.IMAGE === 2 * 527 && ended.usage.out.AUDIO === 244, JSON.stringify(ended?.usage));
+    {
+        // The learner speaks, pauses before the reply, resumes and speaks again: two turns of theirs.
+        const g = fakeEngine();
+        const p = createLiveSession({ startEngine: g.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
+        await p.start();
+        const seen = [];
+        p.attach((e) => seen.push(e));
+        g.emit({ type: 'heard', text: 'wait' });
+        p.pause();
+        p.resume();
+        await settle();
+        g.emit({ type: 'heard', text: 'now this' });
+        p.end('learner');
+        ok('what the learner says after a pause is a turn of its own', seen.find(e => e.type === 'ended')?.summary?.counts?.spoke === 2, JSON.stringify(seen.find(e => e.type === 'ended')?.summary?.counts));
+    }
+    {
+        // The adapter's own socket swaps (going away, a new help level) are planned; only a real drop counts.
+        const g = fakeEngine();
+        const p = createLiveSession({ startEngine: g.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
+        await p.start();
+        const seen = [];
+        p.attach((e) => seen.push(e));
+        p.setHelpLevel('ask');
+        g.emit({ type: 'link', up: false, planned: true });
+        g.emit({ type: 'link', up: true });
+        const asked = g.reconfigs.length === 1;
+        g.emit({ type: 'link', up: false, planned: true });
+        g.emit({ type: 'link', up: true });
+        g.emit({ type: 'link', up: false });
+        g.emit({ type: 'link', up: true });
+        p.end('learner');
+        const c = seen.find(e => e.type === 'ended')?.summary?.counts;
+        ok('planned socket swaps are not counted as dropped links, a real drop is', asked && c?.reconnects === 1, JSON.stringify(c));
+    }
+    ok('the summary names the help level it ended on', ended?.helpLevel === 'stuck');
+}
+
 section('7. the routes');
 const { setLiveEngineForTest } = await import('../server/routes/live.js');
 const { addConnection, savedKeyOf } = await import('../server/aiConnections.js');
@@ -1065,8 +1164,106 @@ try {
     await call('POST', `/api/live/sessions/${id}/resume`, {});
     r = await call('POST', `/api/live/sessions/nope/audio`, Buffer.alloc(10), 'application/octet-stream');
     ok('another session id is not found', r.status === 404);
+    routeEngine.emit({ type: 'heard', text: 'my secret words' });
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'usage', usage: { promptTokenCount: 4000, responseTokenCount: 100, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 4000 }], responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 100 }] } });
+    r = await call('GET', '/api/live/history');
+    ok('no past session is listed while none has ended', r.status === 200 && Array.isArray(r.json?.sessions) && r.json.sessions.length === 0, r.text);
     r = await call('POST', `/api/live/sessions/${id}/end`, {});
     ok('the session ends', r.status === 200 && routeEngine.closed === 1);
+    ok('the end answer says what it cost', Math.abs(r.json?.usd - (4000 * 3 + 100 * 12) / 1e6) < 1e-12, r.text);
+    r = await call('GET', '/api/live/history');
+    const past = r.json?.sessions?.[0];
+    ok('an ended session is listed with its time, cost and counts', r.status === 200 && r.json.sessions.length === 1
+        && /^\d{4}-\d\d-\d\dT/.test(past?.startedAt) && /^\d{4}-\d\d-\d\dT/.test(past?.endedAt) && past.startedAt <= past.endedAt
+        && Math.abs(past.usd - 0.0132) < 1e-9 && past.replies === 1 && past.marks === 1 && past.spoke === 1 && past.helpLevel === 'ask' && past.why === 'learner', r.text);
+    ok('the list says which prices it used', /^\d{4}-\d\d-\d\d$/.test(r.json?.pricedAt || ''), r.text);
+    ok('nothing said or shown is kept with it', !r.text.includes('my secret words') && !r.text.includes('Export'), r.text);
+    const { recordsDir } = await import('../server/live/record.js');
+    const { existsSync, readdirSync } = await import('node:fs');
+    ok('with the record switch off, no record is written', past?.recorded === false && (!existsSync(recordsDir()) || readdirSync(recordsDir()).length === 0));
+    r = await call('GET', `/api/live/history/${past?.id}/record`);
+    ok('and none can be opened', r.status === 404, r.status);
+
+    // The record switch on: what was said, the marks and the picture at each reply are kept.
+    r = await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'on' });
+    ok('the record switch is a setting the page may write', r.status === 200, r.text);
+    ok('the status says a record is kept', (await call('GET', '/api/live')).json?.record === 'on');
+    // A folder left by an earlier library under the id this session will get.
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    const staleDir = join(recordsDir(), String(Number(past?.id) + 1));
+    mkdirSync(staleDir, { recursive: true });
+    writeFileSync(join(staleDir, '9.jpg'), 'old');
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck', record: true });
+    const rid = r.json?.id;
+    const rctrl = new AbortController();
+    streams.push(rctrl);
+    await fetch(`${base}/api/live/sessions/${rid}/events`, { signal: rctrl.signal });
+    await call('POST', `/api/live/sessions/${rid}/frame?e=0&n=1`, jpegHeader(320, 200), 'image/jpeg');
+    routeEngine.emit({ type: 'heard', text: 'Where is ' });
+    routeEngine.emit({ type: 'heard', text: 'the export button?' });
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'said', text: 'Look at ' });
+    routeEngine.emit({ type: 'said', text: 'the top right.' });
+    routeEngine.emit({ type: 'tool', id: 'r1', name: 'ring', args: { box: { top: 10, left: 800, bottom: 60, right: 990 }, why: 'Export' } });
+    routeEngine.emit({ type: 'turn' });
+    // A second reply on a window that has not changed.
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'said', text: 'Press it.' });
+    routeEngine.emit({ type: 'turn' });
+    await settle();
+    await call('POST', `/api/live/sessions/${rid}/end`, {});
+    rctrl.abort();
+    r = await call('GET', '/api/live/history');
+    const kept = r.json?.sessions?.[0];
+    ok('a session with the switch on is listed as recorded', kept?.recorded === true && r.json.sessions.length === 2, r.text);
+    r = await call('GET', `/api/live/history/${kept?.id}/record`);
+    const entries = r.json?.entries || [];
+    ok('the record joins the words into lines, each with its speaker and time', entries.some(e => e.kind === 'you' && e.text === 'Where is the export button?' && typeof e.t === 'number')
+        && entries.some(e => e.kind === 'teacher' && e.text === 'Look at the top right.'), r.text);
+    ok('it keeps the marks', entries.some(e => e.kind === 'mark' && e.mark?.why === 'Export' && e.mark.box.left === 800), r.text);
+    ok('the record is not cached, so a deleted one stops showing', /no-store/.test((await fetch(`${base}/api/live/history/${kept?.id}/record`)).headers.get('cache-control') || ''));
+    const pic = entries.find(e => e.kind === 'picture');
+    ok('it keeps the picture the teacher had as its reply began, before the reply', pic?.n === 1 && entries.indexOf(pic) < entries.findIndex(e => e.kind === 'teacher'), r.text);
+    r = await fetch(`${base}/api/live/history/${kept?.id}/pictures/1`);
+    const picBytes = Buffer.from(await r.arrayBuffer());
+    ok('the picture opens as the JPEG that was sent', r.status === 200 && /image\/jpeg/.test(r.headers.get('content-type') || '') && picBytes.equals(jpegHeader(320, 200)));
+    const pics = entries.filter(e => e.kind === 'picture');
+    ok('a reply on an unchanged window points at the picture already kept', pics.length === 2 && pics.every(e => e.n === 1), JSON.stringify(pics));
+    ok('a picture that is not there is not found', (await call('GET', `/api/live/history/${kept?.id}/pictures/2`)).status === 404);
+    ok('a record replaces what an earlier library left in its folder', kept?.id === Number(past?.id) + 1 && !existsSync(join(staleDir, '9.jpg')), kept?.id);
+    r = await fetch(`${base}/api/live/history/${kept?.id}/pictures/1`);
+    ok('a picture is not cached, so a deleted record stops showing', /no-store/.test(r.headers.get('cache-control') || ''), r.headers.get('cache-control'));
+    ok('a path that is not a session number is not found', (await call('GET', '/api/live/history/..%2F..%2Fsecrets/record')).status === 404);
+    r = await call('DELETE', `/api/live/history/${kept?.id}/record`);
+    ok('a record can be deleted', r.status === 200 && r.json?.deleted === true && !existsSync(join(recordsDir(), String(kept?.id))), r.status);
+    r = await call('GET', '/api/live/history');
+    ok('the session stays listed, no longer recorded', r.json?.sessions?.[0]?.id === kept?.id && r.json.sessions[0].recorded === false && r.json.sessions[0].usd >= 0, r.text);
+    ok('and its record is gone', (await call('GET', `/api/live/history/${kept?.id}/record`)).status === 404);
+
+    // A page loaded before the switch was turned on told the learner nothing is stored: its session keeps no record.
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
+    const untoldId = r.json?.id;
+    routeEngine.emit({ type: 'heard', text: 'Hello?' });
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'said', text: 'Hi.' });
+    routeEngine.emit({ type: 'turn' });
+    await call('POST', `/api/live/sessions/${untoldId}/end`, {});
+    r = await call('GET', '/api/live/history');
+    ok('a start whose page did not say a record is kept keeps none, with the switch on', r.json?.sessions?.[0]?.recorded === false && r.json.sessions.length === 3
+        && !existsSync(join(recordsDir(), String(r.json.sessions[0].id))), r.text);
+
+    // The switch turned off during a session: no record is written at its end.
+    r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck', record: true });
+    const offId = r.json?.id;
+    routeEngine.emit({ type: 'heard', text: 'Keep this?' });
+    routeEngine.emit({ type: 'audio', data: 'AA' });
+    routeEngine.emit({ type: 'said', text: 'No.' });
+    await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'off' });
+    await call('POST', `/api/live/sessions/${offId}/end`, {});
+    r = await call('GET', '/api/live/history');
+    ok('the record switch turned off during a session keeps no record of it', r.json?.sessions?.[0]?.recorded === false && r.json.sessions.length === 4
+        && !existsSync(join(recordsDir(), String(r.json.sessions[0].id))), r.text);
     await stream.readFor(300);
     ok('the page hears the end', stream.text.includes('"type":"ended"'));
     r = await call('POST', `/api/live/sessions/${id}/audio`, Buffer.alloc(10), 'application/octet-stream');
@@ -1118,15 +1315,82 @@ try {
     ok('turned off between two checks, a connect that succeeds still ends before the page is answered', r.status === 409 && r.json?.reason === 'labs-off' && slowClosed === 2 && (await call('GET', '/api/live')).json?.session === null, r.text);
     await call('PUT', '/api/settings/labs_screen_teacher', { value: 'on' });
 
+    {
+        // The server stopping (Quit, a closed desktop window) ends the running session as End
+        // does, so it is listed with its cost and its record rather than lost.
+        const { endLiveSession } = await import('../server/routes/live.js');
+        let quitEngine = null;
+        setLiveEngineForTest(() => { quitEngine = fakeEngine(); return quitEngine.factory; });
+        await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'on' });
+        const before = (await call('GET', '/api/live/history')).json?.sessions?.length;
+        r = await call('POST', '/api/live/sessions', { helpLevel: 'stuck', record: true });
+        quitEngine?.emit({ type: 'usage', usage: { promptTokenCount: 1000, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1000 }] } });
+        quitEngine?.emit({ type: 'heard', text: 'Before it stops' });
+        quitEngine?.emit({ type: 'turn' });
+        endLiveSession('shutdown');
+        const after = (await call('GET', '/api/live/history')).json?.sessions || [];
+        ok('a session running when the server stops is ended and listed', r.status === 200 && quitEngine?.closed === 1
+            && after.length === before + 1 && after[0]?.why === 'shutdown' && (await call('GET', '/api/live')).json?.session === null, JSON.stringify(after[0]));
+        const quitRecord = (await call('GET', `/api/live/history/${after[0]?.id}/record`)).json?.entries || [];
+        ok('and its record is kept', after[0]?.recorded === true && quitRecord.some(e => e.kind === 'you' && e.text === 'Before it stops'), JSON.stringify(quitRecord));
+        await call('PUT', '/api/settings/labs_screen_teacher_record', { value: 'off' });
+        endLiveSession('shutdown');
+        ok('and with none running, stopping does nothing', (await call('GET', '/api/live/history')).json?.sessions?.length === after.length);
+        // The stop path itself: the session ends before the database closes.
+        const stop = readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'server/index.js'), 'utf8').match(/export function shutdownProcess[\s\S]*?\n\}/)?.[0] || '';
+        ok('the server ends the session before it closes the database', stop.indexOf("endLiveSession('shutdown')") > 0 && stop.indexOf("endLiveSession('shutdown')") < stop.indexOf('stopWithin('), stop);
+    }
+
     // The real adapter behind the route, its socket faked: what the engine says
     // on the way out reaches the page without the key, even when it quotes it.
     setLiveEngineForTest((key) => (onEvent) => geminiEngine({ key, onEvent, open: (url, init) => new FakeSocket(url, init), retryDelaysMs: [] }));
     const socketOpened = async () => { for (let i = 0; i < 400 && !FakeSocket.all.length; i++) await new Promise(res => setTimeout(res, 5)); return FakeSocket.all[0]; };
     FakeSocket.all = [];
+    const listedBefore = (await call('GET', '/api/live/history')).json?.sessions?.length;
     let pending = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     (await socketOpened()).drop(1007, `API key not valid: ${KEY}`);
     r = await pending;
     ok('a key refused at the start is said as such, without the key', r.status === 502 && r.json?.reason === 'key' && !r.text.includes(KEY), r.text);
+    ok('a session that never went live is not listed as a past session', (await call('GET', '/api/live/history')).json?.sessions?.length === listedBefore, listedBefore);
+    {
+        // Every session the library keeps can be reached from the list, so every record can be opened and deleted.
+        const { recordLiveSession } = await import('../server/live/history.js');
+        const at = new Date('2026-12-01T10:00:00Z').getTime();
+        for (let i = 0; i < 60; i++) recordLiveSession({ startedAt: at + i * 60_000, endedAt: at + i * 60_000 + 30_000, summary: { liveMs: 30_000, help: { turns: 1, marks: 0 } } });
+        ok('the list holds every kept session, not only the newest fifty', (await call('GET', '/api/live/history')).json?.sessions?.length === listedBefore + 60);
+    }
+    {
+        // A session on a window (the desktop helper) is for this computer only, its past too:
+        // another device is not told of it, and cannot open, read the pictures of or delete its record.
+        const { recordLiveSession } = await import('../server/live/history.js');
+        const at = new Date('2026-12-02T10:00:00Z').getTime();
+        const winId = recordLiveSession({ startedAt: at, endedAt: at + 60_000, summary: { liveMs: 60_000, mode: 'window', help: { turns: 1, marks: 0 } }, recorded: true });
+        // Real files behind the row, so a 404 below is the refusal and not a missing file.
+        const { createRecorder } = await import('../server/live/record.js');
+        const winRec = createRecorder();
+        winRec.add({ t: 1, kind: 'you', text: 'what is on my screen' });
+        winRec.add({ t: 2, kind: 'picture', jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
+        winRec.save(winId);
+        for (const p of ['record', 'pictures/1']) {
+            const res = await call('GET', `/api/live/history/${winId}/${p}`);
+            ok(`this computer can GET ${p} of a window session`, res.status === 200, res.status);
+        }
+        // Another device that may use the server (one opened to the network on purpose) is not this computer.
+        const openBefore = process.env.AUTH_ALLOW_OPEN_REMOTE;
+        process.env.AUTH_ALLOW_OPEN_REMOTE = '1';
+        const away = { 'x-forwarded-for': '203.0.113.9' };
+        const here = (await call('GET', '/api/live/history')).json?.sessions || [];
+        ok('a window session is listed on this computer, with its record', here.some(s => s.id === winId && s.recorded === true), JSON.stringify(here.slice(0, 2)));
+        const there = await (await fetch(`${base}/api/live/history`, { headers: away })).json();
+        ok('another device may read the list', Array.isArray(there.sessions), JSON.stringify(there).slice(0, 200));
+        ok('another device is not told of a window session at all', Array.isArray(there.sessions) && !there.sessions.some(s => s.id === winId) && there.sessions.length === here.length - 1, there.sessions?.length);
+        for (const [m, p] of [['GET', 'record'], ['GET', 'pictures/1'], ['DELETE', 'record']]) {
+            const res = await fetch(`${base}/api/live/history/${winId}/${p}`, { method: m, headers: away });
+            ok(`another device cannot ${m} ${p} of a window session`, res.status === 404, res.status);
+        }
+        ok('and its record is still kept', (await call('GET', '/api/live/history')).json?.sessions?.find(s => s.id === winId)?.recorded === true);
+        if (openBefore === undefined) delete process.env.AUTH_ALLOW_OPEN_REMOTE; else process.env.AUTH_ALLOW_OPEN_REMOTE = openBefore;
+    }
     FakeSocket.all = [];
     pending = call('POST', '/api/live/sessions', { helpLevel: 'stuck' });
     (await socketOpened()).say({ setupComplete: {} });
@@ -1293,6 +1557,30 @@ section('9. the page: what it shares and sends');
     ok('as 16-bit samples', pcm instanceof Int16Array && Math.abs(pcm[10] - 16384) < 2, pcm[10]);
     const loud = toPcm16(new Float32Array(16).fill(4), 16000);
     ok('a clipped sample stays in range', loud[0] === 32767);
+}
+
+{
+    // Every library numbers its sessions from 1: each keeps its records apart, also with one data
+    // folder for all of them, one file name in two folders, or names that differ only by `.db`.
+    const { spawnSync } = await import('node:child_process');
+    const folder = (...name) => {
+        const env = { ...process.env, DATA_DIR: join(scratch, 'shared'), DB_PATH: join(scratch, ...name), VAULT_ROOT: join(scratch, 'shared', 'vault') };
+        const code = `const m = await import(${JSON.stringify(new URL('../server/live/record.js', import.meta.url).href)}); console.log(m.recordsDir());`;
+        return spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env }).stdout.trim();
+    };
+    const folders = [folder('a', 'one.db'), folder('a', 'other.db'), folder('b', 'one.db'), folder('a', 'one')];
+    ok('no two libraries share a folder of session records', folders.every(Boolean) && new Set(folders.map(d => d.toLowerCase())).size === folders.length, folders.join(' '));
+    ok('and all are under live-records, which no build or image takes', folders.every(d => /[\\/]live-records[\\/]/.test(d)), folders.join(' '));
+}
+
+{
+    // A checkout run without a data directory keeps its records in `server/live-records/`: what was
+    // said and pictures of the learner's window never reach git, a Docker image or a desktop zip.
+    const repo = fileURLToPath(new URL('..', import.meta.url));
+    const listed = (f) => readFileSync(join(repo, f), 'utf8').split(/\r?\n/).map(l => l.trim());
+    ok('.gitignore leaves session records out at any depth', listed('.gitignore').includes('live-records/'));
+    ok('.dockerignore leaves them out of the build context', listed('.dockerignore').includes('**/live-records/'));
+    ok('the desktop build does not copy them, at any depth under server/', readFileSync(join(repo, 'tools/build-desktop.mjs'), 'utf8').includes(String.raw`if (/(^|[\\/])live-records([\\/]|$)/.test(rel)) return false;`));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { }
