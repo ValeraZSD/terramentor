@@ -398,6 +398,14 @@ console.log('\n--- opening the app ---');
     };
     const quick = await handover(0), full = await handover(1);
     check('a quick open, where the drawing never showed, hands over faster', quick > 0 && quick < full && full <= 500, `${quick} ms, ${full} ms`);
+    // The mark is drawn over the middle of the page: while both can be read,
+    // each is in the other's way. So it goes first, and the page waits for it.
+    const css = readFileSync(fileURLToPath(new URL('../src/index.css', import.meta.url)), 'utf8');
+    const rule = (sel) => css.match(new RegExp(`\\[data-first-screen="leaving"\\] ${sel} \\{\\s*animation: ([^;]+);`))?.[1] ?? '';
+    const share = Number(rule('#start').match(/--first-screen-ms\) \* ([\d.]+)/)?.[1]);
+    const wait = Number(rule('#root').match(/--start-from\) \* (\d+)ms/)?.[1]);
+    check('the page waits for most of the mark\'s fade, and not at all when no mark was on view',
+        wait >= full * share * 0.6 && wait <= full * share && wait + full <= 500, `waits ${wait} ms of ${full * share}`);
     html.setAttribute('data-motion', 'reduce');
     const still = await handover(1);
     html.removeAttribute('data-motion');

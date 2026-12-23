@@ -700,9 +700,11 @@ html[data-first-screen="painting"] #root {
   opacity: 0.01;
 }
 /* Then index.html's start screen fades out, from the strength it had reached
-   (`--start-from`), while the app fades in: both lengths are screenSwap.ts's. */
+   (`--start-from`), and the app fades in behind it: it waits until the mark,
+   which stands over the middle of it, is nearly gone, and not at all when there
+   was no mark. The length is screenSwap.ts's. */
 html[data-first-screen="leaving"] #root {
-  animation: first-screen-in var(--first-screen-ms) ease-in-out;
+  animation: first-screen-in var(--first-screen-ms) calc(var(--start-from) * 120ms) ease-in-out backwards;
 }
 html[data-first-screen="leaving"] #start {
   animation: start-out calc(var(--first-screen-ms) * 0.6) ease-out forwards;

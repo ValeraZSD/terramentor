@@ -101,9 +101,9 @@ export const FIRST_SCREEN_READS_MS = 1500;
  *  downloads (`RouteFallback`), not one panel's. The start screen (index.html) is on
  *  view meanwhile, and leaving it for an empty page is worse than waiting. */
 export const FIRST_SCREEN_CAP_MS = 8000;
-/** The hand-over from the start screen to the app: when the drawing was on
- *  view, and when the app was here before it began to show. */
-const LEAVE_MS = 350;
+/** How long the app fades in: when the drawing was on view (which first
+ *  leaves, index.css), and when the app was here before it began to show. */
+const LEAVE_MS = 280;
 const LEAVE_QUICK_MS = 160;
 /** Frames the browser gets to draw the app before the fade's clock starts. */
 const PAINT_FRAMES = 3;
@@ -118,7 +118,8 @@ const LEAVE_SLACK_MS = 1000;
  * app is one step from that to the screen, not a header over an empty page,
  * then cards, then each card's dates. "Whole" is the move's test plus
  * something drawn at all: before the app knows whether a password or the
- * welcome comes first it draws nothing. The two then cross-fade.
+ * welcome comes first it draws nothing. Then the drawing fades out and the app
+ * in.
  */
 export function revealFirstScreen(): void {
     const root = document.documentElement;
