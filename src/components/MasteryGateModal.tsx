@@ -1002,7 +1002,7 @@ export default function MasteryGateModal({
                                 ) : (
                                     <>
                                         <CheckRing results={ringResults} passed={result.passed} start={ringStart} dialog={dialogRef} body={bodyRef}>
-                                            {!result.passed && (
+                                            {!result.passed && !completedHere && (
                                                 // Two short lines that fit inside the ring in every language.
                                                 <p className="relative">
                                                     <span className="block text-base group-data-[wide]:text-lg font-bold leading-6 group-data-[wide]:leading-6 text-strong">{t("{{n}} more", { n: num(moreToPass(result)) })}</span>{' '}

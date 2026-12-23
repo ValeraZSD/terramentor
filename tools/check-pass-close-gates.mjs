@@ -315,6 +315,15 @@ for (const [set, way, leaveBy] of [[1, 'the X', (host) => act(() => { buttons(ho
     m.done();
 }
 
+{
+    // Four of five passes at 80%; without one of the right ones it is three of four.
+    const m = await sitCheck({ set: 6, size: 5, answer: ['4', '4', '4', '4', '3'] });
+    await reportFirst(m.host, 6);
+    check('a report that takes the score under the bar: the ring asks for nothing more on a completed topic',
+        /Not yet mastered/.test(m.host.textContent) && /The topic stays completed/.test(m.host.textContent) && !/more\s*to pass/.test(m.host.textContent), m.host.textContent.slice(0, 400));
+    m.done();
+}
+
 console.log('--- why the score counts fewer than were asked ---');
 // A question reported before Submit is not read back in the list at all; one
 // reported on the result has its row far below the score.
@@ -470,8 +479,11 @@ console.log('--- the Atlas line opens the map on the topic ---');
         w.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: 700, width, height: 700 });
         w.IS_REACT_ACT_ENVIRONMENT = true; w.MessageChannel = MessageChannel;
         w.__flights = []; w.__rows = [];
+        let held = null;
         w.fetch = async (url) => {
-            const body = /\/atlas(\?|$)/.test(String(url)) ? atlas : {};
+            const isAtlas = /\/atlas(\?|$)/.test(String(url));
+            if (isAtlas && held) await held.wait;
+            const body = isAtlas ? atlas : {};
             if (body === 'gone') throw new TypeError('Failed to fetch');
             return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
         };
@@ -480,7 +492,11 @@ console.log('--- the Atlas line opens the map on the topic ---');
         let root = w.__gate.mount(w.document.getElementById('root'), entries);
         await flush();
         const at = () => w.__at.pathname + w.__at.search;
-        return { w, flush, at, map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
+        return { w, flush, at,
+            /** The server answers nothing about the atlas until `release`, then `next`. */
+            hold: () => { let open; held = { wait: new Promise(r => { open = r; }) }; return async (next) => { atlas = next; held = null; open(); await flush(); }; },
+            go: async (to, opts) => { await w.__gate.act(async () => { w.__go(to, opts); }); await flush(); },
+            map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
             again: async (e, next) => { atlas = next; w.__gate.act(() => root.unmount()); w.__flights.length = w.__rows.length = 0; root = w.__gate.mount(w.document.getElementById('root'), e); await flush(); },
             close: () => { w.__gate.act(() => root.unmount()); w.close(); } };
     };
@@ -507,8 +523,27 @@ console.log('--- the Atlas line opens the map on the topic ---');
         const p = await atlasPage(['/atlas'], { ...MAP, regions: [MAP.regions[0]] });
         await p.again(['/atlas?topic=10'], MAP);
         check('a topic newer than the kept map: found when the fresh one arrives', p.w.__flights.join() === '1' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        const answer = p.hold();
         await p.again(['/atlas?topic=10'], MAP);
-        check('...and one the kept map has: at once, and once', p.w.__flights.join() === '1' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        check('...and one the kept map has: before the server answers', p.w.__flights.join() === '1' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        await answer(MAP);
+        check('...and once', p.w.__flights.join() === '1', String(p.w.__flights));
+        p.close();
+    }
+    {
+        // A check finished over the Atlas itself: the page is already open, on a map from before the pass.
+        const p = await atlasPage(['/atlas'], { ...MAP, regions: [MAP.regions[0]] });
+        let answer = p.hold();
+        await p.go('/atlas?topic=10', { replace: true });
+        check('the link on an open Atlas: waits for a fresh map when the drawn one lacks the topic', !p.w.__flights.length && p.at() === '/atlas?topic=10', `${p.w.__flights} ${p.at()}`);
+        await answer(MAP);
+        check('...and goes to the topic once it is there', p.w.__flights.join() === '1' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        answer = p.hold();
+        await p.go('/atlas?topic=77', { replace: true });
+        await answer({ ...MAP, regions: [...MAP.regions, region(2, [77])] });
+        check('...and a second topic after it too', p.w.__flights.join() === '1,2' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        await p.go('/atlas?topic=99', { replace: true });
+        check('...while one with no place still leaves the plain map', p.w.__flights.join() === '1,2' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
         p.close();
     }
     {
@@ -521,14 +556,21 @@ console.log('--- the Atlas line opens the map on the topic ---');
 console.log('--- the ring ---');
 {
     // A length that is not a number draws nothing, and the canvas says nothing about it.
+    // Points and paint are counted apart from the rest: clearing the canvas passes numbers too.
     const seen = [];
-    const ctx = new Proxy({}, { get: (_, k) => (k === 'createLinearGradient' ? (...a) => { seen.push(...a); return { addColorStop() { } }; } : (...a) => { seen.push(...a); }), set: () => true });
+    let points = 0, painted = 0;
+    const ctx = new Proxy({}, { get: (_, k) => (...a) => {
+        seen.push(...a);
+        if (k === 'lineTo' || k === 'arc') points++;
+        if ((k === 'fill' || k === 'stroke') && points) painted++;
+        return k === 'createLinearGradient' ? { addColorStop() { } } : undefined;
+    }, set: () => true });
     const bad = [];
     for (let n = 1; n <= 20; n++) for (const passed of [true, false]) for (const wrong of new Set([0, Math.min(1, n - 1), n])) {
         const scene = ring.createRing(ctx, { width: 366, centre: 183, phone: true, dark: true, scale: 2, bar: { x: 24, y: 41, w: 318, h: 8 }, fill: [167, 139, 250], accent: [124, 58, 237], card: [41, 41, 41], results: Array.from({ length: n }, (_, i) => i >= wrong), passed });
         for (let t = 0; t <= ring.RING_END; t += 1 / 30) {
-            seen.length = 0; scene.draw(t);
-            if (!seen.some(v => typeof v === 'number') || seen.some(v => typeof v === 'number' && !Number.isFinite(v))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
+            seen.length = points = painted = 0; scene.draw(t);
+            if (!painted || seen.some(v => typeof v === 'number' && !Number.isFinite(v))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
         }
     }
     check('every size of check from 1 to 20 draws real numbers at every moment', !bad.length, bad.join(' '));

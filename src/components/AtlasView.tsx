@@ -197,8 +197,11 @@ export default function AtlasView() {
 
     const [data, setData] = useState<AtlasData | null>(lastAtlas);
     const [loading, setLoading] = useState(false);
-    /** The server has answered since the page opened: `data` is not only the last visit's. */
-    const [answered, setAnswered] = useState(false);
+    /** The topic a link asked for, in the address (the effect that follows it is below). */
+    const [params] = useSearchParams();
+    const linked = params.get('topic');
+    /** The link the server's last answer was asked for: `data` is newer than its press. */
+    const [answeredFor, setAnsweredFor] = useState<string | null>(null);
     /** The failed first load, for `LoadFailed` to read its reason from. */
     const [error, setError] = useState<unknown>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -296,7 +299,7 @@ export default function AtlasView() {
             const next = await api.getAtlas({ refresh });
             lastAtlas = next;
             setData(next);
-            setAnswered(true);
+            setAnsweredFor(linked);
         } catch (e: any) {
             // A revalidation that fails behind an already-drawn map is not an
             // error the reader can act on — the map on screen is still true.
@@ -309,7 +312,15 @@ export default function AtlasView() {
         }
     };
 
-    useEffect(() => { void load(); }, []);
+    // Once when the page opens, and again for a link pressed over an open Atlas:
+    // the map drawn there is from before the pass that filled the topic in.
+    const opened = useRef(false);
+    useEffect(() => {
+        if (opened.current && linked == null) return;
+        opened.current = true;
+        void load();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linked]);
     // A first load the computer never answered comes back by itself with it.
     useReloadOnReturn(!!error, () => load());
 
@@ -491,15 +502,17 @@ export default function AtlasView() {
      * but only once the server has answered: the copy kept from the last visit
      * can be older than the topic's place.
      */
-    const [params] = useSearchParams();
-    const linked = params.get('topic');
     const followed = useRef<string | null>(null);
     useEffect(() => {
-        if (linked == null) followed.current = null;
-        if (linked == null || !data || followed.current === linked) return;
+        if (linked == null) {
+            followed.current = null;
+            setAnsweredFor(null);
+            return;
+        }
+        if (!data || followed.current === linked) return;
         const id = Number(linked);
         const region = data.available ? data.regions.find(r => r.topics.some(t => t.id === id)) : undefined;
-        if (!region && !answered) return;
+        if (!region && answeredFor !== linked) return;
         followed.current = linked;
         void navigate('/atlas', { replace: true });
         if (!region) return;
@@ -508,7 +521,7 @@ export default function AtlasView() {
         stageRef.current?.flyTo(region.id);
         // The three things the link waits for; the rest is this render's own.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [linked, data, answered]);
+    }, [linked, data, answeredFor]);
 
     const traceCourseById = (id: number | null, narrow: boolean) => {
         setTraceId(id);
