@@ -117,6 +117,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // are answered or skipped: the cards after it ask those same questions
     // again, after the part, and shown under the round they would be asked
     // twice on one screen. Paging waits too (no sentinel below).
+    // While an end card draws a filled button of its own, the way onward under it is outlined.
+    const endCardOpen = useStore(s => s.feedCards.some(c => c.kind === 'checkpoint' && s.endCardFilled[c.key]));
     const roundAt = feedCards.findIndex(c => c.kind === 'lesson' && !!c.preQuestions?.length && !feedDone[c.key]);
     const roundOpen = roundAt >= 0;
     const feedTransfers = useStore(s => s.feedTransfers);
@@ -721,7 +723,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     today's date and another project's deadline chip, with
                     nothing on screen saying which course was being taught or
                     how to get back. */}
-                {scoped ? studyHeader : (feedHeader && <FeedHeader header={feedHeader} loading={feedLoading} />)}
+                {scoped ? studyHeader : (feedHeader && <FeedHeader header={feedHeader} />)}
             </div>
             {/* A fixed bottom padding would only guess at how tall the task dock
                 is, and the dock floats over the last card whenever it is taller
@@ -799,21 +801,15 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                                 only repeats it. The ways onward stay. */}
                             {!feedCards.every(c => c.kind === 'notice') && (
                                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                                    {/* The checkpoint sentence is only true when
-                                        a checkpoint was actually served — a topic
-                                        with four cards and no gate ended on
-                                        "its checkpoint above is where you prove
-                                        it" pointing at nothing. */}
+                                    {/* How it is finished is the end card's to say. */}
                                     {studying
-                                        ? (feedCards.some(c => c.kind === 'checkpoint')
-                                            ? tr("That's all of this topic. The mastery check above is where you prove it.")
-                                            : tr("That's all of this topic."))
+                                        ? tr("That's all of this topic.")
                                         : tr("That's everything this course has ready right now.")}
                                 </p>
                             )}
                             <div className="flex flex-wrap justify-center gap-2">
                                 {studying && currentProjectId != null && (
-                                    <Button variant="primary" onClick={() => studyProjectFeed(currentProjectId)}>
+                                    <Button variant={endCardOpen ? 'neutral' : 'primary'} onClick={() => studyProjectFeed(currentProjectId)}>
                                         {tr("Keep studying this course")}
                                     </Button>
                                 )}

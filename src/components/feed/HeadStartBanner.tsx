@@ -75,12 +75,6 @@ export default function HeadStartBanner({ transfer, placement, nodeId, nodeTitle
     if (!info) return null;
     const priorPct = Math.round(info.prior * 100);
 
-    // A placement head start on a taught-out chapter nobody has answered on:
-    // the checkpoint right below already says "Part of this came from your
-    // placement answer" (it always does while the estimate is borrowed), and
-    // the same sentence twice, one card apart, was the second walk's finding.
-    // A transfer keeps its line — it names the proven topic and links to it.
-    if (taughtOut && !info.spent && !fromTransfer) return null;
     if (info.spent || taughtOut) {
         // The icon holds the first line and the text wraps beside it. As a
         // wrapping flex row, a phone put the icon alone on a row of its own and
