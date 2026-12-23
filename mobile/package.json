@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "oldestShell": "0.1.0",
     "private": true,
-    "description": "The Terramentor app for Android: the web client in a native shell.",
+    "description": "The Terramentor apps for Android and iPhone: the web client in a native shell.",
     "license": "AGPL-3.0-or-later",
     "type": "module",
     "engines": {

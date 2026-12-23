@@ -3,12 +3,12 @@
 The web client inside a native shell, as in `mobile/android`: the app carries the built client and
 answers the page's own files itself; `/api` and `/site` go to the site it was built for.
 
-`mobile/tools/ios-project.test.mjs` checks the project on any computer. The first build on a Mac goes
-through "The first time on a Mac" below, in that order.
+`mobile/tools/ios-project.test.mjs` checks the project on any computer. What to check by hand is under
+"Check on a Mac and an iPhone" below.
 
 - `PhoneLogic/` decides: who answers a request, what the page may send, what is due, when a reminder
-  comes, whether a file is a PDF, whether a sign-in is ours. A Swift package without UIKit, with the
-  same tests as the Android app's.
+  comes, whether a file is a PDF, whether a sign-in is ours. A Swift package without UIKit, with
+  tests of the same decisions as the Android app's.
 - `App/App/` is the app. `SiteHandler` answers the web view, `PhonePlugin` is what the page can ask for
   (`src/phoneApp.ts` is its other side), `Uploads` sends forms with files.
 - `App/Widget/` is the widget (home screen and lock screen), `App/Share/` the entry in the share sheet,
@@ -95,9 +95,9 @@ Associated Domains Development on the iPhone; it then asks the site itself.
   and `mobile/package.json`. Change it there and run `node mobile/tools/ios-resources.mjs`. The few words
   only an iPhone needs are in that script.
 
-## The first time on a Mac
+## Check on a Mac and an iPhone
 
-1. `swift test`, then the unsigned build: that is the first time a compiler reads `App/`.
+1. `swift test`, then the unsigned build, as the Phone app workflow runs them.
 2. The simulator, against a test site: does the first screen come up, and does a **POST** of the page
    arrive? The app sends a request on only when its `Origin` is the page's own (`OwnRequest.isPages`).
    If WebKit leaves the header out, every answer to a card is refused with 403.
@@ -114,5 +114,5 @@ Associated Domains Development on the iPhone; it then asks the site itself.
 ## The App Store
 
 Apps are uploaded with a current Xcode. The privacy manifest (`App/App/PrivacyInfo.xcprivacy`) says what
-leaves the phone: the address and number of the account, and what the learner adds. The answers in App
+leaves the phone: the account's e-mail address and id, and what the learner adds. The answers in App
 Store Connect must say the same.

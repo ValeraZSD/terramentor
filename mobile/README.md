@@ -1,5 +1,7 @@
 # Terramentor for Android
 
+The iPhone app has its own page: [ios/README.md](ios/README.md).
+
 The web client inside a native shell. The app carries the built client and answers the page's own
 files itself; everything else (`/api`, `/site`) goes to the site it was built for, with the web view's
 cookies, uploads and streams.
@@ -26,8 +28,9 @@ cd android
 ```
 
 `tmHost` is the site's host name, with a port if it is not 443. The site must be served over https and
-let `com.terramentor.app.dev` sign in. A debug build also trusts certificates the
-phone's owner installed. Android 17 keeps apps away from addresses on the local network: give the site a
+let `com.terramentor.app.dev` sign in: it answers `/connect` and the addresses under `/site/app/`, which
+the server in this repository does not have. A debug build also trusts certificates the phone's owner
+installed. Android 17 keeps apps away from addresses on the local network: give the site a
 public address, or build for a host name that points at 127.0.0.1 and run `adb reverse tcp:<port> tcp:<port>`.
 The app is `android/app/build/outputs/apk/debug/app-debug.apk`; it installs
 beside the released one, as "Terramentor dev".
@@ -38,6 +41,7 @@ there for Capacitor's command line; the app sets its options in `MainActivity`.
 
 ## Build a release
 
+First make the update key, as described below under "Make the key, once". Then
 `./gradlew assembleRelease -PtmSigning=<file>`, with a properties file outside the repository that has
 `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Without it the build stops before it
 compiles anything. The host is `learn.terramentor.com` unless `tmHost` says otherwise.

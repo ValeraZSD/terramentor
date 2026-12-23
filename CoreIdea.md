@@ -56,9 +56,9 @@ number of days, and questions from fading topics come back as recall questions i
    45%. The atlas shows what is proven separately from what is ticked off.
 3. **Missed days are expected.** Re-planning, soft gates and review scheduling exist because
    life interrupts study.
-4. **Your data stays yours.** One SQLite file on your disk. No account, no telemetry. The model
-   is a hosted one you pick or one you run yourself, and every outbound connection the app can
-   make is listed in `SECURITY.md`.
+4. **Your data stays yours.** On your computer it is one SQLite file on your disk, with no account
+   and no telemetry. The model is a hosted one you pick or one you run yourself, and every
+   outbound connection the app can make is listed in `SECURITY.md`.
 5. **You can leave with everything.** Courses export as JSON or as one bundle file, decks as Anki
    `.apkg`, and the database opens in any SQLite tool.
 6. **Hard subjects get structure.** Phases, foundations first, and review mixed in with new

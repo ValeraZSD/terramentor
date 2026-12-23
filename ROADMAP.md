@@ -7,10 +7,11 @@ today. Below is what comes next.
 
 ## Where it is going
 
-**Your library on every device.** Today it lives on one computer, and a phone reaches it over
-your own network. Next, the app runs on each of your devices, and they keep each other up to date
-through a server that stores only encrypted copies it has no key to. Reviews will then work on a
-phone with no connection, and after that the app can go into the app stores.
+**Your library on every device.** With the app on your computer, it lives on that one computer,
+and a phone reaches it over your own network. Next, the app runs on each of your devices, and
+they keep each other up to date through a server that stores only encrypted copies it has no key
+to. Reviews will then work on a phone with no connection, and after that the phone app can work
+with a library of your own.
 
 **Catching the model's mistakes.** The lessons and questions a model writes are checked before
 you see them. A question whose answer the check disputes is thrown away. One that is correct but
