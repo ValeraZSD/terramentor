@@ -193,7 +193,7 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><script>(
  *   'wordless'     the reply arrives without the word on what became of the answer
  *   {hold}         reaches the server once that promise resolves
  *   {reply}        the server has it, and its reply arrives once that promise resolves
- *   {status, type, body, headers?, after?}   something else answers, after so many ms
+ *   {status, type, body, headers?, after?}   something else answers, after so many ms or once that promise resolves
  *
  * While the rule says nothing about the page itself, the page always loads.
  */
@@ -216,7 +216,7 @@ async function gateway() {
             if (how?.hold) { await how.hold; how = 'pass'; }
             if (how === 'cut') return req.socket.destroy();
             if (how?.status) {
-                if (how.after) await sleep(how.after);
+                if (how.after) await (typeof how.after === 'number' ? sleep(how.after) : how.after);
                 res.writeHead(how.status, { 'content-type': how.type ?? 'application/json', ...how.headers });
                 return res.end(how.body ?? '{"error":"not now"}');
             }
@@ -1146,9 +1146,10 @@ scenario('the site\'s data is cleared, which the page is not told, and one more 
     for (const a of before) await c.give(tab, a);
     await until(async () => (await tab.run(inPage.stored)).disk?.length === 3);
     await tab.run(clearUnheard);
-    await c.give(tab, next);
     const all = [...before, next].map((a) => a.id);
-    c.check('the page writes down again what it held', await until(async () => (await tab.run(inPage.stored)).disk?.length === 4, 10_000), await tab.run(inPage.stored));
+    const first = await tab.run((a) => { void t.giveAnswer(a); return t.allAnswers().filter(({ id }) => localStorage.getItem(`terramentor.answer.${id}`)).map(({ id }) => id); }, next.answer);
+    c.check('before the press returns, what the page held is written down again', same(first, all), first);
+    c.check('…and then it is on the disk', await until(async () => (await tab.run(inPage.stored)).disk?.length === 4, 10_000), await tab.run(inPage.stored));
     c.check('…and holds all four, in the order given', same(await tab.run(inPage.waiting), all), await tab.run(inPage.waiting));
     await c.back(g, tab);
     c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
@@ -1162,12 +1163,108 @@ scenario('the site\'s data is cleared, which the page is not told, and the learn
     c.expect(a);
     await c.give(tab, a);
     await until(async () => (await tab.run(inPage.stored)).disk?.length === 1);
+    // From here on nothing is tried: only the learner's return makes the page look.
+    c.check('the page has found no connection', await until(() => tab.run(() => t.serverDown())));
     await tab.run(clearUnheard);
     await tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
     c.check('the page writes down again what it held', await until(async () => (await tab.run(inPage.stored)).disk?.length === 1, 10_000), await tab.run(inPage.stored));
     await tab.go(g.url + '/');
     await c.back(g, tab);
     c.check('…so it can be closed: the next start sends it', await until(() => a.held() === 1, 10_000));
+});
+
+scenario('the site\'s data is cleared while the page reads, or a moment later on the disk', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 1);
+    const first = await tab.run(async () => {
+        const read = t.readAnswers();
+        localStorage.clear();
+        await read;
+        return Object.keys(localStorage).filter((k) => k.startsWith('terramentor.answer.')).length;
+    });
+    c.check('cleared after the read began: written down again when it ends', first === 1, first);
+    // The disk has it by now, and is cleared only then.
+    await tab.run(() => t.readAnswers());
+    await sleep(500);
+    await tab.run(() => new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; }));
+    await tab.go(g.url + '/');
+    await c.back(g, tab);
+    c.check('the disk cleared later: the next start of the page still sends it', await until(() => a.held() === 1, 10_000));
+});
+
+scenario('the site\'s data is cleared, and one tab holds an answer the other has not read', async (c) => {
+    const g = await c.device();
+    const [one, two] = [await c.open(g), await c.open(g)];
+    g.rule = GONE;
+    const [early, hers, his] = [feed(), feed(), feed()];
+    c.expect(early, hers, his);
+    await c.give(one, early);
+    await until(() => one.run(() => t.serverDown()));
+    // From now on this tab is slow to look: its timers rest, as a hidden tab's do.
+    await one.run(() => { const own = window.setTimeout; window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 60_000 : ms, ...a); });
+    await c.give(two, hers);
+    await c.give(one, his);
+    const all = [early.id, hers.id, his.id];
+    c.check('one tab knows all three, the other its own', await until(async () => same(await two.run(inPage.all), all), 10_000) && same(await one.run(inPage.all), [early.id, his.id]), await one.run(inPage.all));
+    // The other tab clears it, and has put the number back before this one looks.
+    await one.run(clearUnheard);
+    await one.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await sleep(1_000);
+    await two.run(() => t.readAnswers());
+    c.check('it is not lost', same(await two.run(inPage.all), all), await two.run(inPage.all));
+    await c.back(g, two);
+});
+
+/** Counts how often a page turns to its two storages. */
+const countUse = () => {
+    window.used = 0;
+    for (const [of, act] of [[Storage.prototype, 'setItem'], [Storage.prototype, 'removeItem'], [IDBObjectStore.prototype, 'put'], [IDBObjectStore.prototype, 'getAll']]) {
+        const own = of[act];
+        of[act] = function (...a) { window.used++; return own.apply(this, a); };
+    }
+};
+scenario('the site\'s data is cleared under two open pages, and a third is opened', async (c) => {
+    const g = await c.device();
+    const tabs = [await c.open(g), await c.open(g)];
+    g.rule = GONE;
+    const all = [feed(), rating(newCard()), drill()], ids = all.map((a) => a.id);
+    c.expect(...all);
+    for (const [i, a] of all.entries()) await c.give(tabs[i % 2], a);
+    const bothHold = async () => (await Promise.all(tabs.map((tab) => tab.run(inPage.all)))).every((held) => same(held, ids));
+    c.check('both hold all three', await until(async () => await bothHold() && (await tabs[0].run(inPage.stored)).disk?.length === 3, 10_000));
+    await Promise.all(tabs.map((tab) => tab.run(countUse)));
+    /** Do they come to rest: two and a half seconds in which none turns to its storages? */
+    const rest = async () => {
+        const uses = () => Promise.all(tabs.map((tab) => tab.run(() => window.used)));
+        let before = await uses();
+        const quiet = await until(async () => { await sleep(2_500); const now = await uses(); const still = same(now, before); before = now; return still; }, 12_000);
+        return [quiet, before];
+    };
+    const onDisk = async () => same((await tabs[0].run(inPage.stored)).disk?.sort(), [...ids].sort());
+    await tabs[0].run(clearUnheard);
+    await Promise.all(tabs.map((tab) => tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); })));
+    c.check('all are on the disk again', await until(onDisk, 10_000), await tabs[0].run(inPage.stored));
+    let [quiet, uses] = await rest();
+    c.check('…and the two come to rest', quiet, uses);
+    const third = await c.open(g);
+    await third.run(countUse);
+    tabs.push(third);
+    [quiet, uses] = await rest();
+    c.check('…with a third beside them too', quiet, uses);
+    // The first copies stay while the disk may still be cleared; later the next look takes them away.
+    await Promise.all(tabs.map((tab) => tab.run(() => { const own = performance.now.bind(performance); performance.now = () => own() + 11_000; return t.readAnswers(); })));
+    [quiet, uses] = await rest();
+    c.check('…and once the clearing is over', quiet, uses);
+    const { first } = await tabs[0].run(inPage.stored);
+    c.check('the disk has them all, and nothing is left beside it', await onDisk() && first.length === 0, await tabs[0].run(inPage.stored));
+    c.check('each page holds them, in the order given', await bothHold(), await Promise.all(tabs.map((tab) => tab.run(inPage.all))));
+    await c.back(g, tabs[0]);
+    c.check('back: they are sent', await until(async () => (await tabs[0].run(inPage.all)).length === 0), await tabs[0].run(inPage.all));
 });
 
 scenario('the site\'s data is cleared, and the disk fails', async (c) => {
@@ -1265,6 +1362,43 @@ scenario('an answer refused while another tab was sending', async (c) => {
     await until(() => g.sendsOf(late.id).filter((r) => r.reached).length === 2);
     await mine.run(() => t.sendWaiting());
     c.check('the next start of the page asks once more, and says nothing', (await told(mine)).length === 0, await told(mine));
+});
+
+for (const [title, query, how] of [
+    ['its own send fails', '', { status: 500 }],
+    ['its own send is lost, and the screen has gone on', 'hurry', { status: 502, type: 'text/html', body: '<h1>Bad gateway</h1>' }],
+    ['its own send of what waited fails', 'locks=none', { status: 500 }],
+]) scenario(`an answer refused in another tab while this one is sending it: ${title}`, async (c) => {
+    const g = await c.device();
+    const [mine, other] = [await c.open(g, query), await c.open(g, query)];
+    const card = newCard(), late = rating(card);
+    const told = async (tab) => (await tab.run(inPage.settled)).filter((s) => s.id === late.id);
+    const waited = query === 'locks=none';
+    if (waited) {
+        g.rule = GONE;
+        await c.give(mine, late);
+    }
+    let end, tries = 0;
+    const ended = new Promise((ok) => { end = ok; });
+    g.rule = (r) => (r.id === late.id && !tries++ ? { ...how, after: ended } : 'pass');
+    // What the screen has been told of it by the time it has its reply.
+    const given = waited ? mine.run(() => { dispatchEvent(new Event('online')); }) : mine.run(async (a, rate, of) => {
+        const at = new Date();
+        const { saved } = await t.giveAnswer({ ...a, body: t.computeSrsUpdate(of, rate, at), at: at.getTime() });
+        return { saved, told: t.settled.length };
+    }, late.answer, late.rate, late.card);
+    c.check('it is on its way from here', await until(() => tries === 1, 10_000));
+    await until(async () => (await other.run(inPage.all)).length === 1);
+    softDelete('flashcards', card);
+    await other.run(() => t.sendWaiting());
+    c.check('the other tab hears the refusal', await until(async () => (await told(other)).length === 1, 10_000), g.sendsOf(late.id));
+    c.check('this one knows of it, and waits for its own word', await until(() => mine.run((id) => !!t.allAnswers().find((a) => a.id === id)?.refused, late.id), 10_000) && (await told(mine)).length === 0, await told(mine));
+    end();
+    if (!waited) c.check('the screen first gets its reply: the answer waits', same(await given, { saved: false, told: 0 }), await given);
+    c.check('its own send has ended without one: the learner is told, in the server\'s words', await until(async () => (await told(mine)).length === 1, 10_000) && same(await told(mine), await told(other)), await told(mine));
+    await c.back(g, mine);
+    await mine.run(() => t.sendWaiting());
+    c.check('…once, and the server is not asked again', (await told(mine)).length === 1 && g.sendsOf(late.id).filter((r) => r.reached).length === 1, g.sendsOf(late.id));
 });
 
 scenario('a refused answer whose card never comes back', async (c) => {

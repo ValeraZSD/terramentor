@@ -121,6 +121,7 @@ async function send(a: WaitingAnswer, keepalive = false): Promise<Sent> {
 /** Out of the store before anyone is told: whoever is told may read it. The disk follows (`diskDone`). */
 function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome !== 'recorded' && sent.outcome !== 'refused') return;
+    refusedMeanwhile.delete(answer.id);
     // Taken back while it was on its way: its refusal is nobody's business now.
     if (sent.outcome === 'refused' && !isHeld(answer.id)) return;
     if (sent.outcome === 'refused') askedAgain.add(answer.id);
@@ -131,6 +132,20 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
 
 function tell(settled: Settled): void {
     for (const l of listeners) try { l(settled); } catch (e) { console.error('[answers] a listener failed:', e); }
+}
+
+/** Refused in another tab while this one was sending them too. */
+const refusedMeanwhile = new Map<string, WaitingAnswer>();
+/** This tab's own send of it has ended without a word: then the other tab's is the only one. True when there was one. */
+function hearMeanwhile(id: string): boolean {
+    const answer = refusedMeanwhile.get(id);
+    if (!answer || sending.has(id)) return false;
+    refusedMeanwhile.delete(id);
+    // Taken back since.
+    if (!isHeld(id)) return false;
+    askedAgain.add(id);
+    tell({ answer, outcome: 'refused', watched: false, error: new Error(answer.refused) });
+    return true;
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : '') || 'refused';
@@ -184,7 +199,10 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
     if (sent?.outcome === 'recorded') return { saved: true, reply: sent.reply as T };
     if (sent?.outcome === 'refused') throw sent.error;
     onFirstSend(answer.id, false);
-    return waits();
+    const waiting = await waits();
+    // Once the screen has this, or it would hear of a refusal before it knows that the answer waits.
+    void whole.then(() => setTimeout(() => hearMeanwhile(answer.id)));
+    return waiting;
 }
 
 // ---- what waits -----------------------------------------------------------------
@@ -225,9 +243,10 @@ async function pass(): Promise<void> {
         sending.add(a.id);
         const asOf = nows;
         const sent = await send(a).finally(() => sending.delete(a.id));
-        if (sent.outcome === 'stop') { again(pause(++stops)); return; }
+        if (sent.outcome === 'stop') { hearMeanwhile(a.id); again(pause(++stops)); return; }
         stops = 0;
         if (sent.outcome === 'wait') {
+            if (hearMeanwhile(a.id)) continue;
             const n = (failures.get(a.id) ?? 0) + 1;
             failures.set(a.id, n);
             // The computer came back while this try was failing: the round after this one tries again, without a pause.
@@ -305,10 +324,6 @@ if (typeof window !== 'undefined') {
     onFoundMore(sendRead);
     // Heard by the tab that sent it, but given here perhaps: its card must not
     // look saved, and the learner may be looking at this tab. One that is on its
-    // way from here gets its own word.
-    onRefusedElsewhere((answer) => {
-        if (sending.has(answer.id)) return;
-        askedAgain.add(answer.id);
-        tell({ answer, outcome: 'refused', watched: false, error: new Error(answer.refused) });
-    });
+    // way from here may get its own word.
+    onRefusedElsewhere((answer) => { refusedMeanwhile.set(answer.id, answer); hearMeanwhile(answer.id); });
 }

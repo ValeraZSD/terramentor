@@ -114,6 +114,11 @@ function unspill(id: string, text?: string): void {
     } catch { /* no storage: nothing was written */ }
 }
 
+/** The disk has it, so the first copy goes. Not just after a clearing, which may come to the disk a moment later. */
+function letGo(id: string, text: string): void {
+    if (performance.now() - clearedAt > CLEARING_MS) unspill(id, text);
+}
+
 export function hasFirstCopy(id: string): boolean {
     try { return window.localStorage.getItem(PREFIX + id) !== null; } catch { return false; }
 }
@@ -173,7 +178,7 @@ export async function writeAnswer(answer: WaitingAnswer): Promise<boolean> {
     if (stored) onStorage(answer.id);
     // Unless there was room by the time a read tried again.
     else if (loose.has(answer.id)) { onlyHere.add(answer.id); publish(); }
-    if (stored) unspill(answer.id, text ?? JSON.stringify(answer));
+    if (stored) letGo(answer.id, text ?? JSON.stringify(answer));
     ping();
     return !!stored || !loose.has(answer.id);
 }
@@ -205,7 +210,7 @@ async function putLeft(ids: string[]): Promise<void> {
         if (!answer) continue;
         const text = JSON.stringify(answer);
         if (!await onDisk(() => browserDisk!.put(answer))) return;
-        unspill(id, text);
+        letGo(id, text);
         onStorage(id);
     }
 }
@@ -228,10 +233,12 @@ export function onFoundMore(fn: () => void): () => void {
 
 /** Read what every tab has written. Answers held by a disk that would not be read now stay as they were. */
 export async function readAnswers(): Promise<void> {
+    mendCleared();
     const taken = takeOldList();
     const stored = await onDisk(() => browserDisk!.all());
-    if (wasCleared()) for (const id of held.keys()) loose.add(id);
-    // Written nowhere when it was given, or cleared since: there may be room now.
+    // It may have come while the disk was being read.
+    mendCleared();
+    // Written nowhere when it was given: there may be room now.
     for (const id of loose) {
         const a = held.get(id);
         if (a && spill(a) !== null) { loose.delete(id); onlyHere.delete(id); }
@@ -342,31 +349,50 @@ export const isOnlyHere = (id: string): boolean => onlyHere.has(id);
 export const isStored = (id: string): boolean => !loose.has(id);
 /** Is it still to be sent? One can be taken back while a pass is on its way to it. */
 export const isHeld = (id: string): boolean => held.has(id);
-/** This page has seen `LAST_SEQ` in localStorage, where nothing in the app removes it. */
-let numbered = false;
 /** The number after the last one given. */
 export function nextSeq(): number {
-    // Seen now or never: the number written below hides it.
-    if (wasCleared()) { for (const id of held.keys()) loose.add(id); readSoon(); }
-    let last = 0;
-    try { last = Number(window.localStorage.getItem(LAST_SEQ)) || 0; } catch { /* no storage: those held say it */ }
+    // Before the number is written, for it would hide the clearing.
+    if (mendCleared()) readSoon();
+    // Without a storage those held say it.
+    let last = seen;
     for (const a of held.values()) last = Math.max(last, a.seq);
-    try { window.localStorage.setItem(LAST_SEQ, String(last + 1)); numbered = true; } catch { /* the same */ }
+    try { window.localStorage.setItem(LAST_SEQ, String(last + 1)); seen = last + 1; } catch { /* the same */ }
     return last + 1;
 }
 
+// ---- the site's data is cleared under an open page ----------------------------------
+
+/** The highest `LAST_SEQ` this page has seen in localStorage, where nothing in the app lowers it. */
+let seen = 0;
+let clearedAt = -Infinity;
+/** The disk may be cleared a moment after localStorage: for so long the first copies stay. */
+const CLEARING_MS = 10_000;
+
 /**
- * The site's data was cleared under this page: what it holds may be in no
- * storage now. True until the next answer is numbered, for the disk may be
- * cleared a moment after localStorage. One another tab has sent meanwhile is
- * sent again and counted once.
+ * What this page holds may be in no storage now: into localStorage with it. A
+ * copy that is there may be another tab's, and newer. One another tab has sent
+ * meanwhile is sent again and counted once.
  */
-function wasCleared(): boolean {
-    try {
-        if (window.localStorage.getItem(LAST_SEQ) === null) return numbered;
-        numbered = true;
-    } catch { /* no storage: nothing to clear */ }
-    return false;
+function writeAllDown(): void {
+    clearedAt = performance.now();
+    for (const a of held.values()) if (!hasFirstCopy(a.id) && spill(a) === null) loose.add(a.id);
+}
+
+/**
+ * Has the site's data been cleared, and nobody seen to it? A browser need not
+ * say so, but the number is lower than it was, or gone. It is put back first:
+ * a second tab must find nothing to mend, or the two would wake each other
+ * without end. One that has numbered a later answer still finds it too low.
+ */
+function mendCleared(): boolean {
+    let last: number;
+    // No storage: nothing was cleared.
+    try { last = Number(window.localStorage.getItem(LAST_SEQ)) || 0; } catch { return false; }
+    if (last >= seen) { seen = last; return false; }
+    // Without room for it this is not asked again.
+    try { window.localStorage.setItem(LAST_SEQ, String(seen)); } catch { seen = last; }
+    writeAllDown();
+    return true;
 }
 
 let soon: ReturnType<typeof setTimeout> | null = null;
@@ -412,10 +438,11 @@ if (typeof window !== 'undefined') {
     for (const a of spilled()) held.set(a.id, a);
     publish();
     answersRead = readAnswers();
-    // A browser need not say that it cleared the site's data.
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wasCleared()) readSoon(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && mendCleared()) readSoon(); });
     window.addEventListener('storage', (e) => {
-        if (e.key !== null && e.key !== PING && e.key !== OLD_LIST && !e.key.startsWith(PREFIX)) return;
+        // Cleared. Another tab may have put the number back by now, but not an answer it had not read.
+        if (e.key === null) { if (!mendCleared()) writeAllDown(); }
+        else if (e.key !== PING && e.key !== OLD_LIST && !e.key.startsWith(PREFIX)) return;
         readSoon();
     });
 }
