@@ -8,11 +8,11 @@ today. Below is what comes next.
 ## Where it is going
 
 **Your library on every device.** Today it lives on one computer, and a phone reaches it over
-your own network. Next, every computer you connect keeps the same library, through your account
-online or a Terramentor server you run yourself, and you can open that library in any browser. The
-server runs the app and the AI for you, so it has to read what you sync: it is not end-to-end
-encrypted. A library you never connect is never sent to it. After that come reviews on a phone
-with no connection, and the app stores.
+your own network. Next, first as early access, every computer you connect from the desktop app
+keeps the same courses, cards and progress, through your account online or a Terramentor server
+you run yourself, and you can open them in any browser. That server runs the app itself, so it has
+to read what you sync: sync is not end-to-end encrypted. A library you never connect is never sent
+to it. After that come reviews on a phone with no connection, and then versions in the app stores.
 
 **Catching the model's mistakes.** The lessons and questions a model writes are checked before
 you see them. A question whose answer the check disputes is thrown away. One that is correct but

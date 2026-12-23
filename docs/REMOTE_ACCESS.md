@@ -208,7 +208,7 @@ the page on the computer.
 
 ## What this does not change
 
-- Your data does not move. There is no sync, no account and no copy anywhere; the
+- Your data does not move. Pairing a phone needs no account and syncs nothing; the
   phone is a window onto the computer, and when the computer is off there is
   nothing to look at.
 - Nothing new is sent outbound. Tailscale carries your own traffic between your
