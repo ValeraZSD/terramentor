@@ -116,6 +116,7 @@ app.post('/api/ai/assistant/stream', (req, res) => {
                 return await runChatTurn({
                     conversationId, message: String(message), page, attachments,
                     untyped: untypedSpans(String(message), req.body.untyped, req.body.picked === true),
+                    picked: req.body.picked === true,
                     emit, signal, timeZone: req.body.timeZone,
                     acceptLanguage: req.headers['accept-language'],
                 });

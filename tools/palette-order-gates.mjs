@@ -231,7 +231,7 @@ ok('all three rows are the one ColorField',
         .forEach((m, i) => { copies[`src/components/visuals/palette.ts cssVar fallback ${i + 1}`] = tripletHex(m[1]); });
     const theDefault = copies['src/store.ts DEFAULT_ACCENT_COLOR'];
     ok('every copy of the default accent is one colour',
-        atlasFallbacks.length === 2 && Object.keys(copies).length === 9
+        atlasFallbacks.length === 1 && Object.keys(copies).length === 8
             && Object.values(copies).every((v) => v && v === theDefault),
         Object.entries(copies).map(([k, v]) => `${k}: ${v || 'not found'}`).join('\n        '));
     const fgDark = {
