@@ -65,7 +65,8 @@ await require('esbuild').build({
             import i18n from 'i18next';
             import { createRoot } from 'react-dom/client';
             import { useStore } from '../src/store';
-            import * as srs from '../src/utils/srs';
+            import * as srsModule from '../src/utils/srs';
+            import { gapInWords } from '../src/utils/comesBack';
             import * as a11y from '../src/utils/a11y';
             import FlashcardView from '../src/components/FlashcardView';
             import FlashcardFeedCard from '../src/components/feed/FlashcardFeedCard';
@@ -77,7 +78,7 @@ await require('esbuild').build({
             globalThis.__act = React.act;
             globalThis.__store = useStore;
             globalThis.__t = i18n.t.bind(i18n);
-            globalThis.__srs = srs;
+            globalThis.__srs = { ...srsModule, gapInWords };
             globalThis.__a11y = a11y;
             globalThis.__h = React.createElement;
             globalThis.__c = { FlashcardView, FlashcardFeedCard, DrillPlayer, MasteryGateModal };
@@ -194,12 +195,12 @@ try {
         ok('3 hours: "3 hours or less"', say(3 / 24) === '3 hours or less', say(3 / 24));
         ok('17 days', say(17) === '17 days', say(17));
         ok('one day: singular', say(1) === '1 day', say(1));
-        ok('1.8 months, the number the button shows', say(1.8 * 30.44) === '1.8 months' && srs.formatInterval(1.8 * 30.44) === '1.8mo', say(1.8 * 30.44));
+        ok('1.8 months is said as 2 months', say(1.8 * 30.44) === '2 months', say(1.8 * 30.44));
         ok('2 years', say(730) === '2 years', say(730));
         // Every step of the visible ladder has a spoken twin with the same number.
         const steps = [0.5 / 1440, 59 / 1440, 1 / 24, 23 / 24, 1, 29, 30, 200, 364, 365, 3000];
-        const same = steps.filter((d) => (srs.formatInterval(d).match(/[\d.]+/)?.[0]) !== (say(d).match(/[\d.]+/)?.[0]));
-        ok('the spoken number is the shown number at every step', !same.length, same.map((d) => `${srs.formatInterval(d)} vs ${say(d)}`).join('; '));
+        const same = steps.filter((d) => (srs.gapInWords(d).match(/[\d.]+/)?.[0]) !== (say(d).match(/[\d.]+/)?.[0]));
+        ok('the spoken number is the shown number at every step', !same.length, same.map((d) => `${srs.gapInWords(d)} vs ${say(d)}`).join('; '));
     }
 
     // -----------------------------------------------------------------------
@@ -226,7 +227,7 @@ try {
         ok('focus the Reveal button held moves to the ratings', !!group && doc.activeElement === group, doc.activeElement?.outerHTML.slice(0, 90));
         const good = m.host.querySelector('button[data-rating]:nth-child(3)') ?? buttonSaying(m.host, /^Good/);
         ok('a rating says when the card comes back in words', /^Good,? .*\b(minutes?|hours?|days?|months?|years?)\b/.test(spoken(good)) && !/[<]|\dm\b|\dmo\b/.test(spoken(good)), JSON.stringify(spoken(good)));
-        ok('the short form stays on screen for the eye', /<\d+m|\d+d/.test(good?.textContent ?? ''), good?.textContent);
+        ok('the eye reads the same words', /Good ?\d+\s(minutes?|hours?|days?)$/.test(good?.textContent ?? ''), good?.textContent);
         // A pointer still turns the card by pressing it.
         const plate = live?.closest('[data-card-plate]');
         ok('the plate is marked for the pointer', !!plate);
@@ -270,7 +271,7 @@ try {
         m.rerender(h(C.FlashcardFeedCard, { card: feedCard, done: true, onDone }));
         await settle();
         const line = spoken(m.host).match(/Next review in .*$/)?.[0] ?? spoken(m.host).slice(-80);
-        ok('"Next review in" is said in words', /^Next review in \d+(\.\d)? (days?|months?|years?)(?![a-z])/.test(line), line);
+        ok('"Next review in" is said in words', /^Next review in \d+\s(days?|months?|years?)(?![a-z])/.test(line), line);
         m.unmount();
     }
 

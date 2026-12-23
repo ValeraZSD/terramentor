@@ -27,7 +27,7 @@ const LOCALES = new URL('../src/locales/', import.meta.url);
 const SHARED_STRINGS = ['Close', 'Continue', 'Loading…', 'Next', 'Previous', 'Undo'];
 const CHECK_STRINGS = [
     'Mastery check', 'Question {{n}} of {{total}}', '{{answeredCount}}/{{length}} answered',
-    'Submit mastery check', 'Checking every answer…', 'You scored {{score}}/{{total}} ({{round}}%)',
+    'Submit mastery check', 'Checking the answer…', 'You scored {{score}}/{{total}} ({{round}}%)',
     'Mastery check passed', 'Not Yet Mastered', 'You need at least {{round}}% to pass this mastery check.',
     'You proved it — this topic will be marked completed.', 'You proved it — this topic is marked completed.',
     'You proved it again — the topic stays completed.',
@@ -42,9 +42,9 @@ const CHECK_STRINGS = [
 ];
 const REVIEW_STRINGS = [
     'Flashcard Review', 'Reveal answer', 'How well did you know this?', 'Again', 'Hard', 'Good', 'Easy',
-    'Undo', 'Undo the last rating', 'This card was reviewed again since, so that rating stays.', 'Session Complete!',
+    'Undo', 'Undo the last rating', 'This card was reviewed again since, so that rating stays.', 'Session complete',
     'You reviewed {{count}} flashcards', '{{count}} cards are still being learned and come back {{readyIn}}.',
-    'Show them now anyway', 'No Cards Due', 'Question', 'Answer',
+    'Show them now anyway', 'No cards due', 'Question', 'Answer',
 ];
 const PLURAL_SUFFIXES = ['_zero', '_one', '_two', '_few', '_many', '_other'];
 

@@ -11,7 +11,8 @@ import FeedCardShell from './FeedCardShell';
 import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
-import { computeSrsUpdate, computeNextInterval, formatInterval, spokenInterval, requeueAt, ReviewRating } from '../../utils/srs';
+import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, ReviewRating } from '../../utils/srs';
+import { comesBackIn, gapInWords } from '../../utils/comesBack';
 import { onAnswerSettled } from '../../offline/answerSender';
 import { rateCard, unrateCard, useCardWaits, type GivenRating } from '../../offline/ratings';
 import { KeptNote } from '../ConnectionLine';
@@ -256,7 +257,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 fill, as in the review session: the card keeps its height when
                 it turns, and the ratings land where the button was. */}
             {!locked && (
-                <div className="relative mt-3">
+                <div data-rating-row className="relative mt-3">
                 {!flipped && (
                     <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setFlipped(true)}
                         className="absolute inset-0 z-10 h-full">
@@ -264,14 +265,14 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     </Button>
                 )}
                 <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} aria-hidden={!flipped}
-                    className={`grid grid-cols-4 gap-2 outline-none ${flipped ? '' : 'invisible'}`}>
+                    data-rating-grid className={`outline-none ${flipped ? '' : 'invisible'}`}>
                     {/* The sub-label is a MINUTE COUNT only where a minute count
                         means something, and in a feed it doesn't. A rating that
                         leaves the card on the (re)learning ladder schedules it
                         1, 6 or 10 minutes out, but the feed doesn't run a clock:
                         `requeueFeedCard` appends the copy a few cards down and
                         it comes back when the reader scrolls to it. Printing
-                        "<1m" against "<10m" offers a choice between two waits
+                        "1 minute" against "10 minutes" offers a choice between two waits
                         that will both be "however long the next three cards
                         take" — so the ladder rungs say "soon" and only a
                         day-scale interval, which really is a date, keeps its
@@ -280,15 +281,12 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     {RATING_ORDER.map(rating => {
                         const { label } = RATING_STYLES[rating];
                         const next = computeNextInterval(fc, rating, new Date(), retention);
-                        const exact = formatInterval(next.intervalDays, t);
-                        // The hint is read as the button's description too: in words, not "1.8mo".
                         const words = spokenInterval(next.intervalDays, t);
                         return (
                             <RatingButton
                                 key={rating}
                                 rating={rating}
-                                when={next.learning ? t("soon") : exact}
-                                spoken={next.learning ? undefined : words}
+                                when={next.learning ? t("soon") : gapInWords(next.intervalDays)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 disabled={!flipped || saving}
@@ -312,13 +310,13 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
                     <p className="text-sm text-slate-500 dark:text-slate-400 text-center">
                         {requeueAt(computeSrsUpdate(fc, ratedWith, new Date(), retention)) !== null
-                            // "Next review in 10m" is true and useless here: it reads
+                            // "Next review in 10 minutes" is true and useless here: it reads
                             // as a date, and what the learner needs to know is that
                             // the card is coming back before they finish scrolling.
                             // The exact step was in brackets and is gone with the
                             // minute counts on the buttons, for the same reason.
                             ? t("Coming back later in this feed")
-                            : t("Next review in {{interval}}", { interval: spokenInterval(computeNextInterval(fc, ratedWith, new Date(), retention).intervalDays, t) })}
+                            : t("Next review {{when}}", { when: comesBackIn(computeNextInterval(fc, ratedWith, new Date(), retention).intervalDays) })}
                     </p>
                     {/* A report or a delete since takes the card out of reach: nothing to write back to. */}
                     {given && !holds && !deleted && (

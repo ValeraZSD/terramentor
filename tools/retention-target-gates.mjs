@@ -62,7 +62,8 @@ await require('esbuild').build({
             import { createRoot } from 'react-dom/client';
             import { act as domAct } from 'react';
             import { useStore } from '../src/store';
-            import { computeNextInterval, computeSrsUpdate, formatInterval } from '../src/utils/srs';
+            import { computeNextInterval, computeSrsUpdate } from '../src/utils/srs';
+            import { gapInWords } from '../src/utils/comesBack';
             import FlashcardView from '../src/components/FlashcardView';
             import GlobalFlashcardReview from '../src/components/GlobalFlashcardReview';
             import FlashcardFeedCard from '../src/components/feed/FlashcardFeedCard';
@@ -71,7 +72,7 @@ await require('esbuild').build({
             globalThis.__act = act;
             globalThis.__store = useStore;
             globalThis.__hint = (card, retention) =>
-                formatInterval(computeNextInterval(card, 'easy', new Date(), retention).intervalDays, i18n.t.bind(i18n));
+                gapInWords(computeNextInterval(card, 'easy', new Date(), retention).intervalDays);
             globalThis.__intervalAt = (card, at, retention) => computeSrsUpdate(card, 'easy', at, retention).last_interval;
             const make = {
                 view: (p) => React.createElement(FlashcardView, { flashcards: p.cards, onClose: () => { }, onDelete: () => { } }),

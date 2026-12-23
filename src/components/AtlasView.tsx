@@ -263,11 +263,13 @@ export default function AtlasView() {
     // is unsupported for arbitrary elements on iOS Safari, so on the phone this
     // is meant for it would silently do nothing.
     const [fullscreen, setFullscreen] = useState(false);
-    // Told to the bars around the page, which the map then covers.
+    // Told to the bars around the page, which the map then covers. Only while
+    // there is a map: the empty page in its place has no way out of full screen.
+    const mapCovers = fullscreen && !!data?.available;
     useEffect(() => {
-        useStore.setState({ mapFullscreen: fullscreen });
+        useStore.setState({ mapFullscreen: mapCovers });
         return () => useStore.setState({ mapFullscreen: false });
-    }, [fullscreen]);
+    }, [mapCovers]);
     // Which course is being traced, and how far along its journey the replay
     // has got. `journeyStep === null` means the whole path is drawn, which is
     // the resting state — the replay is a way of watching a path that is
@@ -1061,9 +1063,10 @@ export default function AtlasView() {
             // On a phone the map keeps a floor of its own: the sheet gives
             // way first, so at 160% scale held sideways there is still a map.
             // Full screen on a phone it pads clear of the status bar and the
-            // home indicator, on the map's own colour.
+            // home indicator, on the map's own colour. A docked assistant keeps
+            // its strip of the screen (`--assistant-w`, 0px with none docked).
             className={fullscreen ? 'fixed inset-0 z-30 safe-pt-0 safe-px-0 bg-slate-50 dark:bg-slate-900' : `relative flex-1 min-w-0 ${narrow ? 'min-h-[9rem]' : 'min-h-0'}`}
-            style={fullscreen ? { paddingBottom: 'var(--safe-bottom)' } : undefined}
+            style={fullscreen ? { paddingBottom: 'var(--safe-bottom)', insetInlineEnd: 'var(--assistant-w, 0px)' } : undefined}
         >
             {/* One renderer for both surfaces: the Map is the same planet
                 unrolled (`flat`). Keyed on the surface, so a switch opens the

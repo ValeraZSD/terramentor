@@ -20,8 +20,10 @@
 //     still undoes;
 //   - in the session: 1-4 on the Paused screen rate nothing (End session
 //     leaves the queue on a flipped card), undo is the key printed Z on any
-//     layout, a failed load says so with a retry instead of "No Cards Due",
-//     and Review Again does not carry the last round's deleted count.
+//     layout, a failed load says so with a retry instead of "No cards due",
+//     and Review again counts its round from zero;
+//   - on a phone the header is one way out, Undo and a More menu, the ratings
+//     say when in plain words, and the finish line is one sentence.
 
 import { mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -47,7 +49,14 @@ for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'N
     catch { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); }
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-window.matchMedia = window.matchMedia || (q => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } }));
+// The device: a finger and no mouse (no query matches), or `desktop`, a mouse and keys.
+// `narrow`: a window under 640px, whatever the pointer.
+let desktop = false, narrow = false;
+const onMedia = new Set();
+window.matchMedia = window.matchMedia || (q => ({ 
+    get matches() { return (desktop && /pointer: fine/.test(q)) || (narrow && q === 'not all and (min-width: 640px)'); },
+    media: q, addEventListener(_, f) { onMedia.add(f); }, removeEventListener(_, f) { onMedia.delete(f); }, addListener() { }, removeListener() { },
+}));
 globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 window.HTMLMediaElement.prototype.play = async () => { };
 window.HTMLMediaElement.prototype.pause = () => { };
@@ -67,7 +76,16 @@ await require('esbuild').build({
             import FlashcardView from '../src/components/FlashcardView';
             import GlobalFlashcardReview from '../src/components/GlobalFlashcardReview';
             import { allAnswers, forgetAnswer } from '../src/offline/answerStore';
+            import { useItemReports } from '../src/utils/itemReportStore';
+            import { cardRef } from '../src/utils/itemReports';
+            globalThis.__reports = { useItemReports, cardRef };
             const act = React.act || domAct;
+            // The caller's own list, which drops a deleted card as StudyTools does.
+            function View({ cards }) {
+                const [list, setList] = React.useState(cards);
+                globalThis.__addCard = card => setList(l => [...l, card]);
+                return React.createElement(FlashcardView, { flashcards: list, onClose: () => { }, onDelete: id => setList(l => l.filter(c => c.id !== id)) });
+            }
             globalThis.__act = act;
             globalThis.__kept = allAnswers;
             globalThis.__forget = () => Promise.all(allAnswers().map(a => forgetAnswer(a.id)));
@@ -78,8 +96,8 @@ await require('esbuild').build({
                 const root = createRoot(el);
                 act(() => {
                     root.render(kind === 'view'
-                        ? React.createElement(FlashcardView, { flashcards: cards, onClose: () => { }, onDelete: () => { } })
-                        : React.createElement(GlobalFlashcardReview, { fetchCards: fetchCards || (async () => cards), title: 'Gate', onClose: () => { }, onComplete: () => { } }));
+                        ? React.createElement(View, { cards })
+                        : React.createElement(GlobalFlashcardReview, { fetchCards: fetchCards || (async () => cards), title: 'Gate', onClose: () => { globalThis.__closed = (globalThis.__closed || 0) + 1; }, onComplete: () => { } }));
                 });
                 return { el, unmount: () => { act(() => root.unmount()); el.remove(); } };
             };
@@ -136,6 +154,7 @@ const click = async (el) => { if (!el) return; await act(async () => { el.dispat
 const key = async (k, code) => { await act(async () => { window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, code, bubbles: true })); }); await flush(); };
 const button = (root, label) => $$(root, 'button').find(b => (b.textContent || '').trim().startsWith(label));
 const undoButton = (doc) => doc.querySelector('button[aria-label="Undo the last rating"]');
+const menuRow = (doc, label) => $$(doc, '[role="menuitem"]').find(b => (b.textContent || '').trim() === label);
 const ratingCalls = () => calls.filter(c => c.data.rating != null);
 const undoCalls = () => calls.filter(c => c.data.undo_answer);
 /** What a review session says under the next card and on its summary, while ratings before it wait to be sent. */
@@ -201,6 +220,26 @@ for (const [why, how] of [['an HTTP 500', http500], ['a dropped connection', off
     m.unmount();
 }
 
+console.log('\n--- FlashcardView: a deleted card takes no other card with it ---');
+{
+    await reset();
+    const m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    await click(button(doc.body, 'Edit this card'));
+    await click(doc.querySelector('button[aria-label="Delete this card"]'));
+    await flush();
+    check('the next card is shown, not the one after it', text(doc.body).includes('Question 2'), text(doc.body).match(/Question \d/)?.[0]);
+    // Cards still being made join the caller's list, not this run.
+    await act(async () => { globalThis.__addCard({ ...mkCards()[0], id: 99, front: 'Question 9' }); });
+    respond = saved;
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    check('and the run ends counting the two that are left', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
+    await click(button(doc.body, 'Study again'));
+    for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
+    check('Study again takes the list as it is now and counts all of it', text(doc.body).includes('You reviewed all 3 flashcards'), text(doc.body).slice(0, 160));
+    m.unmount();
+}
+
 console.log('\n--- FlashcardView: a save in flight locks the ratings ---');
 {
     await reset();
@@ -212,6 +251,8 @@ console.log('\n--- FlashcardView: a save in flight locks the ratings ---');
     const easy = button(doc.body, 'Easy');
     if (easy) await click(easy);
     await key('2');
+    await click(button(doc.body, 'Edit this card'));
+    check('and the editor does not open on a card about to change', !doc.querySelector('button[aria-label="Delete this card"]'));
     check('a second press (button or key) sends nothing while the first is in flight', ratingCalls().length === 1, `${ratingCalls().length} requests`);
     await act(async () => { release?.(); });
     await flush();
@@ -330,6 +371,7 @@ for (const kind of ['view', 'global']) {
 console.log('\n--- GlobalFlashcardReview: no card on screen, nothing rated ---');
 {
     await reset();
+    desktop = true;
     respond = saved;
     const m = globalThis.__mount('global', mkCards());
     await flush();
@@ -338,7 +380,7 @@ console.log('\n--- GlobalFlashcardReview: no card on screen, nothing rated ---')
     await key('4');
     await key(' ');
     await click(button(doc.body, 'End session'));
-    check('End session on a flipped card shows the Paused screen', text(doc.body).includes('Session Paused'), text(doc.body).slice(0, 120));
+    check('End session on a flipped card shows the Paused screen', text(doc.body).includes('Session paused'), text(doc.body).slice(0, 120));
     await key('1');
     await key('4');
     // End session leaves the queue on the flipped card; the keys rated it unseen.
@@ -348,6 +390,7 @@ console.log('\n--- GlobalFlashcardReview: no card on screen, nothing rated ---')
     await click(button(doc.body, 'Resume session'));
     check('Resume brings the same card back unrated', text(doc.body).includes('Question 2') && ratingCalls().length === 1);
     m.unmount();
+    desktop = false;
 }
 {
     await reset();
@@ -356,7 +399,7 @@ console.log('\n--- GlobalFlashcardReview: no card on screen, nothing rated ---')
     await flush();
     const doc = window.document;
     for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
-    check('every card rated: Session Complete', text(doc.body).includes('Session Complete'));
+    check('every card rated: Session complete', text(doc.body).includes('Session complete'));
     await key('z');
     // The Complete screen has no Undo button: z is the way back from a
     // mis-tap on the last card.
@@ -393,7 +436,7 @@ console.log('\n--- GlobalFlashcardReview: a failed load is not an empty deck ---
     const m = globalThis.__mount('global', null, flaky);
     await flush();
     const doc = window.document;
-    check('a failed load does not say "No Cards Due"', !text(doc.body).includes('No Cards Due'), text(doc.body).slice(0, 120));
+    check('a failed load does not say "No cards due"', !text(doc.body).includes('No cards due'), text(doc.body).slice(0, 120));
     check('…it says the cards could not be loaded', text(doc.body).includes("Couldn't load your cards"));
     const retry = button(doc.body, 'Try again');
     check('…and offers to try again', !!retry);
@@ -402,22 +445,190 @@ console.log('\n--- GlobalFlashcardReview: a failed load is not an empty deck ---
     m.unmount();
 }
 
-console.log('\n--- GlobalFlashcardReview: Review Again starts its counts from zero ---');
+console.log('\n--- GlobalFlashcardReview: Review again starts its counts from zero ---');
 {
     await reset();
     respond = saved;
     const m = globalThis.__mount('global', mkCards());
     await flush();
     const doc = window.document;
-    await click(doc.querySelector('button[aria-label="Edit or delete this card"]'));
+    await click(doc.querySelector('button[aria-label="More"]'));
+    await click(menuRow(doc, 'Edit or delete this card'));
     await click(doc.querySelector('button[aria-label="Delete this card"]'));
     await flush();
     for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
-    check('a card deleted in the session is counted on its summary', /deleted 1/.test(text(doc.body)), text(doc.body).slice(0, 200));
-    await click(button(doc.body, 'Review Again'));
+    check('a card deleted in the session is not counted as reviewed', /You reviewed 2 flashcards(?! ?[,(.])/.test(text(doc.body)), text(doc.body).slice(0, 200));
+    await click(button(doc.body, 'Review again'));
     for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
     const summary = text(doc.body);
-    check('the next round\'s summary does not repeat it', summary.includes('Session Complete') && !/deleted/.test(summary), summary.slice(0, 200));
+    check('the next round counts all three again', summary.includes('Session complete') && summary.includes('You reviewed 3 flashcards'), summary.slice(0, 200));
+    m.unmount();
+}
+
+console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow window ---');
+{
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    const { useItemReports, cardRef } = globalThis.__reports;
+    const ref = cardRef(1);
+    await key(' ');
+    await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    await click(button(doc.body, 'Next card'));
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    check('a reported card passed over is not counted as reviewed', text(doc.body).includes('You reviewed 2 flashcards'), text(doc.body).slice(0, 160));
+    await act(async () => { useItemReports.getState().setReport(ref, null); });
+    m.unmount();
+}
+{
+    reset();
+    const m = globalThis.__mount('global', mkCards().slice(0, 1));
+    await flush();
+    const doc = window.document;
+    const { useItemReports, cardRef } = globalThis.__reports;
+    const ref = cardRef(1);
+    await key(' ');
+    await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    await click(button(doc.body, 'Next card'));
+    const undo = $$(doc, 'button').find(b => text(b).trim() === 'Undo');
+    check('with no answer to change, the finish screen says Undo', !!undo && !button(doc.body, 'Change the last answer'), text(doc.body).slice(0, 160));
+    if (undo) await click(undo);
+    check('and it opens the reported card again', undoCalls().length === 0 && text(doc.body).includes('Question 1'), text(doc.body).slice(0, 160));
+    await act(async () => { useItemReports.getState().setReport(ref, null); });
+    m.unmount();
+}
+{
+    reset();
+    // Its own history work runs on a timer, and jsdom answers back() a task later.
+    const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(r => setTimeout(r, 15)); }); };
+    const m = globalThis.__mount('global', mkCards());
+    await settle();
+    const doc = window.document;
+    const before = globalThis.__closed || 0;
+    await click(doc.querySelector('button[aria-label="More"]'));
+    await settle();
+    window.history.back();
+    await settle();
+    check('Back with More open closes the menu, not the session', !doc.querySelector('[role="menu"]') && (globalThis.__closed || 0) === before, `${(globalThis.__closed || 0) - before} closes`);
+    window.history.back();
+    await settle();
+    check('Back then closes the session, once', (globalThis.__closed || 0) === before + 1, `${(globalThis.__closed || 0) - before} closes`);
+    m.unmount();
+    await settle();
+}
+{
+    reset();
+    respond = saved;
+    desktop = narrow = true;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    const more = () => doc.querySelector('button[aria-label="More"]');
+    check('a narrow window has the More menu with a mouse too', !!more() && !button(doc.body, 'End session'));
+    await click(more());
+    narrow = false;
+    await act(async () => { for (const f of [...onMedia]) f({ matches: false }); });
+    await flush();
+    check('made wider with More open, the tools are back on the row', !more() && !!button(doc.body, 'End session'));
+    await key(' ');
+    await key('4');
+    check('…and the review keys work', ratingCalls().length === 1, `${ratingCalls().length} ratings`);
+    m.unmount();
+    desktop = false;
+}
+
+console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a More menu ---');
+{
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    const names = () => $$(doc.querySelector('[data-review-header]') ?? doc.createElement('i'), 'button').map(b => b.getAttribute('aria-label') || text(b).trim());
+    check('before a rating the header holds the way out and More, nothing else', names().join('|') === 'Close review|More', names().join('|'));
+    await key(' ');
+    const tiles = $$(doc, 'button[data-rating]').map(b => text(b).replace(/\u00a0/g, ' '));
+    check('the ratings say when in plain words', tiles.length === 4 && tiles.every(x => /\d+ (minutes?|hours?|days?|months?|years?)$/.test(x) && !/ in \d/.test(x)), tiles.join(' | '));
+    await key('4');
+    check('after one, Undo stands beside More with its word', names().join('|') === 'Close review|Undo the last rating|More' && text(undoButton(doc)).trim() === 'Undo', names().join('|'));
+    await click(doc.querySelector('button[aria-label="More"]'));
+    const rows = () => $$(doc, '[role="menuitem"]').map(b => text(b).trim()).join('|');
+    check('More holds Edit and Skip', rows() === 'Edit or delete this card|Skip this card', rows());
+    await key(' ');
+    await key('3');
+    check('its rows own the keys: Space and 3 rate nothing under it', ratingCalls().length === 1 && $$(doc, '[role="menuitem"]').length === 2, `${ratingCalls().length} ratings`);
+    await click(menuRow(doc, 'Skip this card'));
+    check('Skip there moves on and closes the menu', text(doc.body).includes('Question 3') && !doc.querySelector('[role="menu"]'));
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    const end = text(doc.body);
+    check('the finish line is one sentence: no answers in brackets, no skipped count', /You reviewed 3 flashcards(?! ?[,(.])/.test(end) && !/skipped/.test(end), end.slice(0, 200));
+    await click(button(doc.body, 'Change the last answer'));
+    check('a mis-tap on the last card is undone from the finish screen', undoCalls().length === 1 && text(doc.body).includes('Question 2'), `${undoCalls().length} undos`);
+    m.unmount();
+}
+{
+    reset();
+    const m = globalThis.__mount('global', mkCards().slice(0, 1));
+    await flush();
+    const doc = window.document;
+    let release;
+    respond = (id, data) => new Promise(r => { release = () => r({ ...mkCards()[id - 1], ...data, review_count: 1 }); });
+    await key(' ');
+    await key('4');
+    await click(doc.querySelector('button[aria-label="More"]'));
+    check('More does not open while a rating is being saved', !doc.querySelector('[role="menu"]'));
+    await act(async () => { release(); });
+    await flush();
+    respond = saved;
+    await key('z');
+    check('and on the finish screen the undo key still works', undoCalls().length === 1 && text(doc.body).includes('Question 1'), text(doc.body).slice(0, 120));
+    m.unmount();
+}
+{
+    reset();
+    desktop = true;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    check('a desktop keeps its tools on the row, with no More menu',
+        !!button(doc.body, 'End session') && !!button(doc.body, 'Skip') && !!button(doc.body, 'Edit') && !doc.querySelector('button[aria-label="More"]'));
+    m.unmount();
+    desktop = false;
+}
+{
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards().slice(0, 1));
+    await flush();
+    const doc = window.document;
+    await click(doc.querySelector('button[aria-label="More"]'));
+    await click(menuRow(doc, 'Edit or delete this card'));
+    await click(doc.querySelector('button[aria-label="Delete this card"]'));
+    await flush();
+    check('every card deleted unanswered: nothing is due, not "You reviewed 0"', text(doc.body).includes('No cards due') && !/reviewed 0/.test(text(doc.body)), text(doc.body).slice(0, 160));
+    m.unmount();
+}
+{
+    reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards().slice(0, 1));
+    await flush();
+    const doc = window.document;
+    const more = () => doc.querySelector('button[aria-label="More"]');
+    await click(more());
+    await click(menuRow(doc, 'Edit or delete this card'));
+    await click(button(doc.body, 'Cancel'));
+    await flush();
+    check('closing the editor hands focus back to More', !!more() && doc.activeElement === more(), doc.activeElement?.outerHTML.slice(0, 90));
+    await key(' ');
+    await key('1');
+    await click(more());
+    await click(menuRow(doc, 'Edit or delete this card'));
+    await click(doc.querySelector('button[aria-label="Delete this card"]'));
+    await flush();
+    check('a card answered, then deleted: the session is complete, not "No cards due"', text(doc.body).includes('Session complete') && !text(doc.body).includes('No cards due'), text(doc.body).slice(0, 160));
     m.unmount();
 }
 
