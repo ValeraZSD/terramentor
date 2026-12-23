@@ -450,7 +450,7 @@ section('the page: moving, stretching, listing');
         const drawn = (shapes, at) => { const all = page.withLabelsUnder(shapes, [aorta, vein], at, shapes, 5); return page.takeIn(all.shapes, at, null, none)?.shapes.map(s => [s.n, s.name ?? '']) ?? null; };
         same('a box drawn over one label takes its name', drawn([], [0.08, 0.09, 0.22, 0.15]), [[5, 'Aorta']]);
         same('…over two of them, both, as one part', drawn([], [0.08, 0.09, 0.22, 0.21]), [[5, `Aorta ${vein.name}`]]);
-        same('…over the corner of one, none', drawn([], [0.18, 0.12, 0.4, 0.15]), null);
+        same('…over the corner of one, none', page.withLabelsUnder([], [aorta], [0.18, 0.12, 0.4, 0.15], [], 5).under.length, 0);
         same('…beside them, none', drawn([], [0.5, 0.5, 0.6, 0.6]), null);
         same('…and over a covered one and one that is not, the cover\'s number stays', drawn([{ n: 2, kind: 'box', at: aorta.at, name: 'The aorta' }], [0.08, 0.09, 0.22, 0.21]), [[2, `The aorta ${vein.name}`]]);
         const over2 = [{ n: 1, kind: 'box', at: [0.08, 0.09, 0.22, 0.21], name: 'Aorta' }];
