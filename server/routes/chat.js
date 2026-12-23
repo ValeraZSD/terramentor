@@ -138,7 +138,7 @@ app.get('/api/ai/conversations/:id/messages', (req, res) => {
         return res.status(404).json(keyed('Conversation not found'));
     }
     const messages = db.prepare(`
-        SELECT id, role, content, reasoning, actions, created_at
+        SELECT id, role, content, reasoning, actions, citations, created_at
         FROM chat_messages
         WHERE conversation_id = ?
         ORDER BY created_at, id

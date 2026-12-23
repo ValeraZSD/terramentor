@@ -17,16 +17,28 @@
 /**
  * `[[src:N]]` in every spelling a model writes: a list or a range
  * (`[[src:1,2]]`, `[[src:1-3]]`), capitals and padding, a closing bracket
- * short, or cut off at the end of a stopped answer. Everything between `src`
- * and the brackets is the body, read by `citedIn`; a body naming nothing is
- * removed like an unretrieved source, so no `[[src…` fragment is left. Shared
- * by the chat and lessonSources.js. The client strips the same shape while
- * streaming (src/utils/citations.ts); tools/citation-gates.mjs runs one table
- * of spellings through both.
+ * short, or cut off at the end of a stopped answer; and with the words it
+ * relies on copied after the number (`[[src:2 "at most 2 g per week"]]`), which
+ * may themselves hold a bracket ("[20]") or run over a line. Everything between
+ * `src` and the brackets is the body, read by `citedIn` and `quoteIn`; a body
+ * naming nothing is removed like an unretrieved source, so no `[[src…` fragment
+ * is left. Shared by the chat and lessonSources.js. The client strips the same
+ * shape while streaming (src/utils/citations.ts); tools/citation-gates.mjs runs
+ * one table of spellings through both.
+ *
+ * Three bodies, tried in order: a quote that closes before the brackets, one
+ * with no bracket in it, a quote cut off at the end of the text. A quote stops
+ * at another marker or a blank line, so one left open eats no paragraph.
+ *
+ * A small local model, asked for the words, writes `[[1 "at most 2 g"]]` or
+ * `[[1] "at most 2 g"]` as often as not. A number followed straight by a
+ * quotation mark is no list in any language, so those are markers too; a bare
+ * `[[1]]` could be code and is left alone.
  */
-export const CITATION_MARKER = /\s*\[\[\s*src(?![a-z])([^[\]\n]*)(?:\]\]?|$)/gi;
+export const CITATION_MARKER = /\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))([^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]|$)|[^[\]\n"“„«「]*["“„«「](?:(?!\]\]|\[\[)[^\n"”»」]){0,600}$)(?:\]\]?|$)/gi;
+const QUOTE_OPENS = /["“„«「]/;
 /** Is there anything marker-shaped in the text at all? */
-const MARKER_HINT = /\[\[\s*src(?![a-z])/i;
+const MARKER_HINT = /\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))/i;
 
 /**
  * The retrieved sources a marker's body names, in the order it names them:
@@ -40,13 +52,42 @@ const MARKER_HINT = /\[\[\s*src(?![a-z])/i;
 function citedIn(body, sources) {
     const out = [];
     const add = (s) => { if (s && !out.includes(s)) out.push(s); };
-    for (const [, a, b] of String(body).matchAll(/(\d+)(?:\s*[-‐-―]\s*(\d+))?/g)) {
+    // The numbers stand before the quoted words: a "2 g" inside them is no source.
+    for (const [, a, b] of String(body).split(QUOTE_OPENS, 1)[0].matchAll(/(\d+)(?:\s*[-‐-―]\s*(\d+))?/g)) {
         if (b === undefined) { add(sources.find(s => Number(s.n) === Number(a))); continue; }
         const lo = Math.min(Number(a), Number(b)), hi = Math.max(Number(a), Number(b));
         sources.filter(s => Number(s.n) >= lo && Number(s.n) <= hi)
             .sort((x, y) => Number(x.n) - Number(y.n)).forEach(add);
     }
     return out;
+}
+
+/** The words a marker's body quotes, without their quotation marks, or ''. */
+function quoteIn(body) {
+    const at = String(body).search(QUOTE_OPENS);
+    return at < 0 ? '' : String(body).slice(at + 1).replace(/["”“»」]\s*$/, '').trim();
+}
+
+/**
+ * The words just before a marker, as they stand in the resolved text: what the
+ * screen finds the sentence by. Not an offset, because an answer is drawn in
+ * pieces (between its photos and lookups) and its visuals are repaired in
+ * place. From the marker's own paragraph when that gives enough to go by.
+ */
+const NEAR_CHARS = 60;
+const NEAR_LEAST = 12;
+function nearOf(before) {
+    const tail = before.trimEnd().slice(-NEAR_CHARS);
+    const own = tail.slice(tail.lastIndexOf('\n') + 1);
+    return own.length >= NEAR_LEAST ? own : tail;
+}
+
+/** The sentence a marker closes: back to the end of the one before it, or the start of its line. */
+function sentenceBefore(before) {
+    const line = before.trimEnd().split('\n').pop() ?? '';
+    const ends = [...line.slice(0, -1).matchAll(/[.!?\u061F](?=\s)|[\u3002\uFF01\uFF1F]/g)];
+    const from = ends.length ? ends[ends.length - 1].index + 1 : 0;
+    return line.slice(from).trim().slice(-600);
 }
 
 /** The line the resolved citations are written as. English on purpose: server-written text is. */
@@ -182,7 +223,9 @@ function isOwnSourcesTail(text, sources) {
  *
  * @param {string} text the model's answer, markers included
  * @param {{n: number, title: string, url?: string}[]} sources what this turn retrieved
- * @returns {{text: string, cited: string[]}} the answer as the learner reads it
+ * @returns {{text: string, cited: string[], marks: {n: number, entry: number, near: string, sentence: string, quote: string}[]}}
+ *   the answer as the learner reads it, the entries of its Sources line, and
+ *   every sentence that was marked: with which source, and which entry
  */
 export function resolveCitations(text, sources = []) {
     const body = String(text ?? '').replace(/\r\n?/g, '\n');
@@ -195,31 +238,70 @@ export function resolveCitations(text, sources = []) {
         // and ends in its line, every entry on it a source this turn retrieved
         // (a re-save must not lose it, nor a retry stack a second one).
         const own = SOURCES_TAIL.test(body) && isOwnSourcesTail(body, sources) ? SOURCES_TAIL.exec(body)[0] : '';
-        return { text: withoutRuledSources(body.slice(0, body.length - own.length)) + own, cited: [] };
+        return { text: withoutRuledSources(body.slice(0, body.length - own.length)) + own, cited: [], marks: [] };
     }
 
     const cited = [];
+    const marks = [];
 
     // The marker eats the whitespace before it, so removing one never leaves a
     // gap in front of the full stop it was written after. Ruled lines go before
     // the markers are read (a marker on one cites nothing) and again after,
     // since taking a marker out can join a rule to a line.
-    const stripped = withoutRuledSources(withoutRuledSources(body).replace(CITATION_MARKER, (_m, markerBody) => {
+    const marked = withoutRuledSources(body);
+    // The text so far with its markers out, kept as it grows: each piece is read once.
+    let before = '', last = 0;
+    const stripped = withoutRuledSources(marked.replace(CITATION_MARKER, (m, markerBody, at) => {
+        before = (before + marked.slice(last, at)).slice(-2000);
+        last = at + m.length;
         for (const source of citedIn(markerBody, sources)) {
             const rendered = sourceEntry(source);
-            if (rendered && !cited.includes(rendered)) cited.push(rendered);
+            if (!rendered) continue;
+            if (!cited.includes(rendered)) cited.push(rendered);
+            const near = nearOf(before);
+            if (near) marks.push({ n: source.n, entry: cited.indexOf(rendered), near, sentence: sentenceBefore(before), quote: quoteIn(markerBody) });
         }
         return '';
     }));
 
-    if (!cited.length) return { text: stripped.trimEnd(), cited: [] };
+    if (!cited.length) return { text: stripped.trimEnd(), cited: [], marks: [] };
     // An answer stopped mid-fence (the learner pressed Stop while a ```card was
     // arriving, or the model never closed it) would read the sources line INTO
     // that block, which the drawer offers as the assistant's card. Close it first.
     const closer = unclosedFence(stripped);
     const body2 = closer ? `${stripped.trimEnd()}\n${closer}` : stripped.trimEnd();
-    return { text: `${body2}\n\n---\n${SOURCES_PREFIX}${cited.join(' · ')}`, cited };
+    return { text: `${body2}\n\n---\n${SOURCES_PREFIX}${cited.join(' · ')}`, cited, marks };
 }
+
+/** A marked sentence as its quote is filed: its source and the letters just before the mark. */
+const quoteKey = (n, near) => `${n}:${near.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(-32)}`;
+
+/**
+ * A draft with the words taken out of its markers (`[[src:2 "…"]]` becomes
+ * `[[src:2]]`), and those words filed by the sentence they stood after. A
+ * lesson is checked, repaired and cut before its markers are resolved, and the
+ * quotes are not part of the lesson those steps read.
+ *
+ * @returns {{text: string, quotes: Map<string, string>}}
+ */
+export function liftQuotes(text, sources = []) {
+    const body = String(text ?? '');
+    const quotes = new Map();
+    let before = '', last = 0;
+    const plain = body.replace(CITATION_MARKER, (m, markerBody, at) => {
+        before = (before + body.slice(last, at)).slice(-2000);
+        last = at + m.length;
+        const quote = quoteIn(markerBody);
+        if (!quote) return m;
+        const cited = citedIn(markerBody, sources);
+        for (const s of cited) quotes.set(quoteKey(s.n, nearOf(before)), quote);
+        return `${/^\s*/.exec(m)[0]}[[src:${cited.map(s => s.n).join(',')}]]`;
+    });
+    return { text: plain, quotes };
+}
+
+/** The marks of a resolved text with the words `liftQuotes` filed for them. */
+export const returnQuotes = (marks, quotes) => marks.map(m => (m.quote ? m : { ...m, quote: quotes.get(quoteKey(m.n, m.near)) ?? '' }));
 
 /**
  * Where a position in the STREAMED answer lands in the STORED one.
@@ -242,6 +324,13 @@ export function resolvedOffset(raw, offset, storedLength = Infinity) {
     const moved = text.slice(0, at).replace(CITATION_MARKER, '').length;
     return Math.min(moved, storedLength);
 }
+
+/**
+ * How a marker is written, for the chat and the lesson writer alike. The words
+ * are what a press on the source opens at (citedPassages.js), so they are asked
+ * for as they stand: a translated or reworded quote is found nowhere.
+ */
+export const MARKER_RULE = 'A marker is the source\'s number, then the few words of that source that say it, copied exactly as they stand there (4 to 12 words, in the source\'s own language, never translated or reworded): [[src:1 "boils at 100 degrees at sea level"]]. The reader never sees the marker; the app turns it into a link to those words.';
 
 /**
  * Format everything retrieved for one turn as the prompt's numbered source block.
@@ -278,7 +367,7 @@ export function formatSourceContext(items = [], { offset = 0 } = {}) {
             // The instruction rides WITH the sources rather than living in the
             // system prompt: a turn that retrieved nothing then never sees it,
             // and so is never tempted to cite a source it was not given.
-            + '\n\nWhen a statement above is what you are relying on, end that sentence with its marker — [[src:1]] for source 1, and so on. Cite only these numbers, only where you actually used them, and never more than one marker per sentence. Do not write a source list yourself; the app builds it from your markers.'
+            + `\n\nWhen a statement above is what you are relying on, end that sentence with its marker. ${MARKER_RULE} Cite only these numbers, only where you actually used them, and never more than one marker per sentence. Do not write a source list yourself; the app builds it from your markers.`
             // A source block is REFERENCE MATERIAL, and some of it is a web page
             // the model itself picked out of search results — so its text is the
             // one thing in the prompt that neither the learner nor this app

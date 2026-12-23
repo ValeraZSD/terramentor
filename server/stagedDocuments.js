@@ -265,9 +265,9 @@ export function claimStaged(ids, projectId, jobs = null, { all = false } = {}) {
             const gone = db.prepare('DELETE FROM staged_documents WHERE id = ?').run(row.id);
             if (!gone.changes) continue;
             const r = db.prepare(`INSERT INTO documents
-                (node_id, project_id, title, content, file_type, original_filename, file_hash, file_size, status, page_count)
-                VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)`)
-                .run(projectId, row.title, row.content, row.file_type, row.original_filename, row.file_hash, row.file_size, row.page_count);
+                (node_id, project_id, title, content, file_type, original_filename, file_hash, file_size, status, page_count, source_url)
+                VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)`)
+                .run(projectId, row.title, row.content, row.file_type, row.original_filename, row.file_hash, row.file_size, row.page_count, pageOf(row.origin));
             const docId = r.lastInsertRowid;
             const insertChunk = db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, ?, ?)');
             chunkText(row.content).forEach((c, i) => insertChunk.run(docId, i, c));
@@ -280,6 +280,12 @@ export function claimStaged(ids, projectId, jobs = null, { all = false } = {}) {
         else afterPersist(docId, kind);
     }
     return new Map([...claimed].map(([k, v]) => [k, v.docId]));
+}
+
+/** The address of the page or video a staged text was read from; null for a file, a PDF behind a link among them. */
+function pageOf(origin) {
+    const source = linkSource(origin);
+    return source && ['page', 'video'].includes(source.kind) ? source.url : null;
 }
 
 /** A creation's staged files were claimed by another creation while it ran. */

@@ -23,6 +23,7 @@ import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, keptBody, keyed, KeyedError } from '../clientError.js';
 import { citedDocumentReadings, inertTitle } from '../citations.js';
+import { openPassage } from '../passageLinks.js';
 
 const app = routeTable('documents');
 
@@ -346,6 +347,21 @@ app.get('/api/documents/cited', (req, res) => {
         }
         return { entry, id: null };
     }));
+});
+
+/** The longest passage a citation keeps is a few hundred characters (citedPassages.js). */
+const PASSAGE_MAX_CHARS = 2_000;
+
+// The document an answer's or a lesson's citation points at, open at the words
+// that support it (server/passageLinks.js). A document that is gone or no longer
+// holds the words is an answer, not an error. POST: the words are the learner's
+// own document, which does not belong in an address.
+app.post('/api/documents/passage', (req, res) => {
+    const { doc, from = 0, text = '' } = req.body ?? {};
+    if (typeof doc !== 'string' || !doc || doc.length > 64) return res.status(400).json(apiError('doc must be a document uuid'));
+    if (!Number.isSafeInteger(from) || from < 0) return res.status(400).json(apiError('from must be a whole number'));
+    if (typeof text !== 'string' || text.length > PASSAGE_MAX_CHARS) return res.status(400).json(apiError(`text must be a string of at most ${PASSAGE_MAX_CHARS} characters`));
+    res.json(openPassage({ doc, from, text }));
 });
 
 // Full extracted text of one document, for the vault's "view extracted text"

@@ -16,6 +16,8 @@ import {
 } from './aiTools.js';
 import { getUiLanguage } from './language.js';
 import { passageTitle } from './libraryReads.js';
+import { chunkStretch } from './lessonSources.js';
+import { citationsFor, readCitations } from './passageLinks.js';
 import { keywordPassages, questionWords } from './passageSearch.js';
 import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
@@ -59,7 +61,7 @@ function withActions(row) {
         const parsed = row.actions ? JSON.parse(row.actions) : null;
         if (Array.isArray(parsed) && parsed.length) actions = parsed;
     } catch { /* not JSON: the message still renders */ }
-    return { ...row, actions };
+    return { ...row, actions, ...(row.citations !== undefined ? { citations: readCitations(row.citations) } : {}) };
 }
 
 /**
@@ -108,7 +110,7 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
 
     // Each passage is named by its page too ("exam.pdf, page 4"), so the
     // Sources line under the answer opens the document where the answer read it.
-    const items = chunks.map(c => ({ title: passageTitle(c), content: c.content }));
+    const items = chunks.map(c => ({ title: passageTitle(c), content: c.content, documentId: c.document_id, ...(chunkStretch(c.document_id, c.chunk_index) ?? {}) }));
 
     // Whether a web lookup is on the wire is the setting alone; the model decides
     // mid-answer whether it needs it. Library tools are always on: local, free,
@@ -522,6 +524,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // Handed back on the terminal frame with the stored content: a client that
     // swaps in the resolved answer needs positions measured in it too.
     let finalActions = null;
+    // The sentences it took from a source, each with the words that support it.
+    let finalCitations = null;
     // The photos the stored answer placed, as the screen draws them.
     let finalPhotos = [];
     const saveAssistant = () => {
@@ -540,23 +544,26 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         const keptReasoning = thinkingText ? thinkingText.slice(0, REASONING_SAVE_CAP) : null;
         // The stored text and its lookup rows, measured in that same text.
         const stored = (placedText) => {
-            const content = stripSendStamp(resolveCitations(placedText.text, ragSources).text);
+            const resolved = resolveCitations(placedText.text, ragSources);
+            const content = stripSendStamp(resolved.text);
+            const citations = citationsFor(resolved.marks, ragItems);
             const calls = placedText.placed.length || placedText.text !== fullResponse
                 ? toolCalls.map(c => (c?.at && Number.isFinite(c.at.content) ? { ...c, at: { ...c.at, content: placedText.mapOffset(c.at.content) } } : c))
                 : toolCalls;
-            return { content, actions: toolCalls.length ? storedActions(calls, { raw: placedText.text, stored: content, reasoning: keptReasoning || '' }) : null };
+            return { content, citations: citations.length ? citations : null, actions: toolCalls.length ? storedActions(calls, { raw: placedText.text, stored: content, reasoning: keptReasoning || '' }) : null };
         };
         const photos = placeChatPhotos(fullResponse, photoTurn.list);
-        ({ content: finalContent, actions: finalActions } = stored(photos));
+        ({ content: finalContent, actions: finalActions, citations: finalCitations } = stored(photos));
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
         const before = settingsBefore(finalContent, getSetting);
-        const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before, citations) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
             .run(conversationId, 'assistant', finalContent,
                 keptReasoning,
                 finalActions ? JSON.stringify(finalActions) : null,
                 aiProvenance({ job: 'conversation' }),
-                before ? JSON.stringify(before) : null);
+                before ? JSON.stringify(before) : null,
+                finalCitations ? JSON.stringify(finalCitations) : null);
         const messageId = Number(info.lastInsertRowid);
         // A photo that cannot be kept is left out, its marker with it; the
         // answer is stored anyway.
@@ -568,9 +575,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         if (finalPhotos.length < photos.placed.length) {
             try {
                 const again = stored(placeKeptOnly(fullResponse, photoTurn.list, photos.placed, finalPhotos.map(p => p.uuid)));
-                db.prepare('UPDATE chat_messages SET content = ?, actions = ? WHERE id = ?')
-                    .run(again.content, again.actions ? JSON.stringify(again.actions) : null, messageId);
-                ({ content: finalContent, actions: finalActions } = again);
+                db.prepare('UPDATE chat_messages SET content = ?, actions = ?, citations = ? WHERE id = ?')
+                    .run(again.content, again.actions ? JSON.stringify(again.actions) : null, again.citations ? JSON.stringify(again.citations) : null, messageId);
+                ({ content: finalContent, actions: finalActions, citations: finalCitations } = again);
             } catch (e) {
                 console.error('[chat photos] could not tidy the answer:', e.message);
             }
@@ -832,7 +839,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             // Explicit Stop/cancel: keep the partial answer + reasoning in the
             // conversation so it can be continued (server-side context intact).
             const assistantMessageId = saveAssistant();
-            return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, photos: finalPhotos };
+            return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, photos: finalPhotos, citations: finalCitations };
         }
         // Same on an outright failure: whatever arrived before it broke is kept,
         // and a turn that arrived at nothing takes its question with it.
@@ -841,14 +848,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     }
     if (signal.aborted) {
         const assistantMessageId = saveAssistant();
-        return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, photos: finalPhotos };
+        return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, photos: finalPhotos, citations: finalCitations };
     }
     const assistantMessageId = saveAssistant();
     // After the reply, never before it: whether the model sees, for the next turn's photo hint.
     warmChatVision();
     // `actions` beside `content`: both are the STORED turn, measured in the
     // same text (see finalActions).
-    return { assistantMessageId, content: finalContent || null, actions: finalActions, photos: finalPhotos };
+    return { assistantMessageId, content: finalContent || null, actions: finalActions, photos: finalPhotos, citations: finalCitations };
 }
 
 export { buildSourceContext, collectRunningWork, runChatTurn, runLateLookups, withActions };

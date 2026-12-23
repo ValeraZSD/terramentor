@@ -23,13 +23,15 @@
  * A complete marker, plus the whitespace before it (which it was written after),
  * in every spelling the server resolves (CITATION_MARKER in server/citations.js):
  * a list or range (`[[src:1,2]]`, `[[src:1-3]]`), capitals and padding
- * (`[[ SRC : 2 ]]`), a closing bracket short. The two must agree, or a spelling
- * the server resolves flashes on screen until the terminal frame;
+ * (`[[ SRC : 2 ]]`), a closing bracket short, and with the words it relies on
+ * after the number (`[[src:2 "at most 2 g per week"]]`, and `[[2 "at most…"]]` as
+ * small models write it). The two must agree, or
+ * a spelling the server resolves flashes on screen until the terminal frame;
  * tools/citation-gates.mjs runs one table of spellings through both.
  */
-const MARKER = /\s*\[\[\s*src(?![a-z])[^[\]\n]*\]\]?/gi;
+const MARKER = /\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))(?:[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]))\]\]?/gi;
 /** A marker still arriving at the very end of the streamed text, in any of those spellings. */
-const PARTIAL = /\s*\[\[\s*(?:s(?:r(?:c(?![a-z])[^[\]\n]*\]?)?)?)?$/i;
+const PARTIAL = /\s*\[\[\s*(?:\d{1,3}\s*(?:\]?\s*(?:["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600})?\]?)?|s(?:r(?:c(?![a-z])[^[\]\n"“„«「]*(?:["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600})?\]?)?)?)?$/i;
 
 /**
  * The tail the server appends once the markers are resolved (SOURCES_TAIL in

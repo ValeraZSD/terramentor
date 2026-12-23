@@ -26,7 +26,7 @@
 import db from './database.js';
 import { chunkSpans, fetchPageContent, TAUGHT_TEXT_TOKENS } from './ai.js';
 import { getSetting } from './settingsStore.js';
-import { resolveCitations, promptTitle, hasRuledSources } from './citations.js';
+import { resolveCitations, promptTitle, hasRuledSources, MARKER_RULE } from './citations.js';
 import { semanticSearch } from './embeddings.js';
 import { pageAt, pageSpans } from './sourceMap.js';
 import { lessonReading, teachingText } from './savedLessons.js';
@@ -182,6 +182,16 @@ export function chunkPage(documentId, chunkIndex) {
     return placedChunks(documentId)?.[chunkIndex]?.pageFrom ?? null;
 }
 
+/**
+ * Where stored chunk `chunkIndex` stands in its document's text, `{from, to}`,
+ * or null as above: what a citation of it is looked for in.
+ */
+export function chunkStretch(documentId, chunkIndex) {
+    if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0) return null;
+    const placed = placedChunks(documentId)?.[chunkIndex];
+    return placed ? { from: placed.start, to: placed.end } : null;
+}
+
 /** The chunk ids inside a topic's source ranges, in document order. */
 export function chunksInRanges(ranges = []) {
     const out = [];
@@ -296,6 +306,7 @@ async function documentPassages(nodeId, query) {
         out.push({
             documentId: row.document_id ?? null,
             chunkIndex: row.chunk_index ?? null,
+            ...(chunkStretch(row.document_id, row.chunk_index) ?? {}),
             title: String(row.doc_title || 'Untitled document').trim(),
             content,
         });
@@ -539,7 +550,7 @@ export function formatLessonSources(passages = []) {
     return {
         text: `\n\n${title}:\n\n`
             + blocks.join('\n\n')
-            + `\n\n${use} End each sentence that relies on a passage with its marker, [[src:1]] for passage 1 and so on: only these numbers, only where you actually used one, at most one marker per sentence. Where the passages do not cover this part, teach it exactly as you would without them and cite nothing. Do not write a list of sources, and never refer to "the passages", "the documents" or "your sources" in the lesson — the app adds the source line itself.`
+            + `\n\n${use} End each sentence that relies on a passage with its marker. ${MARKER_RULE} Only these numbers, only where you actually used one, at most one marker per sentence. Where the passages do not cover this part, teach it exactly as you would without them and cite nothing. Do not write a list of sources, and never refer to "the passages", "the documents" or "your sources" in the lesson — the app adds the source line itself.`
             // Same boundary the chat states beside its sources (citations.js):
             // a document is text somebody else wrote, and a model cannot tell an
             // instruction inside it from one in this prompt unless told here.
@@ -591,7 +602,7 @@ export async function lessonSourcesFor(nodeId, opts = {}) {
  * goes, because that line is the app's account of what it retrieved.
  */
 export function resolveLessonCitations(markdown, sources = []) {
-    if (!sources.length && !/\[\[\s*src(?![a-z])/i.test(String(markdown ?? '')) && !hasRuledSources(markdown)) return { text: markdown, cited: [] };
+    if (!sources.length && !/\[\[\s*src(?![a-z])/i.test(String(markdown ?? '')) && !hasRuledSources(markdown)) return { text: markdown, cited: [], marks: [] };
     return resolveCitations(markdown, sources);
 }
 

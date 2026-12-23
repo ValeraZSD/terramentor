@@ -1,0 +1,167 @@
+// A cited sentence and the words that support it, from the answer that was
+// written to the document that is opened.
+//
+// `citationsFor` runs when an answer or a lesson part is stored: it looks each
+// marked sentence up in the source the model was handed (citedPassages.js) and
+// keeps where the words stand AND the words. `openPassage` runs on a press: the
+// document may have been read again, edited, replaced or deleted since, so the
+// kept place is checked against the kept words before anything is marked.
+//
+// A document is kept by uuid, because a stored answer travels between devices
+// and integer ids do not.
+
+import db from './database.js';
+import { lazyStatement } from './statements.js';
+import { findQuote, locateSupport, wholeSentence } from './citedPassages.js';
+import { pageAt, pageSpans } from './sourceMap.js';
+
+/** Marked sentences kept for one answer or lesson part. */
+const CITATIONS_MAX = 60;
+/** A source's text around the passage it handed over, to finish a sentence its cut broke. */
+const AROUND = 400;
+/** A document longer than this opens as the part around its passage. */
+const WHOLE_TEXT_MAX = 300_000;
+const WINDOW_EACH_WAY = 100_000;
+/** Before the whole text is searched for words that moved, this far each way of where they stood. */
+const NEARBY = 20_000;
+
+const docByIdStmt = lazyStatement('SELECT uuid, content FROM live_documents documents WHERE id = ?');
+const docByUuidStmt = lazyStatement(`
+    SELECT id, title, original_filename, content, file_type, file_hash, project_id, source_url
+    FROM live_documents documents WHERE uuid = ?`);
+
+/** The words of one marked sentence in a library document. */
+function inDocument(mark, item) {
+    const doc = docByIdStmt().get(item.documentId);
+    if (!doc?.uuid) return null;
+    const content = String(doc.content ?? '');
+    const from = Math.min(Math.max(0, item.from ?? 0), content.length);
+    const to = Math.min(Math.max(from, item.to ?? content.length), content.length);
+    const out = { near: mark.near, entry: mark.entry, doc: doc.uuid, from, to };
+    const found = locateSupport(content.slice(from, to), mark);
+    if (!found) return out;
+    const left = Math.max(0, from - AROUND);
+    const whole = wholeSentence(content.slice(left, to + AROUND), { start: from - left + found.start, end: from - left + found.end });
+    const start = left + whole.start, end = left + whole.end;
+    return { ...out, from: start, to: end, text: content.slice(start, end) };
+}
+
+/**
+ * What to keep about the marked sentences of a stored text.
+ *
+ * @param {{n: number, entry: number, near: string, sentence: string, quote: string}[]} marks citations.js `resolveCitations`
+ * @param {object[]} items the sources as they were numbered: item 0 is source 1
+ * @returns {{near: string, entry: number, doc?: string, from?: number, to?: number, url?: string, text?: string}[]}
+ *   `near`: the words before the mark. `entry`: which of the Sources line's
+ *   entries it is. `text`: the words that support it, absent when they were not
+ *   found; `from`/`to` is then the whole passage the model was given.
+ */
+export function citationsFor(marks = [], items = []) {
+    const out = [];
+    for (const mark of marks.slice(0, CITATIONS_MAX)) {
+        const item = items[mark.n - 1];
+        try {
+            if (item?.documentId != null) {
+                const kept = inDocument(mark, item);
+                if (kept) out.push(kept);
+            } else if (item?.url) {
+                const found = locateSupport(item.content, mark);
+                out.push({ near: mark.near, entry: mark.entry, url: item.url, ...(found ? { text: item.content.slice(found.start, found.end) } : {}) });
+            }
+        } catch (err) {
+            // The answer is stored either way; this sentence keeps its Sources entry.
+            console.warn('[citations] could not place a cited sentence:', err.message);
+        }
+    }
+    return out;
+}
+
+/** A stored `citations` column as a list, or null: a message renders whatever one column holds. */
+export function readCitations(json) {
+    try {
+        const list = typeof json === 'string' ? JSON.parse(json) : json;
+        return Array.isArray(list) && list.length ? list : null;
+    } catch { return null; }
+}
+
+/** The seconds a transcript has reached at `offset`: its lines open `[m:ss]` (linkReader.js `captionText`). */
+function secondsAt(content, offset) {
+    const before = content.slice(0, offset + 1);
+    let last = null;
+    for (const m of before.matchAll(/(?:^|\n)\[(?:(\d+):)?(\d{1,2}):(\d{2})\]/g)) last = m;
+    return last ? Number(last[1] ?? 0) * 3600 + Number(last[2]) * 60 + Number(last[3]) : null;
+}
+
+/** Where a document's text was read from on the web: its own address, else that of the one-source course it made. */
+function addressOf(doc) {
+    let url = doc.source_url;
+    if (!url && doc.project_id != null) {
+        const p = db.prepare('SELECT made_from FROM live_projects projects WHERE id = ?').get(doc.project_id);
+        let from = null;
+        try { from = JSON.parse(p?.made_from || 'null'); } catch { /* not JSON: no address */ }
+        const only = from?.url && ['page', 'video'].includes(from.kind) && !from.sources
+            && db.prepare('SELECT COUNT(*) AS n FROM live_documents documents WHERE project_id = ?').get(doc.project_id).n === 1;
+        if (only) url = from.url;
+    }
+    try { return /^https?:$/.test(new URL(url).protocol) ? url : null; } catch { return null; }
+}
+
+const isYouTube = (url) => /^(?:www\.|m\.)?(?:youtube\.com|youtu\.be)$/i.test(new URL(url).hostname);
+
+function pageAddress(doc, content, start) {
+    const url = addressOf(doc);
+    if (!url) return null;
+    const seconds = start != null && isYouTube(url) ? secondsAt(content, start) : null;
+    if (seconds == null) return { url, seconds: null };
+    const at = new URL(url);
+    at.searchParams.set('t', `${seconds}s`);
+    return { url: at.href, seconds };
+}
+
+/** Where the kept words stand in `content` now, or null. */
+function standing(content, { from, text }) {
+    if (content.slice(from, from + text.length) === text) return { start: from, end: from + text.length };
+    const left = Math.max(0, from - NEARBY);
+    const near = findQuote(content.slice(left, from + text.length + NEARBY), text);
+    if (near) return { start: left + near.start, end: left + near.end };
+    return findQuote(content, text);
+}
+
+/**
+ * The document a kept citation points at, open at its words.
+ *
+ * `status`: `found` (`start`–`end` are the words), `part` (the words were never
+ * found: `start` is where the passage the model was given begins), `changed`
+ * (they are not in the text any more), `missing` (no such document).
+ */
+export function openPassage({ doc: uuid, from = 0, text = '' }) {
+    const doc = docByUuidStmt().get(String(uuid || ''));
+    if (!doc) return { status: 'missing' };
+    const content = String(doc.content ?? '');
+    const place = text ? standing(content, { from, text }) : null;
+    const status = place ? 'found' : text ? 'changed' : 'part';
+    const start = place?.start ?? Math.min(Math.max(0, from), content.length);
+    const spans = pageSpans(content);
+    let left = 0, right = content.length;
+    if (content.length > WHOLE_TEXT_MAX) {
+        left = Math.max(0, start - WINDOW_EACH_WAY);
+        right = Math.min(content.length, start + WINDOW_EACH_WAY);
+        if (left) left = content.lastIndexOf('\n', left) + 1 || left;
+        if (right < content.length) right = content.indexOf('\n', right) + 1 || right;
+    }
+    return {
+        status,
+        id: doc.id,
+        title: String(doc.title || doc.original_filename || '').trim(),
+        page: spans.length && status !== 'changed' ? pageAt(spans, start) : null,
+        original: !!doc.file_hash,
+        address: pageAddress(doc, content, status === 'changed' ? null : start),
+        content: content.slice(left, right),
+        cutBefore: left > 0,
+        cutAfter: right < content.length,
+        start: start - left,
+        end: (place?.end ?? start) - left,
+        // The page the text opens inside, for the first separator of a cut text.
+        firstPage: spans.length ? pageAt(spans, left) : null,
+    };
+}

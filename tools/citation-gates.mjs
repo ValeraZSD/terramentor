@@ -32,7 +32,7 @@ process.env.DB_PATH = join(dbScratch, 'test.db');
 process.env.VAULT_ROOT = join(dbScratch, 'vault');
 process.on('exit', () => { try { rmSync(dbScratch, { recursive: true, force: true }); } catch { /* Windows holds the open database */ } });
 
-const { resolveCitations, formatSourceContext } = await import(new URL('../server/citations.js', import.meta.url).href);
+const { resolveCitations, formatSourceContext, liftQuotes, returnQuotes, MARKER_RULE } = await import(new URL('../server/citations.js', import.meta.url).href);
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -147,9 +147,18 @@ const SPELLINGS = [
     ['[[src:]]', []],
     ['[[src:abc]]', []],
     ['[[src]]', []],
+    ['[[src:1 "V = IR"]]', [1]],
+    ['[[src:2 "at most 2 g [20] per week"]]', [2]],
+    ['[[src:2 “at most 1 g”]]', [2]],
+    ['[[src:1 «не более 2 г»]]', [1]],
+    ['[[src:1 「水は百度で沸騰する」]]', [1]],
+    ['[[src:1 "cut short]]', [1]],
+    ['[[1 "V = IR"]]', [1]],
+    ['[[2] "at most 1 g"]', [2]],
+    ['[[1] «не более 2 г»]', [1]],
 ];
 const TITLES = { 1: 'Lecture notes week 3', 2: 'Textbook ch. 4' };
-const LEFTOVER = /\[\[\s*src/i;
+const LEFTOVER = /\[\[\s*(?:src|\d)/i;
 for (const [marker, want] of SPELLINGS) {
     const r = resolveCitations(`The claim holds. ${marker}`, SOURCES);
     const expected = want.map((n) => TITLES[n]);
@@ -160,6 +169,27 @@ for (const [marker, want] of SPELLINGS) {
         JSON.stringify(r));
     check(`chat: ${marker} takes its leading space with it`, r.text.startsWith('The claim holds.') && !/holds\. \n|holds\. $/.test(r.text), JSON.stringify(r.text));
 }
+// A stopped answer can end inside the quote.
+const stopped = resolveCitations('The claim holds. [[src:1 "cut off by the end', SOURCES);
+check('a quote cut off by the end of the answer still cites, and leaves nothing behind',
+    stopped.text === `The claim holds.\n\n---\nSources: ${TITLES[1]}`
+    && stripCitationMarkers('The claim holds. [[src:1 "cut off by the end') === 'The claim holds.', JSON.stringify(stopped));
+// What only looks like one: a list in code, and a bare number.
+for (const kept of ['const a = [[1, "one"], [2, "two"]];', 'np.array([[1]])', 'x = [["1", "2"]]', 'See [1] "Notes".']) {
+    check(`${kept} is left as written`, resolveCitations(kept, SOURCES).text === kept && stripCitationMarkers(kept) === kept);
+}
+
+section('a mark keeps its sentence and the words it rests on');
+const marked = resolveCitations('Rest first. Take at most 2 g a week. [[src:2 "limited to no more than 2 g per week"]] Then V = IR [[src:1]].', SOURCES).marks;
+check('each mark names its source and its place in the Sources line', JSON.stringify(marked.map(m => [m.n, m.entry])) === '[[2,0],[1,1]]', JSON.stringify(marked));
+check('...its words, a number in them read as no source', marked[0].quote === 'limited to no more than 2 g per week' && marked[1].quote === '', JSON.stringify(marked));
+check('...its own sentence, not the one before', marked[0].sentence === 'Take at most 2 g a week.', marked[0].sentence);
+check('...and the letters it stands after in the stored text', 'Rest first. Take at most 2 g a week. Then V = IR.'.includes(marked[0].near) && marked[0].near.endsWith('a week.'), marked[0].near);
+const draft = liftQuotes('Take at most 2 g a week. [[src:2 "no more than 2 g"]] Then V = IR [[src:1]].', SOURCES);
+check('a lesson draft gives up its quotes and keeps its marks', draft.text === 'Take at most 2 g a week. [[src:2]] Then V = IR [[src:1]].', draft.text);
+const back = returnQuotes(resolveCitations(draft.text, SOURCES).marks, draft.quotes);
+check('...and they return to the sentence they stood after', back[0].quote === 'no more than 2 g' && back[1].quote === '', JSON.stringify(back));
+
 const glued = resolveCitations('One. [[src:1]][[SRC:2]] Two. [[src:1, 2]]', SOURCES);
 check('adjacent markers in mixed spellings: none survives, each source listed once',
     !LEFTOVER.test(glued.text) && JSON.stringify(glued.cited) === JSON.stringify([TITLES[1], TITLES[2]]), JSON.stringify(glued));
@@ -179,7 +209,7 @@ const ctx = formatSourceContext([
 check('each chunk is numbered', ctx.text.includes('[1] Lecture notes week 3') && ctx.text.includes('[2] Textbook ch. 4'));
 check('the numbers match the source list', JSON.stringify(ctx.sources.map(s => s.n)) === '[1,2]');
 check('the chunk text is carried', ctx.text.includes('V = IR') && ctx.text.includes('Kirchhoff'));
-check('the citing instruction rides with the sources', ctx.text.includes('[[src:1]]'));
+check('the citing instruction rides with the sources', ctx.text.includes(MARKER_RULE) && MARKER_RULE.includes('[[src:1 "'));
 // A turn that retrieved nothing must never be told about markers — a model
 // offered the vocabulary with no sources will cite one anyway.
 const empty = formatSourceContext([]);

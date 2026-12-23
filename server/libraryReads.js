@@ -370,7 +370,7 @@ export function readDocument(arg, { budget = readBudget() } = {}) {
         else if (lastRead < total) next = `The document continues after page ${lastRead}: to read on, call read_document with "${doc.id} ${onward}".`;
         else next = first === 1 ? 'That is the whole document.' : `That is the end of the document (it has ${total} pages).`;
         return {
-            items: [{ title: `${title}, ${span}`, content: chunks.join('\n\n') }],
+            items: [{ title: `${title}, ${span}`, content: chunks.join('\n\n'), documentId: doc.id, from: pages[first - 1].start, to: cutOffset ?? pages[lastRead - 1].end }],
             context: `read_document returned ${span} of ${total} of ${head}, as a numbered source you may cite. ${next}`,
             count: 1, label: title, part, summary: `${span} of ${total}`,
         };
@@ -389,7 +389,7 @@ export function readDocument(arg, { budget = readBudget() } = {}) {
         ? `It continues: to read on, call read_document with "${doc.id} from ${to}".`
         : (from === 0 ? 'That is the whole document.' : 'That is the end of the document.');
     return {
-        items: [{ title: from === 0 && to >= total ? title : `${title}, characters ${fmt(from)}–${fmt(to)} of ${fmt(total)}`, content: text }],
+        items: [{ title: from === 0 && to >= total ? title : `${title}, characters ${fmt(from)}–${fmt(to)} of ${fmt(total)}`, content: text, documentId: doc.id, from, to }],
         context: `read_document returned characters ${fmt(from)}–${fmt(to)} of ${fmt(total)} of ${head}, as a numbered source you may cite. ${next}`,
         count: 1, label: title, part, summary: `characters ${from}–${to} of ${total}`,
     };
