@@ -66,7 +66,7 @@ export interface Labeller {
         opts?: { maxLines?: number; minSize?: number; /** Refuse a place the name may not stand in. */ fits?: (box: Box) => boolean },
     ) => Box | null;
     /** Where that name would stand at its full size, taking no ground. */
-    regionBox: (text: string, cx: number, cy: number, radius: number, style: LabelStyle, maxLines?: number) => Box | null;
+    regionBox: (text: string, radius: number, style: LabelStyle, maxLines?: number) => (cx: number, cy: number) => Box | null;
     /** Whether a name could still be placed in this box. */
     free: (box: Box) => boolean;
     /** Keep a box clear of every name placed after it, painting nothing: the
@@ -482,14 +482,17 @@ export function createLabeller(
         return { dx, x0: box.x0 + dx, y0: box.y0 + sy, x1: box.x1 + dx, y1: box.y1 + sy };
     };
 
-    const regionBox: Labeller['regionBox'] = (text, cx, cy, radius, style, maxLines = 3) => {
+    const regionBox: Labeller['regionBox'] = (text, radius, style, maxLines = 3) => {
         const name = text.replace(/\s+/g, ' ').trim();
-        if (!name) return null;
+        if (!name) return () => null;
         applied = '';
         setFont(style.size, style.weight);
         const lines = wrapWhole(name, Math.max(radius * OVERFLOW, MIN_WRAP_WIDTH), maxLines);
-        const { dx: _dx, ...box } = slideIn(boxOf(lines, cx, cy, style.size, 'middle'), cy);
-        return box;
+        const { x0, y0, x1, y1 } = boxOf(lines, 0, 0, style.size, 'middle');
+        return (cx, cy) => {
+            const { dx: _dx, ...box } = slideIn({ x0: cx + x0, y0: cy + y0, x1: cx + x1, y1: cy + y1 }, cy);
+            return box;
+        };
     };
 
     const placeRegion: Labeller['placeRegion'] = (

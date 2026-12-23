@@ -267,6 +267,8 @@ const SPIN_DECAY = 2.6;
 const FLICK_MIN_PX = 900;
 /** How exactly a country's name knows whose ground it stands on, in screen px. */
 const NAME_GROUND_PX = 3;
+/** How long the map holds still before the names look for better places. */
+const SETTLE_MS = 90;
 /**
  * …and a release is only a throw if the planet was still moving when the hand
  * came off. A hand that stops on the thing it was looking for sends no further
@@ -456,6 +458,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** When the drift began (`performance.now()`), set on its first frame. */
     const driftT0Ref = useRef<number | null>(null);
     const frameRef = useRef(0);
+    /** The one more frame the names asked for once the map holds still. */
+    const settleTimer = useRef(0);
+    const settledRef = useRef(false);
+    useEffect(() => () => window.clearTimeout(settleTimer.current), []);
     const lastFrame = useRef(0);
     const nameAlphaRef = useRef(new Map<number, number>());
     /** Topics whose name stands under its circle, because above had no room. */
@@ -2103,7 +2109,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // ---- the countries' names, biggest and most relevant first. A country's
         // name stays when its topics' names arrive, smaller and bolder than far
         // out, so the reader who came close still knows where they are.
-        let sliding = false;
+        let sliding = false, waiting = false;
+        const settled = settledRef.current;
+        settledRef.current = false;
+        window.clearTimeout(settleTimer.current);
         const circleR = circleRadius(usualCity * R * seenAt, !!tracedIn) / seenAt;
         const placesOf = (p: Placed, topics = p.topics) => topics.map(t => {
             const tv = turn(t.u);
@@ -2159,8 +2168,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             if (alpha < 0.04) continue;
             const names = opened.get(p.region.id)?.names ?? 0;
             const style = { size: sizeAt(circlesOf(p.region), names), weight: isSelected ? 800 : 700, alpha };
-            const settled = { ...style, size: sizeAt(circlesOf(p.region) > 0.01 ? 1 : 0, names > 0.01 ? 1 : 0) };
+            const atRest = { ...style, size: sizeAt(circlesOf(p.region) > 0.01 ? 1 : 0, names > 0.01 ? 1 : 0) };
             const maxLines = on > 26 ? 3 : 2;
+            let boxes: ReturnType<typeof labeller.regionBox> | null = null;
             const spot = spotFor(nameSpotsRef.current, {
                 id: p.region.id, x: e.x, y: e.y, on, facing: flat ? 1 : e.facing, w, h,
                 turn: flat ? 0 : Math.round(v[0] * 25) * 100 + Math.round(v[1] * 25),
@@ -2172,12 +2182,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     const at = worldAt(x, y);
                     return at ? terrain.ownerNear(at, NAME_GROUND_PX / R) : OCEAN;
                 },
-                boxAt: (x, y) => labeller.regionBox(p.region.label, x, y, on, settled, maxLines),
+                boxAt: (x, y) => (boxes ??= labeller.regionBox(p.region.label, on, atRest, maxLines))(x, y),
                 free: labeller.free,
-                instant: reduceMotion,
+                instant: reduceMotion, settled,
             });
             if (!spot) continue;
             if (spot.moving) sliding = true;
+            if (spot.waiting) waiting = true;
             const box = labeller.placeRegion(p.region.label, spot.x, spot.y, on, style, { maxLines, fits: spot.fits });
             spot.tried(!!box);
             if (box) { landNames.push({ ...box, a: alpha }); landNamed.set(p.region.id, p.region.label); }
@@ -2392,9 +2403,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // is still going away.
         const citiesArriving = !!cityMap && cityFadeRef.current < 1;
         const busy = moving || fading || sliding || arriving || citiesArriving || flying || !!flown?.cut;
-        stillRef.current = !busy;
-        if (busy) requestDraw();
-        else lastFrame.current = 0;
+        stillRef.current = !busy && !waiting;
+        // A name that put its look off needs one more frame once the map holds
+        // still, not every frame until then. A film draws every frame anyway.
+        if (busy || (waiting && capture)) requestDraw();
+        else {
+            lastFrame.current = 0;
+            if (waiting) settleTimer.current = window.setTimeout(() => { settledRef.current = true; requestDraw(); }, SETTLE_MS);
+        }
     };
 
     // ---- size ---------------------------------------------------------------

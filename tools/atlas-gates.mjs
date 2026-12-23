@@ -1378,10 +1378,31 @@ if (names) {
     check('a name on a turning map looks for a better place now and then, not on every frame', looks > 0 && looks <= 11, `${looks} of 60 frames`);
     let more = 0;
     const seen = looks, turned = places;
-    while (last?.moving && more < 200) { turnTo(59, 211.8); more++; }
-    check('…and still looks once more, for the view it stops at', more < 200 && looks > seen && !last.moving, `${more} frames, ${looks - seen} looks`);
+    while ((last?.moving || last?.waiting) && more < 200) { turnTo(59, 211.8); more++; }
+    check('…and still looks once more, for the view it stops at', more < 200 && looks > seen && !last.moving && !last.waiting, `${more} frames, ${looks - seen} looks`);
     check('…where it covers no circle, every place compared', marks.every(m => !covers(last, m, 5)) && turned < 60 * 4 && places > turned,
         `${JSON.stringify(last)}, ${turned} places tried in the turn`);
+    // The map stopped: one frame settles it, whatever was put off.
+    const stopping = newNameSpots();
+    let dots = marks;
+    const stopAt = (turn, settled) => spotFor(stopping, ask({ turn, settled, instant: false, circle: 5, circles: () => dots }));
+    const stood = stopAt(0);
+    dots = [...marks, { x: stood.x, y: stood.y }];
+    const putOff = stopAt(1), settledAt = stopAt(1, true);
+    check('a name that put its look off says so, and stays where it is', putOff.waiting && !putOff.moving && putOff.y === stood.y, JSON.stringify([stood, putOff]));
+    check('…and one frame of a map at rest sends it to a better place', settledAt.moving && !settledAt.waiting, JSON.stringify(settledAt));
+    // Forty countries drawn together would otherwise all look on the same frame.
+    const crowd = newNameSpots(), perFrame = [];
+    for (let f = 0; f < 40; f++) {
+        let asked = 0;
+        for (let id = 1; id <= 40; id++) {
+            let once = 0;
+            spotFor(crowd, ask({ id, turn: f, instant: false, ownerAt: () => id, boxAt: (bx, by) => { once ||= 1; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
+            asked += once;
+        }
+        if (f) perFrame.push(asked);
+    }
+    check('…and many countries take turns to look while the map turns', Math.max(...perFrame) <= 10 && Math.min(...perFrame.slice(6)) > 0, perFrame.join(' '));
     // The country slides under a neighbour's name: a glance is not enough then.
     let ground = 300;
     const pushed = newNameSpots();

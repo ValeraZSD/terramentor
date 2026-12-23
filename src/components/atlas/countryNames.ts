@@ -41,6 +41,8 @@ export interface NameAsk {
     /** Whether no name already on this frame stands there. */
     free: (box: Box) => boolean;
     instant: boolean;
+    /** The view has held still for a moment: whoever put a look off looks now. */
+    settled?: boolean;
 }
 
 /** How fast a name slides to its new place, per frame. */
@@ -61,13 +63,17 @@ const TRIES: [number, number][] = [0, 0.18, -0.18, 0.36, -0.36, 0.54, -0.54, 0.7
 /** How badly a name in this box stands: a point for each twelfth of it over a
  *  neighbour, a fifth of one for each over water, and Infinity
  *  when it does not stand on its own country: some of it must, and no more than
- *  a sixth of it may be next door. Water is nobody's. */
-export function nextDoor(box: Box, id: number, ownerAt: (x: number, y: number) => number, ocean = -1): number {
+ *  a sixth of it may be next door. Water is nobody's. Infinity as well once it
+ *  is no better than `beat`, without asking about the rest of it. */
+export function nextDoor(box: Box, id: number, ownerAt: (x: number, y: number) => number, beat = Infinity, ocean = -1): number {
     const w = box.x1 - box.x0, h = box.y1 - box.y0;
-    let own = 0, other = 0;
+    let own = 0, other = 0, left = 12;
     for (const fy of [0.3, 0.7]) for (const fx of [0.06, 0.24, 0.42, 0.58, 0.76, 0.94]) {
         const at = ownerAt(box.x0 + w * fx, box.y0 + h * fy);
-        if (at === id) own++; else if (at !== ocean && ++other > 2) return Infinity;
+        left--;
+        if (at === id) { own++; continue; }
+        if (at !== ocean && ++other > 2) return Infinity;
+        if (own + left < 3 || other + (12 - left - own - other) * 0.2 >= beat) return Infinity;
     }
     return own >= 3 ? other + (12 - own - other) * 0.2 : Infinity;
 }
@@ -80,7 +86,11 @@ export function acrossIt(box: Box, id: number, ownerAt: (x: number, y: number) =
 }
 
 export function spotFor(spots: NameSpots, ask: NameAsk): {
-    x: number; y: number; moving: boolean;
+    x: number; y: number;
+    /** On its way to a new place: the next frame shows it further along. */
+    moving: boolean;
+    /** Has put off looking for a better place: wants one more frame, `settled`. */
+    waiting: boolean;
     fits: (box: Box) => boolean;
     /** Told whether the name found a place, so a hopeless one is not asked every frame. */
     tried: (placed: boolean) => void;
@@ -109,21 +119,27 @@ export function spotFor(spots: NameSpots, ask: NameAsk): {
     if (spot) spot.age++;
     const other = !spot || spot.circled !== circle > 0 || spot.about.some((x, i) => x !== ask.about[i]);
     /** The view changed and the last look was a moment ago: it stays as it is, and looks soon. */
-    const later = !other && !ask.instant && spot!.age < LOOK_EVERY && (spot!.key !== key || spot!.glanced);
+    const later = !other && !ask.instant && !ask.settled && spot!.age < LOOK_EVERY
+        && (spot!.key !== key || spot!.glanced || spot!.blocked);
     // One with room of its own, only under another name or a panel, asks again
-    // on the next frame: what stands there can leave without the map moving.
+    // though the view is the same: what stands there can leave without the map moving.
     if (!spot || other || (!later && (spot.key !== key || spot.blocked || spot.glanced))) {
         const was = spot;
-        spot = { key, circled: circle > 0, age: 0, glanced: false, cost: Infinity, about: ask.about, blocked: false, found: false, across: false, dead: false, ox: was?.ox ?? 0, oy: was?.oy ?? 0, atX: was?.atX ?? 0, atY: was?.atY ?? 0, box: null };
+        spot = { key, circled: circle > 0,
+            // Countries that start together take turns to look from then on.
+            age: other ? Math.abs(id) % LOOK_EVERY : 0, glanced: false, cost: Infinity, about: ask.about, blocked: false, found: false, across: false, dead: false, ox: was?.ox ?? 0, oy: was?.oy ?? 0, atX: was?.atX ?? 0, atY: was?.atY ?? 0, box: null };
         const clear = circle + 1.5, reach = on * 1.2 + 120;
         const marks = circle > 0 ? ask.circles().filter(m => Math.abs(m.x - x) < reach && Math.abs(m.y - y) < reach) : [];
         let best = Infinity;
         const covered = (box: Box) => marks.filter(m => m.x > box.x0 - clear && m.x < box.x1 + clear
             && m.y > box.y0 - clear && m.y < box.y1 + clear).length;
         // Under another name it would not be drawn at all: the last choice.
-        const costOf = (box: Box, circles: number) => circles * 3 + (ask.free(box) ? 0 : 20) + nextDoor(box, id, ask.ownerAt);
+        const costOf = (box: Box, circles: number, beat = Infinity) => {
+            const so = circles * 3 + (ask.free(box) ? 0 : 20);
+            return so >= beat ? Infinity : so + nextDoor(box, id, ask.ownerAt, beat - so);
+        };
         // Still turning: the place it has will do while it is no worse than it was.
-        if (was?.found && !other && !ask.instant && was.key !== key) {
+        if (was?.found && !other && !ask.instant && !ask.settled && was.key !== key) {
             const box = ask.boxAt(x + was.ox * on, y + was.oy * on);
             if (box && (was.across ? acrossIt(box, id, ask.ownerAt) && ask.free(box) : costOf(box, covered(box)) <= was.cost)) {
                 Object.assign(spot, { found: true, glanced: true, across: was.across, cost: was.cost, box });
@@ -145,7 +161,7 @@ export function spotFor(spots: NameSpots, ask: NameAsk): {
             // A covered circle costs more than leaning on a neighbour does.
             const circles = covered(box);
             if (circles * 3 >= best) continue;
-            const cost = costOf(box, circles);
+            const cost = costOf(box, circles, best);
             if (cost >= best) continue;
             best = cost;
             spot.found = true; spot.cost = cost; spot.ox = ox; spot.oy = oy; spot.box = box;
@@ -166,7 +182,7 @@ export function spotFor(spots: NameSpots, ask: NameAsk): {
         if (!was?.found || ask.instant) { spot.atX = spot.ox; spot.atY = spot.oy; }
         spots.set(id, spot);
     }
-    if (spot.dead) return later ? { x, y, moving: true, fits: () => false, tried: () => { } } : null;
+    if (spot.dead) return later ? { x, y, moving: false, waiting: true, fits: () => false, tried: () => { } } : null;
     const now = spot;
     if (ask.instant) { now.atX = now.ox; now.atY = now.oy; }
     now.atX += (now.ox - now.atX) * SLIDE; now.atY += (now.oy - now.atY) * SLIDE;
@@ -174,7 +190,7 @@ export function spotFor(spots: NameSpots, ask: NameAsk): {
     if (!moving) { now.atX = now.ox; now.atY = now.oy; }
     let fitted = false;
     return {
-        x: x + now.atX * on, y: y + now.atY * on, moving: moving || later || now.glanced,
+        x: x + now.atX * on, y: y + now.atY * on, moving, waiting: later || now.glanced,
         fits: box => {
             // The place just looked at, or one on the way to it, is known good.
             const same = now.found && now.box && Math.abs((box.x1 - box.x0) - (now.box.x1 - now.box.x0)) < 24
