@@ -118,6 +118,8 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     }
 
     const connected = !!state.connection && !['off', 'waiting', 'checking'].includes(phase);
+    // A library online with no room left stays in its first copy until there is some: room is made there, and a lost computer is still removed.
+    const joined = !state.firstCopy || !!state.notices?.includes('library_full');
 
     return (
         <div className={active ? 'mb-section' : 'hidden'}>
@@ -215,10 +217,8 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                             ? <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} again /> : null} />
                 )}
 
-                {/* Not while the first copy runs (half a library), nor offline (a press that can only
-                    fail). A library online with no room left stays in its first copy until there is
-                    some, and room is made there. */}
-                {connected && state.connection && (!state.firstCopy || !!state.notices?.includes('library_full')) && !['choose', 'copying', 'offline'].includes(phase) && (
+                {/* Not while the first copy runs (half a library), nor offline (a press that can only fail). */}
+                {connected && state.connection && joined && !['choose', 'copying', 'offline'].includes(phase) && (
                     <SettingRow
                         label={t("Your library online")}
                         // What a person came for: the cards on the phone. Nothing said how.
@@ -243,7 +243,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
 
             {/* Not while the libraries are being joined, nor where the server cannot answer
                 (`offline` and `error` stay set while it is asked again, the phase being `syncing`). */}
-            {connected && state.connection && !state.firstCopy && !state.offline && !['choose', 'copying', 'offline', 'removed'].includes(phase) && (
+            {connected && state.connection && joined && !state.offline && !['choose', 'copying', 'offline', 'removed'].includes(phase) && (
                 <SyncComputers key={state.connection.connectedAt} active={active} url={state.connection.url} host={host} account={!!state.connection.label} quiet={phase === 'error' || !!state.error} />
             )}
 

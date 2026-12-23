@@ -858,6 +858,10 @@ if (bundle) {
             same(`${phase}${more.offline ? ' with no connection' : more.firstCopy ? ', first copy not finished' : ''}: no list, and none asked for`, [/Computers that sync/.test(x.text()), x.sent('GET', '/api/sync-client/computers').length], [false, 0]);
             x.close();
         }
+        // No room left online holds the first copy open for days: a lost computer cannot wait for that.
+        const full = await show('sync', { [STATE]: on({ firstCopy: { way: 'up', up: { left: 3, total: 9 }, down: { done: 0, total: 0 } }, notices: ['library_full'] }), [LIST]: answer([here, pc(2, 'Laptop', 1)]) });
+        same('the library online full during the first copy: the list, and removal', [rows(full).length, !!removal(full)], [2, true]);
+        full.close();
         // The rows above already say the server answered with an error, also while it is asked again.
         for (const phase of ['error', 'syncing']) {
             const x = await show('sync', { [STATE]: on({ phase, error: { kind: 'failed', status: 500 } }), [LIST]: FAILED });
