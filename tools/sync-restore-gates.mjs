@@ -141,6 +141,16 @@ console.log('--- changed on another device at the same time ---');
     check('the other text can be put back the same way', [c.press(c.list()[0]).ok, val(c.db, 'SELECT description FROM nodes'), c.list().map(x => shown(x))], [true, 'their words', [{ description: 'my words' }]]);
 }
 {
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    run(c.db, 'UPDATE nodes SET description = ?', 'not sent yet');
+    c.press(c.one('conflict'));
+    const count = () => [c.driver.status().kept, c.driver.status().keptReplaced];
+    check('what Restore replaced had not gone online: it counts as text that stayed here', [shown(c.one('replaced')), count()], [{ description: 'not sent yet' }, [1, 0]]);
+    await c.sync();
+    check('…also after the next round, which sends the other text', [val(m.db, 'SELECT description FROM nodes'), count()], ['my words', [1, 0]]);
+}
+{
     // A line carries its whole group: the fields ours never held stay as they are now.
     const { m, c } = await pair();
     await lose(m, c, 'nodes', { title: 'Cell respiration' }, { notes: 'written elsewhere' });
@@ -214,7 +224,7 @@ console.log('--- changed on another device at the same time ---');
     keep('too_large', { notes: long });
     check('text to copy by hand is all there, not cut', [c.list()[0].restore, c.list()[0].fields[0].text === long], ['by_hand', true]);
     keep('conflict', { notes: long });
-    check('…text Restore puts back is shown in part', [c.list()[0].restore, c.list()[0].fields[0].text.length], ['ready', 2001]);
+    check('…and so is text Restore puts back where the course has none: all that will return is shown', [c.list()[0].restore, c.list()[0].fields[0].text === long], ['ready', true]);
     keep('conflict', { notes: 'a' + String.fromCharCode(0) + 'b' });
     check('text the sync check refuses gets no Restore that always fails', [c.list()[0].restore, c.press(c.list()[0])], ['by_hand', { ok: false, why: 'by_hand' }]);
 }
@@ -441,13 +451,14 @@ console.log('--- refused by the server ---');
     check('a new topic the server does not take: it is still in the course', c.list().map(k => [k.reason, k.restore]), [['bad_value', 'same']]);
 }
 {
-    const { m, c } = await pair();
+    const pressedAt = Date.now() + 1000;
+    const { m, c } = await pair({ now: () => pressedAt });
     // A whole row sent for a compare (a server restored from a backup), dated days ahead.
     ensureKept(c.db);
     keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'new', reason: 'too_far_ahead', at: iso(),
         data: { title: 'Respiration', description: 'my words', updated_at: iso(Date.now() + 3 * DAY) } });
     const k = c.one('too_far_ahead');
-    check('saved under a clock days ahead: Restore dates it now', [k?.restore, c.press(k).ok, val(c.db, 'SELECT description FROM nodes'), Date.parse(val(c.db, 'SELECT updated_at FROM nodes')) <= Date.now()], ['ready', true, 'my words', true]);
+    check('saved under a clock days ahead: Restore dates it now', [k?.restore, c.press(k).ok, val(c.db, 'SELECT description FROM nodes'), val(c.db, 'SELECT updated_at FROM nodes')], ['ready', true, 'my words', iso(pressedAt)]);
     await c.sync();
     check('…so it goes up this time', [val(m.db, 'SELECT description FROM nodes'), c.list().map(x => x.reason)], ['my words', ['replaced']]);
 }
@@ -473,11 +484,17 @@ console.log('--- two presses, a dismissed entry, a round at the same time ---');
     check('a second press changes nothing', [c.press(k), val(c.db, 'SELECT description FROM nodes'), c.list().length], [{ ok: false, why: 'not_listed' }, 'my words', 1]);
     const r = c.list()[0];
     check('a dismissed entry is not restored', [c.driver.forgetKept(r.id, r.keptAt), c.press(r), val(c.db, 'SELECT description FROM nodes')], [true, { ok: false, why: 'not_listed' }, 'my words']);
-    // SQLite hands a freed number out again.
-    keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'row', reason: 'conflict', at: iso(Date.now() + 1000), data: { description: 'another version' } });
-    const other = c.list()[0];
-    check('a later entry under the first one\'s number is another entry', [other.id === k.id, c.press(k), c.driver.forgetKept(k.id, k.keptAt), c.list().length],
-        [true, { ok: false, why: 'not_listed' }, false, 1]);
+    // One round keeps all it keeps under one time, so the time alone cannot tell two entries apart.
+    keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'row', reason: 'conflict', at: r.keptAt, data: { description: 'another version' } });
+    check('an entry kept later in the same round is not the dismissed one', [c.press(r), c.driver.forgetKept(r.id, r.keptAt), c.list().map(x => shown(x))],
+        [{ ok: false, why: 'not_listed' }, false, [{ description: 'another version' }]]);
+    // The app started again: SQLite hands a freed number out again.
+    const left = c.list()[0];
+    c.driver.forgetKept(left.id, left.keptAt);
+    c.db.prepare("INSERT INTO sync_kept (id, tbl, row_key, grp, reason, kept_at, data) VALUES (?, 'nodes', ?, 'row', 'conflict', ?, ?)")
+        .run(k.id, val(c.db, 'SELECT uuid FROM nodes'), iso(Date.now() + 1000), JSON.stringify({ description: 'a third version' }));
+    check('a later entry under the first one\'s number is another entry', [c.press(k), c.driver.forgetKept(k.id, k.keptAt), c.list().length],
+        [{ ok: false, why: 'not_listed' }, false, 1]);
     check('nonsense for a number is no entry', [c.driver.restoreKept('x', 1), c.driver.restoreKept(null, null)], [{ ok: false, why: 'not_listed' }, { ok: false, why: 'not_listed' }]);
 }
 {
@@ -513,7 +530,7 @@ console.log('--- two presses, a dismissed entry, a round at the same time ---');
     const long = 'x'.repeat(5000);
     keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'row', reason: 'conflict', at: iso(), data: { notes: long } });
     const k = c.list()[0];
-    check('a long text is shown cut, and marked so', [k.fields[0].text.length, k.fields[0].text.endsWith('…')], [2001, true]);
+    check('a long text is shown whole before the press', k.fields[0].text === long, true);
     check('…and comes back whole', [c.press(k).ok, val(c.db, 'SELECT length(notes) FROM nodes')], [true, 5000]);
 }
 

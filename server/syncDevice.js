@@ -54,7 +54,7 @@ import {
     CLOCK_WARN_MS, HELD_REASONS, LATER_REASONS, STAYS_GROUP, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
     sameValues,
 } from './syncProtocol.js';
-import { WRITTEN } from './syncRestore.js';
+import { REPLACED, UNSENT, WRITTEN } from './syncRestore.js';
 
 const INBOX_SQL = `
   CREATE TABLE IF NOT EXISTS sync_inbox (
@@ -759,7 +759,8 @@ export function roundState(db) {
         lines: cached(db,`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).pluck().get(),
         inbox: cached(db,'SELECT COUNT(*) FROM sync_inbox').pluck().get(),
         kept: cached(db,'SELECT COUNT(*) FROM sync_kept').pluck().get(),
-        keptReplaced: cached(db, "SELECT COUNT(*) FROM sync_kept WHERE reason = 'replaced'").pluck().get(),
+        // A replaced text that never went up (`UNSENT`) stayed here like any other.
+        keptReplaced: cached(db, 'SELECT COUNT(*) FROM sync_kept WHERE reason = ? AND detail IS NOT ?').pluck().get(REPLACED, UNSENT),
         pulled: Number(metaOf(db, 'pulled') ?? 0),
         known: knownPair(db),
     };

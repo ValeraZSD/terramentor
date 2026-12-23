@@ -944,6 +944,18 @@ if (bundle) {
             check('a round that changed the course: the list is read again, though its count is the same', labels(d, 'Restore').length === 1, d.text());
             d.close();
         }
+        // The last item goes, and the list with it: the keyboard's place must not go to the top of the page.
+        for (const [word, method, path, answered] of [['Restore', 'POST', '/api/sync-client/kept/1/restore', { ok: true, table: 'nodes', made: true, replaced: false }], ['Dismiss', 'DELETE', '/api/sync-client/kept/1', { ok: true }]]) {
+            const r4 = { [STATE]: on({ kept: 1 }), 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready', word === 'Dismiss' ? { fields: [] } : {})] } };
+            const d = await show('sync', r4);
+            r4[`${method} ${path}`] = () => { r4[STATE] = on({ kept: 0 }); r4['GET /api/sync-client/kept'] = { kept: [] }; return answered; };
+            labels(d, word)[0].focus();
+            await d.press(labels(d, word)[0]);
+            await d.flush();
+            const at = d.w.document.activeElement;
+            check(`${word} on the last item: the list goes, the keyboard goes on from Sync now`, !d.text().includes('Kept on this computer') && at?.textContent.trim() === 'Sync now', at?.outerHTML?.slice(0, 200));
+            d.close();
+        }
         // A phone that reads this library: the presses are the computer's.
         const p = await show('sync', { [STATE]: { ...on({ kept: 1 }), onComputer: false, mayPress: false }, 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready')] } });
         check('a device that may not press reads the text and sees no press, nor a word about one', p.text().includes('text of Cells') && labels(p, 'Restore').length + labels(p, 'Dismiss').length === 0

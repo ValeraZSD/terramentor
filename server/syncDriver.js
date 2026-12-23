@@ -898,8 +898,7 @@ export function createSyncDriver(deps) {
             out.push({
                 id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
                 title: titleOf(k.data) ?? titleOf(rowNow(k)), restore,
-                // Where the list says to copy the text by hand, it is all there.
-                fields: own !== null ? [{ column: 'value', text: own }] : fieldsOf(k.data, { now: restore === 'ready' ? textNow(db, k) : {}, whole: COPIED_BY_HAND.has(restore) }),
+                fields: own !== null ? [{ column: 'value', text: own }] : fieldsOf(k.data, restore === 'ready' ? textNow(db, k) : {}),
                 ...(first ? { topic: titleOf(first.data) } : {}),
                 ...(k.tbl === 'settings' ? { setting: k.row_key } : {}),
             });
@@ -911,7 +910,7 @@ export function createSyncDriver(deps) {
     /** The row an entry is about, for the name of one that holds only a part of it. */
     const rowNow = (k) => (k.tbl === 'settings' ? null : cached(db, `SELECT * FROM "${k.tbl}" WHERE uuid = ? /* with deleted */`).get(k.row_key));
 
-    /** `keptAt` names the entry with its number: SQLite uses a freed number again. */
+    /** `keptAt` names the entry with its number: a freed number is used again after a restart. */
     function forgetKept(id, keptAt = null) {
         if (!syncIsOn(db)) return false;
         ensureKept(db);
@@ -963,18 +962,14 @@ function titleOf(data) {
  */
 const WRITTEN_COLUMNS = ['name', 'title', 'part_title', 'front', 'extra_front', 'back', 'extra', 'description', 'notes', 'content', 'url'];
 
-/** What Restore cannot put back: the person copies it, so none of it may be cut. */
-const COPIED_BY_HAND = new Set(['no_place', 'by_hand']);
-
 /**
  * The kept values a person may want back: what they wrote, and in `now` what
- * the course holds in its place. A field with a `now` is whole, for the two may
- * differ anywhere; others end in "…" after 2,000 characters, unless `whole`.
+ * the course holds in its place. Never cut: Restore, Copy and Dismiss are about
+ * all of it, so all of it can be read first.
  */
-function fieldsOf(data, { now = {}, whole = false } = {}) {
-    const cut = (v) => (!whole && v.length > 2000 ? `${v.slice(0, 2000)}…` : v);
+function fieldsOf(data, now = {}) {
     if (!data || typeof data !== 'object') return [];
     return WRITTEN_COLUMNS
         .filter(c => typeof data[c] === 'string' && data[c].trim())
-        .map(c => (now[c] === undefined ? { column: c, text: cut(data[c]) } : { column: c, text: data[c], now: now[c] }));
+        .map(c => (now[c] === undefined ? { column: c, text: data[c] } : { column: c, text: data[c], now: now[c] }));
 }

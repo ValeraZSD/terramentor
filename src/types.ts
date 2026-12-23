@@ -3139,7 +3139,7 @@ export interface SyncState {
     error?: { kind: string; status: number | null } | null;
     waiting?: { lines: number; inbox: number };
     kept?: number;
-    /** How many of `kept` are texts a Restore replaced: those did sync. */
+    /** How many of `kept` are texts a Restore replaced that had synced. */
     keptReplaced?: number;
     files?: { named: number; here: number; waiting: number; local: number; localReasons: Record<string, number> } | null;
     clockWarning?: boolean;

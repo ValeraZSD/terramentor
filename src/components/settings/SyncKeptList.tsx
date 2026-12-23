@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BookOpen, File, FileText, Image, Layers, Link2, ListChecks, SlidersHorizontal, StickyNote } from 'lucide-react';
+import type { MutableRefObject } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { api } from '../../api';
 import { isCancelledRefusal } from '../../cancelledRefusal';
@@ -58,7 +59,11 @@ const NO_RESTORE: Partial<Record<SyncRestoreState, string>> = {
  * one press where it can; where it cannot, the item says why instead of
  * showing a button that fails.
  */
-export default function SyncKeptList({ active, press, count, changes, locale }: { active: boolean; press: boolean; count: number; changes?: number; locale: string }) {
+export default function SyncKeptList({ active, press, count, changes, locale, pressed }: {
+    active: boolean; press: boolean; count: number; changes?: number; locale: string;
+    /** True from a press until its row's successor has the keyboard: with no row left, the panel takes it. */
+    pressed: MutableRefObject<boolean>;
+}) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
@@ -107,11 +112,12 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
     useEffect(() => {
         if (refocus < 0) return;
         setRefocus(-1);
+        if (rowsNow().length > 0) pressed.current = false;
         if (document.activeElement && document.activeElement !== document.body) return;
         const rows = rowsNow();
         const row = rows[Math.min(refocus, rows.length - 1)];
         (row?.querySelector<HTMLElement>('summary') ?? row?.querySelector<HTMLElement>('button:not([disabled])'))?.focus({ preventScroll: true });
-    }, [refocus]);
+    }, [refocus, pressed]);
 
     const shown = (items ?? []).filter(i => !gone.has(keyOf(i)));
     if (!failed && items && shown.length === 0) return null;
@@ -126,6 +132,7 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
             variant: 'danger',
         }))) return;
         const key = keyOf(item);
+        pressed.current = true;
         setGone(s => new Set(s).add(key));
         let done = false;
         try { await api.forgetSyncKept(item); done = true; } catch { addToast('error', t("That did not go through. Try again.")); }
@@ -139,6 +146,7 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
     // the text it replaced there, and changes what the other items can do.
     const restore = async (item: SyncKeptItem, place: number) => {
         const key = keyOf(item);
+        pressed.current = true;
         setRestoring(s => new Set(s).add(key));
         try {
             const r = await api.restoreSyncKept(item);

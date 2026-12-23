@@ -40,12 +40,14 @@
 
 import { cached, readRow, wireContext, writeRow } from './syncWire.js';
 import { deviceId } from './syncChanges.js';
-import { ensureKept, isoOf, keepVersion } from './syncProtocol.js';
-import { CONTENT_TABLES } from './syncTables.js';
+import { columnGroup, ensureKept, isoOf, keepVersion } from './syncProtocol.js';
+import { CONTENT_TABLES, NEW_LINE } from './syncTables.js';
 import { sanitizeUrl } from './urlSafety.js';
 
 /** The reason of an entry a Restore made: the text it replaced. */
 export const REPLACED = 'replaced';
+/** The detail of one whose text was an edit not sent yet: the account never had it. */
+export const UNSENT = 'unsent';
 
 /** The text a person writes in each kind of row, by its editor. */
 export const WRITTEN = Object.freeze({
@@ -148,6 +150,12 @@ function sectionComesFirst(db, key, data, ask) {
     return canComeBack(db, above, ask);
 }
 
+/** Whether an edit of one of these columns still waits to go up. */
+function isUnsent(db, table, key, columns) {
+    const groups = new Set([NEW_LINE, ...columns.map(c => columnGroup(table, c))]);
+    return cached(db, 'SELECT grp FROM sync_changes WHERE tbl = ? AND row_key = ?').pluck().all(table, key).some(g => groups.has(g));
+}
+
 /** The text the entry's row holds now where it differs: what a Restore would replace. */
 export function textNow(db, entry) {
     const { row, at } = whereIs(db, entry.tbl, entry.row_key);
@@ -235,7 +243,7 @@ export const restoreState = (db, entry, { now = Date.now(), clockWrong = false, 
 /**
  * Put an entry's text back. All or nothing: the edit, the entry it makes of
  * the text it replaces, and the end of this one are one transaction. An entry
- * is named by its number and its time, for a freed number is used again.
+ * is named by its number and its time, for a freed number is used again after a restart.
  * `hooks`: `writeCard(id, text)`, the app's own card edit; `written({ table,
  * id, uuid, fields, made })`, what else the app does after an edit.
  * @returns {{ ok: true, table: string, made: boolean, replaced: boolean } | { ok: false, why: string }}
@@ -253,8 +261,9 @@ export function restoreKept(db, id, keptAt, { now = Date.now(), clockWrong = fal
         const at = isoOf(now);
         const was = row ? Object.fromEntries(Object.keys(values).filter(c => isText(row[c])).map(c => [c, row[c]])) : {};
         const replaced = Object.keys(was).length > 0;
-        // Before this entry goes: its number would be handed to the new one.
-        if (replaced) keepVersion(db, { table, key, group: entry.grp, device: deviceId(db), reason: REPLACED, at, data: was });
+        // Before the edit: it leaves a line of its own.
+        const detail = isUnsent(db, table, key, Object.keys(was)) ? UNSENT : null;
+        if (replaced) keepVersion(db, { table, key, group: entry.grp, device: deviceId(db), reason: REPLACED, detail, at, data: was });
         if (row && table === 'flashcards' && hooks.writeCard) hooks.writeCard(row.id, values);
         else writeRow(wireContext(db, { now }), wire);
         cached(db, 'DELETE FROM sync_kept WHERE id = ?').run(id);

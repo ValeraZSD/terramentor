@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, FolderOpen, Loader2 } from 'lucide-react';
 import { api } from '../../api';
@@ -55,6 +55,19 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     const [address, setAddress] = useState('');
     const [asking, setAsking] = useState(false);
     const hintId = useId();
+
+    // The last kept item goes with its list, and the keyboard's place with it:
+    // on to the press of the state's own line, or the switch while that has none.
+    const panel = useRef<HTMLDivElement>(null);
+    const keptPressed = useRef(false);
+    const kept = state.kept ?? 0;
+    useEffect(() => {
+        if (kept > 0 || !keptPressed.current) return;
+        keptPressed.current = false;
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const to = panel.current?.querySelector<HTMLElement>('[data-sync-now]:not([disabled])') ?? panel.current?.querySelector<HTMLElement>('button:not([disabled])');
+        to?.focus({ preventScroll: true });
+    }, [kept]);
 
     const phase = state.phase ?? 'off';
     // With two libraries and the question open, nothing is being copied yet.
@@ -121,7 +134,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     const connected = !!state.connection && !['off', 'waiting', 'checking'].includes(phase);
 
     return (
-        <div className={active ? 'mb-section' : 'hidden'}>
+        <div ref={panel} className={active ? 'mb-section' : 'hidden'}>
             <SettingGroup title={t("Sync")}>
                 <SettingRow
                     id={settingTargetId('sync-account')}
@@ -240,7 +253,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                 {state.backup && <BackupRow backup={state.backup} locale={locale} onComputer={state.onComputer} />}
             </SettingGroup>
 
-            {connected && (state.kept ?? 0) > 0 && <SyncKeptList active={active} press={press} count={state.kept ?? 0} changes={state.changes} locale={locale} />}
+            {connected && kept > 0 && <SyncKeptList pressed={keptPressed} active={active} press={press} count={kept} changes={state.changes} locale={locale} />}
 
             <Modal
                 isOpen={asking}
@@ -479,7 +492,7 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
     const phase = state.phase;
     const last = state.lastRound?.at ? t("Last synced {{when}}.", { when: ago(state.lastRound.at, locale, (key) => t(key)) }) : null;
     const next = state.retryAt ? t("Next try at {{time}}.", { time: clock(state.retryAt, locale) }) : null;
-    const tryNow = press ? <Button onClick={onNow} busy={pending === 'now'}>{t("Try now")}</Button> : null;
+    const tryNow = press ? <Button data-sync-now onClick={onNow} busy={pending === 'now'}>{t("Try now")}</Button> : null;
 
     // Cut short, a first copy is what the person waits for, not their changes.
     const resumes = state.firstCopy ? t("The first copy goes on from where it stopped.") : null;
@@ -586,7 +599,7 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
         <SettingRow
             label={label}
             hint={hint ?? undefined}
-            control={press ? <Button onClick={onNow} busy={syncing || pending === 'now'}>{t("Sync now")}</Button> : null}
+            control={press ? <Button data-sync-now onClick={onNow} busy={syncing || pending === 'now'}>{t("Sync now")}</Button> : null}
         />
     );
 }
@@ -642,7 +655,7 @@ function onlyDownloads(state: SyncState): boolean {
         && !state.files?.local && !state.clockWarning && !stayedHere(state);
 }
 
-/** Something on the kept list did not sync. Text a Restore replaced is on it too, on purpose: nothing is wrong. */
+/** Something on the kept list did not sync. Text a Restore replaced after it had synced is on it too, on purpose: nothing is wrong. */
 const stayedHere = (state: SyncState) => (state.kept ?? 0) > (state.keptReplaced ?? 0);
 
 /** What has not gone up yet, and why: a wrong clock, files kept here, changes waiting. */
