@@ -30,11 +30,11 @@ function Group({ group, wide, onChoose }: { group: ProviderGroup; wide: boolean;
     return (
         <section className={place && cx('grid grid-rows-subgrid', place.place)}>
             <div className={cx('mb-1.5', place?.head)}>
-                <h3 id={titleId} className={cx('text-sm font-medium text-slate-600 dark:text-slate-300', group.hint && 'mb-0.5')}>{t(group.title)}</h3>
-                {group.hint && <p className="text-sm text-slate-500 dark:text-slate-400">{t(group.hint)}</p>}
+                <h3 id={titleId} className={cx('px-1 text-sm font-medium text-secondary', group.hint && 'mb-0.5')}>{t(group.title)}</h3>
+                {group.hint && <p className="px-1 text-sm text-muted">{t(group.hint)}</p>}
             </div>
             {/* role="list": Safari drops a styled list's semantics without it. */}
-            <ul role="list" aria-labelledby={titleId} className={cx('flex flex-col divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white dark:divide-slate-700 dark:border-slate-700 dark:bg-slate-800', place?.list)}>
+            <ul role="list" aria-labelledby={titleId} className={cx('flex flex-col divide-y divide-hairline overflow-hidden rounded-xl border border-line bg-surface', place?.list)}>
                 {PROVIDERS.filter(p => p.group === group.id).map(p => (
                     <li key={p.kind} className="flex flex-1"><ProviderTile provider={p} onClick={() => onChoose(p.kind)} /></li>
                 ))}
