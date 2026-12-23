@@ -3101,6 +3101,8 @@ export interface SyncState {
     error?: { kind: string; status: number | null } | null;
     waiting?: { lines: number; inbox: number };
     kept?: number;
+    /** How many of `kept` are texts a Restore replaced: those did sync. */
+    keptReplaced?: number;
     files?: { named: number; here: number; waiting: number; local: number; localReasons: Record<string, number> } | null;
     clockWarning?: boolean;
     storage?: { used: number; limit: number } | null;
@@ -3117,9 +3119,12 @@ export interface SyncKeptItem {
     detail: string | null;
     keptAt: string;
     title: string | null;
-    fields: { column: string; text: string }[];
+    /** `now`: what the course holds in its place, which a Restore would replace. */
+    fields: { column: string; text: string; now?: string }[];
     /** What Restore can do with it now (server/syncRestore.js). */
     restore?: SyncRestoreState;
+    /** For `topic_first`: the name of the topic to restore before it. */
+    topic?: string | null;
 }
 
 export type SyncRestoreState = 'ready' | 'same' | 'deleted' | 'topic_first' | 'no_place' | 'clock' | 'by_hand' | 'no_text';

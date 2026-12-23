@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { isCancelledRefusal } from '../../cancelledRefusal';
@@ -24,19 +24,20 @@ const FIELD_WORD: Record<string, string> = {
 };
 const KEPT_REASON: Record<string, string> = {
     conflict: k("Changed on another device at the same time"),
-    gone: k("Its course or topic was deleted on another device"),
+    gone: k("Deleted on another device"),
     replaced: k("Replaced when you restored another version"),
     too_large: k("Too large to sync"),
     too_far_ahead: k("Saved while this computer's clock was ahead"),
 };
-/** Why an item has no Restore, and what to do instead (server/syncRestore.js). `no_text` holds nothing to read or copy. */
+/** Why an item has no Restore, and what to do instead (server/syncRestore.js). */
 const NO_RESTORE: Partial<Record<SyncRestoreState, string>> = {
     same: k("Your course already has this text."),
     deleted: k("This is in Recently deleted. Put it back from there first."),
     topic_first: k("Its topic is on this list too. Restore the topic first."),
     no_place: k("The course or topic it belongs to is gone. Copy the text if you need it."),
-    clock: k("Set the right date and time on this computer, then sync. After that you can restore this."),
+    clock: k("Restore works again once this computer's date and time are right and it has synced."),
     by_hand: k("This cannot be put back from here. Copy the text if you need it."),
+    no_text: k("It holds no text, so there is nothing to put back."),
 };
 
 /**
@@ -48,19 +49,32 @@ const NO_RESTORE: Partial<Record<SyncRestoreState, string>> = {
 export default function SyncKeptList({ active, press, count, locale }: { active: boolean; press: boolean; count: number; locale: string }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
+    const showConfirm = useStore(s => s.showConfirm);
     const [items, setItems] = useState<SyncKeptItem[] | null>(null);
     // A list that did not load is not an empty list: the section stays, with Try again.
     const [failed, setFailed] = useState(false);
     // Only dismissals still on their way, by number and time: a later version can take a freed number.
     const [gone, setGone] = useState<Set<string>>(new Set());
-    const [restoring, setRestoring] = useState<string | null>(null);
+    // By item: a press holds its own row only, or one press greyed the whole list for a moment.
+    const [restoring, setRestoring] = useState<Set<string>>(new Set());
 
+    // Two presses read the list twice: only the newest read is shown.
+    const newest = useRef<Promise<unknown> | null>(null);
     const load = useCallback(async (stillWanted: () => boolean = () => true) => {
+        const read = api.getSyncKept();
+        newest.current = read;
+        const wanted = () => read === newest.current && stillWanted();
         try {
-            const { kept } = await api.getSyncKept();
-            if (stillWanted()) { setItems(kept); setFailed(false); }
+            const { kept } = await read;
+            if (wanted()) { setItems(kept); setFailed(false); }
         } catch {
-            if (stillWanted()) setFailed(true);
+            if (wanted()) setFailed(true);
+        }
+        // A press lets go of its row only once the list on screen is the newest.
+        while (read !== newest.current) {
+            const later: Promise<unknown> | null = newest.current;
+            await later?.catch(() => {});
+            if (later === newest.current) break;
         }
     }, []);
     useEffect(() => {
@@ -70,28 +84,52 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
         return () => { live = false; };
     }, [active, count, load]);
 
+    // The pressed button goes with its row, and the keyboard's place with it:
+    // on to the row that took its place, at what only opens.
+    const box = useRef<HTMLDivElement>(null);
+    const rowsNow = () => [...(box.current?.querySelectorAll<HTMLElement>('[data-setting-row]') ?? [])];
+    const placeOf = (el: Element | null) => rowsNow().findIndex(r => r.contains(el));
+    const [refocus, setRefocus] = useState(-1);
+    useEffect(() => {
+        if (refocus < 0) return;
+        setRefocus(-1);
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const rows = rowsNow();
+        rows[Math.min(refocus, rows.length - 1)]?.querySelector<HTMLElement>('summary, button:not([disabled])')?.focus({ preventScroll: true });
+    }, [refocus]);
+
     const shown = (items ?? []).filter(i => !gone.has(keyOf(i)));
     if (!failed && items && shown.length === 0) return null;
 
-    const dismiss = async (item: SyncKeptItem) => {
+    const dismiss = async (item: SyncKeptItem, place: number) => {
+        // Asked only where text goes that the course does not hold as well.
+        if (item.fields.length > 0 && item.restore !== 'same' && !(await showConfirm({
+            title: t("Delete the kept text?"),
+            message: t("“{{title}}” leaves this list, and its kept text cannot be brought back. Your courses stay as they are.", { title: nameOf(item, t) }),
+            confirmLabel: t("Delete"),
+            variant: 'danger',
+        }))) return;
         const key = keyOf(item);
         setGone(s => new Set(s).add(key));
         let done = false;
         try { await api.forgetSyncKept(item); done = true; } catch { addToast('error', t("That did not go through. Try again.")); }
         if (done) setItems(list => list?.filter(i => keyOf(i) !== key) ?? list);
         setGone(s => { const n = new Set(s); n.delete(key); return n; });
+        setRefocus(place);
         void refreshSyncState();
     };
 
     // The press stays shown until the list is read again: a Restore may leave
     // the text it replaced there, and changes what the other items can do.
-    const restore = async (item: SyncKeptItem) => {
-        setRestoring(keyOf(item));
+    const restore = async (item: SyncKeptItem, place: number) => {
+        const key = keyOf(item);
+        setRestoring(s => new Set(s).add(key));
         try {
             const r = await api.restoreSyncKept(item);
             if (r.ok) {
-                addToast('success', t("Restored “{{title}}”", { title: nameOf(item, t) }),
-                    r.replaced ? t("The text it replaced is on this list now.") : undefined);
+                addToast('success', r.replaced
+                    ? t("Restored “{{title}}”. The text it replaced is on this list now.", { title: nameOf(item, t) })
+                    : t("Restored “{{title}}”", { title: nameOf(item, t) }));
             } else {
                 const why = r.why === 'not_listed' ? k("This item is no longer on the list.") : NO_RESTORE[r.why];
                 addToast('error', why ? t(why) : t("That did not go through. Try again."));
@@ -100,17 +138,21 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
             if (!isCancelledRefusal(e?.message)) addToast('error', t("That did not go through. Try again."));
         }
         await Promise.all([load(), refreshSyncState(true)]);
-        setRestoring(null);
+        setRestoring(s => { const n = new Set(s); n.delete(key); return n; });
+        setRefocus(place);
     };
 
     // What the items are, then what each press does, while it is there to press.
     const intro = shown.length > 0 && [
         t("Text that did not go online or was replaced, kept here so nothing is lost."),
         press && shown.some(i => i.restore === 'ready') && t("Restore puts it back into your course, and the text it replaces moves to this list."),
-        press && t("Dismiss takes an item off this list; nothing else changes."),
+        // Said once: the same clock holds every item.
+        press && shown.some(i => i.restore === 'clock') && t(NO_RESTORE.clock!),
+        press && t("Dismiss deletes the kept text; your courses stay as they are."),
     ].filter(Boolean).join(' ');
 
     return (
+        <div ref={box}>
         <SettingGroup title={t("Kept on this computer")} intro={intro}>
             {items === null && !failed && <StateRow busy label={t("Loading…")} />}
             {failed && <SettingRow label={t("Could not load this list")} control={<Button onClick={() => void load()}>{t("Try again")}</Button>} />}
@@ -119,16 +161,20 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
                 const name = nameOf(item, t);
                 // With no text of its own the kind heads the item; the line under it
                 // does not say it again.
-                const why = [item.title ? kind : null, t(KEPT_REASON[item.reason] ?? k("Not accepted by the server")), day(item.keptAt, locale)];
-                const note = item.restore && NO_RESTORE[item.restore];
+                const why = [item.title ? kind : null, t(KEPT_REASON[item.reason] ?? k("Not accepted by the server"))].filter(Boolean).join(' · ');
+                // Why there is no Restore, where there could be one.
+                const no = press && item.restore && item.restore !== 'clock' && NO_RESTORE[item.restore];
+                const note = no && (item.restore === 'topic_first' && item.topic
+                    ? t("Its topic “{{topic}}” is on this list too. Restore that first.", { topic: item.topic }) : t(no));
+                const held = restoring.has(keyOf(item));
                 return (
                     <SettingRow
                         key={keyOf(item)}
                         label={<span className="break-words">{name}</span>}
                         alignTop
                         detail={<>
-                            <p>{why.filter(Boolean).join(' · ')}</p>
-                            {note && <p>{t(note)}</p>}
+                            <p>{why}{'\u00a0· '}<span className="whitespace-nowrap">{day(item.keptAt, locale)}</span></p>
+                            {note && <p>{note}</p>}
                             {item.fields.length > 0 && (
                                 <Explain summary={t("Show what was kept")} className="mt-1">
                                     <dl className="space-y-2">
@@ -136,6 +182,10 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
                                             <div key={f.column}>
                                                 <dt className="text-caption font-medium text-muted">{t(FIELD_WORD[f.column] ?? k("Text"))}</dt>
                                                 <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.text}</dd>
+                                                {press && f.now && <>
+                                                    <dt className="mt-2 text-caption font-medium text-muted">{t("In your course now")}</dt>
+                                                    <dd className="whitespace-pre-wrap break-words text-help text-muted">{f.now}</dd>
+                                                </>}
                                             </div>
                                         ))}
                                     </dl>
@@ -143,18 +193,21 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
                             )}
                         </>}
                         control={press ? (
-                            <div className="flex gap-2 [&>*]:grow">
-                                <Button size="sm" disabled={restoring !== null} aria-label={`${t("Dismiss")}: ${name}`} onClick={() => void dismiss(item)}>{t("Dismiss")}</Button>
+                            // One width for one button or two, so on a narrow card every row's go under its text.
+                            <div className="flex min-w-32 justify-end gap-2 [[data-under-name]_&>*]:grow">
                                 {item.restore === 'ready' && (
-                                    <Button size="sm" busy={restoring === keyOf(item)} disabled={restoring !== null}
-                                        aria-label={`${t("Restore")}: ${name}`} onClick={() => void restore(item)}>{t("Restore")}</Button>
+                                    <Button size="sm" disabled={held} aria-busy={held || undefined}
+                                        aria-label={`${t("Restore")}: ${name}`} onClick={e => void restore(item, placeOf(e.currentTarget))}>{t("Restore")}</Button>
                                 )}
+                                {/* Last in every row: where one item has Dismiss, the next must not have Restore. */}
+                                <Button size="sm" disabled={held} aria-label={`${t("Dismiss")}: ${name}`} onClick={e => void dismiss(item, placeOf(e.currentTarget))}>{t("Dismiss")}</Button>
                             </div>
                         ) : null}
                     />
                 );
             })}
         </SettingGroup>
+        </div>
     );
 }
 

@@ -561,7 +561,7 @@ function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onC
     // stayed behind. A change made a moment ago is no problem: grey until the
     // next round takes it.
     const lines = state.waiting?.lines ?? 0;
-    const kept = (state.kept ?? 0) > 0;
+    const kept = stayedHere(state);
     const stayed = (state.files?.local ?? 0) > 0 || state.clockWarning || kept
         || (lines > 0 && !!state.notices?.includes('library_full'));
     // Files the account holds that have not come down yet are not "up to date" either.
@@ -638,8 +638,11 @@ function soonLines(state: SyncState): boolean {
 /** Nothing left but files still to come down: the state's own line says how many. */
 function onlyDownloads(state: SyncState): boolean {
     return state.phase === 'idle' && (state.files?.waiting ?? 0) > 0 && !state.waiting?.lines && !state.firstCopy
-        && !state.files?.local && !state.clockWarning && !state.kept;
+        && !state.files?.local && !state.clockWarning && !stayedHere(state);
 }
+
+/** Something on the kept list did not sync. Text a Restore replaced is on it too, on purpose: nothing is wrong. */
+const stayedHere = (state: SyncState) => (state.kept ?? 0) > (state.keptReplaced ?? 0);
 
 /** What has not gone up yet, and why: a wrong clock, files kept here, changes waiting. */
 function WaitingRows({ state }: { state: SyncState }) {
