@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { api } from '../../api';
 import { switchSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
@@ -127,13 +128,15 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
      * it, for the reason it always was: two 6px OS-drawn arrows that ignore the
      * theme and cannot be hit with a finger.
      */
-    const numberRow = (key: NumberKey, label: string, help?: string) => {
+    /** `target` is the row's id for a link into Settings (`settingTargetId`). */
+    const numberRow = (key: NumberKey, label: string, help?: string, target?: string) => {
         const [lo, hi] = NUMBER_BOUNDS[key];
         // A ±1 button is useless over a 0–500 range, so the step follows it.
         const step = hi > 100 ? 5 : 1;
         const id = `feed-${key}`;
         return (
             <SettingRow
+                id={target}
                 htmlFor={id}
                 label={<span className="block text-sm">{label}</span>}
                 hint={help}
@@ -155,10 +158,10 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
      * kind of setting reads as one kind. The name alone is the label, so a tap
      * in the middle of the explanation changes nothing.
      */
-    const boolRow = (key: BoolKey, label: string, help: string) => {
+    const boolRow = (key: BoolKey, label: string, help: string, target?: string) => {
         const id = `feed-${key}`;
         return (
-            <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div id={target} className="flex items-center justify-between gap-4 px-4 py-3">
                 <div className="min-w-0">
                     <label htmlFor={id} className="block cursor-pointer text-sm font-medium text-slate-900 dark:text-white">{label}</label>
                     <SettingHelp text={help} />
@@ -178,13 +181,13 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
             </div>
             <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/70">
                 <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("How much at once")}</p>
-                {numberRow('feed_focus_total', tr("Topics taught at once"), tr("The feed rotates through this many open topics before returning to the first."))}
+                {numberRow('feed_focus_total', tr("Topics taught at once"), tr("The feed rotates through this many open topics before returning to the first."), settingTargetId('feed-topics'))}
                 {numberRow('feed_focus_per_project', tr("…of which from one course"), tr("Keeps one busy course from filling every slot."))}
-                {numberRow('feed_due_per_day', tr("Flashcard reviews per day"), tr("Due cards served in a day. The rest wait; a backlog is spread out."))}
-                {numberRow('feed_new_per_project', tr("New flashcards per course per day"), tr("Cards you have never seen. A deck sets its own number on its screen."))}
-                {numberRow('feed_recall_per_batch', tr("Recall questions per batch"), tr("Quick questions from topics you mastered a while ago. 0 turns them off."))}
+                {numberRow('feed_due_per_day', tr("Flashcard reviews per day"), tr("Due cards served in a day. The rest wait; a backlog is spread out."), settingTargetId('feed-reviews'))}
+                {numberRow('feed_new_per_project', tr("New flashcards per course per day"), tr("Cards you have never seen. A deck sets its own number on its screen."), settingTargetId('feed-new-cards'))}
+                {numberRow('feed_recall_per_batch', tr("Recall questions per batch"), tr("Quick questions from topics you mastered a while ago. 0 turns them off."), settingTargetId('feed-recall'))}
                 <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("What is generated for a topic")}</p>
-                {numberRow('feed_max_parts', tr("Lesson parts per topic, at most"), tr("Each part has its own question. A small topic gets fewer."))}
+                {numberRow('feed_max_parts', tr("Lesson parts per topic, at most"), tr("Each part has its own question. A small topic gets fewer."), settingTargetId('feed-parts'))}
                 {/* THIS AND THE WIDGET ROW BELOW ARE PERMISSION, NOT A PROMISE. On is the AI
                     being allowed to add one; whether a given topic gets one is
                     its own decision — some subjects cannot be worked by hand at
@@ -192,24 +195,24 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                     row that said "after a topic's lessons, one exercise" read as
                     a guarantee, and every topic that arrived without one then
                     looked like a fault. */}
-                {boolRow('feed_practice', tr("Paper exercises"), tr("One exercise to work by hand and photograph for marking. Many topics get none."))}
+                {boolRow('feed_practice', tr("Paper exercises"), tr("One exercise to work by hand and photograph for marking. Many topics get none."), settingTargetId('feed-paper'))}
                 <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("Ready before you get there")}</p>
                 {/* A lesson's animation drawn when the reader scrolls to it
                     meant watching a model draw it there and then. Drawn
                     ahead, the next lessons' first, before more are written. */}
-                {boolRow('feed_draw_ahead', tr("Draw a lesson's animations ahead of time"), tr("Animations and simulations are ready when you reach them. Off saves the model call each one costs."))}
+                {boolRow('feed_draw_ahead', tr("Draw a lesson's animations ahead of time"), tr("Animations and simulations are ready when you reach them. Off saves the model call each one costs."), settingTargetId('feed-draw-ahead'))}
                 {/* Named for WHEN, not what: "Interactive widgets in lessons"
                     read as the same switch as the AI section's "Interactive
                     widgets" kind, which says whether the tutor may draw one
                     at all. This one builds a topic's widget ahead of time. */}
-                {boolRow('feed_widgets', tr("Build a topic's widget ahead of time"), tr("One hands-on widget per topic, where it helps. Off saves the model call it costs."))}
+                {boolRow('feed_widgets', tr("Build a topic's widget ahead of time"), tr("One hands-on widget per topic, where it helps. Off saves the model call it costs."), settingTargetId('feed-widgets'))}
                 {/* THE WAIT THESE REMOVE IS REAL: a mastery check that generates
                     its questions the moment you open it ends every topic on a
                     spinner. Written ahead, in the
                     background, after everything the reader is actually looking
                     at — and only for the topics the feed is already teaching. */}
-                {boolRow('feed_prepare_check', tr("Write the mastery check ahead of time"), tr("So the check opens at once instead of while you wait."))}
-                {boolRow('feed_prepare_cards', tr("Write flashcards ahead of time"), tr("A few cards per taught topic. They start appearing in your feed."))}
+                {boolRow('feed_prepare_check', tr("Write the mastery check ahead of time"), tr("So the check opens at once instead of while you wait."), settingTargetId('feed-prepare-check'))}
+                {boolRow('feed_prepare_cards', tr("Write flashcards ahead of time"), tr("A few cards per taught topic. They start appearing in your feed."), settingTargetId('feed-prepare-cards'))}
                 <div className="px-4 py-3">
                     {/* A quiet button's word is on the card's edge, not its unseen box. */}
                     <Button variant="quiet" size="sm" className="-ms-2.5" onClick={() => void resetAll()}>
