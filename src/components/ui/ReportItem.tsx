@@ -33,7 +33,7 @@ import { clientExtension } from '../../clientExtension';
 import { useStore } from '../../store';
 import { useItemReports, useReportOn, useScreenItem } from '../../utils/itemReportStore';
 import {
-    REPORT_NOTE_MAX, REPORT_REASONS, reportText, type ItemReport, type ItemReportTarget, type ReportedVisual, type ReportKind,
+    REPORT_NOTE_MAX, REPORT_REASONS, quoteLine, reportText, type ItemReport, type ItemReportTarget, type ReportedVisual, type ReportKind,
     type ReportReason, type ReportSurface, type SentReport, type WrittenBy,
 } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
@@ -451,7 +451,7 @@ export function ItemQuote({ item, kind, hideKey = false }: { item: Record<string
         : kind === 'lesson' || kind === 'answer' ? [text('text')]
         : kind === 'paper' ? [text('brief')]
         : [text('question')];
-    const shown = lines.filter(Boolean).map(l => l.replace(/```[\s\S]*?```/g, '…').replace(/\s+/g, ' ').trim());
+    const shown = lines.map(quoteLine).filter(Boolean);
     if (!shown.length) return null;
     return (
         <blockquote className="rounded-lg border-s-4 border-control bg-inset px-3 py-2 text-help text-normal">

@@ -11,6 +11,8 @@
 //   msg:<id>               an answer of the assistant's
 //   vis:<hash>             an AI drawing, by its kind and code
 
+import { toPlainText } from './plainMath';
+
 /** The fixed reasons, in the order the dialog lists them. The server's REPORT_REASONS. */
 export const REPORT_REASONS = ['wrong', 'unclear', 'off_topic', 'offensive', 'other'] as const;
 export type ReportReason = typeof REPORT_REASONS[number];
@@ -97,6 +99,23 @@ export function reportText(target: Pick<ItemReportTarget, 'kind' | 'item'>, with
     };
     return (parts[target.kind] ?? [text('question'), options, key('correct_answer'), key('explanation')])
         .filter(Boolean).join('\n\n').slice(0, SENT_TEXT_MAX);
+}
+
+/**
+ * One text of an item as a line to read in a quote: no Markdown or math marks,
+ * a code block as an ellipsis. Inline code keeps its letters (`__init__`).
+ */
+export function quoteLine(text: string): string {
+    // Each piece of inline code waits behind a character the text does not hold.
+    let held = 0xe100;
+    while (text.includes(String.fromCharCode(held))) held += 1;
+    const mark = String.fromCharCode(held);
+    const code: string[] = [];
+    const words = text
+        .replace(/```[\s\S]*?```/g, '…')
+        .replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, '')
+        .replace(/`([^`\n]+)`/g, (_, c: string) => { code.push(c); return mark; });
+    return toPlainText(words).split(mark).map((part, i) => part + (code[i] ?? '')).join('');
 }
 
 const REF = /^(?:fi:\d{1,12}|q:[A-Za-z0-9-]{8,64}|photo:[A-Za-z0-9-]{8,64}|card:\d{1,12}|probe:\d{1,12}:\d{1,3}|drill:\d{1,12}:(?:f[0-9a-f]{8}|cards):(?:i[0-9a-f]{8}|c\d{1,12})|msg:\d{1,12}|vis:[0-9a-f]{8}-[0-9a-z]{1,6})$/;

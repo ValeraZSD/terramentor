@@ -1120,6 +1120,20 @@ ok('…and the assistant\'s report and undo previews hide the answer until then'
     && !/<ItemQuote item=\{[^}]+\} kind=\{[^}]+\} \/>/.test(proposals),
     'AssistantProposals.tsx');
 
+// The dialog's quote is read as a sentence: the marks a model writes are not in it.
+const quoted = [
+    ['Blood passes **twice** in one round.\n\n```mermaid\ngraph LR\n```\n\nThe valves keep it one way.', 'Blood passes twice in one round. … The valves keep it one way.'],
+    ['## Two circuits\n\n- the *lungs*\n- the body\n\n1. right\n2. left', 'Two circuits the lungs the body right left'],
+    ['What does `__init__` do, and is **`a*b*c`** a product?', 'What does __init__ do, and is a*b*c a product?'],
+    ['The area is $\\pi r^2$.', 'The area is π r².'],
+    ['It costs $5 and 3 * 4 is 12.', 'It costs $5 and 3 * 4 is 12.'],
+    ['', ''],
+];
+for (const [from, to] of quoted) {
+    const got = reportsClient.quoteLine?.(from);
+    ok(`the dialog quotes ${JSON.stringify(from.slice(0, 28))} without its marks`, got === to, JSON.stringify(got));
+}
+
 // An edited card's report is settled, not standing: the undo preview neither
 // marks the card reported nor offers an Undo the server refuses.
 ok('the undo preview seeds no settled report into the store, offers no Undo for it, and says the edit settled it',
