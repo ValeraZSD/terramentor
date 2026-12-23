@@ -460,6 +460,27 @@ console.log('\n--- opening the app ---');
     check(`a start that never draws is shown at the cap (${FIRST_SCREEN_CAP_MS} ms), never kept hidden`,
         early && state() !== 'pending');
     fadeEnds(appRoot);
+
+    // After an update the film covers the wait, so it stays until the stream's
+    // cards are there. An ordinary start says the feed is being built instead.
+    const building = '<div><main><div data-feed-building=""></div></main></div>';
+    appRoot.innerHTML = building;
+    revealFirstScreen();
+    await advance(100);
+    check('an ordinary start shows the feed being built', state() !== 'pending', String(state()));
+    fadeEnds(appRoot);
+    startScreen(1);
+    let told = false;
+    void revealFirstScreen({ covered: true }).then(() => { told = true; });
+    await advance(FIRST_SCREEN_READS_MS + 500);
+    check('after an update the film stays while the feed is being built', state() === 'pending' && !told, `${state()}, told ${told}`);
+    appRoot.innerHTML = '<div><main><h1>Today</h1></main></div>';
+    const steps = new Set();
+    for (let i = 0; i < 30 && !told; i++) { await advance(5); steps.add(state()); }
+    check('...and is told the page is whole once its cards are there', told);
+    // The film's wave shows the page. A second fade under it, or the start
+    // screen's mark, would be seen through the wave.
+    check('...with the start screen gone and no fade of the page\'s own', !state() && !doc.getElementById('start') && !steps.has('painting') && !steps.has('leaving'), [...steps].join(', '));
 }
 
 // What stands before the app's code is here: index.html's own drawing and
@@ -536,7 +557,22 @@ console.log('\n--- the app is wired to it ---');
         /return trackRead\(sendRequest<T>\(url, options\), options\?\.method, `\$\{BASE\}\$\{url\}`\)/.test(api) && /const BASE = '\/api'/.test(api));
     check('both placeholders of a screen still downloading say so, for the start to wait on',
         /RouteFallback = \(\) => <div [^>]*data-code-loading/.test(app) && /<Suspense fallback=\{pending \?\? <div [^>]*data-code-loading/.test(src('src/components/RouteChunk.tsx')));
-    check('the app starts hidden until its first screen is whole', /revealFirstScreen\(\)/.test(src('src/main.tsx')));
+    check('the app starts hidden until its first screen is whole, and the film of an update waits for that',
+        /finishUpdateMoment\(revealFirstScreen\(\{ covered: updateMomentShowing\(\) \}\)\)/.test(src('src/main.tsx')));
+    // The page after an update draws the film before the app's stylesheet is
+    // there to say which font its words are in.
+    const film = new JSDOM('<!doctype html><html style="font-family: Page Font"><body></body></html>', { url: 'http://app.test/', runScripts: 'outside-only', pretendToBeVisual: true });
+    film.window.matchMedia = () => ({ matches: true, addEventListener() { }, removeEventListener() { } });
+    film.window.eval(src('public/update-moment.js'));
+    film.window.terramentorMoment.start({ version: '2.0.0', from: '1.0.0', before: null, title: 'Installing', line: 'Your progress is safe.', simple: true });
+    const next = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'http://app.test/', runScripts: 'outside-only', pretendToBeVisual: true });
+    next.window.matchMedia = film.window.matchMedia;
+    for (const [k, v] of Object.entries(film.window.sessionStorage)) next.window.sessionStorage.setItem(k, v);
+    next.window.eval(src('public/update-moment.js'));
+    const box = next.window.document.querySelector('[data-update-moment]');
+    check('the film goes on in the font of the page it began on', /Page Font/.test(box?.style.fontFamily ?? ''), box ? box.style.fontFamily : 'no film');
+    film.window.close(); next.window.close();
+    check('the feed being built carries the mark the film waits on', /data-feed-building/.test(src('src/components/feed/BuildingFeed.tsx')));
     const css = src('src/index.css');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);
     check('...hidden by opacity alone, so a field can still take focus and a click still lands',
