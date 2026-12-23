@@ -171,7 +171,7 @@ private extension String {
     var nonBlank: String? { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : self }
 }
 
-extension FilesOut: QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+extension FilesOut: QLPreviewControllerDataSource, @preconcurrency QLPreviewControllerDelegate {
 
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { shown == nil ? 0 : 1 }
 
