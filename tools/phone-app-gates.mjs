@@ -400,6 +400,19 @@ section('signed out');
     later.forEach((run) => run());
     await leaving;
     check('  a site that never answers it holds the sign-out for a moment, not for good', [held, late.p.named('signOut').length], [1, 2]);
+
+    // A client extension reads the store, and the session reads the extension: whichever is asked for first, the page starts.
+    const startsFrom = async (first) => {
+        const code = (await esbuild.build({
+            stdin: { contents: `import '${first}'; window.started = true;`, resolveDir: root }, bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
+            define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env.DEV': 'false', 'import.meta.glob': '__glob' }, loader: { '.css': 'empty', '.svg': 'dataurl' },
+            plugins: [{ name: 'extension', setup: (b) => b.onLoad({ filter: /[\\/]clientExtension\.ts$/ }, ({ path }) => ({ contents: `import './store';\n${readFileSync(path, 'utf8')}`, loader: 'ts' })) }],
+        })).outputFiles[0].text;
+        const { w } = page();
+        try { w.eval(code); } catch (e) { return e.message; }
+        return w.started;
+    };
+    check('with an extension that reads the store, the page starts whichever of the two comes first', [await startsFrom('./src/phoneSession'), await startsFrom('./src/store')], [true, true]);
 }
 
 section('signed out in a browser');

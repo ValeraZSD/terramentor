@@ -119,6 +119,15 @@ export function phoneApp(): PhoneNative | null {
 export const takesForms = (): boolean =>
     typeof (window.Capacitor?.Plugins?.Phone as Partial<Plugin> | undefined)?.uploadStart === 'function';
 
+/** Sends what the page still keeps for the site (the store's kept answers). Here, in a file that imports none: the store and phoneSession.ts reach each other through a client extension. */
+let sendFirst: (() => Promise<void>) | null = null;
+export const beforeSignOut = (send: () => Promise<void>): void => { sendFirst = send; };
+/** A site that is slow to take it does not keep anybody signed in. */
+const SEND_FIRST_MS = 10_000;
+export async function sendBeforeSignOut(): Promise<void> {
+    if (sendFirst) await Promise.race([sendFirst().catch(() => { }), new Promise((resolve) => { setTimeout(resolve, SEND_FIRST_MS); })]);
+}
+
 function on(event: string, cb: (detail: Record<string, unknown>) => void): () => void {
     const heard = (e: Event) => cb(((e as CustomEvent).detail ?? {}) as Record<string, unknown>);
     window.addEventListener(event, heard);

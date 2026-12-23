@@ -6,7 +6,7 @@
 // would only meet the app's own files again.
 import { useSyncExternalStore } from 'react';
 import { clientExtension } from './clientExtension';
-import { phoneApp } from './phoneApp';
+import { phoneApp, sendBeforeSignOut } from './phoneApp';
 
 /** `asking`: the app has not said yet. A browser is always `in`: its lock screen is the app's own. */
 export type PhoneSession = 'asking' | 'in' | 'out' | 'ended';
@@ -60,12 +60,6 @@ export function takeSignedOut(body: Record<string, unknown> = {}): boolean {
     return true;
 }
 
-/** Sends what the page still keeps for the site (the store's kept answers). */
-let sendFirst: (() => Promise<void>) | null = null;
-export const beforeSignOut = (send: () => Promise<void>): void => { sendFirst = send; };
-/** A site that is slow to take it does not keep anybody signed in. */
-const SEND_FIRST_MS = 10_000;
-
 /**
  * Sign this device out through the app: what the page still keeps for the
  * site, then the session on the site, then the app's own data, then a reload
@@ -75,7 +69,7 @@ const SEND_FIRST_MS = 10_000;
 export async function signOutOfApp(): Promise<boolean> {
     const phone = phoneApp();
     if (!phone) return false;
-    if (sendFirst) await Promise.race([sendFirst().catch(() => { }), new Promise((resolve) => { setTimeout(resolve, SEND_FIRST_MS); })]);
+    await sendBeforeSignOut();
     await phone.signOut();
     return true;
 }
