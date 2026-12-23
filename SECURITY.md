@@ -1171,7 +1171,8 @@ you set it up and under every message box while it is on.
 
   Every value is judged by the server under the rules your own edits pass, and compared with
   what is stored at that moment: a press on a change that no longer fits writes nothing and shows
-  what is there now. Every change is recorded with what it replaced
+  what is there now. (An appearance setting named in an answer is set by the page itself, as its
+  own control in Settings sets it.) Every change is recorded with what it replaced
   (`server/settingChanges.js`, `tools/setting-changes-gates.mjs`).
 - **"At once" needs your own typed words.** An answer reads web pages, documents, attachments
   and old conversations, and any of them can hold a sentence that asks for a change. So before a
@@ -1180,7 +1181,8 @@ you set it up and under every message box while it is on.
   and says whether you asked for exactly that (`server/askedFor.js`). An earlier message whose
   change was already made does not ask for another. No typed words, no clear
   yes, an error or a timeout: it waits for your press. An appearance setting named in an answer
-  is held to the same check. The one case without it: you tapped an answer the assistant offered,
+  is held to the same check, and an answer that names one in a way the server does not read, or
+  one setting twice with two values, changes none of them without a press. The one case without it: you tapped an answer the assistant offered,
   in a conversation with no such text on record. The call is a model's verdict and not a
   proof, which is why everything it opens can be undone and why no deletion and nothing that
   schedules, measures or grades you is behind it. Two things are never on that record: an answer

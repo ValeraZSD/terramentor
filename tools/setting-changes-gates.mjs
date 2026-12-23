@@ -267,9 +267,13 @@ ok('two messages back at most, theirs only, without the assistant\'s words or a 
         return typedMessages({ conversationId: doneConv, message: 'and now?', untyped: [] });
     };
     const marked = js([{ text: 'add PubChem', done: true }, 'and now?']);
+    const { readSettable } = await import('../server/assistantSettings.js');
+    const { getSetting } = await import('../server/settingsStore.js');
+    const themeNow = () => ({ theme: readSettable(getSetting).theme });
     const change = (state, ref = 'set:none') => [{ tool: 'add_search_link', arg: 'x', change: { ref, what: 'link_add', state } }];
     ok('a request already carried out says so', js(two(change('applied'))) === marked && js(two(null, { theme: 'light' })) === marked, js(two(change('applied'))));
-    ok('...one that only waits, or was held, is still open', js(two(change('waiting'))) === js(['add PubChem', 'and now?']) && js(two(null, { theme: 'light', held: true })) === js(['add PubChem', 'and now?']));
+    ok('...one that only waits, or was held, is still open', js(two(change('waiting'))) === js(['add PubChem', 'and now?']) && js(two(null, { ...themeNow(), held: true })) === js(['add PubChem', 'and now?']));
+    ok('...until what was held is no longer as it was', js(two(null, { theme: themeNow().theme === 'dark' ? 'light' : 'dark', held: true })) === marked);
     const w = C.proposeSetting('feed_new_per_project', '7').change;
     C.applyChange(w);
     ok('...until its button was pressed', js(two(change('waiting', w.ref))) === marked, js(two(change('waiting', w.ref))));
@@ -316,7 +320,7 @@ const partly = [
     ['add my.example/find?q=x', 'https://my.example.evil.test/find?q={query}'], ['add my-site.test/?q=x', 'https://site.test/?q={query}'], ['add notes.site.test/?q=x', 'https://site.test/?q={query}'],
     ['write to me@site.test/?q=x', 'https://site.test/?q={query}'], ['add evil.test/site.test/?q=x', 'https://site.test/?q={query}'], ['add https://my.example/FIND?q=x', MINE], ['add my.example/find?q=x', 'https://{query}.my.example/'],
     ['add my.example', 'https://my.example/{query}'], ['add my.example/', 'https://my.example/{query}'],
-    ['add https://my.example/find?q={query}&safe=1', MINE], ['add https://my.example/go?site=wiki&q=', 'https://my.example/go?site={query}'], ['add https://my.example/go?site=wiki&q={query}', 'https://my.example/go?site={query}&q={query}'],
+    ['add https://my.example/find?q={query}&safe=1', MINE], ['add https://my.example/go?site=wiki&q=', 'https://my.example/go?site={query}'], ['add https://my.example/go?site=wiki', 'https://my.example/go?{query}'], ['add https://my.example/go?site=wiki&q={query}', 'https://my.example/go?site={query}&q={query}'],
     ['add https://my.example/go?site=wiki&q={query}', 'https://my.example/go?site={query}&q=wiki'], ['add https://my.example/go?site=wiki&q=%s', 'https://my.example/go?site={query}&q=%s'], ['write to me@exa\u0301my.example/find?q=x', MINE],
     ['add https://my.example/find?q=water', 'https://my.example/find?q=wa{query}'], ['add https://exa\u0301my.example/find?q=x', MINE], ['add https://a\u0301.my.example/find?q=x', MINE],
 ];
@@ -349,6 +353,14 @@ ok('Undo is the one undo route', back.status === 200 && row('feed_due_per_day') 
 put.run('feed_due_per_day', '5');
 const late = await call('POST', '/api/assistant/settings', w);
 ok('out of date: 409, with the change as it would be now', late.status === 409 && late.json.change?.before === '5' && row('feed_due_per_day') === '5' && !!late.json.messageKey, js(late));
+{
+    // Redrawn and pressed: the record knows the value Undo brings back, the stored message does not.
+    await call('POST', '/api/assistant/settings', late.json.change);
+    const found = (await call('GET', `/api/assistant/edits?source=${encodeURIComponent(w.ref)}`)).json.edit;
+    ok('...pressed again, the record says what it was then', found.from?.n === 5 && row('feed_due_per_day') === '80', js(found));
+    await call('POST', `/api/assistant/edits/${found.id}/undo`);
+    ok('...and that is what Undo brings back', row('feed_due_per_day') === '5');
+}
 // The same change with the value that is there: only what each line spoils is wrong.
 const now = { ...w, before: '5' };
 const forged = [
@@ -508,8 +520,8 @@ for (const [key, value] of [['ai_enabled', 'off'], ['ai_web_search', 'on'], ['ma
     ok('one already there is named, not added again', /ALREADY/.test(await t.run('add_search_link: PubChem | https://pubchem.ncbi.nlm.nih.gov/?q={query}')) && !t.calls.at(-1).change);
     const pair = turn(['add my.example/find?q={query}']);
     await pair.run('open_setting: search-links');
-    await pair.run('add_search_link: Mine | https://my.example/find?q={query}', 'add_search_link: My site | https://my.example/find?q={query}');
-    ok('one new link asked for twice side by side is made once', pair.calls.filter(x => x.change).length === 1 && db.prepare("SELECT COUNT(*) AS n FROM search_providers WHERE instr(manifest, 'my.example') > 0").get().n === 1, js(pair.calls));
+    const linkBoth = await pair.run('add_search_link: Mine | https://my.example/find?q={query}', 'add_search_link: My site | https://my.example/find?q={query}');
+    ok('one new link asked for twice side by side is made once, and never called not changed', !/NOT CHANGED/.test(linkBoth) && pair.calls.filter(x => x.change).length === 1 && db.prepare("SELECT COUNT(*) AS n FROM search_providers WHERE instr(manifest, 'my.example') > 0").get().n === 1, js(pair.calls));
     db.prepare("DELETE FROM search_providers WHERE instr(manifest, 'my.example') > 0").run();
     const twice = turn(['take the pattern off, or set it to sea']);
     await twice.run('open_setting: page_pattern');
@@ -658,7 +670,7 @@ const lands = () => r.end.settingsBefore?.theme !== undefined && !('held' in r.e
 // Held: marked so, with what it would replace, or Undo is gone after a reload.
 const held = () => r.end.settingsBefore?.held === true && r.end.settingsBefore.theme !== undefined && r.end.content?.includes('[[set:theme:dark]]')
     && JSON.parse(db.prepare("SELECT settings_before AS b FROM chat_messages WHERE role = 'assistant' ORDER BY id DESC LIMIT 1").get().b)?.held === true;
-ok('a marker their typed words ask for is applied as it lands', lands() && judged.length === 1 && /theme to dark/.test(judged[0].change), js([r.end, judged]));
+ok('a marker their typed words ask for is applied as it lands, asked about with what it changes from', lands() && judged.length === 1 && /theme from system to dark/.test(judged[0].change), js([r.end, judged]));
 verdict = { asked: false };
 script = ['Start with the first one.\n[[set:theme:dark]]'];
 r = await chat('what should I study?');
@@ -673,6 +685,28 @@ ok('...and applied on a yes', lands() && judged.length === 1, js(r.end));
 script = ['It is dark now.\n[[set:theme:dark]]'];
 r = await chat('Dark', { picked: true });
 ok('an answer they tapped is theirs where nothing else was read', lands() && judged.length === 0, js(r.end));
+{
+    // Read fourteen messages ago and carried on since: out of the model's history, still on record.
+    const put = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped, actions, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    const long = (first) => {
+        const id = Number(db.prepare("INSERT INTO chat_conversations (title, created_at, updated_at) VALUES ('long', ?, ?)").run('2026-01-01T10:00:00.000Z', '2026-01-01T10:00:00.000Z').lastInsertRowid);
+        put.run(id, 'user', 'where do I begin?', '[]', null, '2026-01-01T10:00:00.000Z');
+        put.run(id, 'assistant', 'Use dark.', null, first && js(first), '2026-01-01T10:00:01.000Z');
+        for (let i = 1; i < 7; i++) { put.run(id, 'user', 'go on', '[]', null, `2026-01-01T10:0${i}:00.000Z`); put.run(id, 'assistant', 'Shall I use dark?', null, null, `2026-01-01T10:0${i}:01.000Z`); }
+        return id;
+    };
+    const DARK = 'It is dark now.\n[[set:theme:dark]]';
+    script = [DARK];
+    r = await chat('dark', { picked: true, conversationId: long(null) });
+    ok('...in a long conversation too', lands(), js(r.end));
+    script = [DARK];
+    r = await chat('dark', { picked: true, conversationId: long([{ tool: 'open_page', arg: 'x' }]) });
+    ok('...but not where a page was read at the start of it', held(), js(r.end));
+    verdict = { asked: true };
+    script = ['It is dark now.\n[[set:theme:dark]] [[set:language:Chinees]]'];
+    r = await chat('zet het thema op donker');
+    ok('a language only the page reads holds the whole answer, whatever else was asked for', held() && judged.length === 0, js(r.end));
+}
 {
     script = ['It is dark now.\n[[set:theme:dark]]'];
     const res = await fetch(`${base}/api/ai/assistant/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: js({ message: 'make it dark', timeZone: 'UTC' }) });
@@ -701,6 +735,19 @@ ok('a turn that read the library is one that read other words', held(), js(r.end
 script = ['It is dark now.\n[[set:theme:dark]]'];
 r = await chat('and now', { conversationId: r.conv });
 ok('...and so is the next turn of that conversation', held(), js(r.end));
+{
+    // "Undo that" after Apply was pressed on a held one: the next turn has to know what it was.
+    db.prepare("DELETE FROM chat_messages WHERE settings_before NOT LIKE '%held%'").run();
+    const told = () => (systemOf(requests[0]).match(/YOUR OWN RECENT CHANGES[^]*?UNDOING/)?.[0] ?? '').includes('theme was system');
+    script = ['Hello.'];
+    await chat('hello');
+    const before = told();
+    db.prepare("INSERT INTO settings (key, value) VALUES ('theme', 'dark') ON CONFLICT(key) DO UPDATE SET value = 'dark'").run();
+    script = ['Hello.'];
+    await chat('hello');
+    ok('a held change is among the recent ones once it was pressed, and not before', !before && told(), js([before, told()]));
+    drop.run('theme');
+}
 verdict = { asked: true };
 
 script = [OPEN, { calls: [{ name: 'switch_search_link', args: { name: 'Google', state: 'off' } }] }, { refuse: 'tools is not supported by this model' }, 'Google is off.'];

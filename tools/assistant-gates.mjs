@@ -814,6 +814,14 @@ section('the server records only the changes the client applies');
         const server = settingKeysIn(`[[set:${key}:${value}]]`)[0] ?? null;
         if (client !== server) disagree.push(`${key}:${value} client=${client} server=${server}`);
     }
+    // A language by its name on screen ("Chinees" in Dutch) is read by the page alone, so an
+    // answer that holds one is not this side's to wave through.
+    const { markersUnclear } = await import('../server/assistantSettings.js');
+    const onScreen = LANGUAGES.flatMap(ui => LANGUAGES.map(l => new Intl.DisplayNames([ui.code], { type: 'language' }).of(l.code)));
+    const waved = onScreen.filter(name => !settingKeysIn(`[[set:language:${name}]]`).length && !markersUnclear(`[[set:theme:dark]] [[set:language:${name}]]`));
+    check(`a marker only the page reads makes the answer unclear, in ${onScreen.length} names`, onScreen.length > 300 && waved.length === 0, waved.slice(0, 5).join());
+    check('…so do two values for one key, and a plain answer is clear', markersUnclear('[[set:language:Chinees]] [[set:language:en]]') && markersUnclear('[[set:theme:dark]] [[set:theme:light]]')
+        && !markersUnclear('[[set:theme:dark]] [[set:theme:Dark]] [[set:language:Dutch]]') && !markersUnclear('No marker.'));
     check(`the server's table agrees with the client's on ${keys.length * values.length} markers`, disagree.length === 0,
         `${disagree.length} disagree, e.g. ${disagree.slice(0, 4).join('; ')}`);
 }

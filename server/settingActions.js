@@ -24,12 +24,13 @@
 // change done without contradicting the line it was given.
 
 import { askedFor } from './askedFor.js';
-import { SETTABLE_KEYS, settingMarkersIn } from './assistantSettings.js';
+import { SETTABLE_KEYS, readSettable, settingMarkersIn } from './assistantSettings.js';
 import { fillKey } from './clientError.js';
 import { listProviders } from './searchProviders.js';
 import { offeredEntries, settingEntry } from './settingsIndex.js';
 import { changeableRow, settingGuide } from './settingsGuide.js';
 import { searchSettings, settingNames } from './settingsSearch.js';
+import { getSetting } from './settingsStore.js';
 import { entryNow, flat, linksNamed, onDesktop, quoted, settingPath, uiLanguage } from './settingsTools.js';
 import {
     applyChange, inWords, linkHost, proposeLinkAdd, proposeLinkRemove, proposeLinkSwitch, proposeSetting, recentChanges, saidInEnglish, takes,
@@ -69,13 +70,15 @@ export function changesInHistory(/** @type {SettingChange[]} */ changes) {
 
 /**
  * Whether the settings an answer's `[[set:…]]` markers change may be applied as it
- * lands, in a turn that read words other than the learner's (server/chatTurn.js).
+ * lands (server/chatTurn.js `holdSettings`).
  * @param {{ content: string, typed: string[], signal?: AbortSignal }} turn
  */
 export async function markersAskedFor({ content, typed, signal }) {
     const markers = settingMarkersIn(content);
     if (!markers.length) return true;
-    return askedFor({ typed, said: markers.map(m => `set ${m.key.replace(/_/g, ' ')} to ${flat(m.value).slice(0, 60)}`).join('; '), signal });
+    // With what each holds now: "bigger" and "put it back" ask for a direction.
+    const now = readSettable(getSetting);
+    return askedFor({ typed, said: markers.map(m => `set ${m.key.replace(/_/g, ' ')} from ${flat(String(now[m.key]))} to ${flat(m.value).slice(0, 60)}`).join('; '), signal });
 }
 
 const plainId = (text) => String(text ?? '').trim().toLowerCase().replace(/^\[*\s*(?:go:)?settings:/, '').replace(/\]+$/, '');
@@ -164,8 +167,8 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
     const made = [];
     let count = 0;
 
-    // One address is one new link, whatever each call names it.
-    const target = (/** @type {SettingChange} */ c) => JSON.stringify([c.what, c.key, c.after, c.link?.id, c.link?.url, c.enabled]);
+    // One address is one new link, whatever each call names it and before it has an id.
+    const target = (/** @type {SettingChange} */ c) => JSON.stringify([c.what, c.key, c.after, c.what === 'link_add' ? null : c.link?.id, c.link?.url, c.enabled]);
 
     /** The change before this one. A round's calls run side by side, and each is judged against what the last one did. */
     let last = Promise.resolve();

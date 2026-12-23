@@ -425,6 +425,13 @@ export function applyPressed(body) {
     return applyChange({ ref: source, what: sent.what, state: 'waiting', entry: 'search-links', link: clean, enabled: sent.enabled === true });
 }
 
+/** What a recorded setting was before, as the box says it. Undefined where the row was never written. */
+export function recordedFrom(rec) {
+    const [key] = Object.keys(JSON.parse(rec.after));
+    const was = JSON.parse(rec.before)[key];
+    return was == null || !changeableRow(key) ? undefined : sayValue(key, was);
+}
+
 /**
  * Undo from the record, for `undoAssistantEdit`: what still holds the change goes
  * back; what was changed again since is kept, and says so.

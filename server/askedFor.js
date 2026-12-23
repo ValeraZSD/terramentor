@@ -21,9 +21,10 @@
 import db from './database.js';
 import { generateResponse } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
-import { readSettingsBefore } from './assistantSettings.js';
+import { changedFrom, readSettable, readSettingsBefore } from './assistantSettings.js';
 import { knownSearchSite } from './knownSearchSites.js';
 import { typedWords, wordsOf } from './rememberLine.js';
+import { getSetting } from './settingsStore.js';
 
 const ASKED_TIMEOUT_MS = 20000;
 /** How many of their earlier messages come along: "yes, and 40 a day" needs the one before. */
@@ -58,17 +59,20 @@ export function typedText(content, untyped) {
 
 /** @typedef {string | { text: string, done: true }} Typed one message's typed words; `done` when its change was already made */
 
+const replyTo = db.prepare(`SELECT actions, settings_before FROM chat_messages
+    WHERE conversation_id = ? AND id > ? AND role = 'assistant' ORDER BY id LIMIT 1`);
+const onRecord = db.prepare('SELECT 1 FROM assistant_edits WHERE source = ?');
+
 /** Did the answer to this message change something? Then it was carried out, and asks for nothing more. */
 function carriedOut(conversationId, userMessageId) {
-    const reply = db.prepare(`SELECT actions, settings_before FROM chat_messages
-        WHERE conversation_id = ? AND id > ? AND role = 'assistant' ORDER BY id LIMIT 1`).get(conversationId, userMessageId);
+    const reply = replyTo.get(conversationId, userMessageId);
     const read = (json) => { try { return JSON.parse(json ?? 'null'); } catch { return null; } };
     const before = readSettingsBefore(reply?.settings_before);
-    if (before && !before.held) return true;
+    if (before && changedFrom(before, before.held ? readSettable(getSetting) : {})) return true;
     const actions = read(reply?.actions);
     return Array.isArray(actions) && actions.some(a => a?.change && (a.change.state === 'applied'
         // Prepared, and pressed since.
-        || !!db.prepare('SELECT 1 FROM assistant_edits WHERE source = ?').get(String(a.change.ref))));
+        || !!onRecord.get(String(a.change.ref))));
 }
 
 /**
@@ -141,6 +145,8 @@ function typedAddress(typed, url) {
         const rest = a.rest.slice(m[2].length);
         const words = rest.match(WORDS_PLACE)?.[0] ?? '';
         if (PLACE_MARK.test(a.rest) && !PLACE_MARK.test(words)) return false;
+        // "?site=wiki" is a value with its name, not the words: left out, it would go unsaid.
+        if (!PLACE_MARK.test(words) && words.includes('=')) return false;
         const after = rest.slice(words.length);
         return after === m[3] || after.replace(SENTENCE_END, '') === m[3];
     });

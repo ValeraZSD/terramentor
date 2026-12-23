@@ -45,7 +45,7 @@ import { persistDocument } from './stagedDocuments.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { KeyedError } from './clientError.js';
 import { undoOutline } from './outlineEdits.js';
-import { undoSettingEdit } from './settingChanges.js';
+import { recordedFrom, undoSettingEdit } from './settingChanges.js';
 
 /** What a saved link's title is cut to. */
 export const LINK_TITLE_MAX = 200;
@@ -449,6 +449,8 @@ export function editBySource(source) {
         const doc = db.prepare('SELECT project_id, node_id FROM documents /* with deleted */ WHERE id = ?').get(JSON.parse(rec.after).documentId);
         if (doc) Object.assign(edit, { kept: ['attachment'], current: { projectId: doc.project_id, nodeId: doc.node_id ?? null } });
     }
+    // What Undo brings back: the message may still hold the value from before a redraw.
+    if (rec.kind === 'setting') Object.assign(edit, { from: recordedFrom(rec) });
     // The same for a setting or a search link (server/settingChanges.js).
     const { ended } = JSON.parse(rec.before);
     if ((rec.kind === 'setting' || rec.kind === 'search_link') && ended) Object.assign(edit, ended.kept ? { kept: ['value'] } : { gone: true });

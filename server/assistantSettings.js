@@ -175,6 +175,22 @@ export function settingMarkersIn(content) {
 }
 
 /**
+ * Does the answer hold a marker this side cannot vouch for: one it does not read, or a
+ * second value for a key? The page reads a little more (a language by its name on
+ * screen), so what is judged here would not be all, or not the one, it applies.
+ */
+export function markersUnclear(content) {
+    const values = new Map();
+    for (const m of String(content || '').matchAll(SET_MARKER_RE)) {
+        const key = acceptedKey(m[1], m[2]);
+        const value = m[2].trim().toLowerCase();
+        if (!key || (values.has(key) && values.get(key) !== value)) return true;
+        values.set(key, value);
+    }
+    return false;
+}
+
+/**
  * What the keys an answer is about to change hold NOW. Called as the answer is
  * stored, which is before the client applies it (it applies at settle), so
  * these are the values the change replaces. Null when the answer sets nothing.
@@ -194,6 +210,18 @@ export function readSettingsBefore(raw) {
     } catch {
         return null;
     }
+}
+
+/**
+ * What an answer changed, with what each key held before: all of it, or for one that
+ * was held back, the keys that hold something else by now, since its button was
+ * pressed or they were set by hand. Null when nothing changed.
+ */
+export function changedFrom(before, now) {
+    if (!before) return null;
+    const { held, ...was } = before;
+    const keys = Object.keys(was).filter(key => !held || (Object.hasOwn(now, key) && now[key] !== was[key]));
+    return keys.length ? Object.fromEntries(keys.map(key => [key, was[key]])) : null;
 }
 
 /**

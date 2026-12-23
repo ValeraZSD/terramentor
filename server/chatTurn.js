@@ -22,7 +22,7 @@ import { settingsTools } from './settingsTools.js';
 import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
 import { typedMessages } from './askedFor.js';
 import * as tasks from './tasks.js';
-import { assistantSettingsBlock, readSettable, readSettingsBefore, settingKeysIn, settingsBefore } from './assistantSettings.js';
+import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingsBefore } from './assistantSettings.js';
 import {
     chatNowBlock, createStampFilter, resolveTimeZone, stampHistory, stripSendStamp,
 } from './chatContext.js';
@@ -263,17 +263,19 @@ function recentSettingChanges() {
     // Across every conversation: the settings are the app's, not a thread's.
     const rows = db.prepare(`
         SELECT settings_before, created_at FROM chat_messages
-        WHERE role = 'assistant' AND settings_before IS NOT NULL AND settings_before NOT LIKE '%"held":true%'
-        ORDER BY created_at DESC, id DESC LIMIT 3
+        WHERE role = 'assistant' AND settings_before IS NOT NULL
+        ORDER BY created_at DESC, id DESC LIMIT 12
     `).all();
+    const now = readSettable(getSetting);
     const out = [];
     for (const r of rows) {
+        if (out.length === 3) break;
         const at = String(r.created_at || '');
         const ms = Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(at) ? at : `${at.replace(' ', 'T')}Z`);
         const minutesAgo = Number.isFinite(ms) ? Math.max(0, Math.round((Date.now() - ms) / 60000)) : 0;
         if (minutesAgo > 24 * 60) continue;
-        const before = readSettingsBefore(r.settings_before);
-        // (one that was held back changed nothing: the query leaves it out)
+        // One that was held back counts once its button was pressed.
+        const before = changedFrom(readSettingsBefore(r.settings_before), now);
         if (before) out.push({ minutesAgo, before });
     }
     return out;
@@ -551,11 +553,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const answerText = () => stripSendStamp(resolveCitations(fullResponse, ragSources).text);
     const holdSettings = async () => {
         if (!settingKeysIn(answerText()).length) return;
-        const others = ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null || page.quotes
-            || readsOthersWords(historyRows);
-        if (picked && !others) return;
+        // The whole conversation: an answer can carry on what the one before it took from a page.
+        const others = () => ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null || page.quotes
+            || readsOthersWords(db.prepare(`SELECT role, content, untyped, actions FROM chat_messages
+                WHERE conversation_id = ? AND id IS NOT ? ORDER BY created_at, id`).all(conversationId, userMessageId));
+        const unclear = markersUnclear(answerText());
+        if (picked && !unclear && !others()) return;
         settingsHeld = true;
-        if (signal.aborted) return;
+        if (unclear || signal.aborted) return;
         try { settingsHeld = !(await markersAskedFor({ content: answerText(), typed: typed(), signal })); } catch { /* stopped meanwhile: held */ }
     };
     const terminal = () => ({ content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before });

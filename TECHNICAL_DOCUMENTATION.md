@@ -959,8 +959,9 @@ propose a mastery check on a topic, one flashcard (shown as a preview, added by
 problem report that opens the app's own *Report a problem* dialog prefilled; each
 appears as a button under the answer. The appearance and locale settings of
 `server/assistantSettings.js` (`SETTABLE_KEYS`) are changed by a marker in the answer that
-the page applies as it lands; a turn that read anything but the learner's own words is held to
-the same typed-words check first, and a marker without that yes waits for Apply. All of
+the page applies as it lands, after the same typed-words check; a marker without that yes
+waits for Apply. Only an answer the learner tapped goes without the check, in a turn that
+read nothing else. All of
 these are drawn in one block
 (`src/components/ActionBlock.tsx`): what it changes, its state, and its button. A setting
 or a change to a course or outline goes between Undo and Apply again; an offer keeps its
