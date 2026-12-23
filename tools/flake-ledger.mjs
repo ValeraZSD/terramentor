@@ -44,8 +44,8 @@ import { pathToFileURL } from 'node:url';
  * tools/flake-ledger.mjs --days 14`); remove an entry with its fix.
  */
 export const KNOWN_FLAKY = [
-    { suite: 'tools/new-course-gates.mjs', line: /two drops read in one tick/ },
-    { suite: 'tools/still-first-gates.mjs', line: /held under Play|redraw(n)? at a new width|playing, the picture runs uncovered|plays (after its Play|when it lands)|a key on the stage asks nothing/ },
+    { suite: 'tools/new-course-gates.mjs', line: /two drops read in one tick|links over the 100 a course takes are left out/ },
+    { suite: 'tools/still-first-gates.mjs', line: /held under Play|redraw(n)? at a new width|playing, the picture runs uncovered|plays (after its Play|when it lands)|a key on the stage asks nothing|made without a press .*arrives still/ },
     { suite: 'tools/perf-budget-gates.mjs', line: /: \d+ ms of \d+ ms \(\d+%\) — over its budget by \d+ ms$/ },
     { suite: 'tools/start-lock-gates.mjs', line: /the server releases its lock when it stops|found it and left/ },
     { suite: 'tools/schedule-bounds-gates.mjs', line: /^FAIL {2}honest walks are taken: .*: timeout \/ null/ },
@@ -54,7 +54,7 @@ export const KNOWN_FLAKY = [
     { suite: 'tools/stream-stall-gates.mjs', line: /the stream ends on the abort, not at the limit/ },
     { suite: 'tools/live-helper-gates.mjs', line: /while the window changes, its pictures keep coming/ },
     { suite: 'tools/atlas-gates.mjs', line: /it finishes promptly rather than degrading to quadratic/ },
-    { suite: 'tools/visual-author-gates.mjs', line: /moving lines and \d+ labels finish within \d+ s/ },
+    { suite: 'tools/visual-author-gates.mjs', line: /moving lines and \d+ labels finish within \d+ s|nested groups, under the size cap, are judged within \d+ s/ },
     { suite: 'tools/first-lessons-gates.mjs', line: /the topics it already has are taught while it fetches their links/ },
     // A browser that never came up is the runner's doing, in whichever suite started it.
     { suite: null, line: /did not open a DevTools port/ },

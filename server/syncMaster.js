@@ -41,13 +41,15 @@
 import { randomUUID } from 'node:crypto';
 import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
 import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
-import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
+import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { settingTravels, settingsKept } from './extension.js';
 import { deviceId, enableSync } from './syncChanges.js';
 import { SEED_COLUMNS, claimWritten, evidenceWritten, takeSeeds } from './syncMastery.js';
 import {
     DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
     readRow, readableTime, timeMs, wireContext, writeRow,
 } from './syncWire.js';
+import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
 import {
     MAX_PULL_BYTES, MAX_PULL_ROWS, MAX_PUSH_BYTES, MAX_PUSH_LINES, ensureKept, groupColumns, groupsOf, isoOf, keepVersion, sameValues,
 } from './syncProtocol.js';
@@ -66,6 +68,21 @@ const COUNTED_SQL = `
     PRIMARY KEY (device, row_key)
   ) WITHOUT ROWID;
 `;
+// The answer to each push a device named with a request id, for a day: the same
+// request sent again (its answer was lost on the way) gets the same answer and
+// is not judged again, so a row edited here between the two arrivals keeps
+// that edit.
+const REQUESTS_SQL = `
+  CREATE TABLE IF NOT EXISTS sync_requests (
+    device TEXT NOT NULL,
+    request TEXT NOT NULL,
+    at TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    PRIMARY KEY (device, request)
+  ) WITHOUT ROWID;
+`;
+/** How long a push's answer is kept for its request id. */
+export const REQUEST_KEPT_MS = 24 * 3_600_000;
 const MASTER_SQL = `
   CREATE TABLE IF NOT EXISTS sync_log (
     seq INTEGER PRIMARY KEY,
@@ -86,7 +103,7 @@ const MASTER_SQL = `
     PRIMARY KEY (tbl, row_key)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS sync_heads_seq_idx ON sync_heads(seq);
-` + COUNTED_SQL;
+` + COUNTED_SQL + REQUESTS_SQL;
 
 const WIRE_LIST = WIRE_TABLES.map(t => `'${t}'`).join(', ');
 const tableOrder = (t) => WIRE_TABLES.indexOf(t);
@@ -198,6 +215,11 @@ export function checkRequest(db, req) {
     if (p) return { refused: p.reason, side: p.side, detail: p.detail };
     if (!isUuid(req.device)) return { refused: 'bad_value', detail: 'a device is named by a lowercase uuid' };
     if (req.device === deviceId(db)) return { refused: 'bad_value', detail: 'that is this master\'s own name' };
+    // A round names the master its hello met: one replaced since (`restartMaster`)
+    // takes nothing from it, so the computer is asked again which library to keep.
+    if (req.master != null && req.master !== deviceId(db)) {
+        return { refused: 'master_changed', detail: 'this library was replaced since the round began' };
+    }
     return null;
 }
 
@@ -205,20 +227,26 @@ export function checkRequest(db, req) {
 const knownPairOk = (k) => k == null || (isPlainObject(k) && Number.isSafeInteger(k.seq)
     && (k.seq === 0 ? k.change == null : k.seq > 0 && typeof k.change === 'string' && k.change.length <= 64));
 
+/** A request that must also name this build's declaration: a hello, and a replace. */
+export function checkTrade(db, req) {
+    const bad = checkRequest(db, req);
+    if (bad) return bad;
+    return req.digest === DECLARATION_DIGESTS[req.protocol] ? null
+        : { refused: 'update_needed', side: 'receiver', detail: 'a declaration this master does not know' };
+}
+
 /**
  * The first message of a round. Refuses a protocol or a declaration this
  * build cannot serve (`update_needed`, and `side` says who must update).
  * `restored` is true when the desktop's newest known pair (number and
  * change uuid) is not in this log: the master came back from a backup, so the
  * desktop must send its whole library for a compare instead of trusting its
- * last number.
+ * last number. `settingsKept` names the library settings this deployment keeps
+ * to itself (extension.js): the desktop keeps its own values of those.
  */
 export function masterHello(db, req, { now = Date.now() } = {}) {
-    const bad = checkRequest(db, req);
+    const bad = checkTrade(db, req);
     if (bad) return bad;
-    if (req.digest !== DECLARATION_DIGESTS[req.protocol]) {
-        return { refused: 'update_needed', side: 'receiver', detail: 'a declaration this master does not know' };
-    }
     if (!knownPairOk(req.known)) return { refused: 'bad_value', detail: 'known is a number and a change, or none' };
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
@@ -230,6 +258,7 @@ export function masterHello(db, req, { now = Date.now() } = {}) {
         return {
             protocol: WIRE_PROTOCOL, master: deviceId(db), clock: now,
             clockOff: clock == null ? null : clock - now, head: headPair(ctx), restored,
+            settingsKept: settingsKept(),
         };
     })();
 }
@@ -252,6 +281,8 @@ export function masterPull(db, req, { now = Date.now() } = {}) {
         const rows = [];
         let bytes = 0, through = after;
         for (const h of heads) {
+            // Not sent, and not said to be gone: each computer keeps its own.
+            if (h.tbl === 'settings' && !settingTravels(h.row_key)) { through = h.seq; continue; }
             const w = h.gone ? null : encodeByKey(ctx, h.tbl, h.row_key);
             const row = w ? { s: h.seq, t: h.tbl, k: h.row_key, v: w.v } : { s: h.seq, t: h.tbl, k: h.row_key, gone: true };
             const size = JSON.stringify(row).length;
@@ -285,29 +316,81 @@ export function masterPush(db, req, { now = Date.now(), fault = null } = {}) {
     if (req.lines.length > 1 && req.lines.reduce((n, l) => n + (JSON.stringify(l) ?? '').length, 0) > MAX_PUSH_BYTES) {
         return { refused: 'bad_value', detail: `a push of several lines carries at most ${MAX_PUSH_BYTES} bytes` };
     }
-    // A master made before the table: made here.
-    db.exec(COUNTED_SQL);
+    if (req.request != null && !isUuid(req.request)) return { refused: 'bad_value', detail: 'a request id is a lowercase uuid' };
+    // A master made before the tables: made here.
+    db.exec(COUNTED_SQL + REQUESTS_SQL);
+    ensureUnnamed(db);
     return db.transaction(() => {
         const ctx = wireContext(db, { now });
+        if (req.request != null) {
+            const seen = ctx.prep('SELECT answer FROM sync_requests WHERE device = ? AND request = ?').pluck().get(req.device, req.request);
+            if (seen != null) return JSON.parse(seen);
+            ctx.prep('DELETE FROM sync_requests WHERE at < ?').run(isoOf(now - REQUEST_KEPT_MS));
+        }
         numberOwnChanges(ctx, now);
         const answers = new Array(req.lines.length);
-        let pending = req.lines.map((_, i) => i);
-        for (;;) {
-            const again = [];
-            for (const i of pending) {
-                const a = judge(ctx, req.device, req.lines[i], now, false);
-                if (a) answers[i] = a; else again.push(i);
+        const judgeAll = () => {
+            let pending = req.lines.map((_, i) => i);
+            for (;;) {
+                const again = [];
+                for (const i of pending) {
+                    const a = judge(ctx, req.device, req.lines[i], now, false);
+                    if (a) answers[i] = a; else again.push(i);
+                }
+                if (!again.length) break;
+                if (again.length === pending.length) {
+                    for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
+                    break;
+                }
+                pending = again;
             }
-            if (!again.length) break;
-            if (again.length === pending.length) {
-                for (const i of again) answers[i] = judge(ctx, req.device, req.lines[i], now, true);
-                break;
-            }
-            pending = again;
-        }
+        };
+        // A removal, or a change to a row that names a file, can leave a file
+        // no row names; a new row cannot, and a first upload is all new rows.
+        const mayUnname = req.lines.some(l => l?.g === GONE_LINE || (namesFiles(l?.t) && isUuid(l.k) && rowExists(ctx, l.t, l.k)));
+        if (mayUnname) notingUnnamed(db, now, judgeAll); else judgeAll();
         fault?.('judged');
-        return { answers, head: headPair(ctx) };
+        const answer = { answers, head: headPair(ctx) };
+        if (req.request != null) {
+            ctx.prep('INSERT INTO sync_requests (device, request, at, answer) VALUES (?, ?, ?, ?)')
+                .run(req.device, req.request, isoOf(now), JSON.stringify(answer));
+        }
+        return answer;
     })();
+}
+
+/**
+ * Number the site's own edits made since the last request, if any wait: a
+ * master that runs for hours between requests keeps its numbers (and the
+ * news file, syncNews.js) current. Returns how many it numbered.
+ */
+export function numberPending(db, { now = Date.now() } = {}) {
+    if (!isMaster(db)) return 0;
+    const waiting = db.prepare(`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).pluck().get();
+    if (!waiting) return 0;
+    db.transaction(() => numberOwnChanges(wireContext(db, { now }), now))();
+    return waiting;
+}
+
+/**
+ * Start again as a new master with nothing in it: "keep this computer's
+ * library" at a first connection where both sides held one. The library is
+ * emptied by the caller first (syncLibrary.js `emptyLibrary`, after its
+ * backup); here the log, the heads and the device's numbers go, and the
+ * master takes a new name, so every computer still connected sees another
+ * master in its next hello and is asked again which library to keep.
+ * Returns the new master id.
+ */
+export function restartMaster(db, { now = Date.now() } = {}) {
+    if (!isMaster(db)) throw new Error('this library is not a sync master');
+    db.transaction(() => {
+        for (const t of ['sync_log', 'sync_heads', 'sync_counted', 'sync_requests']) db.exec(`DROP TABLE IF EXISTS ${t}`);
+        db.prepare(`DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
+        db.prepare('DELETE FROM sync_rows').run();
+        db.prepare("DELETE FROM sync_meta WHERE name = 'role'").run();
+        db.prepare("UPDATE sync_meta SET value = ? WHERE name = 'device'").run(randomUUID());
+    })();
+    return enableMaster(db, { now });
 }
 
 // ---- one line ------------------------------------------------------------------------
@@ -631,8 +714,9 @@ function judge(ctx, device, line, now, final) {
     if (typeof k !== 'string' || (t === 'settings' ? !/^[A-Za-z0-9_-]{1,200}$/.test(k) : !isUuid(k))) {
         return refusedAnswer(ctx, null, null, 'bad_value', null, 'a row is named by a lowercase uuid');
     }
-    // A setting that stays on its computer is neither written nor removed here.
-    if (t === 'settings' && settingScope(k) !== 'library') return refusedAnswer(ctx, t, k, 'unknown_column', 'key', `${k} stays on its computer`);
+    // A setting that stays on its computer, or that this deployment keeps to
+    // itself, is neither written nor removed here.
+    if (t === 'settings' && !settingTravels(k)) return refusedAnswer(ctx, t, k, 'unknown_column', 'key', `${k} stays on its computer`);
     if (!groupsOf(t).includes(g)) return refusedAnswer(ctx, t, k, 'bad_value', null, `not a group of ${t}`);
     if (line.base != null && !(Number.isSafeInteger(line.base) && line.base >= 0)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'a base is a number');
     if (!readableTime(line.at)) return refusedAnswer(ctx, t, k, 'bad_value', null, 'when the edit was made');

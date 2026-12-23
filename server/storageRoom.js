@@ -107,18 +107,20 @@ export function keepWhole(work) {
  * beside it: its bytes count too. `fresh`: this call wrote the file, so a
  * caller that fails later takes back only what it added. `ask` false: the
  * learner's own words, kept as a file (a pasted transcript), are never refused.
+ * `rowLater`: the row that names it is written after an await, so a clean-up
+ * waits for that row (blobStore.js `put`), also for a file that was here already.
  * @param {'vault' | 'media'} store
  * @param {Buffer} buffer
- * @param {{ text?: string, ask?: boolean }} [opts]
+ * @param {{ text?: string, ask?: boolean, rowLater?: boolean }} [opts]
  * @returns {{ hash: string, size: number, fresh: boolean }}
  */
-export function keepFile(store, buffer, { text = '', ask = true } = {}) {
+export function keepFile(store, buffer, { text = '', ask = true, rowLater = false } = {}) {
     const files = STORES[store];
     const hash = sha256(buffer);
-    if (files.exists(hash)) return { hash, size: buffer.length, fresh: false };
+    if (files.exists(hash)) return { ...files.put(buffer, { rowLater }), fresh: false };
     const size = buffer.length + Buffer.byteLength(text);
     if (ask) askForRoom({ store, hash, size });
-    const kept = files.put(buffer);
+    const kept = files.put(buffer, { rowLater });
     const written = importUnderWay.getStore();
     if (written) written.bytes += size;
     return { ...kept, fresh: true };

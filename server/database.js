@@ -1181,12 +1181,23 @@ try {
   // part was written from it yet: Study on a finished topic shows its parts,
   // read or not, the next topic's writer reads the read ones, and a part
   // missing from its slot is written again from that outline. A course update
-  // keeps the same rows (WRITTEN_FROM_OLD_TEXT in server/savedLessons.js).
+  // keeps the same rows (WRITTEN_FROM_OLD_TEXT in server/savedLessons.js). While
+  // a question missed in the last two weeks may still be written again in
+  // other words (REASK_DAYS in server/reask.js), the topic's answered ones all
+  // stay: its checkpoint counts them, right and wrong.
   db.prepare(`
     DELETE FROM feed_items
     WHERE node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped'))
-      AND kind NOT IN ('lesson', 'plan')
+      AND kind NOT IN ('lesson', 'plan', 'reask')
+      AND NOT (kind = 'question' AND status = 'consumed' AND node_id IN (
+        SELECT node_id FROM feed_items
+        WHERE kind = 'question' AND status = 'consumed' AND consumed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-14 days')
+          AND json_valid(result) AND json_extract(result, '$.correct') IS NOT 1))
   `).run();
+  // A missed question written again in other words (server/reask.js) is asked
+  // in the next sitting even if its topic closed; one never asked is dropped
+  // long after its miss stopped counting.
+  db.prepare(`DELETE FROM feed_items WHERE kind = 'reask' AND status <> 'consumed' AND julianday(created_at) < julianday('now', '-30 days')`).run();
 
   // One slot per (node, kind, seq), enforced by the database rather than by
   // check-then-insert: the server is not the only writer
@@ -1482,6 +1493,39 @@ try {
 } catch (e) {
   console.log('activity_log table already exists or error:', e.message);
 }
+
+// One row per ended screen-teacher session (server/live/history.js), listed in
+// Settings under Labs: when, how long, what it cost on the learner's key and
+// what the app counted. Numbers only, as in activity_log: nothing said or shown.
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS live_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      started_at TEXT NOT NULL,
+      ended_at TEXT NOT NULL,
+      live_ms INTEGER NOT NULL DEFAULT 0,
+      help_level TEXT,
+      model TEXT NOT NULL,
+      priced_at TEXT NOT NULL,
+      usd REAL NOT NULL DEFAULT 0,
+      replies INTEGER NOT NULL DEFAULT 0,
+      spoke INTEGER NOT NULL DEFAULT 0,
+      marks INTEGER NOT NULL DEFAULT 0,
+      looks INTEGER NOT NULL DEFAULT 0,
+      notes INTEGER NOT NULL DEFAULT 0,
+      reconnects INTEGER NOT NULL DEFAULT 0,
+      recorded INTEGER NOT NULL DEFAULT 0,
+      tokens TEXT,
+      why TEXT,
+      mode TEXT NOT NULL DEFAULT 'page'
+    );
+    CREATE INDEX IF NOT EXISTS idx_live_sessions_started ON live_sessions(started_at DESC);
+  `);
+} catch (e) {
+  console.error('live_sessions table:', e.message);
+}
+// `window`: a session on a window the desktop helper watched, whose past is for this computer only.
+addColumnIfMissing('live_sessions', 'mode', "TEXT NOT NULL DEFAULT 'page'");
 
 // Global stable identity (UUID) beside the integer PK. Integer PKs stay the
 // internal join key, device-local; `uuid` is the portable identity for anything
@@ -2723,6 +2767,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_answer_log_node ON answer_log(node_id, id);
   CREATE INDEX IF NOT EXISTS idx_answer_log_item ON answer_log(item_ref);
+  CREATE INDEX IF NOT EXISTS idx_answer_log_surface ON answer_log(surface, created_at);
 `);
 
 // A portable uuid on every synced table (server/syncTables.js), after the

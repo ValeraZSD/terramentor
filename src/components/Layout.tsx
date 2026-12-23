@@ -660,10 +660,13 @@ export default function Layout({ children }: { children: ReactNode }) {
                 all, while it lasts, that the computer cannot be reached: an
                 exam in focus mode included, since nothing saves then either. */}
             <ConnectionLine atTop={examFocus} />
-            <ExposedBanner />
-            {!examFocus && <UpdateNotice />}
-            {!examFocus && <AppPlacementNotice />}
-            {!examFocus && <HomeScreenTip />}
+            {/* The full-screen map covers these too, buttons and all. */}
+            <div className="contents" data-page-notices="" inert={mapFullscreen}>
+                <ExposedBanner />
+                {!examFocus && <UpdateNotice />}
+                {!examFocus && <AppPlacementNotice />}
+                {!examFocus && <HomeScreenTip />}
+            </div>
 
             {/* On a phone the bar under the page keeps clear of the home
                 indicator, so the page above it has no bottom edge to pad.

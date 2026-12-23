@@ -243,7 +243,7 @@ export function originSentence(origin: AITaskOrigin | null | undefined, title?: 
             }
         case 'project':
             if (origin.detail === 'bulk') return { key: k("Started from “Generate study material” on the course's page.") };
-            if (origin.detail === 'placement') return { key: k("Started from the placement check on the course's page.") };
+            if (origin.detail === 'placement') return { key: k("Started from Placement on the course's page.") };
             return { key: k("Started from the course's page.") };
         case 'projects':
             return { key: k("Started from the courses page, when you created a course.") };
@@ -358,7 +358,7 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
  * evidence too thin to divide by (a 2% reading three seconds in predicts two
  * and a half minutes and then changes its mind twice), and a task with no
  * percent at all — a tutor turn measured in characters — has nothing to
- * divide. All three say "no estimate" rather than inventing one; a wrong
+ * divide. All three give no time rather than inventing one; a wrong
  * number here is worse than no number, because the reader plans around it.
  */
 const MIN_ELAPSED_MS = 5000;

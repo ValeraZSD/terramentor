@@ -282,6 +282,37 @@ for (const [name, go] of [
     ok('…and the last one to go takes that one too', kept().join('\n') === files, `${kept().length} files`);
 }
 {
+    // The library saved before a sync replaced it may name a picture only a
+    // preview still shows. The end of that preview leaves it, as the sweep does.
+    const pause = () => new Promise(r => setTimeout(r, 200));
+    const inspect = async (pics) => (await upload('/api/import/anki/inspect', 'deck', 's.apkg', await deck(pics))).json?.stagingId;
+    const { releaseStaged } = await import('../server/ankiImport.js');
+    const backup = join(scratch, 'before-sync-2026-01-01T00-00-00-000Z.db');
+    const [named, own] = [png(), png()];
+    room();
+    const saved = new Database(backup);
+    saved.exec('CREATE TABLE media_files (hash TEXT)');
+    saved.prepare('INSERT INTO media_files VALUES (?)').run(sha(named));
+    saved.close();
+    releaseStaged(await inspect([named, own]));
+    await pause();
+    ok('a preview that ends leaves a picture the library saved before a sync names, and takes its own', mediaStorage.exists(sha(named)) && !mediaStorage.exists(sha(own)));
+    writeFileSync(backup, 'not a database');
+    releaseStaged(await inspect([own]));
+    await pause();
+    ok('…and takes nothing while that library cannot be read', mediaStorage.exists(sha(own)));
+    rmSync(backup);
+
+    // A clean-up between a file's put and its row waits, for one that was here already too.
+    mediaStorage.rowLater.clear();
+    const again = await inspect([named]);
+    ok('a picture the library held already is held for the row its preview may still write', mediaStorage.awaitsRow(sha(named)) && asked().length === 3, `asked ${asked().length}`);
+    releaseStaged(again);
+    releaseStaged(await inspect([own]));
+    await pause();
+    ok('(both are gone once nothing names them)', !mediaStorage.exists(sha(named)) && !mediaStorage.exists(sha(own)));
+}
+{
     // A deck being read shows a picture an older preview wrote. Whatever frees
     // files meanwhile (that preview's end, another one cancelled, a course
     // deleted) leaves the new preview its pictures.

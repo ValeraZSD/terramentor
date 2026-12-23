@@ -300,7 +300,7 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
                 catch { /* keep manifest content as fallback */ }
             }
             // The text kept beside the file takes room too, as at every other door.
-            const { hash, fresh } = keepFile('vault', buf, { text: read ? read.text : String(d.content ?? '') });
+            const { hash, fresh } = keepFile('vault', buf, { rowLater: true, text: read ? read.text : String(d.content ?? '') });
             if (fresh) written.vault.push(hash);
             restoredHash.set(d.file_hash, hash);
             if (read) {

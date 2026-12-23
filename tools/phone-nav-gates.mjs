@@ -66,6 +66,19 @@ check('the phone header keeps the update\'s watcher without its button (progress
 check('the top bar keeps its tabs off a phone only (no places twice)',
     layout.split('shownTabs.map').length === 2 && layout.indexOf(') : (<>') > layout.indexOf('{phoneNav ? (')
     && layout.indexOf('shownTabs.map') > layout.indexOf(') : (<>'));
+{
+    // The full-screen map lies over everything around the page: the header, the
+    // notices under it, and on a phone the task row and the places (each
+    // checked where it is drawn).
+    const atlas = read('src/components/AtlasView.tsx');
+    check('the atlas says when its map covers the page, only with a map drawn, and takes it back on leaving',
+        /mapCovers = fullscreen && !!data\?\.available;/.test(atlas)
+        && /setState\(\{ mapFullscreen: mapCovers \}\);\s*return \(\) => useStore\.setState\(\{ mapFullscreen: false \}\);\s*\}, \[mapCovers\]\)/.test(atlas));
+    const notices = /<div className="contents" data-page-notices="" inert=\{mapFullscreen\}>([\s\S]*?)<\/div>/.exec(layout)?.[1] ?? '';
+    check('the header and every notice under it take no Tab press then',
+        /<header ref=\{headerRef\} inert=\{mapFullscreen\}/.test(layout)
+        && ['ExposedBanner', 'UpdateNotice', 'AppPlacementNotice', 'HomeScreenTip'].every(n => notices.includes(`<${n} />`)), notices.trim().slice(0, 120));
+}
 check('the bar is in the page flow, never laid over it',
     barSource !== '' && !/\bfixed\b/.test(barSource.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')));
 check('the page under the bar leaves the bottom safe area to the bar (main pads it only off a phone)',

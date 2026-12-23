@@ -1339,7 +1339,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     ok('a card cannot be rated before its answer is shown', isErr(unrevealed));
     const revealed = data(await hostCall('review_reveal', { sitting: rs, presentationId: card?.presentationId }));
     ok('the answer side comes with what each rating would schedule', String(revealed.card?.back || '').length > 0
-        && ['again', 'hard', 'good', 'easy'].every(r => typeof revealed.intervals?.[r] === 'string'), JSON.stringify(revealed).slice(0, 300));
+        && ['again', 'hard', 'good', 'easy'].every(r => Number.isInteger(revealed.intervals?.[r]?.n) && revealed.intervals[r].unit), JSON.stringify(revealed).slice(0, 300));
     const logBefore = reviewRows();
     // Every field a review writes, as it stood before the rating: Undo must
     // put back all of them, not only the ones that are easy to see.
@@ -1376,7 +1376,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // Red: a rating in the view is worth exactly what the same rating is worth
     // in the app — the same evidence row, the same estimate — and never more.
     // A twin topic is rated Easy through the app's own review route.
-    const { computeSrsUpdate, computeNextInterval, formatInterval } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
+    const { computeSrsUpdate, computeNextInterval, plainStep } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
     // Pinned instants, never the clock: a new card's Easy is the same at any
     // instant after it is due, and the re-rating only needs a stamp the view's
     // own rating did not write.
@@ -1443,10 +1443,36 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const standardInterval = computeSrsUpdate(unrated, 'easy', ratedAt).last_interval;
     ok('a rating in the view schedules at the course\'s recall target, not the standard 90%', storedTarget === 0.8 && targetShown?.cardId === targetCard
         && atTarget.last_interval === wanted && wanted !== standardInterval, `${JSON.stringify(atTarget)}; wanted ${wanted}, standard ${standardInterval}`);
+    // A card deleted on the way: behind the learner, not reviewed.
+    const goneTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 1)').run(targetPid, 'Deleted on the way').lastInsertRowid);
+    for (const i of [1, 2]) db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, 'x', '2026-01-05T09:00:00.000Z')").run(goneTopic, `Passing fact ${i}?`);
+    const goneSitting = sittingOf(await hostCall('review_cards', { project: String(targetPid) }));
+    const kept = data(await hostCall('review_next', { sitting: goneSitting })).card;
+    await hostCall('review_reveal', { sitting: goneSitting, presentationId: kept?.presentationId });
+    await hostCall('review_rate', { sitting: goneSitting, presentationId: kept?.presentationId, rating: 'easy' });
+    db.prepare('DELETE FROM flashcards WHERE node_id = ? AND id != ?').run(goneTopic, kept?.cardId ?? -1);
+    const goneEnd = data(await hostCall('review_next', { sitting: goneSitting }));
+    ok('a card deleted on the way fills the bar and is not counted as reviewed',
+        goneEnd.done === true && goneEnd.total === 2 && goneEnd.reviewed === 2 && goneEnd.finished === 1, JSON.stringify(goneEnd));
+    // Deleted while it waited to come back, restored, then its rating taken back: it is owed again, once.
+    const backTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 2)').run(targetPid, 'Restored on the way').lastInsertRowid);
+    db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, 'Restored fact?', 'x', '2026-01-05T09:00:00.000Z')").run(backTopic);
+    const backSitting = sittingOf(await hostCall('review_cards', { project: String(targetPid) }));
+    const backCard = data(await hostCall('review_next', { sitting: backSitting })).card;
+    await hostCall('review_reveal', { sitting: backSitting, presentationId: backCard?.presentationId });
+    await hostCall('review_rate', { sitting: backSitting, presentationId: backCard?.presentationId, rating: 'again' });
+    const backRow = db.prepare('SELECT * FROM flashcards WHERE id = ?').get(backCard?.cardId ?? -1) ?? {};
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(backRow.id ?? -1);
+    const whileGone = data(await hostCall('review_next', { sitting: backSitting, anyway: true }));
+    db.prepare(`INSERT INTO flashcards (${Object.keys(backRow).join(', ')}) VALUES (${Object.keys(backRow).map(() => '?').join(', ')})`).run(...Object.values(backRow));
+    const backUndone = data(await hostCall('review_undo', { sitting: backSitting, presentationId: backCard?.presentationId }));
+    ok('a restored card whose rating is taken back is owed again, and no count goes below zero',
+        whileGone.total === 1 && whileGone.finished === 0 && backUndone.undone === true && backUndone.reviewed === 0 && backUndone.finished === 0,
+        JSON.stringify({ whileGone, backUndone }));
     // The hint on the Easy button is the interval the press writes.
-    const hintAt = (r) => formatInterval(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays);
+    const hintAt = (r) => JSON.stringify(plainStep(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays));
     ok('the revealed card\'s Easy hint is the course\'s target too, not the standard 90%',
-        targetRevealed?.intervals?.easy === hintAt(0.8) && hintAt(0.8) !== hintAt(0.9), `${targetRevealed?.intervals?.easy}; wanted ${hintAt(0.8)}, standard ${hintAt(0.9)}`);
+        JSON.stringify(targetRevealed?.intervals?.easy) === hintAt(0.8) && hintAt(0.8) !== hintAt(0.9), `${JSON.stringify(targetRevealed?.intervals?.easy)}; wanted ${hintAt(0.8)}, standard ${hintAt(0.9)}`);
 
     // The review as a learner takes it in the view: the first card Again (it
     // comes back), the second Easy, the first again Easy. Three ratings, two
@@ -1503,7 +1529,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const stubReview = (name, args) => {
         const card = stubCards[Math.min(stubNext, stubCards.length - 1)];
         if (name === 'review_next') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: stubNext ? 'p0' : 'p-before', card: { presentationId: card.presentationId, front: card.front, topic: card.topic, project: card.project }, revealed: false });
-        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: 'p0', card, revealed: true, intervals: { again: '1m', hard: '5m', good: '1d', easy: '3d' } });
+        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: 'p0', card, revealed: true, intervals: { again: { unit: 'minutes', n: 1 }, hard: { unit: 'minutes', n: 6 }, good: { unit: 'days', n: 1 }, easy: { unit: 'months', n: 2 } } });
         if (name === 'review_rate') { stubNext++; return answerWith({ rated: stubNext }); }
         return answerWith({});
     };
@@ -1528,12 +1554,27 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         await until(() => calls('review_reveal').length > revealsBefore);
         ok('Space elsewhere still reveals the card', calls('review_reveal').length === revealsBefore + 1, `${calls('review_reveal').length - revealsBefore} reveal(s) from this key`);
         await until(() => doc.querySelector('[data-focus="rate-good"]'));
+        ok('a rating says when the card comes back in words', doc.querySelector('[data-focus="rate-easy"]')?.textContent === 'Easy2 months', doc.querySelector('[data-focus="rate-easy"]')?.textContent);
         doc.querySelector('[data-focus="rate-good"]').focus();
         doc.querySelector('[data-focus="rate-good"]').click();
         await until(() => doc.querySelector('.card-front')?.textContent === 'Second front');
         ok('after a rating, focus goes to the new card instead of the page', doc.activeElement?.classList.contains('card'), doc.activeElement?.outerHTML.slice(0, 80));
     } finally {
         reviewKeys.close();
+    }
+
+    // The sentence is written around a whole phrase ("in 9 minutes", "9분 후"),
+    // so the view says the wait in the learner's language, never as "<9m".
+    for (const [language, expected] of [['en', /2 cards are still being learned and come back in 9 minutes\./], ['ko', /9분 후에 다시 나와요/], ['fa', /2 (?=[^۰-۹]*$).*9 دقیقه/]]) {
+        const opened = { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': language } } };
+        const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyIn: { unit: 'minutes', n: 9 } } }));
+        try {
+            await waitingView.until(() => waitingView.doc.querySelector('.outcome-title'));
+            const said = waitingView.doc.querySelector('.outcome')?.textContent ?? '';
+            ok(`cards still being learned: when they come back is said in words (${language})`, expected.test(said), said);
+        } finally {
+            waitingView.close();
+        }
     }
 
     const stubSeq = { type: 'sequence', question: 'Order the steps.', items: ['same', 'same', 'z'] };
@@ -1644,7 +1685,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         { result: { _meta: { 'terramentor/nothing': 'no_cards' }, content: [{ type: 'text', text: 'Nothing is due today.' }] } }, () => answerWith({}), { frameFocused: true });
     try {
         await nothingDue.until(() => nothingDue.doc.querySelector('.title'));
-        ok('the "No Cards Due" screen takes focus when it appears', nothingDue.doc.activeElement?.textContent === 'No Cards Due', nothingDue.doc.activeElement?.outerHTML.slice(0, 120));
+        ok('the "No cards due" screen takes focus when it appears', nothingDue.doc.activeElement?.textContent === 'No cards due', nothingDue.doc.activeElement?.outerHTML.slice(0, 120));
     } finally {
         nothingDue.close();
     }

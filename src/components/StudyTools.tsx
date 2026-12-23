@@ -10,6 +10,7 @@ import { parseCardMedia } from './CardMedia';
 import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
 import { Button, IconButton } from './ui/Button';
+import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } from './QuestionsProgress';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { Field, TextInput, Select } from './ui/Field';
 import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye } from 'lucide-react';
@@ -99,10 +100,12 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     // Which list is being written to, so only that section's button spins
     // and the other stays usable as a view.
     const [generating, setGenerating] = useState<'questions' | 'cards' | null>(null);
-    // Live reasoning/output character counts while a thinking-capable model
-    // generates questions or cards — mirrors AIPanel's "Reasoning… (N chars)".
+    // Characters thought and written so far: whether either is over zero says
+    // which step the line under the section names.
     const [thinkingChars, setThinkingChars] = useState(0);
     const [progressChars, setProgressChars] = useState(0);
+    const [step, setStep] = useState<QuestionsStep | null>(null);
+    const stepTitle = useStepTitle();
     const [practising, setPractising] = useState(false);
 
     // Question generation options
@@ -186,13 +189,15 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         setLoading(false);
     };
 
-    const handleGenerateQuiz = async () => {
+    /** Writes a set, or with `join` follows the one already being written for this topic. */
+    const generateQuestions = async (join = false) => {
         genAbortRef.current?.abort();
         const controller = new AbortController();
         genAbortRef.current = controller;
         setGenerating('questions');
         setThinkingChars(0);
         setProgressChars(0);
+        setStep(null);
         try {
             // No review questions from other, fading topics (includeGhosts):
             // they were there to be credited by a quiz sitting, which is gone,
@@ -203,19 +208,35 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 (chars) => setProgressChars(chars),
                 controller.signal,
                 (chars) => setThinkingChars(chars),
+                (phase, _waited, detail) => { const now = questionsStep(phase, detail); if (now && !controller.signal.aborted) setStep(now); },
+                { joinOnly: join },
             );
             await loadData('questions');
-            addToast('success', t("Questions generated"));
+            if (!join) addToast('success', t("Questions generated"));
             setShowQuizOptions(false);
         } catch (error: any) {
             // A detach (node switch / unmount) isn't a failure — the task keeps
             // running in the dock.
-            if (!controller.signal.aborted) addToast('error', t("Could not generate questions"), error.message);
+            if (controller.signal.aborted) { /* detached */ }
+            // Over by the time it was joined, or it ended without a set: the list
+            // has what there is, and the task bar says how the run went.
+            else if (join) await loadData('questions');
+            else addToast('error', t("Could not generate questions"), error.message);
         } finally {
             if (genAbortRef.current === controller) genAbortRef.current = null;
             if (!controller.signal.aborted) setGenerating(null);
         }
     };
+
+    // Back on this panel while the topic's questions are still being written, by
+    // this panel or by its mastery check: show how far they are.
+    const writingTask = useStore(s => s.aiTasks.find(task => task.nodeId === nodeId
+        && (task.kind === 'quiz' || task.kind === 'mastery_check')
+        && (task.status === 'running' || task.status === 'queued'))?.id);
+    useEffect(() => {
+        if (writingTask && !genAbortRef.current) void generateQuestions(true);
+        // Cards being written hold the one stream; joined when they are done.
+    }, [writingTask, generating === 'cards']);
 
     const handleGenerateFlashcards = async () => {
         genAbortRef.current?.abort();
@@ -241,19 +262,9 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         }
     };
 
-    // Live counter shown under the section that is being written to:
-    // "Reasoning… (N chars)" during the model's thinking phase, then
-    // "Generating… (N chars)" once content starts arriving.
-    const generationCounter = (section: 'questions' | 'cards') => {
-        if (generating !== section || (thinkingChars === 0 && progressChars === 0)) return null;
-        return (
-            <p className="text-xs font-mono tabular-nums text-accent-fg">
-                {progressChars > 0
-                    ? t("Generating… ({{progressChars}} chars)", { count: progressChars, progressChars: num(progressChars) })
-                    : t("Reasoning… ({{thinkingChars}} chars)", { count: thinkingChars, thinkingChars: num(thinkingChars) })}
-            </p>
-        );
-    };
+    // What the section being written to is doing: "Thinking…" until the first
+    // words arrive, then "Writing…".
+    const generationStep = progressChars > 0 ? t("Writing…") : thinkingChars > 0 ? t("Thinking…") : t("Starting…");
 
     // Two sets can read the same: "5 questions", both titled after the topic.
     // Then each says when it was made, on its row, in its buttons' description
@@ -391,7 +402,21 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     </Button>
                 ), t("Study asks a few of these each day."))}
 
-                {showQuizOptions && (
+                {/* In place of the options: they cannot be changed until it is done. */}
+                {generating === 'questions' && (
+                    <div className="p-4 bg-surface border border-line rounded-xl space-y-3">
+                        <div className="flex items-center gap-2 font-medium text-secondary">
+                            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent-fg" aria-hidden="true" />
+                            <p role="status">{step ? stepTitle(step) : generationStep}</p>
+                        </div>
+                        {step && <QuestionsProgress step={step} />}
+                        <p className="text-sm text-muted">
+                            {t("Each question is checked before you see it, and one that fails is replaced. You can leave and come back.")}
+                        </p>
+                    </div>
+                )}
+
+                {showQuizOptions && generating !== 'questions' && (
                     <div className="p-4 bg-slate-50 dark:bg-slate-900/40 rounded-xl space-y-4">
                         <Field label={t("Number of Questions")}>
                             {id => (
@@ -430,14 +455,12 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                             <Button
                                 variant="primary"
                                 className="flex-1"
-                                onClick={handleGenerateQuiz}
-                                busy={generating === 'questions'}
+                                onClick={() => void generateQuestions()}
                                 disabled={generating === 'cards'}
                             >
                                 {t("Generate {{count}} questions", { count: questionCount })}
                             </Button>
                         </div>
-                        {generationCounter('questions')}
                     </div>
                 )}
 
@@ -445,7 +468,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     <LoadFailed compact title={t("Couldn't load these questions")} waiting={t("Waiting for these questions")} error={failed.questions} onRetry={() => loadData('questions')} />
                 )}
                 {quizzes.length === 0 ? (
-                    !showQuizOptions && failed.questions == null && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No questions yet")}</p>
+                    !showQuizOptions && generating !== 'questions' && failed.questions == null && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No questions yet")}</p>
                 ) : (
                     <ul className="space-y-2">
                         {quizzes.map(quiz => {
@@ -522,7 +545,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 ), runnable.length > 0
                     ? t("Study shows each card on the day it is due. Practise all goes through every one now.")
                     : t("Study shows each card on the day it is due."))}
-                {generationCounter('cards')}
+                {generating === 'cards' && <p role="status" className="text-sm text-secondary">{generationStep}</p>}
 
                 {failed.cards != null && (
                     <LoadFailed compact title={t("Couldn't load these cards")} waiting={t("Waiting for these cards")} error={failed.cards} onRetry={() => loadData('cards')} />

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { Check, Copy, Power } from 'lucide-react';
 import { useDesktop } from '../../hooks/useDesktop';
@@ -47,6 +48,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                             not. They stacked below `sm:`, a viewport width,
                             which put a phone's every switch under its text. */}
                         <SettingRow
+                            id={settingTargetId('your-data')}
                             label={tr("Your data")}
                             alignTop
                             detail={<>
@@ -122,6 +124,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                             summary, where a statement belongs. */}
                         {!desktop.trayHosted && (
                             <SettingRow
+                                id={settingTargetId('keep-running')}
                                 label={tr("Keep running in the background")}
                                 detail={tr("Off: closing the last window stops the app. On: it keeps serving — for your phone, or to open the window again instantly — until you quit it here.")}
                                 control={
@@ -146,6 +149,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                             nothing is worse than no switch. */}
                         {desktop.canStartAtLogin && (
                             <SettingRow
+                                id={settingTargetId('autostart')}
                                 label={tr("Start when I sign in")}
                                 // Only point at "keep running" where the reader
                                 // can see it. Behind a tray icon that row is not
@@ -200,6 +204,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                             next start, because a window cannot be maximised from
                             inside the page it is showing. */}
                         <SettingRow
+                            id={settingTargetId('window-mode')}
                             label={tr("How the window opens")}
                             detail={tr("Takes effect the next time the app starts — a window cannot resize itself once it is open.")}
                             fill

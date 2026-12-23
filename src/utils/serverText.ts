@@ -36,6 +36,21 @@ export function storedError(row: { error?: unknown; errorKey?: unknown; errorPar
     return serverText({ error: row.error, messageKey: row.errorKey, params: row.errorParams });
 }
 
+/** The step a running job says it is on, in the interface language. */
+export function progressLine(p: { message?: unknown; messageKey?: unknown; params?: unknown }): string | undefined {
+    return serverText({ error: p.message, messageKey: p.messageKey, params: p.params });
+}
+
+/** What the model is doing for a job that reports no step and no percentage. */
+export function progressWord(p: { phase?: string | null; content: number; thinking: number }): string {
+    if (p.phase === 'loading_model') return i18n.t("starting…");
+    // A quiz's second pass: everything is written, each answer is worked out again.
+    if (p.phase === 'verifying') return i18n.t("checking…");
+    if (p.content > 0) return i18n.t("writing…");
+    if (p.thinking > 0) return i18n.t("thinking…");
+    return i18n.t("starting…");
+}
+
 /** A failure record's sentence (`message`, `messageKey`, `params`; server/tasks.js describeFailure), in the interface language. */
 export function failureMessage(record: { message?: unknown; messageKey?: unknown; params?: unknown } | null | undefined): string | undefined {
     if (!record) return undefined;

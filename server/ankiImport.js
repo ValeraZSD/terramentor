@@ -29,9 +29,10 @@ import JSZip from 'jszip';
 import { zstdDecompressSync } from './zstd.js';
 import { mkdtempSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import db from './database.js';
+import db, { DB_PATH } from './database.js';
+import { savedLibraryFiles } from './syncLibrary.js';
 import { readCollectionIsolated } from './ankiCollection.js';
 import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
 import { importsInTurn, keepWhole } from './storageRoom.js';
@@ -369,14 +370,19 @@ export function stageImport(parsed) {
 
 const previewed = (hash) => [...staging.values()].some(row => row.byHash.has(hash));
 
-/** Let a preview nobody will commit go, with its files that no card and no
- *  other preview names. In turn, so no import under way loses one it found. */
+/** Let a preview nobody will commit go, with its files that no card, no other
+ *  preview and no library saved before a sync names. In turn, so no import
+ *  under way loses one it found. */
 export function releaseStaged(id) {
     importsInTurn(async () => {
         const row = staging.get(id);
         if (!row) return;
         dropStaged(id);
-        freeMediaFiles([...row.byHash.keys()].filter(hash => !previewed(hash)));
+        const going = [...row.byHash.keys()].filter(hash => !previewed(hash));
+        if (!going.length) return;
+        const saved = savedLibraryFiles(dirname(DB_PATH));
+        // A saved library that cannot be read may name any of them: they wait for a sweep.
+        if (!saved.unreadable) freeMediaFiles(going.filter(hash => !saved.media.has(hash)));
     }).catch(err => console.warn('[Anki] a preview was not let go:', err.message));
 }
 
@@ -645,6 +651,15 @@ export function sweepOrphanMedia({ allowEmpty = false } = {}) {
             console.warn(`[Anki] media sweep skipped: the database references no media but the store holds ${onDisk.length} file(s) — wrong database or VAULT_ROOT?`);
             return { removed: 0, bytes: 0, skipped: onDisk.length };
         }
+        // The library saved before a sync replaced it (syncLibrary.js) keeps
+        // its media: put back, its cards still show their pictures.
+        // One that cannot be read may name any of them, so nothing goes.
+        const saved = savedLibraryFiles(dirname(DB_PATH));
+        if (saved.unreadable) {
+            console.warn(`[Anki] media sweep skipped: ${saved.unreadable} saved library file(s) (before-sync-*.db) could not be read`);
+            return { removed: 0, bytes: 0, skipped: onDisk.length };
+        }
+        for (const hash of saved.media) referenced.add(hash);
         for (const hash of onDisk) {
             if (referenced.has(hash) || previewed(hash)) continue;
             try { bytes += statSync(mediaStorage.pathFor(hash)).size; } catch { }
