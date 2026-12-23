@@ -203,7 +203,7 @@ function BoardDialog({ onClose, onDone, draftKey, doneLabel }: Props) {
     const ringRef = useRef<HTMLDivElement>(null);
     const paperButtonRef = useRef<HTMLButtonElement>(null);
     const mouse = usePhysicalKeyboard();
-    const themeKey = useStore(s => themeKeyOf(s.theme, s.themeTint));
+    const themeKey = useStore(s => themeKeyOf(s.theme, s.pageTint));
     const colours = useMemo(() => {
         const p = readVisualPalette(themeKey);
         return coloursFor(p.bg, p.fg);
