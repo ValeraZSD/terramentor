@@ -23,6 +23,10 @@ export function keptFeedAnswer(key: string, uuid: string | undefined, from: read
 export const useKeptFeedAnswer = (key: string, uuid?: string): WaitingAnswer | null =>
     useWaiting(waiting => keptFeedAnswer(key, uuid, waiting));
 
+/** Was the save of the feed card `key` taken only after it had waited? */
+export const useSavedLate = (key: string, uuid?: string): boolean =>
+    useWaiting((_, saved) => !!keptFeedAnswer(key, uuid, saved));
+
 /** What the card showed for a kept answer, only in the shape it is read in. */
 export function shownAnswer<T extends ShownAnswer>(kept: WaitingAnswer | null): T | null {
     const s = kept?.shown as Partial<ShownAnswer> | null | undefined;

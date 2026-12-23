@@ -10,7 +10,7 @@ import { Button } from '../ui/Button';
 import ReportItem, { FLAG_FLOAT_XS, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useReportOn } from '../../utils/itemReportStore';
-import { shownAnswer, useKeptFeedAnswer } from '../../utils/keptAnswers';
+import { shownAnswer, useKeptFeedAnswer, useSavedLate } from '../../utils/keptAnswers';
 import { KeptNote } from '../ConnectionLine';
 import { useAnswerClock } from '../../hooks/useAnswerClock';
 import type { AnswerTiming } from '../../utils/answerClock';
@@ -59,6 +59,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     // no answer): the card shows it again on a remount, with the note, until
     // it is sent (`offline/answerStore.ts`).
     const kept = useKeptFeedAnswer(card.key, card.question.uuid);
+    const savedLate = useSavedLate(card.key, card.question.uuid);
     const [graded, setGraded] = useState<GradedAnswer | null>(() => shownAnswer<GradedAnswer>(kept));
     // One answer on this card is one attempt: a retry of its save sends the
     // same id, so an answer that was stored and only lost its reply counts once.
@@ -126,7 +127,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     );
 
     // A kept answer is already on its way: no Continue to send it a second time.
-    const continueButton = kept ? <KeptNote className="mt-3" /> : graded && !done && (
+    const continueButton = kept || (savedLate && graded) ? <KeptNote saved={!kept} className="mt-3" /> : graded && !done && (
         <div className="mt-4 flex justify-end">
             <Button variant="primary" onClick={() => void handleContinue()} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
                 {t("Continue")}

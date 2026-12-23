@@ -207,7 +207,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // already says "Reported", and a tick beside it read as "fixed". It
             // comes once the rating no longer waits, as on a question card, and
             // not while one is being taken back.
-            done={done && !holds && !waits && !undoing}
+            done={done && !holds && waits !== 'rating' && !undoing}
         >
             {/* The face is CONTENT, not a button: a button's children are read
                 as one name, the face's own audio button sat inside it, and the
@@ -327,7 +327,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     )}
                 </div>
             )}
-            {done && !holds && waits && <KeptNote centred className="mt-2" />}
+            {done && !holds && waits && <KeptNote saved={waits === 'saved'} centred className="mt-2" />}
             {editing && (
                 <FlashcardEditor
                     card={fc}

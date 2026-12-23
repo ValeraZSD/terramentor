@@ -73,6 +73,7 @@ const bundle = (await esbuild.build({
             import LessonCard from './src/components/feed/LessonCard';
             import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
             import GlobalFlashcardReview from './src/components/GlobalFlashcardReview';
+            import FlashcardView from './src/components/FlashcardView';
             import DrillModal from './src/components/drills/DrillModal';
             import MasteryGateModal from './src/components/MasteryGateModal';
             import InlineQuestion from './src/components/feed/InlineQuestion';
@@ -85,7 +86,7 @@ const bundle = (await esbuild.build({
             ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
             import i18n from './src/i18n';
             window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, reach, i18n, M: {
-                QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, DrillModal, MasteryGateModal,
+                QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
@@ -202,9 +203,14 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
 
 // Our own words for the states.
 const KEPT = /kept on this device/i;
-const RATINGS_KEPT = /ratings kept on this device\. you can close this page\. to send them, open the app here with your computer on/i;
-const MAY_CLOSE = /kept on this device\. you can close this page\. to send (it|them), open the app here with your computer on/i;
-const KEEP_OPEN = /not saved yet.*keep this page open/i;
+const RATINGS_KEPT = /ratings kept on this device\. you can close this page\. they're sent once your computer is on and this page is open/i;
+// A computer that is there and does not save is not to be switched on: the note says so of one that is gone alone.
+const MAY_CLOSE_GONE = /kept on this device\. you can close this page\. it's sent once your computer is on and this page is open/i;
+const MAY_CLOSE = /kept on this device\. you can close this page\. it's sent once your computer can save it and this page is open/i;
+const KEEP_OPEN = /not saved yet.*keep this page open.*or it will be lost/i;
+/** The note's last word: only of an answer that had waited. */
+const SAVED = /saved on your computer/i;
+const RATINGS_SAVED = /ratings saved on your computer/i;
 // The note's colour and icon. "You can close this page" and "keep it open" ask
 // for opposite things, so one may not look like the other.
 const noteLook = (host) => {
@@ -240,7 +246,7 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.wait(300);
     const first = p.kept()[0];
     check('the answer is kept on this device, with an attempt id', p.kept().length === 1 && !!first?.body?.attemptId && first.body.attemptId === first.id, JSON.stringify(p.kept()));
-    check('the card says where the answer is kept, and that the page can be closed', MAY_CLOSE.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    check('the card says where the answer is kept, that the page can be closed, and that the computer has to be on', MAY_CLOSE_GONE.test(c.host.textContent), c.host.textContent.slice(0, 200));
     check('...and no toast for it (the line already says why)', p.toasts().length === 0, p.toasts().join(' | '));
     // Away and back: the card is mounted again from nothing.
     c.done();
@@ -253,7 +259,7 @@ console.log('--- a feed question answered while the computer is gone ---');
     check('the computer answers again: the answer is sent by itself, once, with that attempt id',
         resent.length === 1 && !!first && resent[0].body?.attemptId === first.id && resent[0].body?.key === QCARD.key && p.kept().length === 0,
         resent.map(r => r.body?.attemptId).join(', ') || 'nothing sent');
-    check('...and the card no longer says it is not saved', !KEPT.test(again.host.textContent), again.host.textContent.slice(0, 200));
+    check('...and the card says that it is saved, in place of that it is not', !KEPT.test(again.host.textContent) && SAVED.test(again.host.textContent), again.host.textContent.slice(0, 200));
     p.close();
 
     // A reload while the computer is gone: a new page with the same storage.
@@ -368,7 +374,7 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
         `sent ${p.sent(CONSUME).map(r => r.body?.attemptId).join(',')}; left ${left.map(a => a.id).join(',')}`);
     check('...and no toast yet: it is tried again later', p.toasts().length === 0, p.toasts().join(' | '));
     // Said in few letters, as in some languages: how long it stays does not go by its length.
-    const STUCK = "Your computer can't save your answers right now. They are kept on this device, and the app tries again while it is open.";
+    const STUCK = "Your computer can't save your answers right now. They are kept on this device and sent once it can.";
     p.g.i18n.addResource('en', 'translation', STUCK, "Kept on this device for now. Can't be saved yet.");
     const timers = [], realTimeout = p.w.setTimeout.bind(p.w);
     p.w.setTimeout = (fn, ms, ...rest) => { timers.push(ms); return realTimeout(fn, ms, ...rest); };
@@ -584,7 +590,13 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     const puts = p.sent('/api/ai/flashcards/9', 'PUT');
     check('...and it is sent by itself, once, under its name, when the computer answers', puts.length === 1 && puts[0].name === mine[0]?.id && p.kept().length === 0,
         `${puts.length} sent, ${p.kept().length} kept`);
-    check('...after which the card no longer says it, and has its tick', !KEPT.test(c.host.textContent) && ticked(c.host), c.host.textContent.slice(-200));
+    check('...after which the card says that it is saved, and has its tick', !KEPT.test(c.host.textContent) && SAVED.test(c.host.textContent) && ticked(c.host), c.host.textContent.slice(-200));
+    await p.click(p.buttons(c.host, 'Undo')[0]);
+    await p.wait(200);
+    check('...taken back, it says nothing more', p.sent('/api/ai/flashcards/9', 'PUT').length === 2 && !SAVED.test(c.host.textContent) && !ticked(c.host), c.host.textContent.slice(-200));
+    await p.click(ratingButtons(c.host)[2]);
+    await p.wait(200);
+    check('...nor of a rating the computer took at once', p.sent('/api/ai/flashcards/9', 'PUT').length === 3 && ticked(c.host) && !SAVED.test(c.host.textContent), c.host.textContent.slice(-200));
     p.close();
 }
 {
@@ -802,7 +814,47 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     check('...by its key too: the rating is kept, nothing is toasted', p.kept().filter(a => a.kind === 'rating').length === 1 && p.toasts().length === 0,
         `${p.kept().length} kept; ${p.toasts().join(' | ')}`);
     check('...and the review says that ratings are still to be saved', RATINGS_KEPT.test(surface?.textContent ?? ''), surface?.textContent.slice(-200));
+    await p.comeBack();
+    const end = p.w.document.querySelector('[role="region"]')?.textContent ?? '';
+    check('...and then, on its last screen, that they are', p.kept().length === 0 && RATINGS_SAVED.test(end) && !KEPT.test(end), end.slice(0, 300));
     p.close();
+}
+for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic', 'FlashcardView']]) {
+    // Two of four cards rated while the computer is gone. It takes both, or the first alone.
+    const four = [9, 10, 11, 12].map(id => ({ ...FC, id, front: `card ${id}` }));
+    for (const refused of [false, true]) {
+        const says = new Map();
+        const p = page({ routes: Object.fromEntries(four.map(card => [`/api/ai/flashcards/${card.id}`, () => (says.get(card.id) ? json({ error: 'Card not found' }, 404) : json(card))])) });
+        p.mount(p.h(p.g.M[surface], { fetchCards: async () => four, flashcards: four, onClose() { }, onDelete() { } }));
+        await p.wait(300);
+        const body = p.w.document.body, words = () => body.textContent;
+        const rate = async () => { await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200); };
+        await p.goAway();
+        await rate();
+        await rate();
+        check(`fixture: ${view} review, two ratings wait${refused ? ', one of a card that is gone' : ''}`, p.kept().length === 2 && RATINGS_KEPT.test(words()) && /card 11/.test(words()), `${p.kept().length} kept; ${words().slice(-200)}`);
+        if (refused) says.set(9, true);
+        await p.comeBack(600);
+        if (refused) {
+            check('...the computer refuses one: the review does not call the ratings saved', p.toasts().some(m => /failed to save/i.test(m)) && !KEPT.test(words()) && !SAVED.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
+            p.close();
+            continue;
+        }
+        check('...the computer takes both: the review says that they are saved', p.kept().length === 0 && RATINGS_SAVED.test(words()) && !KEPT.test(words()), words().slice(-200));
+        await p.goAway();
+        await p.click(p.buttons(body, 'Undo the last rating')[0]);
+        await p.wait(200);
+        check('...but not while the taking back of the last one waits', p.kept().map(a => a.kind).join() === 'undo' && /card 10/.test(words()) && !SAVED.test(words()), `${JSON.stringify(p.kept().map(a => a.kind))}; ${words().slice(-200)}`);
+        await p.comeBack(600);
+        check('...nor once it is taken back', p.kept().length === 0 && !SAVED.test(words()), words().slice(-200));
+        await rate();
+        check('...nor of one that the computer takes at once', /card 11/.test(words()) && p.kept().length === 0 && !SAVED.test(words()), words().slice(-200));
+        await p.goAway();
+        await rate();
+        await p.comeBack(600);
+        check('...and says it again of one that waits after that', RATINGS_SAVED.test(words()), words().slice(-200));
+        p.close();
+    }
 }
 {
     // One card rated with the computer there; then it goes. The undo is an

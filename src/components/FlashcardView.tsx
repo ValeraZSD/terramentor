@@ -186,7 +186,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     {reviewed > 0 && (
                         <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
                     )}
-                    {waits && <KeptNote many={waits === 'ratings'} centred className="mt-3" />}
+                    {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
 
                     <div className="flex gap-3 mt-8 justify-center">
                         <Button onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
@@ -291,7 +291,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                         ratings of this run wait to be sent it says so, on both
                         sides of the card; what one not due yet needs said
                         comes first. */}
-                    {waits && !notDueYet ? <KeptNote many={waits === 'ratings'} centred /> : (
+                    {waits && !notDueYet ? <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred /> : (
                         <p className="text-center text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
                             {!queue.flipped ? ' ' : notDueYet
                                 ? t("Not due yet: if you knew it, it keeps its date.")

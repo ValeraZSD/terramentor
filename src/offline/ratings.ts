@@ -108,14 +108,23 @@ export async function cardsAsRated<C extends Flashcard>(load: () => Promise<C[]>
     });
 }
 
-/** Does a rating of this card wait to be sent? */
-export const useCardWaits = (cardId: number): boolean =>
-    useWaiting(waiting => waiting.some(a => a.kind === 'rating' && a.subject === subjectOf(cardId)));
+/** Does a rating of this card wait to be sent, or was the last one saved only after it had waited? */
+export const useCardWaits = (cardId: number): 'rating' | 'saved' | null =>
+    useWaiting((waiting, saved) => {
+        const ofCard = (a: WaitingAnswer) => a.kind === 'rating' && a.subject === subjectOf(cardId);
+        return waiting.some(ofCard) ? 'rating' : saved.some(ofCard) ? 'saved' : null;
+    });
 /**
  * Which of these ratings, by name, wait to be sent? The taking back of one is no
  * news to a learner who is asked the card again, unless the page has to stay
- * open for it.
+ * open for it. `saved`: none waits any more, all were taken, and the learner has
+ * given no other since.
  */
-export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | null =>
-    useWaiting(waiting => waiting.some(a => names.includes(a.id)) ? 'ratings'
-        : waiting.some(a => a.kind === 'undo' && names.includes(String(a.body.undo_answer)) && !isStored(a.id)) ? 'undo' : null);
+export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | 'saved' | null =>
+    useWaiting((waiting, saved) => {
+        if (waiting.some(a => names.includes(a.id))) return 'ratings';
+        const undos = waiting.filter(a => a.kind === 'undo' && names.includes(String(a.body.undo_answer)));
+        if (undos.length) return undos.some(a => !isStored(a.id)) ? 'undo' : null;
+        // One that was refused is still held.
+        return saved.some(a => a.id === names[names.length - 1]) && !allAnswers().some(a => names.includes(a.id)) ? 'saved' : null;
+    });

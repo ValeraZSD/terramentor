@@ -19,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, onFirstSend, onFoundMore, onRefusedElsewhere, QUIET, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, noteSaved, onFirstSend, onFoundMore, onRefusedElsewhere, QUIET, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -125,6 +125,7 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     // Taken back while it was on its way: its refusal is nobody's business now.
     if (sent.outcome === 'refused' && !isHeld(answer.id)) return;
     if (sent.outcome === 'refused') askedAgain.add(answer.id);
+    else noteSaved(answer, !watched);
     if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
     else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedAt: Date.now() });
     tell({ answer, watched, ...sent });
