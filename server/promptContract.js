@@ -189,6 +189,9 @@ export const CONTRACT = Object.freeze({
     'assistant.answer': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.native': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.continue': row('TEACH', 'chatTurn.js', 32768),
+    // An answer that claimed a change nobody made, written once more with the facts.
+    'assistant.native_again': row('TEACH', 'chatTurn.js', 32768),
+    'assistant.again': row('TEACH', 'chatTurn.js', 32768),
     'assistant.lookup_decision': row('UTILITY', 'aiTools.js', 32768),
     // Which refused kinds one sentence offered for About you holds: the
     // sentence alone, never the profile it would join.
@@ -196,6 +199,8 @@ export const CONTRACT = Object.freeze({
     // Whether what the learner typed asks for one change to a setting: their
     // typed words and the change, never a page, a file or an answer.
     'settings.asked': row('UTILITY', 'askedFor.js', 8192),
+    // Whether an answer says a setting was changed in a turn that changed none.
+    'settings.claimed': row('UTILITY', 'changeClaims.js', 8192),
 });
 
 export const inContract = (id) => Object.hasOwn(CONTRACT, id);

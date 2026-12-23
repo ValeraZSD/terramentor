@@ -21,8 +21,9 @@ import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
 import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
 import { typedMessages } from './askedFor.js';
+import { CLAIM_NOTE, NOT_CHANGED_ROW, changedSomething, claimsChange, mayClaimChange } from './changeClaims.js';
 import * as tasks from './tasks.js';
-import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingsBefore } from './assistantSettings.js';
+import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingMarkersIn, settingsBefore } from './assistantSettings.js';
 import {
     chatNowBlock, createStampFilter, resolveTimeZone, stampHistory, stripSendStamp,
 } from './chatContext.js';
@@ -644,6 +645,77 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // (picturesRefused): the attached files are then named, and the model says
     // it cannot see them, instead of the whole question failing.
     let retriedWithoutPictures = false;
+    // What the answers in front of the model changed, a line each, newest last.
+    const changedEarlier = historyRows.filter(r => r.role === 'assistant').map(r => [
+        ...(parsedList(r.actions) ?? []).flatMap(a => (a.change ? [changesInHistory([a.change])] : [])),
+        ...settingMarkersIn(r.content).map(m => `Set ${m.key.replace(/_/g, ' ')} to ${m.value}.`),
+    ]);
+    /**
+     * An answer that says something was changed when nothing was (server/changeClaims.js)
+     * is written once more with the facts, its tools at hand. The answer that stands is
+     * the second one; when that claims a change too, a row of the app's says otherwise.
+     */
+    const correctClaim = async (native) => {
+        const first = fullResponse;
+        const none = () => !changedSomething(toolCalls, answerText());
+        if (signal.aborted || !ragTools.some(t => t.name === 'open_setting') || !none()
+            || !mayClaimChange({ text: first, message, calls: toolCalls, afterChange: !!changedEarlier.at(-1)?.length, acceptLanguage })) return;
+        const earlier = changedEarlier.flat();
+        const claims = () => claimsChange({ text: answerText(), message, earlier, signal });
+        const standCorrected = () => {
+            toolCalls.push({ ...NOT_CHANGED_ROW, at: { reasoning: thinkingText.length, content: fullResponse.length } });
+            emit({ actions: toolCalls.map(c => ({ ...c })) });
+        };
+        let claimed = false;
+        try {
+            claimed = await claims();
+            if (!claimed) return;
+            const before = toolCalls.length;
+            const thought = thinkingText.length;
+            const hist = [...history, { role: 'user', content: user, ...(images.length ? { images } : {}) }, { role: 'assistant', content: first }];
+            let second = '';
+            // Live, it stands under the first until the turn ends and the stored text replaces both.
+            let opening = true;
+            const show = (frame) => {
+                if (frame?.chunk) { emit({ ...frame, chunk: opening ? paragraphBreak(first, frame.chunk) : frame.chunk }); opening = false; } else emit(frame);
+            };
+            if (native) {
+                const res = await runNativeAgentTurn({
+                    system, history: hist, message: CLAIM_NOTE, pictureCap: PICTURES_PER_REQUEST,
+                    tools: ragTools, items: ragItems, context: ragLooked, own: ragOwn, calls: toolCalls, spent: spentBeforeRetry,
+                    startRound: (msgs, withTools) => streamResponse(msgs, '', [], {
+                        callId: 'assistant.native_again', temperature: CHAT_TEMPERATURE, think: false, signal,
+                        tools: withTools ? wireTools(ragTools) : undefined, job: 'conversation',
+                    }),
+                    emit: show, signal,
+                });
+                second = res.fullText;
+            } else {
+                const ownBefore = ragOwn.length;
+                await runToolRounds({ question: `${searchText}\n\n${CLAIM_NOTE}`, tools: ragTools, pageContext: page.text || '', history, emit, signal,
+                    begun: { items: ragItems, context: ragLooked, own: ragOwn, calls: toolCalls, images: [], spent: spentBeforeRetry, at: { reasoning: 0, content: 0 } } });
+                const said = lateResultsBlock({ ownContext: ragOwn.slice(ownBefore), offset: ragItems.length });
+                const guard = createTailGuard({ tools: ragTools, onChunk: t => show({ chunk: t }) });
+                for await (const part of streamResponse(`${CLAIM_NOTE}${ragOwn.length > ownBefore ? `\n\nWhat was done since:\n${said}` : ''}`, system, hist, { temperature: CHAT_TEMPERATURE, think: false, signal, job: 'conversation', callId: 'assistant.again' })) {
+                    const text = typeof part === 'string' ? part : part?.type === 'content' ? part.content ?? '' : '';
+                    second += text;
+                    guard.feed(text);
+                }
+                const ended = guard.end();
+                if (ended.tailCalls.length) second = second.slice(0, second.length - ended.tailLength);
+            }
+            // Its rows stand where the answer that is kept begins or was interrupted.
+            toolCalls.forEach((c, i) => { if (c.at) c.at = i < before ? { ...c.at, content: 0 } : { ...c.at, reasoning: thought }; });
+            if (second.trim() || changesMade().length) fullResponse = second;
+            else for (const c of toolCalls) if (c.at) c.at = { ...c.at, content: fullResponse.length };
+            ragSources = formatSourceContext(ragItems).sources;
+            if (none() && (fullResponse === first || await claims())) standCorrected();
+        } catch (err) {
+            // Stopped, or the second pass broke: what stands is the claim, so the row does too.
+            if (claimed && none() && !toolCalls.some(c => c.summary === NOT_CHANGED_ROW.summary)) standCorrected();
+            if (!signal.aborted) console.error('[settings] an answer that claims a change could not be written again:', err.message);
+        }
+    };
     // What the lookups had gathered before the answer began: a retry starts
     // from here again, or the first attempt's calls read as "already ran" and
     // their results never reach the retry.
@@ -654,6 +726,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // question could run the turn's lookups twice over.
     let spentBeforeRetry = 0;
     let nativeRefusedNow = false;
+    let answeredNatively = false;
     // A second try at the answer is told what the first already changed.
     const noteChangesMade = () => {
         const note = changesDoneNote(changesMade());
@@ -701,6 +774,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 // the numbers it was shown.
                 ragSources = formatSourceContext(ragItems).sources;
                 nativeHandled = true;
+                answeredNatively = true;
             } catch (e) {
                 if (isToolRefusalError(e) && !nativeSawOutput) {
                     // The endpoint cannot do native tools. Remember it for the
@@ -823,6 +897,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         saveAssistant();
         throw error;
     }
+    await correctClaim(answeredNatively);
     if (signal.aborted) {
         await holdSettings();
         const assistantMessageId = saveAssistant();
