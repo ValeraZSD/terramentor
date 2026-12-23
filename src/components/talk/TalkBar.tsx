@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Mic, MicOff, Pause, Play, Send, Square, Volume2 } from 'lucide-react';
+import { Loader2, Mic, MicOff, Send, Square, Volume2 } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { useUsd } from '../live/PastSessions';
@@ -158,13 +158,13 @@ export default function TalkBar() {
             {phase === 'live' && <TypeRow />}
             <div className="flex flex-wrap gap-2">
                 {phase === 'live' && (
-                    <Button {...ACTION} variant="neutral" icon={<Pause className="w-4 h-4" aria-hidden="true" />} onClick={() => void pauseTalk()}>{t("Pause")}</Button>
+                    <Button {...ACTION} variant="neutral" onClick={() => void pauseTalk()}>{t("Pause")}</Button>
                 )}
                 {phase === 'paused' && (why === 'limit' ? (
                     // More money is never the button that looks like the way on.
                     <Button {...ACTION} variant="neutral" busy={resuming} onClick={() => void goOn()}>{t("Go on for {{amount}} more", { amount: usd(moreUsd) })}</Button>
                 ) : (
-                    <Button {...ACTION} variant="primary" busy={resuming} icon={<Play className="w-4 h-4" aria-hidden="true" />} onClick={() => void goOn()}>{t("Go on")}</Button>
+                    <Button {...ACTION} variant="primary" busy={resuming} onClick={() => void goOn()}>{t("Go on")}</Button>
                 ))}
                 <Button {...ACTION} variant="neutral" onClick={() => void endTalk()}>{phase === 'starting' ? t("Cancel") : t("End the talk")}</Button>
             </div>

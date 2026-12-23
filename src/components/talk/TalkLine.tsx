@@ -69,7 +69,7 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
                 </span>
                 <div className="min-w-0 flex-1 basis-28">
                     <p role="status" className="truncate font-medium text-strong">{head}</p>
-                    <p className="truncate text-xs text-secondary"><span className="tabular-nums">{usd(spent)}</span>{title && <span dir="auto"> · {title}</span>}</p>
+                    <p className="truncate text-xs text-secondary"><bdi className="tabular-nums">{usd(spent)}</bdi>{title && <> · <bdi>{title}</bdi></>}</p>
                 </div>
                 <div className="ms-auto flex shrink-0 gap-2">
                     {live && <Button size="sm" variant="neutral" onClick={() => void pauseTalk()}>{t("Pause")}</Button>}

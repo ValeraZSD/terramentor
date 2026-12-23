@@ -360,7 +360,7 @@ try {
             // (and the question's untyped spans, so a retry is still not theirs)
             && /send\(t, \{ keepComposer: tapped, resend: retryFiles, untyped: turnError\.untyped \}\)/.test(drawer)
             && /const retryFiles = turnError \? turnError\.files \?\? \(turnError\.keptIn === 'chat' \? \[\] : undefined\) : undefined;/.test(drawer)
-            && /retryDisabled=\{streaming \|\| cannotAnswer \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
+            && /retryDisabled=\{streaming \|\| talking \|\| cannotAnswer \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
             && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend \?\? files\.take\(\);/.test(drawer)
             && /const fromComposer = !keepComposer && resend === undefined;/.test(drawer)
             && /setTurnError\(turnErrorRef\.current = \{ message: failed, failure: failedRecord, text: message,/.test(drawer));

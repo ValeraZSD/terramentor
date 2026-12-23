@@ -44,7 +44,7 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
             setBusy(false);
         };
         const press = problem.kind === 'mic-address' || (running && problem.kind === 'server') ? null
-            : IN_SETTINGS.has(reason ?? '') ? <Button size="sm" variant="neutral" onClick={() => { clearTalkNotice(); navigate('/settings#ai'); onLeave(); }}>{t("Open Settings")}</Button>
+            : IN_SETTINGS.has(reason ?? '') ? <Button size="sm" variant="neutral" onClick={() => { clearTalkNotice(); navigate('/settings#ai'); onLeave(); }}>{t("Open Settings → AI & Models")}</Button>
                 : <Button size="sm" variant="neutral" busy={busy} onClick={() => void again()}>{reason === 'busy' ? t("End it and talk here") : t("Try again")}</Button>;
         return (
             <div role="alert" data-talk-notice={reason ?? problem.kind} className="space-y-2 rounded-lg bg-warning-soft px-3 py-2">

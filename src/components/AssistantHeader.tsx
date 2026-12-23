@@ -53,7 +53,7 @@ export default function AssistantHeader({ status, loading, about, children }: {
                     <div ref={slotRef} className="relative min-w-0 flex-1">
                         <h2 className="font-semibold text-strong truncate leading-tight">{t("Assistant")}</h2>
                         {/* Its line is kept while the status is read: the title does not move when the name comes. */}
-                        {about !== undefined && <p className="truncate text-caption font-medium text-secondary" dir="auto">{about}</p>}
+                        {about !== undefined && <p className="truncate text-caption font-medium text-secondary"><bdi>{about}</bdi></p>}
                         {about === undefined && !status && loading && <div aria-hidden="true" className="text-caption">&nbsp;</div>}
                         {about === undefined && fits && <AiModelBadge status={status} loading={loading} className="whitespace-nowrap" />}
                         {/* The line at its full length, to compare with the room. */}
