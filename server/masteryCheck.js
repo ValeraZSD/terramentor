@@ -152,11 +152,14 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         if (passed) completeProvenTopic(Number(nodeId));
         // pass_threshold lets the UI show the configured bar. proven_score /
         // proven_total are the counts judged (a question the bank no longer
-        // holds is left out). `completed` is the topic's state after this
-        // check.
+        // holds is left out), and `counted` names the questions, when each has
+        // a name: one reported on the result leaves the score only if it was in
+        // it. `completed` is the topic's state after this check.
+        const counted = (proven.items || []).map(e => e.u);
         return {
             ...result, passed, raw_score_pct: Math.round((proven.score / proven.total) * 100), pass_threshold: checkPass,
             proven_score: proven.score, proven_total: proven.total,
+            ...(counted.length === proven.total ? { counted } : {}),
             completed: topicStatus(nodeId) === 'completed',
         };
     }, `node:${Number(nodeId)}`);

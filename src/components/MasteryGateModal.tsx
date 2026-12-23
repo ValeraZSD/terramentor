@@ -97,9 +97,10 @@ export default function MasteryGateModal({
     // recorded this pass (server/masteryCheck.js) or since this check was
     // drawn, so nothing here has to finish it.
     // `score` and `total` are the ones it was judged on, `sent` the number of
-    // questions handed in. `here`: judged on this device, and the computer has
-    // yet to say; `changed`: it has, and said otherwise.
-    const [result, setResult] = useState<{ score: number; total: number; sent: number; passed: boolean; passThreshold: number; completed: boolean; here: boolean; changed: boolean } | null>(null);
+    // questions handed in, `counted` those it was judged on, by uuid. `here`:
+    // judged on this device, and the computer has yet to say; `changed`: it
+    // has, and said otherwise.
+    const [result, setResult] = useState<{ score: number; total: number; sent: number; counted?: string[]; passed: boolean; passThreshold: number; completed: boolean; here: boolean; changed: boolean } | null>(null);
     /** The smallest check the server judges, as the draw said (MIN_GATE_QUESTIONS). */
     const [minQ, setMinQ] = useState(4);
     const [loading, setLoading] = useState(false);
@@ -549,7 +550,7 @@ export default function MasteryGateModal({
         }
         const passed = !!outcome.passed;
         setResult(was => ({
-            score: outcome.proven_score ?? score, total: outcome.proven_total ?? total, sent: total, passed,
+            score: outcome.proven_score ?? score, total: outcome.proven_total ?? total, sent: total, counted: outcome.counted, passed,
             passThreshold: typeof outcome.pass_threshold === 'number' ? outcome.pass_threshold : 0.8,
             completed: outcome.completed === true,
             here, changed: was?.here ? was.passed !== passed : !!was?.changed,
@@ -720,10 +721,11 @@ export default function MasteryGateModal({
     // minimum no check at all), so the score here follows it.
     const shownResult = (() => {
         if (!result) return null;
-        const graded = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i) ? [i] : []));
-        // Where the computer counted fewer than were sent, which ones is not
-        // known here: its result stands.
-        if (graded.length === result.sent || result.total !== result.sent) return { ...result, tooFew: false };
+        const { counted } = result;
+        const graded = questions.flatMap((q, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i)
+            && (!counted || (!!q.uuid && counted.includes(q.uuid))) ? [i] : []));
+        // A computer that counted fewer than were sent and does not say which: its result stands.
+        if (graded.length === (counted?.length ?? result.sent) || (!counted && result.total !== result.sent)) return { ...result, tooFew: false };
         const score = graded.filter(i => answerResults[i].correct).length;
         const total = graded.length;
         return {

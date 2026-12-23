@@ -22,8 +22,8 @@ const SILENCE_MS = 2_500;
 const ASK_AGAIN_MS = 5_000;
 const LONGEST_PAUSE_MS = 10 * 60_000;
 
-/** What a check came to (`POST /projects/:id/mastery/mastery-check`). `completed`: the topic is, whatever this check came to. */
-export interface CheckOutcome { passed?: boolean; completed?: boolean; pass_threshold?: number; unproven?: boolean; proven_score?: number; proven_total?: number }
+/** What a check came to (`POST /projects/:id/mastery/mastery-check`). `completed`: the topic is, whatever this check came to. `counted`: the questions it was judged on, by uuid. */
+export interface CheckOutcome { passed?: boolean; completed?: boolean; pass_threshold?: number; unproven?: boolean; proven_score?: number; proven_total?: number; counted?: string[] }
 /** A check as the dialog hands it in. */
 export type CheckGiven = Required<Parameters<typeof api.submitMasteryCheck>>;
 /** What the learner was told of a check before the computer had it, and its topic's title. Kept with the answer. */
