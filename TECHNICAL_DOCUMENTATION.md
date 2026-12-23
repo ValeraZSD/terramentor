@@ -138,8 +138,9 @@ missing at a start is made again and its table marked for a compare. A column
 that holds another row's id with no foreign key behind it is declared in
 `LOOSE_POINTERS`, so a handed-over uuid reaches the rows that point at it; a
 REPLACE on a travelling table is refused by the guard, since its delete fires no
-trigger. `enableSync()` is the switch; no setting or screen calls it in this
-build. Guard: `node tools/sync-change-gates.mjs`.
+trigger. `enableSync()` is the switch; connecting a computer under Settings →
+Account & sync turns it on, both there and in the library on the server. Guard:
+`node tools/sync-change-gates.mjs`.
 
 **Rows on the wire (protocol 1).** `server/syncWire.js` turns a row of a
 travelling table into `{ t, k, v }` and back: `t` the table, `k` its uuid (a
