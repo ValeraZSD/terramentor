@@ -23,6 +23,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -44,6 +45,7 @@ const {
     bucketActivity, bucketSizeFor, activitySpan, MAX_BUCKETS, MIN_BUCKETS,
 } = await import(S + 'completion.js');
 
+const { createApp } = await import(S + 'app.js');
 const { loadProjectSummaries } = await import(S + 'projectSummary.js');
 
 let pass = 0, fail = 0;
@@ -268,6 +270,21 @@ section('seen once, and offered again if it is finished again');
     check('listing it with new work in it forgets that', !celebratedProjects().has(again));
     db.prepare("UPDATE nodes SET status = 'completed', completed_at = '2026-08-01T09:00:00Z' WHERE id = ?").run(more);
     check('…so the next ending is shown', projectCompletion(again).complete === true && projectCompletion(again).celebrated === false);
+
+    // Added and done with no list read in between.
+    markCelebrated(again);
+    const server = createServer(createApp());
+    server.listen(0, '127.0.0.1');
+    await new Promise((ok) => server.once('listening', ok));
+    const add = (body) => fetch(`http://127.0.0.1:${server.address().port}/api/nodes`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project_id: again, ...body }),
+    }).then(r => r.status);
+    eq('a note is added', await add({ title: 'a note', is_note: 1 }), 200);
+    check('a note is no new work', celebratedProjects().has(again));
+    eq('a topic is added', await add({ title: 'the last one' }), 200);
+    check('a new topic is', !celebratedProjects().has(again));
+    server.closeAllConnections();
+    server.close();
 }
 
 /* ── the chart's arithmetic ──────────────────────────────────────────────── */
@@ -695,6 +712,23 @@ section('the screen');
             await set([project(1, 1)]);
             await until(() => shown() === 1);
             eq('and its last card brings the screen', shown(), 1);
+        });
+        await run([project(1, 1)], [], async ({ state, shown, close }) => {
+            // A session begins and another ending takes the waiting place while
+            // the first one is asked about.
+            let end = null;
+            await offer.act(async () => {
+                end = offer.holdReload('gate');
+                offer.useStore.setState({ completionPending: 7 });
+                await new Promise(r => setTimeout(r, 40));
+            });
+            eq('asked while the session began', state.asked.join(','), '1');
+            end();
+            await until(() => shown() === 7);
+            eq('the one that waited shows', shown(), 7);
+            await close();
+            await until(() => shown() === 1);
+            eq('and the first one is asked again, not lost', shown(), 1);
         });
         const session = offer.holdReload('gate');
         await run([project(1, 1), project(2, 0.5)], [], async ({ shown, close }) => {

@@ -39,6 +39,10 @@ export function useFinishedProjects(): void {
         asking.current = true;
         void useStore.getState().checkProjectCompletion(projectId).finally(() => {
             asking.current = false;
+            // Another ending took the one waiting place while this was asked:
+            // forget the question, so it is asked again after that one.
+            const waiting = useStore.getState().completionPending;
+            if (waiting != null && waiting !== projectId) askedAbout.current.delete(projectId);
             // Put off until a session ends: the timer below asks again.
             if (useStore.getState().completionPending == null) setTurn(n => n + 1);
         });

@@ -24,6 +24,7 @@ import { apiError, errorBody, errorFields, k, keyed } from '../clientError.js';
 import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartsForProject } from '../headStart.js';
+import { clearCelebrated } from '../completion.js';
 import { markLearnerEdit } from '../courseUpdate.js';
 import { lazyStatement, statementCache } from '../statements.js';
 
@@ -373,6 +374,9 @@ app.post('/api/nodes', (req, res) => {
         if (err instanceof GateRefused) return res.status(400).json(err.refusal);
         throw err;
     }
+    // New work in a finished course: its next ending is a new one. Said here as
+    // well as in the list, since this topic can be done before a list is read.
+    if (!note && status !== 'completed') clearCelebrated(project_id);
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(id);
     scheduleNodeSync();
     // A hand-built course has no search words until a sweep runs.
