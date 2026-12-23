@@ -66,17 +66,33 @@ export function lockedDeadlineError(projectId, deadline, lock) {
  * How much of a window's study time has passed by the END of `todayStr`, 0–1. A
  * cards-measured project's plan is exactly this line (see `calculatePace`). A
  * window with no study day falls back to calendar time.
+ *
+ * Days off stop the line and what is left after them is steeper. The days
+ * before stay as they were: a holiday booked for next month makes nobody late
+ * today.
  */
-export function studyDayShare(startDate, endDate, todayStr, studyDays) {
+export function studyDayShare(startDate, endDate, todayStr, studyDays, off = daysOffRanges()) {
     if (todayStr < startDate) return 0;
     if (todayStr >= endDate) return 1;
-    const off = daysOffRanges();
-    const total = countStudyDays(startDate, endDate, studyDays, off);
-    if (total <= 0) {
+    if (countStudyDays(startDate, endDate, studyDays) <= 0) {
         const span = daysBetween(startDate, endDate);
         return span > 0 ? Math.min(1, Math.max(0, daysBetween(startDate, todayStr) / span)) : 1;
     }
-    return countStudyDays(startDate, todayStr, studyDays, off) / total;
+    let left = 1;
+    let from = startDate;
+    const studied = (to) => {
+        const days = countStudyDays(from, endDate, studyDays);
+        if (to >= from && days > 0) left *= 1 - countStudyDays(from, to, studyDays) / days;
+    };
+    for (const r of off) {
+        if (r.last < from) continue;
+        if (r.first > todayStr) break;
+        studied(addDays(r.first, -1));
+        if (r.last >= todayStr) return 1 - left;
+        from = addDays(r.last, 1);
+    }
+    studied(todayStr);
+    return 1 - left;
 }
 
 /**

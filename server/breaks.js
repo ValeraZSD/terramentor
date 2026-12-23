@@ -25,13 +25,15 @@ export function breaksView({ now = new Date() } = {}) {
 /**
  * What `first` to `last` off would do, on top of the days off already set: each
  * active course whose date is still ahead when they begin, and the cards that
- * will be waiting after. Writes nothing.
+ * will be waiting after. `without`: ids the learner is taking out in the same
+ * edit. Writes nothing.
  */
-export function previewDaysOff(first, last, { now = new Date() } = {}) {
+export function previewDaysOff(first, last, { now = new Date(), without = [] } = {}) {
     const today = studyToday({ now: now.getTime() });
-    checkDaysOff(first, last, today);
-    const before = offRanges(storedDaysOff());
-    const after = offRanges([...storedDaysOff(), { id: 0, first, last }]);
+    const kept = storedDaysOff().filter(b => !without.includes(b.id));
+    checkDaysOff(first, last, today, kept);
+    const before = offRanges(kept);
+    const after = offRanges([...kept, { id: 0, first, last }]);
     const library = libraryPace({ now: now.getTime() });
     const courses = db.prepare(`
         SELECT id, name, deadline, study_days FROM live_projects

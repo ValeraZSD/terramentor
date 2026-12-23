@@ -23,7 +23,9 @@ const answer = (res, make) => {
 
 app.get('/api/breaks', (_req, res) => answer(res, () => breaksView()));
 
-app.get('/api/breaks/preview', (req, res) => answer(res, () => previewDaysOff(req.query.first, req.query.last)));
+app.get('/api/breaks/preview', (req, res) => answer(res, () => previewDaysOff(req.query.first, req.query.last, {
+    without: String(req.query.without ?? '').split(',').filter(Boolean).map(Number),
+})));
 
 app.post('/api/breaks', (req, res) => answer(res, () => {
     addDaysOff(req.body?.first, req.body?.last, studyToday());

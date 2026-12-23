@@ -23,7 +23,7 @@ import { getAISettings } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
 import { getNewPerDay, reviewDue } from './decks.js';
-import { newCardsWait } from './catchUp.js';
+import { newCardsWait, reviewGate } from './catchUp.js';
 import { projectTeaches } from './nodeRole.js';
 import { IN_DAY, studyDay, studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
@@ -1578,7 +1578,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             // Cards still owed that today's limits held back: a deck past its
             // new cards for the day is not a finished deck.
             if (!excluded('notice-today')) {
-                items.push({ key: 'notice-today', kind: 'notice', message: "That's today's cards done — more come back tomorrow." });
+                items.push({ key: 'notice-today', kind: 'notice', message: reviewGate({ now }).off ? 'Nothing is planned and your reviews wait.' : "That's today's cards done — more come back tomorrow." });
             }
         } else if (open > 0) {
             // Open topics nobody will write lessons for (the course does not

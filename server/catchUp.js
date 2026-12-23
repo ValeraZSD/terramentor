@@ -16,7 +16,7 @@ import {
 } from './daysOffModel.js';
 import { getSetting, setSettingValue } from './settingsStore.js';
 import { statementCache } from './statements.js';
-import { dayBounds, IN_DAY, learnerTimeZone, localDate, studyDay } from './studyDay.js';
+import { dayBounds, IN_DAY, learnerTimeZone, localDate, minuteDates, studyDay } from './studyDay.js';
 import { addDays, daysBetween } from './studyWeek.js';
 
 /** How far back the learner's usual day of reviews is read. */
@@ -67,12 +67,17 @@ function lastStudied(day) {
 function usualReviews(date, timeZone) {
     const to = dayBounds(date, timeZone).end;
     const from = dayBounds(addDays(date, -USUAL_FROM_DAYS), timeZone).start;
-    const r = stmt(`
-        SELECT COUNT(DISTINCT card_id || '|' || date(reviewed_at)) AS cards, COUNT(DISTINCT date(reviewed_at)) AS days
-        FROM review_log
+    const dayOf = minuteDates(timeZone);
+    const cards = new Set(), days = new Set();
+    for (const r of stmt(`
+        SELECT DISTINCT card_id AS card, strftime('%Y-%m-%dT%H:%M', reviewed_at) AS at FROM review_log
         WHERE source = 'app' AND COALESCE(state_before, 1) > 0 AND julianday(reviewed_at) >= julianday(?) AND julianday(reviewed_at) < julianday(?)
-    `).get(from, to);
-    return Math.max(LEAST_USUAL, r.days ? r.cards / r.days : 0);
+    `).all(from, to)) {
+        const date = dayOf(r.at);
+        days.add(date);
+        cards.add(`${r.card}|${date}`);
+    }
+    return Math.max(LEAST_USUAL, days.size ? cards.size / days.size : 0);
 }
 
 /** How many cards come due on each day a catch-up can reach; index 0 is what is left of today. */
@@ -91,6 +96,17 @@ function comingDue(nowIso, day, off) {
 }
 
 /**
+ * Was the learner studying in the days this plan takes for days away? Another
+ * computer's reviews can arrive after it started. One the learner chose stays.
+ * A day of slack: a move to another time zone can shift the last evening.
+ */
+function neverAway(plan, timeZone) {
+    if (!plan || plan.done || plan.chosen) return false;
+    const last = lastStudied({ start: dayBounds(plan.from, timeZone).start, timeZone });
+    return last != null && last > addDays(plan.gap, 1);
+}
+
+/**
  * Start, renew or leave the plan, once a day: after three days or more without
  * study, or once planned days off are over, when more is waiting than one
  * sitting holds. The same absence never starts a second one, and a plan nobody
@@ -100,8 +116,10 @@ function startPlan(plan, nowIso, day) {
     const last = lastStudied(day);
     if (!last) return plan;
     const today = day.date;
+    const wrong = neverAway(plan, day.timeZone);
+    if (wrong) plan = { ...plan, done: true };
     if (plan && last >= plan.from && daysBetween(last, today) - 1 < MISSED_DAYS && !endedDaysOff(last, today)) return plan;
-    if (plan && last < plan.from && (plan.from === today || (plan.chosen && daysBetween(plan.from, today) <= MISSED_DAYS))) return plan;
+    if (plan && !wrong && last < plan.from && (plan.from === today || (plan.chosen && daysBetween(plan.from, today) <= MISSED_DAYS))) return plan;
     if (daysBetween(last, today) - 1 < MISSED_DAYS && !endedDaysOff(last, today)) return plan;
     const owed = waitingNow(nowIso, day) + reviewedOn(day);
     const usual = usualReviews(last, day.timeZone);
@@ -119,19 +137,20 @@ const totalChanges = () => stmt('SELECT total_changes() AS c').get().c;
 /**
  * The gate as it stands: `off` on a day off (nothing is asked for), `cut` the
  * last card today asks for (null: no limit), `plan` while catching up.
- * Kept until the library changes; a library with neither costs two settings reads.
+ * Kept until the library changes or the next card comes due; a library with
+ * neither costs two settings reads.
  */
 export function reviewGate({ now = new Date() } = {}) {
     const timeZone = learnerTimeZone();
     const day = studyDay({ now: now.getTime(), timeZone });
     const version = `${day.date}|${timeZone}|${db.pragma('data_version', { simple: true })}`;
-    if (kept && kept.version === version && kept.changes === totalChanges()) return kept.gate;
     const nowIso = now.toISOString();
+    if (kept && kept.version === version && kept.changes === totalChanges() && kept.from <= nowIso && !(kept.until <= nowIso)) return kept.gate;
     const off = daysOffOn(day.date) != null;
     let plan = readPlan();
     let left = null;
     if (!off && !db.inTransaction) {
-        if (startedFor !== version) {
+        if (startedFor !== version || neverAway(plan, timeZone)) {
             const next = startPlan(plan, nowIso, day);
             if (next !== plan) savePlan(plan = next);
             startedFor = version;
@@ -157,7 +176,8 @@ export function reviewGate({ now = new Date() } = {}) {
             }
         }
     }
-    kept = db.inTransaction ? null : { version, changes: totalChanges(), gate };
+    const until = active && !off ? stmt(`SELECT MIN(f.next_review) AS at FROM ${ACTIVE_CARDS} WHERE f.next_review > ?`).get(nowIso).at : null;
+    kept = db.inTransaction ? null : { version, changes: totalChanges(), from: nowIso, until, gate };
     return gate;
 }
 

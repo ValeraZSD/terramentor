@@ -1217,7 +1217,7 @@ export const api = {
     // Days off, and the reviews shared out after days away (server/routes/breaks.js).
     // Every write answers with the whole view.
     getBreaks: () => request<BreaksData>('/breaks'),
-    previewDaysOff: (first: string, last: string) => request<DaysOffPreview>(`/breaks/preview?${new URLSearchParams({ first, last })}`),
+    previewDaysOff: (first: string, last: string, without: number[] = []) => request<DaysOffPreview>(`/breaks/preview?${new URLSearchParams({ first, last, ...(without.length ? { without: without.join() } : {}) })}`),
     addDaysOff: (first: string, last: string) => request<BreaksData>('/breaks', { method: 'POST', body: JSON.stringify({ first, last }) }),
     removeDaysOff: (id: number) => request<BreaksData>(`/breaks/${id}`, { method: 'DELETE' }),
     endDaysOff: (id: number) => request<BreaksData>(`/breaks/${id}/end`, { method: 'POST' }),

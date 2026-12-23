@@ -24,9 +24,8 @@ export function isDaysOffList(list) {
 }
 
 /**
- * The days really off, as ranges in order that never touch or overlap: two
- * computers may each have added days, and a day the learner studied anyway is
- * not off.
+ * The days really off, as ranges in order that never touch or overlap. A day
+ * the learner studied anyway is not off.
  * @param {DaysOff[]} list
  * @returns {OffRange[]}
  */

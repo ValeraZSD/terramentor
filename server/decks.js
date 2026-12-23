@@ -289,7 +289,9 @@ export function deckForecast(projectId, { days = 14, now = new Date() } = {}) {
 
     const buckets = new Array(days).fill(0);
     let beyond = 0;
-    const asked = askedOn(days, { now });
+    // A course that is not active is in no share: its cards keep their own days.
+    const active = db.prepare("SELECT COALESCE(status, 'active') = 'active' FROM live_projects WHERE id = ?").pluck().get(projectId);
+    const asked = active ? askedOn(days, { now }) : null;
     if (asked) {
         for (const id of db.prepare(`
             SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id

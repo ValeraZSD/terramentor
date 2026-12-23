@@ -40,27 +40,32 @@ const save = (list, today) => {
     setSettingValue(DAYS_OFF_SETTING, JSON.stringify(list.filter(b => b.last >= from).slice(-MAX_STRETCHES)));
 };
 
-/** The two dates of new days off, checked; throws words for the learner. */
-export function checkDaysOff(first, last, today) {
+/** The two dates of new days off, checked beside the ones in `list`; throws words for the learner. */
+export function checkDaysOff(first, last, today, list = storedDaysOff()) {
     if (!isScheduleDate(first) || !isScheduleDate(last)) throw new KeyedError(k('Choose a first and a last day.'));
     if (last < first) throw new KeyedError(k('The last day is before the first day.'));
     if (last < today) throw new KeyedError(k('These days have already passed.'));
     if (daysBetween(first, last) >= MAX_DAYS_OFF) throw new KeyedError(k('Days off can be at most a year long.'));
+    if (list.some(b => b.first <= last && first <= b.last && b.last >= today)) throw new KeyedError(k('Some of these days are already days off.'));
 }
 
 export function addDaysOff(first, last, today) {
     checkDaysOff(first, last, today);
     const list = storedDaysOff();
-    if (list.some(b => b.first <= last && first <= b.last && b.last >= today)) throw new KeyedError(k('Some of these days are already days off.'));
     const id = Math.max(0, ...list.map(b => b.id)) + 1;
     save([...list, { id, first, last }], today);
     return id;
 }
 
-/** Take a stretch out of the plan. False when there is none with this id. */
+/**
+ * Take a stretch out of the plan. Of one that has begun, the days that passed
+ * stay: they were days off. False when there is none with this id.
+ */
 export function removeDaysOff(id, today) {
     const list = storedDaysOff();
-    if (!list.some(b => b.id === id)) return false;
+    const b = list.find(x => x.id === id);
+    if (!b) return false;
+    if (b.first < today && b.last >= today) return endDaysOff(id, today);
     save(list.filter(b => b.id !== id), today);
     return true;
 }
