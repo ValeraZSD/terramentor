@@ -44,6 +44,14 @@ function stretchOf(content, item) {
     return from === -1 ? null : { from, to: Math.min(from + given.length, content.length) };
 }
 
+/** The sentence itself, kept where its words were not found: the reader is asked to check it. */
+function saidIn(mark) {
+    let said = String(mark.sentence ?? '').replace(/^\s*(?:(?:[-*+>]|\d+[.)]|#{1,6})\s+)+/, '');
+    if (/^\s*\|\s.*\s\|/.test(said)) said = said.split('|').map(s => s.trim()).filter(Boolean).join(' · ');
+    if ((said.match(/\*\*/g) ?? []).length % 2) said = said.replaceAll('**', '');
+    return said ? { said } : {};
+}
+
 /** The words of one marked sentence in a library document. */
 function inDocument(mark, item) {
     const doc = docByIdStmt().get(item.documentId);
@@ -56,7 +64,7 @@ function inDocument(mark, item) {
     const { from, to } = given;
     const out = { near: mark.near, entry: mark.entry, doc: doc.uuid, from, to };
     const found = locateSupport(content.slice(from, to), mark);
-    if (!found) return { ...out, begins: content.slice(from, Math.min(to, from + BEGINS)) };
+    if (!found) return { ...out, ...saidIn(mark), begins: content.slice(from, Math.min(to, from + BEGINS)) };
     const left = Math.max(0, from - AROUND);
     const whole = wholeSentence(content.slice(left, to + AROUND), { start: from - left + found.start, end: from - left + found.end });
     const start = left + whole.start, end = left + whole.end;
@@ -68,11 +76,11 @@ function inDocument(mark, item) {
  *
  * @param {{n: number, entry: number, near: string, sentence: string, quote: string}[]} marks citations.js `resolveCitations`
  * @param {object[]} items the sources as they were numbered: item 0 is source 1
- * @returns {{near: string, entry: number, doc?: string, from?: number, to?: number, begins?: string, url?: string, text?: string}[]}
+ * @returns {{near: string, entry: number, doc?: string, from?: number, to?: number, begins?: string, said?: string, url?: string, text?: string}[]}
  *   `near`: the words before the mark. `entry`: which of the Sources line's
  *   entries it is. `text`: the words that support it, absent when they were not
  *   found; `from`/`to` is then the whole passage the model was given, and
- *   `begins` how it starts.
+ *   `begins` how it starts, `said` the marked sentence.
  */
 export function citationsFor(marks = [], items = []) {
     const out = [];
@@ -84,7 +92,7 @@ export function citationsFor(marks = [], items = []) {
                 if (kept) out.push(kept);
             } else if (item?.url) {
                 const found = locateSupport(item.content, mark);
-                out.push({ near: mark.near, entry: mark.entry, url: item.url, ...(found ? { text: item.content.slice(found.start, found.end) } : {}) });
+                out.push({ near: mark.near, entry: mark.entry, url: item.url, ...(found ? { text: item.content.slice(found.start, found.end) } : saidIn(mark)) });
             }
         } catch (err) {
             // The answer is stored either way; this sentence keeps its Sources entry.

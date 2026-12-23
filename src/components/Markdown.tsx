@@ -601,7 +601,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
                             {pending && <PendingVisual kind={pending.kind} language={pending.language} />}
                             {sources.length > 0 && <SourceList sources={sources} citations={cited} onOpenCite={openCite} />}
                         </div>
-                        {cites && <SourcePassageDialog citation={shown} title={shown ? sources[shown.entry]?.label ?? '' : ''} number={shown ? shown.entry + 1 : 0} onClose={() => setShownCite(null)} />}
+                        {cites && <SourcePassageDialog citation={shown} title={shown ? sources[shown.entry]?.label ?? '' : ''} number={shown ? shown.entry + 1 : 0} said={shown?.said ? <Markdown content={shown.said} /> : null} onClose={() => setShownCite(null)} />}
                         </CiteContext.Provider>
                        </VisualOriginContext.Provider>
                       </NodeIdContext.Provider>

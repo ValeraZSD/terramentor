@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import Modal from './Modal';
@@ -86,12 +86,14 @@ function PassageBody({ passage, partTo }: { passage: OpenedDocument; partTo: num
  * stood (the file has changed, or is gone) the dialog says so and shows the
  * words kept with the answer. A web page shows the kept words and leads there.
  */
-export default function SourcePassageDialog({ citation, title, number, onClose }: {
+export default function SourcePassageDialog({ citation, title, number, said, onClose }: {
     citation: Citation | null;
     /** What the Sources line calls the source; a document's own title replaces it. */
     title: string;
     /** The source's number, its name where this text does not hold the Sources line. */
     number: number;
+    /** The sentence the number stands after, when its words were not found. */
+    said?: ReactNode;
     onClose: () => void;
 }) {
     const { t } = useTranslation();
@@ -133,7 +135,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
         : page ? siteOf(page)
         : layout?.n == null ? ''
         : layout.unit === 'slide' ? t("Slide {{n}}", { n: layout.n }) : t("Page {{n}}", { n: layout.n });
-    const says = citation?.url ? t("The page said:")
+    const says = citation?.url ? (text ? t("The page said:") : t("The exact words weren't found, so check this yourself."))
         : passage?.status === 'found' ? t("This came from the marked text.")
         : passage?.status === 'part' ? t("The exact words weren't found, so check this yourself. It was written from the part with a line beside it.")
         : passage?.status === 'changed' && page ? (text ? t("This page has changed since. It said:") : t("This page has changed since."))
@@ -168,10 +170,13 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
         <div className={cx('flex shrink-0 flex-wrap gap-x-4 gap-y-3', quoted ? 'items-start' : 'items-center',
             scrolls ? 'mb-5 border-b border-line pb-5' : fill && 'border-b border-line px-6 py-3')}>
             <div className="min-w-0 flex-1 basis-56">
-                <p id={noteId} className="text-sm text-secondary" aria-live={scrolls ? undefined : 'polite'}>
-                    {place && <span className="font-medium tabular-nums text-strong">{place}<span aria-hidden="true"> · </span></span>}
-                    {says}
-                </p>
+                <div id={noteId} className="space-y-2" aria-live={scrolls ? undefined : 'polite'}>
+                    {said && says && <div dir="auto" className="font-medium">{said}</div>}
+                    <p className="text-sm text-secondary">
+                        {place && <span className="font-medium tabular-nums text-strong">{place}<span aria-hidden="true"> · </span></span>}
+                        {says}
+                    </p>
+                </div>
                 {quoted && <div className="mt-3"><Quote>{text}</Quote></div>}
             </div>
             {way && (
@@ -201,6 +206,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
                     ) : doc && (
                         <>
                             {scrolls && head}
+                            {scrolls && <p className="mb-3 text-sm font-medium text-secondary">{t("What it says now:")}</p>}
                             <PassageBody passage={doc}
                                 partTo={doc.status === 'part' ? doc.start + Math.max(1, (citation?.to ?? 0) - (citation?.from ?? 0)) : null} />
                         </>

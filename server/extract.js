@@ -289,12 +289,12 @@ const DOCX_CELL_MAX = 200;
 /** Columns a Word table can have: a file claiming more is not followed. */
 const DOCX_COLUMNS_MAX = 63;
 
-/** A table, a row to a line. A merged cell is said in every place it covers, so no value slides under another heading. */
+/** A table, a row to a line. A merged cell is said in every place it covers, so a value keeps its headings. */
 function docxTable(table) {
     const held = [];    // by column: what a cell above still says here, and for how many rows
     return (table.children || []).map(row => {
         if (row.type !== 'tableRow') return docxText(row);
-        const cells = (row.children || []).map(c => {
+        const cells = (row.children || []).filter(c => c.type === 'tableCell').map(c => {
             const text = docxText(c), said = text.trim().replace(/\s+/g, ' ');
             return { c, text, said, long: said.length > DOCX_CELL_MAX || (c.children || []).some(x => x.type === 'table') };
         });

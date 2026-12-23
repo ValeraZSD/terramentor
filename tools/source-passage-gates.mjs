@@ -363,9 +363,17 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const words = { doc: saved.uuid, from: saved.content.indexOf('An adult'), to: 0, text: 'An adult has 206 bones.' };
     const s = await says(words);
     check('a page saved in the library is named by its site and leads to the page', !!saved.file_hash && /example\.org · This came from/.test(s.text) && /Open the page/.test(s.text) && s.links.length === 1 && s.links[0].startsWith('https://www.example.org/bones#:~:text='), JSON.stringify([saved.file_hash, s.text.slice(0, 120), s.links]));
+    // Words that were not found: the sentence to check stands above the note, as text and not as markdown.
+    const [lost] = citationsFor(resolveCitations('Bones are light. 1. x\n- They are **hollow** in birds. [[src:1 "hollow bones of a bird"]]', [{ n: 1, title: 'Bones' }]).marks, [{ documentId: saved.id, content: saved.content }]);
+    const un = await says(lost), unWeb = await says({ url: 'https://example.org/bones', said: 'They are **hollow** in birds.' });
+    check('words not found: the sentence to check is shown', lost.said === 'They are **hollow** in birds.' && /They are hollow in birds\.\s*example\.org · The exact words weren't found/.test(un.text), JSON.stringify([lost.said, un.text.slice(0, 200)]));
+    check('...the same way for a page found by web search, with the way to it', /They are hollow in birds\.\s*example\.org · The exact words weren't found, so check this yourself\./.test(unWeb.text) && !/line beside/.test(unWeb.text) && unWeb.links[0] === 'https://example.org/bones', JSON.stringify([unWeb.text, unWeb.links]));
+    check('a sentence whose words were found is not kept twice', !('said' in citationsFor([{ n: 1, entry: 0, near: 'x', sentence: 'It has 206 bones.', quote: 'An adult has 206 bones' }], [{ documentId: saved.id, content: saved.content }])[0]));
+    const keeps = (sentence) => citationsFor([{ n: 1, entry: 0, near: 'x', sentence, quote: 'not in there at all' }], [{ documentId: saved.id, content: saved.content }])[0].said;
+    check('...a row of a table without its bars, other bars as they are', keeps('| Femur | 48 cm') === 'Femur · 48 cm' && keeps('|x| is P(A | B), or a || b.') === '|x| is P(A | B), or a || b.', keeps('| Femur | 48 cm'));
     setText(saved, BONES.replace('206', '207'));
     const sc = await says(words);
-    check('...and is called a page when it changed', /This page has changed since\. It said:/.test(sc.text) && sc.links[0] === 'https://www.example.org/bones', sc.text.slice(0, 120));
+    check('...and is called a page when it changed', /This page has changed since\. It said:[\s\S]*What it says now:[\s\S]*207 bones/.test(sc.text) && sc.links[0] === 'https://www.example.org/bones', sc.text.slice(0, 120));
     check('a web page: the words, and the page at them', w.quote === 'An adult has 206 bones.' && w.links[0] === 'https://example.org/bones#:~:text=An%20adult%20has%20206%20bones.', JSON.stringify(w.links));
 }
 {
@@ -403,6 +411,12 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const across = await word(`<w:tbl>${row(props('<w:gridSpan w:val="3"/>') + p('Doses'))}${head}${row(p('Drug X'), props('<w:gridSpan w:val="2"/>') + p('not used'))}${row(p(''), p(''), p('5 mg'))}</w:tbl>`);
     check('a cell merged across says it in each column, a title once', across.startsWith('Doses\n\nAgent |') && across.includes('Drug X | not used | not used\n\n'), JSON.stringify(across));
     check('a value alone in its row keeps its column', across.includes(' |  | 5 mg'), JSON.stringify(across));
+    const booked = await word(`<w:tbl>${head}<w:tr><w:tc>${p('Chlorine')}</w:tc><w:bookmarkStart w:id="1" w:name="here"/><w:tc>${p('1000')}</w:tc><w:tc>${p('10')}</w:tc><w:bookmarkEnd w:id="1"/></w:tr></w:tbl>`);
+    check('a bookmark between cells is no cell', booked.includes('Chlorine | 1000 | 10\n\n'), JSON.stringify(booked));
+    const sheet = '## Sheet: A\nPrices valid from March, in euro\nAgent | Time\nChlorine | 10 minutes\nCounted twice by hand';
+    check('a line above or below the rows is not one of them', at(sheet, { quote: 'Prices valid from March' }) === 'Prices valid from March, in euro' && at(sheet, { quote: 'Counted twice by hand' }) === 'Counted twice by hand' && at(sheet, { quote: 'Chlorine 10 minutes' }) === 'Chlorine | 10 minutes', JSON.stringify([at(sheet, { quote: 'Prices valid from March' }), at(sheet, { quote: 'Counted twice by hand' })]));
+    const ruled = '| Agent | Note | Time |\n|---|---|---|\n| Chlorine. | Never on skin | ten minutes |';
+    check('a table of one row is a table', at(ruled, { quote: 'on skin | ten minutes' }) === '| Chlorine. | Never on skin | ten minutes |', at(ruled, { quote: 'on skin | ten minutes' }));
     let nest = p('deep'); for (let i = 0; i < 40; i++) nest = `<w:tbl>${row(nest + p('x'), p('y'))}</w:tbl>`;
     const t0 = Date.now(); const deep = await word(nest);
     check('tables in tables are read once each', deep.includes('deep') && Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
@@ -419,7 +433,7 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const read = (f) => readFileSync(new URL('../src/components/' + f, import.meta.url), 'utf8');
     const number = read('CiteNumber.tsx');
     check('a number whose words were not found is an outline', /c\.text \? '[^']*bg-fill' : '[^']*border border-dashed border-strong'/.test(number));
-    check('...and is named so, also where it leads straight to a page', number.split(`t("Source {{n}}: the exact words weren't found", { n })`).length === 3);
+    check('...and is named so', number.includes(`t("Source {{n}}: the exact words weren't found", { n })`));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -151,7 +151,7 @@ export function sentencesOf(text) {
         if (b > a) out.push({ start: a, end: b });
     };
     let start = 0;
-    const END = /[.!?\u061F\u0964]["'\u201D\u2019)\]]*(?:\[[^\]\n]{1,8}\])*(?=\s|$)|[\u3002\uFF01\uFF1F][\u300D\u300F]*|\n\s*\n|\n(?=\s*(?:[-*\u2013\u2014\u2022\u25CF\u25AA]|\d+[.)]|#{1,6})\s)|\n(?=\[(?:\d+:)?\d{1,2}:\d\d\]|Notes: )|(?<= \| [^\n]*)\n(?=[^\n]* \| )|\n(?=\[Page \d|-- \d)|(?<=^|\n)(?:#{1,6} [^\n]*|-- \d+ of \d+ --|\[Page \d+\])\n/g;
+    const END = /[.!?\u061F\u0964]["'\u201D\u2019)\]]*(?:\[[^\]\n]{1,8}\])*(?=\s|$)|[\u3002\uFF01\uFF1F][\u300D\u300F]*|\n\s*\n|\n(?=\s*(?:[-*\u2013\u2014\u2022\u25CF\u25AA]|\d+[.)]|#{1,6})\s)|\n(?=\[(?:\d+:)?\d{1,2}:\d\d\]|Notes: )|(?<= \| [^\n]*)\n(?=[^\n]* \| )|\n(?=[^\n]* \| [^\n]*\n[^\n]* \| )|(?<= \| [^\n]*\n[^\n]* \| [^\n]*)\n|\n(?=\[Page \d|-- \d)|(?<=^|\n)(?:#{1,6} [^\n]*|-- \d+ of \d+ --|\[Page \d+\])\n/g;
     for (const m of s.matchAll(END)) {
         const end = m.index + m[0].length;
         // "e.g. ", "Fig. 3", "(See Sec. 10)" end no sentence.
@@ -260,7 +260,8 @@ function rowAt(text, pos) {
     if (!row(text.slice(start, end))) return null;
     const above = /([^\n]*)\s*$/.exec(text.slice(Math.max(0, start - SPAN_MAX), start).trimEnd())[1];
     const below = /^\s*([^\n]*)/.exec(text.slice(end, end + SPAN_MAX))[1];
-    if (!row(above) && !row(below)) return null;
+    const rule = (s) => /^\s*\|?\s*:?-{3,}[-:| ]*$/.test(s);
+    if (![above, below].some(s => row(s) || rule(s))) return null;
     const line = text.slice(start, end);
     return { start: start + line.length - line.trimStart().length, end: start + line.trimEnd().length };
 }

@@ -742,6 +742,8 @@ export interface Citation {
     text?: string;
     /** How that part starts, to tell it from what a changed file has there now. */
     begins?: string;
+    /** The marked sentence, kept when the words were not found: it is what the reader has to check. */
+    said?: string;
 }
 
 /** A cited document open at its words (server/passageLinks.js `openPassage`). */
