@@ -130,7 +130,8 @@ export function libraryBytes(db) {
 /**
  * The stored files the backups in `dir` name, by store: a library put back
  * from one has its originals, pictures and sounds. `unreadable` counts the
- * backups that could not be read to say.
+ * backups that could not be read to say: they may name any file, so a caller
+ * that deletes (syncFreed.js, ankiImport.js `sweepOrphanMedia`) deletes none.
  */
 export function savedLibraryFiles(dir) {
     const out = { vault: new Set(), media: new Set(), unreadable: 0 };
@@ -192,15 +193,6 @@ export function savedLibraryReader(dir, { read = savedLibraryFiles, clock = () =
         }
         return last;
     };
-}
-
-/**
- * The media files the backups in `dir` name: the orphan sweep (ankiImport.js
- * `sweepOrphanMedia`) keeps them. A backup that cannot be read names
- * none, one read in part what could be read.
- */
-export function backupMediaHashes(dir) {
-    return savedLibraryFiles(dir).media;
 }
 
 /**
