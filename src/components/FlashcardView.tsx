@@ -41,6 +41,8 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     const [flashcards, setFlashcards] = useState(given);
     /** Deleted on the way: they stay in the run's list and are not counted as reviewed. */
     const [removed, setRemoved] = useState<number[]>([]);
+    /** The same by card, for a second run: the caller's list may still hold them. */
+    const gone = useRef(new Set<number>());
     /** Every answer given, for the counts and lists the run ends on. */
     const [answers, setAnswers] = useState<SessionAnswer[]>([]);
     const answer = (rating: ReviewRating, keptDate = false) => setAnswers(all => [...all, { id: all.length, index: queue.index, rating, keptDate }]);
@@ -103,7 +105,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
      * stay. The caller owns the list and its own bookkeeping.
      */
     const dropCard = (...cards: number[]) => {
-        for (const index of cards) onDelete(flashcards[index].id);
+        for (const index of cards) { gone.current.add(flashcards[index].id); onDelete(flashcards[index].id); }
         setRemoved(all => [...all, ...cards]);
         undoSnapshots.current = undoSnapshots.current.filter(s => !cards.includes(s.index));
         queue.drop(...cards);
@@ -235,11 +237,14 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     // The run's own cards: the caller's list can grow meanwhile, when more are being made.
     // One deleted on the way is counted neither as done nor in the number to do.
     const total = flashcards.length - removed.length;
-    const done = queue.reviewedCount - removed.length;
 
     if (queue.isComplete) {
         const reviewed = total;
         const goods = answers.filter(a => a.rating === 'good' && !removed.includes(a.index));
+        const answered = answeredCards(answers, removed);
+        const missed = answered.filter(c => c.ratings.includes('again'));
+        // As they were saved: a card rated in this run is not due again yet.
+        const again = (cards: Flashcard[]) => { setFlashcards(cards.map(c => ({ ...c, ...edits[c.id] }))); setRemoved([]); setAnswers([]); undoSnapshots.current = []; queue.reset(); };
         return (
             <div ref={runRef} className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
@@ -255,14 +260,15 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                         <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
                     )}
                     <div className="mt-6">
-                        <SessionAnswers answered={answeredCards(answers, removed)} cardAt={i => ({ ...flashcards[i], ...edits[flashcards[i].id] })}
+                        <SessionAnswers answered={answered} cardAt={i => ({ ...flashcards[i], ...edits[flashcards[i].id] })}
                             projectId={projectId ?? undefined} goodSays={goods.length && goods.every(a => a.keptDate) ? t("Knew it") : undefined} held={() => writing.current} />
                     </div>
 
                     <div className="flex gap-3 mt-8 justify-center">
                         {/* An undo landing in the new run would open it on the old card. */}
-                        <Button disabled={undoing} onClick={() => { setFlashcards(given); setRemoved([]); setAnswers([]); undoSnapshots.current = []; queue.reset(); }}>
-                            {t("Study again")}
+                        <Button disabled={undoing}
+                            onClick={() => again(missed.length ? missed.map(c => flashcards[c.index]) : given.filter(c => !gone.current.has(c.id)))}>
+                            {missed.length ? t("Practise the {{count}} you missed", { count: missed.length }) : t("Study again")}
                         </Button>
                         <Button variant="primary" onClick={onClose}>
                             {t("Done")}
@@ -305,15 +311,14 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                         </span>
                     )}
                     <span className="text-sm text-slate-500 dark:text-slate-400">
-                        {t("{{min}} of {{length}}", { min: Math.min(done + 1, total), length: total })}
+                        {t("{{min}} of {{length}}", { min: Math.max(1, queue.place - removed.length), length: total })}
                     </span>
                 </div>
             </div>
 
-            {/* Progress reflects cards actually reviewed, not the current card's
-                position — otherwise the bar reads as already-full before the
-                last card is rated. */}
-            <ProgressBar value={done} max={total} decorative />
+            {/* Every answer moves it, and it is full only when no card is left
+                to come back. */}
+            <ProgressBar value={queue.progress - removed.length} max={total} decorative />
 
             {/* Card. CONTENT, not a button, as in the review session: a
                 button's children are read as one name, the card's own audio
