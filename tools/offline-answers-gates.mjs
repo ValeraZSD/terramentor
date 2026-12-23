@@ -1086,12 +1086,16 @@ async function playRound(p, host) {
     await playRound(p, m.host);
     const first = p.kept()[0];
     check('the finished round is kept on this device', p.kept().length === 1 && first?.kind === 'drill', `${JSON.stringify(p.kept())} :: ${m.host.textContent.slice(0, 200)}`);
+    /** How often the topic's cards were told that an answer of it is saved, and so read their numbers again. */
+    const told = () => p.g.useStore.getState().feedSavedByNode[SPEC.nodeId] ?? 0;
+    check('...and no card of the topic is told that it is saved', told() === 0, `${told()}`);
     await p.comeBack();
     const resent = p.sent(DRILL);
     check('...and sent once the computer answers',
         resent.length === 1 && resent[0].body?.score === 2 && resent[0].body?.total === 2, resent.map(r => JSON.stringify(r.body)).join(' | ') || 'nothing sent');
     check('...with the round\'s own id, so it is written once',
         !!first?.body?.attemptId && resent[0]?.body?.attemptId === first.body.attemptId && resent[0]?.name === first.id, `${first?.body?.attemptId} vs ${resent[0]?.body?.attemptId}`);
+    check('...and the topic\'s cards are told, once', told() === 1, `${told()}`);
     p.close();
 }
 {
