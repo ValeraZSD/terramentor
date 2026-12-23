@@ -4096,7 +4096,7 @@
   "The model wrote no questions. Try again, ask for fewer questions, or pick another model in Settings → AI & Models.": "모델이 문제를 하나도 작성하지 않았어요. 다시 시도하거나, 문제 수를 줄이거나, 설정 → AI 및 모델에서 다른 모델을 선택해 주세요.",
   "The model wrote no topics for this short course.": "모델이 이 짧은 코스의 주제를 작성하지 않았어요.",
   "The model wrote too few topics for this short course.": "모델이 이 짧은 코스의 주제를 너무 적게 작성했어요.",
-  "The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to that server.": "여기에 연결한 모델은 레슨이나 대화에 필요한 텍스트를 받아요. '학습자 정보'에 쓴 내용도 포함돼요. 이 컴퓨터의 모델을 쓰면 그 텍스트는 이 컴퓨터에 남아요. 웹 검색은 주제와 질문에 있는 단어를 검색 사이트로 보내며, 끌 수 있어요. 동기화를 켜면 라이브러리가 동기화하는 서버에도 복사돼요.",
+  "The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to the server you sync with.": "여기에 연결한 모델은 레슨이나 대화에 필요한 텍스트를 받아요. '학습자 정보'에 쓴 내용도 포함돼요. 이 컴퓨터의 모델을 쓰면 그 텍스트는 이 컴퓨터에 남아요. 웹 검색은 주제와 질문에 있는 단어를 검색 사이트로 보내며, 끌 수 있어요. 동기화를 켜면 라이브러리가 동기화하는 서버에도 복사돼요.",
   "The models could not be listed.": "모델 목록을 가져오지 못했어요.",
   "The new section above it was not made, so this is not done either.": "그 위의 새 섹션이 만들어지지 않아서 이 작업도 완료되지 않았어요.",
   "The newest {{shown}} of {{total}}.": "{{total}}개 중 최신 {{shown}}개예요.",

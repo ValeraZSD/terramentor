@@ -4096,7 +4096,7 @@
   "The model wrote no questions. Try again, ask for fewer questions, or pick another model in Settings → AI & Models.": "模型一道题也没写出来。请重试、减少题目数量，或在“设置 → AI 与模型”中选择其他模型。",
   "The model wrote no topics for this short course.": "模型没有为这门短课程写出任何主题。",
   "The model wrote too few topics for this short course.": "模型为这门短课程写出的主题太少。",
-  "The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to that server.": "你在这里连接的模型会收到课程或聊天所需的文本，包括你在“关于你”中写的内容。使用这台电脑上的模型时，这些文本会留在这台电脑上。网络搜索会把你的主题和问题中的词语发送给搜索网站；你可以将其关闭。如果你开启同步，你的课程库也会复制到你同步的服务器上。",
+  "The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to the server you sync with.": "你在这里连接的模型会收到课程或聊天所需的文本，包括你在“关于你”中写的内容。使用这台电脑上的模型时，这些文本会留在这台电脑上。网络搜索会把你的主题和问题中的词语发送给搜索网站；你可以将其关闭。如果你开启同步，你的课程库也会复制到你同步的服务器上。",
   "The models could not be listed.": "无法列出模型。",
   "The new section above it was not made, so this is not done either.": "上面的新章节没有创建，所以这一步也不执行。",
   "The newest {{shown}} of {{total}}.": "共 {{total}} 条中最新的 {{shown}} 条。",
