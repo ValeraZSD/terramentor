@@ -261,9 +261,11 @@ console.log('\n--- the page and the store use them ---');
     check('no "Writing more lessons" or "That\'s everything" under a slot',
         /feedExhausted && feedCards\.length > 0 && wait\.slots\.size === 0/.test(view));
     const store = readFileSync(fileURLToPath(new URL('../src/store.ts', import.meta.url)), 'utf8');
-    check('both pages merge through the same slots, with the write states they bring, and keep those',
+    check('every page merges through the same slots, with the write states it brings, and keeps those',
         (store.match(/\.\.\.mergeFeedPage\(state, fresh, writes\)/g) || []).length === 2
-        && (store.match(/const writes = pulledLessonWrites\(res\.lessonWrites, state\.feedLessonWrites, retrySeq !== lessonRetrySeq\)/g) || []).length === 2
+        && (store.match(/const writes = pulledLessonWrites\(res\.lessonWrites, state\.feedLessonWrites, retrySeq !== lessonRetrySeq\)/g) || []).length === 3
+        // A computer that is back: over the cards that stay, not over all of them.
+        && /const page = mergeFeedPage\(\{ \.\.\.state, feedCards: stay \}, [^\n]+, writes\);[\s\S]{0,900}?feedLessonWrites: writes,/.test(store)
         && (store.match(/\.\.\.mergeFeedPage\(state, fresh, writes\),[\s\S]{0,900}?feedLessonWrites: writes,/g) || []).length === 2);
 }
 

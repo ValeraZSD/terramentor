@@ -168,8 +168,9 @@ const collect = db.transaction((project) => {
         SELECT 1 FROM nodes n JOIN flashcards f ON f.node_id = n.id JOIN review_log r ON r.card_id = f.id WHERE n.project_id = p.id) /* with deleted */ ORDER BY id`).pluck().all();
     // Every answer this library has, by the id its device gave it: which of
     // them this course has in it (src/offline/engine/counted.js). Of any
-    // course, for not every answer is kept with the topic it was about.
-    const counted = db.prepare(`SELECT attempt_id FROM answer_attempts WHERE created_at >= datetime('now', '-${ANSWER_NAMES_DAYS} days')
+    // course, for not every answer is kept with the topic it was about. Whole
+    // days: a day compares right with both shapes a time is kept in here.
+    const counted = db.prepare(`SELECT attempt_id FROM answer_attempts WHERE created_at >= date('now', '-${ANSWER_NAMES_DAYS} days')
         UNION ALL SELECT id FROM study_time_flushes`).pluck().all();
     return { version: COPY_VERSION, course, holds: holds(project), courses, library, tables, counted };
 });
