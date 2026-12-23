@@ -4,9 +4,14 @@
 
 A study app that runs as a single-user Express server on your own machine, stores everything in
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
-endpoint **you** configure, usually a hosted one under your own key. There is no Terramentor
-server and no account, so this project never receives your data. The model provider you choose
-receives what each request needs, under its own terms (see "What is NOT protected").
+endpoint **you** configure, usually a hosted one under your own key. The app you install on your
+computer needs no Terramentor server and no account, so this project never receives your data.
+The model provider you choose receives what each request needs, under its own terms (see "What is
+NOT protected").
+
+Everything below is about that app. The one for phones in `mobile/` works differently: it opens a
+Terramentor site that you sign in to, so your library is on that site, under that site's privacy
+policy. "The phone app" says how it signs in and what it keeps on the phone.
 
 That shapes the whole threat model. The security claim here is **architectural, not
 cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never receive
@@ -1341,6 +1346,34 @@ desktop app, or on an older Windows, the page shares a window through the browse
   session, from any program. When another program already holds that key, the strip shows none.
 - **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a
   window title or the words on a window. Nothing of the window is written to disk.
+
+## The phone app
+
+`mobile/` holds the app for Android and iPhone: the web client inside a native shell, built for one
+Terramentor site. You sign in to your account there, and the site keeps your library. The shell adds
+this on the phone:
+
+- **You sign in in the phone's browser, so the app never sees your password.** The app makes a secret
+  and sends the site its SHA-256. The site answers through the browser with a code, and gives a session
+  only for that code together with the secret (RFC 7636). The app ignores an answer that does not belong
+  to the sign-in it started, and an unfinished one ends after 30 minutes.
+- **No script of the page can read the session.** On Android it is a `Secure`, `HttpOnly` cookie of the
+  app's own web view; on iPhone it is in the keychain, for that phone alone. Android's backup is off for
+  everything the app holds.
+- **It talks over https only.** A release trusts the phone's own certificate authorities and no others,
+  and a link to another site opens in the phone's browser.
+- **What it keeps for the reminder and the widget is numbers:** when cards come due, and how many topics
+  your plan has for each of the next days. No card, question or topic title is among them. It also keeps
+  your account's e-mail address and id, the reminder's time, and a PDF you shared with it until you say
+  which course it is for. The page keeps on the phone what it keeps in any browser.
+- **Signing out ends the session on the site first, then erases all of that from the phone.** When the
+  site cannot be reached, the app says so and stays signed in, so no session is left behind that you
+  could not end from the phone.
+- **On Android the app takes a newer build of the client from its site only when it is signed** (ECDSA
+  with SHA-256) by a key the app was built with, and each file only when its SHA-256 is the one in the
+  signed list. The private key is on neither the site's server nor in this repository.
+- **No analytics and no crash reporting**, and no library that brings them: besides Capacitor, the
+  Android app uses only Google's AndroidX.
 
 ## The MCP server (an agent in another app)
 

@@ -3,8 +3,8 @@
 The web client inside a native shell, as in `mobile/android`: the app carries the built client and
 answers the page's own files itself; `/api` and `/site` go to the site it was built for.
 
-**Not built yet.** It was written without a Mac: `mobile/tools/ios-project.test.mjs` checks what a script
-can, and "The first time on a Mac" below lists the rest in the order to go through.
+`mobile/tools/ios-project.test.mjs` checks the project on any computer. The first build on a Mac goes
+through "The first time on a Mac" below, in that order.
 
 - `PhoneLogic/` decides: who answers a request, what the page may send, what is due, when a reminder
   comes, whether a file is a PDF, whether a sign-in is ours. A Swift package without UIKit, with the
@@ -96,7 +96,7 @@ Associated Domains Development on the iPhone; it then asks the site itself.
 
 ## The first time on a Mac
 
-1. `swift test`, then the unsigned build. Expect errors in the Swift code.
+1. `swift test`, then the unsigned build: that is the first time a compiler reads `App/`.
 2. The simulator, against a test site: does the first screen come up, and does a **POST** of the page
    arrive? The app sends a request on only when its `Origin` is the page's own (`OwnRequest.isPages`).
    If WebKit leaves the header out, every answer to a card is refused with 403.
