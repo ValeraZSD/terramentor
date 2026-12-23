@@ -845,16 +845,24 @@ export function createSyncDriver(deps) {
 
     function kept({ limit = 200 } = {}) {
         if (!syncIsOn(db)) return [];
-        return keptVersions(db, { limit }).map(k => {
+        const list = keptVersions(db, { limit });
+        const listed = new Set(list.map(k => k.id));
+        const out = [];
+        // The list grows while it is read: an item that says "restore that
+        // first" has that one listed, however old it is.
+        for (const k of list) {
             const restore = restoreState(db, k, restoreAsk());
-            return {
+            const first = restore === 'topic_first' ? topicWaitedFor(db, k) : null;
+            if (first && !listed.has(first.id)) { listed.add(first.id); list.push(first); }
+            out.push({
                 id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
                 title: titleOf(k.data) ?? titleOf(rowNow(k)), restore,
                 // Where the list says to copy the text by hand, it is all there.
                 fields: fieldsOf(k.data, { now: restore === 'ready' ? textNow(db, k) : {}, whole: COPIED_BY_HAND.has(restore) }),
-                ...(restore === 'topic_first' ? { topic: titleOf({ title: topicWaitedFor(db, k) }) } : {}),
-            };
-        });
+                ...(first ? { topic: titleOf(first.data) } : {}),
+            });
+        }
+        return out;
     }
 
     const restoreAsk = () => ({ now: now(), clockWrong: s.clockWarning, mayHold: restoreHooks.mayHold });
@@ -918,13 +926,13 @@ const COPIED_BY_HAND = new Set(['no_place', 'by_hand']);
 
 /**
  * The kept values a person may want back: what they wrote, and in `now` what
- * the course holds in its place. At most 2,000 characters each, a longer one
- * ending in "…", unless `whole`.
+ * the course holds in its place. A field with a `now` is whole, for the two may
+ * differ anywhere; others end in "…" after 2,000 characters, unless `whole`.
  */
 function fieldsOf(data, { now = {}, whole = false } = {}) {
     const cut = (v) => (!whole && v.length > 2000 ? `${v.slice(0, 2000)}…` : v);
     if (!data || typeof data !== 'object') return [];
     return WRITTEN_COLUMNS
         .filter(c => typeof data[c] === 'string' && data[c].trim())
-        .map(c => ({ column: c, text: cut(data[c]), ...(now[c] === undefined ? {} : { now: cut(now[c]) }) }));
+        .map(c => (now[c] === undefined ? { column: c, text: cut(data[c]) } : { column: c, text: data[c], now: now[c] }));
 }

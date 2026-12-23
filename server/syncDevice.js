@@ -357,8 +357,9 @@ function takeAnswers(ctx, batch, res, tally, now) {
                 // Removed for good there: the row goes here too, so the whole of it is
                 // kept (Restore makes it again from that), once, whatever lines it had.
                 // An edit time alone keeps nothing (`keepVersion`), so it replaces nothing.
+                // Only the same text: one kept when the row was removed before stays.
                 const whole = a.reason === 'gone' && wire.g !== 'edited' ? encodeByKey(ctx, wire.t, wire.k)?.v : null;
-                if (whole) cached(db, "DELETE FROM sync_kept WHERE tbl = ? AND row_key = ? AND reason = 'gone'").run(wire.t, wire.k);
+                if (whole) cached(db, "DELETE FROM sync_kept WHERE tbl = ? AND row_key = ? AND reason = 'gone' AND data = ?").run(wire.t, wire.k, JSON.stringify(whole));
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
                     detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: whole ?? wire.v,

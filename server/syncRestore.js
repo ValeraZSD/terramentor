@@ -15,7 +15,8 @@
 //   clock     this computer's clock is wrong: an edit dated by it would be
 //             refused or lose again;
 //   by_hand   the server refused this very text, so it would refuse it again,
-//             or it is text no editor here writes;
+//             it is text no editor here writes, its row was withdrawn by the
+//             app, or the entry does not say where its removed row stood;
 //   no_text   nothing a person wrote: a schedule, a place, a setting.
 //
 // Only text a person writes comes back, and only what the entry holds: a card's
@@ -39,6 +40,7 @@
 import { cached, readRow, wireContext, writeRow } from './syncWire.js';
 import { deviceId } from './syncChanges.js';
 import { ensureKept, isoOf, keepVersion } from './syncProtocol.js';
+import { CONTENT_TABLES } from './syncTables.js';
 import { sanitizeUrl } from './urlSafety.js';
 
 /** The reason of an entry a Restore made: the text it replaced. */
@@ -73,39 +75,64 @@ function textOf(table, data) {
     return checked.ok ? { ...out, url: checked.url } : null;
 }
 
-/** Whether a row is here to be edited (`live`), in Recently deleted, or neither. */
+/**
+ * Whether a row is here to be edited (`live`), can be put back from Recently
+ * deleted (`deleted`), was withdrawn by the app, which that list never offers
+ * (`withdrawn`), or is gone (`missing`).
+ */
 function whereIs(db, table, uuid) {
     const row = typeof uuid === 'string' ? cached(db, `SELECT * FROM "${table}" WHERE uuid = ? /* with deleted */`).get(uuid) : null;
-    return { row: row ?? null, at: !row ? 'missing' : row.deleted_at == null ? 'live' : 'deleted' };
+    return { row: row ?? null, at: !row ? 'missing' : row.deleted_at == null ? 'live' : canBePutBack(db, table, row) ? 'deleted' : 'withdrawn' };
 }
 
-/** A removed topic as the list holds it, or null. */
+/**
+ * Whether Recently deleted offers a deleted row, now or once what stands above
+ * it is back: the learner deleted it, or the row that took it along
+ * (server/softDelete.js `listDeleted`).
+ */
+function canBePutBack(db, table, row, seen = new Set()) {
+    if (seen.has(row.uuid)) return false;
+    seen.add(row.uuid);
+    let above;
+    if (row.deleted_by != null) {
+        const [by, uuid] = String(row.deleted_by).split(':');
+        if (!CONTENT_TABLES.includes(by) || !uuid) return false;
+        above = [by, cached(db, `SELECT * FROM "${by}" WHERE uuid = ? /* with deleted */`).get(uuid)];
+        if (above[1]?.deleted_at == null) return false;
+    } else {
+        const [t, id] = table === 'projects' ? [] : table !== 'nodes' ? ['nodes', row.node_id] : row.parent_id != null ? ['nodes', row.parent_id] : ['projects', row.project_id];
+        if (!t) return true;
+        above = [t, cached(db, `SELECT * FROM "${t}" WHERE id = ? /* with deleted */`).get(id)];
+        if (above[1]?.deleted_at == null) return true;
+    }
+    return canBePutBack(db, ...above, seen);
+}
+
+/** The newest entry of a removed topic, or null. */
 function topicOnList(db, uuid) {
-    const kept = cached(db, "SELECT data FROM sync_kept WHERE tbl = 'nodes' AND row_key = ? AND reason = 'gone' AND data IS NOT NULL").pluck().get(uuid ?? null);
-    return kept === undefined ? null : JSON.parse(kept);
+    const kept = cached(db, "SELECT * FROM sync_kept WHERE tbl = 'nodes' AND row_key = ? AND reason = 'gone' AND data IS NOT NULL ORDER BY id DESC LIMIT 1").get(uuid ?? null);
+    return kept ? { ...kept, data: JSON.parse(kept.data) } : null;
 }
 
-/** Whether the topic is on the list itself, with a place to go back to, now or after something else came back. */
-function topicCanComeBack(db, uuid, mayHold) {
-    const kept = topicOnList(db, uuid);
-    return kept !== null && ['ready', 'topic_first', 'deleted'].includes(madeAgain(db, 'nodes', uuid, kept, mayHold).state);
-}
+/** Whether a topic of the list has a place to go back to, now or after something else came back. */
+const canComeBack = (db, entry, ask) => entry !== null && ['ready', 'topic_first', 'deleted', 'clock'].includes(planOf(db, entry, ask).state);
 
 /**
  * Whether the removed section a topic stood in is on the list to come back
  * before it: restored first, the topic would stay at the top level. Not when
- * the sections above lead back to the topic, which would wait for ever.
+ * the sections above lead in a circle, which would wait for ever, nor when
+ * the section itself cannot come back.
  */
-function sectionComesFirst(db, key, data) {
+function sectionComesFirst(db, key, data, ask) {
     const above = topicOnList(db, data.parent_id);
-    if (!above || !isText(above.title) || above.project_id !== data.project_id) return false;
+    if (!above || above.data.project_id !== data.project_id) return false;
     const seen = new Set([key]);
-    for (let at = data.parent_id; at != null; at = topicOnList(db, at)?.parent_id) {
+    for (let at = data.parent_id; at != null; at = topicOnList(db, at)?.data.parent_id) {
         if (seen.has(at)) return false;
         seen.add(at);
         if (whereIs(db, 'nodes', at).at !== 'missing') break;
     }
-    return true;
+    return canComeBack(db, above, ask);
 }
 
 /** The text the entry's row holds now where it differs: what a Restore would replace. */
@@ -116,19 +143,22 @@ export function textNow(db, entry) {
     return Object.fromEntries(Object.keys(text).filter(c => isText(row[c]) && row[c] !== text[c]).map(c => [c, row[c]]));
 }
 
-/** The name of the topic an entry waits for (`topic_first`). */
+/** The entry of the topic an entry waits for (`topic_first`). */
 export const topicWaitedFor = (db, entry) =>
-    topicOnList(db, entry.tbl === 'nodes' ? entry.data?.parent_id : entry.data?.node_id)?.title ?? null;
+    topicOnList(db, entry.tbl === 'nodes' ? entry.data?.parent_id : entry.data?.node_id);
 
 /** The row an entry of a removed one makes again, or why it cannot. */
-function madeAgain(db, table, key, data, mayHold) {
+function madeAgain(db, table, key, data, ask) {
     const decl = MADE_AGAIN[table];
     if (!decl) return { state: 'no_place' };
     if (decl.needs.some(c => !isText(data[c]))) return { state: 'by_hand' };
-    const home = table === 'nodes' ? whereIs(db, 'projects', data.project_id) : whereIs(db, 'nodes', data.node_id);
+    // An entry of a few fields (what a Restore replaced) does not say where its row stood.
+    const homeKey = table === 'nodes' ? data.project_id : data.node_id;
+    if (homeKey == null) return { state: 'by_hand' };
+    const home = whereIs(db, table === 'nodes' ? 'projects' : 'nodes', homeKey);
     if (home.at !== 'live') {
         if (home.at === 'deleted') return { state: 'deleted' };
-        return { state: table !== 'nodes' && topicCanComeBack(db, data.node_id, mayHold) ? 'topic_first' : 'no_place' };
+        return { state: table !== 'nodes' && home.at === 'missing' && canComeBack(db, topicOnList(db, homeKey), ask) ? 'topic_first' : 'no_place' };
     }
     const values = Object.fromEntries(decl.keeps.filter(c => data[c] != null).map(c => [c, data[c]]));
     if (table === 'flashcards') return { state: 'ready', values };
@@ -140,28 +170,30 @@ function madeAgain(db, table, key, data, mayHold) {
     // a topic never goes under a note.
     const above = data.parent_id == null ? null : whereIs(db, 'nodes', data.parent_id);
     if (above?.at === 'deleted') return { state: 'deleted' };
-    if (above?.at === 'missing' && sectionComesFirst(db, key, data)) return { state: 'topic_first' };
+    if (above?.at === 'missing' && sectionComesFirst(db, key, data, ask)) return { state: 'topic_first' };
     const under = above?.at === 'live' && above.row.project_id === home.row.id
-        && (data.is_note || !above.row.is_note) && mayHold(above.row.id, data.is_note) ? above.row : null;
+        && (data.is_note || !above.row.is_note) && ask.mayHold(above.row.id, data.is_note) ? above.row : null;
     const position = cached(db, 'SELECT COALESCE(MAX(position), -1) + 1 FROM live_nodes WHERE project_id = ? AND parent_id IS ?').pluck().get(home.row.id, under?.id ?? null);
     return { state: 'ready', values: { ...values, parent_id: under?.uuid ?? null, position } };
 }
 
 /** What Restore would do with an entry now: `{ state }`, and for `ready` the values and the row they go into. */
-function planOf(db, entry, { now, clockWrong, mayHold }) {
+function planOf(db, entry, ask) {
+    const { now, clockWrong } = ask;
     const { tbl: table, row_key: key, reason, data } = entry;
     const text = textOf(table, data);
     if (text === null) return { state: 'by_hand' };
     if (!Object.keys(text).length) return { state: WRITTEN[table] || !hasWords(data) ? 'no_text' : 'by_hand' };
     const { row, at } = whereIs(db, table, key);
     if (at === 'deleted') return { state: 'deleted' };
+    if (at === 'withdrawn') return { state: 'by_hand' };
     let plan;
     if (at === 'live') {
         const values = Object.fromEntries(Object.entries(text).filter(([c, v]) => v !== (row[c] ?? '')));
         if (!Object.keys(values).length) return { state: 'same' };
         plan = { state: 'ready', row, values };
     } else {
-        plan = { row: null, ...madeAgain(db, table, key, data, mayHold) };
+        plan = { row: null, ...madeAgain(db, table, key, data, ask) };
     }
     if (!SENDS_AGAIN.has(reason)) return { state: 'by_hand' };
     if (plan.state !== 'ready') return plan;

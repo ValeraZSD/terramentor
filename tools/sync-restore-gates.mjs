@@ -322,6 +322,82 @@ console.log('--- removed for good on another device ---');
 }
 
 // ============================================================================
+console.log('--- an item is told the truth about what it waits for ---');
+{
+    // A big topic: its entry is older than the 200 newest, and every card waits for it.
+    const { c } = await pair();
+    ensureKept(c.db);
+    const course = val(c.db, 'SELECT uuid FROM projects'), id = (n) => `33333333-3333-4333-8333-${String(n).padStart(12, '0')}`;
+    const keep = (table, key, data) => keepVersion(c.db, { table, key, group: 'row', reason: 'gone', at: iso(), data });
+    keep('nodes', id(1), { project_id: course, title: 'Section', is_note: 0 });
+    keep('nodes', id(2), { project_id: course, parent_id: id(1), title: 'Big topic', is_note: 0 });
+    for (let i = 0; i < 205; i++) keep('flashcards', id(100 + i), { node_id: id(2), front: `Q${i}`, back: 'A' });
+    const l = c.list();
+    check('the topic 200 cards wait for is listed with them, and the section that one waits for', [l.length, l.filter(k => k.table === 'nodes').map(k => [k.title, k.restore])],
+        [202, [['Big topic', 'topic_first'], ['Section', 'ready']]]);
+}
+{
+    // This computer keeps an older text of a card made again elsewhere, edited here, and removed once more.
+    const { m, c } = await pair();
+    const card = get(c.db, 'SELECT uuid FROM flashcards').uuid, topic = val(c.db, 'SELECT uuid FROM nodes');
+    ensureKept(c.db);
+    keepVersion(c.db, { table: 'flashcards', key: card, group: 'row', reason: 'gone', at: iso(), data: { node_id: topic, front: 'What makes ATP?', back: 'my first words' } });
+    run(m.db, 'DELETE FROM flashcards');
+    run(c.db, "UPDATE flashcards SET back = 'my later words', review_count = 3");
+    await c.sync();
+    check('a row removed a second time does not take the text kept the first time', c.list().map(k => shown(k)?.back), ['my later words', 'my first words']);
+}
+{
+    // Recently deleted lists what the learner deleted, not what the app withdrew.
+    const { m, c, pid, nid } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    const { uuid } = get(c.db, 'SELECT uuid FROM nodes'), course = val(c.db, 'SELECT uuid FROM projects');
+    keepVersion(c.db, { table: 'nodes', key: '11111111-1111-4111-8111-111111111111', group: 'row', reason: 'gone', at: iso(), data: { project_id: course, parent_id: uuid, title: 'Made again', is_note: 0 } });
+    keepVersion(c.db, { table: 'flashcards', key: '22222222-2222-4222-8222-222222222222', group: 'row', reason: 'gone', at: iso(), data: { node_id: uuid, front: 'Q', back: 'A' } });
+    const states = () => Object.fromEntries(c.list().map(k => [k.title, k.restore]));
+    run(c.db, "UPDATE nodes SET deleted_at = ?, deleted_by = 'app' WHERE id = ?", iso(), nid);
+    check('withdrawn by the app: no item says to look in Recently deleted', states(), { 'Q': 'no_place', 'Made again': 'ready', 'Respiration': 'by_hand' });
+    const top = run(c.db, "INSERT INTO nodes (project_id, title, position, created_at, updated_at, deleted_at, deleted_by) VALUES (?, 'Section', 1, ?, ?, ?, 'app')", pid, iso(), iso(), iso()).lastInsertRowid;
+    run(c.db, 'UPDATE nodes SET parent_id = ?, deleted_by = ? WHERE id = ?', top, `nodes:${val(c.db, 'SELECT uuid FROM nodes WHERE id = ?', top)}`, nid);
+    check('…nor for a topic that went with a withdrawn section', states(), { 'Q': 'no_place', 'Made again': 'ready', 'Respiration': 'by_hand' });
+    run(c.db, 'UPDATE nodes SET deleted_by = NULL WHERE id = ?', nid);
+    check('…nor for one deleted by hand in a section withdrawn later', states(), { 'Q': 'no_place', 'Made again': 'ready', 'Respiration': 'by_hand' });
+    run(c.db, 'UPDATE nodes SET deleted_by = NULL WHERE id = ?', top);
+    check('…deleted by hand, both: it does', states(), { 'Q': 'deleted', 'Made again': 'deleted', 'Respiration': 'deleted' });
+}
+{
+    // The topic's own text cannot go back: nothing waits for it.
+    const { c } = await pair();
+    ensureKept(c.db);
+    const course = val(c.db, 'SELECT uuid FROM projects'), bad = '11111111-1111-4111-8111-111111111111';
+    const keep = (table, key, data) => keepVersion(c.db, { table, key, group: 'row', reason: 'gone', at: iso(), data });
+    keep('nodes', bad, { project_id: course, title: 'Bad' + String.fromCharCode(0) + 'title', is_note: 0 });
+    keep('nodes', '22222222-2222-4222-8222-222222222222', { project_id: course, parent_id: bad, title: 'Under it', is_note: 0 });
+    keep('flashcards', '33333333-3333-4333-8333-333333333333', { node_id: bad, front: 'Q', back: 'A' });
+    check('a topic that cannot come back holds up neither its card nor the topic under it', c.list().map(k => [k.table, k.restore]),
+        [['flashcards', 'no_place'], ['nodes', 'ready'], ['nodes', 'by_hand']]);
+}
+{
+    const { c } = await pair();
+    ensureKept(c.db);
+    const long = 'word '.repeat(1000).trim();
+    run(c.db, 'UPDATE nodes SET notes = ?', `${long} theirs`);
+    keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'row', reason: 'conflict', at: iso(), data: { notes: `${long} mine` } });
+    const [f] = c.list()[0].fields;
+    check('two long texts that differ at the end are shown whole, side by side', [f.text.endsWith(' mine'), f.now.endsWith(' theirs')], [true, true]);
+}
+{
+    // What a Restore replaced holds only the fields it changed, not where the row stood.
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { title: 'My title' }, { title: 'Their title' });
+    c.press(c.one('conflict'));
+    await c.sync();
+    run(m.db, 'DELETE FROM nodes');
+    await c.sync();
+    check('its topic removed later: copy it by hand, and no word that the course is gone', c.list().map(k => [k.reason, k.title, k.restore]), [['replaced', 'Their title', 'by_hand']]);
+}
+
+// ============================================================================
 console.log('--- in Recently deleted ---');
 {
     const { m, c } = await pair();
