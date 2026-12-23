@@ -276,13 +276,19 @@ section('seen once, and offered again if it is finished again');
     const server = createServer(createApp());
     server.listen(0, '127.0.0.1');
     await new Promise((ok) => server.once('listening', ok));
-    const add = (body) => fetch(`http://127.0.0.1:${server.address().port}/api/nodes`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project_id: again, ...body }),
+    const post = (path, body) => fetch(`http://127.0.0.1:${server.address().port}/api/nodes${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }).then(r => r.status);
+    const add = (body) => post('', { project_id: again, ...body });
     eq('a note is added', await add({ title: 'a note', is_note: 1 }), 200);
     check('a note is no new work', celebratedProjects().has(again));
     eq('a topic is added', await add({ title: 'the last one' }), 200);
     check('a new topic is', !celebratedProjects().has(again));
+    markCelebrated(again);
+    eq('a topic is put in a phase', await post(`/${a}/wrap`, { title: 'a phase' }), 200);
+    check('which is no new work', celebratedProjects().has(again));
+    eq('a topic is added under a studied one', await post(`/${a}/wrap`, { title: 'a section', add: 'deeper' }), 200);
+    check('which is', !celebratedProjects().has(again));
     server.closeAllConnections();
     server.close();
 }
