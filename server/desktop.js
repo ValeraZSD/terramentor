@@ -100,6 +100,10 @@ export const autostartLoaded = isDesktop() && launchTarget()
  */
 const startsAtLogin = () => !!(autostart.supported && existsSync(autostart.path));
 
+/** "Start when I sign in" as the settings page shows it: whether this install
+ *  can, and whether it does. It is that file, not a stored setting. */
+export const loginItemState = () => ({ supported: autostart.supported === true, on: startsAtLogin() });
+
 /** Write or remove that file. Windows needs PowerShell to make a .lnk (the
  *  shell's COM objects fill it in); removing one is an ordinary unlink on all
  *  three platforms.
