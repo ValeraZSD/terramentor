@@ -158,7 +158,8 @@ other limits.
     While connected, the server receives the library's
     changes (courses, cards, notes, progress and the library's own settings) and the stored files
     they use, and sends back the changes and files made on your other devices, plus the
-    account label and storage used shown on the Sync screen. The key and the address live in
+    account label, storage used and the names and last activity of the computers on the account,
+    shown on the Sync screen. The key and the address live in
     the credentials file (`server/secrets.js`), never in the library, and go only to that
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
@@ -442,7 +443,10 @@ other limits.
     only reached an app opened with `AUTH_ALLOW_OPEN_REMOTE` gets no code). The computer gets a
     32-byte key, of which the library stores only the SHA-256. The key opens the sync routes
     (`/api/sync/*`) and nothing else of the app, and only for the computer it was made for; there
-    it reads and writes the whole library and may replace it, after a backup is saved here. It is listed
+    it reads and writes the whole library and may replace it, after a backup is saved here. It also
+    reads the names of the computers that sync here and when each was last active, and it can end
+    only itself: removing another computer takes this library's own Settings, so a key from a stolen
+    laptop cannot cut your other computers off. It is listed
     with a Remove that ends it on its next request, and a changed password or **Sign out
     everywhere** ends it too. It does not run out when unused: a laptop back after half a year
     still holds its edits, so remove a computer you no longer have.
