@@ -217,6 +217,23 @@ console.log('\n--- FlashcardView: a deleted card takes no other card with it ---
     m.unmount();
 }
 
+console.log('\n--- FlashcardView: a card deleted in another window does not hold the run ---');
+{
+    reset();
+    const m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    respond = (id, data) => id === 2
+        ? Promise.reject(Object.assign(new Error('Flashcard not found'), { data: { error: 'Flashcard not found', messageKey: 'Flashcard not found' } }))
+        : saved(id, data);
+    await key(' '); await key('4');
+    await key(' '); await key('4');
+    await flush();
+    check('the run goes on to the next card and says why', text(doc.body).includes('Question 3') && toasts.some(t => t[1] === 'Flashcard deleted') && !toasts.some(t => t[0] === 'error'), `${text(doc.body).match(/Question \d/)?.[0]} ${JSON.stringify(toasts)}`);
+    await key(' '); await key('4');
+    check('and ends counting the two that were rated', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
+    m.unmount();
+}
+
 console.log('\n--- FlashcardView: a save in flight locks the ratings ---');
 {
     reset();

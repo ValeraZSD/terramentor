@@ -88,6 +88,18 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         { layer: 'session' },
     );
 
+    /** Go on past a card the server no longer has. The caller owns the list and its own bookkeeping. */
+    const passDeleted = (id: number) => {
+        onDelete(id);
+        setDeleted(n => n + 1);
+        queue.advance();
+        // Nothing before this can be stepped back to: the card is still in
+        // `flashcards` (indices must stay stable) but gone from the server, so
+        // walking back over it would offer to restore a row that is not there.
+        queue.clearHistory();
+        undoSnapshots.current = [];
+    };
+
     const handleRate = async (rating: ReviewRating) => {
         if (!currentCard || writing.current) return;
         // Decided at the press, not at the render: a card can fall due between
@@ -122,6 +134,14 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             undoSnapshots.current.push({ index: queue.index, snapshot });
             queue.advance(requeueAt(update));
         } catch (e: any) {
+            // Deleted in another window or on another device since this run
+            // opened: rating it again can never work, so the run goes on.
+            if (e?.data?.messageKey === 'Flashcard not found') {
+                unsent.current = null;
+                passDeleted(currentCard.id);
+                addToast('info', t("Flashcard deleted"));
+                return;
+            }
             // The computer is gone: the line under the header says so and the
             // ratings grey out until it answers. No toast per press.
             if (!(await lostWithServer(e))) addToast('error', t("Failed to update card"), e?.message);
@@ -368,20 +388,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     card={currentCard}
                     onClose={() => setEditing(false)}
                     onSaved={saved => setEdits(prev => ({ ...prev, [saved.id]: saved }))}
-                    onDeleted={id => {
-                        // The caller owns the list and its own bookkeeping; the
-                        // row is already gone from the server by now, so this
-                        // only tells it to stop counting the card.
-                        onDelete(id);
-                        setDeleted(n => n + 1);
-                        queue.advance();
-                        // Nothing before this can be stepped back to: the card
-                        // is still in `flashcards` (indices must stay stable)
-                        // but gone from the server, so walking back over it
-                        // would offer to restore a row that is not there.
-                        queue.clearHistory();
-                        undoSnapshots.current = [];
-                    }}
+                    onDeleted={passDeleted}
                 />
             )}
         </div>
