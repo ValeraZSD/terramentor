@@ -20,7 +20,10 @@
 //      without the picture never adds a card that asks nothing nor removes one;
 //   6. a card travels in sync with its covers;
 //   7. the page's own moves (src/utils/covers.ts): a cover stops at the
-//      picture's edge, an outline goes with its box, one picture is one row.
+//      picture's edge, an outline goes with its box, one picture is one row;
+//   8. a picture found in an archive (server/pictureSources.js, the archive
+//      stubbed): one of each drawing, its file through this server, its credit
+//      on every card, and no card from a picture whose licence is not free.
 
 import { mkdtempSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -323,6 +326,63 @@ section('the page: moving, stretching, listing');
         same('a picture is one row, where its first card stood', page.cardRows([c1, plain, other, c2]).map(r => [r.card.id, r.picture?.map(c => c.id) ?? null]), [[1, [1, 2]], [9, null], [3, [3]]]);
         same('a name is written on a cover only where it fits', [page.nameFits('Aorta', 60, 16), page.nameFits('Aorta', 30, 16), page.nameFits('Left common carotid', 60, 30), page.nameFits('Left common carotid', 60, 50), page.nameFits('', 60, 60)], [true, false, false, true, false]);
     }
+}
+
+// ---------------------------------------------------------------------------
+section('a picture found in the archive');
+{
+    const { setPhotoFetchForTest } = await import(`${B}topicPhotos.js`);
+    const { forgetFound, searchWords } = await import(`${B}pictureSources.js`);
+    const page = (index, title, licence = 'CC BY-SA 4.0', artist = 'A. Author') => ({
+        index, title: `File:${title}`,
+        imageinfo: [{
+            url: `https://upload.wikimedia.org/x/${index}.png`, thumburl: `https://upload.wikimedia.org/x/t${index}.png`, thumbwidth: 960, thumbheight: 720,
+            descriptionurl: `https://commons.wikimedia.org/wiki/File:${index}`, width: 1200, height: 900, size: 90000, mime: 'image/png',
+            extmetadata: {
+                LicenseShortName: { value: licence }, ...(artist ? { Artist: { value: artist } } : {}),
+                LicenseUrl: { value: 'https://creativecommons.org/licenses/by-sa/4.0' },
+            },
+        }],
+    });
+    const asked = [];
+    let answer = () => ({ query: { pages: [page(1, 'Heart diagram-de.png'), page(2, 'Heart diagram-en.png'), page(3, 'Heart model.png'), page(4, 'Heart poster.png', 'CC BY-NC 4.0')] } });
+    setPhotoFetchForTest(async (url) => {
+        asked.push(String(url));
+        return new URL(url).hostname === 'commons.wikimedia.org'
+            ? new Response(JSON.stringify(answer()), { headers: { 'content-type': 'application/json' } })
+            : new Response(picture(), { headers: { 'content-type': 'image/png' } });
+    });
+    const find = (words) => call('POST', '/api/covered-pictures/find', { nodeId: sectionNode, words });
+    const hits = await find('heart "labels" -x');
+    same('one drawing in two languages is shown once, in the course\'s; one that is not free is not shown', hits.body?.pictures?.map(p => p.name), ['Heart diagram-en', 'Heart model']);
+    ok('only the archive was asked, once', asked.length === 1 && new URL(asked[0]).searchParams.get('gsrsearch').startsWith('heart labels x '), asked);
+    same('search syntax is taken out of the words', [searchWords('incategory:Hearts  a|b'), searchWords('  ')], ['Hearts a b', '']);
+    const first = hits.body?.pictures?.[0];
+    const file = await fetch(`${base}/api/covered-pictures/found/${first?.id}`);
+    ok('its file comes through this server', file.status === 200 && file.headers.get('content-type') === 'image/png' && (await file.arrayBuffer()).byteLength > 0, file.status);
+    await fetch(`${base}/api/covered-pictures/found/${first?.id}`).then(r => r.arrayBuffer());
+    ok('…and is fetched from the archive once', asked.length === 2, asked);
+
+    const drawing = { shapes: [box(1, 0.1, 'Aorta'), box(2, 0.4, 'Atrium')], heading: 'Heart' };
+    const made = await send(topic, { ...drawing, credit: first?.credit });
+    const credits = (made.body?.cards ?? []).map(c => JSON.parse(one('SELECT media FROM flashcards WHERE id = ?', c.id).media)).map(m => m?.front?.[0]?.credit);
+    ok('every card made of it carries its author, licence and page', credits.length === 2 && credits.every(c => c?.author === 'A. Author' && c.licence === 'CC BY-SA 4.0' && c.sourceUrl === 'https://commons.wikimedia.org/wiki/File:2'), { made: made.status, credits });
+    const before = one('SELECT COUNT(*) AS n FROM flashcards').n;
+    const refused = await Promise.all([
+        { ...first?.credit, licence: 'CC BY-NC 4.0' }, { ...first?.credit, author: null }, { ...first?.credit, sourceUrl: 'https://example.com/a' },
+    ].map(credit => send(topic, { ...drawing, credit })));
+    same('a credit that is not free, names no author or no archive makes no card', [...refused.map(r => r.status), one('SELECT COUNT(*) AS n FROM flashcards').n], [400, 400, 400, before]);
+
+    same('no words is said plainly', (await find('  ')).status, 400);
+    answer = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
+    const busy = await find('heart');
+    ok('a busy archive says to try again', busy.status === 503 && /busy/.test(busy.body?.error), busy);
+    setPhotoFetchForTest(async () => { throw new Error('offline'); });
+    const off = await find('heart');
+    ok('no connection is said as such', off.status === 502 && /Could not reach/.test(off.body?.error), off);
+    forgetFound();
+    same('a picture no longer known asks for a new search', (await call('GET', `/api/covered-pictures/found/${first?.id}`)).status, 404);
+    setPhotoFetchForTest(null);
 }
 
 server.close();

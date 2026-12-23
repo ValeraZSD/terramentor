@@ -341,7 +341,8 @@ async function archiveRequest(url, { signal, read, stats, mayAsk }) {
             }
             if (read === 'json') {
                 const json = await readCappedJson(res, API_BODY_BYTES);
-                if (json?.error?.code === 'maxlag') return { busy: retryAfter, status: 'maxlag' };
+                // The search has a queue of its own and says so with a 200 when it is full.
+                if (json?.error?.code === 'maxlag' || json?.error?.code === 'cirrussearch-too-busy-error') return { busy: retryAfter, status: json.error.code };
                 if (json?.error) throw new Error(`the photo archive refused the search (${plainText(json.error.code, 40)})`);
                 return { json };
             }
@@ -364,12 +365,12 @@ async function archiveRequest(url, { signal, read, stats, mayAsk }) {
     throw new ArchiveBusy('the photo archive asked to slow down');
 }
 
-/** The archive's photos for one search, filtered; best search match first. */
-export async function searchCommons(search, { signal, stats, mayAsk }) {
+/** The archive's photos for one search, filtered; best search match first. `results` are asked for and at most `shown` come back. */
+export async function searchCommons(search, { signal, stats, mayAsk, results = SEARCH_RESULTS, shown = CANDIDATES_SHOWN }) {
     const url = new URL(COMMONS_API);
     const params = {
         action: 'query', format: 'json', formatversion: '2', maxlag: '5',
-        generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(SEARCH_RESULTS),
+        generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(results),
         prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: String(PHOTO_WIDTH),
         iiextmetadatafilter: 'LicenseShortName|License|LicenseUrl|Artist|Attribution|NonFree|Restrictions|ImageDescription|Categories',
         iiextmetadatalanguage: 'en',
@@ -377,7 +378,7 @@ export async function searchCommons(search, { signal, stats, mayAsk }) {
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     const { json } = await archiveRequest(url.toString(), { signal, read: 'json', stats, mayAsk });
     const pages = Array.isArray(json?.query?.pages) ? json.query.pages : [];
-    return pages.map(candidateOf).filter(Boolean).sort((a, b) => a.order - b.order).slice(0, CANDIDATES_SHOWN);
+    return pages.map(candidateOf).filter(Boolean).sort((a, b) => a.order - b.order).slice(0, shown);
 }
 
 /**
