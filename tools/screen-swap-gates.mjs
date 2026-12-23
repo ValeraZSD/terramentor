@@ -557,7 +557,21 @@ console.log('\n--- the app is wired to it ---');
         /return trackRead\(sendRequest<T>\(url, options\), options\?\.method, `\$\{BASE\}\$\{url\}`\)/.test(api) && /const BASE = '\/api'/.test(api));
     check('both placeholders of a screen still downloading say so, for the start to wait on',
         /RouteFallback = \(\) => <div [^>]*data-code-loading/.test(app) && /<Suspense fallback=\{pending \?\? <div [^>]*data-code-loading/.test(src('src/components/RouteChunk.tsx')));
-    check('the app starts hidden until its first screen is whole', /revealFirstScreen\(/.test(src('src/main.tsx')));
+    check('the app starts hidden until its first screen is whole, and the film of an update waits for that',
+        /finishUpdateMoment\(revealFirstScreen\(\{ covered: updateMomentShowing\(\) \}\)\)/.test(src('src/main.tsx')));
+    // The page after an update draws the film before the app's stylesheet is
+    // there to say which font its words are in.
+    const film = new JSDOM('<!doctype html><html style="font-family: Page Font"><body></body></html>', { url: 'http://app.test/', runScripts: 'outside-only', pretendToBeVisual: true });
+    film.window.matchMedia = () => ({ matches: true, addEventListener() { }, removeEventListener() { } });
+    film.window.eval(src('public/update-moment.js'));
+    film.window.terramentorMoment.start({ version: '2.0.0', from: '1.0.0', before: null, title: 'Installing', line: 'Your progress is safe.', simple: true });
+    const next = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'http://app.test/', runScripts: 'outside-only', pretendToBeVisual: true });
+    next.window.matchMedia = film.window.matchMedia;
+    for (const [k, v] of Object.entries(film.window.sessionStorage)) next.window.sessionStorage.setItem(k, v);
+    next.window.eval(src('public/update-moment.js'));
+    const box = next.window.document.querySelector('[data-update-moment]');
+    check('the film goes on in the font of the page it began on', /Page Font/.test(box?.style.fontFamily ?? ''), box ? box.style.fontFamily : 'no film');
+    film.window.close(); next.window.close();
     check('the feed being built carries the mark the film waits on', /data-feed-building/.test(src('src/components/feed/BuildingFeed.tsx')));
     const css = src('src/index.css');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);

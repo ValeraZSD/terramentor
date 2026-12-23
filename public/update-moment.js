@@ -449,7 +449,7 @@
     // --- the page half --------------------------------------------------------
 
     var root = document.documentElement;
-    var KEEP = ['v', 'version', 'from', 'before', 'started', 'at', 'phase', 'loads', 'title', 'line', 'dir', 'colors', 'dark', 'calm', 'simple'];
+    var KEEP = ['v', 'version', 'from', 'before', 'started', 'at', 'phase', 'loads', 'title', 'line', 'dir', 'font', 'colors', 'dark', 'calm', 'simple'];
     var box = null, words = null, title = null, line = null, action = null, canvas = null, still = null;
     /** The film on screen, and one built and waiting for a press. */
     var reel = null, spare = null, record = null, watch = null, leaving = null, ended = null, shut = null, sized = null;
@@ -526,7 +526,9 @@
         s.position = 'fixed'; s.top = s.right = s.bottom = s.left = '0';
         // One under the boot guard's own panel, over everything of the app's.
         s.zIndex = '2147483646'; s.overflow = 'hidden'; s.outline = 'none'; s.touchAction = 'none';
-        s.color = ink(); s.fontFamily = 'inherit';
+        s.color = ink();
+        // By name: the next page draws this before its stylesheet is there.
+        s.fontFamily = record.font || 'inherit';
 
         words = document.createElement('div');
         words.setAttribute('role', 'status');
@@ -730,7 +732,7 @@
             var now = look(o.simple);
             record = {
                 v: 1, version: o.version, from: o.from, before: o.before, started: Date.now(), at: 0, phase: 'installing', loads: 0,
-                title: o.title, line: o.line, dir: getComputedStyle(root).direction === 'rtl' ? 'rtl' : '',
+                title: o.title, line: o.line, dir: getComputedStyle(root).direction === 'rtl' ? 'rtl' : '', font: getComputedStyle(root).fontFamily,
                 dark: now.dark, calm: now.calm, colors: now.colors,
                 simple: now.simple,
             };
