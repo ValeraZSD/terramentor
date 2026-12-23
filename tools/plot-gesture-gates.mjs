@@ -690,6 +690,21 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await tab(await q(`return k.querySelectorAll('[role="radio"]')[0].getAttribute('aria-checked');`) === 'true' ? 1 : 0);
             heldPins.push((await page.evaluate(pins)).length);
             check(`...a tap on the handle keeps it, and choosing another question lets it go (${heldPins})`, heldPins.join() === '1,1,0');
+            // A finger takes the line by its knob alone: a tap brings the line to it.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"2^x"}],"xAxis":{"domain":[-1,5]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
+            const tapAt = async (fx, fy) => { const at = await page.evaluate(`(() => { const r = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { x: r.left + r.width * ${fx}, y: r.top + r.height * ${fy} }; })()`); await fingers('touchStart', [[at.x, at.y]]); await sleep(40); await fingers('touchEnd', []); await sleep(200); };
+            const moves = [];
+            await tab(0); await type('x', '1'); await tapAt(0.84, 0.95); moves.push(await box('x'));
+            await tapAt(0.5, 1.08); moves.push(await box('x'));
+            await type('x', '4'); await tapAt(0.77, 0.5); moves.push(await box('x'));
+            await tab(1); await tapAt(0.2, 0.3); moves.push(await box('y'));
+            await tab(3); await type('from', '0'); await type('to', '3');
+            await tapAt(0.34, 0.3); moves.push(await box('from'), await box('to'));
+            await tapAt(0.83, 0.95); moves.push(await box('from'), await box('to'));
+            check(`a tap on the graph brings the line there, the nearer of an area's two, and a tap on the scale moves nothing (${moves})`, moves[0] === '4' && moves[1] === '4' && Number(moves[2]) > 3.5 && Number(moves[2]) < 3.75 && Number(moves[3]) > 15 && Number(moves[3]) < 30 && moves.slice(4).join() === '1,3,1,4', JSON.stringify(moves));
+            await open('#' + encodeURIComponent('{"data":[{"fn":"(x-1)^2 - 1"}],"xAxis":{"domain":[-3,3]},"yAxis":{"domain":[-3,4]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
             // A finger on the box it has just typed in: the next number replaces the last.
             await tab(1);
             const boxTap = async () => {
@@ -735,10 +750,12 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`...a slope is rounded or whole by itself (${got})`, got === '≈ 0.3466 | 0');
             await tab(0); await type('x', '20');
             got = await signed('y');
-            check(`past the graph's edge the answer comes first, then that it is outside the view (${got})`, got.startsWith('y = 1,048,576 outside the view'));
+            const past = () => q(`return [...k.querySelectorAll('thead td')].map(d => d.textContent).filter(s => s.endsWith('outside the view')).length + ' at the box, ' + [...k.querySelectorAll('tbody td')].filter(d => d.textContent.includes('outside the view')).length + ' in the rows';`);
+            check(`an x past the graph's edge is said once, at its box, not beside the line y = 10 that is there to see (${got}; ${await past()})`, got === 'y = 1,048,576 | y = 10' && await past() === '1 at the box, 0 in the rows');
             await tab(2);
-            const steep = await q(`return k.querySelector('tbody td[data-ask="y"]').textContent;`);
-            check(`...Slope says so too (${steep})`, /1,048,576.*outside the view/.test(steep));
+            check(`...in Slope too (${await past()})`, await past() === '1 at the box, 0 in the rows');
+            await tab(0); await type('x', '4.99');
+            check(`...and an x on the graph says nothing at its box (${await past()})`, (await past()).startsWith('0 at the box'));
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"},{"fn":"2x+1"}],"xAxis":{"domain":[-4,4]}}'));
             await q(`k.querySelector('[data-readout="values"]').click();`); await tab(0); await type('x', '1');
             got = await signed('y'); await tab(1); await type('y', '5'); got += '; ' + await signed('x');

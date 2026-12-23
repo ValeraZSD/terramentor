@@ -82,6 +82,8 @@ export interface KeyPointLayer {
     named(): { x: number; y: number }[];
     /** Lets every pinned point go: a new question starts with a clear graph. */
     unpin(): void;
+    /** Told where a finger tapped the empty graph. */
+    onEmptyTap: (listener: ((clientX: number, clientY: number) => void) | null) => void;
 }
 
 /** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
@@ -105,7 +107,7 @@ const PINS_KEEP = 'plot-pins';
 export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, keep }: KeyPointLayerOptions): KeyPointLayer {
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
-    if (!svg || !canvas) return { detach: () => {}, setValuePoints: () => {}, named: () => [], unpin: () => {} };
+    if (!svg || !canvas) return { detach: () => {}, setValuePoints: () => {}, named: () => [], unpin: () => {}, onEmptyTap: () => {} };
 
     const layer = document.createElementNS(SVG_NS, 'g');
     layer.setAttribute('class', 'vb-keypoints');
@@ -493,6 +495,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         press = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
     };
     const onCancel = () => { press = null; };
+    let emptyTap: ((clientX: number, clientY: number) => void) | null = null;
     const onUp = (e: PointerEvent) => {
         const p = press;
         press = null;
@@ -507,10 +510,14 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         // A tap shows the points and pins the one tapped, or lets it go; on
         // the empty graph it lets them all go. A value's handle is not empty graph.
         visible = true;
-        const at = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX, true);
-        if (!at && !(e.target as Element).closest('.vb-readout-grips')) unpin();
+        // An asked value's dot is taken from close by only: a tap beside it moves its line.
+        const near = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX, true);
+        const at = near?.value && !isPinned(near) ? nearest(e.clientX, e.clientY, SNAP_MOUSE_PX, true) : near;
+        const empty = !at && !(e.target as Element).closest('.vb-readout-grips');
+        if (empty) unpin();
         active = at && togglePin(at) ? at : null;
         draw();
+        if (empty) emptyTap?.(e.clientX, e.clientY);
     };
     // A tap anywhere else puts the graph back as the lesson drew it.
     const onOutside = (e: PointerEvent) => {
@@ -657,5 +664,5 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         document.removeEventListener('focusout', onFocusOut);
         keyHost?.removeEventListener('keydown', onKey);
     };
-    return { detach, setValuePoints, named: () => points, unpin };
+    return { detach, setValuePoints, named: () => points, unpin, onEmptyTap: listener => { emptyTap = listener; } };
 }

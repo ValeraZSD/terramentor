@@ -284,7 +284,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     const points = attachKeyPoints({ stage, chart, data, evaluate, xLog: xAxis.type === 'log', palette: ctx.palette, keep: ctx.keep });
     let readouts: () => void;
     try {
-        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep, onDots: points.setValuePoints, namedPoints: points.named, unpin: points.unpin });
+        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep, onDots: points.setValuePoints, namedPoints: points.named, unpin: points.unpin, onEmptyTap: points.onEmptyTap });
     } catch (err) {
         points.detach();
         throw err;

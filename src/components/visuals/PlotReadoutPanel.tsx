@@ -295,7 +295,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             return curves.length > 1 && curves[i] ? `${curves[i].name ?? `y = ${curves[i].fn}`}, ${said}` : said;
         }).join('; ');
         const box = field === 'from' ? t('Area from x =') : field === 'to' ? t('Area to x =') : `${field} =`;
-        setHeard(`${box} ${asked.boxes[field]?.text ?? ''}: ${answers}`);
+        const past = table.querySelector('[data-past]')?.textContent;
+        setHeard(`${box} ${asked.boxes[field]?.text ?? ''}${past ? `, ${past}` : ''}: ${answers}`);
     }, [asked, question, curves, t]);
     const step = (field: ReadoutField, dir: 1 | -1) => {
         const v = read(field);
@@ -387,8 +388,11 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const range = (a: string, b: string) => spaced(fill(t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), ...NO_ESCAPE }), { start: <Num>{a}</Num>, end: <Num>{b}</Num> }));
     // Under the answer, on a line of its own: the number is what was asked.
     const outsideView = <>{' '}<span dir={i18n.dir()} className="block whitespace-nowrap text-sm font-normal text-muted">{t('outside the view')}</span></>;
-    /** Whether the graph shows the point at x with this y. */
-    const inView = (v: number) => askX && x >= view.x[0] && x <= view.x[1] && v >= view.y[0] && v <= view.y[1];
+    // An x past the graph's edge is said once, at its box: beside "y = 10" it
+    // read as if the line y = 10, there to see, were not on the graph.
+    const xPast = open && (question === 'y' || question === 'slope') && askX && (x < view.x[0] || x > view.x[1]);
+    /** Whether the graph's height takes in this y. */
+    const inView = (v: number) => xPast || (v >= view.y[0] && v <= view.y[1]);
     /** How far the curve goes, told apart from the level asked for, ≈ where rounded. */
     const shortText = (v: number) => {
         const exact = wholeValue(v, shortValue(v, y as number, ySpan, plain, view.yLog), view.yLog ? 0 : 1e-13 * ySpan, 1e-12);
@@ -500,7 +504,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             onFocus={e => e.currentTarget.select()}
             onBlur={e => leave(field, e.currentTarget)}
             invalid={wrong === field}
-            aria-describedby={wrong === field ? messageId : undefined}
+            aria-describedby={wrong === field || xPast ? messageId : undefined}
             // Large text on a small phone has no room for the longer box.
             width={wide || (fields.length === 1 && width >= 14 * rem) ? 'w-20' : 'w-14'}
         />
@@ -545,7 +549,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     }, [open]);
     const onToggle = () => { pressed.current = true; if (!open) controller.unpin(); toggle(); };
     // The headings stand level with the box they share a line with.
-    const headAt = boxesAbove ? 'align-bottom pb-2' : question === 'area' && !wide ? 'align-bottom pb-4 touch:pb-5' : 'align-middle pb-2';
+    const headAt = boxesAbove || xPast ? 'align-bottom pb-2' : question === 'area' && !wide ? 'align-bottom pb-4 touch:pb-5' : 'align-middle pb-2';
 
     // Many answers need the room beside a short formula, which the wider box
     // above it would hold: the box then stands over a column more.
@@ -601,7 +605,10 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                             {/* One cell holds the boxes, stacked or not: moved to another, they would lose the
                                 focus, and a phone its keyboard, on the letter that made an answer too long. */}
                             <tr>
-                                <td colSpan={boxesAbove ? across : 1 + over} className="p-0 pb-2 text-start">{asking}</td>
+                                <td colSpan={boxesAbove ? across : 1 + over} className="p-0 pb-2 text-start">
+                                    {asking}
+                                    {xPast && !wrong && <span id={messageId} data-past className="block pt-1 text-muted">{t('outside the view')}</span>}
+                                </td>
                                 {!boxesAbove && heads}
                             </tr>
                             {boxesAbove && <tr>{heads}</tr>}

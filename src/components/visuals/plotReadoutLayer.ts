@@ -68,9 +68,11 @@ export interface ReadoutLayerOptions {
     namedPoints?: () => { x: number; y: number }[];
     /** Lets the points pinned on the graph go. */
     unpin?: () => void;
+    /** Takes who is told where a finger tapped the empty graph. */
+    onEmptyTap?: (listener: ((clientX: number, clientY: number) => void) | null) => void;
 }
 
-export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots, namedPoints, unpin }: ReadoutLayerOptions): () => void {
+export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots, namedPoints, unpin, onEmptyTap }: ReadoutLayerOptions): () => void {
     const curves = keyCurves(data);
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
@@ -340,13 +342,39 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         const within = (v: number, d: number[]) => v >= Math.min(d[0], d[1]) && v <= Math.max(d[0], d[1]);
         return within(p.x, chart.meta.xScale.domain()) && within(p.y, chart.meta.yScale.domain());
     };
+    /** The value a line takes at this place along its axis: round, or a named point's own. */
+    const valueAt = (px: number, axis: 'x' | 'y') => {
+        const scale = scaleOf(axis), d = scale.domain();
+        return dragValue(px, scale, [Math.min(d[0], d[1]), Math.max(d[0], d[1])], (namedPoints?.() ?? []).filter(inView).map(p => p[axis]), isLog(scale)).value;
+    };
+    // A finger cannot take the line itself, only its knob: a tap on the graph
+    // brings the line there, of an area's two the nearer one.
+    onEmptyTap?.((clientX, clientY) => {
+        const m = canvas.getScreenCTM();
+        // An empty box has no line: a tap would move the other end of the area.
+        const whole = marks.guides.some(g => g.field === 'from' || g.field === 'to') ? 2 : 1;
+        if (!m || held || marks.guides.length < whole) return;
+        const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
+        const span = (axis: 'x' | 'y') => scaleOf(axis).domain().map(v => scaleOf(axis)(v)).sort((a, b) => a - b);
+        const within = (axis: 'x' | 'y') => { const [a, b] = span(axis); return p[axis] >= a && p[axis] <= b; };
+        // The numbers beside the axes are not the graph.
+        if (!within('x') || !within('y')) return;
+        const away = (g: ReadoutMarks['guides'][number]) => {
+            const [a, b] = span(g.axis), at = scaleOf(g.axis)(g.at);
+            // A log axis has no place for a value below zero: it waits at the edge.
+            return Math.abs(Math.min(b, Math.max(a, Number.isFinite(at) ? at : a)) - p[g.axis]);
+        };
+        const guide = marks.guides.reduce((a, b) => (away(b) < away(a) ? b : a));
+        const value = valueAt(p[guide.axis], guide.axis);
+        if (value === guide.at) return;
+        onDragStart?.(guide.field);
+        report(guide.field, value);
+    });
     const settleDrag = () => {
         if (!held?.moved) return;
         const { field, at, from } = held;
-        const axis = gripOf.get(field)?.axis ?? 'x', scale = scaleOf(axis);
-        const d = scale.domain();
-        const next = dragValue(at - from, scale, [Math.min(d[0], d[1]), Math.max(d[0], d[1])], (namedPoints?.() ?? []).filter(inView).map(p => p[axis]), isLog(scale));
-        if (marks.guides.find(g => g.field === field)?.at !== next.value) report(field, next.value);
+        const next = valueAt(at - from, gripOf.get(field)?.axis ?? 'x');
+        if (marks.guides.find(g => g.field === field)?.at !== next) report(field, next);
     };
     const letGo = () => {
         cancelAnimationFrame(frame);
