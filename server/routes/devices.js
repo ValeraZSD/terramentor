@@ -5,7 +5,7 @@
 // set, a code costs the password and a device key alone removes only itself.
 import { routeTable } from './routeTable.js';
 import { wrap } from './request.js';
-import { isAuthEnabled, isLocalRequest, ownerPresent, passwordThroughThrottle } from '../auth.js';
+import { isAuthEnabled, isLocalRequest, ownerPresent, passingStranger, passwordThroughThrottle } from '../auth.js';
 import { apiError, keyed } from '../clientError.js';
 import {
     createPairingOffer, listDevices, phoneAddress, removeDevice, servedHere, serveOnTailnet, setTailscaleTrust, tailscaleOwner,
@@ -37,11 +37,10 @@ app.get('/api/devices', wrap(async (req, res) => {
 // With no password, a code comes only from this computer or a device it already
 // let in. A machine reaching an app left open to the network
 // (AUTH_ALLOW_OPEN_REMOTE) gets none: the key of a device it paired would
-// outlast the opening.
-const noCodeForStrangers = (req) => !isAuthEnabled() && !isLocalRequest(req) && !req.remoteAccess;
+// outlast the opening (auth.js `passingStranger`).
 
 app.post('/api/devices/pair', wrap(async (req, res) => {
-    if (noCodeForStrangers(req)) {
+    if (passingStranger(req)) {
         return res.status(403).json(keyed('Only on the computer itself, or with the password'));
     }
     if (await passwordRefused(req, res)) return;
@@ -56,7 +55,7 @@ app.post('/api/devices/pair', wrap(async (req, res) => {
 app.post('/api/devices/tailscale/serve', wrap(async (req, res) => {
     // This changes the computer's own Tailscale setup, so a device let in
     // without the password (a paired phone) may not press it.
-    if (!ownerPresent(req) || noCodeForStrangers(req)) return res.status(403).json(keyed('Only on the computer itself, or with the password'));
+    if (!ownerPresent(req) || passingStranger(req)) return res.status(403).json(keyed('Only on the computer itself, or with the password'));
     if (await passwordRefused(req, res)) return;
     const served = await serveOnTailnet(req);
     if (!served.url) return res.json({ url: null, tailscale: true, failed: true, command: served.command, problem: served.problem });

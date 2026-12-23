@@ -360,6 +360,11 @@ eq(aiWrittenTag(JSON.stringify({ model: `${'m'.repeat(MODEL_MAX - 1)}:${'x'.repe
     addTopic.run(written, 'Model second', 1, STAMP);
     eq(await courseWriter(written), BY_GATE, 'the course page names the model when one of its topics is a model\'s');
     eq(await courseWriter(typed), null, 'a course typed by hand says nothing about AI on its page');
+    db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) SELECT id, 'reask', 1, 'null', '{}', 'skipped' FROM nodes WHERE project_id = ?`).run(typed);
+    eq(await courseWriter(typed), null, '...nor when a second question was tried for it and none was written');
+    const reworded = Number(db.prepare("INSERT INTO projects (name, description) VALUES ('Reworded', '')").run().lastInsertRowid);
+    feedRow(Number(addTopic.run(reworded, 'Typed, asked again', 0, null).lastInsertRowid), 'reask', '{}', { provider: 'ollama', model: 'other:70b' });
+    eq(await courseWriter(reworded), BY_OTHER, '...and names the model that wrote one');
     // A hand-typed outline the feed teaches: the lesson the learner reads is a model's.
     const taught = Number(db.prepare("INSERT INTO projects (name, description) VALUES ('Taught', '')").run().lastInsertRowid);
     feedRow(Number(addTopic.run(taught, 'Typed, taught by the feed', 0, null).lastInsertRowid), 'lesson', 'A lesson.', { partIndex: 1, provider: 'ollama', model: 'other:70b' });
@@ -503,12 +508,17 @@ globalThis.fetch = realFetchForDialog;
     const realFetch = globalThis.fetch;
     let release = null;
     const asked = [];
+    // Modules loaded earlier may still send requests of their own; only asks
+    // about this block's items are counted.
+    const isAsk = (url) => /\/item-reports\?refs=fi%3A/.test(String(url));
+    const unrelated = () => new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } });
     const answer = (url, model) => {
         const refs = new URL(url, 'http://localhost/').searchParams.get('refs').split(',');
         return new Response(JSON.stringify({ reports: [], written: Object.fromEntries(refs.map(r => [r, { model }])) }),
             { status: 200, headers: { 'Content-Type': 'application/json' } });
     };
     globalThis.fetch = async (url) => {
+        if (!isAsk(url)) return unrelated();
         asked.push(String(url));
         if (asked.length === 1) { await new Promise(r => { release = r; }); return answer(String(url), 'before-update'); }
         return answer(String(url), 'after-update');
@@ -543,6 +553,7 @@ globalThis.fetch = realFetchForDialog;
     let holdSecond = null;
     let call = 0;
     globalThis.fetch = async (url) => {
+        if (!isAsk(url)) return unrelated();
         call += 1;
         if (call === 1) return new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } });
         if (call === 2) { await new Promise(r => { holdSecond = r; }); return answer(String(url), 'before-update'); }

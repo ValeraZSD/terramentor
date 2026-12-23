@@ -7,6 +7,7 @@ import { DashboardSection } from '../dashboard/DashboardSection';
 import { useStore } from '../../store';
 import type { DeckData, DeckStage } from '../../types';
 import GlobalFlashcardReview from '../GlobalFlashcardReview';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import DeckBar from './DeckBar';
@@ -273,18 +274,19 @@ export default function CardsPanel({
                 <DashboardSection icon={Layers} title={t("Cards")}>
                     {owed > 0 ? (
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-                            <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+                            <div className="flex grow-[999] flex-wrap items-baseline gap-x-5 gap-y-2">
                                 <Count n={deck.dueReviews} label={t("to review")} tone="accent" small />
                                 <Count n={deck.newAvailable} label={t("new today")} tone="sky" small />
                             </div>
-                            <Button
-                                variant="neutral"
-                                className="ms-auto"
-                                onClick={() => setSession({ stage: null })}
-                                icon={<Play className="h-4 w-4" aria-hidden="true" />}
-                            >
-                                {t("Study {{fmt}} cards", { count: owed, fmt: fmt(owed) })}
-                            </Button>
+                            <ActionLine>
+                                <Button
+                                    variant="neutral"
+                                    onClick={() => setSession({ stage: null })}
+                                    icon={<Play className="h-4 w-4" aria-hidden="true" />}
+                                >
+                                    {t("Study {{fmt}} cards", { count: owed, fmt: fmt(owed) })}
+                                </Button>
+                            </ActionLine>
                         </div>
                     ) : nothingOwed}
                     <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-700">
@@ -318,22 +320,23 @@ export default function CardsPanel({
                         {/* The counts and the button that clears them share a
                             row, the button at its own width on the right. It
                             was a 582px bar across the card for an 180px label
-                            — a control is as wide as what it says. Narrow, the
-                            button wraps under the counts and stays right, where
-                            the thumb is. */}
+                            — a control is as wide as what it says. Where it
+                            does not fit beside them it goes under and fills
+                            that line (`ActionLine`). */}
                         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
-                            <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+                            <div className="flex grow-[999] flex-wrap items-baseline gap-x-6 gap-y-2">
                                 <Count n={deck.dueReviews} label={t("to review")} tone="accent" />
                                 <Count n={deck.newAvailable} label={t("new today")} tone="sky" />
                             </div>
-                            <Button
-                                variant="primary"
-                                className="ms-auto"
-                                onClick={() => setSession({ stage: null })}
-                                icon={<Play className="h-4 w-4" aria-hidden="true" />}
-                            >
-                                {t("Study {{fmt}} cards", { count: owed, fmt: fmt(owed) })}
-                            </Button>
+                            <ActionLine>
+                                <Button
+                                    variant="primary"
+                                    onClick={() => setSession({ stage: null })}
+                                    icon={<Play className="h-4 w-4" aria-hidden="true" />}
+                                >
+                                    {t("Study {{fmt}} cards", { count: owed, fmt: fmt(owed) })}
+                                </Button>
+                            </ActionLine>
                         </div>
                         {/* The limit is stated where its consequence is,
                             not buried in Settings: "20 new today" is only
