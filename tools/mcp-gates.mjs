@@ -1596,7 +1596,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         ok('an older app\'s text intervals are shown as they are', doc.querySelector('[data-focus="rate-good"]')?.textContent === 'Good7d', doc.querySelector('.rate')?.textContent);
         doc.querySelector('[data-focus="rate-good"]')?.click();
         await until(() => doc.querySelector('.outcome-title') && contexts().length > 0);
-        ok('an older app\'s last screen is drawn, with its count', /You reviewed 1 flashcards?/.test(doc.querySelector('.outcome')?.textContent ?? '') && !!doc.querySelector('[data-focus="anyway"]'), doc.body.textContent.slice(0, 200));
+        ok('an older app\'s last screen is drawn, with its count', /You reviewed 1 flashcards?/.test(doc.querySelector('.outcome')?.textContent ?? '') && (doc.querySelector('.outcome')?.textContent ?? '').includes('<10m') && !!doc.querySelector('[data-focus="anyway"]'), doc.body.textContent.slice(0, 200));
         ok('and the model is told how many cards were done', contexts().at(-1)?.params?.structuredContent?.reviewed === 1, JSON.stringify(contexts().at(-1)?.params));
     } finally {
         olderView.close();

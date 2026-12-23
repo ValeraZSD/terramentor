@@ -12,7 +12,7 @@ import ProgressBar from './ui/ProgressBar';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, requeueAt, isStaleUndo, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, requeueAt, isStaleUndo, isCardGone, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
 import { gapInWords } from '../utils/comesBack';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
@@ -136,7 +136,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         } catch (e: any) {
             // Deleted in another window or on another device since this run
             // opened: rating it again can never work, so the run goes on.
-            if (e?.data?.messageKey === 'Flashcard not found') {
+            if (isCardGone(e)) {
                 unsent.current = null;
                 passDeleted(currentCard.id);
                 addToast('info', t("Flashcard deleted"));
@@ -177,6 +177,12 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                 undoSnapshots.current.pop();
                 queue.forgetLast();
                 addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
+            } else if (isCardGone(e)) {
+                // Deleted elsewhere since it was rated: nothing to give back,
+                // and the step before it still undoes.
+                undoSnapshots.current.pop();
+                queue.forgetLast();
+                addToast('info', t("Flashcard deleted"));
             } else {
                 addToast('error', t("Couldn't undo that"), e?.message);
             }
