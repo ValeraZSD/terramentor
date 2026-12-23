@@ -307,7 +307,7 @@ try {
         t.s.pause();
         await wait(HOLD * 2);
         ok('a pause keeps the words and never plays the waiting answer', words(t) === 'L:It is green because' && t.sounds() === 0, words(t));
-        for (const [text, waits] of [['Kloppt dat?', false], ['光合作用。', false], ['क्या यह सही है।', false], ['هل هذا صحيح؟', false], ['He said "yes."', false], ['Well…', true], ['Omdat het blad,', true]]) {
+        for (const [text, waits] of [['Kloppt dat?', false], ['光合作用。', false], ['क्या यह सही है।', false], ['هل هذا صحيح؟', false], ['It means "green."', false], ['Well…', true], ['Omdat het blad,', true]]) {
             t = await half();
             heard(t.f, text); speaks(t.f, 'x');
             ok(`"${text}" ${waits ? 'is waited on' : 'is answered at once'}`, t.sounds() === (waits ? 0 : 1));

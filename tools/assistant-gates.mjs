@@ -624,15 +624,19 @@ section('the log reads like a page: the question goes up once, the answer never 
     // reason for the log to move on its own, and needs its own case here.
     // Focus that asks not to scroll (`focus({ preventScroll: true })`, after
     // a tapped answer) moves nothing, so it is the one use of the log's
-    // element left out.
-    const calls = (drawerSrc.match(/scroll\.(?:anchor|toTop|toBottom|toRow|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
+    // element left out, with the one that hands it to a size watcher: the bar
+    // under a talk grows, and what the watcher calls is the checked toBottom.
+    const watched = 'const log = scroll.ref.current;';
+    const calls = (drawerSrc.replace(watched, '').match(/scroll\.(?:anchor|toTop|toBottom|toRow|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
     check('only opening, the list, a new chat, a new question, a dropped one, a search result, a running talk and the reader\'s press move the log',
         JSON.stringify(calls) === JSON.stringify(['scroll.anchor', 'scroll.nextPage', 'scroll.release', 'scroll.retarget', 'scroll.toBottom', 'scroll.toBottom', 'scroll.toRow', 'scroll.toTop', 'scroll.toTop'])
+        && drawerSrc.split(watched).length === 2 && (drawerSrc.match(/\blog\.\w+/g) || []).length === 0
         && !/\.scrollTop\s*=|\.scrollTo\(|\.scrollBy\(|\.scrollIntoView\(/.test(drawerSrc), calls.join(', '));
     check('a running talk moves the log only while the reader is at its end',
         drawerSrc.includes('if (followTalkRef.current) scroll.toBottom();')
-        && drawerSrc.includes('if (talking) keepTalkInSight();')
-        && /onScroll=\{talking \? [\s\S]{0,200}followTalkRef\.current = el\.scrollHeight - el\.scrollTop - el\.clientHeight < TALK_FOLLOWS_PX/.test(drawerSrc));
+        && drawerSrc.includes('if (talkOnScreen) keepTalkInSight();')
+        && drawerSrc.includes('new ResizeObserver(keepTalkInSight)')
+        && /onScroll=\{talkOnScreen \? [\s\S]{0,200}followTalkRef\.current = el\.scrollHeight - el\.scrollTop - el\.clientHeight < TALK_FOLLOWS_PX/.test(drawerSrc));
     // A conversation cleared for another gives up the question sent here, or
     // the same words put back for another device's failed turn would move the
     // view. A question that merely left the list keeps them: a refused turn
