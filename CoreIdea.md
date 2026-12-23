@@ -3,7 +3,7 @@
 Terramentor plans a course in a subject you choose, teaches it, checks that you know it, and
 makes sure you remember it. An AI model you connect does the teaching; the app plans,
 checks and keeps the record. It is open source, and your library stays on your own machine unless
-you turn on sync: what a lesson or an answer needs goes to the model you connect, and every other
+you turn on sync. What a lesson or an answer needs goes to the model you connect, and every other
 connection the app can make is listed in `SECURITY.md`.
 
 ## Why it exists
@@ -82,4 +82,4 @@ number of days, and questions from fading topics come back as recall questions i
 ## In one sentence
 
 An open-source AI tutor that plans, teaches and checks what you learn, keeps it from fading, and
-keeps your library on your own machine.
+keeps your library on your own machine unless you turn on sync.

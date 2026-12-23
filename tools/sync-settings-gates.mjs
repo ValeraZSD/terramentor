@@ -213,6 +213,14 @@ if (bundle) {
         s.close();
     }
 
+    section('a default server that is not ours: the line does not say we run it');
+    {
+        const s = await show('sync', { [STATE]: { ...base, defaultMaster: 'https://sync.example.org' } });
+        check('it says whoever runs that server can read it', s.text().includes('Whoever runs sync.example.org can read the library you sync'), s.text());
+        check('…and not that we run it', !s.text().includes('We run'), s.text());
+        s.close();
+    }
+
     section('a server of one\'s own: the typed address is sent and named');
     {
         const routes = { [STATE]: { ...base }, 'POST /api/sync-client/connect': { refused: 'not_a_master' } };

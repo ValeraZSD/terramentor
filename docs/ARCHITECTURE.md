@@ -346,7 +346,8 @@ every page load.
 
 ## 9. Privacy and trust boundaries
 
-The product's central claim is that data stays on the machine, and the
+The product's central claim is that data stays on the machine unless you turn
+on sync, and the
 architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.md)):
 
 - The server binds `127.0.0.1` by default; remote access is expected to go
@@ -370,7 +371,9 @@ architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.m
   created, setting `creation_find_photos`, and when you press Look again; and for
   an assistant answer's photo lookup while the web lookups switch is on), the update
   check when you ask for one or turn the automatic check on, and on
-  the desktop app the update download when you press the update button. All
+  the desktop app the update download when you press the update button. With sync
+  on it is also the server you connected, which receives the library's changes and
+  files and can read them. All
   of it is visible in a packet capture; SECURITY.md enumerates it.
 - **The server never installs anything.** A desktop update is staged by the
   server (`server/appUpdate.js`, into `.update/` inside the app folder, every

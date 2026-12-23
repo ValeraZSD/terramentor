@@ -162,14 +162,14 @@ other limits.
     While connected, the server receives the library's changes (courses, cards, notes, answers,
     progress and the library's own settings, your About you text among them) and the stored files
     they use, what is still in Recently deleted included, and it can read all of it. Chats with
-    the assistant are not sent, nor are your "This is wrong" reports, though the marks they left
-    on questions and lessons are. The server sends back the changes and files made on your other
+    the assistant are not sent, nor are your "This is wrong" reports, though what they
+    changed in your questions, cards and lessons is. The server sends back the changes and files made on your other
     devices, plus the account label and storage used shown on the Sync screen. The key and the address live in
     the credentials file (`server/secrets.js`), never in the library, and go only to that
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
     followed. **Turn off** stops all of it at once and asks the server to drop this computer's
-    key; when the server cannot be reached then, the key stays listed there until it is
+    key; the copy already on the server stays there until it is deleted there; when the server cannot be reached then, the key stays listed there until it is
     removed on the server. Before a library is replaced by the other one, it is saved whole beside
     the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
@@ -948,7 +948,7 @@ would reach the network without you asking for something, so it is built to be c
   The same answer carries the release notes shown under "What's new", so reading them asks
   nothing more of the network. That includes the notes in your interface language: they are
   written once, while the release is built, and stored in the release itself, so your app
-  never contacts a translation service and your language is never sent anywhere. Building them
+  never contacts a translation service and the update check never sends your language. Building them
   sends the release's change titles (the same lines its release page shows) to Anthropic's API
   from the project's release workflow; nothing from any install is part of it.
 - **Turning it off stops it immediately**: the timer is cancelled, not merely ignored.
