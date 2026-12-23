@@ -49,6 +49,8 @@ const { window } = dom;
 const rec = { arcs: [], texts: [], segs: [], strokes: [], fills: [], rects: 0, calls: 0 };
 const ctxState = { globalAlpha: 1, lineWidth: 1 };
 let pathPts = [];
+/** The disc the current path is, where it is one: how big, and how much of the way round. */
+let disc = null;
 // The transform is tracked rather than ignored, because the replay's arrow is
 // drawn in its OWN space — translated to where it is and rotated to where it is
 // going. Dropping the transform recorded that arrow as a handful of lines
@@ -68,8 +70,8 @@ const ctx = new Proxy({
     canvas: null, globalAlpha: 1, font: '', textAlign: '', lineJoin: '', lineCap: '', lineWidth: 1,
     fillStyle: '', strokeStyle: '',
     setTransform() { tf = { x: 0, y: 0, cos: 1, sin: 0, k: 1 }; }, fillRect() { rec.rects++; }, clearRect() { },
-    beginPath() { this._path = {}; pathPts = []; },
-    arc(x, y, r) { const p = map(x, y); rec.arcs.push({ x: p.x, y: p.y, r, a: ctxState.globalAlpha }); },
+    beginPath() { this._path = {}; pathPts = []; disc = null; },
+    arc(x, y, r, from = 0, to = Math.PI * 2) { const p = map(x, y); disc = { x: p.x, y: p.y, r, sweep: Math.abs(to - from) }; rec.arcs.push({ x: p.x, y: p.y, r, a: ctxState.globalAlpha }); },
     moveTo(x, y) { pathPts.push({ ...map(x, y), move: true }); },
     lineTo(x, y) { pathPts.push({ ...map(x, y), move: false }); },
     // A curve is recorded as ONE segment, from where it starts to where it
@@ -89,8 +91,9 @@ const ctx = new Proxy({
     // globe's own frame throws. Recorded as arcs at their mean radius: what the
     // assertions ask of a cap is where it is and how big, and nothing here
     // measures its foreshortening.
-    ellipse(x, y, rx, ry) {
+    ellipse(x, y, rx, ry, _turn, from = 0, to = Math.PI * 2) {
         const p = map(x, y);
+        disc = { x: p.x, y: p.y, r: Math.sqrt(Math.abs(rx * ry)), sweep: Math.abs(to - from) };
         rec.arcs.push({ x: p.x, y: p.y, r: Math.sqrt(Math.abs(rx * ry)), a: ctxState.globalAlpha, frame: rec.rects });
     },
     clip() { clips++; },
@@ -105,7 +108,7 @@ const ctx = new Proxy({
         if (last && last.f === undefined) last.f = this.fillStyle;
         rec.fills.push({
             f: this.fillStyle, a: ctxState.globalAlpha, n: pathPts.length,
-            x0: pathPts[0]?.x, y0: pathPts[0]?.y, rule, clips,
+            x0: pathPts[0]?.x, y0: pathPts[0]?.y, rule, clips, disc,
         });
     },
     stroke() {
@@ -759,9 +762,24 @@ const traceable = [...courses].sort((a, b) => b.finished - a.finished)[0];
 const trace = globalThis.__coursePaths.traceCourse(atlas.regions, traceable.id);
 console.log(`  tracing "${traceable.name}": ${traceable.topics} topics, ${trace.journey.length} finished`);
 
-/** How many circles on the frame are filled as proven. */
+/** How many circles on the frame are filled as proven, all the way round and out
+ *  to the rim. Every circle is filled faintly first, and that is its whole size:
+ *  half of one, and one a replay is still filling, wear the same colour. */
 const PROVEN = globalThis.__proofColor(undefined, 'mastery', sheetProps.accent, true);
-const fullCircles = (snap) => snap.fills.filter(f => f.f === PROVEN && f.a > 0.5).length;
+const fullOnes = (snap) => snap.fills.filter((f, i) => {
+    const whole = snap.fills[i - 1]?.disc;
+    return f.f === PROVEN && f.a > 0.5 && f.disc && whole && f.disc.sweep > Math.PI * 2 - 1e-6
+        && Math.hypot(whole.x - f.disc.x, whole.y - f.disc.y) < 1e-6 && f.disc.r > whole.r * 0.99;
+});
+const fullCircles = (snap) => fullOnes(snap).length;
+const fullAt = (snap, p) => fullOnes(snap).some(f => Math.hypot(f.disc.x - p.x, f.disc.y - p.y) < 2.5);
+/** Is this point under a name? A name's lines share one middle, and its block is
+ *  as wide as the widest: a circle under it steps aside. */
+const underName = (snap, p) => snap.texts.some(t => {
+    const block = snap.texts.filter(o => Math.abs(o.x - t.x) < 0.01 && o.size === t.size && Math.abs(o.y - t.y) < t.size * 1.2);
+    const half = Math.max(...block.map(o => o.t.length)) * 6.2 / 2 + 3;
+    return Math.abs(p.x - t.x) < half + 6 && p.y > t.y - t.size - 6 && p.y < t.y + t.size * 0.31 + 6;
+});
 /** The walked route: every stroke in the page's ink. */
 const inkOf = (snap) => snap.strokes.filter(s => s.s === INK);
 const samePts = (a, b) => a.pts.length === b.pts.length
@@ -802,10 +820,11 @@ check('framing the course puts every step of the route on screen',
         `${bare} of ${seen} leg ends on screen are away from a dot`);
     // A picked course's countries are open from any distance, so each stop is
     // the topic's own circle, and one the walk has been to is a full one.
-    const full = fullCircles(framed);
+    const stops = inkOf(framed).flatMap(s => [s.pts[0], s.pts.at(-1)]);
+    const full = stops.filter(p => fullAt(framed, p)), unmarked = stops.filter(p => !fullAt(framed, p) && !underName(framed, p));
     check('…and each stop on it is a full circle, however far out the course is framed',
-        trace.journey.length > 1 && full >= new Set(trace.journey).size,
-        `${full} full circles for ${trace.journey.length} stops`);
+        full.length > stops.length / 2 && unmarked.length === 0,
+        `${full.length} of ${stops.length} leg ends on a full circle, ${unmarked.length} with neither a circle nor a name over them`);
 }
 {
     const land = landColours(framed);
@@ -960,6 +979,22 @@ check('the first instant of a step has gone almost nowhere',
 check('...and it is further along at every later instant',
     walked[1] > walked[0] && walked[2] > walked[1] && walked[3] >= walked[2],
     walked.map(v => v.toFixed(1)).join(' → '));
+{
+    // The last leg is flown like the others: the step clock is already at the
+    // end while the arrow is still on its way, and what it is flying to is not
+    // finished until it lands.
+    const end = trace.journey.length;
+    renderWith({ trace, journeyStep: end - 1 });
+    const before = flightFrame(FLOWN);
+    renderWith({ trace, journeyStep: end });
+    const leaving = flightFrame(0), midway = flightFrame(100), landed = flightFrame(FLOWN);
+    const lands = (snap) => landColours(snap).map(f => f.f).join(' ');
+    const stop = head(landed)?.pts.at(-1) ?? { x: -99, y: -99 };
+    const full = [before, leaving, midway, landed].map(snap => fullAt(snap, stop));
+    check('the last topic of a replay fills when the arrow lands on it, not when it sets off',
+        full.join() === 'false,false,false,true' && lands(leaving) === lands(before) && lands(landed) !== lands(before),
+        `full before, leaving, on the way, landed: ${full.join(', ')}; colours ${lands(leaving) === lands(before) ? 'kept' : 'changed'} on leaving`);
+}
 check('mid-flight the arrow is between the two topics, at neither',
     !!whole && walked[1] > 1 && walked[1] < away(whole) - 1 && walked[2] < away(whole) - 1,
     `${walked[1].toFixed(1)}, ${walked[2].toFixed(1)} of ${away(whole).toFixed(1)}px`);
@@ -1676,6 +1711,25 @@ console.log('\n--- the planet draws what shows ---');
     const outside = dots.filter(a => !inFrame(a, a.r + 1));
     check('zoomed in, every topic dot painted is on the frame', dots.length >= 3 && outside.length === 0,
         `${dots.length} dots painted, ${outside.length} off the frame at k ${k().toFixed(2)}`);
+
+    // A picked topic's city wears one light and one outline. A fresh copy of the
+    // atlas looks the card's topic up again for the pin and for the pointer,
+    // and two answers for one topic drew the city twice as strong.
+    const near4 = dots.filter(a => inFrame(a, -60)).sort((a, b) => Math.hypot(a.x - 450, a.y - 300) - Math.hypot(b.x - 450, b.y - 300))[0];
+    for (const type of ['pointermove', 'pointerdown', 'pointerup']) {
+        globalThis.__act(() => canvas4.dispatchEvent(new PointerEventPolyfill(type, { clientX: near4.x, clientY: near4.y, bubbles: true })));
+    }
+    flush(60);
+    // The outline is the only stroke this wide. One frame each: the one drawn when the regions arrive.
+    const outlines = (regions) => {
+        reset();
+        globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, regions })));
+        flush(1);
+        return snapshot().strokes.filter(s => s.w === 5).length;
+    };
+    const one = outlines(atlas.regions);
+    const two = outlines(atlas.regions.map(r => ({ ...r })));
+    check('a picked topic\'s city is outlined once, a fresh copy of the atlas or not', one === 1 && two === 1, `outlined ${one} times, then ${two}`);
     globalThis.__act(() => g.root.unmount());
     el4.remove();
 }

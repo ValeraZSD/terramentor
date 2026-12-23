@@ -1219,8 +1219,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             return known;
         };
         // A replay tells the course as it was: a topic it has not reached yet is
-        // not finished yet, and fills as the arrow comes in to land on it.
-        const replaying = !!tracing && !!flown && stepNow != null && stepNow < tracing.journey.length;
+        // not finished yet, and fills as the arrow comes in to land on it. The
+        // last one too: the step is at the end before the arrow is.
+        const replaying = !!tracing && !!flown && stepNow != null && flown.landed < tracing.journey.length;
         const stepAt = new Map<number, number>();
         if (replaying) tracing!.journey.forEach((id, i) => stepAt.set(id, i));
         const shareOf = (topic: AtlasTopic): number => {
@@ -1753,7 +1754,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             ctx.lineWidth = strong ? 2.5 : 1.5;
             for (const loop of land.loops) if (facesUs(loop)) strokeLine(loop);
         }
-        for (const hit of new Set([pinnedRef.current, hoverRef.current])) {
+        // Once, though a fresh copy of the atlas hands the two over as two objects.
+        const pin = pinnedRef.current, over = hoverRef.current;
+        for (const hit of [pin, over?.topic?.id === pin?.topic?.id ? null : over]) {
             if (!hit?.topic) continue;
             const land = terrain.territories.find(x => x.id === hit.region.id);
             const city = cityMap?.get(hit.region.id)?.cities.find(c => c.id === hit.topic!.id);
@@ -2206,6 +2209,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // its ring in the name's ink; the others keep a faint one.
         {
             type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
+            /** Every circle there is to see, named or not: no topic's name stands on one. */
+            const drawn: { id: number; x: number; y: number; r: number }[] = [];
             const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; said: boolean; claim?: LabelClaim }[] = [];
             for (const { p, v: cv } of visible) {
                 if (cv[2] < -0.02) continue;
@@ -2247,6 +2252,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     if (alpha <= 0.01) continue;
                     const shape = flat ? { rx: rr, ry: rr, rotation: 0 } : capEllipse([x1, vy, vz], rr / R, cx, cy, R);
                     if (shown) {
+                        if (alpha > 0.3) drawn.push({ id: topic.id, x: sx, y: sy, r: Math.max(shape.rx, shape.ry) });
                         const share = shareOf(topic);
                         // Half full is halved straight down the SCREEN, however the globe tilts the circle.
                         const upright = Math.atan2(Math.cos(shape.rotation) / shape.ry, Math.sin(shape.rotation) / shape.rx);
@@ -2297,7 +2303,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             for (const n of wanted) n.claim = claimOf(n);
             wanted.sort((a, b) => labelOrder(a.claim!, b.claim!));
             const fades = nameAlphaRef.current;
-            const drawn = wanted.flatMap(n => (n.ring && n.ring.a > 0.3 ? [{ id: n.topic.id, x: n.x, y: n.y, r: Math.max(n.ring.rx, n.ring.ry) }] : []));
             const onScreen = new Set<number>();
             const named: { ring: Ring; a: number }[] = [];
             for (const { topic, x, y, dot, ring, dotReach, said } of wanted) {
