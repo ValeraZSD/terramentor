@@ -44,7 +44,7 @@ export function webSearchEnabled() {
 }
 
 let timesTurnedOff = 0;
-/** The settings writer says the switch was turned off (server/routes/settings.js). */
+/** The settings writer says the switch was turned off (server/settingsWriter.js). */
 export function webSearchTurnedOff() { timesTurnedOff++; }
 
 /**
