@@ -169,8 +169,8 @@ other limits.
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
     followed. **Turn off** stops all of it at once and asks the server to drop this computer's
-    key; the copy already on the server stays there until it is deleted there; when the server cannot be reached then, the key stays listed there until it is
-    removed on the server. Before a library is replaced by the other one, it is saved whole beside
+    key. The copy already on the server stays until it is deleted there. If the server cannot be
+    reached at that moment, the key stays listed until it is removed on the server. Before a library is replaced by the other one, it is saved whole beside
     the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
