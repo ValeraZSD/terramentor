@@ -11,10 +11,6 @@
   "dark": 3,
   "tiny": 1
  },
- "src/components/AiModelBadge.tsx": {
-  "raw": 6,
-  "dark": 3
- },
  "src/components/AnkiImportModal.tsx": {
   "raw": 90,
   "dark": 49,
@@ -25,13 +21,12 @@
   "dark": 3
  },
  "src/components/AssistantDrawer.tsx": {
-  "raw": 65,
-  "dark": 38,
+  "raw": 63,
+  "dark": 37,
   "tiny": 1
  },
  "src/components/AssistantProposals.tsx": {
-  "raw": 235,
-  "dark": 126,
+  "raw": 1,
   "hex": 1
  },
  "src/components/AtlasView.tsx": {
@@ -256,10 +251,6 @@
  "src/components/SelectionExplain.tsx": {
   "raw": 20,
   "dark": 13
- },
- "src/components/SettingChangeChips.tsx": {
-  "raw": 6,
-  "dark": 3
  },
  "src/components/Sidebar.tsx": {
   "raw": 36,

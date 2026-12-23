@@ -152,6 +152,15 @@ ok('all three rows are the one ColorField',
         && accents.every((a) => named.get(a.name.toLowerCase()) === a.hex.toLowerCase()),
         `picker: ${accents?.map((a) => a.name.toLowerCase()).join(' · ')} | assistant: ${[...named.keys()].join(' · ')}`);
 
+    // The page tints the same way: "sky" here and Sky in Settings are one
+    // colour, or the block names a swatch the picker does not tick.
+    const tints = palette(FIELD, 'THEME_TINTS');
+    const tintBody = /const TINT_NAMES: Record<string, string> = \{([\s\S]*?)\n\};/.exec(table)?.[1] || '';
+    const tintNamed = [...tintBody.matchAll(/(\w+):\s*'(#[0-9a-fA-F]{6})'/g)].map((m) => `${m[1]} ${m[2]}`.toLowerCase());
+    ok('the assistant names every page tint the picker draws, at its hex',
+        tints && tintNamed.join() === tints.map((x) => `${x.name} ${x.hex}`.toLowerCase()).join(),
+        `picker: ${tints?.map((x) => `${x.name} ${x.hex}`).join(' · ')} | assistant: ${tintNamed.join(' · ')}`);
+
     // The prompt is the model's whole view of what it may ask for. A name the
     // validator accepts but the prompt never mentions is a setting the learner
     // can only reach by guessing; one the prompt offers and the validator

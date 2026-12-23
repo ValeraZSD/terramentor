@@ -5,6 +5,8 @@
 // list of conversations (server/chatConversations.js).
 import db from '../database.js';
 import * as tasks from '../tasks.js';
+import { readChatStamp } from '../ai.js';
+import { readSettingsBefore } from '../assistantSettings.js';
 import { runChatTurn, withActions } from '../chatTurn.js';
 import { buildPageContext } from '../pageContext.js';
 import { conversationTitle } from '../chatConversations.js';
@@ -138,15 +140,18 @@ app.get('/api/ai/conversations/:id/messages', (req, res) => {
         return res.status(404).json(keyed('Conversation not found'));
     }
     const messages = db.prepare(`
-        SELECT id, role, content, reasoning, actions, created_at
+        SELECT id, role, content, reasoning, actions, created_at, generated_by, asked_with, settings_before
         FROM chat_messages
         WHERE conversation_id = ?
         ORDER BY created_at, id
     `).all(id);
     const files = attachmentsByMessage(id);
     const photos = chatPhotosByMessage(id);
-    res.json(messages.map(m => ({
+    res.json(messages.map(({ generated_by, asked_with, settings_before, ...m }) => ({
         ...withActions(m),
+        answered_by: readChatStamp(generated_by),
+        asked_with: readChatStamp(asked_with),
+        settings_before: readSettingsBefore(settings_before),
         ...(files.has(m.id) ? { attachments: files.get(m.id) } : {}),
         ...(photos.has(m.id) ? { photos: photos.get(m.id) } : {}),
     })));

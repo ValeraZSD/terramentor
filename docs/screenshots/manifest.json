@@ -120,6 +120,7 @@
           "{{progressPercent}}% complete · middle-left"
         ],
         "topic-assistant": [
+          "AI features are turned off in Settings → AI & Models. · top-right",
           "AI features are turned off · bottom-right",
           "AI status: {{label}} · top-right",
           "Answer a question on this topic and the app starts an estimate. · bottom-centre",

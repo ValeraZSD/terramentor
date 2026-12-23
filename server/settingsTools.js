@@ -149,7 +149,7 @@ function connectionsText() {
     const saved = rows.map(r => `${Object.hasOwn(KIND_NAMES, r.kind) ? KIND_NAMES[r.kind] : 'a connection'}${modelName(r.model) ? ` (model ${modelName(r.model)})` : ''}`);
     return [
         saved.length ? `saved connections: ${saved.join('; ')}` : 'no connection saved',
-        `model in use: ${model || 'none chosen'}`,
+        `main model in use: ${model || 'none chosen'}`,
     ].join(' · ');
 }
 
@@ -160,7 +160,7 @@ function connectionsText() {
 function modelText() {
     const ai = getAISettings();
     return [
-        `model in use: ${modelName(ai.model ?? '') || 'none chosen'}`,
+        `main model in use: ${modelName(ai.model ?? '') || 'none chosen'}`,
         `runs on: ${ai.provider === 'openai' ? 'the connected AI service or server' : 'Ollama'}`,
         `reasoning level: ${modelName(ai.reasoningEffort) || 'the model\'s own'}`,
         `which host is preferred: ${modelName(ai.providerSort) || 'no preference'}`,
