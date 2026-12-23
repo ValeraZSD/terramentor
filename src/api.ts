@@ -930,6 +930,8 @@ export interface FoundPicture {
     /** The archive's name. */
     source: string;
     credit: PhotoCreditFields;
+    /** False when it only mentions the words that were searched for. */
+    close: boolean;
 }
 
 export const api = {

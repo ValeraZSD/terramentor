@@ -511,8 +511,24 @@ section('a picture found in the archive');
 
     asked.length = 0;
     answer = () => ({ query: { pages: [page(1, 'Heart model in Spanish.png'), page(2, 'Heart unlabeled.png'), page(3, 'Heart parts.png'), page(4, 'Heart beat.gif'), page(5, 'Spanish heart drawing-ru.png')] } });
-    same('labels nobody here can read, and pictures without any, come last', (await find('heart')).body?.pictures?.map(p => p.name), ['Heart parts', 'Heart model in Spanish', 'Spanish heart drawing-ru', 'Heart unlabeled', 'Heart beat']);
+    same('labels nobody here can read, and pictures without any, come last', (await find('heart')).body?.pictures?.map(p => p.name), ['Heart parts', 'Spanish heart drawing-ru', 'Heart model in Spanish', 'Heart unlabeled', 'Heart beat']);
     same('…unless the learner asked for them', (await find('unlabeled heart in Spanish')).body?.pictures?.map(p => p.name)[1], 'Heart unlabeled');
+    // The archive finds a word anywhere on a picture's page.
+    const about = (p, description, categories = '') => { Object.assign(p.imageinfo[0].extmetadata, { ImageDescription: { value: description }, Categories: { value: categories } }); return p; };
+    const said = async (words, pages) => { answer = () => ({ query: { pages } }); return (await find(words)).body?.pictures?.map(p => (p.close ? '' : '~') + p.name); };
+    same('a picture that has only a part of the words comes last, and is marked so', await said('integration by substitution', [
+        about(page(1, 'Satellite integration.png'), 'A clean room'), about(page(2, 'Weierstrass.png'), 'Integration with a substitution'), page(3, 'Pascal triangle.png'),
+    ]), ['Weierstrass', '~Satellite integration', '~Pascal triangle']);
+    same('…and is left out when enough others have them all', await said('The lungs', [page(1, 'Lungshan temple.png'), page(2, 'Lung, front.png'), page(3, 'Lungs, back.png'), about(page(4, 'Chest.png'), 'Both lungs'), page(5, 'Lungs of a dog.png')]),
+        ['Lung, front', 'Lungs, back', 'Lungs of a dog', 'Chest']);
+    same('a drawing goes before a photo, and before a sign for the thing', await said('heart', [page(1, 'Heart icon.svg'), page(2, 'Heart nebula.png'), page(3, 'Heart diagram.png')]), ['Heart diagram', 'Heart icon', 'Heart nebula']);
+    db.prepare('UPDATE projects SET name = ? WHERE id = (SELECT project_id FROM nodes WHERE id = ?)').run('Human anatomy', sectionNode);
+    same('a picture from the course\'s own field goes before one that is not', await said('eye', [page(1, 'Eye diagram.png'), about(page(2, 'Eye chart.png'), '', 'Human anatomy|Eyes')]), ['Eye chart', 'Eye diagram']);
+    same('accents and one or several make no other word', await said('Neurônes', [page(1, 'Muscle.png'), page(2, 'Neurone.png')]), ['Neurone', '~Muscle']);
+    same('a name in a script without spaces is found inside a longer one', await said('心臓', [page(1, '脳の図.png'), page(2, '人間の心臓の図.png')]), ['人間の心臓の図', '~脳の図']);
+    const { authorOf } = await import(`${B}topicPhotos.js`);
+    same('a script\'s empty value is nobody\'s name', [authorOf({ Artist: { value: 'undefined' } }), authorOf({ Artist: { value: 'Ann Null' } })], [null, 'Ann Null']);
+
     const byLookup = (titles, search) => () => (new URL(asked.at(-1)).searchParams.get('generator') === 'prefixsearch' ? { query: { pages: titles } } : search());
     const tooBusy = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
     asked.length = 0;

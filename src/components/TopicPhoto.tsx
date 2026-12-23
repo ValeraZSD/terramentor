@@ -24,6 +24,11 @@ import { cx } from './ui/vocabulary';
 
 const HASH = /^[a-f0-9]{64}$/;
 
+/** The archive a picture came from, by its page: its name, or its address. */
+function archiveName(source: string | undefined) {
+    const host = source ? new URL(source, 'https://commons.wikimedia.org').hostname.replace(/^www\./, '') : '';
+    return !host || host === 'commons.wikimedia.org' ? 'Wikimedia Commons' : host;
+}
 
 /**
  * The credit in the viewer: "Photo: Ann Lee" ("Drawing:" for a drawing), and
@@ -49,7 +54,7 @@ export function PhotoCredit({ photo, onPage = false }: { photo: PhotoCreditField
             <p>
                 {!photo.author && <>{drawing ? t("Drawing:") : t("Photo:")} </>}
                 {photo.licence && <><span className="whitespace-nowrap">{link(licence, photo.licence)}{' ·'}</span>{' '}</>}
-                {link(source, 'Wikimedia Commons')}
+                {link(source, archiveName(source))}
             </p>
         </>
     );
