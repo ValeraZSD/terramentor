@@ -557,6 +557,12 @@ function cardBase(f) {
     };
 }
 
+/** Cards there that are new or due now. */
+const cardsOwed = (where, ids) => db.prepare(`
+    SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+    WHERE ${where} AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
+`).get(...ids).c;
+
 /**
  * What the given projects hold, for saying why a stream came back empty.
  * `topics` are work leaves, `cards` every card, `open` the topics still to do,
@@ -581,10 +587,7 @@ function explainEmpty(projectIds) {
     const cards = db.prepare(
         `SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id IN (${marks}) AND ${NOT_PHOTO_CARD}`,
     ).get(...projectIds).c;
-    const cardsLeft = cards ? db.prepare(`
-        SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-        WHERE n.project_id IN (${marks}) AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
-    `).get(...projectIds).c : 0;
+    const cardsLeft = cards ? cardsOwed(`n.project_id IN (${marks})`, projectIds) : 0;
     return { topics, cards, open, openTaught, cardsLeft, building };
 }
 
@@ -1599,6 +1602,11 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     : "You're all caught up — nothing scheduled, no reviews due. Open a course to get ahead.",
             });
         }
+    }
+
+    // A topic whose cards all wait for tomorrow is not a topic without cards.
+    if (scoped && !items.length && !write && excludeKeys.size === 0 && focusIds.length && cardsOwed(`n.id IN (${focusIds.map(() => '?').join(',')})`, focusIds) > 0) {
+        items.push({ key: 'notice-today', kind: 'notice', message: "That's today's cards done — more come back tomorrow." });
     }
 
     // A block the page stopped before still opens a round when the next page

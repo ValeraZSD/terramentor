@@ -306,6 +306,7 @@ section('deleting the whole picture');
     const listed = async () => (await call('GET', '/api/deleted')).body.items.filter(i => i.table === 'flashcards' && ids.includes(i.id));
     const bin = await listed();
     ok('…to Recently deleted as one entry that says how many', bin.length === 1 && bin[0].cards === ids.length && ids.length > 1, bin);
+    ok('…and that has something to be told apart by', !!bin[0]?.title, bin);
     same('one of them brought back brings all of them', [(await call('POST', `/api/deleted/flashcards/${ids[1]}/restore`)).status, (await call('GET', `/api/covered-pictures/${ids[1]}`)).body.cards.map(c => c.id).sort(), (await listed()).length], [200, [...ids].sort(), 0]);
 
     // Two parts taken off in one save, the others moved after it.

@@ -168,7 +168,7 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
                 )}
                 {(flipped || review) && (name.trim()
                     ? <p dir={contentDirection(name)} className={cx(line, answer, !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}><CardText content={name} /></p>
-                    : <p lang={i18n.language} className={cx(line, 'text-secondary', !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}>{t("Shown on the picture")}</p>)}
+                    : <p lang={i18n.language} className={cx(line, 'text-secondary', !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}>{t("The answer is on the picture")}</p>)}
             </div>
             {failed ? (
                 <p role="status" className="flex items-center gap-2 rounded-lg bg-fill px-3 py-2 text-sm text-secondary">
