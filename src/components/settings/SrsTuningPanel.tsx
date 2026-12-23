@@ -186,10 +186,10 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
                             history, not a choice. Without this sentence the
                             count looks arbitrary — which is exactly how it
                             read. */}
-                        <p className="max-w-prose text-sm text-slate-500 dark:text-slate-400">
+                        <p className="max-w-prose text-sm text-muted">
                             {tr("Each row is a band the schedule was equally sure about, drawn once it has {{min}} reviews behind it. The bar is what you recalled; the notch is what it predicted.", { count: BIN_MIN_REVIEWS, min: num(BIN_MIN_REVIEWS) })}
                         </p>
-                        <div className="mt-2 grid grid-cols-[auto_1fr_auto] gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                        <div className="mt-2 grid grid-cols-[auto_1fr_auto] gap-x-3 gap-y-1 text-xs text-muted">
                             {/* The three columns are named once, at the top: without a
                                 header every row had to carry the words "predicted" and
                                 "recalled", and the bare count still read as "· 18".
@@ -226,7 +226,7 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
                                         >
                                             <span className="absolute inset-y-0 start-0 bg-accent/60" style={{ width: `${observed}%` }} />
                                             <span
-                                                className="absolute inset-y-0 w-0.5 -translate-x-1/2 rtl:translate-x-1/2 rounded-full bg-white ring-1 ring-slate-400/60 dark:bg-slate-300 dark:ring-0"
+                                                className="absolute inset-y-0 w-0.5 -translate-x-1/2 rtl:translate-x-1/2 rounded-full bg-on-accent ring-1 ring-control"
                                                 style={{ insetInlineStart: `${Math.min(99, Math.max(1, predicted))}%` }}
                                             />
                                         </span>

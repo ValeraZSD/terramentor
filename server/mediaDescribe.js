@@ -332,7 +332,7 @@ export async function startDescribeSweep(projectId = null) {
         running = null;
         return {
             started: false,
-            reason: 'No verified vision model is available. Set one under Settings → AI & Models → PDF math recovery, which this shares.',
+            reason: 'No verified vision model is available. Set one under Settings → AI & Models → Model jobs → PDF math recovery, which this shares.',
         };
     }
 

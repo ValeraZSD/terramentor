@@ -190,9 +190,15 @@ ok('and the bar rises with ui_scale rather than the row overflowing',
 {
     const src = code('src/components/ui/ColorField.tsx');
     ok('the chips grow, but between a floor and a ceiling',
-        /minmax\(\$\{touch \? CHIP_TOUCH_REM : CHIP_REM\}rem, 1fr\)/.test(src)
-        && /maxWidth:\s*`\$\{groupRem\(CHIP_MAX_REM\)\}rem`/.test(src),
+        /minmax\(\$\{chip\}rem, 1fr\)/.test(src)
+        && /maxWidth:\s*`\$\{groupRem\(Math\.max\(chip, CHIP_MAX_REM\)\)\}rem`/.test(src),
         'an unbounded 1fr column beside the field is the stripe again');
+    // The floor is the size a chip is DRAWN at: "Larger text and buttons" sets a
+    // least width of its own, and only ever raises it.
+    ok('and the floor is never under the chip the pointer asks for',
+        /useState\(touch \? CHIP_TOUCH_REM : CHIP_REM\)/.test(src)
+        && /Math\.max\(touch \? CHIP_TOUCH_REM : CHIP_REM,/.test(src),
+        'a measured floor may raise the constant, never lower it');
     ok('a grown chip is still a square',
         /beside \? 'w-full aspect-square'/.test(src),
         'width without height turns eight swatches into eight bricks');
@@ -205,7 +211,7 @@ ok('and the bar rises with ui_scale rather than the row overflowing',
         /shrink-0 basis-44/.test(src) && !/flex-1 basis-44/.test(src),
         'a growing value field is how the row ended before the card did');
     ok('…and the palette group carries a real floor, not just min-w-0',
-        /minWidth:\s*`\$\{groupRem\(touch \? CHIP_TOUCH_REM : CHIP_REM\)\}rem`/.test(src),
+        /minWidth:\s*`\$\{groupRem\(chip\)\}rem`/.test(src),
         'min-w-0 lets a flex child be squeezed under its own content');
     // The eyedropper stands with the value it sets, beside the field, in both
     // shapes. At the end of the palette, block-high, it read as a seventeenth chip.
