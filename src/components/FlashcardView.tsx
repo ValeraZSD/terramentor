@@ -21,6 +21,8 @@ import { dayLabel } from '../utils/locale';
 import { RATING_ORDER, RATING_STYLES } from './flashcards/ratingStyles';
 import { cx } from './ui/vocabulary';
 import { RatingButton } from './flashcards/RatingButton';
+import SessionAnswers from './flashcards/SessionAnswers';
+import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
 import { useConfirmPress } from '../hooks/useConfirmPress';
 import { useServerDown } from '../hooks/useServerDown';
 import { RateLaterNote } from './ConnectionLine';
@@ -38,7 +40,10 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     // card after it up one and skip the next.
     const [flashcards, setFlashcards] = useState(given);
     /** Deleted on the way: they stay in the run's list and are not counted as reviewed. */
-    const [deleted, setDeleted] = useState(0);
+    const [removed, setRemoved] = useState<number[]>([]);
+    /** Every answer given, for the counts and lists the run ends on. */
+    const [answers, setAnswers] = useState<SessionAnswer[]>([]);
+    const answer = (rating: ReviewRating, keptDate = false) => setAnswers(all => [...all, { id: all.length, index: queue.index, rating, keptDate }]);
     const { t } = useTranslation();
     const queue = useReviewQueue(flashcards.length);
     /**
@@ -75,7 +80,8 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     // closes, so the local override is what keeps the card on screen honest.
     const currentCard = stored ? { ...stored, ...(edits[stored.id] ?? {}) } : stored;
     // A topic's cards belong to the course open in the panel.
-    const retention = useProjectRetention(useStore(s => s.currentProjectId));
+    const projectId = useStore(s => s.currentProjectId);
+    const retention = useProjectRetention(projectId);
     const media = parseCardMedia(currentCard?.media);
     const confirmRate = useConfirmPress<ReviewRating>(`${currentCard?.id}:${queue.flipped}`);
     // A card not due yet offers two outcomes, not four: Hard, Good and Easy
@@ -98,7 +104,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
      */
     const dropCard = (...cards: number[]) => {
         for (const index of cards) onDelete(flashcards[index].id);
-        setDeleted(n => n + cards.length);
+        setRemoved(all => [...all, ...cards]);
         undoSnapshots.current = undoSnapshots.current.filter(s => !cards.includes(s.index));
         queue.drop(...cards);
     };
@@ -110,6 +116,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         // its "Knew it" is then a Good like any other.
         if (keepsItsDate(currentCard, rating)) {
             undoSnapshots.current.push({ index: queue.index, snapshot: null });
+            answer(rating, true);
             queue.advance(null);
             return;
         }
@@ -135,6 +142,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             // "all reviewed" over ratings that were never stored; the card
             // stays on screen to be rated again, as in the full session.
             undoSnapshots.current.push({ index: queue.index, snapshot });
+            answer(rating);
             queue.advance(requeueAt(update));
         } catch (e: any) {
             // Deleted in another window or on another device since this run
@@ -171,6 +179,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             // Popped after the write lands, so a failed restore leaves the step
             // on the stack and the screen honest.
             undoSnapshots.current.pop();
+            setAnswers(all => { const last = all.map(a => a.index).lastIndexOf(step.index); return all.filter((_, i) => i !== last); });
             queue.back();
         } catch (e: any) {
             const stays = whyRatingStays(e);
@@ -225,11 +234,12 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
 
     // The run's own cards: the caller's list can grow meanwhile, when more are being made.
     // One deleted on the way is counted neither as done nor in the number to do.
-    const total = flashcards.length - deleted;
-    const done = queue.reviewedCount - deleted;
+    const total = flashcards.length - removed.length;
+    const done = queue.reviewedCount - removed.length;
 
     if (queue.isComplete) {
         const reviewed = total;
+        const goods = answers.filter(a => a.rating === 'good' && !removed.includes(a.index));
         return (
             <div ref={runRef} className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
@@ -244,10 +254,14 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     {reviewed > 0 && (
                         <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
                     )}
+                    <div className="mt-6">
+                        <SessionAnswers answered={answeredCards(answers, removed)} cardAt={i => ({ ...flashcards[i], ...edits[flashcards[i].id] })}
+                            projectId={projectId ?? undefined} goodSays={goods.length && goods.every(a => a.keptDate) ? t("Knew it") : undefined} held={() => writing.current} />
+                    </div>
 
                     <div className="flex gap-3 mt-8 justify-center">
                         {/* An undo landing in the new run would open it on the old card. */}
-                        <Button disabled={undoing} onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
+                        <Button disabled={undoing} onClick={() => { setFlashcards(given); setRemoved([]); setAnswers([]); undoSnapshots.current = []; queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                         <Button variant="primary" onClick={onClose}>
