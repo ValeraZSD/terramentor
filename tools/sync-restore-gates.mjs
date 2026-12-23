@@ -348,6 +348,16 @@ console.log('--- an item is told the truth about what it waits for ---');
     check('a row removed a second time does not take the text kept the first time', c.list().map(k => shown(k)?.back), ['my later words', 'my first words']);
 }
 {
+    // Removed there, and reviewed here while the round that kept it is still pulling: kept a second time.
+    const { m, c } = await pair();
+    run(m.db, 'DELETE FROM flashcards');
+    run(c.db, "UPDATE flashcards SET back = 'my words'");
+    m.hook = (path) => { if (path === '/api/sync/pull') { m.hook = null; run(c.db, 'UPDATE flashcards SET review_count = review_count + 1, stability = 5, last_reviewed = ?', iso()); } return null; };
+    await c.sync();
+    await c.sync();
+    check('the same words are listed once, whatever else changed in the row between', [val(c.db, 'SELECT COUNT(*) FROM flashcards'), c.list().map(k => shown(k)?.back)], [0, ['my words']]);
+}
+{
     // Recently deleted lists what the learner deleted, not what the app withdrew.
     const { m, c, pid, nid } = await pair();
     await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });

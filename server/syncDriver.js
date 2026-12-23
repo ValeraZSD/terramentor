@@ -848,10 +848,11 @@ export function createSyncDriver(deps) {
         const list = keptVersions(db, { limit });
         const listed = new Set(list.map(k => k.id));
         const out = [];
+        const ask = { ...restoreAsk(), known: new Map() };
         // The list grows while it is read: an item that says "restore that
         // first" has that one listed, however old it is.
         for (const k of list) {
-            const restore = restoreState(db, k, restoreAsk());
+            const restore = restoreState(db, k, ask);
             const first = restore === 'topic_first' ? topicWaitedFor(db, k) : null;
             if (first && !listed.has(first.id)) { listed.add(first.id); list.push(first); }
             out.push({

@@ -52,6 +52,7 @@ import {
     CLOCK_WARN_MS, HELD_REASONS, LATER_REASONS, STAYS_GROUP, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
     sameValues,
 } from './syncProtocol.js';
+import { WRITTEN } from './syncRestore.js';
 
 const INBOX_SQL = `
   CREATE TABLE IF NOT EXISTS sync_inbox (
@@ -319,6 +320,14 @@ function refusedAbsent(ctx, { wire, local, sent }, a, tally, now) {
     });
 }
 
+/** Drop the entries a removed row has already that hold the same words as this one. */
+function forgetSameText(db, table, key, data) {
+    const columns = WRITTEN[table] ?? Object.keys(data);
+    for (const k of cached(db, "SELECT id, data FROM sync_kept WHERE tbl = ? AND row_key = ? AND reason = 'gone' AND data IS NOT NULL").all(table, key)) {
+        if (sameValues(JSON.parse(k.data), data, columns)) cached(db, 'DELETE FROM sync_kept WHERE id = ?').run(k.id);
+    }
+}
+
 /** Take one push's answers: clear what went, keep what lost, queue the master's rows. */
 function takeAnswers(ctx, batch, res, tally, now) {
     const db = ctx.db;
@@ -357,9 +366,9 @@ function takeAnswers(ctx, batch, res, tally, now) {
                 // Removed for good there: the row goes here too, so the whole of it is
                 // kept (Restore makes it again from that), once, whatever lines it had.
                 // An edit time alone keeps nothing (`keepVersion`), so it replaces nothing.
-                // Only the same text: one kept when the row was removed before stays.
+                // Only one of the same words: other text, kept when the row was removed before, stays.
                 const whole = a.reason === 'gone' && wire.g !== 'edited' ? encodeByKey(ctx, wire.t, wire.k)?.v : null;
-                if (whole) cached(db, "DELETE FROM sync_kept WHERE tbl = ? AND row_key = ? AND reason = 'gone' AND data = ?").run(wire.t, wire.k, JSON.stringify(whole));
+                if (whole) forgetSameText(db, wire.t, wire.k, whole);
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
                     detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: whole ?? wire.v,

@@ -47,7 +47,7 @@ import { sanitizeUrl } from './urlSafety.js';
 export const REPLACED = 'replaced';
 
 /** The text a person writes in each kind of row, by its editor. */
-const WRITTEN = Object.freeze({
+export const WRITTEN = Object.freeze({
     projects: ['name', 'description'],
     nodes: ['title', 'description', 'notes'],
     flashcards: ['front', 'back', 'extra', 'extra_front'],
@@ -114,8 +114,20 @@ function topicOnList(db, uuid) {
     return kept ? { ...kept, data: JSON.parse(kept.data) } : null;
 }
 
-/** Whether a topic of the list has a place to go back to, now or after something else came back. */
-const canComeBack = (db, entry, ask) => entry !== null && ['ready', 'topic_first', 'deleted', 'clock'].includes(planOf(db, entry, ask).state);
+/**
+ * Whether a topic of the list has a place to go back to, now or after something
+ * else came back. `ask.known` keeps the answers of one reading of the list, where
+ * hundreds of cards may wait for one topic.
+ */
+function canComeBack(db, entry, ask) {
+    if (entry === null) return false;
+    let can = ask.known?.get(entry.id);
+    if (can === undefined) {
+        can = ['ready', 'topic_first', 'deleted', 'clock'].includes(planOf(db, entry, ask).state);
+        ask.known?.set(entry.id, can);
+    }
+    return can;
+}
 
 /**
  * Whether the removed section a topic stood in is on the list to come back
@@ -213,7 +225,7 @@ const hasWords = (data) => WORDS.some(c => isText(data?.[c]));
  * What Restore can do with an entry of the list, for the screen to say before
  * the press. `entry`: a row of `keptVersions`.
  */
-export const restoreState = (db, entry, { now = Date.now(), clockWrong = false, mayHold = () => true } = {}) => planOf(db, entry, { now, clockWrong, mayHold }).state;
+export const restoreState = (db, entry, { now = Date.now(), clockWrong = false, mayHold = () => true, known } = {}) => planOf(db, entry, { now, clockWrong, mayHold, known }).state;
 
 /**
  * Put an entry's text back. All or nothing: the edit, the entry it makes of
