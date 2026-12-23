@@ -1397,7 +1397,7 @@ this on the phone:
   signed list. The private key belongs neither on the site's server nor in this repository.
 - **No analytics and no crash reporting**, and no library that brings them: the Android app is built from
   Capacitor, Google's AndroidX and the Kotlin libraries those two need, the iPhone app from Capacitor
-  alone.
+  alone. The Android app also opts out of the usage data that Android's own web view can send to Google.
 
 ## The MCP server (an agent in another app)
 

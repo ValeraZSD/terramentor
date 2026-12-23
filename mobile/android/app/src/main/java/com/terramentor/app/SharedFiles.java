@@ -3,6 +3,7 @@ package com.terramentor.app;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
@@ -21,9 +22,10 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The PDF another app shared, one at a time. The page reads it at /__app/shared/&lt;random&gt;, an
- * address that works for one request and never as a document: the bytes come from outside and share
- * the site's address.
+ * The PDF another app shared, one at a time, kept until the page has it or the account leaves: the phone
+ * may end the app before the learner has answered what it is for. The page reads it at
+ * /__app/shared/&lt;random&gt;, an address that works for one request and never as a document: the bytes come
+ * from outside and share the site's address.
  */
 final class SharedFiles {
 
@@ -50,6 +52,8 @@ final class SharedFiles {
     private final ContentResolver apps;
     private final String ownPackage;
     private final File folder;
+    /** The waiting file's id, name and size. */
+    private final SharedPreferences kept;
     private final SecureRandom random = new SecureRandom();
     private final Turns turns = new Turns();
 
@@ -60,15 +64,30 @@ final class SharedFiles {
     private String address;
 
     static synchronized SharedFiles of(Context context) {
-        if (only == null) only = new SharedFiles(context.getApplicationContext());
+        if (only == null) {
+            Context app = context.getApplicationContext();
+            only = new SharedFiles(app.getContentResolver(), app.getPackageName(), new File(app.getCacheDir(), "shared"), app.getSharedPreferences("shared", Context.MODE_PRIVATE));
+        }
         return only;
     }
 
-    private SharedFiles(Context context) {
-        apps = context.getContentResolver();
-        ownPackage = context.getPackageName();
-        folder = new File(context.getCacheDir(), "shared");
-        clear();
+    SharedFiles(ContentResolver apps, String ownPackage, File folder, SharedPreferences kept) {
+        this.apps = apps;
+        this.ownPackage = ownPackage;
+        this.folder = folder;
+        this.kept = kept;
+        String waiting = kept.getString("id", null);
+        // The phone may clear the cache of its own accord.
+        if (waiting != null && new File(folder, waiting).isFile()) {
+            id = waiting;
+            name = kept.getString("name", "");
+            size = kept.getLong("size", 0);
+        } else {
+            forget();
+        }
+        // What was copied half way.
+        File[] all = folder.listFiles();
+        if (all != null) for (File file : all) if (!file.getName().equals(id)) file.delete();
     }
 
     /** For {@link #take}. A copy that is still under way ends here. */
@@ -93,10 +112,7 @@ final class SharedFiles {
                     to.delete();
                     return false;
                 }
-                forget();
-                id = next;
-                name = called;
-                size = length;
+                keep(next, called, length);
                 return true;
             }
         } catch (SharedPdf.Refused | IOException e) {
@@ -105,20 +121,29 @@ final class SharedFiles {
         }
     }
 
+    /** The file is in the folder under its id. */
+    synchronized void keep(String id, String name, long size) {
+        forget();
+        this.id = id;
+        this.name = name;
+        this.size = size;
+        kept.edit().putString("id", id).putString("name", name).putLong("size", size).apply();
+    }
+
     private long copy(Uri from, File to, Turns.Turn turn) throws SharedPdf.Refused, IOException {
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("no folder");
-        boolean kept = false;
+        boolean whole = false;
         try (InputStream in = apps.openInputStream(from); OutputStream out = new FileOutputStream(to)) {
             if (in == null) throw new IOException("no stream");
             turn.reads(in);
             long length = SharedPdf.copy(in, out, SharedPdf.LARGEST);
-            kept = true;
+            whole = true;
             return length;
         } catch (RuntimeException e) {
             // The other app's provider may refuse or break in any way it likes.
             throw new IOException(e);
         } finally {
-            if (!kept) to.delete();
+            if (!whole) to.delete();
         }
     }
 
@@ -154,8 +179,7 @@ final class SharedFiles {
 
     synchronized void clear() {
         turns.stop();
-        id = null;
-        address = null;
+        forget();
         File[] left = folder.listFiles();
         if (left != null) for (File file : left) file.delete();
     }
@@ -164,6 +188,7 @@ final class SharedFiles {
         if (id != null) new File(folder, id).delete();
         id = null;
         address = null;
+        kept.edit().clear().apply();
     }
 
     /** Called for every path under /__app/. */

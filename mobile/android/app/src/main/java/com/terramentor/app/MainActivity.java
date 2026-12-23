@@ -78,6 +78,8 @@ public class MainActivity extends BridgeActivity {
     /** The page's address, for a start after the phone closed the app. */
     private String at;
     private boolean screenUp;
+    /** The camera, the phone's file picker or its save dialog is open for the page. */
+    private boolean pageWaits;
     /** Counts the pages, so that a clock of an earlier one stops. */
     private int pages;
     private Runnable afterPage;
@@ -287,6 +289,19 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        pageWaits = false;
+    }
+
+    @Override
+    public void startActivityForResult(Intent intent, int code, Bundle options) {
+        super.startActivityForResult(intent, code, options);
+        // A window without a result comes this way too, with a code below 0.
+        if (code >= 0) pageWaits = true;
+    }
+
+    @Override
     public void onStop() {
         super.onStop();
         STARTED.decrementAndGet();
@@ -470,9 +485,10 @@ public class MainActivity extends BridgeActivity {
     /**
      * The page loads itself again when nothing is lost by it, and gets the newer build then ({@link Builds#forPage}).
      * It is told when the app comes to the front: in the middle of reading, the place on the screen would be lost.
+     * Back from the camera or the file picker it is too early: what was chosen there comes to the page after that.
      */
     private void tellNewer() {
-        if (screenUp && builds.newer()) tell("tm:build");
+        if (screenUp && !pageWaits && builds.newer()) tell("tm:build");
     }
 
     private void tellSignInFailure() {
