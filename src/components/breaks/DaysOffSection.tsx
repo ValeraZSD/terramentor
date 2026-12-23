@@ -111,6 +111,8 @@ function NewDaysOff({ draft, today, onChange, onRemove, onRefused, onSave, disab
     }, [refusal, onRefused]);
     // What these dates do comes in under them, below the edge of a small dialog.
     const row = useRef<HTMLDivElement>(null);
+    // The button that opened this row is gone: the first date takes its focus.
+    useEffect(() => { row.current?.querySelector('input')?.focus(); }, []);
     const answered = seen != null || refusal != null;
     useEffect(() => { if (answered) scrollIntoViewWithin(row.current, { boundary: document.body }); }, [answered]);
     return (
@@ -123,7 +125,7 @@ function NewDaysOff({ draft, today, onChange, onRemove, onRefused, onSave, disab
             <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 <div className="min-w-0">
                     <label htmlFor={`${id}-first`} className="block text-xs text-muted mb-1">{t("First day")}</label>
-                    <TextInput id={`${id}-first`} type="date" autoFocus value={first} min={today} max={last || undefined} disabled={disabled} onChange={e => onChange({ first: e.target.value, last })} />
+                    <TextInput id={`${id}-first`} type="date" value={first} min={today} max={last || undefined} disabled={disabled} onChange={e => onChange({ first: e.target.value, last })} />
                 </div>
                 <div className="min-w-0">
                     <label htmlFor={`${id}-last`} className="block text-xs text-muted mb-1">{t("Last day")}</label>

@@ -80,6 +80,8 @@ export const UNSET = Object.freeze({
     // desktop.js, activityLog.js, updatePoll.js, version.js, routes/live.js
     desktop_keep_running: 'off', desktop_autostart_window: 'hidden', desktop_window_mode: 'maximized',
     activity_log_enabled: 'on', update_check: 'off', update_channel: 'stable', labs_screen_teacher: 'off', labs_screen_teacher_record: 'off',
+    // daysOff.js
+    days_off: 'none set',
     searxng_url: 'no address set', user_profile: 'nothing written yet',
 });
 /** The connection kinds (server/aiConnections.js CONNECTION_KINDS) by the name the page shows. */

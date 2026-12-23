@@ -288,6 +288,7 @@ export const NOT_INDEXED_KEYS = {
     onboarding_dismissed: 'a notice dismissed',
     celebrated_projects: 'a celebration shown once',
     placement_dismissed: 'a notice dismissed',
+    catch_up: 'how reviews that piled up are shared out, set on Today',
     photos_looked_for: 'photo runs done, bookkeeping',
     time_zone: 'taken from the page, never typed',
     deck_new_per_day: 'API only, no screen writes it',

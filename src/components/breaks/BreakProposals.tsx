@@ -20,12 +20,15 @@ export function BreakProposals({ breaks, catchUps }: { breaks: BreakProposal[]; 
     );
 }
 
-function Box({ icon, heading, title, detail, children, action, done, onAct, onUndo }: {
+function Box({ icon, heading, title, detail, children, action, done, settled = false, onAct, onUndo }: {
     icon: LucideIcon; heading: string; title: string; detail: string; children?: ReactNode;
-    /** The press, and what stands beside Undo once it is done. No action: only what it was. */
+    /** The press, and what stands beside Undo once it is done. No action: nothing to press. */
     action: string | null; done: string | null;
+    /** Nothing to do: it is like this already. */
+    settled?: boolean;
     onAct: () => Promise<boolean>; onUndo: () => Promise<boolean>;
 }) {
+    const { t } = useTranslation();
     const [busy, setBusy] = useState(false);
     const run = async (press: () => Promise<boolean>) => { setBusy(true); await press(); setBusy(false); };
     return (
@@ -37,9 +40,9 @@ function Box({ icon, heading, title, detail, children, action, done, onAct, onUn
                 </div>
                 {children}
             </div>
-            {(done || action) && (
-                <ActionFoot state={done ? <ActionState tone="done">{done}</ActionState> : null}>
-                    <ActionToggle done={!!done} busy={busy} icon={Check} label={action ?? ''} onDo={() => void run(onAct)} onUndo={() => void run(onUndo)} />
+            {(done || action || settled) && (
+                <ActionFoot state={done ? <ActionState tone="done">{done}</ActionState> : settled ? <ActionState>{t("Already like this")}</ActionState> : null}>
+                    {!settled && <ActionToggle done={!!done} busy={busy} icon={Check} label={action ?? ''} onDo={() => void run(onAct)} onUndo={() => void run(onUndo)} />}
                 </ActionFoot>
             )}
         </ActionBlock>
@@ -79,7 +82,7 @@ function CatchUpBox({ days }: { days: number }) {
         <Box icon={Layers} heading={t("How fast to catch up")}
             title={choice.days === 1 ? t("Catch up today") : t("Catch up in {{count}} days", { count: choice.days })}
             detail={choice.days === 1 ? t("{{count}} cards, all today", { count: choice.perDay }) : t("{{count}} cards a day until {{day}}", { count: choice.perDay, day: longDay(choice.until) })}
-            action={t("Set this pace")} done={before != null ? t("Pace set") : null}
+            action={t("Set this pace")} settled={before == null && plan.days === choice.days} done={before != null ? t("Pace set") : null}
             onAct={() => spread(days, plan.days)} onUndo={() => spread(before!, null)} />
     );
 }
