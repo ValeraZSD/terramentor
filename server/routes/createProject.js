@@ -340,6 +340,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         mirrorTask.update({
             percent: typeof data.overallProgress === 'number' ? data.overallProgress : undefined,
             message: typeof data.message === 'string' ? data.message : undefined,
+            messageKey: data.messageKey,
+            params: data.params,
             phase: typeof data.phase === 'string' ? data.phase : undefined,
             // The run's own estimate, so the dock shows the same "~x left" as
             // the creation view; null withdraws a stale one.
@@ -454,7 +456,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                     // line, and a cancel while waiting rejects like any abort.
                     releaseSlot = await creationSlots.acquire(abortController.signal, (position) => send({
                         phase: 'queued',
-                        message: `Waiting for another generation to finish (#${position})`,
+                        message: 'Waiting for another course to be written',
+                        messageKey: 'Waiting for another course to be written',
                         queuePosition: position,
                     }));
                     if (completed) { releaseSlot(); releaseSlot = null; return; }
@@ -900,8 +903,8 @@ app.post('/api/ai/create-project', (req, res) => {
 
         send({
             phase: 'summary',
-            message: 'Generating course summary…',
-            messageKey: 'Generating course summary…',
+            message: 'Writing the course summary…',
+            messageKey: 'Writing the course summary…',
         });
 
         try {

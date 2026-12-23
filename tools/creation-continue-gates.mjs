@@ -631,8 +631,8 @@ const causeSrc = (await esbuild.build({
 const { plainCause, retryMayHelp } = await import(`data:text/javascript;base64,${Buffer.from(causeSrc).toString('base64')}`);
 // The message the reviewers saw: the stub's own 400, as the chat client words it.
 const tooLong = { message: 'Chat request to http://127.0.0.1:50205/v1 failed (400): {"error":{"message":"This model\'s maximum context length was exceeded."}}', httpStatus: 400 };
-ok('a context-length 400 is named in words, not left raw', /context window/.test(plainCause(tooLong)?.messageKey || ''), JSON.stringify(plainCause(tooLong)));
-ok('…and a 500 in other words is the same cause', /context window/.test(plainCause({ message: 'the request exceeds the available context size', httpStatus: 500 })?.messageKey || ''));
+ok('a context-length 400 is named in words, not left raw', /longer than the model can read/.test(plainCause(tooLong)?.messageKey || ''), JSON.stringify(plainCause(tooLong)));
+ok('…and a 500 in other words is the same cause', /longer than the model can read/.test(plainCause({ message: 'the request exceeds the available context size', httpStatus: 500 })?.messageKey || ''));
 ok('…and leads with Set up AI: the same request again fails the same way', !retryMayHelp(tooLong) && !retryMayHelp({ message: 'prompt is too long', httpStatus: 500 }));
 ok('a 503 while the model loads still leads with Try again', retryMayHelp({ message: 'model server is loading', httpStatus: 503 }));
 ok('an unrelated 400 is left to its raw text', plainCause({ message: 'failed (400): invalid temperature', httpStatus: 400 }) === null);

@@ -57,14 +57,14 @@
             if (tool === 'review_undo' && view.undone === true && state.told && !view.done) {
                 state.told = false;
                 tellModel(`The learner took back their last rating and is reviewing again: ${view.rated} rating${view.rated === 1 ? '' : 's'} so far, `
-                    + `${view.reviewed} of ${view.total} cards done.`,
-                { rated: view.rated, reviewed: view.reviewed, total: view.total, done: false });
+                    + `${view.finished} of ${view.total} cards done.`,
+                { rated: view.rated, reviewed: view.finished, total: view.total, done: false });
             }
             if (view.done && !state.told) {
                 state.told = true;
                 tellModel(`The learner finished the card review: ${view.rated} rating${view.rated === 1 ? '' : 's'}, `
-                    + `${view.reviewed} of ${view.total} cards done${view.waiting ? `, ${view.waiting.count} still being learned` : ''}. Terramentor scheduled each card.`,
-                { rated: view.rated, reviewed: view.reviewed, total: view.total });
+                    + `${view.finished} of ${view.total} cards done${view.waiting ? `, ${view.waiting.count} still being learned` : ''}. Terramentor scheduled each card.`,
+                { rated: view.rated, reviewed: view.finished, total: view.total });
             }
         } catch (err) {
             state.notice = String((err && err.message) || err);
@@ -133,10 +133,21 @@
                     h('div', { class: 'ratings' }, RATINGS.map(([key, label], i) => h('button', {
                         type: 'button', class: `button rating rating-${key}`, 'data-focus': `rate-${key}`, disabled: state.busy,
                         title: `${t(label)} (${i + 1})`, onClick: () => rate(key),
-                    }, h('span', {}, t(label)), h('span', { class: 'hint' }, (v.intervals && v.intervals[key]) || '')))))
+                    }, h('span', {}, t(label)), h('span', { class: 'hint' }, v.intervals && v.intervals[key] ? gapInWords(v.intervals[key]) : '')))))
                 : h('footer', { class: 'actions single' },
                     h('button', { type: 'button', class: 'button primary wide', 'data-focus': 'reveal', disabled: state.busy, title: `${t('Reveal answer')} (Space)`, onClick: reveal }, t('Reveal answer'))),
         ];
+    }
+
+    /** The view's language for Intl, in the Western digits every {{count}} uses (Persian would bring its own). */
+    const intlTag = () => `${document.documentElement.lang || 'en'}-u-nu-latn`;
+
+    /** "2 months" under a rating, "in 9 minutes" in a sentence: the app's own words (src/utils/comesBack.ts), in the view's language. */
+    function gapInWords({ n, unit }) {
+        return new Intl.NumberFormat(intlTag(), { style: 'unit', unit: unit.slice(0, -1), unitDisplay: 'long' }).format(n);
+    }
+    function comesBackIn({ n, unit }) {
+        return new Intl.RelativeTimeFormat(intlTag(), { numeric: 'always' }).format(n, unit);
     }
 
     function doneScreen(v) {
@@ -149,10 +160,10 @@
             h('section', { class: 'outcome is-pass', tabindex: -1, 'data-autofocus': '' },
                 h('span', { class: 'outcome-mark', 'aria-hidden': 'true' }, icon('check')),
                 h('div', {},
-                    h('h2', { class: 'outcome-title' }, t('Session Complete!')),
+                    h('h2', { class: 'outcome-title' }, t('Session complete')),
                     // Cards finished, not ratings: a card rated Again comes back and is rated twice.
-                    h('p', {}, t('You reviewed {{count}} flashcards', { count: v.reviewed })),
-                    v.waiting ? h('p', { class: 'muted' }, t('{{count}} cards are still being learned and come back {{readyIn}}.', { count: v.waiting.count, readyIn: v.waiting.readyIn })) : null)),
+                    v.finished > 0 ? h('p', {}, t('You reviewed {{count}} flashcards', { count: v.finished })) : null,
+                    v.waiting ? h('p', { class: 'muted' }, t('{{count}} cards are still being learned and come back {{readyIn}}.', { count: v.waiting.count, readyIn: comesBackIn(v.waiting.readyIn) })) : null)),
             v.waiting
                 ? h('footer', { class: 'actions single' },
                     h('button', { type: 'button', class: 'button', 'data-focus': 'anyway', disabled: state.busy, onClick: () => { state.told = false; run('review_next', { anyway: true }); } }, t('Show them now anyway', { count: v.waiting.count })))
@@ -167,7 +178,7 @@
                 if (state.notice) { const n = state.notice; state.notice = ''; return showError(n); }
                 return mount(h('p', { class: 'muted loading' }, t('Loading…')));
             case 'empty':
-                return mount(h('header', { class: 'head' }, h('p', { class: 'eyebrow' }, t('Flashcard Review')), h('h1', { class: 'title', tabindex: -1, 'data-autofocus': '' }, t('No Cards Due'))),
+                return mount(h('header', { class: 'head' }, h('p', { class: 'eyebrow' }, t('Flashcard Review')), h('h1', { class: 'title', tabindex: -1, 'data-autofocus': '' }, t('No cards due'))),
                     h('p', { class: 'muted' }, state.message || ''));
             case 'message':
                 return mount(h('header', { class: 'head' }, h('p', { class: 'eyebrow' }, t('Flashcard Review'))), h('p', { class: 'notice', tabindex: -1, 'data-autofocus': '' }, state.message || ''));

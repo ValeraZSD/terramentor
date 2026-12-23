@@ -33,7 +33,6 @@ import 'katex/dist/katex.min.css';
 // A copied selection gives each formula's TeX, not KaTeX's glyphs.
 import '../utils/copyTex';
 import { useTranslation } from 'react-i18next';
-import { useNumberFormat } from '../hooks/useNumberFormat';
 import { Button } from './ui/Button';
 import { isInertOwnAddress, isSameOrigin, planLink } from '../utils/sameOrigin';
 import { splitSourcesTail } from '../utils/citations';
@@ -58,7 +57,7 @@ const pendingKindOf = (language: string): string | null => getVisualKind(languag
 function splitPendingVisual(
     content: string,
     streaming: boolean,
-): { body: string; pending: { kind: string; language: string; chars: number } | null } {
+): { body: string; pending: { kind: string; language: string } | null } {
     if (!streaming) return { body: content, pending: null };
     const fences = content.match(/```/g);
     if (!fences || fences.length % 2 === 0) return { body: content, pending: null };
@@ -70,16 +69,12 @@ function splitPendingVisual(
     const kind = pendingKindOf(language);
     if (!kind) return { body: content, pending: null }; // ordinary code — let it stream
 
-    // Spec chars streamed so far (everything past the ```language line) — the
-    // live ticker that shows the model is still emitting the visual.
-    const chars = afterFence.slice(language.length).replace(/^\r?\n/, '').length;
-    return { body: content.slice(0, openIdx).replace(/\s+$/, ''), pending: { kind, language, chars } };
+    return { body: content.slice(0, openIdx).replace(/\s+$/, ''), pending: { kind, language } };
 }
 
 /** Header-only placeholder shown while a visual block is still streaming in. */
-const PendingVisual = memo(({ kind, language, chars }: { kind: string; language: string; chars: number }) => {
+const PendingVisual = memo(({ kind, language }: { kind: string; language: string }) => {
     const { t, i18n } = useTranslation();
-    const num = useNumberFormat();
     const english = PENDING_KIND_LABELS[kind] ?? kind;
     const label = t(english);
     // English writes the kind mid-sentence in lower case; a translation keeps its own.
@@ -95,7 +90,7 @@ const PendingVisual = memo(({ kind, language, chars }: { kind: string; language:
             </div>
             <div className="flex items-center gap-2 px-4 py-6 text-sm text-slate-500 dark:text-slate-400 justify-center">
                 <Loader2 size={14} className="animate-spin" />
-                {t("Generating {{label}}…", { label: inSentence })}{' '}{chars > 0 && <span className="tabular-nums text-slate-500 dark:text-slate-300">{t("{{chars}} chars", { count: chars, chars: num(chars) })}</span>}
+                {t("Generating {{label}}…", { label: inSentence })}
             </div>
         </div>
     );
@@ -561,7 +556,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
     );
     // A card still arriving cuts the answer where it opens, so nothing after
     // it can be pending too.
-    const pending = compared.pending ? { kind: 'compare', language: 'compare', chars: compared.pending.chars } : pendingVisual;
+    const pending = compared.pending ? { kind: 'compare', language: 'compare' } : pendingVisual;
 
     return (
         <StreamingContext.Provider value={streaming}>
@@ -581,7 +576,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
                             >
                                 {body}
                             </ReactMarkdown>
-                            {pending && <PendingVisual kind={pending.kind} language={pending.language} chars={pending.chars} />}
+                            {pending && <PendingVisual kind={pending.kind} language={pending.language} />}
                             {sources.length > 0 && <SourceList sources={sources} />}
                         </div>
                        </VisualOriginContext.Provider>

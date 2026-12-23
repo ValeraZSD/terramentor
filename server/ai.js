@@ -4537,7 +4537,7 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
     // (studyMaterial.js `checkLessons`). A check then proves what they
     // taught, so the writer asks only that; without them the prompt is the
     // scope-based one it always was.
-    quiz_generator: (context, questionCount, questionType, pastPerformance, taught = '') => {
+    quiz_generator: (context, questionCount, questionType, pastPerformance, taught = '', more = null) => {
         let typeInstruction = questionType === 'multiple_choice'
             ? 'Generate ONLY multiple choice questions with exactly 4 options. correct_answer MUST match one option exactly.'
             : questionType === 'true_false'
@@ -4558,6 +4558,10 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
             ? '\n- Ask ONLY about what the LESSONS teach. Every question must be answerable by a learner who read the lessons and nothing else: what they state or show in an example, or a rule they teach applied to a new case. Never ask about anything they do not teach, even when it belongs to the topic.'
             : '\n- If the context material is sparse, use your general knowledge about the topic.';
         const lessonBlock = lessons ? `\n\nLESSONS (everything the learner was taught on this topic, part by part):\n${lessons}` : '';
+        // Only what is missing from a quiz that has the rest; last in the
+        // prompt, as every `priorFault` is.
+        const list = (items) => items.map(s => `- ${String(s).replace(/\s+/g, ' ').trim().slice(0, 300)}`).join('\n');
+        const moreBlock = more ? `\n\nTHIS QUIZ ALREADY HAS THESE QUESTIONS. Write different ones, about other points of the material:\n${list(more.written)}${more.failed.length ? `\n\nThese of them were rejected by a second solver. Do not repeat the fault:\n${list(more.failed.map(f => `${String(f.question).slice(0, 160)} (${f.reason})`))}` : ''}` : '';
 
         return {
             system: `You are a quiz generator.\nCRITICAL: Output ONLY a valid JSON array. Do not start answer options with something like "A", "A." or "A)", just answers immediately.${scopeRule}\n- For multiple_choice: exactly 4 options. correct_answer MUST match one option exactly.\n- For true_false: correct_answer MUST be exactly "True" or "False".\n- Provide clear explanations for correct answers.\n- For math, physics, chemistry or any formula, write equations as LaTeX: inline $...$ or display $$...$$ (e.g. "$E = mc^2$", "$\\\\frac{d}{dx}x^2 = 2x$"). Escape every LaTeX backslash as \\\\ so the JSON stays valid. For a multiple_choice answer, the correct_answer string must still match its option character-for-character.
@@ -4565,7 +4569,7 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
 - NEVER put ^ or _ inside \\\\text{}: superscripts are math mode. Write units as $10^{-12}\\\\,\\\\text{W/m}^2$, never $\\\\text{W/m^2}$.
 ${QUESTION_QUALITY_RULES}
 ${quizVisualsGuide()}`,
-            user: `Based on the learning material, generate exactly ${questionCount} quiz questions.\n\n${typeInstruction}${performanceNote}\n\nMaterial:\n${context}${lessonBlock}\n\nOutput ONLY a JSON array:\n[\n  {\n    "question": "...",\n    "type": "multiple_choice",\n    "options": ["aaa", "bbb", "ccc", "ddd"],\n    "correct_answer": "aaa",\n    "explanation": "..."\n  }\n]`
+            user: `Based on the learning material, generate exactly ${questionCount} quiz questions.\n\n${typeInstruction}${performanceNote}\n\nMaterial:\n${context}${lessonBlock}\n\nOutput ONLY a JSON array:\n[\n  {\n    "question": "...",\n    "type": "multiple_choice",\n    "options": ["aaa", "bbb", "ccc", "ddd"],\n    "correct_answer": "aaa",\n    "explanation": "..."\n  }\n]${moreBlock}`
         };
     },
     // Repair ONE stored question that a verifier has already rejected.
@@ -4915,12 +4919,12 @@ The keys you may set, and ONLY these:
 - confirm_answers — on | off  (a first press selects an answer or rating, a second grades it)
 - larger_ui — on | off  (small labels grow to normal text size and every button gets bigger, easier to hit; "bigger text" alone means ui_scale)
 - key_shortcuts — on | off  (single-key shortcuts; shortcuts with Ctrl or Cmd keep working)
-At most 3 per message, one per key. Anything else — how the scheduler works, the mastery gate, the AI model or endpoint, the daily card limits, security, and above all whether you may search the web — you cannot change and must not pretend to: say plainly that it lives in Settings and name the section, because those decide what the app MEASURES about the learner, or what leaves their machine, and are theirs to set deliberately. Never emit a marker the learner did not ask for, and never emit one for a key or value not on this list (it does nothing).${settingsBlock ? `
+At most 3 per message, one per key. Anything else — how the scheduler works, the mastery gate, the AI model or endpoint, the daily card limits, security, and above all whether you may search the web — you cannot change and must not pretend to: say plainly where it lives in Settings (find_setting says exactly where, and what it is set to now) and give them its button, because those decide what the app MEASURES about the learner, or what leaves their machine, and are theirs to set deliberately. Never emit a set marker the learner did not ask for, and never emit one for a key or value not on this list (it does nothing).${settingsBlock ? `
 ${settingsBlock}` : ''}
 
 TAKING THEM TO A SCREEN: when the answer is somewhere in this app rather than something you can say, end with a marker on its own line and the app draws a button to it, labelled in their language:
 [[go:SCREEN]]
-The screens, and only these: today (the learning feed — the home page), projects (the Courses screen: one card per course with its progress and Study; a line above the cards names the courses behind schedule; a card's menu sets its dates), atlas (the map of everything they are studying), settings. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
+The screens, and only these: today (the learning feed — the home page), projects (the Courses screen: one card per course with its progress and Study; a line above the cards names the courses behind schedule; a card's menu sets its dates), atlas (the map of everything they are studying), settings. One setting is settings:ID, copying the ID from a find_setting or read_settings result (e.g. [[go:settings:theme]]); it opens Settings at that row. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
 
 ${CHOICES_GUIDE}
 

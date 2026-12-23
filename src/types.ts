@@ -766,6 +766,9 @@ export interface AITaskProgress {
     percent: number | null;
     phase: string | null;
     message: string | null;
+    /** The i18next key `message` was filled from, and its values: drawn with progressLine() (src/utils/serverText.ts). */
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
     /**
      * Milliseconds left, where the JOB itself can measure it (bulk generation
      * times its own calls on this machine's model). Null everywhere else — the
@@ -2107,6 +2110,8 @@ export interface EvidenceTrail {
     status: string;
     projectKind: 'curriculum' | 'deck';
     threshold: number;
+    /** Whether proof is asked for here (Settings → Learning). Absent from an older server. */
+    gateMode?: 'off' | 'advisory' | 'enforced';
     estimate: {
         level: EstimateLevel;
         /** 0..1, what every learner-facing reader prints; null with no estimate. */
@@ -2650,13 +2655,34 @@ export interface SearchDocumentResult {
     score: number;
 }
 
-export type SearchResultItem = SearchProjectResult | SearchNodeResult | SearchResourceResult | SearchDocumentResult;
+/** One row of Settings found by search (`server/settingsSearch.js`); its
+ * strings arrive already in the interface language. */
+export interface SearchSettingResult {
+    type: 'setting';
+    id: string;
+    page: string;
+    /** Opens the page at the row and highlights it, e.g. `/settings#general/theme`. */
+    href: string;
+    title: string;
+    pageLabel: string;
+    /** Empty when the row has no group heading. */
+    groupLabel: string;
+    matchField: string;
+    /** The word or phrase that matched when it is not in the title ("dark" for Theme); else empty. */
+    matched: string;
+    matchRanges: SearchMatchRange[];
+    score: number;
+}
+
+export type SearchResultItem = SearchProjectResult | SearchNodeResult | SearchResourceResult | SearchDocumentResult | SearchSettingResult;
 
 export interface SearchResults {
     projects: SearchProjectResult[];
     nodes: SearchNodeResult[];
     resources: SearchResourceResult[];
     documents: SearchDocumentResult[];
+    /** Absent from a server older than this field. */
+    settings?: SearchSettingResult[];
 }
 
 export interface SearchSuggestion {
@@ -3048,6 +3074,72 @@ export interface ConnectedDevice {
 
 /** What the lock screen may say about Tailscale (`/api/auth/status`). */
 export type AuthTailscaleHint = 'available' | 'other-account';
+
+/** How much a library holds, as the first connection compares them (server/syncLibrary.js). */
+export interface SyncLibraryCounts {
+    courses: number;
+    topics: number;
+    cards: number;
+    reviews: number;
+    files: number;
+}
+
+/**
+ * Where this computer's sync is (`GET /api/sync-client/state`, server/syncDriver.js
+ * `status()`). `available: false` on any copy that cannot connect to an account
+ * (a server, not the desktop app).
+ */
+export type SyncPhase = 'waiting' | 'checking' | 'choose' | 'off' | 'removed' | 'copying' | 'syncing' | 'paused' | 'offline' | 'error' | 'idle';
+export type SyncConnectError = 'expired' | 'cancelled' | 'offline' | 'busy' | 'refused';
+export type SyncBeginRefusal = 'is_master' | 'connected' | 'bad_address' | 'offline' | 'busy' | 'unreachable' | 'no_answer' | 'not_a_master';
+
+export interface SyncState {
+    available: boolean;
+    /** This page is on the computer itself: only there can its browser open for the sign-in. */
+    onComputer: boolean;
+    /** This page may press (on the computer, or with the password). */
+    mayPress: boolean;
+    phase?: SyncPhase;
+    defaultMaster?: string;
+    /** Other computers sync with this library: it is a server, not a computer that connects. */
+    isMaster?: boolean;
+    connection?: { url: string; host: string; label: string | null; name: string; connectedAt: string } | null;
+    /** `page` is null for a reader that is not on the computer: only its own browser can use it. */
+    handover?: { page: string | null; host: string; startedAt: number; expiresAt: number } | null;
+    connectError?: SyncConnectError | null;
+    /** `question` goes back with the answer. `arriving`: another computer may still be sending what the account holds. */
+    choice?: { question: number; here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean; arriving: boolean } | null;
+    /** `replacing`: this computer's own library is still here, and goes once the copy is whole. `files`: the rows are done, stored files follow. */
+    firstCopy?: { way: 'up' | 'down'; replacing?: boolean; files?: boolean; up: { left: number; total: number }; down: { done: number; total: number } } | null;
+    lastRound?: { at: number; sent: number; accepted: number; merged: number; refused: number; held: number; pulled: number; applied: number; waiting: number; filesUp: number; filesDown: number } | null;
+    /** Rounds that brought rows from the account since the app started: moves whenever the library changed. */
+    changes?: number;
+    lastAttemptAt?: number | null;
+    retryAt?: number | null;
+    paused?: { refused: string | null; side: string | null } | null;
+    /** `offline` (no answer) or `later` (the server asked to wait), while `phase` is `offline`. */
+    offline?: 'offline' | 'later' | null;
+    error?: { kind: string; status: number | null } | null;
+    waiting?: { lines: number; inbox: number };
+    kept?: number;
+    files?: { named: number; here: number; waiting: number; local: number; localReasons: Record<string, number> } | null;
+    clockWarning?: boolean;
+    storage?: { used: number; limit: number } | null;
+    notices?: string[];
+    backup?: { file: string; at: number } | null;
+}
+
+/** A version of a row the server did not take, kept on this computer (`sync_kept`). */
+export interface SyncKeptItem {
+    id: number;
+    table: string;
+    group: string | null;
+    reason: string;
+    detail: string | null;
+    keptAt: string;
+    title: string | null;
+    fields: { column: string; text: string }[];
+}
 
 /**
  * A QR code's address, or why there is none: `url` null and `tailscale` true

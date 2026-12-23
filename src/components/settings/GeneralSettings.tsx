@@ -44,7 +44,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                 line, under the palette while the icon is chosen. */}
             <section className={active ? '' : 'hidden'}>
                 <SettingGroup title={tr("Appearance")}>
-                    <SettingRow label={tr("Theme")} block control={<ThemeCards />} />
+                    <SettingRow id={settingTargetId('theme')} label={tr("Theme")} block control={<ThemeCards />} />
                     {/* UI SCALE. Not a font-size preference — it moves the
                         root font size, and this app's sizes are `rem`, so
                         the interface grows as a piece instead of becoming
@@ -102,6 +102,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         (ColourChooser). The theme answers light or dark;
                         this answers the other half. */}
                     <SettingRow
+                        id={settingTargetId('colours')}
                         label={tr("Colours")}
                         block
                         control={<ColourChooser />}
@@ -119,6 +120,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         fit drops all four to their icons anyway. */}
                     {phoneNav && (
                         <SettingRow
+                            id={settingTargetId('bottom-bar-names')}
                             label={tr("Names in the bottom bar")}
                             hint={tr("Off: the icons alone, in a shorter bar.")}
                             control={<Switch checked={!phoneNavIconsOnly} onChange={on => void setPhoneNavIconsOnly(!on)} label={tr("Names in the bottom bar")} />}
@@ -140,6 +142,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
             <section className={active ? '' : 'hidden'}>
                 <SettingGroup title={tr("Language & region")}>
                     <SettingRow
+                        id={settingTargetId('language')}
                         label={tr("Interface language")}
                         hint={tr("Lessons and questions follow each course's own language.")}
                         htmlFor="ui-language"
@@ -162,6 +165,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         translating, so the twelve locale files do not grow a
                         row of near-identical sentences. */}
                     <SettingRow
+                        id={settingTargetId('numbers')}
                         label={tr("Numbers")}
                         htmlFor="number-format"
                         control={
