@@ -485,7 +485,8 @@ function absorb(task, evt) {
         task.progress.phase = evt.phase;
         // How far the checking phase is, so a screen that rejoins it does not
         // start again at nothing.
-        task.phaseDetail = typeof evt.verifyTotal === 'number' ? { verified: evt.verified ?? 0, verifyTotal: evt.verifyTotal } : null;
+        const { verified = 0, verifyTotal, written, replacing } = evt;
+        task.phaseDetail = typeof verifyTotal === 'number' ? { verified, verifyTotal, written, replacing } : null;
     }
     // A step is English with its key and values beside it, so the dock can say
     // it in the interface language; a step without a key clears the last one's.

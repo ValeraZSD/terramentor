@@ -29,9 +29,10 @@ import JSZip from 'jszip';
 import { zstdDecompressSync } from './zstd.js';
 import { mkdtempSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import db from './database.js';
+import db, { DB_PATH } from './database.js';
+import { backupMediaHashes } from './syncLibrary.js';
 import { readCollectionIsolated } from './ankiCollection.js';
 import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
@@ -597,6 +598,9 @@ export function sweepOrphanMedia({ allowEmpty = false } = {}) {
             console.warn(`[Anki] media sweep skipped: the database references no media but the store holds ${onDisk.length} file(s) — wrong database or VAULT_ROOT?`);
             return { removed: 0, bytes: 0, skipped: onDisk.length };
         }
+        // The library saved before a sync replaced it (syncLibrary.js) keeps
+        // its media: put back, its cards still show their pictures.
+        for (const hash of backupMediaHashes(dirname(DB_PATH))) referenced.add(hash);
         for (const hash of onDisk) {
             if (referenced.has(hash)) continue;
             try { bytes += statSync(mediaStorage.pathFor(hash)).size; } catch { }

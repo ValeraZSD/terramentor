@@ -36,7 +36,7 @@ import { ambiguousProjectText, findProject } from './projectState.js';
 import { writeCard } from './cardWrite.js';
 import { noTopicText, topicFor } from './agentReads.js';
 import {
-    computeNextInterval, computeSrsUpdate, configureSrs, formatInterval, requeueAt, srsSnapshot,
+    computeNextInterval, computeSrsUpdate, configureSrs, plainStep, requeueAt, srsSnapshot,
 } from '../src/utils/srs.ts';
 import { stripCardMarkup } from '../src/utils/cardText.ts';
 
@@ -440,11 +440,12 @@ const cardRow = (id) => (cardRowStatement ??= db.prepare(`
 
 /**
  * Session counts; `undoable` is the presentationId `reviewUndo` wants, or null
- * when none.
+ * when none. `reviewed` is how far the session is; a card deleted on the way is
+ * behind the learner but was not reviewed, so what is said counts `finished`.
  */
 function reviewCounts(s) {
     return {
-        total: s.queue.length, reviewed: s.reviewed.size, comingBack: s.pending.size, rated: s.ratedCount,
+        total: s.queue.length, reviewed: s.reviewed.size, finished: s.reviewed.size - s.gone.size, comingBack: s.pending.size, rated: s.ratedCount,
         undoable: s.undo.length ? s.undo[s.undo.length - 1].presentationId : null,
     };
 }
@@ -495,7 +496,7 @@ export function startReview({ project = '' }) {
         return { token: null, ...where, text: `No cards are due in ${scope ? `"${scope.name}"` : 'any active project'} right now.` };
     }
     const token = open({
-        kind: 'review', ...where, queue, reviewed: new Set(), pending: new Map(),
+        kind: 'review', ...where, queue, reviewed: new Set(), gone: new Set(), pending: new Map(),
         current: null, undo: [], undone: new Map(), rated: new Map(), ratedCount: 0,
     });
     const s = sittings.get(token);
@@ -519,6 +520,7 @@ export function reviewNext(token, { anyway = false } = {}) {
         if (card) return { kind: 'review', ...reviewCounts(s), card: cardFront(card, s.current.presentationId), revealed: s.current.revealed };
         // Deleted since the session opened: it is not owed any more.
         s.reviewed.add(s.current.idx);
+        s.gone.add(s.current.idx);
         s.pending.delete(s.current.idx);
         const idx = nextIndex(s, now, anyway === true);
         s.current = idx === null ? null : { idx, presentationId: newAttemptId(), revealed: false };
@@ -527,7 +529,7 @@ export function reviewNext(token, { anyway = false } = {}) {
     for (const at of s.pending.values()) if (soonest === null || at < soonest) soonest = at;
     return {
         kind: 'review', ...reviewCounts(s), done: true,
-        ...(soonest !== null ? { waiting: { count: s.pending.size, readyIn: formatInterval(Math.max(0, soonest - now) / 86_400_000) } } : {}),
+        ...(soonest !== null ? { waiting: { count: s.pending.size, readyIn: plainStep(Math.max(1, Math.ceil((soonest - now) / 60_000)) / 1440) } } : {}),
     };
 }
 
@@ -540,7 +542,7 @@ function currentCard(s, presentationId) {
     return card;
 }
 
-/** The answer side, and what each rating would schedule (the hint under each button). */
+/** The answer side, and what each rating would schedule: `{ unit, n }`, which the view says in words. */
 export function reviewReveal(token, presentationId) {
     const s = find(token, 'review');
     const card = currentCard(s, presentationId);
@@ -548,7 +550,7 @@ export function reviewReveal(token, presentationId) {
     configureScheduler();
     const now = new Date();
     const retention = getRetention(card.project_id);
-    const intervals = Object.fromEntries(RATINGS.map(r => [r, formatInterval(computeNextInterval(card, r, now, retention).intervalDays)]));
+    const intervals = Object.fromEntries(RATINGS.map(r => [r, plainStep(computeNextInterval(card, r, now, retention).intervalDays)]));
     return {
         kind: 'review', ...reviewCounts(s),
         card: { ...cardFront(card, presentationId), back: plain(card.back), ...(card.extra ? { extra: plain(card.extra) } : {}) },
@@ -585,7 +587,7 @@ export function reviewRate(token, presentationId, rating) {
     if (back != null) s.pending.set(idx, back);
     else { s.pending.delete(idx); s.reviewed.add(idx); }
     s.current = null;
-    const result = { kind: 'review', rated: outcome.rating, comesBackIn: back != null ? formatInterval(Math.max(0, back - now.getTime()) / 86_400_000) : null };
+    const result = { kind: 'review', rated: outcome.rating };
     s.rated.set(presentationId, result);
     return { ...result, ...reviewCounts(s), ...(duplicate ? { duplicate: true } : {}) };
 }
@@ -620,6 +622,7 @@ export function reviewUndo(token, presentationId) {
         throw new SittingError(written.status, written.json?.error || 'The rating could not be taken back.');
     }
     s.reviewed.delete(last.idx);
+    s.gone.delete(last.idx); // back from the trash
     if (last.wasPendingAt != null) s.pending.set(last.idx, last.wasPendingAt);
     else s.pending.delete(last.idx);
     s.ratedCount = Math.max(0, s.ratedCount - 1);
