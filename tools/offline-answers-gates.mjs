@@ -82,7 +82,8 @@ const bundle = (await esbuild.build({
             import AssistantDrawer from './src/components/AssistantDrawer';
             import { canReloadNow } from './src/utils/freshness';
             import * as reach from './src/utils/serverReach';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, reach, M: {
+            import i18n from './src/i18n';
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, reach, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer } };`,
         resolveDir: ROOT, loader: 'tsx',
@@ -97,15 +98,15 @@ const bundle = (await esbuild.build({
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const gone = () => { throw new TypeError('Failed to fetch'); };
 
-/** An IndexedDB that holds these answers and takes so many ms to open: what src/offline/answerDisk.ts uses of one. */
-function diskOf(answers, ms) {
+/** An IndexedDB that holds these answers and takes so many ms to open, and `writes` ms to write: what src/offline/answerDisk.ts uses of one. */
+function diskOf(answers, ms, writes = 0) {
     const rows = new Map(answers.map((a) => [a.id, a]));
     const store = {
         getAll: () => ({ result: [...rows.values()] }),
         put: (a) => { rows.set(a.id, a); return {}; },
         delete: (id) => { rows.delete(id); return {}; },
     };
-    const db = { close() { }, transaction: () => { const tx = { objectStore: () => store }; setTimeout(() => tx.oncomplete?.(), 0); return tx; } };
+    const db = { close() { }, transaction: (_, mode) => { const tx = { objectStore: () => store }; setTimeout(() => tx.oncomplete?.(), mode === 'readwrite' ? writes : 0); return tx; } };
     return { open: () => { const asked = { result: db }; setTimeout(() => asked.onsuccess?.(), ms); return asked; } };
 }
 
@@ -356,11 +357,18 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
         p.sent(CONSUME).some(r => r.body?.attemptId === 'fine1') && left.length === 1 && left[0].id === 'stuck1',
         `sent ${p.sent(CONSUME).map(r => r.body?.attemptId).join(',')}; left ${left.map(a => a.id).join(',')}`);
     check('...and no toast yet: it is tried again later', p.toasts().length === 0, p.toasts().join(' | '));
+    // Said in few letters, as in some languages: how long it stays does not go by its length.
+    const STUCK = "Some answers can't be saved right now. They are kept on this device and sent again by themselves.";
+    p.g.i18n.addResource('en', 'translation', STUCK, "Can't be saved right now. Kept on this device.");
+    const timers = [], realTimeout = p.w.setTimeout.bind(p.w);
+    p.w.setTimeout = (fn, ms, ...rest) => { timers.push(ms); return realTimeout(fn, ms, ...rest); };
     for (let i = 0; i < 7; i++) await p.comeBack(60);
+    p.w.setTimeout = realTimeout;
     const tries = p.sent(CONSUME).filter(r => r.body?.attemptId === 'stuck1').length;
     check('...and is never given up: eight failed sends later it is still kept', tries >= 8 && p.kept().length === 1,
         `${tries} tries, ${p.kept().length} left`);
     check('...by then one toast has said that some answers cannot be saved now, and are kept', p.toasts().length === 1 && /can't be saved right now.*kept on this device/i.test(p.toasts()[0]), p.toasts().join(' | '));
+    check('...and stays as long as an error does, eight seconds', timers.includes(8_000), [...new Set(timers)].join(', '));
     p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
     await p.comeBack(100);
     check('...until the server can write it', p.kept().length === 0, `${p.kept().length} left`);
@@ -586,6 +594,42 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     check('a rating taken back while the computer is gone: only the undo is kept, by the rating\'s name',
         !!name && p.kept().length === 1 && p.kept()[0].body.undo_answer === name && p.toasts().length === 0, `${JSON.stringify(p.kept().map(a => a.body))}; ${p.toasts().join(' | ')}`);
     check('...and the card can be rated again', !KEPT.test(c.host.textContent) && ratingButtons(c.host).every(b => !b.disabled), c.host.textContent.slice(-200));
+    p.close();
+}
+{
+    // One answer waits, on the disk. The next is on its first send and in no
+    // storage yet: to close the page now would lose it.
+    const p = page({ disk: diskOf([], 0, 600), routes: { [CONSUME]: () => json({ error: 'busy' }, 500), '/api/ai/flashcards/9': () => new Promise(() => { }) } });
+    p.w.Storage.prototype.setItem = () => { throw new p.w.DOMException('no room', 'QuotaExceededError'); };
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    const next = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(1_000);
+    check('an answer waits, on the disk alone: the page may be closed', MAY_CLOSE.test(c.host.textContent), c.host.textContent.slice(-160));
+    await p.click(next.host.querySelector('[data-card-plate]'));
+    await p.click(ratingButtons(next.host)[2]);
+    await p.wait(100);
+    check('...until the next one is given and not written yet: the page is to stay open', KEEP_OPEN.test(c.host.textContent) && !MAY_CLOSE.test(c.host.textContent), c.host.textContent.slice(-160));
+    await p.wait(800);
+    check('...and once that is on the disk too it may be closed again', MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), c.host.textContent.slice(-160));
+    p.close();
+}
+{
+    // A rating that waits is taken back, and the computer is slow to say so: it
+    // was never saved, so the card has no tick in between.
+    const p = page({ routes: { '/api/ai/flashcards/9': (_, body) => (body.undo_answer ? new Promise(() => { }) : json({ error: 'busy' }, 500)) } });
+    const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
+    await p.wait();
+    await p.click(c.host.querySelector('[data-card-plate]'));
+    await p.wait();
+    await p.click(ratingButtons(c.host)[2]);
+    await p.wait(300);
+    const before = [KEPT.test(c.host.textContent), ticked(c.host)];
+    await p.click(p.buttons(c.host, 'Undo')[0] ?? p.buttons(c.host, 'Undo the last rating')[0]);
+    await p.wait(100);
+    check('a waiting rating being taken back: no tick while the computer thinks', before.join() === 'true,false' && p.sent('/api/ai/flashcards/9', 'PUT').some(r => r.body.undo_answer) && !ticked(c.host),
+        `${before} then tick ${ticked(c.host)}`);
     p.close();
 }
 {

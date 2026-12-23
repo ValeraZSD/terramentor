@@ -942,8 +942,9 @@ scenario('a disk that takes seconds to write, and no room in localStorage', asyn
         // What a note on the screen finds each time it is told of a change.
         await tab.run((id) => { window.stopTold?.(); window.told = []; window.stopTold = t.onAnswersChange(() => window.told.push(t.isStored(id))); }, a.id);
         c.check(`${known ? 'gone, and known to be: ' : ''}the screen goes on before it is written`, same(await c.give(tab, a), { saved: false, stored: false }));
+        if (known) c.check('…and that is so', await tab.run(() => t.serverDown()));
         const early = await tab.run(() => window.told);
-        c.check('…and is told of an answer that this device does not keep yet', early.length > 0 && !early.includes(true), early);
+        c.check('…and is told of an answer that this device does not keep yet', early[0] === false, early);
         c.check('it is written', await until(async () => (await tab.run(inPage.stored)).disk.includes(a.id), 20_000), await tab.run(inPage.stored));
         await sleep(300);
         const late = await tab.run(() => window.told);

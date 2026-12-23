@@ -213,8 +213,9 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             ) : undefined}
             // The tick says "rated, done"; a card set aside by its report
             // already says "Reported", and a tick beside it read as "fixed". It
-            // comes once the rating is saved, as on a question card.
-            done={done && !holds && !waits}
+            // comes once the rating no longer waits, as on a question card, and
+            // not while one is being taken back.
+            done={done && !holds && !waits && !undoing}
         >
             {/* The face is CONTENT, not a button: a button's children are read
                 as one name, the face's own audio button sat inside it, and the

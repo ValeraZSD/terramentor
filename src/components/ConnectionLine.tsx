@@ -1,7 +1,7 @@
 import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
-import { isStored, useWaiting } from '../offline/answerStore';
+import { usePageHoldsOne } from '../offline/answerStore';
 
 /**
  * One line under the header while the computer the app runs on cannot be
@@ -42,15 +42,15 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * card and in both review sessions. It waits (`offline/answerStore.ts`) and is
  * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
  * can be reached, or at the next try of one that is there and slow or failing.
- * It says where the answer is and whether the page can be closed: with one that
- * is not in this device's storage it must stay open. Why it waits is said once,
- * by the line above.
+ * It says where the answer is and whether the page can be closed: for as long as
+ * any answer of this page is in no storage of the device, it must stay open.
+ * That the computer cannot be reached is the line above's to say.
  * `many`: ratings of a review session, where it stands under the next card and
  * speaks of those before it.
  */
 export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
     const { t } = useTranslation();
-    const onlyHere = useWaiting(waiting => waiting.some(a => !isStored(a.id)));
+    const onlyHere = usePageHoldsOne();
     return (
         <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
