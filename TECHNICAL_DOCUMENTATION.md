@@ -314,13 +314,37 @@ its row's: card media (`routes/media.js`) and a written answer's photo are
 sniffed, and an original is served as its row's kind only when the bytes agree,
 else as a download. A picture goes to the vision model (`mediaDescribe.js`)
 only when its bytes are one, whatever its row says. A master asked for a file over
-the cap answers `too_large` with its size and sends no bytes. Nothing in the app starts a file round yet;
-the driver that will runs a file round only after its row round, never beside it,
+the cap answers `too_large` with its size and sends no bytes. The driver
+(`server/syncDriver.js`) runs a file round only after its row round, never beside it,
 so a master found restored clears its marks before any file is asked about. Guards:
 `node tools/sync-files-gates.mjs` (`--library <file> --vault <folder>` sends a
 real library's files, read in place, up to an empty master and prints time,
 requests and peak memory); the simulator adds pictures and originals and checks
 every named file is on every copy.
+
+**Files of removed rows.** A removal for good frees its files where it is made
+(`softDelete.js` `purge`). On the copies it reaches through sync, the
+transaction that removes the rows also writes down each stored file that rows
+named before it and none names after (`sync_unnamed`, `server/syncFreed.js`
+`notingUnnamed`); an undone transaction writes nothing down. `freeUnnamed`
+deletes them afterwards: on the master after the push, at the start and every
+ten minutes; on a desktop at the end of a whole round, never after one cut
+short, and when sync is turned off (a file that must wait then stays: the list
+goes with sync). It never compares the store with the
+database, so an empty or wrong library frees nothing. A file waits while any
+row names it (`server/storedFiles.js` `FILE_ROWS`: rows in Recently deleted,
+chat attachments and staged sources too), while an import or a grading that
+stored it has not written its row (`put(..., { rowLater: true })`, one hour),
+while a library saved before a replace names it (`savedLibraryReader`, which
+reads those copies again only when one changed, a new file is asked about, or a minute
+after one could not be read; a saved library that cannot be read holds every
+file), and on a desktop while its inbox
+or a kept version names it. One go lasts about 200 ms and the rest follows. The
+master may free a file a desktop still marks `both`, so a row the master takes
+clears the marks of the files it names and the next file round asks again.
+After a removal the desktop asks for the account's storage at once and again
+70 seconds later. Guard: `node tools/sync-freed-gates.mjs`; the simulator frees
+as both sides do and checks no named file went with them.
 
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
 (why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
