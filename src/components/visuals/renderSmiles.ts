@@ -86,6 +86,9 @@ const renderSmiles: VisualRenderer = async (el, code, ctx) => {
         });
 
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        // Atom labels are placed from their left edge, so a formula reads left to
+        // right in every interface language.
+        svg.setAttribute('direction', 'ltr');
         svg.setAttribute('width', String(size));
         svg.setAttribute('height', String(Math.round(size * 0.75)));
         svg.style.maxWidth = '100%';
