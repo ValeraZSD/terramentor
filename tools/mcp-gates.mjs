@@ -1339,7 +1339,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     ok('a card cannot be rated before its answer is shown', isErr(unrevealed));
     const revealed = data(await hostCall('review_reveal', { sitting: rs, presentationId: card?.presentationId }));
     ok('the answer side comes with what each rating would schedule', String(revealed.card?.back || '').length > 0
-        && ['again', 'hard', 'good', 'easy'].every(r => Number.isInteger(revealed.intervals?.[r]?.n) && revealed.intervals[r].unit), JSON.stringify(revealed).slice(0, 300));
+        && ['again', 'hard', 'good', 'easy'].every(r => Number.isInteger(revealed.gaps?.[r]?.n) && revealed.gaps[r].unit && /^\d+ [a-z]+$/.test(revealed.intervals?.[r])), JSON.stringify(revealed).slice(0, 300));
     const logBefore = reviewRows();
     // Every field a review writes, as it stood before the rating: Undo must
     // put back all of them, not only the ones that are easy to see.
@@ -1472,7 +1472,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // The hint on the Easy button is the interval the press writes.
     const hintAt = (r) => JSON.stringify(plainStep(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays));
     ok('the revealed card\'s Easy hint is the course\'s target too, not the standard 90%',
-        JSON.stringify(targetRevealed?.intervals?.easy) === hintAt(0.8) && hintAt(0.8) !== hintAt(0.9), `${JSON.stringify(targetRevealed?.intervals?.easy)}; wanted ${hintAt(0.8)}, standard ${hintAt(0.9)}`);
+        JSON.stringify(targetRevealed?.gaps?.easy) === hintAt(0.8) && hintAt(0.8) !== hintAt(0.9), `${JSON.stringify(targetRevealed?.gaps?.easy)}; wanted ${hintAt(0.8)}, standard ${hintAt(0.9)}`);
 
     // The review as a learner takes it in the view: the first card Again (it
     // comes back), the second Easy, the first again Easy. Three ratings, two
@@ -1529,7 +1529,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const stubReview = (name, args) => {
         const card = stubCards[Math.min(stubNext, stubCards.length - 1)];
         if (name === 'review_next') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: stubNext ? 'p0' : 'p-before', card: { presentationId: card.presentationId, front: card.front, topic: card.topic, project: card.project }, revealed: false });
-        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: 'p0', card, revealed: true, intervals: { again: { unit: 'minutes', n: 1 }, hard: { unit: 'minutes', n: 6 }, good: { unit: 'days', n: 1 }, easy: { unit: 'months', n: 2 } } });
+        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: 'p0', card, revealed: true, gaps: { again: { unit: 'minutes', n: 1 }, hard: { unit: 'minutes', n: 6 }, good: { unit: 'days', n: 1 }, easy: { unit: 'months', n: 2 } } });
         if (name === 'review_rate') { stubNext++; return answerWith({ rated: stubNext }); }
         return answerWith({});
     };
@@ -1567,7 +1567,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // so the view says the wait in the learner's language, never as "<9m".
     for (const [language, expected] of [['en', /2 cards are still being learned and come back in 9 minutes\./], ['ko', /9분 후에 다시 나와요/], ['fa', /2 (?=[^۰-۹]*$).*9 دقیقه/]]) {
         const opened = { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': language } } };
-        const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyIn: { unit: 'minutes', n: 9 } } }));
+        const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyIn: 'in 9 minutes', readyInGap: { unit: 'minutes', n: 9 } } }));
         try {
             await waitingView.until(() => waitingView.doc.querySelector('.outcome-title'));
             const said = waitingView.doc.querySelector('.outcome')?.textContent ?? '';
@@ -1575,6 +1575,41 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         } finally {
             waitingView.close();
         }
+    }
+
+    // An app of another version: an interval is text and there is no `finished`.
+    // The learner still gets the ratings and the last screen, and the model a count.
+    const olderCard = { presentationId: 'old1', front: 'Older front', back: 'Older back', topic: 'Optics', project: 'Gate course' };
+    let olderRated = false;
+    const olderView = await driveView(viewHtmlOf.review_cards, stubOpen, (name) => {
+        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: 0, reviewed: 0, total: 1, card: olderCard, revealed: true, intervals: { again: '<10m', hard: '5d', good: '7d', easy: '1.8mo' } });
+        if (name === 'review_rate') { olderRated = true; return answerWith({ kind: 'review', rated: 'good' }); }
+        return answerWith(olderRated
+            ? { kind: 'review', rated: 1, reviewed: 1, total: 1, done: true, waiting: { count: 1, readyIn: '<10m' } }
+            : { kind: 'review', rated: 0, reviewed: 0, total: 1, card: { ...olderCard, back: undefined }, revealed: false });
+    });
+    try {
+        const { doc, until, contexts } = olderView;
+        await until(() => doc.querySelector('[data-focus="reveal"]'));
+        doc.querySelector('[data-focus="reveal"]').click();
+        await until(() => doc.querySelector('[data-focus="rate-good"]'));
+        ok('an older app\'s text intervals are shown as they are', doc.querySelector('[data-focus="rate-good"]')?.textContent === 'Good7d', doc.querySelector('.rate')?.textContent);
+        doc.querySelector('[data-focus="rate-good"]')?.click();
+        await until(() => doc.querySelector('.outcome-title') && contexts().length > 0);
+        ok('an older app\'s last screen is drawn, with its count', /You reviewed 1 flashcards?/.test(doc.querySelector('.outcome')?.textContent ?? '') && !!doc.querySelector('[data-focus="anyway"]'), doc.body.textContent.slice(0, 200));
+        ok('and the model is told how many cards were done', contexts().at(-1)?.params?.structuredContent?.reviewed === 1, JSON.stringify(contexts().at(-1)?.params));
+    } finally {
+        olderView.close();
+    }
+
+    const persianView = await driveView(viewHtmlOf.review_cards, { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': 'fa' } } },
+        () => answerWith({ kind: 'review', rated: 0, reviewed: 0, total: 1, card: olderCard, revealed: true, gaps: { easy: { unit: 'months', n: 2 } } }));
+    try {
+        await persianView.until(() => persianView.doc.querySelector('[data-focus="rate-easy"]'));
+        const hint = persianView.doc.querySelector('[data-focus="rate-easy"] .hint')?.textContent;
+        ok('a rating in Persian counts in the same digits as the rest of the screen', /^2 /.test(hint ?? ''), hint);
+    } finally {
+        persianView.close();
     }
 
     const stubSeq = { type: 'sequence', question: 'Order the steps.', items: ['same', 'same', 'z'] };
