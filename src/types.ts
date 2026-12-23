@@ -634,7 +634,7 @@ export interface OutlinePlan { projectId: number; course: string; steps: Outline
 export interface AiAction {
     /** Registry name: `search_web`, `find_in_library`, `project_state`,
      *  `list_documents`, `read_document`, `read_topic`, `find_in_chats`,
-     *  `open_attachment`, `past_mistakes`, `calculate_exact`, `find_photos`. Unknown ones still render. */
+     *  `open_attachment`, `past_mistakes`, `calculate_exact`, `find_photos`, `mark_photo`. Unknown ones still render. */
     tool: string;
     /** What was looked for — the model's own words, never the learner's verbatim. */
     arg: string;
@@ -739,6 +739,8 @@ export interface ChatPhoto {
     sourceUrl: string | null;
     /** The parts the answer pointed at: each a box in fractions of the photo, and the words beside it. */
     marks?: { box: [number, number, number, number]; label: string | null }[];
+    /** The parts the learner asked to have marked, each checked by a second look (server/photoMarks.js); drawn as a lesson's marks are. */
+    photoMarks?: PhotoMark[];
 }
 
 /**

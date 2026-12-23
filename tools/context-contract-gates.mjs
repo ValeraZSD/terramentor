@@ -399,6 +399,7 @@ const NOT_DRIVEN = {
     'photos.choose': 'picks among an archive\'s search results by number: no topic context',
     'photos.look': 'a picture checked against its example\'s name',
     'photos.mark': 'a picture marked from its example\'s name and what to look at, in the course language line, covered by tools/topic-photos-gates.mjs',
+    'photos.mark_asked': 'parts a learner asked to see on a picture, in the learner\'s own words, covered by tools/chat-photo-marks-gates.mjs',
     'photos.mark_check': 'a marked picture checked against each mark\'s words, covered by tools/topic-photos-gates.mjs',
     'atlas.region_name': 'names a map region from its members: an embeddings run',
     'connection.probe': 'a one-word reachability probe',
