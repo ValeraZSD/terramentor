@@ -49,7 +49,7 @@ const NO_RESTORE: Partial<Record<SyncRestoreState, string>> = {
  * one press where it can; where it cannot, the item says why instead of
  * showing a button that fails.
  */
-export default function SyncKeptList({ active, press, count, locale }: { active: boolean; press: boolean; count: number; locale: string }) {
+export default function SyncKeptList({ active, press, count, changes, locale }: { active: boolean; press: boolean; count: number; changes?: number; locale: string }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
@@ -80,12 +80,14 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
             if (later === newest.current) break;
         }
     }, []);
+    // Read again too when a round changed the courses (`changes`): what an item
+    // can do, and what the course holds in its place, may be other now.
     useEffect(() => {
         if (!active) return;
         let live = true;
         void load(() => live);
         return () => { live = false; };
-    }, [active, count, load]);
+    }, [active, count, changes, load]);
 
     // The pressed button goes with its row, and the keyboard's place with it:
     // on to the row that took its place, at what only opens.
@@ -105,8 +107,9 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
     if (!failed && items && shown.length === 0) return null;
 
     const dismiss = async (item: SyncKeptItem, place: number) => {
-        // Asked only where text goes that the course does not hold as well.
-        if (item.fields.length > 0 && item.restore !== 'same' && !(await showConfirm({
+        // Asked wherever text goes, also where the course has it as well: that was
+        // true when the list was read, and this may be the only copy by now.
+        if (item.fields.length > 0 && !(await showConfirm({
             title: t("Delete the kept text?"),
             message: t("“{{title}}” leaves this list, and its kept text cannot be brought back. Your courses stay as they are.", { title: nameOf(item, t) }),
             confirmLabel: t("Delete"),

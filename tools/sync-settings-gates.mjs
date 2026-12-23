@@ -899,6 +899,19 @@ if (bundle) {
         check('…the wrong clock, which holds every item, is said once', n.text().split(why.clock).length === 2, n.text());
         check('…nor does the list speak of one', !n.text().includes('Restore puts it back'), n.text());
         n.close();
+        // "Your course already has this text" is as old as the last read: a round may have changed the course since.
+        {
+            const r3 = { [STATE]: on({ kept: 1, changes: 1 }), 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'same')] }, 'POST /api/sync-client/now': { ok: true }, 'GET /api/projects': [], 'GET /api/settings': {} };
+            const d = await show('sync', r3);
+            await d.press(labels(d, 'Dismiss')[0]);
+            check('Dismiss asks before any text goes, also where the course had it', d.w.__gate.useStore.getState().confirmDialog?.title === 'Delete the kept text?' && d.sent('DELETE', '/api/sync-client/kept/1').length === 0);
+            await d.w.__gate.act(async () => { d.w.__gate.useStore.getState().hideConfirm(false); await settle(d.w); });
+            r3[STATE] = on({ kept: 1, changes: 2 });
+            r3['GET /api/sync-client/kept'] = { kept: [item(1, 'Cells', 'ready')] };
+            await d.press(d.button('Sync now'));
+            check('a round that changed the course: the list is read again, though its count is the same', labels(d, 'Restore').length === 1, d.text());
+            d.close();
+        }
         // A phone that reads this library: the presses are the computer's.
         const p = await show('sync', { [STATE]: { ...on({ kept: 1 }), onComputer: false, mayPress: false }, 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready')] } });
         check('a device that may not press reads the text and sees no press, nor a word about one', p.text().includes('text of Cells') && labels(p, 'Restore').length + labels(p, 'Dismiss').length === 0

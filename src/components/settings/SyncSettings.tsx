@@ -239,7 +239,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                 {state.backup && <BackupRow backup={state.backup} locale={locale} onComputer={state.onComputer} />}
             </SettingGroup>
 
-            {connected && (state.kept ?? 0) > 0 && <SyncKeptList active={active} press={press} count={state.kept ?? 0} locale={locale} />}
+            {connected && (state.kept ?? 0) > 0 && <SyncKeptList active={active} press={press} count={state.kept ?? 0} changes={state.changes} locale={locale} />}
 
             <Modal
                 isOpen={asking}
