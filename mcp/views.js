@@ -42,7 +42,8 @@ const CHECK_STRINGS = [
 ];
 const REVIEW_STRINGS = [
     'Flashcard Review', 'Reveal answer', 'How well did you know this?', 'Again', 'Hard', 'Good', 'Easy',
-    'Undo', 'Undo the last rating', 'This card was reviewed again since, so that rating stays.', 'Session complete',
+    'Undo', 'Undo the last rating', 'This card was reviewed again since, so that rating stays.',
+    'This card has been deleted since, so that rating stays.', 'Session complete',
     'You reviewed {{count}} flashcards', '{{count}} cards are still being learned and come back {{readyIn}}.',
     'Show them now anyway', 'No cards due', 'Question', 'Answer',
 ];
