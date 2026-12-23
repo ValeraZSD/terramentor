@@ -1190,7 +1190,8 @@ you set it up and under every message box while it is on.
   anything in the credentials file: those settings are found and said to be private, never
   read. A saved AI connection is read as its provider and model only (no key, account or
   address), and a model name that looks like a key, or is not a plain name, is withheld. A
-  search engine's address is read only as set or not set, and sync only as on or off. Free text such as your learner
+  search engine's address is read only as set or not set, and sync only as on, off, or
+  not possible because other computers sync with this library. Free text such as your learner
   profile is read as one line of at most 400 characters. Both only read; the
   answer may carry a button that opens the setting, and changing it stays yours
   (`tools/settings-search-gates.mjs` seeds fake credentials in every place they live and fails

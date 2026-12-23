@@ -185,7 +185,14 @@ console.log('\n3. the pages');
                     const text = label && isCall(label) && isStringish(label.arguments[0]) ? stringText(label.arguments[0]) : '?';
                     const page = pagesOf(file);
                     // A state row's label is worked out as it is drawn ('?' here).
-                    if (text === '?' && STATE_ROW_FILES.some(s => s.file === file)) return void forEachChild(node, visit);
+                    // One that holds a control to set is a setting, whatever its label.
+                    let sets = false;
+                    const control = attr('control');
+                    if (control) forEachChild(control, function look(n) {
+                        if (n.type === 'JSXOpeningElement' && /^(?:Switch|Checkbox|Select|Segmented\w*|\w*Input|Radio\w*|Slider|Stepper|ColorField|input|select|textarea)$/.test(n.name?.name ?? '')) sets = true;
+                        forEachChild(n, look);
+                    });
+                    if (text === '?' && !sets && STATE_ROW_FILES.some(s => s.file === file)) return void forEachChild(node, visit);
                     if (!NOT_INDEXED_ROWS.some(r => r.label === text && page.includes(r.page))) rowsWithoutId.push(`${file}:${node.loc?.start.line} "${text}"`);
                 }
             }
@@ -429,8 +436,14 @@ console.log('\n5. the assistant\'s readers');
     db.exec('CREATE TABLE sync_meta (name TEXT PRIMARY KEY, value TEXT)');
     db.prepare('INSERT INTO sync_meta (name, value) VALUES (?, ?)').run('device', fake());
     const syncOn = say(readSettings, 'sync');
+    db.exec('CREATE TABLE sync_log (seq INTEGER PRIMARY KEY)');
+    db.prepare('INSERT INTO sync_meta (name, value) VALUES (?, ?)').run('role', 'master');
+    const syncMaster = say(readSettings, 'sync');
+    db.exec('DROP TABLE sync_log');
     db.exec('DROP TABLE sync_meta');
-    check('sync is read as on or off, and nothing of the connection', /now: sync: off\n/.test(syncOff) && /now: sync: on\n/.test(syncOn) && !syncOn.includes(SEED), `${syncOff} | ${syncOn}`);
+    check('a library other computers sync with is not read as online', /not possible, because other computers sync with it/.test(syncMaster) && !/sync: on/.test(syncMaster) && !syncMaster.includes(SEED), syncMaster);
+    check('sync that is off says where it is turned on', /at the computer itself/.test(syncOff), syncOff);
+    check('sync is read as on or off, and nothing of the connection', /now: sync: off \(/.test(syncOff) && /now: sync: on\n/.test(syncOn) && !syncOn.includes(SEED), `${syncOff} | ${syncOn}`);
     put.run('desktop_autostart_window', 'show');
     const login = say(readSettings, 'autostart');
     delete process.env.TERRAMENTOR_DESKTOP;

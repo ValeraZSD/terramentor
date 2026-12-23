@@ -23,6 +23,7 @@ import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
 import { syncIsOn } from './syncChanges.js';
+import { isMaster } from './syncMaster.js';
 import { languagesFromAcceptHeader } from './creationLanguage.js';
 import { baseLanguage, searchSettings, settingNames } from './settingsSearch.js';
 
@@ -162,13 +163,22 @@ function modelText() {
     ].join(' · ');
 }
 
+/**
+ * On or off only: whose library it is, and on which server, stays on the page.
+ * A library other computers sync with has no account switch on that page, and
+ * while sync is off the page is drawn at the computer itself and nowhere else.
+ */
+function syncText() {
+    if (isMaster(db)) return 'putting this library online: not possible, because other computers sync with it';
+    return syncIsOn(db) ? 'sync: on' : 'sync: off (it is turned on at the computer itself; a phone or another browser has no such page until then)';
+}
+
 /** What one entry is set to now, as one line. */
 function entryValue(entry, now) {
     if (entry.secret) return 'private: never read out (a password, key or pairing code); say where it is and let them open it';
     if (entry.reader === 'connections') return connectionsText();
     if (entry.reader === 'model') return modelText();
-    // On or off only: whose library it is, and on which server, stays on the page.
-    if (entry.reader === 'sync') return `sync: ${syncIsOn(db) ? 'on' : 'off'}`;
+    if (entry.reader === 'sync') return syncText();
     if (entry.reader === 'autostart') {
         const login = loginItemState();
         const starts = !login.supported ? 'not possible here' : login.on ? 'on' : 'off';
