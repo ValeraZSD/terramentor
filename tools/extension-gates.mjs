@@ -95,10 +95,10 @@ const ext = await import(B + 'extension.js');
     try { await ext.loadExtension(bare); } catch (e) { refused = e.message; }
     ok('a module with no default object is refused', /has no default export object/.test(refused), refused);
     const mistyped = join(scratch, 'mistyped.mjs');
-    writeFileSync(mistyped, "export default { requestGuard: true, listenPath: 5, serverControls: 'no', trustProxy: 'loopback' };\n");
+    writeFileSync(mistyped, "export default { requestGuard: true, listenPath: 5, serverControls: 'no', trustProxy: 'loopback', fileRefusal: 'full', rememberOffers: 'off' };\n");
     refused = '';
     try { await ext.loadExtension(mistyped); } catch (e) { refused = e.message; }
-    ok('a hook of the wrong type is refused by name', /wrong type: requestGuard, listenPath, serverControls$/.test(refused), refused);
+    ok('a hook of the wrong type is refused by name', /wrong type: requestGuard, listenPath, serverControls, fileRefusal, rememberOffers$/.test(refused), refused);
     refused = '';
     try { await ext.loadExtension('extension.mjs'); } catch (e) { refused = e.message; }
     ok('a relative path is refused, before anything is loaded', /is not an absolute path/.test(refused), refused);
