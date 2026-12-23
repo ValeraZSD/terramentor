@@ -173,7 +173,13 @@ const inPage = {
     unrate: (given) => t.unrateCard(given).then(() => true),
     waiting: () => t.allAnswers().length,
     journal: () => t.journalAnswers().then((a) => a.length),
-    caches: async () => { const kept = {}; for (const k of await caches.keys()) kept[k] = (await (await caches.open(k)).keys()).length; return kept; },
+    /** How many of the engine's files each cache has. Not by opening it: that makes one again which the page has just thrown away. */
+    caches: async () => {
+        const files = document.querySelector('meta[name="study-engine"]').content.split(' ');
+        const kept = {};
+        for (const cacheName of await caches.keys()) kept[cacheName] = (await Promise.all(files.map((f) => caches.match(f, { cacheName, ignoreVary: true })))).filter(Boolean).length;
+        return kept;
+    },
     refresh: () => t.refreshCourses(),
     /** What the phone's disk has in this store: every row, or the one under `key`. Only once a course has been kept. */
     onDisk: (store, key) => new Promise((ok, bad) => {
