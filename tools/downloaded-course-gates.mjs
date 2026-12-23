@@ -496,6 +496,20 @@ scenario('an answer the computer takes while the course is on its way', async (c
     await c.back(g, tab);
     await tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
     c.check('…so the next look at the page asks again', await until(async () => (await at(second.id)) > 0, 20_000), await at(second.id));
+
+    // A course is as old as the question it answers: what was done on the computer meanwhile may not be in it.
+    await tab.run(() => t.refreshCourses());
+    let come, looks = 0;
+    const slow = new Promise((ok) => { come = ok; });
+    c.atEnd(() => come());
+    g.rule = (r) => (r.path === `/api/projects/${second.id}/offline` && ++looks === 1 ? { reply: slow } : 'pass');
+    const looking = tab.run(() => t.refreshCourses());
+    await until(() => looks === 1);
+    const meanwhile = await tab.run(() => Date.now());
+    come();
+    await looking;
+    const now = await at(second.id);
+    c.check('…and it is as old as that look, not as its answer', now > 0 && now <= meanwhile, [now, meanwhile]);
 });
 
 scenario('a page closed as the computer takes an answer', async (c) => {
