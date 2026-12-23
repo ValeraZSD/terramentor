@@ -92,7 +92,7 @@ export function readCoverSet(cardId) {
     }
     // A cover that never had a card still hides its part (an imported picture can
     // hold some). One whose card was deleted does not come back.
-    const known = new Set(numbersOf(card.cover_set));
+    const known = new Set(numbersOf(card.cover_set, card.project_id));
     shapes.push(...covers.shapes.filter(s => !known.has(s.n) && !shapes.some(x => samePlace(x, s))));
     const read = {
         set: card.cover_set, cardId: card.id, nodeId: card.node_id, projectId: card.project_id,
@@ -105,8 +105,9 @@ export function readCoverSet(cardId) {
     return { ...read, revision: revisionOf(read) };
 }
 
-/** Every number the set's cards ever had, deleted cards included. */
-const numbersOf = (set) => stmt('SELECT covers FROM flashcards /* with deleted */ WHERE cover_set = ?').all(set)
+/** Every number the picture's cards ever had in this course, deleted cards included. A copy of the course has its own. */
+const numbersOf = (set, projectId) => stmt(`SELECT f.covers FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
+    WHERE f.cover_set = ? AND n.project_id = ?`).all(set, projectId)
     .map(r => parseCovers(r.covers)?.ask ?? 0);
 
 /** What an edit is made on. A save made on another one would delete the cards added since. */
