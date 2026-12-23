@@ -141,6 +141,37 @@ jobs:
           done
           exit "${failed:-0}"
 
+      # A build can still stop at its first screen. The artifact shows what that screen was.
+      - name: Start it in a simulator
+        working-directory: mobile/ios/App
+        run: |
+          app=build/Build/Products/Debug-iphonesimulator/App.app
+          id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          phone=$(xcrun simctl list devices available -j | node -e '
+            const { devices } = JSON.parse(require("fs").readFileSync(0));
+            const phones = Object.entries(devices).filter(([system]) => system.includes("iOS")).flatMap(([, each]) => each);
+            console.log(phones.findLast((one) => one.name.startsWith("iPhone")).udid)')
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl install "$phone" "$app"
+          for look in light dark; do
+            xcrun simctl ui "$phone" appearance "$look"
+            pid=$(xcrun simctl launch --terminate-running-process "$phone" "$id" | sed 's/.*: //')
+            sleep 20
+            xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/start-$look.png"
+            kill -0 "$pid"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: iphone-start
+          retention-days: 5
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/start-*.png
+            ~/Library/Logs/DiagnosticReports/App*.ips
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
