@@ -150,7 +150,8 @@ jobs:
           phone=$(xcrun simctl list devices available -j | node -e '
             const { devices } = JSON.parse(require("fs").readFileSync(0));
             const phones = Object.entries(devices).filter(([system]) => system.includes("iOS")).flatMap(([, each]) => each);
-            console.log(phones.findLast((one) => one.name.startsWith("iPhone")).udid)')
+            // A plain numbered iPhone: a folding one has two displays, and a screenshot must name one.
+            console.log(phones.findLast((one) => /^iPhone \d/.test(one.name)).udid)')
           xcrun simctl boot "$phone"
           xcrun simctl bootstatus "$phone" -b
           xcrun simctl install "$phone" "$app"
@@ -170,7 +171,7 @@ jobs:
           if-no-files-found: ignore
           path: |
             ${{ runner.temp }}/start-*.png
-            ~/Library/Logs/DiagnosticReports/App*.ips
+            ~/Library/Logs/DiagnosticReports/App-*.ips
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
