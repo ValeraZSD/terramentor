@@ -202,9 +202,15 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
 
 // Our own words for the states.
 const KEPT = /kept on this device/i;
-const RATINGS_KEPT = /ratings kept on this device\. you can close this page/i;
-const MAY_CLOSE = /kept on this device\. you can close this page/i;
+const RATINGS_KEPT = /ratings kept on this device\. you can close this page\. they will be sent when you next open the app here/i;
+const MAY_CLOSE = /kept on this device\. you can close this page\. (it|they) will be sent when you next open the app here/i;
 const KEEP_OPEN = /not saved yet.*keep this page open/i;
+// The note's colour and icon. "You can close this page" and "keep it open" ask
+// for opposite things, so one may not look like the other.
+const noteLook = (host) => {
+    const note = host.querySelector('[data-kept-note]');
+    return { warns: !!note?.classList.contains('text-warning'), icon: note?.querySelector('svg')?.innerHTML ?? '' };
+};
 const LINE = /can'?t reach .*computer/i;
 const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
 
@@ -362,8 +368,8 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
         `sent ${p.sent(CONSUME).map(r => r.body?.attemptId).join(',')}; left ${left.map(a => a.id).join(',')}`);
     check('...and no toast yet: it is tried again later', p.toasts().length === 0, p.toasts().join(' | '));
     // Said in few letters, as in some languages: how long it stays does not go by its length.
-    const STUCK = "Some answers can't be saved right now. They are kept on this device and sent again by themselves.";
-    p.g.i18n.addResource('en', 'translation', STUCK, "Can't be saved right now. Kept on this device.");
+    const STUCK = "Some answers are kept on this device for now. Your computer can't save them yet. They will be sent again by themselves.";
+    p.g.i18n.addResource('en', 'translation', STUCK, "Kept on this device for now. Can't be saved yet.");
     const timers = [], realTimeout = p.w.setTimeout.bind(p.w);
     p.w.setTimeout = (fn, ms, ...rest) => { timers.push(ms); return realTimeout(fn, ms, ...rest); };
     for (let i = 0; i < 7; i++) await p.comeBack(60);
@@ -371,7 +377,7 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     const tries = p.sent(CONSUME).filter(r => r.body?.attemptId === 'stuck1').length;
     check('...and is never given up: eight failed sends later it is still kept', tries >= 8 && p.kept().length === 1,
         `${tries} tries, ${p.kept().length} left`);
-    check('...by then one toast has said that some answers cannot be saved now, and are kept', p.toasts().length === 1 && /can't be saved right now.*kept on this device/i.test(p.toasts()[0]), p.toasts().join(' | '));
+    check('...by then one toast has said that some answers cannot be saved now, and are kept', p.toasts().length === 1 && /kept on this device for now.*can't be saved yet/i.test(p.toasts()[0]), p.toasts().join(' | '));
     check('...and stays as long as an error does, eight seconds', timers.includes(8_000), [...new Set(timers)].join(', '));
     p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
     await p.comeBack(100);
@@ -611,10 +617,14 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(1_000);
     check('an answer waits, on the disk alone: the page may be closed', MAY_CLOSE.test(c.host.textContent), c.host.textContent.slice(-160));
+    const calm = noteLook(c.host);
     await p.click(next.host.querySelector('[data-card-plate]'));
     await p.click(ratingButtons(next.host)[2]);
     await p.wait(100);
     check('...until the next one is given and not written yet: the page is to stay open', KEEP_OPEN.test(c.host.textContent) && !MAY_CLOSE.test(c.host.textContent), c.host.textContent.slice(-160));
+    const warning = noteLook(c.host);
+    check('...in the warning colour, which the other note is not', warning.warns && !calm.warns, JSON.stringify([calm.warns, warning.warns]));
+    check('...and with an icon of its own', !!calm.icon && !!warning.icon && calm.icon !== warning.icon, `${calm.icon} | ${warning.icon}`);
     await p.wait(800);
     check('...and once that is on the disk too it may be closed again', MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), c.host.textContent.slice(-160));
     p.close();

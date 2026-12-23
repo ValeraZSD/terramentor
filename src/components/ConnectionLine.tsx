@@ -1,4 +1,4 @@
-import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
+import { AlertTriangle, CloudUpload, Hourglass, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
 import { useMustStay } from '../offline/answerStore';
@@ -42,8 +42,11 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * card and in both review sessions. It waits (`offline/answerStore.ts`) and is
  * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
  * can be reached, or at the next try of one that is there and slow or failing.
- * It says where the answer is and whether the page can be closed: for as long as
- * any answer of this page is in no storage of the device, it must stay open.
+ * It says where the answer is, that the page can be closed and what sends it
+ * then: the app opened again on this device, not on the computer. For as long as
+ * any answer of this page is in no storage of the device the page must stay
+ * open, and that is a warning: another colour and another icon, not the same
+ * line with other words.
  * That the computer cannot be reached is the line above's to say.
  * `many`: ratings of a review session, where it stands under the next card and
  * speaks of those before it.
@@ -51,12 +54,14 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
 export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
     const { t } = useTranslation();
     const mustStay = useMustStay();
+    const Icon = mustStay ? AlertTriangle : CloudUpload;
     return (
-        <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
-            <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+        <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm ${mustStay ? 'text-warning' : 'text-secondary'} ${className}`}>
+            <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
                 {mustStay ? (many ? t("Your ratings aren't saved yet. Keep this page open.") : t("Not saved yet. Keep this page open until it is."))
-                    : many ? t("Ratings kept on this device. You can close this page.") : t("Kept on this device. You can close this page.")}
+                    : many ? t("Ratings kept on this device. You can close this page. They will be sent when you next open the app here.")
+                        : t("Kept on this device. You can close this page. It will be sent when you next open the app here.")}
             </span>
         </p>
     );
