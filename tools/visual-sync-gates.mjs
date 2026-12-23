@@ -222,7 +222,7 @@ globalThis.__widget = { calls: [], lookup: { html: '', cached: false }, key: 'wi
 
 const stubs = {
     store: `import * as React from 'react';
-            let state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
+            let state = { theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
             const subs = new Set();
             export const useStore = (sel) => React.useSyncExternalStore(
                 (cb) => { subs.add(cb); return () => subs.delete(cb); },
