@@ -661,7 +661,7 @@ async function heldWideDrawing(browserPath) {
         + `<line x1="80" y1="120" x2="1120" y2="120" stroke="#334155" stroke-width="3"/>${marks}`
         + `<circle cx="80" cy="100" r="16" fill="#0e7490"><animate attributeName="cx" values="80;1120;80" dur="6s" repeatCount="indefinite"/></circle></svg>`;
     const stubs = {
-        store: `const state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
+        store: `const state = { theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
                 export const useStore = Object.assign((sel) => sel(state), { getState: () => state });
                 export const isDarkTheme = () => false;
                 export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,

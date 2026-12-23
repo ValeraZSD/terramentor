@@ -1194,14 +1194,16 @@ export const PHOTO_LOOKS_VERSION = 2;
 
 /** The address of the photo drawn in its look, for a mode, a tint, a colour
  *  and a width; null with no photo. The address names everything drawn into
- *  the picture, so the browser keeps each one for good. */
-export function pagePhotoUrl(photo: PagePhoto, mode: ThemeMode, tint: string, colour: PatternColour, width: number): string | null {
+ *  the picture, so the browser keeps each one for good. `draft` asks for one
+ *  the server draws and does not keep: a colour still being dragged. */
+export function pagePhotoUrl(photo: PagePhoto, mode: ThemeMode, tint: string, colour: PatternColour, width: number, draft = false): string | null {
     if (!photo.id) return null;
     const query = new URLSearchParams({ w: String(width), v: String(PHOTO_LOOKS_VERSION) });
     if (INK_LOOKS.includes(photo.look)) {
         query.set('dark', mode === 'dark' ? '1' : '0');
         query.set('page', bareHex(themeRamp(mode, tint)[mode === 'dark' ? '900' : '100']));
         query.set('ink', photoInks(mode, tint, colour).map(bareHex).join('-'));
+        if (draft) query.set('draft', '1');
     }
     return `/api/page-photo/${photo.id}/${photo.look}?${query}`;
 }
