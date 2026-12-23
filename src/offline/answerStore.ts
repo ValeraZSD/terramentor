@@ -217,13 +217,18 @@ function onStorage(id: string): void {
     if (onlyHere.delete(id) || news) publish();
 }
 
-/** The server has it, or it is not wanted any more. */
-export async function forgetAnswer(id: string): Promise<void> {
+/** Off this page. */
+function drop(id: string): void {
     forgotten.add(id);
     loose.delete(id);
     onlyHere.delete(id);
     fresh.delete(id);
     if (held.delete(id)) publish();
+}
+
+/** The server has it, or it is not wanted any more. */
+export async function forgetAnswer(id: string): Promise<void> {
+    drop(id);
     unspill(id);
     leaveOldList(id);
     await onDisk(() => browserDisk!.remove(id));
@@ -240,6 +245,13 @@ async function putLeft(ids: string[]): Promise<void> {
         letGo(id, text);
         onStorage(id);
     }
+}
+
+const saves = new Set<(answer: WaitingAnswer) => void>();
+/** Told of an answer that waited on this page too and that another tab has brought to the server. */
+export function onSavedElsewhere(fn: (answer: WaitingAnswer) => void): () => void {
+    saves.add(fn);
+    return () => { saves.delete(fn); };
 }
 
 const refusals = new Set<(answer: WaitingAnswer) => void>();
@@ -398,6 +410,13 @@ let mark: string | null = null;
 let clearedAt = -Infinity;
 /** The disk may be cleared a moment after localStorage: for so long the first copies stay. */
 const CLEARING_MS = 10_000;
+let whenOver: ReturnType<typeof setTimeout> | null = null;
+/** What went to the disk in that time may be gone with the rest, so it is looked at once more. */
+function clearing(): void {
+    clearedAt = performance.now();
+    if (whenOver) clearTimeout(whenOver);
+    whenOver = setTimeout(() => { whenOver = null; void readAnswers(); }, CLEARING_MS + 500);
+}
 
 /**
  * What this page holds may be in no storage now: into localStorage with it. A
@@ -405,7 +424,7 @@ const CLEARING_MS = 10_000;
  * meanwhile is sent again and counted once.
  */
 function writeAllDown(): void {
-    clearedAt = performance.now();
+    clearing();
     for (const a of held.values()) if (!hasFirstCopy(a.id) && spill(a) === null) loose.add(a.id);
 }
 
@@ -477,7 +496,7 @@ if (typeof window !== 'undefined') {
     // render already shows its answer.
     takeOldList();
     try { mark = window.localStorage.getItem(CLEARED); } catch { /* no storage */ }
-    if (Date.now() - Number(mark) < CLEARING_MS) clearedAt = performance.now();
+    if (Date.now() - Number(mark) < CLEARING_MS) clearing();
     for (const a of spilled()) held.set(a.id, a);
     publish();
     answersRead = readAnswers();
@@ -486,8 +505,13 @@ if (typeof window !== 'undefined') {
         // Cleared, whatever the number says: a full storage may never have held it.
         if (e.key === null) { mendCleared(); writeAllDown(); }
         else if (e.key !== PING && e.key !== OLD_LIST && e.key !== CLEARED && !e.key.startsWith(PREFIX)) return;
-        const saved = e.key === PING ? e.newValue?.split(' ')[1] : '';
-        if (saved && !fresh.has(saved)) noteSaved(saved);
+        const saved = held.get(e.key === PING ? e.newValue?.split(' ')[1] ?? '' : '');
+        if (saved && !fresh.has(saved.id)) {
+            noteSaved(saved.id);
+            // That tab takes it out of the storages.
+            drop(saved.id);
+            for (const l of saves) l(saved);
+        }
         readSoon();
     });
 }
