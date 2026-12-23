@@ -11,6 +11,9 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useServerDown } from '../../hooks/useServerDown';
 import { keptHere } from '../../offline/courses';
+import { fromDevice } from '../../offline/fromDevice';
+import { sendWaiting } from '../../offline/answerSender';
+import { useReloadOnReturn } from '../LoadFailed';
 import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
 
 /**
@@ -21,6 +24,11 @@ import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
 const STACK_BELOW_REM = 28;
 
 type Facts = Partial<Awaited<ReturnType<typeof api.getCheckpointFacts>>>;
+
+/** What a card hears of a topic the computer no longer has: there is nothing to finish. */
+const GONE: Facts = { eligible: false, evidenceCount: 0 };
+/** A topic is closed as far as this: a device's older copy does not open it again. */
+const closedBy = (status: Facts['nodeStatus']) => (status === 'completed' ? 2 : status === 'skipped' ? 1 : 0);
 
 /**
  * Cards this page has already drawn once, with the last facts each heard. The
@@ -75,9 +83,11 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     // and so does anything that closes the topic.
     const savedHere = useStore(s => s.feedSavedByNode[composed.nodeId] ?? 0);
     // Kept with the card they are about: a rebuilt feed can hand this place a
-    // newly composed card, whose own facts are the newer ones.
+    // newly composed card, whose own facts are the newer ones. How a topic that
+    // stays closed was closed is kept over it, until the facts it asks for land:
+    // the new card may have been composed before that.
     const [heard, setHeard] = useState<{ card: FeedCheckpointCard; facts: Facts | null }>(() => ({ card: composed, facts: DRAWN.get(composed)?.facts ?? null }));
-    const live = heard.card === composed ? heard.facts : null;
+    const live = heard.card === composed || closedBy(heard.facts?.nodeStatus) > 0 ? heard.facts : null;
     // The check modal closing on THIS topic asks again too: a pass, or a
     // retake of a topic marked done without it, is closed with the modal's own
     // buttons, which tell this card nothing. So does the evidence view, where
@@ -101,46 +111,52 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         else askAgain();
     };
     // How this card closed the topic. It stands until facts asked for after it
-    // land: the ones it was composed with predate it.
-    const [closedHere, setClosedHere] = useState<'skipped' | 'unproven' | 'completed' | 'proven' | null>(null);
-    // What this card heard and made of it is not so any more, here or drawn again.
-    const forget = () => {
+    // land: the ones it was composed with predate it. The topic open again after
+    // all is a new card (`reopenFeedTopic`) that is not done: it has closed nothing.
+    const [closing, setClosing] = useState<{ card: FeedCheckpointCard; how: 'skipped' | 'unproven' | 'completed' | 'proven' } | null>(null);
+    const closedHere = closing?.how ?? null;
+    // A new card that is open: nothing of the one before is so any more, nor will it be when this one is closed.
+    if (!done && (heard.card !== composed || (closing && closing.card !== composed))) {
         setHeard({ card: composed, facts: null });
-        setClosedHere(null);
-        const drawn = DRAWN.get(composed);
-        if (drawn) drawn.facts = null;
-    };
-    // Open again after all: the computer did not pass the check this device had
-    // passed. Before the paint, so the card never claims that proof beside it.
-    const wasDone = useRef(done);
-    useLayoutEffect(() => {
-        if (wasDone.current && !done) { forget(); setAsked(n => n || 1); }
-        wasDone.current = done;
-    }, [done]);
+        setClosing(null);
+    }
     const [refusal, setRefused] = useState<{ card: FeedCheckpointCard; advisory: boolean } | null>(null);
     const refused = refusal?.card === composed ? refusal : null;
     // Refusals so far: facts asked for before a refusal must not clear it.
     const refusals = useRef(0);
+    const card: FeedCheckpointCard = live ? { ...composed, ...live } : composed;
+    // The computer has not answered since this card last asked: a course kept
+    // on this device did, or nobody. It is asked once it is back, after what
+    // was answered here has reached it.
+    const [unheard, setUnheard] = useState(false);
+    useReloadOnReturn(unheard, () => sendWaiting().finally(askAgain));
     useEffect(() => {
         if (asked === 0 && savedHere === 0 && !done) return;
         let stale = false;
         const seen = refusals.current;
-        // Fresh facts supersede a refusal: the answers since may have proven it.
-        api.getCheckpointFacts(composed.nodeId).then(f => {
-            if (stale) return;
+        const hear = (f: Facts) => {
             setHeard({ card: composed, facts: f });
             const drawn = DRAWN.get(composed);
             // Asked before a refusal, they still call the topic proven.
             if (drawn) drawn.facts = refusals.current === seen ? f : { ...f, eligible: false };
-            setClosedHere(null);
+            setClosing(null);
+            // Fresh facts supersede a refusal: the answers since may have proven it.
             if (refusals.current === seen) setRefused(null);
+        };
+        api.getCheckpointFacts(composed.nodeId).then(f => {
+            if (stale) return;
+            const here = fromDevice(f);
+            setUnheard(here);
+            // Its copy can be from before the topic was closed.
+            if (here && closedBy(f.nodeStatus) < Math.max(closedBy(card.nodeStatus), done ? 1 : 0)) return;
+            hear(f);
         }).catch((e) => {
-            // Its topic is gone.
-            if (!stale && e?.status === 404) forget();
+            if (stale) return;
+            if (e?.status === 404) hear(GONE);
+            else setUnheard(true);
         });
         return () => { stale = true; };
     }, [savedHere, asked, done, composed]);
-    const card: FeedCheckpointCard = live ? { ...composed, ...live } : composed;
     // A report anywhere can void the answer a proof rests on, and it is no answer
     // saved here: a card that says "your answers prove it" asks again, once per burst.
     // It keeps listening once the claim is gone, because the report can be undone.
@@ -172,7 +188,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const stateFromFacts = (): TopicEndState => {
         // Marked done in the feed, and this card has neither closed it nor
         // heard from the server: `done` outlives the card, how it closed does not.
-        if (done && !live) return 'closed';
+        if (live === GONE || (done && !live)) return 'closed';
         if (card.nodeStatus === 'skipped') return 'skipped';
         if (card.nodeStatus === 'completed' || (done && !card.nodeStatus)) {
             return gateMode !== 'off' && !proven ? 'unproven' : 'completed';
@@ -199,7 +215,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     useLayoutEffect(() => { setEndCardFilled(composed.key, filled); }, [composed.key, filled, setEndCardFilled]);
 
     const closed = (how: NonNullable<typeof closedHere>) => {
-        setClosedHere(how);
+        setClosing({ card: composed, how });
         // Skipping proves nothing: a refusal stands until fresh facts land.
         if (how !== 'skipped') setRefused(null);
         // What it heard is from before this: drawn again too soon, it would offer to close the topic twice.

@@ -1279,9 +1279,40 @@ for (const [what, name, change, says] of [
     const told = () => p.tab.run(() => [...globalThis.told]);
     c.check('the computer is on: the learner is told', await until(async () => (await told()).some((s) => s.includes(says)), 15_000), await told());
     c.check('…and no card says any more that the topic is completed', await until(async () => !await topicDone(p), 10_000), await p.tab.run(() => document.body.innerText.slice(-600)));
+    // It is told before the answer is off this device's disk.
+    const settled = name === 'refused' || await until(async () => (await answersWaiting(p)).length === 0, 10_000);
     const held = checksOf(mine.topic);
-    c.check('…as the computer has it', (await answersWaiting(p)).length === 0 || name === 'refused' ? held.status !== 'completed' && held.evidence === (name === 'after' ? 1 : 0) : false, [held, await answersWaiting(p)]);
+    c.check('…as the computer has it', settled && held.status !== 'completed' && held.evidence === (name === 'after' ? 1 : 0), [held, await answersWaiting(p)]);
     if (name === 'after') { given++; heldOnce += held.evidence === 1 && held.attempts === 1; }
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+for (const killed of [false, true]) scenario(`a mastery check passed and closed in the app that the computer passes too${killed ? ', the app killed in between' : ''}`, async (c) => {
+    const { mine, p } = await passedAway(c, `agreed-${killed}`, () => { });
+    await closeDialog(p, 'Continue');
+    if (killed) await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'End of topic');
+    const ending = () => p.tab.run(() => document.querySelector('[data-topic-end]')?.innerText.trim());
+    const DONE = 'Topic completed: your answers prove you know it.';
+    c.check('the topic\'s end says that it is proven', await until(async () => await ending() === DONE, 10_000), await ending());
+    await p.tab.run(() => {
+        globalThis.ends = new Set();
+        const look = () => { const end = document.querySelector('[data-topic-end]'); ends.add(end ? end.innerText.trim() : 'no end'); if ([...document.querySelectorAll('button')].some((b) => b.offsetParent && b.innerText.trim() === 'Take the mastery check')) ends.add('the check is offered'); };
+        look();
+        new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    p.g.log.length = 0;
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer is on: it has the check', await until(async () => (await answersWaiting(p)).length === 0 && checksOf(mine.topic).evidence === 1), [await answersWaiting(p), checksOf(mine.topic)]);
+    const asked = () => { const sent = p.g.log.findIndex((r) => r.path.endsWith('/mastery/mastery-check') && r.reached); return p.g.log.some((r, i) => i > sent && r.reached && r.path.includes(`/${mine.topic}`)); };
+    await until(asked, 5_000);
+    await sleep(2_000);
+    const ends = await p.tab.run(() => [...globalThis.ends]);
+    c.check('…and at no moment did the topic\'s end say anything else, or offer the check again', same(ends, [DONE]), ends);
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('the computer holds it once, passed', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'completed' }), held);
     const wrong = p.errors();
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });

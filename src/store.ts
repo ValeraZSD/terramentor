@@ -3007,7 +3007,11 @@ export const useStore = create<AppState>((set, get) => ({
 
     reopenFeedTopic: (nodeId) => {
         for (const c of get().feedCards) if (c.kind === 'checkpoint' && c.nodeId === nodeId) get().unmarkFeedCardDone(c.key);
-        set(state => ({ feedCards: state.feedCards.map(c => (c.kind === 'checkpoint' && c.nodeId === nodeId && c.nodeStatus === 'completed' ? { ...c, nodeStatus: 'in_progress' } : c)) }));
+        // A new card, also when it said nothing of this itself: what a card has heard is kept with it (`CheckpointCard`).
+        set(state => ({
+            feedCards: state.feedCards.map(c => (c.kind === 'checkpoint' && c.nodeId === nodeId
+                ? { ...c, eligible: false, nodeStatus: c.nodeStatus === 'completed' ? 'in_progress' : c.nodeStatus } : c)),
+        }));
         // The card asks the computer for its facts again.
         get().noteAnswerSaved(nodeId);
     },

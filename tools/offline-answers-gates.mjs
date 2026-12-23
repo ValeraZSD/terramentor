@@ -1457,6 +1457,33 @@ for (const [what, here, there, shows, hides] of [
     p.close();
 }
 {
+    // It says which five it counted: four of the first eight, all right, and one of the two wrong ones.
+    const TEN = [...Array(10).keys()].map(MCQ);
+    const counted = [0, 1, 2, 3, 8].map(i => MCQ(i).uuid);
+    const report = (p, i) => p.g.act(async () => { p.g.useItemReports.setState(s => ({ byRef: { ...s.byRef, [`q:${MCQ(i).uuid}`]: { id: i + 1, ref: `q:${MCQ(i).uuid}`, kind: 'question', nodeId: 3, projectId: 1, reason: 'wrong_key', note: null, surface: 'mastery_check', createdAt: '2026-01-01T00:00:00.000Z', undoneAt: null } } })); });
+    for (const away of [false, true]) {
+        const p = page({ routes: { [DRAW]: () => json(drawn(TEN)), [CHECK]: says({ passed: true, pass_threshold: 0.8, completed: true, proven_score: 4, proven_total: 5, counted }), '/api/projects/1/nodes': () => json([]), '/api/nodes/3': () => json({ id: 3 }) } });
+        if (away) p.deviceSays({ ...HERE, proven_score: 8, proven_total: 10, counted: TEN.map(q => q.uuid) });
+        const c = await openCheck(p, { questions: TEN, pick: (i) => (i < 8 ? '4' : '3') });
+        if (away) p.net.mode = 'gone';
+        await c.submit();
+        if (away) await p.comeBack(700);
+        const has = (score, passed) => c.text().includes(`You scored ${score}`) && (passed ? /Mastery check passed/ : /Not Yet Mastered/).test(c.text());
+        const how = away ? 'judged on this device first' : 'handed in to the computer';
+        check(`control: the computer counted five of the ten, ${how}`, has('4/5 (80%)', true), c.text().slice(0, 300));
+        await report(p, 5);
+        check('...one it had left out is reported: the result stands', has('4/5 (80%)', true), c.text().slice(0, 300));
+        await report(p, 8);
+        check('...a wrong one it counted: out of its count', has('4/4 (100%)', true), c.text().slice(0, 300));
+        await p.g.act(async () => { p.g.useItemReports.setState({ byRef: {} }); });
+        await report(p, 0);
+        check('...a right one it counted: the check is not passed any more', has('3/4 (75%)', false), c.text().slice(0, 300));
+        await report(p, 1);
+        check('...and with too few left it is no check', !/You scored/.test(c.text()) || !/Mastery check passed/.test(c.text()), c.text().slice(0, 300));
+        p.close();
+    }
+}
+{
     // Continue is pressed on this device's pass while the computer's word is on its way.
     let word = null, held = false;
     const reads = [];
@@ -1508,7 +1535,7 @@ const TO_PROVE = 'The mastery check is optional: a short test that shows if you 
 for (const [what, there, says_, done, facts, ends] of [
     ['not by the computer', says(THERE_NOT), /mastery check of "Word order" is not passed after all/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
     ['and no check for the computer', says(NO_CHECK), /Too few of this topic's questions.*Word order/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
-    ['and refused', () => json({ error: 'That topic no longer exists.' }, 404), /Failed to save your progress.*no longer exists/, false, null, TO_PROVE],
+    ['and refused', () => json({ error: 'That topic no longer exists.' }, 404), /Failed to save your progress.*no longer exists/, false, null, 'This topic is closed.'],
     ['and by the computer', says(HERE), null, true, { nodeStatus: 'completed', eligible: true }, 'Topic completed: your answers prove you know it.'],
     ['not by the computer, of a topic that is completed there', says({ ...THERE_NOT, completed: true }), /mastery check of "Word order" is not passed after all/, true, { nodeStatus: 'completed', eligible: false }, 'Completed, but not proven yet: pass the mastery check to prove it.'],
 ]) {
@@ -1534,6 +1561,21 @@ for (const [what, there, says_, done, facts, ends] of [
         await c.p.wait(4_500);
         check('...for as long as it takes to read', c.said().length === 1, `${c.said().length} left`);
     }
+    c.p.close();
+}
+{
+    // The computer completes the topic with the check. Asked before it has that, it would have the topic open.
+    let judged = false;
+    const c = await judgedHere(HERE, async () => { await new Promise(ok => setTimeout(ok, 150)); judged = true; return json(HERE); }, { routes: { [FACTS]: () => json({ nodeStatus: judged ? 'completed' : 'in_progress', eligible: judged }) } });
+    const card = c.p.mount(c.p.h(function End() {
+        return c.p.h(c.p.g.M.CheckpointCard, { card: c.p.g.useStore(s => s.feedCards[0]), done: c.p.g.useStore(s => !!s.feedDone['checkpoint-3']), onDone() { } });
+    }));
+    await c.p.click(c.p.buttons(c.body, 'Continue')[0]);
+    const line = () => card.host.querySelector('[data-topic-end]')?.textContent;
+    const seen = new Set([line()]);
+    new c.p.w.MutationObserver(() => seen.add(line())).observe(card.host, { subtree: true, childList: true, characterData: true });
+    await c.p.comeBack(700);
+    check('passed here, and the computer comes back: the card never has the topic open on the way', line() === 'Topic completed: your answers prove you know it.' && ![...seen].some(l => l === TO_PROVE || /prove you know this topic/.test(l)), [...seen].join(' | '));
     c.p.close();
 }
 {
