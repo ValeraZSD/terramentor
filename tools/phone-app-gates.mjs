@@ -832,10 +832,16 @@ section('a file shared with the app');
         await p.g.act(async () => { p.w.document.querySelector('[role="dialog"] [data-tile]')?.click(); });
         await p.settle();
     };
+    /** Whether the form shows its material before the goal: where a learner who shared a file looks for it. */
+    const materialFirst = (p) => {
+        const form = [...p.w.document.querySelectorAll('[role="dialog"]')].at(-1);
+        return !!(form.querySelector('[data-material]').compareDocumentPosition(form.querySelector('textarea')) & p.w.Node.DOCUMENT_POSITION_FOLLOWING);
+    };
     const staged = (p) => p.fetched.filter(([u]) => /documents\/staged$/.test(u)).map(([, , init]) => init.body.getAll('files').map((f) => f.name));
     p = await app();
     await pressNew(p);
     check('a new course opens on its form with the file in it', [p.titles(), staged(p), /s1\.pdf|Physics/.test(p.dialog())], [['New course'], [['s1.pdf']], true]);
+    check('  right under the name, not at the end of a window that scrolls', materialFirst(p), true);
     const inForm = p.named('sharedDone').length;
     const held = p.g.freshness.canReloadNow();
     await p.close();
@@ -846,6 +852,7 @@ section('a file shared with the app');
     await p.share('s1');
     await pressNew({ ...p, w: { document: { querySelector: () => [...p.w.document.querySelectorAll('[role="dialog"]')].at(-1)?.querySelector('[data-tile]') } } });
     check('a New course form that is already open takes it, and there is no second one', [p.titles(), staged(p)], [['New course'], [['s1.pdf']]]);
+    check('  and nothing in it moves', materialFirst(p), false);
     const inTheirs = p.named('sharedDone').length;
     await p.close();
     check('  and the phone keeps its copy until that one is closed', [inTheirs, p.titles(), p.named('sharedDone').length], [0, [], 1]);

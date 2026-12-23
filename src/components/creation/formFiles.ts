@@ -8,6 +8,9 @@ let form: Take | null = null;
 let waiting: File[] = [];
 let closed: (() => void)[] = [];
 
+/** Whether the form about to open is given files: it then shows them first. */
+export const filesWait = () => waiting.length > 0;
+
 /** The open form takes what is given, and what waited for it. Returns the unsubscribe, called as the form closes. */
 export function onFormFiles(take: Take): () => void {
     form = take;

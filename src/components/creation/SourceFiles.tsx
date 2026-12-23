@@ -286,7 +286,8 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, dr
         // LAST in the window and optional: a course is made from a name and a
         // goal, and FROM material only when there is some. At the bottom, the
         // list grows where nothing is under it, so a source arriving moves
-        // nothing the learner has already filled in. A drop (files, a folder,
+        // nothing the learner has already filled in. (Under the name when the
+        // window was opened for a file: NewProjectModal.) A drop (files, a folder,
         // a link dragged from a browser tab) lands anywhere on the section.
         <div
             data-material=""

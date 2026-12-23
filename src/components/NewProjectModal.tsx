@@ -52,7 +52,7 @@ import AppearancePicker from './creation/AppearancePicker';
 import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
 import CourseSizeField from './creation/CourseSizeField';
 import ChoiceTile from './creation/ChoiceTile';
-import { onFormFiles } from './creation/formFiles';
+import { filesWait, onFormFiles } from './creation/formFiles';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
 import { useToday } from '../hooks/useToday';
 import { courseTime } from '../../server/courseTime.js';
@@ -466,6 +466,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         if (mode === 'external') externalFrom.current = createMode === 'ai' ? 'ai' : 'import';
         setCreateMode(mode);
     };
+    // Read before the effect under it takes them, and kept while the window is open: nothing in it moves.
+    const [fromFiles] = useState(filesWait);
     const takeGiven = useEffectEvent((given: File[]) => { go('ai'); addFiles(given, true); });
     useEffect(() => onFormFiles((given) => takeGiven(given)), []);
     // Past the first choice, the title's ← says how to come back. The chatbot
@@ -516,12 +518,15 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // NAME, GOAL, DEADLINE, SIZE, LANGUAGE, then the course's MATERIAL.
     // A course is made from a name and a goal; files are an optional extra it
     // is built FROM when there are some, so they come last — and at the
-    // bottom the list grows where nothing is under it. Name takes the focus
-    // (the dialog's first field, `useDialogFocus`).
+    // bottom the list grows where nothing is under it. A window opened FOR a
+    // file has it right under the name: at the bottom of a phone's window it is
+    // out of sight, and looks lost. Name takes the focus (the dialog's first
+    // field, `useDialogFocus`).
     //
     // The goal and the lessons' language are SHOWN, never behind a fold: what
     // the learner is aiming at shapes the whole course. The language is one
     // select whose Automatic option names what the files decided.
+    const material = <SourceFiles files={files} onAdd={addFiles} onRemove={removeFile} onLinks={addLinks} fixes={linkFixes} draft={linkDraft} onDraft={setLinkDraft} />;
     const form = (
         <>
             <Field
@@ -565,6 +570,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                     </>
                 )}
             </Field>
+            {fromFiles && material}
             {/* "(optional)" right after the label, read with it — at the far
                 end of the row it would sit a dialog's width away. */}
             <Field label={<>{t("Goal")} <span className="font-normal text-slate-500 dark:text-slate-400">{t("(optional)")}</span></>}>
@@ -585,7 +591,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             <CourseDeadlineField deadline={deadline} setDeadline={setDeadline} byDate={byDate} setByDate={setByDate} today={today} fit={wide} />
             <CourseSizeField size={newSize} setSize={setNewSize} time={time} />
             <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} fit={wide} />
-            <SourceFiles files={files} onAdd={addFiles} onRemove={removeFile} onLinks={addLinks} fixes={linkFixes} draft={linkDraft} onDraft={setLinkDraft} />
+            {!fromFiles && material}
         </>
     );
 
