@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Puts a built web client into the phone app.
 //
-//   node mobile/tools/prepare.mjs --dist <built client> [--out <assets folder>]
+//   node mobile/tools/prepare.mjs --dist <built client> [--out <assets folder>] [--ios]
 //
 // Writes <out>/client/ (the files) and <out>/app-shell.json: the files with
 // their hashes and types, the client's screens, the headers each document is
@@ -24,7 +24,7 @@ import { SANDBOX_FRAME_PATH, sendSandboxFrame } from '../../server/sandboxFrame.
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUT = join(HERE, '..', 'android', 'app', 'src', 'main', 'assets');
 
-/** The client's list of licences (tools/vite-plugin-licenses.mjs), and what the app's own code adds to it. */
+/** The client's list of licences (tools/vite-plugin-licenses.mjs), and what the app's own code adds to it: an iPhone's is Capacitor alone. */
 const LICENSES = '/licenses.json';
 const SHELL_PARTS = [
     { name: 'Capacitor', identifier: 'MIT', file: 'Capacitor.txt', url: 'https://github.com/ionic-team/capacitor' },
@@ -37,8 +37,8 @@ const SHELL_PARTS = [
     { name: 'Guava, ListenableFuture', identifier: 'Apache-2.0', file: 'Apache-2.0.txt', url: 'https://github.com/google/guava' },
 ];
 
-function withShellParts(text) {
-    const parts = SHELL_PARTS.map(({ file, ...part }) => ({ ...part, text: readFileSync(join(HERE, '../licenses', file), 'utf8').trim() }));
+function withShellParts(text, ios) {
+    const parts = SHELL_PARTS.filter(({ name }) => !ios || name === 'Capacitor').map(({ file, ...part }) => ({ ...part, text: readFileSync(join(HERE, '../licenses', file), 'utf8').trim() }));
     return JSON.stringify([...parts, ...JSON.parse(text)]);
 }
 
@@ -122,7 +122,7 @@ function versionCode(version) {
 }
 
 /** @param number which build is newer; by itself the second the client was built */
-export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(readFileSync(join(HERE, '../../src/appRoutes.json'), 'utf8')), number, limits }) {
+export async function prepare({ dist, out = DEFAULT_OUT, ios = false, screens = JSON.parse(readFileSync(join(HERE, '../../src/appRoutes.json'), 'utf8')), number, limits }) {
     checkScreens(screens);
     const page = join(dist, 'index.html');
     if (!existsSync(page)) throw new Error(`No index.html in ${dist}: build the client first`);
@@ -151,7 +151,7 @@ export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(re
             if (path.endsWith('.html') && path !== '/index.html') throw new Error(`${path} has no headers of its own, so the app would show it without a policy`);
             const to = join(work, path);
             mkdirSync(dirname(to), { recursive: true });
-            if (path === LICENSES) writeFileSync(to, withShellParts(readFileSync(join(dist, path), 'utf8')));
+            if (path === LICENSES) writeFileSync(to, withShellParts(readFileSync(join(dist, path), 'utf8'), ios));
             else cpSync(join(dist, path), to);
             add(path, readFileSync(to));
         }
@@ -176,13 +176,13 @@ export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(re
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const { values } = parseArgs({ options: { dist: { type: 'string' }, out: { type: 'string' } } });
+    const { values } = parseArgs({ options: { dist: { type: 'string' }, out: { type: 'string' }, ios: { type: 'boolean' } } });
     if (!values.dist) {
-        console.error('Usage: node mobile/tools/prepare.mjs --dist <built client> [--out <assets folder>]');
+        console.error('Usage: node mobile/tools/prepare.mjs --dist <built client> [--out <assets folder>] [--ios]');
         process.exit(2);
     }
     try {
-        const { buildId, count, bytes } = await prepare({ dist: resolve(values.dist), out: values.out && resolve(values.out) });
+        const { buildId, count, bytes } = await prepare({ dist: resolve(values.dist), out: values.out && resolve(values.out), ios: values.ios });
         console.log(`Client ${buildId}: ${count} files, ${(bytes / 1e6).toFixed(1)} MB`);
     } catch (error) {
         console.error(error.message);

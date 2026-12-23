@@ -114,7 +114,7 @@ jobs:
       - name: The client, and into the app
         run: |
           npm run build
-          node mobile/tools/prepare.mjs --dist dist --out mobile/ios/App/App/Client
+          node mobile/tools/prepare.mjs --dist dist --out mobile/ios/App/App/Client --ios
 
       # The whole log is kept: xcodebuild says a compile error once, thousands of
       # lines before its end.

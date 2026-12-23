@@ -78,6 +78,8 @@ test("the client's list of licences, with the app's own parts before it", async 
     // The list the app checks its files against names the bytes it got, not the client's.
     const shell = JSON.parse(readFileSync(join(out, 'app-shell.json'), 'utf8'));
     assert.equal(shell.files['/licenses.json'].sha256, createHash('sha256').update(bytes).digest('hex'));
+    await prepare({ dist, out, ios: true });
+    assert.deepEqual(JSON.parse(readFileSync(join(out, 'client', 'licenses.json'), 'utf8')).map((part) => part.name), ['Capacitor', 'react']);
 });
 
 test('which of two builds is newer, and the oldest app it works in', async () => {

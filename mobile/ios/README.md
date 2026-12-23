@@ -47,7 +47,7 @@ Needs a Mac with Xcode 27 (Capacitor 9 asks for it) and Node 24.
 ```sh
 npm ci && npm run build                  # in the repository: the client, into dist/
 npm ci --ignore-scripts --prefix mobile
-node mobile/tools/prepare.mjs --dist dist --out mobile/ios/App/App/Client
+node mobile/tools/prepare.mjs --dist dist --out mobile/ios/App/App/Client --ios
 node --test mobile/tools/ios-project.test.mjs
 cd mobile/ios/App
 xcodebuild build -project App.xcodeproj -scheme App -destination 'generic/platform=iOS Simulator' \
