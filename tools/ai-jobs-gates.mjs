@@ -1147,14 +1147,14 @@ section('every model call names its job');
     // What a prompt is told is decided per call in server/promptContract.js,
     // and a call is tied to its row by the `callId` it passes. The id is a
     // literal at the call, so this scan (and a reader) can see which row a
-    // call answers to; only the two outline helpers pass their caller's id on,
-    // and their callers are held to a literal like any other call.
+    // call answers to; only the two outline helpers and the feed's question
+    // writer pass their caller's id on, and their callers are held to a literal like any other call.
     section('every model call names its row in the prompt contract');
     const { CONTRACT } = await import('../server/promptContract.js');
-    const ENTRIES = ['generateResponse', 'streamResponse', 'structureCall', 'generateStructure', 'transcribeImageToText', 'tinyReplyFor'];
+    const ENTRIES = ['generateResponse', 'streamResponse', 'structureCall', 'generateStructure', 'transcribeImageToText', 'tinyReplyFor', 'authorQuestion'];
     // The creation helpers that take their model call as an argument.
     const INJECTED = { 'server/projectIdentity.js': 'generate', 'server/courseShape.js': 'generate' };
-    const PASS_ON = new Set(['server/creationCalls.js generateResponse', 'server/creationStages.js structureCall']);
+    const PASS_ON = new Set(['server/creationCalls.js generateResponse', 'server/creationStages.js structureCall', 'server/feedGen.js generateResponse']);
     const unnamed = [], passed = [], unknownIds = [], wrongFile = [];
     const sites = new Map();
     for (const f of files) {
@@ -1179,7 +1179,7 @@ section('every model call names its job');
         }
     }
     check('every model call passes a callId', unnamed.length === 0, unnamed.join(', '));
-    check('...as a literal, except in the two helpers that hand on their caller\'s', passed.length === 0, passed.join(', '));
+    check('...as a literal, except in the three helpers that hand on their caller\'s', passed.length === 0, passed.join(', '));
     check('...and every callId is a row of the contract', unknownIds.length === 0, unknownIds.join(', '));
     const shared = [...sites].filter(([, at]) => at.length > 1).map(([id, at]) => `${id}: ${at.join(' and ')}`);
     check('no two calls share a row, so a row describes one prompt', shared.length === 0, shared.join('; '));

@@ -13,7 +13,8 @@ import { useBackClose } from '../hooks/dialogHistory';
 import { usePhoneNav, useTopicOverPage } from '../hooks/usePhoneNav';
 import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { motionReduced } from '../utils/accessibility';
-import { failureMessage, storedError } from '../utils/serverText';
+import { uiLocale } from '../utils/locale';
+import { failureMessage, progressLine, progressWord, storedError } from '../utils/serverText';
 import { announce } from '../utils/a11y';
 import { Button, IconButton } from './ui/Button';
 import OwnLine from './ui/OwnLine';
@@ -81,10 +82,6 @@ const EXIT_MS = EXIT_FADE_MS + EXIT_COLLAPSE_MS;
  * away never cancels anything: generations run server-side.
  */
 
-function formatChars(n: number): string {
-    return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-}
-
 /** How a task is going, in a word or a number. Module-level, so it reads the
  *  language from i18next directly. */
 function progressText(task: AITaskSummary): string {
@@ -92,10 +89,17 @@ function progressText(task: AITaskSummary): string {
     // running
     const p = task.progress;
     if (p.percent != null) return `${p.percent}%`;
-    if (p.phase === 'loading_model') return i18n.t("warming up…");
-    if (p.content > 0) return i18n.t("{{chars}} chars", { count: p.content, chars: formatChars(p.content) });
-    if (p.thinking > 0) return i18n.t("thinking {{chars}}", { chars: formatChars(p.thinking) });
-    return i18n.t("starting…");
+    return progressWord(p);
+}
+
+/** How much the model has written so far, after that word: null with a percentage,
+ *  and in a step where it does not grow. Not in the row's name or an announcement. */
+function progressSize(task: AITaskSummary): string | null {
+    const p = task.progress;
+    const n = p.content || p.thinking;
+    if (task.status !== 'running' || p.percent != null || !(n > 0) || p.phase === 'loading_model' || p.phase === 'verifying') return null;
+    // "12,4 тыс." takes the plural of a thousand, not of the digits it hides.
+    return i18n.t("{{value}} chars", { count: Math.min(n, 1000), value: new Intl.NumberFormat(uiLocale(), { notation: 'compact', maximumFractionDigits: 1 }).format(n) });
 }
 
 /** The state starts its line, and "starting…" is written for the middle of one. */
@@ -242,7 +246,7 @@ function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
                 <span className={cx('line-clamp-3 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
             ) : <span className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
                 {/* The state keeps its whole width; what gives is what follows it. */}
-                <span className={cx(about ? 'max-w-[60%] shrink-0 truncate' : 'min-w-0 truncate')}>{state}</span>
+                <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{state}</span>
                 {about && <>
                     <span className="shrink-0 whitespace-pre" aria-hidden="true">{' · '}</span>
                     <span className="min-w-0 truncate">{own ? <OwnLine>{about}</OwnLine> : about}</span>
@@ -287,6 +291,7 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
     const { t: tr } = useTranslation();
     const accentVars = useTaskAccent(task.projectColor);
     const { kindLabel, title, state, about, own } = useRowWords(task);
+    const written = progressSize(task);
     const active = isActive(task);
     // A row that is taken away (the list closes, a second task arrives) never
     // hears the keyboard leave it, and would hold its countdown for good.
@@ -304,7 +309,7 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
     // in the row; the record shows it, and so does the tooltip.
     const tooltip = `${kindLabel}: ${title}` +
         (task.projectName ? ` · ${task.projectName}` : '') +
-        (active && task.progress.message ? `\n${task.progress.message}` : '') +
+        (active && progressLine(task.progress) ? `\n${progressLine(task.progress)}` : '') +
         (task.error ? `\n${storedError(task)}` : '');
 
     return (
@@ -333,7 +338,7 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
                     : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
             >
                 <StateIcon task={task} />
-                <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={state} about={about} own={own} wraps={task.status === 'error'} />
+                <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={written ? `${state} · ${written}` : state} about={about} own={own} wraps={task.status === 'error'} />
             </button>
             {canOpen && place && (
                 <Button size={size} variant="neutral" className="me-1 shrink-0" onClick={onOpen} aria-label={tr(place.openKey)} title={tr(place.openKey)}>

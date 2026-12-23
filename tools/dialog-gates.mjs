@@ -157,6 +157,7 @@ const stubs = {
             () => sel(g.__st.state));
         useStore.getState = () => g.__st.state;
         export const themeKeyOf = () => 'light';
+        export const refreshCourse = async () => {};
         export const isDarkTheme = () => false;`,
     // Rendered text is not what a dialog's keyboard contract is about, and the
     // real renderers pull in the whole visuals stack.
@@ -165,6 +166,7 @@ const stubs = {
     // Every request stays pending unless a case answers it: a dialog is judged
     // on its first screen, never on what the server said.
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
         let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
 };
 const stubPlugin = {
@@ -1221,7 +1223,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const m = mountNode(h(surfaces.BulkGenerateModal, { projectId: 1, onClose() { } }));
         await settle();
         const dlg = () => dialogOf(BULK);
-        const capNote = () => /Capped at/.test(textOf(dlg()));
+        const capNote = () => /At most .+ topics at a time/.test(textOf(dlg()));
         const row = (n) => [...dlg().querySelectorAll('label')].find(l => l.textContent.includes(`Topic ${n}`))?.querySelector('input');
         const sectionBox = () => dlg().querySelector('input[aria-label^="Select every topic in"]');
         check('the opening selection of 3 topics under a cap of 2 says it is capped', capNote());

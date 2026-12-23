@@ -1031,6 +1031,11 @@ console.log('\n--- every task records where it came from -----------------------
     ext.setOrigin({ surface: 'app', job: 'feed', nodeId: 42, projectId: 7 });
     check('a job that walks many topics says which one it is on now',
         tasksMod.listTasks().find(t => t.id === ext.id)?.origin, { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 });
+    const stepOf = () => { const p = tasksMod.listTasks().find(t => t.id === ext.id).progress; return [p.message, p.messageKey ?? null, p.params ?? null]; };
+    ext.update({ message: 'Page 2 of 9', messageKey: 'Page {{page}} of {{total}}', params: { page: 2, total: 9 } });
+    check('a step keeps its key and values, for the dock to say in the interface language', stepOf(), ['Page 2 of 9', 'Page {{page}} of {{total}}', { page: 2, total: 9 }]);
+    ext.update({ message: 'a line with no key' });
+    check('…and a step without one does not keep the last step\'s', stepOf(), ['a line with no key', null, null]);
     ext.fail('model refused');
     check('…and the failure record carries it too', tasksMod.listTasks().find(t => t.id === ext.id)?.failure?.origin, { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 });
 }

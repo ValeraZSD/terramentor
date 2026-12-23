@@ -26,6 +26,10 @@ export const DRILL_CHARS = 1500;
 export const DRILL_SIDE_CHARS = 120;
 
 const LANGS = [...VISUAL_LANGS, ...DRILL_LANGS].join('|');
+const DRAWN = new RegExp(`^\`\`\`(${VISUAL_LANGS.join('|')})(?![\\w-])`, 'im');
+/** Does a text hold a block the renderer draws as a picture? */
+export const hasDrawnBlock = (text) => DRAWN.test(String(text ?? ''));
+
 // The tag in any case and to its end, as the reader takes it (`SCENE-3D`; Markdown.tsx
 // reads `[\w-]+`, so `scene3d-example` is ordinary code).
 // A fence runs to the next line that opens with three backticks. `unclosed`

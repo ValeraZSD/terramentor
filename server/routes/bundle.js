@@ -274,7 +274,7 @@ async function importBundleZip(zip, { spent = { bytes: 0 }, limit = BUNDLE_ZIP_L
             const buf = await readZipEntry(zip, `blobs/${d.file_hash}`, { cap: MAX_BUNDLE_BLOB_BYTES, what: 'This bundle' });
             if (!buf) continue; // text-only / original not included
             charge(buf.length);
-            const { hash } = vaultStorage.put(buf);
+            const { hash } = vaultStorage.put(buf, { rowLater: true });
             restoredHash.set(d.file_hash, hash);
             // Don't trust the publisher's extracted text — re-extract from the
             // actual bytes (also re-runs type + zip-bomb validation). On failure

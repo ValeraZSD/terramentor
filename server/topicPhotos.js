@@ -805,7 +805,7 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
             }
             done++;
             const pct = Math.round((done / nodes.length) * (marking ? 80 : 100));
-            handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found` });
+            handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found`, messageKey: '{{count}} photos found', params: { count: run.stats.found } });
             await new Promise(r => setImmediate(r));
         }
         // The archive is free for the next course's search.
@@ -849,7 +849,7 @@ async function runPhotos(projectId, { nodeIds = null, markNodes = [], controller
                     break;
                 }
                 const pct = 80 + Math.round((i / todo.length) * 20);
-                handle?.update({ progress: pct, percent: pct, message: `${run.stats.found} photos found · marking ${i + 1} of ${todo.length}` });
+                handle?.update({ progress: pct, percent: pct, message: `Marking photo ${i + 1} of ${todo.length}`, messageKey: 'Marking photo {{n}} of {{total}}', params: { n: i + 1, total: todo.length } });
                 const owedNow = () => !!stillOwed.get(todo[i].id, todo[i].hash);
                 if (!owedNow()) continue;
                 // Asked again before each of the two looks is sent.
