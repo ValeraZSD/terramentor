@@ -104,7 +104,8 @@ Associated Domains Development on the iPhone; it then asks the site itself.
 3. A lesson that writes itself word by word; leaving it half way; the app in the background meanwhile.
 4. An upload, small and over 100 MB; a file opened; a file saved.
 5. On an iPhone, signed: sign in, cancel a sign-in, sign out in flight mode, sign in as somebody else.
-6. The camera for a code, the microphone with the teacher.
+6. The camera for a photo of an answer. A finger held on a picture in a lesson, then the entry that saves
+   it; the same from an opened picture.
 7. The reminder in each of its words, the widget in each of its states, light and dark, with large text,
    and in a language that is read from right to left.
 8. A PDF from Files, from Mail and from a browser; something that is not a PDF.

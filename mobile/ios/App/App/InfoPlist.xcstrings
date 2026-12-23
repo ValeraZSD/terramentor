@@ -7,246 +7,246 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لمسح رمز وتصوير حلولك."
+            "value": "لتصوير حلولك."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Um einen Code zu scannen und deine Lösung zu fotografieren."
+            "value": "Um deine Lösung zu fotografieren."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To scan a code and to photograph your work."
+            "value": "To photograph your work."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para escanear un código y fotografiar tu trabajo."
+            "value": "Para fotografiar tu trabajo."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "برای اسکن کد و عکس گرفتن از کارتان."
+            "value": "برای عکس گرفتن از کارتان."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pour scanner un code et photographier votre travail."
+            "value": "Pour photographier votre travail."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "कोड स्कैन करने और अपने काम की फ़ोटो लेने के लिए।"
+            "value": "अपने काम की फ़ोटो लेने के लिए।"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untuk memindai kode dan memotret pekerjaan Anda."
+            "value": "Untuk memotret pekerjaan Anda."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Per scansionare un codice e fotografare il tuo lavoro."
+            "value": "Per fotografare il tuo lavoro."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "コードの読み取りと、解答の撮影に使います。"
+            "value": "解答の撮影に使います。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "코드를 스캔하고 작성한 답을 촬영하는 데 사용해요."
+            "value": "작성한 답을 촬영하는 데 사용해요."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Om een code te scannen en je werk te fotograferen."
+            "value": "Om je werk te fotograferen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aby zeskanować kod i sfotografować swoje rozwiązanie."
+            "value": "Aby sfotografować swoje rozwiązanie."
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para ler um código e fotografar o seu trabalho."
+            "value": "Para fotografar o seu trabalho."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Чтобы сканировать код и фотографировать вашу работу."
+            "value": "Чтобы фотографировать вашу работу."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เพื่อสแกนรหัสและถ่ายภาพงานของคุณ"
+            "value": "เพื่อถ่ายภาพงานของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kod taramak ve çalışmanızın fotoğrafını çekmek için."
+            "value": "Çalışmanızın fotoğrafını çekmek için."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Щоб сканувати код і фотографувати вашу роботу."
+            "value": "Щоб фотографувати вашу роботу."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Để quét mã và chụp ảnh bài làm của bạn."
+            "value": "Để chụp ảnh bài làm của bạn."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用于扫描二维码和拍摄你的作答。"
+            "value": "用于拍摄你的作答。"
           }
         }
       }
     },
-    "NSMicrophoneUsageDescription": {
+    "NSPhotoLibraryAddUsageDescription": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "للتحدث مع معلمك."
+            "value": "لحفظ صورة في صورك."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Um mit deinem Tutor zu sprechen."
+            "value": "Um ein Bild in deinen Fotos zu sichern."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To talk with your teacher."
+            "value": "To save a picture to your photos."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para hablar con tu profesor."
+            "value": "Para guardar una imagen en tus fotos."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "برای گفتگو با معلمتان."
+            "value": "برای ذخیرهٔ تصویر در عکس‌هایتان."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pour parler avec votre professeur."
+            "value": "Pour enregistrer une image dans vos photos."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "अपने शिक्षक से बात करने के लिए।"
+            "value": "कोई चित्र आपकी फ़ोटो में सहेजने के लिए।"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Untuk berbicara dengan guru Anda."
+            "value": "Untuk menyimpan gambar ke foto Anda."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Per parlare con il tuo insegnante."
+            "value": "Per salvare un’immagine nelle tue foto."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "先生と話すために使います。"
+            "value": "画像を写真に保存するために使います。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "선생님과 대화하는 데 사용해요."
+            "value": "이미지를 사진에 저장하는 데 사용해요."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Om met je tutor te praten."
+            "value": "Om een afbeelding in je foto’s te bewaren."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aby rozmawiać ze swoim nauczycielem."
+            "value": "Aby zapisać obraz w swoich zdjęciach."
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para falar com o seu professor."
+            "value": "Para guardar uma imagem nas suas fotos."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Чтобы говорить с вашим учителем."
+            "value": "Чтобы сохранить изображение в ваши фото."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เพื่อพูดคุยกับครูของคุณ"
+            "value": "เพื่อบันทึกรูปภาพลงในรูปภาพของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Öğretmeninizle konuşmak için."
+            "value": "Bir görseli fotoğraflarınıza kaydetmek için."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Щоб говорити з вашим учителем."
+            "value": "Щоб зберегти зображення у ваші фото."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Để trò chuyện với giáo viên của bạn."
+            "value": "Để lưu hình ảnh vào ảnh của bạn."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用于与你的老师对话。"
+            "value": "用于将图片保存到你的照片。"
           }
         }
       }

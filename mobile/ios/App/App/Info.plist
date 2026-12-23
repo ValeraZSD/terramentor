@@ -33,9 +33,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>To scan a code and to photograph your work.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>To talk with your teacher.</string>
+	<string>To photograph your work.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>To save a picture to your photos.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.terramentor.app.screen</string>
