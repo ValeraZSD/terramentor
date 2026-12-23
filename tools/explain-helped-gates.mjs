@@ -56,11 +56,12 @@ const bundle = (await esbuild.build({
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter } from 'react-router-dom';
             import { useStore } from './src/store';
+            import { useItemReports } from './src/utils/itemReportStore';
             import QuestionCard from './src/components/feed/QuestionCard';
             import GlobalFlashcardReview from './src/components/GlobalFlashcardReview';
             import MasteryGateModal from './src/components/MasteryGateModal';
             import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, M: { QuestionCard, GlobalFlashcardReview, MasteryGateModal, FlashcardFeedCard } };`,
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, useItemReports, M: { QuestionCard, GlobalFlashcardReview, MasteryGateModal, FlashcardFeedCard } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -170,6 +171,30 @@ console.log('--- a feed question ---');
         `${line?.previousElementSibling?.textContent} | ${line?.nextElementSibling?.textContent}`);
     check('...which an answer with no Explain does not have', !plain.host.textContent.includes(HELPED_LINE));
     check('...once answered, the question is no longer unanswered', !helped.host.querySelector('[data-explain-unanswered]'));
+    // A missed question asked again (server/reask.js) is this same card.
+    const again = { ...COMMON, key: 'reask-40', kind: 'reask', feedItemId: 40, question: MCQ(3) };
+    const second2 = p.mount(p.h(p.g.M.QuestionCard, { card: again, done: true, onDone() { } }));
+    await p.wait();
+    check('a missed question asked again says so', second2.host.textContent.includes('You didn\'t get this right earlier. Here it is, asked another way.')
+        && second2.host.textContent.includes('Second try'), second2.host.textContent.slice(0, 200));
+    check('...answered before this mount, with no verdict to show, it is ticked', !!second2.host.querySelector('[aria-label="Done"]'));
+    const ticked = p.mount(p.h(p.g.M.QuestionCard, { card: { ...QCARD(4), key: 'q-ticked' }, done: true, onDone() { } }));
+    await p.wait();
+    check('control: an ordinary answered card has its tick', !!ticked.host.querySelector('[aria-label="Done"]'), ticked.host.innerHTML.slice(0, 300));
+    await p.click(p.buttons(second2.host, '4')[0]);
+    await p.wait(300);
+    check('...answered here, the verdict speaks alone: a tick would read as "passed" over a second miss', !second2.host.querySelector('[aria-label="Done"]'));
+    const third = p.sent(CONSUME)[2]?.body;
+    check('...and its answer names its row, which the server needs', third?.kind === 'reask' && third.feedItemId === 40 && third.result?.correct === true, JSON.stringify(third));
+    // Reported from its own flag, Undo takes the focus: only a flag that stays mounted can hand it over.
+    const fourth = p.mount(p.h(p.g.M.QuestionCard, { card: { ...again, key: 'reask-41', feedItemId: 41 }, done: false, onDone() { } }));
+    await p.wait();
+    const holder = p.buttons(fourth.host, 'This is wrong')[0]?.parentElement;
+    const flagged = Object.keys(p.g.useItemReports.getState().written).concat(p.net.log.flatMap(r => r.body?.refs ?? [])).find(r => /41/.test(r));
+    await p.g.act(async () => p.g.useItemReports.setState(st => ({ byRef: { ...st.byRef, [flagged]: { id: 1, ref: flagged, reason: 'wrong', status: 'open' } } })));
+    await p.wait();
+    check('reported, it is no try any more and offers Undo', !fourth.host.textContent.includes('Second try') && p.buttons(fourth.host, 'Undo').length === 1, `${flagged} ${fourth.host.textContent.slice(0, 200)}`);
+    check('...in the very place the flag stood, so Undo can take the focus', !!holder && holder.isConnected && holder.contains(p.buttons(fourth.host, 'Undo')[0] ?? null));
     p.close();
 }
 {

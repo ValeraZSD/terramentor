@@ -346,6 +346,7 @@ section('3. the file');
     const [Server, Phone] = [db.constructor, driverOf(await startSqlite())];
     const table = (d) => d.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT UNIQUE, b)') && d;
     const put = (d, ...values) => table(d).prepare('INSERT INTO t (a, b) VALUES (?, ?)').run(...values);
+    const words = (call) => { try { return call(); } catch (e) { return e.message; } };
     const CALLS = {
         'a whole number put into text': d => { put(d, 5, 5); return d.prepare('SELECT a, b, typeof(b) AS type FROM t').get(); },
         'a whole number to divide by': d => d.prepare('SELECT 7 / ? AS half, typeof(?) AS type').get(2, 2),
@@ -370,6 +371,14 @@ section('3. the file');
         'bytes': d => d.prepare('SELECT typeof(?) AS type').get(new Uint8Array([1])),
         'the same text twice': d => { put(d, 'x', 1); return d.prepare('INSERT INTO t (a) VALUES (?)').run('x'); },
         'what a write says': d => put(d, 'x', 1),
+        'a whole number too long to be exact': d => d.prepare('SELECT 9007199254740993 AS n, -9007199254740993 AS m').get(),
+        '...and as one value, in a list, and one by one': d => { const s = d.prepare('SELECT 9007199254740993 AS n'); return [s.pluck().get(), s.raw().all(), [...s.pluck().iterate()]]; },
+        '...and given to a function of ours': d => { d.function('kind', (n) => typeof n); return d.prepare('SELECT kind(9007199254740993) AS n').get(); },
+        'a row whose parent is not there': d => d.exec('CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (p INTEGER REFERENCES p(id))').prepare('INSERT INTO c VALUES (1)').run(),
+        'how long it waits for a lock': d => d.pragma('busy_timeout', { simple: true }),
+        'what it says of the same text twice': d => { put(d, 'x', 1); return words(() => d.prepare('INSERT INTO t (a) VALUES (?)').run('x')); },
+        '...of a table that is not there': d => words(() => d.prepare('SELECT * FROM nowhere')),
+        '...and of one asked for in a run of statements': d => words(() => d.exec('SELECT 1; SELECT * FROM nowhere')),
     };
     const tried = (d, call) => { try { return JSON.stringify(call(d)); } catch (e) { return e.code ?? e.name; } finally { d.close(); } };
     const unlike = Object.entries(CALLS).map(([what, call]) => [what, tried(new Server(':memory:'), call), tried(new Phone(), call)]).filter(([, a, b]) => a !== b);

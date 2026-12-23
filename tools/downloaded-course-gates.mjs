@@ -1134,8 +1134,8 @@ scenario('a lesson, a review and a mastery check in the app, from a cold start w
     c.check(`its topic is on the screen (${ms} ms)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)));
     const did = await studyTopic(p);
     c.check('its lesson is read, its question answered and its two cards rated', did.lesson && did.question && did.cards === 2, did);
-    const ending = () => p.tab.run(() => /That's all of this topic\.( The mastery check above is where you prove it\.)?/.exec(document.body.innerText)?.[0]);
-    c.check('the topic ends on its check', await until(async () => await ending() === 'That\'s all of this topic. The mastery check above is where you prove it.', 10_000), await ending());
+    const ending = () => p.tab.run(() => document.querySelector('[data-topic-end]')?.innerText.trim());
+    c.check('the topic ends on its check', await until(async () => await ending() === 'To finish this topic, pass its mastery check, a short test.' || await ending() === 'The mastery check is optional: a short test that shows if you know this topic.', 10_000), await ending());
     await p.press('Take the mastery check');
     c.check('the check asks its eight questions', await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT)) === 8, await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
@@ -1144,7 +1144,7 @@ scenario('a lesson, a review and a mastery check in the app, from a cold start w
     c.check('everything waits on the phone', await until(async () => same(await answersWaiting(p), waiting), 10_000), await answersWaiting(p));
     c.check('nothing of the check is at the computer', same(checksOf(mine.topic), { evidence: 0, attempts: 0, answers: 0, status: 'not_started' }), checksOf(mine.topic));
     await p.press('Continue', DIALOG);
-    c.check('…and once it is passed, nothing says that it is still to be proven', await until(async () => await p.tab.run(onScreen.says, 'Topic completed') && await ending() === 'That\'s all of this topic.', 10_000), await ending());
+    c.check('…and once it is passed, nothing says that it is still to be proven', await until(async () => await ending() === 'Topic completed: your answers prove you know it.', 10_000), await ending());
 
     const again = await p.coldStart(`/project/${mine.id}/outline/${mine.topic}`, mine.title);
     const status = () => p.tab.run(() => [...document.querySelectorAll('button[aria-pressed="true"]')].map((b) => b.getAttribute('aria-label') ?? '').filter((w) => /^(Completed|Not started|In progress|Skipped)/.test(w)));

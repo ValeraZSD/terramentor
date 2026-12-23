@@ -18,9 +18,14 @@ export function driverOf(sqlite3) {
     const { capi } = sqlite3;
 
     const own = (e) => {
-        if (e && typeof e.resultCode === 'number') e.code = capi.sqlite3_js_rc_str(e.resultCode) ?? 'SQLITE_ERROR';
+        if (e && typeof e.resultCode === 'number') {
+            e.code = capi.sqlite3_js_rc_str(e.resultCode) ?? 'SQLITE_ERROR';
+            e.message = e.message.replace(/^SQLITE_\w+: sqlite3 result code \d+: /, '');
+        }
         return e;
     };
+    /** Past 2^53 a whole number comes here as a bigint, which JSON refuses. */
+    const plain = (v) => (typeof v === 'bigint' ? Number(v) : v);
     const bindable = (v) => {
         if (typeof v === 'boolean' || typeof v === 'function' || typeof v === 'symbol' || (v !== null && typeof v === 'object' && !(v instanceof Uint8Array))) {
             throw new TypeError('SQLite3 can only bind numbers, strings, bigints, buffers, and null');
@@ -82,7 +87,7 @@ export function driverOf(sqlite3) {
         }
 
         row(c) {
-            const values = c.st.get([]);
+            const values = c.st.get([]).map(plain);
             if (this.plucks) return values[0];
             if (this.asArray) return values;
             const row = {};
@@ -126,6 +131,8 @@ export function driverOf(sqlite3) {
         constructor() {
             this.handle = new sqlite3.oo1.DB(':memory:', 'c');
             capi.sqlite3_extended_result_codes(this.handle.pointer, 1);
+            // better-sqlite3 starts with both, SQLite's own build without.
+            this.handle.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
             this.name = ':memory:';
             this.open = true;
             this.depth = 0;
@@ -189,7 +196,7 @@ export function driverOf(sqlite3) {
                 arity: options.varargs ? -1 : fn.length,
                 deterministic: !!options.deterministic,
                 xFunc: (context, ...args) => {
-                    const value = fn(...args) ?? null;
+                    const value = fn(...args.map(plain)) ?? null;
                     if (typeof value !== 'number') return value;
                     capi.sqlite3_result_double(context, value);
                 },

@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { isAppleOS, modShortcut, usePhysicalKeyboard } from '../utils/platform';
+import { usePhoneNav } from '../hooks/usePhoneNav';
+import { useSyncState } from '../hooks/useSyncState';
+import { sectionShown } from './settings/sections';
 import { shortcutLetter } from '../utils/escapeKey';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -12,15 +15,18 @@ import type {
     SearchNodeResult,
     SearchResourceResult,
     SearchDocumentResult,
+    SearchSettingResult,
 } from '../types';
 import {
-    Search, X, Folder, FileText, Link, BookOpen,
-    Loader2, RefreshCw, ExternalLink,
+    Search, X, Folder, FileText, Link, BookOpen, Settings as SettingsIcon,
+    Loader2, RefreshCw, ExternalLink, MessageSquare, CornerDownLeft,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { Button, IconButton } from './ui/Button';
 import { safeHref } from '../utils/url';
+import { capResults } from '../utils/searchCap';
+import { settingEntry } from '../../server/settingsIndex.js';
 
 function useDebounce<T>(value: T, delay: number): T {
     const [debounced, setDebounced] = useState(value);
@@ -38,14 +44,17 @@ const CATEGORIES = [
     { key: 'node' as const, label: k("Topics"), icon: FileText, color: 'text-blue-600 dark:text-blue-400', bg: 'bg-blue-50 dark:bg-blue-950' },
     { key: 'resource' as const, label: k("Resources"), icon: Link, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950' },
     { key: 'document' as const, label: k("Documents"), icon: BookOpen, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-50 dark:bg-amber-950' },
+    { key: 'setting' as const, label: k("Settings"), icon: SettingsIcon, color: 'text-secondary', bg: 'bg-canvas' },
 ];
 
-function getItemColor(item: SearchResultItem): string {
+/** The project's colour; null for a setting, whose chip is the app's own grey. */
+function getItemColor(item: SearchResultItem): string | null {
     switch (item.type) {
         case 'project': return item.color;
         case 'node': return item.projectColor || '#3B82F6';
         case 'resource': return item.projectColor || '#3B82F6';
         case 'document': return item.projectColor || '#3B82F6';
+        case 'setting': return null;
     }
 }
 
@@ -62,6 +71,9 @@ function getItemSubtitle(item: SearchResultItem): string {
             return item.nodeTitle || item.projectName || '';
         case 'document':
             return item.projectName || '';
+        case 'setting':
+            // Where it lives: "Accessibility › Reading".
+            return [item.pageLabel, item.groupLabel].filter(Boolean).join(' › ');
     }
 }
 
@@ -71,6 +83,9 @@ function getItemSnippet(item: SearchResultItem): string {
         case 'node': return item.snippet;
         case 'resource': return item.snippet;
         case 'document': return item.snippet;
+        // The other word that found it ("dark" for Theme); the title carries
+        // its own highlight otherwise.
+        case 'setting': return item.matched;
     }
 }
 
@@ -80,6 +95,9 @@ function getItemMatchField(item: SearchResultItem): string {
         case 'node': return item.matchField;
         case 'resource': return item.matchField;
         case 'document': return item.matchField;
+        // Its field names (keywords, path) mean nothing to a reader; the
+        // matched word stands in the snippet instead.
+        case 'setting': return '';
     }
 }
 
@@ -89,6 +107,7 @@ function getItemMatchRanges(item: SearchResultItem): Array<{ start: number; end:
         case 'node': return item.matchRanges;
         case 'resource': return item.matchRanges;
         case 'document': return item.matchRanges;
+        case 'setting': return item.matched ? [] : item.matchRanges;
     }
 }
 
@@ -167,10 +186,10 @@ function ResultItem({
             onClick={onSelect}
         >
             <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
-                style={{ backgroundColor: color + '20' }}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${color ? '' : 'bg-track/50'}`}
+                style={color ? { backgroundColor: color + '20' } : undefined}
             >
-                <Icon className="w-4 h-4" style={{ color }} />
+                <Icon className={`w-4 h-4 ${color ? '' : 'text-muted'}`} style={color ? { color } : undefined} />
             </div>
             <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
@@ -234,6 +253,8 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     // Keyboard hints are shown by *capability*, not screen width — a phone in
     // landscape clears `sm:` but still has no keys to press.
     const hasKeyboard = usePhysicalKeyboard();
+    const phoneNav = usePhoneNav();
+    const syncShown = sectionShown('sync', useSyncState());
     const keycap = hasKeyboard && !iconOnly && !field;
 
     const navigate = useAppNavigate();
@@ -246,6 +267,8 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     const searchLoading = useStore(s => s.searchLoading);
     const performSearch = useStore(s => s.performSearch);
     const setSearchOpen = useStore(s => s.setSearchOpen);
+    const openAssistant = useStore(s => s.openAssistant);
+    const examFocus = useStore(s => s.examFocus);
 
     const debouncedQuery = useDebounce(query, 300);
     // The library's answer is shown only for the query it answers: while a
@@ -318,6 +341,13 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
             ...searchResults.nodes,
             ...searchResults.resources,
             ...searchResults.documents,
+            // A row drawn only where there are keys, only beside the phone's
+            // bottom bar, or on a page this copy leaves out, is not offered
+            // where it is not drawn.
+            ...(searchResults.settings ?? []).filter(s => {
+                const needs = settingEntry(s.id)?.needs;
+                return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : needs === 'sync' ? syncShown : true;
+            }),
         ]) {
             const itemId = item.type === 'node'
                 ? (item as SearchNodeResult).nodeId
@@ -325,7 +355,9 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                     ? (item as SearchResourceResult).nodeId
                     : item.type === 'document'
                         ? (item as SearchDocumentResult).documentId
-                        : item.projectId;
+                        : item.type === 'setting'
+                            ? (item as SearchSettingResult).id
+                            : item.projectId;
             const key = `${item.type}-${itemId}-${item.title}`;
             if (!seen.has(key)) {
                 seen.add(key);
@@ -346,10 +378,8 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
             }
         }
 
-        return combined
-            .sort((a, b) => (b.score || 0) - (a.score || 0))
-            .slice(0, 30);
-    }, [searchResults, instantResults]);
+        return capResults(combined, 30);
+    }, [searchResults, instantResults, hasKeyboard, phoneNav, syncShown]);
 
     // Trigger backend search on debounced query
     useEffect(() => {
@@ -376,6 +406,16 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, []);
+
+    // Ctrl+K opens the search over anything, a review session or a dialog too;
+    // the assistant would open behind that, or on a page made inert. (The
+    // full-screen map makes room for it.)
+    const [overCover, setOverCover] = useState(false);
+    useLayoutEffect(() => {
+        if (!isOpen) return;
+        setOverCover([...document.querySelectorAll('[data-owns-keyboard], [aria-modal="true"]')]
+            .some(el => el !== panelRef.current && !el.matches('[data-assistant-overlay]')));
+    }, [isOpen]);
 
     // Focus input when opening
     useEffect(() => {
@@ -420,14 +460,36 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
             navigate(docItem.nodeId
                 ? `/project/${docItem.projectId}/tree/${docItem.nodeId}`
                 : `/project/${docItem.projectId}`);
+        } else if (item.type === 'setting') {
+            // Settings opens the page, scrolls to the row, flashes it and
+            // puts the focus on its control (`revealSetting`).
+            navigate((item as SearchSettingResult).href);
         }
         handleClose();
     };
 
+    // The library has answered this very query, and with nothing: only then is
+    // "No results" true.
+    const foundNothing = trimmedQuery.length >= 2 && !searchFailed && searchResults !== null && allResults.length === 0;
+    // A mock exam puts the assistant away until it ends (Layout), and Ctrl+K
+    // still opens the search there.
+    const offersAssistant = foundNothing && !examFocus && !overCover;
+
+    // Asks the assistant the typed words: it sends them itself where it can, and
+    // keeps them in its box where it cannot (no model, a draft waiting). The
+    // search is closed first, on its own, so focus is back on what opened it
+    // before the assistant takes note of where to return it.
+    const askAssistant = () => {
+        const question = trimmedQuery;
+        flushSync(handleClose);
+        openAssistant(question, { send: true });
+    };
+
     // Keyboard navigation within results (walks display/grouped order)
     const handleKeyDown = (e: React.KeyboardEvent) => {
-        // Keys inside an IME composition (Enter confirms the conversion) are the IME's.
-        if (e.nativeEvent.isComposing) return;
+        // Keys inside an IME composition (Enter confirms the conversion) are the IME's;
+        // Safari has already ended it by then, and says 229.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
             setSelectedIndex(i => Math.min(i + 1, displayResults.length - 1));
@@ -437,6 +499,9 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         } else if (e.key === 'Enter' && displayResults[selectedIndex]) {
             e.preventDefault();
             handleResultClick(displayResults[selectedIndex]);
+        } else if (e.key === 'Enter' && offersAssistant) {
+            e.preventDefault();
+            askAssistant();
         }
     };
 
@@ -511,7 +576,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                     value={query}
                                     onChange={e => setQuery(e.target.value)}
                                     onKeyDown={handleKeyDown}
-                                    placeholder={tr("Search courses, topics, resources, documents…")}
+                                    placeholder={tr("Search…")}
                                     className="flex-1 bg-transparent text-slate-900 dark:text-white placeholder-slate-400 outline-none text-base"
                                     autoComplete="off"
                                     autoCorrect="off"
@@ -529,7 +594,9 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                 />
                             </div>
 
-                            <div ref={resultsRef} className="max-h-[60vh] overflow-auto">
+                            {/* The offer's row below takes its height from the list's,
+                                so the box is never taller for it. */}
+                            <div ref={resultsRef} className={`${offersAssistant ? 'max-h-[calc(60vh-6rem)]' : 'max-h-[60vh]'} overflow-auto`}>
                                 {searchFailed && totalResults > 0 && (
                                     <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 border-b border-slate-200 dark:border-slate-700">
                                         <p className="text-sm text-slate-600 dark:text-slate-300">
@@ -582,10 +649,10 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                     <div className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                                         {tr("Searching…")}
                                     </div>
-                                ) : trimmedQuery.length >= 2 ? (
-                                    <div className="px-4 py-8 text-center">
+                                ) : foundNothing ? (
+                                    <div className={`px-4 pt-8 ${offersAssistant ? '' : 'pb-8'} text-center`}>
                                         <Search className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-                                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                                        <p className="text-sm text-slate-500 dark:text-slate-400 break-words line-clamp-3">
                                             {tr("No results for “{{query}}”", { query })}
                                         </p>
                                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -596,11 +663,29 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                     <div className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
                                         <p className="text-sm">{tr("Start typing to search…")}</p>
                                         <p className="text-xs mt-1 text-slate-500 dark:text-slate-400">
-                                            {tr("Searches courses, topics, resources, and documents")}
+                                            {tr("Searches courses, topics, resources, documents and settings")}
                                         </p>
                                     </div>
                                 )}
                             </div>
+
+                            {/* Outside the scroll, so large text on a short screen never
+                                hides it. With no AI connected the assistant opens on its
+                                own "connect a model" notice, as from the top bar. */}
+                            {offersAssistant && (
+                                <div className="px-4 pt-4 pb-8 flex justify-center">
+                                    <Button
+                                        onClick={askAssistant}
+                                        aria-keyshortcuts={hasKeyboard ? 'Enter' : undefined}
+                                        icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
+                                        trailing={hasKeyboard
+                                            ? <kbd aria-hidden="true" className="px-1 py-1 bg-fill rounded"><CornerDownLeft className="w-3.5 h-3.5" /></kbd>
+                                            : undefined}
+                                    >
+                                        {tr("Ask the assistant")}
+                                    </Button>
+                                </div>
+                            )}
 
                             {totalResults > 0 && (
                                 <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">

@@ -157,6 +157,16 @@ const PUBLIC = [
     // A page that never came up has no session to send: its boot guard
     // reports that here (server/bootReport.js), one capped log line.
     'POST /api/boot-report',
+    // A connected computer holds a key, not a session: each sync route checks
+    // the key (or the API key, or the deployment's own sign-in) itself and
+    // refuses the rest (server/routes/sync.js `syncAccess`, gated in
+    // tools/sync-desktop-gates.mjs). Claiming a key spends a one-time code with
+    // its verifier; the browser's return finishes only a hand-over this app
+    // started.
+    'POST /api/sync/hello', 'POST /api/sync/push', 'POST /api/sync/pull', 'POST /api/sync/files',
+    'PUT /api/sync/file', 'GET /api/sync/file', 'GET /api/sync/summary', 'POST /api/sync/replace',
+    'GET /api/sync/news', 'GET /api/sync/account', 'POST /api/sync/disconnect', 'POST /api/sync/connect/claim',
+    'GET /api/sync-client/return',
 ];
 const publicOf = (a) => {
     const at = stackOf(a).findIndex((l) => l.handle === requireAuth);

@@ -624,8 +624,22 @@ export function isLocalRequest(req) {
     return !ownerProofRequired() || ownerProven(req);
 }
 
-/** The three checks above: loopback, no proxy header, a loopback or own-name Host. */
-function fromThisComputer(req) {
+/**
+ * With no password, a machine that only reached an app left open to the network
+ * (AUTH_ALLOW_OPEN_REMOTE): it gets no key of its own, neither a paired
+ * device's nor a computer's, since that key would outlast the opening.
+ */
+export function passingStranger(req) {
+    return !isAuthEnabled() && !isLocalRequest(req) && !req.remoteAccess;
+}
+
+/**
+ * The three checks above: loopback, no proxy header, a loopback or own-name
+ * Host. On its own only for a page the person's own browser opens on this
+ * computer (routes/sync.js, the way back from connecting), where that browser
+ * carries no proof of the owner; everything else asks `isLocalRequest`.
+ */
+export function fromThisComputer(req) {
     const ip = String(req?.ip || req?.socket?.remoteAddress || '');
     if (!isLoopback(ip)) return false;
     const headers = req?.headers || {};

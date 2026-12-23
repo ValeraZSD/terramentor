@@ -1500,14 +1500,15 @@ for (const [what, here, there, shows, hides] of [
     check('a check refused once and taken later: the computer\'s word is shown', /Not Yet Mastered/.test(c.text()) && DIFFERENT.test(c.text()), c.text().slice(0, 300));
     c.p.close();
 }
-for (const [what, there, says_, done] of [
-    ['not by the computer', says(THERE_NOT), /mastery check of "Word order" is not passed after all/, false],
-    ['and no check for the computer', says(NO_CHECK), /Too few of this topic's questions.*Word order/, false],
-    ['and refused', () => json({ error: 'That topic no longer exists.' }, 404), /Failed to save your progress.*no longer exists/, false],
-    ['and by the computer', says(HERE), null, true],
-    ['not by the computer, of a topic that is completed there', says({ ...THERE_NOT, completed: true }), /mastery check of "Word order" is not passed after all/, true],
+const TO_PROVE = 'The mastery check is optional: a short test that shows if you know this topic.';
+for (const [what, there, says_, done, facts, ends] of [
+    ['not by the computer', says(THERE_NOT), /mastery check of "Word order" is not passed after all/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
+    ['and no check for the computer', says(NO_CHECK), /Too few of this topic's questions.*Word order/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
+    ['and refused', () => json({ error: 'That topic no longer exists.' }, 404), /Failed to save your progress.*no longer exists/, false, null, TO_PROVE],
+    ['and by the computer', says(HERE), null, true, { nodeStatus: 'completed', eligible: true }, 'Topic completed: your answers prove you know it.'],
+    ['not by the computer, of a topic that is completed there', says({ ...THERE_NOT, completed: true }), /mastery check of "Word order" is not passed after all/, true, { nodeStatus: 'completed', eligible: false }, 'Completed, but not proven yet: pass the mastery check to prove it.'],
 ]) {
-    const c = await judgedHere(HERE, there, { routes: { [FACTS]: () => json({ nodeStatus: 'in_progress' }) } });
+    const c = await judgedHere(HERE, there, { routes: { [FACTS]: () => (facts ? json(facts) : json({ error: 'Topic not found' }, 404)) } });
     await c.p.click(c.p.buttons(c.body, 'Continue')[0]);
     await c.p.wait(100);
     const card = c.p.mount(c.p.h(function End() {
@@ -1516,13 +1517,15 @@ for (const [what, there, says_, done] of [
         return c.p.h(c.p.g.M.CheckpointCard, { card: now, done: is, onDone() { } });
     }));
     await c.p.wait();
-    check(`passed here, ${what}, with the dialog closed before: the topic's card is done at first`, c.done() && /Topic completed/.test(card.host.textContent), card.host.textContent.slice(0, 200));
+    const line = () => card.host.querySelector('[data-topic-end]')?.textContent;
+    // No facts reach a card on this page while the computer is away: it says only that much.
+    check(`passed here, ${what}, with the dialog closed before: the topic's card is done at first`, c.done() && line() === 'This topic is closed.', line());
     // What was said when it was closed is not what is looked at.
     c.p.g.act(() => c.p.g.useStore.setState({ toasts: [] }));
     await c.p.comeBack(700);
     const said = c.said();
     check(says_ ? '...and the learner is told, once' : '...and nothing is said', says_ ? said.length === 1 && says_.test(said[0]) : said.length === 0, said.join(' | '));
-    check(`...and the card ${done ? 'stays done' : 'is open again'}`, c.done() === done && /Topic completed/.test(card.host.textContent) === done, card.host.textContent.slice(0, 200));
+    check(`...and the card ${done ? 'stays done' : 'is open again'}, and says "${ends}"`, c.done() === done && line() === ends, line());
     if (what === 'not by the computer') {
         await c.p.wait(4_500);
         check('...for as long as it takes to read', c.said().length === 1, `${c.said().length} left`);

@@ -207,7 +207,7 @@ console.log('\n--- undo unwinds several ratings of the SAME card, in order ---')
     h.unmount();
 }
 
-console.log('\n--- skip, reset, clearHistory ---');
+console.log('\n--- skip, reset ---');
 {
     const h = mountQueue(3);
     h.act(q => q.skip());
@@ -232,13 +232,35 @@ console.log('\n--- skip, reset, clearHistory ---');
     h.act(q => q.back());
 
     h.act(q => q.advance(Date.now() + MIN));
-    h.act(q => q.clearHistory());
-    check('clearHistory removes the way back', h.q.canGoBack === false);
-    check('...without disturbing the ladder', h.q.pendingCount === 1);
     h.act(q => q.reset());
     check('reset clears everything, ladder included',
         h.q.index === 0 && h.q.reviewedCount === 0 && h.q.pendingCount === 0 && !h.q.canGoBack);
     h.unmount();
+}
+
+console.log('\n--- a card deleted mid-session is settled, and only that card ---');
+{
+    const h = mountQueue(4);
+    h.act(q => q.advance());
+    h.act(q => q.advance(Date.now() + MIN));
+    h.act(q => q.setFlipped(true));
+    h.act(q => q.drop(1));
+    check('dropped from behind: off the ladder, the card on screen untouched',
+        h.q.pendingCount === 0 && h.q.reviewedCount === 2 && h.q.index === 2 && h.q.flipped);
+    h.act(q => q.drop(2));
+    check('dropped on screen: the next card, face down', h.q.index === 3 && !h.q.flipped);
+    h.act(q => q.back());
+    check('the way back skips both and lands on the card before', h.q.index === 0 && h.q.reviewedCount === 2 && !h.q.canGoBack);
+    h.act(q => q.advance());
+    h.act(q => q.advance());
+    check('and the session completes', h.q.isComplete);
+    h.unmount();
+
+    const only = mountQueue(1);
+    only.act(q => q.advance(Date.now() + MIN));
+    only.act(q => q.drop(0));
+    check('the last card on the ladder: complete, nothing to go back to', only.q.isComplete && !only.q.canGoBack);
+    only.unmount();
 }
 
 console.log('\n--- a single-card session on a ladder does not spin ---');

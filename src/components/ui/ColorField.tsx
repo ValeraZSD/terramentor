@@ -185,6 +185,9 @@ export const sameColor = (a: string | null | undefined, b: string | null | undef
 };
 
 const COLUMNS = 8;
+/** Four rows of four: a phone with larger controls, where eight
+ *  44px chips are wider than the line. Sixteen divides by it too. */
+const FEW_COLUMNS = 4;
 
 /**
  * Half-width chips: the whole palette on ONE line when the container can hold
@@ -208,7 +211,7 @@ const DENSE_COLUMNS = 16;
 const MIN_DENSE_CHIP = 24;
 const GAP = 8;
 const DENSE_GAP = 4;
-const DENSE_MIN_WIDTH = DENSE_COLUMNS * MIN_DENSE_CHIP + (DENSE_COLUMNS - 1) * DENSE_GAP;
+const lineOf = (columns: number, chip: number, gap: number) => columns * chip + (columns - 1) * gap;
 
 /**
  * THE WIDE SHAPE: the palette is a BLOCK, and the value field stands beside it.
@@ -275,7 +278,7 @@ const VALUE_MIN_REM = 11;    // the value column (`basis-44`): the field, and th
 const besideMinRem = (chip: number) => groupRem(chip) + ROW_GAP_REM + VALUE_MIN_REM;
 
 /** `beside` = the wide shape; the other two are the palette on its own line. */
-type Shape = 'beside' | 'dense' | 'eight';
+type Shape = 'beside' | 'dense' | 'eight' | 'four';
 
 /**
  * Which shape, and therefore how many chips fit, measured on the control's own box.
@@ -291,24 +294,33 @@ type Shape = 'beside' | 'dense' | 'eight';
 function useGridColumns(touch: boolean, denseOk: boolean) {
     const ref = useRef<HTMLDivElement | null>(null);
     const [shape, setShape] = useState<Shape>('eight');
+    const [chip, setChip] = useState(touch ? CHIP_TOUCH_REM : CHIP_REM);
     useEffect(() => {
         const el = ref.current;
         if (!el) return;
         const measure = () => {
             const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
             const width = el.clientWidth;
+            // "Larger text and buttons" gives every chip a least width
+            // (index.css): a shape whose chips are narrower draws them over
+            // each other and out of the card.
+            const first = el.querySelector('[role="radio"]');
+            const floor = (first && parseFloat(getComputedStyle(first).minWidth)) || 0;
+            const besideChip = Math.max(touch ? CHIP_TOUCH_REM : CHIP_REM, floor / rem);
+            setChip(besideChip);
             setShape(
-                width >= besideMinRem(touch ? CHIP_TOUCH_REM : CHIP_REM) * rem ? 'beside'
-                    : denseOk && width >= DENSE_MIN_WIDTH ? 'dense'
-                        : 'eight');
+                width >= besideMinRem(besideChip) * rem ? 'beside'
+                    : denseOk && width >= lineOf(DENSE_COLUMNS, Math.max(MIN_DENSE_CHIP, floor), DENSE_GAP) ? 'dense'
+                        : width > 0 && width < lineOf(COLUMNS, floor, GAP) ? 'four'
+                            : 'eight');
         };
         measure();
         const observer = new ResizeObserver(measure);
         observer.observe(el);
         return () => observer.disconnect();
     }, [touch, denseOk]);
-    const columns = shape === 'dense' ? DENSE_COLUMNS : COLUMNS;
-    return { ref, shape, columns };
+    const columns = shape === 'dense' ? DENSE_COLUMNS : shape === 'four' ? FEW_COLUMNS : COLUMNS;
+    return { ref, shape, columns, chip };
 }
 
 /**
@@ -363,6 +375,9 @@ interface ColorFieldProps {
      * being chosen and the thing a person would type.
      */
     swatch?: (hex: string) => string;
+    /** The value that stands for no colour at all. At rest the field says "No
+     *  tint" for it: "#ffffff" over a dark page read as a white one. */
+    none?: string;
     /**
      * Whether ANY colour is offered (the eyedropper, the value field and its
      * sentence). On by default. Off only in the New course dialog's icon-and-
@@ -376,12 +391,13 @@ interface ColorFieldProps {
 
 export default function ColorField({
     value, onChange, label, help, colors = PROJECT_COLORS, inUse, library, hint,
-    swatch = (hex) => hex, names, anyColour = true,
+    swatch = (hex) => hex, none, names, anyColour = true,
 }: ColorFieldProps) {
     const { t } = useTranslation();
     const chipNames = names ?? (colors === PROJECT_COLORS ? PROJECT_NAMES
         : colors === ACCENT_COLORS || colors === THEME_TINTS ? PALETTE_NAMES : undefined);
     const [typed, setTyped] = useState(value);
+    const [editing, setEditing] = useState(false);
     // The last value THIS component asked for. Without it the effect below
     // cannot tell a change it caused from one that arrived from elsewhere.
     const emittedRef = useRef<string | null>(null);
@@ -412,6 +428,7 @@ export default function ColorField({
     };
 
     const parsedTyped = parseCssColor(typed);
+    const resting = !!none && !editing && parsedTyped === none;
     const invalid = typed.trim().length > 0 && !parsedTyped;
     // `<input type="color">` accepts `#rrggbb` and NOTHING else: handed '' or a
     // half-typed value it silently reports black, so the eyedropper would open on
@@ -424,7 +441,7 @@ export default function ColorField({
     const touch = useMediaQuery('(hover: none)');
     // The project palette is laid out as hue COLUMNS, which sixteen across
     // would undo (the soft row and the vivid row end to end).
-    const { ref: rootRef, shape: measured, columns } = useGridColumns(touch, colors !== PROJECT_COLORS);
+    const { ref: rootRef, shape: measured, columns, chip } = useGridColumns(touch, colors !== PROJECT_COLORS);
     // Without the value group there is nothing to stand beside.
     const shape = anyColour ? measured : measured === 'beside' ? 'eight' : measured;
     const beside = shape === 'beside';
@@ -492,16 +509,23 @@ export default function ColorField({
         <input
             type="text"
             dir="ltr"
-            value={typed}
+            value={resting ? '' : typed}
             onChange={e => { setTyped(e.target.value); commit(e.target.value); }}
-            onBlur={() => { if (!parseCssColor(typed)) setTyped(value); }}
+            onFocus={e => {
+                setEditing(true);
+                // The code arrives after the focus, so it is selected then:
+                // typing replaces it, as in a field that held it all along.
+                const field = e.currentTarget;
+                if (resting) requestAnimationFrame(() => field.select());
+            }}
+            onBlur={() => { setEditing(false); if (!parseCssColor(typed)) setTyped(value); }}
             spellCheck={false}
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
             aria-label={t("Colour value")}
             aria-invalid={invalid}
-            placeholder="#0e7490"
+            placeholder={resting ? t("No tint") : '#0e7490'}
             className={cx(
                 'w-full min-w-0 font-mono', FIELD_BASE,
                 // `h-full` in a grid cell, so it is exactly as tall as the
@@ -558,8 +582,8 @@ export default function ColorField({
                 // between the floor a chip may not go under and the ceiling it
                 // may not go over. It is the only thing in the row that grows.
                 style={beside ? {
-                    minWidth: `${groupRem(touch ? CHIP_TOUCH_REM : CHIP_REM)}rem`,
-                    maxWidth: `${groupRem(CHIP_MAX_REM)}rem`,
+                    minWidth: `${groupRem(chip)}rem`,
+                    maxWidth: `${groupRem(Math.max(chip, CHIP_MAX_REM))}rem`,
                 } : undefined}
             >
             <div
@@ -573,7 +597,7 @@ export default function ColorField({
                     // `maxWidth` above. Unbounded is how the palette once became a
                     // 736px stripe with its value on a line underneath.
                     gridTemplateColumns: beside
-                        ? `repeat(${columns}, minmax(${touch ? CHIP_TOUCH_REM : CHIP_REM}rem, 1fr))`
+                        ? `repeat(${columns}, minmax(${chip}rem, 1fr))`
                         : `repeat(${columns}, minmax(0, 1fr))`,
                     // rem in the wide shape because the chips beside it are rem;
                     // px in the other two because the chip floor they are sized
@@ -682,8 +706,8 @@ export default function ColorField({
                     <div
                         className={cx(beside && 'flex items-stretch gap-2')}
                         style={beside ? {
-                            minWidth: `${groupRem(touch ? CHIP_TOUCH_REM : CHIP_REM)}rem`,
-                            maxWidth: `${groupRem(CHIP_MAX_REM)}rem`,
+                            minWidth: `${groupRem(chip)}rem`,
+                            maxWidth: `${groupRem(Math.max(chip, CHIP_MAX_REM))}rem`,
                         } : undefined}
                     >
                         <div
@@ -692,7 +716,7 @@ export default function ColorField({
                             className={cx('grid', beside && 'min-w-0 flex-1')}
                             style={{
                                 gridTemplateColumns: beside
-                                    ? `repeat(${columns}, minmax(${touch ? CHIP_TOUCH_REM : CHIP_REM}rem, 1fr))`
+                                    ? `repeat(${columns}, minmax(${chip}rem, 1fr))`
                                     : `repeat(${columns}, minmax(0, 1fr))`,
                                 gap: beside ? `${BESIDE_GAP_REM}rem` : half ? DENSE_GAP : GAP,
                             }}

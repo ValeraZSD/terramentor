@@ -6,7 +6,7 @@ import cors from 'cors';
 import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
 import { manifestFacts } from './promptContext.js';
-import { identifyRemoteAccess, mayPressUpdates, ownerPresent, ownerWindowCookie, requireAuth } from './auth.js';
+import { identifyRemoteAccess, mayPressUpdates, ownerPresent, ownerWindowCookie, passingStranger, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
 import { taskStore } from './taskStore.js';
 import { failureFacts, logActivity } from './activityLog.js';
@@ -85,6 +85,7 @@ import * as devicesApi from './routes/devices.js';
 import * as agentApi from './routes/agent.js';
 import * as shortCoursesApi from './routes/shortCourses.js';
 import * as liveApi from './routes/live.js';
+import * as syncApi from './routes/sync.js';
 
 const app = routeTable('app');
 
@@ -399,6 +400,14 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // holds no session. It can write one capped, sanitised log line.
     app.use(createBootReportRouter());
 
+    // --- Sync (server/routes/sync.js) -------------------------------------------
+    // PUBLIC as a path, never as access: each master route lets in only a
+    // connected computer's key, the API key or the deployment's own sign-in,
+    // and refuses the rest with 401. A computer holds no session to send. The
+    // browser's return to a connecting computer finishes only a hand-over this
+    // app started.
+    mount(syncApi.masterRoutes);
+
     // Everything below this line requires a valid session/bearer when a password is set.
     app.use('/api', requireAuth);
     // A body the public parser above already read is not read again.
@@ -422,6 +431,8 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
         if (req.method === 'GET' || ownerPresent(req)) return next();
         res.status(403).json(keyed('Only on the computer itself, or with the password'));
     };
+    const notAStranger = (req, res, next) => (req.method === 'GET' || !passingStranger(req) ? next()
+        : res.status(403).json(keyed('Only on the computer itself, or with the password')));
     app.use('/api/desktop', onTheComputer);
     // …and the course file the launcher was asked to open is read off the
     // computer's own disk, so not even reading it is a device's to do.
@@ -486,7 +497,19 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // The embeddings provider decides where document text goes; switching the
     // feature on or naming its model does not.
     app.use('/api/embeddings/settings', freshPasswordWhen(req => writes(req) && req.body?.provider !== undefined));
+    // A computer's key reads and writes the whole library until it is removed,
+    // so giving one out asks as admitting a phone does; and connecting this
+    // library, or choosing which of two libraries to keep, sends it to a server
+    // or replaces it.
+    app.use('/api/sync/connect/offer', freshPasswordWhen(writes));
+    app.use('/api/sync-client/connect', onTheComputer, notAStranger, freshPasswordWhen(writes));
+    app.use('/api/sync-client/choose', onTheComputer, notAStranger, freshPasswordWhen(writes));
     if (desktop) app.use(desktop.protectedRouter);
+    // Connecting this library to an account, choosing which library to keep,
+    // and disconnecting are the computer's to decide; a phone reads the state.
+    // A stranger to a library left open to the network presses none of it: a
+    // connection it made would go on after the opening (auth.js passingStranger).
+    app.use('/api/sync-client', onTheComputer, notAStranger);
 
     mount(projectsApi.listRoutes);
     mount(tasksApi.routes);
@@ -545,6 +568,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(flashcardsApi.dueRoutes);
     mount(agentApi.routes);
     mount(liveApi.routes);
+    mount(syncApi.routes);
     mount(tailMiddleware);
     assertEveryBlockMounted(mounted);
     return app;
