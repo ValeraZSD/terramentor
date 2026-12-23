@@ -182,6 +182,9 @@ export function slopeAt(datum: Datum, x: number, evaluate: PlotEvaluator, span =
     };
     // Never a step wider than the window's own detail: sin(880πx) over 5 ms.
     const h = 1e-4 * Math.min(Math.max(1, Math.abs(x)), span);
+    // What rounding alone may leave in a slope over that step: 1000 − x² over
+    // a window of 10⁻³ has more of it than of curve.
+    const noise = 16 * Number.EPSILON * Math.abs(y) / h;
     const d1 = central(h), d2 = central(h / 2);
     if (d1 === null || d2 === null) return null;
     // Richardson: the h² error of the central difference cancels.
@@ -194,15 +197,15 @@ export function slopeAt(datum: Datum, x: number, evaluate: PlotEvaluator, span =
     };
     const g1 = gap(h), g2 = gap(h / 2);
     if (g1 === null || g2 === null) return null;
-    if (Math.abs(g2) > 1e-6 * Math.max(1, Math.abs(d)) && Math.abs(g2) > 0.75 * Math.abs(g1)) return null;
+    if (Math.abs(g2) > 1e-6 * Math.max(1, Math.abs(d)) + 4 * noise && Math.abs(g2) > 0.75 * Math.abs(g1)) return null;
     // A vertical tangent with both sides alike (∛x at 0): no corner, but the
     // centred estimates keep growing as the step shrinks. On a smooth curve
     // they agree to about h²·f‴.
-    if (Math.abs(d2 - d1) > 1e-3 * Math.max(1, Math.abs(d))) return null;
+    if (Math.abs(d2 - d1) > 1e-3 * Math.max(1, Math.abs(d)) + noise) return null;
     // At a turn the estimate is only what rounding left (x² − 2x at 1 gave
     // 1.85 × 10⁻¹³). Noise changes with the step it is measured by; a real
     // slope, however small, does not.
-    if (d !== 0 && Math.abs(d) <= 1e-9 * Math.max(1, Math.abs(y))) {
+    if (d !== 0 && Math.abs(d) <= Math.max(1e-6 * Math.max(1, Math.abs(y)), noise)) {
         const again = [[0.83, 0.37], [0.61, 0.29]].map(([p, q]) => {
             const a = central(h * p), b = central(h * q);
             return a === null || b === null ? NaN : (p * p * b - q * q * a) / (p * p - q * q);
@@ -437,13 +440,13 @@ function numbersRead(text: string): string | null {
 
 /**
  * Whether the text written for a value is all of it (= before it) or a
- * rounding (≈). `noise` is how far the value itself may be off, for one
- * found by a search: a share of the axis it was searched along.
+ * rounding (≈): e⁻²⁰ is not 0. `noise` is how far the value itself may be
+ * off, `share` the same as a share of it.
  */
-export function wholeValue(v: number, written: string, noise = 0): boolean {
+export function wholeValue(v: number, written: string, noise = 0, share = 3e-10): boolean {
     const [m, power] = written.replace('−', '-').split(' × 10');
     const e = power ? Number([...power].map(c => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).map(i => (i === 0 ? '-' : i - 1)).join('')) : 0;
-    return Math.abs(Number(`${m}e${e}`) - v) <= 1e-7 * Math.abs(v) + noise;
+    return Math.abs(Number(`${m}e${e}`) - v) <= share * Math.abs(v) + noise;
 }
 
 /** A coordinate at the precision its axis reads to, never under two decimals, as a named point keeps. */

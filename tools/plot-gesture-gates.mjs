@@ -623,7 +623,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`a whole answer below zero is said with = as any other (${got})`, got === 'y = −3 | y = 3; x = −3, 3 | x = 2');
             await tab(3); await q(`k.querySelectorAll('[data-stepper] button:last-child')[1].click();`); await sleep(150);
             got = await q(`return k.querySelector('[role="status"]')?.textContent ?? '';`);
-            check(`+ on the second end of an area names that end and each curve (${got})`, /^Area to x = \S+: y = x\^2-4, .+; y = 2x\+1, /.test(got));
+            check(`+ on the second end of an area names that end and each curve (${got})`, /^Area to x = \S+: y = x\^2-4, Integral ≈.+, Area ≈.+; y = 2x\+1, Integral \d.+, Area \d/.test(got));
             // A value the panel writes is one the box reads back: no thousands mark to pass for a decimal one.
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2"}],"xAxis":{"domain":[-100,100]}}'));
             await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1);

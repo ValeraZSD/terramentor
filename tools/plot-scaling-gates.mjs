@@ -439,13 +439,18 @@ section('plot — a typed number is answered on every curve');
     check('|x| has no slope at its corner, and one beside it', slopeAt({ fn: 'abs(x)' }, 0, evaluate) === null && near(slopeAt({ fn: 'abs(x)' }, 1, evaluate), 1, 1e-7));
     check('1/x has no slope at its pole', slopeAt({ fn: '1/x' }, 0, evaluate) === null);
     check('a steep smooth curve is not a corner (e^(5x) at 2)', near(slopeAt({ fn: 'exp(5*x)' }, 2, evaluate), 5 * Math.exp(10), 1e-6));
-    const level = [['x^2-2*x', 1], ['x^3-3*x', 1], ['x^3-3*x', -1], ['sin(x)', Math.PI / 2], ['1000*cos(x)', Math.PI], ['x^3', 0], ['x^2-4*x+4', 2]].map(([fn, x]) => slopeAt({ fn }, x, evaluate));
+    const level = [['x^2-2*x', 1], ['x^3-3*x', 1], ['x^3-3*x', -1], ['sin(x)', Math.PI / 2], ['1000*cos(x)', Math.PI], ['x^3', 0], ['x^2-4*x+4', 2], ['x^2-2000*x+1000000', 1000], ['x^2-4040*x+4080400', 2020]].map(([fn, x]) => slopeAt({ fn }, x, evaluate));
     check('the slope at a turn is 0, not what rounding left of it', level.every(s => s === 0), level.join());
     const small = [['1e-12*x', 3, 1e-12], ['2^x', -40, 2 ** -40 * Math.LN2], ['x^3', 1e-5, 3e-10]].map(([fn, x, want]) => [slopeAt({ fn }, x, evaluate), want]);
     check('...and a real slope of 10⁻¹² is still one', small.every(([s, want]) => near(s, want, 0.03 * want)), small.join(' | '));
     const off = [['x^2-2*x', 1 + 1.05e-8], ['sin(x)', Math.PI / 2 - 1.05e-8], ['x^3-3*x', -1 + 2e-8], ['2^x-x', Math.log2(1 / Math.LN2) + 1e-8]].map(([fn, x]) => slopeAt({ fn }, onTurn([{ fn }], x, 6, evaluate), evaluate, 6));
     check('a line dragged onto a turn stands on it: slope 0, not 10⁻⁸', off.every(s => s === 0), off.join());
     check('...and one dragged anywhere else stays where it was put', onTurn([{ fn: 'x^2-2*x' }, { fn: '2*x+1' }], 1.01, 6, evaluate) === 1.01);
+    const narrow = [['1000-(x-5)^2', 5, 1e-3, x => -2 * (x - 5)], ['x^2+100', 1, 1e-4, x => 2 * x], ['sin(x)+10', 1, 1e-5, Math.cos]].map(([fn, at, wide, want]) => {
+        const xs = Array.from({ length: 200 }, (_, i) => at + wide * (i / 200 - 0.5));
+        return xs.filter(x => { const s = slopeAt({ fn }, x, evaluate, wide); return s === null || Math.abs(s - want(x)) > 1e-3; }).length;
+    });
+    check('zoomed in to 10⁻³, 10⁻⁴ and 10⁻⁵ of the axis, a smooth curve has its slope at every x', narrow.every(n => n === 0), `${narrow.join()} of 200 missing or wrong`);
     check('a wave of 440 Hz drawn over 5 ms has its slope', near(slopeAt({ fn: 'sin(2*PI*440*x)' }, 0.001, evaluate, 0.005), 880 * Math.PI * Math.cos(0.88 * Math.PI), 0.01), String(slopeAt({ fn: 'sin(2*PI*440*x)' }, 0.001, evaluate, 0.005)));
     // area
     check('area under x² from 0 to 3 is 9', near(areaBetween({ fn: 'x^2' }, 0, 3, evaluate), 9));
@@ -497,11 +502,12 @@ section('plot — a typed number is answered on every curve');
         measureValue(8 * Math.LN2, dot) === '5.545' && measureValue(7 / Math.LN2, dot) === '10.1' && measureValue(0.00012345, dot) === '0.0001235', measureValue(0.00012345, dot));
     check('…and one past ten decimals as a power of ten, never 0: a slope of 10⁻¹² is 1 × 10⁻¹²',
         measureValue(1e-12, dot) === '1 × 10⁻¹²' && measureValue(-2.5e-9, dot) === '−2.5 × 10⁻⁹', `${measureValue(1e-12, dot)} | ${measureValue(-2.5e-9, dot)}`);
-    const says = (v, text, noise) => wholeValue(v, text, noise);
+    const says = (v, text, noise, share) => wholeValue(v, text, noise, share);
     check('= before a value written whole, below zero and as a power of ten too: 8, −3, −0.5, 2 × 10⁻⁹',
-        says(8, '8') && says(-3, '−3') && says(-0.5, '−0.5') && says(2e-9, '2 × 10⁻⁹') && says(-2.5e-10, '−2.5 × 10⁻¹⁰') && says(1e-10, '0', 6e-9));
+        says(8, '8') && says(-3, '−3') && says(-0.5, '−0.5') && says(2e-9, '2 × 10⁻⁹') && says(-2.5e-10, '−2.5 × 10⁻¹⁰') && says(1e-10, '0', 6e-9) && says(Math.sin(Math.PI), '0', 2e-13, 1e-12));
     check('...and ≈ before a rounded one, however small: 3.322, −7.333, 0.0001235, and 0.004 written 0 on an axis of a million',
-        !says(Math.log2(10), '3.322') && !says(-22 / 3, '−7.333') && !says(0.000123456, '0.0001235') && !says(1.23456e-9, '1.23 × 10⁻⁹') && !says(0.004, '0', 1e-3));
+        !says(Math.log2(10), '3.322') && !says(-22 / 3, '−7.333') && !says(0.000123456, '0.0001235') && !says(1.23456e-9, '1.23 × 10⁻⁹') && !says(0.004, '0', 1e-3)
+        && !says(Math.exp(-20), '0', 1.2e-12, 1e-12) && !says(1 - Math.exp(-20), '1', 1.2e-12, 1e-12) && !says(1e9 / 3, '333333333'));
     // "every x" is said only where it holds past the window
     const rootPan = xsAt({ fn: 'sqrt(x)' }, 0, [-1, 0], evaluate);
     check('√x panned to [−1, 0] reaches 0 at 0 only, not "every x" (undefined is not on the level)', !rootPan.every && rootPan.xs.length === 1 && Math.abs(rootPan.xs[0]) < 1e-9 && !rootPan.outside, JSON.stringify(rootPan));

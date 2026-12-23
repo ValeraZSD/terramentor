@@ -204,7 +204,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     // A rounded answer says so (≈), a whole one does not: 2³ = 8, log₂10 ≈ 3.322.
     const plain = (v: number, decimals: number) => v.toFixed(decimals);
     const xSign = (v: number) => (wholeValue(v, coordinateValue(v, xSpan, plain, view.xLog), view.xLog ? 0 : 1e-9 * xSpan) ? '=' : '≈');
-    const ySign = (v: number) => (wholeValue(v, coordinateValue(v, ySpan, plain, view.yLog), view.yLog ? 0 : 1e-9 * ySpan) ? '=' : '≈');
+    // An x was searched for along the axis; a y is worked out, and is off by rounding only (sin π).
+    const ySign = (v: number) => (wholeValue(v, coordinateValue(v, ySpan, plain, view.yLog), view.yLog ? 0 : 1e-13 * ySpan, 1e-12) ? '=' : '≈');
     const about = <span className="font-normal text-muted">≈{'\u00a0'}</span>;
     const measured = (v: number) => <>{!wholeValue(v, measureValue(v, plain)) && about}{measureValue(v, format)}</>;
     /** "x ≈" before an answer: a bare 3.322 beside "y = 2ˣ" read as the curve's own value. */
@@ -271,13 +272,16 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         const field = stepped.current, table = rootRef.current?.querySelector('table');
         if (!field || !table) return;
         stepped.current = null;
+        // "y = 8" names itself; a slope or an area is named by its column.
+        const heads = question === 'slope' || question === 'area' ? [...table.querySelectorAll('thead th')].map(h => `${h.textContent?.trim()} `) : [];
         const answers = [...table.querySelectorAll('tbody tr')].map((row, i) => {
-            const said = [...row.querySelectorAll('td[data-ask]')].map(c => c.textContent?.trim()).filter(Boolean).join(', ');
+            const cells = [...row.querySelectorAll('td[data-ask]')], named = heads.slice(-cells.length);
+            const said = cells.map((c, k) => `${named[k] ?? ''}${c.textContent?.trim()}`).join(', ');
             return curves.length > 1 && curves[i] ? `${curves[i].name ?? `y = ${curves[i].fn}`}, ${said}` : said;
         }).join('; ');
         const box = field === 'from' ? t('Area from x =') : field === 'to' ? t('Area to x =') : `${field} =`;
         setHeard(`${box} ${asked.boxes[field]?.text ?? ''}: ${answers}`);
-    }, [asked, curves, t]);
+    }, [asked, question, curves, t]);
     const step = (field: ReadoutField, dir: 1 | -1) => {
         const v = read(field);
         // Nothing to step from: back to the value the question starts with.
@@ -302,7 +306,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         start: field => { beforeDrag.current = asked.boxes[field]; },
         // A drag taken back leaves the box as it was typed: "pi/2", not 1.571.
         to: (field, v) => (v === null ? beforeDrag.current && setBox(field, beforeDrag.current)
-            : setValue(field, question === 'slope' ? onTurn(curves.map(c => c.datum), v, spanOf(view.x), evaluate) : v)),
+            : setValue(field, question === 'slope' ? onTurn(curves.map(c => c.datum), v, view.xLog ? Math.abs(v) : spanOf(view.x), evaluate) : v)),
     };
     useEffect(() => {
         controller.onDrag((field, v) => dragged.current.to(field, v), field => dragged.current.start(field));
