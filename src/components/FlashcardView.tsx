@@ -49,7 +49,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
      */
     // `given: null` = a rating that wrote nothing (a card you knew before its
     // day), so undoing it only steps back.
-    const undoSteps = useRef<{ index: number; given: GivenRating | null; refused?: boolean }[]>([]);
+    const undoSteps = useRef<{ index: number; given: GivenRating | null; refused?: boolean; uncounted?: boolean }[]>([]);
     const [undoing, setUndoing] = useState(false);
     const addToast = useStore(s => s.addToast);
     /**
@@ -105,8 +105,11 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
     };
     useRefusedMeanwhile(saving || undoing || editing, ({ cardId, name, gone }) => {
         const index = flashcards.findIndex(c => c.id === cardId);
-        if (gone && index >= 0) dropCard(index);
-        else if (ratingsGiven.includes(name)) setUncounted(prev => [...prev.filter(id => id !== cardId), cardId]);
+        if (gone && index >= 0) return dropCard(index);
+        const ofCard = undoSteps.current.filter(s => s.index === index);
+        for (const step of ofCard) if (step.given?.name === name) step.uncounted = true;
+        // Another answer of the card may count.
+        if (ratingsGiven.includes(name) && ofCard.every(s => s.uncounted)) setUncounted(prev => [...prev.filter(id => id !== cardId), cardId]);
     });
 
     const handleRate = async (rating: ReviewRating) => {
@@ -116,6 +119,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         // its "Knew it" is then a Good like any other.
         if (keepsItsDate(currentCard, rating)) {
             undoSteps.current.push({ index: queue.index, given: null });
+            setUncounted(prev => prev.filter(id => id !== currentCard.id));
             queue.advance(null);
             return;
         }

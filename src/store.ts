@@ -58,8 +58,8 @@ import {
 const refusedIds = new Set<string>();
 /** The ratings given in the stream, by name, and on which of its cards: one flashcard can stand in it twice. */
 const ratedInFeed = new Map<string, { key: string; isNew: boolean; day?: string }>();
-/** The name of the rating given here on this card of the stream. */
-export const ratingOfFeedCard = (key: string): string | undefined => [...ratedInFeed].find(([, rated]) => rated.key === key)?.[0];
+/** The name of the last rating given here on this card of the stream, which can serve it again. */
+export const ratingOfFeedCard = (key: string): string | undefined => [...ratedInFeed].filter(([, rated]) => rated.key === key).pop()?.[0];
 const withRating = (s: FeedStats, by: 1 | -1, isNew: boolean): FeedStats => ({
     ...s,
     itemsDoneToday: Math.max(0, s.itemsDoneToday + by),
