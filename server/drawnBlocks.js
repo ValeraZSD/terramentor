@@ -57,7 +57,7 @@ const WRONG = { item: 'ref', ref: 'ref', reason: 'reason', note: 'note', why: 'n
 const ITEM_REF = /^(?:fi:\d{1,12}|q:[A-Za-z0-9-]{8,64}|photo:[A-Za-z0-9-]{8,64}|card:\d{1,12}|probe:\d{1,12}:\d{1,3}|drill:\d{1,12}:(?:f[0-9a-f]{8}|cards):(?:i[0-9a-f]{8}|c\d{1,12}))$/;
 
 const REPORT_KINDS = {
-    bug: 'bug', problem: 'bug', broken: 'bug', error: 'bug', content: 'content', 'ai-content': 'content', ai: 'content', wrong: 'content',
+    bug: 'bug', problem: 'bug', broken: 'bug', 'error': 'bug', content: 'content', 'ai-content': 'content', ai: 'content', wrong: 'content',
     idea: 'idea', request: 'idea', feature: 'idea', 'feature-request': 'idea',
 };
 const REPORT_FIELDS = { bug: ['what-happened', 'steps', 'extra'], content: ['content', 'correct', 'subject'], idea: ['problem', 'idea', 'workaround'] };
