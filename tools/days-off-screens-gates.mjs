@@ -11,7 +11,9 @@
 //   2. A day off: study only today, or end the days off.
 //   3. Settings: a new row takes the focus, says what the dates do before Save,
 //      and dates the app refuses cannot be saved and say why.
-//   4. The assistant's proposals: nothing is written before the press, Undo
+//   4. A course's plan: a removed row and a new one are written, days off that
+//      came from elsewhere meanwhile stay, and unfinished dates stop Save.
+//   5. The assistant's proposals: nothing is written before the press, Undo
 //      takes back exactly that, and old dates or a pace already in force offer
 //      no press.
 
@@ -35,11 +37,15 @@ const bundle = (await esbuild.build({
         contents: `
             import { act, createElement } from 'react'; import { createRoot } from 'react-dom/client';
             import { MemoryRouter } from 'react-router-dom';
-            import { CatchUpCard, DayOffCard } from './src/components/breaks/BreakCards';
+            import BreakCard, { CatchUpCard, DayOffCard } from './src/components/breaks/BreakCards';
+            import { useBreaks } from './src/components/breaks/useBreaks';
+            import ScheduleModal from './src/components/ScheduleModal';
+            import { useStore } from './src/store';
             import { DaysOffSettings } from './src/components/breaks/DaysOffSection';
             import { BreakProposals } from './src/components/breaks/BreakProposals';
-            const parts = { CatchUpCard, DayOffCard, DaysOffSettings, BreakProposals };
-            window.__gate = { act, mount: (el, name, props) => {
+            const TodayCard = () => createElement(BreakCard, { breaks: useBreaks(true) });
+            const parts = { TodayCard, ScheduleModal, CatchUpCard, DayOffCard, DaysOffSettings, BreakProposals };
+            window.__gate = { act, useStore, mount: (el, name, props) => {
                 const r = createRoot(el);
                 act(() => r.render(createElement(MemoryRouter, null, createElement(parts[name], props))));
             } };`,
@@ -62,7 +68,7 @@ const plan = (over = {}) => ({
 });
 
 /** One page: a component, and the answers `/api/breaks` gives. */
-async function page(name, props, { data = { breaks: [], current: null, catchUp: null }, preview, refuse } = {}) {
+async function page(name, props, { data = { breaks: [], current: null, catchUp: null }, preview, refuse, store } = {}) {
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -72,34 +78,42 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
     w.IS_REACT_ACT_ENVIRONMENT = true;
     Object.assign(w, { MessageChannel, Response, TextDecoder, TextEncoder, ReadableStream });
     const state = structuredClone(data);
-    const writes = [];
+    const writes = [], reads = [];
     w.fetch = async (url, init = {}) => {
         const [path, method] = [String(url).replace(/^.*\/api/, ''), init.method ?? 'GET'];
         const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+        if (method === 'GET') reads.push(path);
         if (method !== 'GET') writes.push(`${method} ${path}${init.body ? ` ${init.body}` : ''}`);
         if (path.startsWith('/breaks/preview')) return refuse ? answer({ error: refuse }, 400) : answer(preview ?? { effects: [], waiting: { back: day(12), cards: 195, days: 10 } });
         if (path.startsWith('/breaks/spread')) {
             if (method === 'GET') return answer({ days: Number(/days=(\d+)/.exec(path)[1]), studyDays: 10, perDay: 19, until: day(9), coming: 40 });
             state.catchUp.days = JSON.parse(init.body).days;
         } else if (method === 'POST' && path === '/breaks') state.breaks.push({ id: 7, ...JSON.parse(init.body) });
-        else if (method === 'DELETE') state.breaks = [];
+        else if (method === 'DELETE') state.breaks = state.breaks.filter(b => b.id !== Number(path.split('/').at(-1)));
         return answer(path.startsWith('/breaks') ? state : []);
     };
     w.eval(bundle);
-    const { act, mount } = w.__gate;
+    const { act, mount, useStore } = w.__gate;
+    if (store) act(() => useStore.setState(store));
     const el = w.document.getElementById('root');
     const settle = () => act(async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); });
     mount(el, name, props);
     await settle();
     const named = (words) => [...el.querySelectorAll('button, [role=radio]')].find(b => (b.getAttribute('aria-label') ?? b.textContent).trim().startsWith(words));
+    const fill = async (i, value) => {
+        const input = el.querySelectorAll('input[type=date]')[i];
+        act(() => { Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, value); input.dispatchEvent(new w.Event('input', { bubbles: true })); });
+        await settle();
+    };
     return {
-        el, writes, named,
+        el, state, writes, reads, named, act, body: w.document.body,
         text: () => el.textContent.replace(/\s+/g, ' '),
         press: async (words) => { const b = named(words); if (!b) throw new Error(`no "${words}" in ${el.textContent}`); act(() => b.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 1 }))); await settle(); },
-        fill: async (i, value) => {
-            const input = el.querySelectorAll('input[type=date]')[i];
-            act(() => { Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(input, value); input.dispatchEvent(new w.Event('input', { bubbles: true })); });
-            await settle();
+        fill,
+        /** The dates of the new days off, in a dialog that has dates of its own before them. */
+        fillOff: async (i, value) => {
+            const inputs = [...el.querySelectorAll('input[type=date]')];
+            await fill(inputs.length - 2 + i, value);
         },
         focused: () => w.document.activeElement,
         close: () => w.close(),
@@ -117,6 +131,21 @@ section('1. Today, after days away');
     await p.press('4 days'); await p.press('Today'); await p.press('Start with');
     check('each speed sends its own days, Start starts', JSON.stringify(seen) === '[4,1,"start"]', seen);
     p.close();
+    let answered;
+    const slow = await page('CatchUpCard', { ...props, onSpread: () => new Promise(r => { answered = r; }) });
+    await slow.press('4 days');
+    const now = () => [...slow.el.querySelectorAll('[aria-checked=true]')].map(e => [e.textContent.slice(0, 6), e.tabIndex]);
+    check('the press shows before the answer comes, and holds the keyboard’s place', JSON.stringify(now()) === '[["4 days",0]]', now());
+    await slow.act(async () => { answered(); await new Promise(r => setImmediate(r)); });
+    check('…and the plan has the last word', now()[0][0] === '8 days', now());
+    slow.close();
+    const today = await page('TodayCard', {}, { data: { breaks: [], current: null, catchUp: plan() }, store: { feedScope: null, feedHeader: { date: day(0), stats: {} } } });
+    await today.press('Start with');
+    const before = today.reads.filter(r => r.startsWith('/feed')).length;
+    const leave = [...today.body.querySelectorAll('button')].find(b => /^(Close|Done|Back|Exit|End)/.test((b.getAttribute('aria-label') ?? b.textContent).trim()));
+    await today.act(async () => { leave?.click(); for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); });
+    check('after the session Today is read again: a card reviewed there is not asked twice', !!leave && today.reads.filter(r => r.startsWith('/feed')).length > before, [leave?.textContent, today.reads, today.body.textContent.slice(0, 300)]);
+    today.close();
     const off = await page('CatchUpCard', { ...props, plan: plan({ days: 14, options: [{ days: 14, studyDays: 4, perDay: 40, until: day(13), coming: 15 }] }) });
     check('days off in between: named by its days of study, and it says so', !!off.named('4 days') && off.text().includes('Your days off are not counted'), off.text());
     off.close();
@@ -141,6 +170,10 @@ section('3. Settings');
     await p.press('Add days off');
     check('the new row takes the focus', p.focused().type === 'date' && p.focused() === p.el.querySelector('input'));
     check('nothing to save without dates', p.named('Save').disabled);
+    await p.fill(0, day(5));
+    check('one date alone: it asks for both', p.text().includes('Choose a first and a last day') && p.named('Save').disabled, p.text());
+    await p.fill(1, day(3));
+    check('the last before the first: it says so', p.text().includes('The last day is before the first day') && p.named('Save').disabled, p.text());
     await p.fill(0, day(2)); await p.fill(1, day(11));
     check('what the dates do is said before Save, and nothing is written', p.text().includes('195') && p.text().includes('10 days off') && !p.writes.length, [p.text(), p.writes]);
     await p.press('Save');
@@ -149,13 +182,31 @@ section('3. Settings');
     p.close();
     const no = await page('DaysOffSettings', { active: true }, { refuse: 'Some of these days are already days off.' });
     await no.press('Add days off'); await no.fill(0, day(2)); await no.fill(1, day(4));
-    check('refused dates say why and cannot be saved', no.el.querySelector('[role=alert]')?.textContent.includes('already days off') && no.named('Save').disabled, no.text());
+    check('refused dates say why and cannot be saved', no.el.querySelector('[aria-live]')?.textContent.includes('already days off') && no.named('Save').disabled, no.text());
     await no.press('Cancel');
     check('Cancel leaves without a write', !no.el.querySelector('input') && !no.writes.length, no.writes);
     no.close();
 }
 
-section('4. What the assistant proposes');
+section('4. In a course’s plan');
+{
+    const trip = { id: 1, first: day(2), last: day(4) };
+    const p = await page('ScheduleModal', {}, {
+        data: { breaks: [trip], current: null, catchUp: null },
+        store: { showScheduleModal: true, scheduleModalProjectId: 5, projects: [{ id: 5, name: 'Dutch', start_date: day(-10), deadline: day(60), study_days: '[1,2,3,4,5]', status: 'active' }] },
+    });
+    p.state.breaks.push({ id: 2, first: day(20), last: day(22) }); // another computer's
+    await p.press('Remove days off');
+    await p.press('Add days off'); await p.fillOff(0, day(3));
+    check('half a row stops Save', p.named('Save').disabled, p.text().slice(-300));
+    await p.fillOff(1, day(6));
+    check('new days are looked at without the ones taken out', p.reads.at(-1).includes('without=1') && !p.named('Save').disabled, p.reads.at(-1));
+    await p.press('Save');
+    check('Save takes out the one removed and adds the new one, nothing else', JSON.stringify(p.writes) === JSON.stringify(['DELETE /breaks/1', `POST /breaks ${JSON.stringify({ first: day(3), last: day(6) })}`]), p.writes);
+    p.close();
+}
+
+section('5. What the assistant proposes');
 {
     const breaks = [{ first: day(2), last: day(11) }];
     const p = await page('BreakProposals', { breaks, catchUps: [] });
@@ -165,6 +216,9 @@ section('4. What the assistant proposes');
     await p.press('Undo');
     check('Undo removes those days off', p.writes[1] === 'DELETE /breaks/7' && !!p.named('Add days off'), p.writes);
     p.close();
+    const clash = await page('BreakProposals', { breaks, catchUps: [] }, { refuse: 'Some of these days are already days off.' });
+    check('days that are days off already: it says so and offers no press', !clash.el.querySelector('button') && clash.text().includes('already days off'), clash.text());
+    clash.close();
     const old = await page('BreakProposals', { breaks: [{ first: day(-9), last: day(-2) }], catchUps: [] });
     check('days that are over offer no press', !old.el.querySelector('button') && old.text().includes('8 days off'), old.text());
     old.close();

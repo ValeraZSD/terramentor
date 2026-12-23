@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Coffee, Layers } from 'lucide-react';
 import { api } from '../../api';
+import { useStore } from '../../store';
 import GlobalFlashcardReview from '../GlobalFlashcardReview';
 import { Button } from '../ui/Button';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -33,7 +34,7 @@ const TEXT = 'text-body sm:text-sm text-secondary text-balance';
  */
 export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
     plan: CatchUp;
-    onSpread: (days: number) => void;
+    onSpread: (days: number) => Promise<void>;
     /** Another day's share, today. */
     onMore: () => void;
     /** Open today's share, every course's cards in one session. */
@@ -43,7 +44,10 @@ export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
     const { t } = useTranslation();
     const num = useNumberFormat();
     const id = useId();
-    const chosen = plan.options.find(o => o.days === plan.days) ?? plan.options[0];
+    // The press shows at once, and the keyboard's focus goes with it: the plan answers a moment later.
+    const [picked, setPicked] = useState<number | null>(null);
+    const spread = async (days: number) => { setPicked(days); await onSpread(days); setPicked(p => (p === days ? null : p)); };
+    const chosen = plan.options.find(o => o.days === (picked ?? plan.days)) ?? plan.options[0];
     if (plan.todayLeft === 0) {
         return (
             <Card id={id} framed state="catch-up" icon={<Check />} title={t("Today's reviews are done")}>
@@ -66,7 +70,7 @@ export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
                     block
                     label={t("How fast to catch up")}
                     value={chosen.days}
-                    onChange={onSpread}
+                    onChange={days => { void spread(days); }}
                     options={plan.options.map(o => ({
                         value: o.days,
                         label: o.days === 1 ? t("Today") : t("{{count}} days", { count: o.studyDays }),
@@ -83,7 +87,7 @@ export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
                     <span className="block">{chosen.days === 1 ? t("New cards wait until then.") : t("New cards wait. If you miss a day, the date moves.")}</span>
                 </p>
             </div>
-            <Button variant="primary" size="lg" onClick={onReview} className="mt-2 w-full">{t("Start with {{count}} cards", { count: plan.todayLeft })}</Button>
+            <Button variant="primary" size="lg" onClick={onReview} className="mt-4 w-full">{t("Start with {{count}} cards", { count: plan.todayLeft })}</Button>
         </Card>
     );
 }
@@ -111,6 +115,8 @@ export default function BreakCard({ breaks: { data, write, load } }: { breaks: R
     const [reviewing, setReviewing] = useState(false);
     const [busy, setBusy] = useState(false);
     const run = async (call: Parameters<typeof write>[0]) => { setBusy(true); await write(call); setBusy(false); };
+    // The stream under it may hold cards this session reviewed: it is read again.
+    const close = () => { setReviewing(false); load(); useStore.getState().planMoved(true).catch(() => { }); };
     const off = data?.current;
     if (off) return <DayOffCard off={off} busy={busy} onStudy={() => { void run(api.studyOnDayOff(off.id)); }} onBack={() => { void run(api.endDaysOff(off.id)); }} />;
     // The session stays open over its last card: the plan it came from may be over by then.
@@ -119,9 +125,9 @@ export default function BreakCard({ breaks: { data, write, load } }: { breaks: R
             {data?.catchUp && (
                 <CatchUpCard plan={data.catchUp} busy={busy} onReview={() => setReviewing(true)}
                     onMore={() => { void run(api.reviewMoreToday()); }}
-                    onSpread={days => { void run(api.spreadReviews(days)); }} />
+                    onSpread={days => run(api.spreadReviews(days))} />
             )}
-            {reviewing && <GlobalFlashcardReview onClose={() => { setReviewing(false); load(); }} onComplete={load} />}
+            {reviewing && <GlobalFlashcardReview onClose={close} onComplete={close} />}
         </>
     );
 }

@@ -5,8 +5,8 @@ import { parseDate } from '../../utils/tree';
 /** Days off the learner set, both ends included. They hold for every course. */
 export interface DaysOff { id: number; first: string; last: string }
 
-/** A row of days off in the plan: no id until it is saved, empty until its dates are picked. */
-export interface DaysOffDraft { id?: number; first: string; last: string }
+/** New days off, not saved yet: empty until its dates are picked. */
+export interface DaysOffDraft { first: string; last: string }
 
 /** What days off do to one dated course, worked out before they are saved. */
 export interface DaysOffEffect {

@@ -19,7 +19,7 @@ import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
 import AboutYouCard from './AboutYouCard';
 import BreakCard from '../breaks/BreakCards';
-import { useBreaks } from '../breaks/useBreaks';
+import type { useBreaks } from '../breaks/useBreaks';
 import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
@@ -66,10 +66,12 @@ import { LoadFailedPage } from '../LoadFailed';
  * header naming what is being studied and the way back, drops the first-run
  * cards, and ends by saying what was finished instead of "come back later".
  */
-export default function FeedView({ studyNodeId = null, studyProjectId = null }: {
+export default function FeedView({ studyNodeId = null, studyProjectId = null, breaks }: {
     studyNodeId?: number | null;
     studyProjectId?: number | null;
-} = {}) {
+    /** The learner's days off and the plan for coming back, for Today. */
+    breaks: ReturnType<typeof useBreaks>;
+}) {
     const { t: tr } = useTranslation();
     const studying = studyNodeId != null;
     const courseStudying = !studying && studyProjectId != null;
@@ -172,8 +174,6 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // rather than guessing an offset that fits one breakpoint only.
     const headerWrapRef = useRef<HTMLDivElement | null>(null);
     const [headerHeight, setHeaderHeight] = useState(0);
-    // Read again on a new day and after each thing done: a share of the reviews gets smaller as they are answered.
-    const breaks = useBreaks(!scoped, `${feedHeader?.date}:${feedHeader?.stats.itemsDoneToday}`);
     const resting = !scoped && !!breaks.data?.current;
     useEffect(() => {
         const el = headerWrapRef.current;
@@ -257,7 +257,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         // extendFeed no-ops while one is in flight, and IntersectionObserver only
         // fires on a CHANGE in intersection — without this, a background pull
         // landing while the sentinel is already on screen would stall paging.
-    }, [extendFeed, feedExhausted, feedCards.length, feedLoading, roundOpen]);
+    }, [extendFeed, feedExhausted, feedCards.length, feedLoading, roundOpen, resting]);
 
     // Which card is the reader actually on? The assistant is reachable from
     // here, and on this page there is no selected node to tell it what "this"
@@ -517,8 +517,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     }
     if (failedHere && !feedHeader) return failedPage;
 
-    // Today waits for its days off too: the feed would show and be taken away again.
-    if ((feedLoading && feedCards.length === 0) || (scoped ? !scopeMatches : !breaks.asked)) {
+    if ((feedLoading && feedCards.length === 0) || (scoped && !scopeMatches)) {
         return <BuildingFeed />;
     }
 
@@ -775,7 +774,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                         </CourseBlock>
                     );
                 })}
-                {roundAt < 0 && <div ref={sentinelRef} aria-hidden="true" />}
+                {!resting && roundAt < 0 && <div ref={sentinelRef} aria-hidden="true" />}
                 {!resting && roundAt < 0 && feedLoading && feedCards.length > 0 && (
                     <div className="flex justify-center py-4">
                         <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />

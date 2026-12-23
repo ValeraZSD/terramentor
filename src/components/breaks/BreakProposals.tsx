@@ -53,16 +53,23 @@ function DaysOffBox({ first, last }: BreakProposal) {
     const { t } = useTranslation();
     const { data, write } = useBreaks();
     const [seen, setSeen] = useState<DaysOffPreview | null>(null);
+    /** Why these days cannot be added: some of them are days off already. */
+    const [refusal, setRefusal] = useState<string | null>(null);
     const saved = data?.breaks.find(b => b.first === first && b.last === last);
     // An old conversation: these days are over, or were never real.
     const over = last < first || last < todayStr();
-    useEffect(() => { if (!over) api.previewDaysOff(first, last).then(setSeen, () => setSeen(null)); }, [first, last, over]);
+    const taken = data?.breaks.map(b => b.id).join();
+    useEffect(() => {
+        if (over || saved) return;
+        api.previewDaysOff(first, last).then(d => { setSeen(d); setRefusal(null); }, (err: Error) => { setSeen(null); setRefusal(err.message); });
+    }, [first, last, over, saved, taken]);
+    const refused = saved || over ? null : refusal;
     if (last < first) return null;
     return (
         <Box icon={CalendarOff} heading={t("Days off")} title={dayRange(first, last)} detail={t("{{count}} days off", { count: dayCount(first, last) })}
-            action={over ? null : t("Add days off")} done={saved ? t("Added") : null}
+            action={over || refused ? null : t("Add days off")} done={saved ? t("Added") : null}
             onAct={() => write(api.addDaysOff(first, last))} onUndo={() => write(api.removeDaysOff(saved!.id))}>
-            {seen && !over ? <BreakSummary preview={seen} today={todayStr()} /> : null}
+            {refused ? <p className="text-sm text-muted">{refused}</p> : seen && !over ? <BreakSummary preview={seen} today={todayStr()} /> : null}
         </Box>
     );
 }

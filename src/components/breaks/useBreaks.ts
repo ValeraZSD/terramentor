@@ -35,10 +35,13 @@ export function useBreaks(on = true, stamp: string | number = '') {
             newest++;
             useData.setState({ data });
             const askedFor = (d: BreaksData | null) => JSON.stringify([d?.current ?? null, d?.catchUp?.todayLeft ?? null]);
-            void useStore.getState().planMoved(askedFor(before) !== askedFor(data));
+            // It is stored: a screen that could not be read again does not undo that.
+            useStore.getState().planMoved(askedFor(before) !== askedFor(data)).catch(() => { });
             return true;
         } catch (err) {
             useStore.getState().addToast('error', t("Your plan was not changed"), err instanceof Error ? err.message : undefined);
+            // Refused because the plan is not what this screen shows: another window or computer changed it.
+            load();
             return false;
         }
     }, [t]);

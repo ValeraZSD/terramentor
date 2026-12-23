@@ -58,9 +58,12 @@ export default function ScheduleModal() {
 
     const today = todayStr();
     const daysOff = useBreaks(open);
-    const [offDraft, setOffDraft] = useState<DaysOffDraft[] | null>(null);
+    // What this edit does to them, never a copy of them: days off another
+    // computer adds meanwhile are not in the edit and stay.
+    const [offGone, setOffGone] = useState<number[]>([]);
+    const [offFresh, setOffFresh] = useState<DaysOffDraft | null>(null);
     const [offRefused, setOffRefused] = useState(false);
-    const off = offDraft ?? daysOff.data?.breaks ?? [];
+    const offStored = daysOff.data?.breaks ?? [];
     const [start, setStart] = useState(today);
     const [deadline, setDeadline] = useState('');
     const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
@@ -106,7 +109,8 @@ export default function ScheduleModal() {
         setDeadline(project.deadline || '');
         setDays(savedDays);
         setFixedDraft(null);
-        setOffDraft(null);
+        setOffGone([]);
+        setOffFresh(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, projectId, known]);
 
@@ -165,10 +169,10 @@ export default function ScheduleModal() {
     const datesEdited = start !== (project.start_date || today) || end !== (project.deadline || '');
     const markEdited = fixed !== savedFixed;
     // Days off are every course's, so they are written on their own, before the
-    // course's dates. A row whose dates are not both picked yet is not written.
-    const offRemoved = offDraft ? (daysOff.data?.breaks ?? []).filter(b => !offDraft.some(d => d.id === b.id)) : [];
-    const offAdded = (offDraft ?? []).filter(b => b.id == null && isDaysOff(b, today));
-    const offEdited = offRemoved.length + offAdded.length > 0;
+    // course's dates.
+    const offRemoved = offStored.filter(b => offGone.includes(b.id));
+    const offAdded = offFresh && isDaysOff(offFresh, today) ? offFresh : null;
+    const offEdited = offRemoved.length > 0 || !!offAdded;
     const courseEdited = datesEdited || markEdited
         || [...days].sort().join() !== [...savedDays].sort().join();
     const dirty = offEdited || courseEdited;
@@ -198,8 +202,8 @@ export default function ScheduleModal() {
         const s = session.current;
         setBusy('save');
         for (const b of offRemoved) if (!await daysOff.write(api.removeDaysOff(b.id))) { setBusy(null); return; }
-        for (const b of offAdded) if (!await daysOff.write(api.addDaysOff(b.first, b.last))) { setBusy(null); return; }
-        if (offEdited && session.current === s) setOffDraft(null);
+        if (offAdded && !await daysOff.write(api.addDaysOff(offAdded.first, offAdded.last))) { setBusy(null); return; }
+        if (offEdited && session.current === s) { setOffGone([]); setOffFresh(null); }
         if (!courseEdited) {
             setBusy(null);
             useStore.getState().addToast('success', t("Plan saved"));
@@ -504,7 +508,8 @@ export default function ScheduleModal() {
                         </div>
                     </section>
 
-                    <DaysOffSection value={off} today={today} onChange={setOffDraft} onRefused={setOffRefused} disabled={busy !== null} />
+                    <DaysOffSection saved={offStored.filter(b => !offGone.includes(b.id))} removed={offGone} fresh={offFresh} today={today}
+                        onRemove={id => setOffGone(gone => [...gone, id])} onFresh={setOffFresh} onRefused={setOffRefused} disabled={busy !== null} />
                 </div>
 
                 <div className="shrink-0 px-6 py-4 bg-raised border-t border-line flex items-center justify-end gap-3 max-sm:[&>button:only-child]:w-full">

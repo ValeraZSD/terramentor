@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import { api } from '../../api';
+import { k } from '../../i18n';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { todayStr } from '../../utils/tree';
 import { Button, IconButton } from '../ui/Button';
@@ -17,29 +18,29 @@ import { useBreaks } from './useBreaks';
  * course's plan. Nothing is written here: a new row, like every other edit in
  * the dialog, waits for its Save, and says under its dates what it will do.
  */
-export default function DaysOffSection({ value, today, onChange, onRefused, disabled }: {
-    value: DaysOffDraft[]; today: string; onChange: (next: DaysOffDraft[]) => void; disabled?: boolean;
+export default function DaysOffSection({ saved, removed, fresh, today, onRemove, onFresh, onRefused, disabled }: {
+    /** The stored ones, without those taken out in this edit (`removed`, their ids). */
+    saved: DaysOff[]; removed: number[]; fresh: DaysOffDraft | null; today: string; disabled?: boolean;
+    onRemove: (id: number) => void; onFresh: (next: DaysOffDraft | null) => void;
     /** The new row's dates cannot be saved, and it says why. */
     onRefused: (refused: boolean) => void;
 }) {
     const { t } = useTranslation();
     const id = useId();
-    const saved = value.filter((b): b is DaysOff => b.id != null);
-    const fresh = value.find(b => b.id == null);
     return (
         <section aria-labelledby={id}>
             <h3 id={id} className="text-sm font-medium text-normal">{t("Days off")}</h3>
             <p className="mb-2 text-sm text-muted">{t("For all your courses. Nothing is planned, and reviews wait.")}</p>
             {(saved.length > 0 || !fresh) && (
                 <div className="rounded-xl border border-line divide-y divide-hairline">
-                    {saved.map(b => <SavedDaysOff key={b.id} off={b} disabled={disabled} onRemove={() => onChange(value.filter(x => x !== b))} />)}
-                    {!fresh && <AddRow label={t("Add days off")} onAdd={() => onChange([...value, { first: '', last: '' }])} />}
+                    {saved.map(b => <SavedDaysOff key={b.id} off={b} disabled={disabled} onRemove={() => onRemove(b.id)} />)}
+                    {!fresh && <AddRow label={t("Add days off")} onAdd={() => onFresh({ first: '', last: '' })} />}
                 </div>
             )}
             {fresh && (
                 <div className={saved.length ? 'mt-3' : ''}>
-                    <NewDaysOff draft={fresh} today={today} disabled={disabled}
-                        onChange={d => onChange([...saved, d])} onRemove={() => onChange(saved)} onRefused={onRefused} />
+                    <NewDaysOff draft={fresh} without={removed} today={today} disabled={disabled}
+                        onChange={onFresh} onRemove={() => onFresh(null)} onRefused={onRefused} />
                 </div>
             )}
         </section>
@@ -85,8 +86,18 @@ function SavedDaysOff({ off: { first, last }, onRemove, disabled }: { off: DaysO
 /** Are these two dates days off that can be added? The server has the last word (server/daysOff.js). */
 export const isDaysOff = ({ first, last }: DaysOffDraft, today: string) => !!first && !!last && first <= last && last >= today;
 
-function NewDaysOff({ draft, today, onChange, onRemove, onRefused, onSave, disabled }: {
-    draft: DaysOffDraft; today: string; disabled?: boolean;
+/** What is missing or wrong in the dates themselves. A year typed digit by digit passes through 0002 and 0020: said once it is whole. */
+function wrongDates({ first, last }: DaysOffDraft, today: string): { missing?: string; wrong?: string } {
+    if (!first && !last) return {};
+    if (!first || !last) return { missing: k("Choose a first and a last day.") };
+    if (first.slice(0, 4) < '1000' || last.slice(0, 4) < '1000') return {};
+    if (last < first) return { wrong: k("The last day is before the first day.") };
+    return last < today ? { wrong: k("These days have already passed.") } : {};
+}
+
+const NONE: number[] = [];
+function NewDaysOff({ draft, without = NONE, today, onChange, onRemove, onRefused, onSave, disabled }: {
+    draft: DaysOffDraft; without?: number[]; today: string; disabled?: boolean;
     onChange: (d: DaysOffDraft) => void; onRemove: () => void; onRefused?: (refused: boolean) => void; onSave?: () => void;
 }) {
     const { t } = useTranslation();
@@ -95,20 +106,24 @@ function NewDaysOff({ draft, today, onChange, onRemove, onRefused, onSave, disab
     const [seen, setSeen] = useState<DaysOffPreview | null>(null);
     const [refusal, setRefusal] = useState<string | null>(null);
     const valid = isDaysOff(draft, today);
+    const { missing, wrong } = wrongDates(draft, today);
+    const refused = refusal ?? (wrong ? t(wrong) : null);
+    const blocked = refusal != null || (!valid && !!(first || last));
+    const others = without.join();
     useEffect(() => {
         setRefusal(null);
         if (!valid) { setSeen(null); return; }
         let live = true;
-        api.previewDaysOff(first, last).then(
+        api.previewDaysOff(first, last, others ? others.split(',').map(Number) : []).then(
             e => { if (live) setSeen(e); },
             (err: Error) => { if (live) { setSeen(null); setRefusal(err.message); } },
         );
         return () => { live = false; };
-    }, [first, last, valid]);
+    }, [first, last, valid, others]);
     useEffect(() => {
-        onRefused?.(refusal != null);
+        onRefused?.(blocked);
         return () => onRefused?.(false);
-    }, [refusal, onRefused]);
+    }, [blocked, onRefused]);
     // What these dates do comes in under them, below the edge of a small dialog.
     const row = useRef<HTMLDivElement>(null);
     // The button that opened this row is gone: the first date takes its focus.
@@ -132,9 +147,13 @@ function NewDaysOff({ draft, today, onChange, onRemove, onRefused, onSave, disab
                     <TextInput id={`${id}-last`} type="date" value={last} min={first || today} disabled={disabled} onChange={e => onChange({ first, last: e.target.value })} />
                 </div>
             </div>
-            {refusal && <p role="alert" className="text-sm text-danger">{refusal}</p>}
-            {seen && <BreakSummary preview={seen} today={today} />}
-            {onSave && <div className="flex justify-end"><Button variant="primary" className="max-sm:w-full" disabled={!valid || !!refusal || disabled} onClick={onSave}>{t("Save")}</Button></div>}
+            {/* Always here: a screen reader hears what comes into it. */}
+            <div aria-live="polite" className="!mt-0">
+                {refused ? <p className="pt-3 text-sm text-danger">{refused}</p>
+                    : missing ? <p className="pt-3 text-sm text-muted">{t(missing)}</p>
+                        : seen && <div className="pt-3"><BreakSummary preview={seen} today={today} /></div>}
+            </div>
+            {onSave && <div className="flex justify-end"><Button variant="primary" className="max-sm:w-full" disabled={!valid || blocked || disabled} onClick={onSave}>{t("Save")}</Button></div>}
         </div>
     );
 }

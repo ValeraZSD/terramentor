@@ -29,7 +29,7 @@ export default function BreakSummary({ preview: { effects, waiting }, today }: {
     };
     if (!effects.length && !waiting) return null;
     return (
-        <ul className="space-y-2 text-body sm:text-sm text-secondary text-pretty" aria-live="polite">
+        <ul className="space-y-2 text-body sm:text-sm text-secondary text-pretty">
             {late.map(e => (
                 <Line key={e.projectId} icon={<TriangleAlert className="text-warning" />}>
                     <span className="block text-strong">{t("{{course}} may not be done by {{date}}", { course: e.name, date: day(e.deadline) })}</span>

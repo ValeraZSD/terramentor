@@ -2784,7 +2784,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 `[[open:…]]` markers are stripped: they
                                                 are an instruction to this app, and mean
                                                 nothing anywhere else. */}
-                                            {(body.trim() || prepared) && writes.breaks.length + writes.catchUps.length === 0 && (
+                                            {(body.trim() || prepared) && (writes.breaks.length + writes.catchUps.length === 0 || body.trim().length > 200) && (
                                                 <div className="flex items-center gap-1">
                                                     <ReadAloudButton
                                                         find={b => {
