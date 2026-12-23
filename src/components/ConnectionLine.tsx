@@ -49,7 +49,8 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * the device the page must stay open, and that is a warning: another colour
  * and another icon, not the same line with other words. Its last word is that
  * the answer was saved (`saved`), in the same place: whoever was told that it
- * was not yet would otherwise have to guess it from a line that went.
+ * was not yet would otherwise have to guess it from a line that went. (A rating
+ * taken back has none: its card is asked again.)
  * That the computer cannot be reached is the line above's to say.
  * `many`: ratings of a review session, where it stands under the next card and
  * speaks of those before it.

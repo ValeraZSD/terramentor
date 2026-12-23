@@ -108,7 +108,7 @@ export async function cardsAsRated<C extends Flashcard>(load: () => Promise<C[]>
     });
 }
 
-/** Does a rating of this card wait to be sent, or was the last one saved only after it had waited? */
+/** Does a rating of this card wait to be sent, or was one saved after it had waited? */
 export const useCardWaits = (cardId: number): 'rating' | 'saved' | null =>
     useWaiting((waiting, saved) => {
         const ofCard = (a: WaitingAnswer) => a.kind === 'rating' && a.subject === subjectOf(cardId);
@@ -125,8 +125,10 @@ export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | '
         if (waiting.some(a => names.includes(a.id))) return 'ratings';
         const undos = waiting.filter(a => undoes(a, names));
         if (undos.length) return undos.some(a => !isStored(a.id)) ? 'undo' : null;
-        // One that was refused is still held.
-        return saved.some(a => a.latest && names.includes(a.id)) && !allAnswers().some(a => names.includes(a.id)) ? 'saved' : null;
+        if (!saved.some(a => a.latest && names.includes(a.id))) return null;
+        // One that was refused is still held. One just pressed has no name here until it is answered or waits.
+        const onItsWay = (a: WaitingAnswer) => (a.kind === 'rating' || a.kind === 'undo') && a.refused === undefined && !waiting.includes(a);
+        return allAnswers().some(a => names.includes(a.id) || onItsWay(a)) ? null : 'saved';
     });
 const undoes = (a: WaitingAnswer, names: readonly string[]) => a.kind === 'undo' && names.includes(String(a.body.undo_answer));
 /** Of these ratings the ones there is still something to say of (`useRatingsWait`) when a session starts another round. */

@@ -981,6 +981,31 @@ for (const [view, surface, again] of [['full-screen', 'GlobalFlashcardReview', '
     check('a rating taken back before the computer has answered it is never called saved', /de fiets/.test(words()) && p.kept().length === 0 && !SAVED.test(words()) && !KEPT.test(words()), words().slice(-200));
     p.close();
 }
+for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic', 'FlashcardView']]) {
+    // The computer is back and slow. While it has the first rating the second is
+    // pressed, and the word on the first comes while the second is on its way.
+    const three = [9, 10, 11].map(id => ({ ...FC, id, front: `card ${id}` }));
+    const free = new Map();
+    let slow = false;
+    const p = page({ routes: Object.fromEntries(three.map(card => [`/api/ai/flashcards/${card.id}`, () => (slow ? new Promise((ok) => { free.set(card.id, () => ok(json(card))); }) : json(card))])) });
+    p.mount(p.h(p.g.M[surface], { fetchCards: async () => three, flashcards: three, onClose() { }, onDelete() { } }));
+    await p.wait(300);
+    const body = p.w.document.body, words = () => body.textContent;
+    const rate = async () => { await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200); };
+    await p.goAway();
+    await rate();
+    slow = true;
+    await p.comeBack(300);
+    await rate();
+    check(`fixture: ${view} review, a rating that waited and the next one are both on their way`, free.size === 2 && p.kept().length === 2, `${[...free.keys()]}; ${p.kept().length} kept`);
+    free.get(9)();
+    await p.wait(200);
+    check('...the first is saved: nothing is called saved while the second is on its way', p.kept().length === 1 && !SAVED.test(words()), words().slice(-200));
+    free.get(10)();
+    await p.wait(300);
+    check('...both are, and the review says so', p.kept().length === 0 && RATINGS_SAVED.test(words()), words().slice(-200));
+    p.close();
+}
 for (const last of ['taken back', 'taken at once']) {
     // The first of two ratings is saved after something newer: the second was
     // taken back, or the computer took that one first.
