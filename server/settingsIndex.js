@@ -319,7 +319,7 @@ export const NOT_INDEXED_KEYS = {
  * @type {{ page: SettingsPage, label: string, why: string }[]}
  */
 export const NOT_INDEXED_ROWS = [
-    { page: 'ai', label: 'Offer simulations and widgets to any model', why: 'under the kinds on Visuals, which is the entry' },
+    { page: 'ai', label: 'Leave out these three for small models', why: 'under the kinds on Visuals, which is the entry' },
     { page: 'library', label: 'When it starts with the computer', why: 'how Start when I sign in comes up, drawn under it; that row is the entry' },
     { page: 'library', label: 'Quit', why: 'a button that closes the app, not a setting' },
     { page: 'sync', label: 'Your library online', why: 'a link to the library online, drawn while sync is on; that switch is the entry' },
