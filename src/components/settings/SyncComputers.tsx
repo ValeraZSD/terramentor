@@ -43,6 +43,8 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
     const [now, setNow] = useState(() => Date.now());
     const askedAt = useRef(0);
     const none = useRef(false);
+    /** This server has given a list: no list after it (a restart, a page in between) is a read that failed. */
+    const had = useRef(false);
     /** On the account's page: the way back from there always reads the list, however soon. */
     const away = useRef(false);
 
@@ -50,10 +52,11 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
         askedAt.current = Date.now();
         let answer: Computers | null = null;
         // An app too old for the route (a page left open over an update) has no list either.
-        try { answer = await api.getSyncComputers(); } catch (e: any) { if (e?.status === 404) none.current = true; }
+        try { answer = await api.getSyncComputers(); } catch (e: any) { if (e?.status === 404) none.current = !had.current; }
         setNow(Date.now());
-        if (answer && !answer.failed) {
+        if (answer && !answer.failed && (answer.computers || !had.current)) {
             none.current = answer.computers === null;
+            had.current = !none.current;
             setList({ ...answer, readAt: Date.now() });
         }
         setFailed(!none.current && (!answer || answer.failed));

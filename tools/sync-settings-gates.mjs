@@ -916,6 +916,13 @@ if (bundle) {
         routes[LIST] = FAILED;
         await focus(10 * 60_000);
         same('a later read that fails keeps the list, its ages counted on', [rows(f)[1], f.text().includes('Could not load')], ['LaptopActive 11 minutes ago', false]);
+        // A server that restarts answers once with a page: that is not a server without the list.
+        routes[LIST] = { at: null, computers: null, failed: false };
+        await focus(20 * 60_000);
+        same('one answer without a list, after there was one: the list and removal stay', [rows(f).length, !!removal(f)], [2, true]);
+        routes[LIST] = answer([here, pc(2, 'Laptop', 1), pc(3, 'Library PC', 185)]);
+        await focus(30 * 60_000);
+        same('…and it is still asked for', rows(f).length, 3);
         f.close();
     }
 
