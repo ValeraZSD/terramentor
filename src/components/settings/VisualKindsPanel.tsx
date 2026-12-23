@@ -753,6 +753,9 @@ export default function VisualKindsPanel({ active, model }: {
     // React has re-rendered), and what the last write that took left stored.
     const offNow = useRef<Set<Kind>>(new Set());
     const offStored = useRef<Set<Kind>>(new Set());
+    // The stored tier is the retired 'basic', which the switches read as three
+    // kinds off: the first write has to store it that way too.
+    const retiredTier = useRef(false);
     const pendingWrites = useRef(0);
     // Writes go one after another, so the last press is the last one stored.
     const writes = useRef<Promise<void>>(Promise.resolve());
@@ -781,7 +784,8 @@ export default function VisualKindsPanel({ active, model }: {
             const set = readOff(s.visual_kinds_off);
             // The retired "Off" tier meant exactly "no simulations, no widgets";
             // read it as those two switches so an old choice survives verbatim.
-            if (s.visual_tier === 'basic') { set.add('p5'); set.add('scene3d'); set.add('widget'); }
+            retiredTier.current = s.visual_tier === 'basic';
+            if (retiredTier.current) { set.add('p5'); set.add('scene3d'); set.add('widget'); }
             setOff(set);
             offNow.current = set;
             offStored.current = set;
@@ -815,7 +819,10 @@ export default function VisualKindsPanel({ active, model }: {
                 offStored.current = next;
                 // A switched-off "basic" tier would keep p5/widget off whatever the
                 // switches say; the kinds list is the truth now.
-                if (!anyNow.current) await api.setSetting('visual_tier', 'auto');
+                if (retiredTier.current) {
+                    if (!anyNow.current) await api.setSetting('visual_tier', 'auto');
+                    retiredTier.current = false;
+                }
             } catch (e: any) {
                 addToast('error', tr("Failed to save"), e.message);
             } finally {
@@ -836,7 +843,12 @@ export default function VisualKindsPanel({ active, model }: {
             // On the same queue as the kinds list: both end up in `visual_tier`
             // (a kind press migrates a retired tier), so they must not overlap.
             await anyModelSaver(on, showAnyModel, () => {
-                const run = writes.current.then(() => api.setSetting('visual_tier', on ? 'full' : 'auto'));
+                const run = writes.current.then(async () => {
+                    // Leaving 'basic' would offer the three kinds the cards show off.
+                    if (retiredTier.current) await api.setSetting('visual_kinds_off', [...offNow.current].join(','));
+                    await api.setSetting('visual_tier', on ? 'full' : 'auto');
+                    retiredTier.current = false;
+                });
                 writes.current = run.then(() => undefined, () => undefined);
                 return run;
             });
@@ -854,8 +866,8 @@ export default function VisualKindsPanel({ active, model }: {
     const verdict = !model ? tr("Small means under 14B.")
         : isLarge ? tr("{{model}} is large enough for all three.", named)
         : isLarge === false
-            ? (blocked ? tr("{{model}} is small (under 14B), so these three are off.", named) : tr("{{model}} is small (under 14B) and may get them wrong.", named))
-            : (blocked ? tr("The size of {{model}} is unknown, so these three are off.", named) : tr("The size of {{model}} is unknown. Turning this on turns the three off.", named));
+            ? (blocked ? tr("{{model}} is small (under 14B), so these three are left out.", named) : tr("{{model}} is small (under 14B) and may get them wrong.", named))
+            : (blocked ? tr("The size of {{model}} is unknown, so these three are left out.", named) : tr("The size of {{model}} is unknown. Turning this on leaves the three out.", named));
 
     const item = (spec: KindSpec) => {
         const skipped = !!spec.heavy && blocked;
@@ -924,7 +936,7 @@ export default function VisualKindsPanel({ active, model }: {
                 switch that adds a rule reads as one. */}
             <ListSection className="mb-3" heading={tr("Hard for small models")}>
                 <SettingRow
-                    label={tr("Turn these three off for small models")}
+                    label={tr("Leave out these three for small models")}
                     htmlFor="visual-skip-small"
                     hint={<span id="visual-skip-small-why">{verdict}</span>}
                     control={
@@ -933,7 +945,7 @@ export default function VisualKindsPanel({ active, model }: {
                             checked={!anyModel}
                             disabled={!loaded}
                             onChange={v => void toggleAnyModel(!v)}
-                            label={tr("Turn these three off for small models")}
+                            label={tr("Leave out these three for small models")}
                             describedBy="visual-skip-small-why"
                         />
                     }

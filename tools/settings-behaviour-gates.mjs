@@ -241,7 +241,7 @@ await mounted('SettingRow, another language', () => h(SettingRow, { label: 'Numb
 
 // ---------------------------------------------------------------------------
 section('a switch can point at the line that explains it');
-await mounted('Switch', () => h(Switch, { checked: true, onChange() { }, label: 'Turn these three off for small models', describedBy: 'visual-skip-small-why' }), async (el) => {
+await mounted('Switch', () => h(Switch, { checked: true, onChange() { }, label: 'Leave out these three for small models', describedBy: 'visual-skip-small-why' }), async (el) => {
     const sw = el.querySelector('[role="switch"]');
     check('the switch carries aria-describedby', sw?.getAttribute('aria-describedby') === 'visual-skip-small-why', sw?.outerHTML.slice(0, 160));
 });
@@ -251,7 +251,7 @@ await mounted('Switch without a description', () => h(Switch, { checked: false, 
 {
     // Read here as text; the panel itself is mounted further down.
     const panel = read('src/components/settings/VisualKindsPanel.tsx');
-    check('"Turn these three off for small models" is described by its explanation',
+    check('"Leave out these three for small models" is described by its explanation',
         /<Switch\b(?:(?!\/>)[\s\S])*describedBy="visual-skip-small-why"/.test(panel) && /id="visual-skip-small-why"/.test(panel));
 }
 
@@ -610,19 +610,29 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         check('size check off: a small model is called small and the three hard cards are on', /is small .*may get them wrong/.test(small.text) && !small.on && small.cards === 'on on on', JSON.stringify(small));
         const skipped = await told('qwen3:8b', 'auto');
         check('size check on, small model: the three show off and locked, the line says why, the easy ones stay on',
-            skipped.cards === LOCKED && /qwen3:8b.* is small .*so these three are off/.test(skipped.text) && skipped.easy, JSON.stringify(skipped));
+            skipped.cards === LOCKED && /qwen3:8b.* is small .*so these three are left out/.test(skipped.text) && skipped.easy, JSON.stringify(skipped));
         check('…a press on a locked card writes nothing, and turning the check off gives the three back',
             skipped.pressWrote === 0 && skipped.after === 'on on on' && skipped.writes.every((w) => w[0] === 'visual_tier'), JSON.stringify(skipped));
         const big = await told('qwen3:32b', 'auto');
         check('a large model is called large enough and keeps the three with the size check on', /is large enough/.test(big.text) && big.on && big.cards === 'on on on', JSON.stringify(big));
         const hosted = await told('z-ai/glm-5.3-flash', 'auto');
-        check('a name without a size is left out too, and the reason is the missing size', hosted.cards === LOCKED && /size of .* is unknown, so these three are off/.test(hosted.text), JSON.stringify(hosted));
+        check('a name without a size is left out too, and the reason is the missing size', hosted.cards === LOCKED && /size of .* is unknown, so these three are left out/.test(hosted.text), JSON.stringify(hosted));
         const cloud = await told('minimax-m2.5:cloud', 'auto');
-        check('a ":cloud" model counts as large, as on the server', /is large enough/.test(cloud.text) && cloud.cards === 'on on on', JSON.stringify(cloud));
+        check('a ":cloud" model counts as large', /is large enough/.test(cloud.text) && cloud.cards === 'on on on', JSON.stringify(cloud));
         const stuck = await told('qwen3:8b', 'auto', 'p5,scene3d,widget');
         check('small model, check on, all three off by hand: the switch stays live, or nothing could be turned on again', !stuck.disabled && stuck.after === 'off off off', JSON.stringify(stuck));
+        // The retired tier reads as three kinds off with nothing in the kinds list.
+        const left = [];
+        globalThis.__api = { getSettings: async () => ({ visual_kinds_off: '', visual_tier: 'basic' }), setSetting: async (...a) => { left.push(a.join('=')); } };
+        await mounted('VisualKindsPanel (retired tier)', () => h(VisualKindsPanel, { active: true, model: 'qwen3:32b' }), async (el) => {
+            await settle();
+            await act(async () => { el.querySelector('#visual-skip-small').click(); });
+            await settle();
+            check('leaving the retired "basic" tier stores the three as off first, so cards that show off are off',
+                HARD.every((k) => isOff(el, k)) && left.join(' ') === 'visual_kinds_off=p5,scene3d,widget visual_tier=full', left.join(' '));
+        });
         const none = await told('qwen3:32b', 'auto', 'p5,scene3d,widget');
-        check('with the three switched off by hand they stay pressable and the size check does not take the blame', none.cards === 'off off off' && !/are off/.test(none.text), JSON.stringify(none));
+        check('with the three switched off by hand they stay pressable and the size check does not take the blame', none.cards === 'off off off' && !/left out/.test(none.text), JSON.stringify(none));
         const [under, at] = [await told('phi4:13b', 'auto'), await told('phi4:14b', 'auto')];
         check('the line is drawn at 14B: 13B is left out, 14B is not', under.cards === LOCKED && at.cards === 'on on on', `${under.cards} / ${at.cards}`);
         const num = (file, name) => Number(read(file).match(new RegExp(`${name}\\s*=\\s*(\\d+)`))?.[1]);
