@@ -4301,6 +4301,7 @@
   "This can take a little while. You can close this and come back.": "这可能需要一点时间。你可以先关掉这里，稍后再回来。",
   "This cannot be put back from here. Copy the text if you need it.": "无法从这里把它放回。如有需要，请复制文字。",
   "This cannot be undone.": "此操作无法撤销。",
+  "This card has been deleted since, so that rating stays.": "这张卡片之后已被删除，所以那次评分会保留。",
   "This card is reported. Undo the report or edit the card first.": "这张卡片已被报告。请先撤销报告或编辑卡片。",
   "This card was edited after it was reported, so there is nothing to undo.": "这张卡片在被报告之后已被编辑，因此没有可撤销的内容。",
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "这张卡片在那次评分之后又复习过，因此无法再撤回该评分。",
