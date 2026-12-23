@@ -1620,6 +1620,8 @@ about ten minutes:
    "Find resources" on adds DuckDuckGo, Wikipedia, GitHub (and your SearXNG, and any hosted
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
+   With "Let lessons read their topic’s links" on (it is, unless you turned it off), writing a
+   lesson opens that topic's first two web links, whatever sites those are.
    With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
