@@ -74,7 +74,7 @@ const script = (await build({
     stdin: {
         contents: `
             export { giveAnswer, sendWaiting, onAnswerSettled } from './src/offline/answerSender';
-            export { allAnswers, answersRead, forgetAnswer, isOnlyHere, isStored, onAnswersChange, readAnswers, waitingAnswers } from './src/offline/answerStore';
+            export { allAnswers, answersRead, forgetAnswer, isOnlyHere, isStored, onAnswersChange, readAnswers, savedAnswers, waitingAnswers } from './src/offline/answerStore';
             export { cardsAsRated, rateCard, unrateCard } from './src/offline/ratings';
             export { lastClockReading } from './src/offline/serverClock';
             export { flushStudyTime } from './src/hooks/useStudyClock';
@@ -329,6 +329,8 @@ const giveInPage = async (a, rate, card) => {
 const inPage = {
     all: () => t.allAnswers().map((a) => a.id),
     waiting: () => t.waitingAnswers().map((a) => a.id),
+    /** Those a screen may call saved. */
+    saved: () => t.savedAnswers().map((a) => a.id),
     settled: () => t.settled,
     /** What both storages hold, read past the modules. */
     stored: async () => {
@@ -675,6 +677,11 @@ for (const [title, query] of [
     g.rule = UP;
     await Promise.all([one, two].map((tab) => tab.run(() => t.sendWaiting().then(() => t.api.getBuild()).then(() => t.sendWaiting()))));
     c.check('both tabs are rid of them', await until(async () => (await one.run(inPage.all)).length + (await two.run(inPage.all)).length === 0));
+    // Minutes were never on a screen.
+    const shown = all.filter((a) => a.answer.kind !== 'study-time').map((a) => a.id).sort();
+    const said = [];
+    for (const tab of [one, two]) said.push((await tab.run(inPage.saved)).sort());
+    c.check('both can say that they are saved, whichever tab sent them', said.every((ids) => same(ids, shown)), said);
     if (query !== 'locks=none') c.check('each reached the server once', all.every((a) => g.sendsOf(a.id).filter((r) => r.reached).length === 1), all.map((a) => g.sendsOf(a.id).filter((r) => r.reached).length));
 });
 

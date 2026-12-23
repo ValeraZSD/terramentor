@@ -4721,7 +4721,7 @@
   "Your cards, plus everything this app adds on top.": "การ์ดของคุณ รวมถึงทุกอย่างที่แอปนี้เพิ่มเข้ามา",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "โควตาแพ็กเกจ ChatGPT ของคุณสำหรับแอปนี้ใช้หมดแล้วในตอนนี้ ตรวจสอบได้ใน ChatGPT ที่ การตั้งค่า → การใช้งาน",
   "Your code": "โค้ดของคุณ",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "ตอนนี้คอมพิวเตอร์ของคุณยังบันทึกคำตอบของคุณไม่ได้ คำตอบเก็บไว้ในอุปกรณ์นี้ และจะส่งเมื่อคอมพิวเตอร์บันทึกได้",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "ตอนนี้คอมพิวเตอร์ของคุณยังบันทึกคำตอบของคุณไม่ได้ คำตอบเก็บไว้ในอุปกรณ์นี้ และจะส่งเมื่อคอมพิวเตอร์บันทึกได้และหน้านี้เปิดอยู่",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "คำตอบวัดระดับของคุณที่ถูกต้องใน “{{title}}” ซึ่งอยู่ต่อจากนี้ในหมวดเดียวกัน บ่งว่ารู้เรื่องนี้ด้วย จึงเริ่มที่ {{priorPct}}% แทนที่จะเป็นศูนย์",
   "Your Courses": "คอร์สของคุณ",
   "Your data": "ข้อมูลของคุณ",

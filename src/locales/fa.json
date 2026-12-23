@@ -4981,7 +4981,7 @@
   "Your cards, plus everything this app adds on top.": "کارت‌های شما، به‌اضافه هر چه این برنامه روی آن‌ها می‌افزاید.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "سقف اشتراک ChatGPT شما برای این برنامه فعلاً تمام شده است. آن را در ChatGPT از بخش تنظیمات، میزان استفاده بررسی کنید.",
   "Your code": "کد شما",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "رایانه شما اکنون نمی‌تواند پاسخ‌هایتان را ذخیره کند. آن‌ها در این دستگاه نگه داشته شده‌اند و وقتی بتواند، فرستاده می‌شوند.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "رایانه شما اکنون نمی‌تواند پاسخ‌هایتان را ذخیره کند. آن‌ها در این دستگاه نگه داشته شده‌اند و وقتی بتواند آن‌ها را ذخیره کند و این صفحه باز باشد، فرستاده می‌شوند.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "پاسخ درست شما به پرسش تعیین سطح «{{title}}» در ادامه همین بخش نشان می‌دهد این را هم می‌دانید، بنابراین شروع آن از {{priorPct}}% است، نه از صفر.",
   "Your Courses": "دوره‌های شما",
   "Your data": "داده‌های شما",

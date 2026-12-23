@@ -6021,7 +6021,7 @@
   "Your cards, plus everything this app adds on top.": "بطاقاتك، مع كل ما يضيفه هذا التطبيق إليها.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "استنفد حد اشتراك ChatGPT لهذا التطبيق حاليا. يمكن مراجعته في ChatGPT ضمن الإعدادات، الاستخدام.",
   "Your code": "شيفرتك",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "لا يستطيع حاسوبك حفظ إجاباتك الآن. إنها محفوظة على هذا الجهاز وستُرسل عندما يستطيع.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "لا يستطيع حاسوبك حفظ إجاباتك الآن. إنها محفوظة على هذا الجهاز وتُرسل عندما يستطيع حفظها وهذه الصفحة مفتوحة.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "إجابتك الصحيحة في تحديد المستوى على «{{title}}»، لاحقا في هذا القسم، تشير إلى معرفتك بهذا أيضا، لذا يبدأ عند {{priorPct}}% بدلا من الصفر.",
   "Your Courses": "دوراتك",
   "Your data": "بياناتك",

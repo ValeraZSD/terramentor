@@ -4981,7 +4981,7 @@
   "Your cards, plus everything this app adds on top.": "Your cards, plus everything this app adds on top.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.",
   "Your code": "Your code",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "Your computer can't save your answers right now. They are kept on this device and sent once it can.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.",
   "Your Courses": "Your Courses",
   "Your data": "Your data",

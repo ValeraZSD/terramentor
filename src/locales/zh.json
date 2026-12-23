@@ -4721,7 +4721,7 @@
   "Your cards, plus everything this app adds on top.": "你的卡片，加上本应用的所有附加功能。",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "你的 ChatGPT 订阅对本应用的限额暂时用完了。请在 ChatGPT 的“设置 → 使用情况”中查看。",
   "Your code": "你的代码",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "你的电脑现在无法保存你的回答。回答已保留在此设备上，等电脑可以保存时就会发送。",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "你的电脑现在无法保存你的回答。回答已保留在此设备上，电脑能够保存且此页面打开时就会发送。",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "你在水平测试中答对了本节后面的“{{title}}”，说明你也掌握了此内容，因此它从 {{priorPct}}% 开始，而非从零开始。",
   "Your Courses": "你的课程",
   "Your data": "你的数据",

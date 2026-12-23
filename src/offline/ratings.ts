@@ -13,7 +13,7 @@ import { newAttemptId } from '../api';
 import type { Flashcard } from '../types';
 import { computeSrsUpdate, requeueAt, SRS_STATE_FIELDS, type ReviewRating, type SrsUpdate } from '../utils/srs';
 import { giveAnswer } from './answerSender';
-import { allAnswers, answersKnown, forgetAnswer, isStored, useWaiting, type Named, type WaitingAnswer } from './answerStore';
+import { allAnswers, answersKnown, forgetAnswer, isStored, useWaiting, waitingAnswers, type Named, type WaitingAnswer } from './answerStore';
 import { topicName } from './topicNames';
 
 /** What Undo needs of a rating: its name, and the card before it. */
@@ -118,13 +118,17 @@ export const useCardWaits = (cardId: number): 'rating' | 'saved' | null =>
  * Which of these ratings, by name, wait to be sent? The taking back of one is no
  * news to a learner who is asked the card again, unless the page has to stay
  * open for it. `saved`: none waits any more, all were taken, and the learner has
- * given no other since.
+ * rated no card and taken nothing back since.
  */
 export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | 'saved' | null =>
     useWaiting((waiting, saved) => {
         if (waiting.some(a => names.includes(a.id))) return 'ratings';
-        const undos = waiting.filter(a => a.kind === 'undo' && names.includes(String(a.body.undo_answer)));
+        const undos = waiting.filter(a => undoes(a, names));
         if (undos.length) return undos.some(a => !isStored(a.id)) ? 'undo' : null;
         // One that was refused is still held.
-        return saved.some(a => a.id === names[names.length - 1]) && !allAnswers().some(a => names.includes(a.id)) ? 'saved' : null;
+        return saved.some(a => a.latest && names.includes(a.id)) && !allAnswers().some(a => names.includes(a.id)) ? 'saved' : null;
     });
+const undoes = (a: WaitingAnswer, names: readonly string[]) => a.kind === 'undo' && names.includes(String(a.body.undo_answer));
+/** Of these ratings the ones there is still something to say of (`useRatingsWait`) when a session starts another round. */
+export const stillWaiting = (names: string[]): string[] =>
+    names.filter(name => waitingAnswers().some(a => a.id === name || undoes(a, [name])));

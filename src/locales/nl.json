@@ -4981,7 +4981,7 @@
   "Your cards, plus everything this app adds on top.": "Je kaarten, plus alles wat deze app er nog aan toevoegt.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "De limiet van je ChatGPT-abonnement voor deze app is voorlopig bereikt. Bekijk dit in ChatGPT onder Instellingen, Gebruik.",
   "Your code": "Je code",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "Je computer kan je antwoorden nu niet opslaan. Ze zijn bewaard op dit apparaat en worden verstuurd zodra dat weer kan.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "Je computer kan je antwoorden nu niet opslaan. Ze zijn bewaard op dit apparaat en worden verstuurd zodra je computer ze kan opslaan en deze pagina open is.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "Je goede antwoord in de niveautest over “{{title}}”, verderop in dit deel, wijst erop dat je dit ook kent, dus het begint bij {{priorPct}}% in plaats van nul.",
   "Your Courses": "Je cursussen",
   "Your data": "Je gegevens",

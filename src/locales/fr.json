@@ -5241,7 +5241,7 @@
   "Your cards, plus everything this app adds on top.": "Vos cartes, plus tout ce que cette application ajoute par-dessus.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "La limite de votre forfait ChatGPT pour cette application est atteinte pour l'instant. Vérifiez-la dans ChatGPT, sous Paramètres, Utilisation.",
   "Your code": "Votre code",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "Votre ordinateur n'arrive pas à enregistrer vos réponses pour le moment. Elles sont conservées sur cet appareil et seront envoyées dès qu'il le pourra.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "Votre ordinateur n'arrive pas à enregistrer vos réponses pour le moment. Elles sont conservées sur cet appareil et sont envoyées dès qu'il peut les enregistrer et que cette page est ouverte.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "Votre bonne réponse au test de positionnement sur « {{title}} », plus loin dans cette section, indique que vous savez aussi ceci, donc il commence à {{priorPct}}% au lieu de zéro.",
   "Your Courses": "Vos cours",
   "Your data": "Vos données",

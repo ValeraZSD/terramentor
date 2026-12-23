@@ -4981,7 +4981,7 @@
   "Your cards, plus everything this app adds on top.": "Kartlarınız ve bu uygulamanın üstüne eklediği her şey.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "ChatGPT planınızın bu uygulama için sınırı şimdilik doldu. ChatGPT'de Ayarlar, Kullanım altından inceleyin.",
   "Your code": "Kodunuz",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "Bilgisayarınız şu anda yanıtlarınızı kaydedemiyor. Yanıtlar bu cihazda tutuluyor ve bilgisayarınız kaydedebildiğinde gönderilecek.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "Bilgisayarınız şu anda yanıtlarınızı kaydedemiyor. Yanıtlar bu cihazda tutuluyor; bilgisayarınız onları kaydedebildiğinde ve bu sayfa açık olduğunda gönderilir.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "Bu bölümde daha sonra gelen “{{title}}” konusundaki doğru seviye belirleme cevabınız bunu da bildiğinizi gösteriyor, bu yüzden sıfır yerine %{{priorPct}} ile başlıyor.",
   "Your Courses": "Kurslarınız",
   "Your data": "Verileriniz",

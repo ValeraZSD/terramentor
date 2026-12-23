@@ -4721,7 +4721,7 @@
   "Your cards, plus everything this app adds on top.": "내 카드와 앱이 더한 모든 항목이에요.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "이 앱에 대한 ChatGPT 플랜의 한도를 지금은 모두 사용했어요. ChatGPT의 설정, 사용량에서 확인해 주세요.",
   "Your code": "내 코드",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "지금은 컴퓨터가 답변을 저장할 수 없어요. 답변은 이 기기에 보관되어 있고, 저장할 수 있게 되면 전송돼요.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "지금은 컴퓨터가 답변을 저장할 수 없어요. 답변은 이 기기에 보관되어 있어요. 컴퓨터가 저장할 수 있고 이 페이지가 열려 있으면 전송돼요.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "이 섹션 뒤쪽의 “{{title}}”에서 수준 진단 문제를 맞혔기 때문에 이 주제도 알고 있을 것으로 보여요. 그래서 0%가 아닌 {{priorPct}}%에서 시작해요.",
   "Your Courses": "내 코스",
   "Your data": "내 데이터",

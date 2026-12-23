@@ -4721,7 +4721,7 @@
   "Your cards, plus everything this app adds on top.": "Kartu Anda, ditambah semua yang ditambahkan aplikasi ini.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "Batas paket ChatGPT Anda untuk aplikasi ini sudah habis untuk sementara. Tinjau di ChatGPT pada Settings, Usage.",
   "Your code": "Kode Anda",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "Komputer Anda belum bisa menyimpan jawaban Anda saat ini. Jawaban disimpan di perangkat ini dan akan dikirim begitu komputer bisa.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "Komputer Anda belum bisa menyimpan jawaban Anda saat ini. Jawaban disimpan di perangkat ini dan akan dikirim begitu komputer bisa menyimpannya dan halaman ini terbuka.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "Jawaban tes penempatan Anda yang benar pada “{{title}}”, di bagian ini selanjutnya, menandakan Anda juga mengetahui ini, jadi topik ini dimulai dari {{priorPct}}%, bukan nol.",
   "Your Courses": "Kursus Anda",
   "Your data": "Data Anda",

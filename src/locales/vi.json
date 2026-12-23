@@ -4721,7 +4721,7 @@
   "Your cards, plus everything this app adds on top.": "Thẻ của bạn, cùng mọi thứ ứng dụng này bổ sung thêm.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "Hạn mức của gói ChatGPT dành cho ứng dụng này đã hết trong lúc này. Hãy xem lại trong ChatGPT tại Settings, Usage.",
   "Your code": "Mã của bạn",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "Máy tính của bạn hiện chưa lưu được câu trả lời của bạn. Chúng được giữ trên thiết bị này và sẽ được gửi khi máy tính lưu được.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "Máy tính của bạn hiện chưa lưu được câu trả lời của bạn. Chúng được giữ trên thiết bị này và sẽ được gửi khi máy tính lưu được và trang này đang mở.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "Câu trả lời đúng của bạn cho bài kiểm tra đầu vào “{{title}}”, ở phần sau trong mục này, cho thấy bạn cũng đã biết nội dung này, nên nó bắt đầu ở mức {{priorPct}}% thay vì bằng không.",
   "Your Courses": "Các khóa học của bạn",
   "Your data": "Dữ liệu của bạn",

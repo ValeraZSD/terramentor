@@ -5501,7 +5501,7 @@
   "Your cards, plus everything this app adds on top.": "Ваші картки плюс все, що додає цей додаток.",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "Ліміт вашої підписки ChatGPT для цього застосунку поки вичерпано. Перегляньте його в ChatGPT: Налаштування, Використання.",
   "Your code": "Ваш код",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "Комп'ютер зараз не може зберегти ваші відповіді. Вони зберігаються на цьому пристрої й надішлються, коли він зможе.",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "Комп'ютер зараз не може зберегти ваші відповіді. Вони зберігаються на цьому пристрої й надішлються, коли комп'ютер зможе їх зберегти, а цю сторінку відкрито.",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "Ваша правильна відповідь у вступному тесті з теми «{{title}}», далі в цьому розділі, свідчить, що ви знаєте і це, тому тема починається з {{priorPct}}%, а не з нуля.",
   "Your Courses": "Ваші курси",
   "Your data": "Ваші дані",

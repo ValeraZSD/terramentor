@@ -75,13 +75,26 @@ const inOldList = new Set<string>();
 let every: readonly WaitingAnswer[] = [];
 let unsent: readonly WaitingAnswer[] = [];
 
-/** Of each subject the last answer, if the server took it only after the screen had said that it waits. */
-const savedLate = new Map<string, WaitingAnswer>();
-let late: readonly WaitingAnswer[] = [];
-/** The server has it. To be said before it is forgotten: that is when the screens look. */
-export function noteSaved(answer: WaitingAnswer, afterAll: boolean): void {
-    if (afterAll) savedLate.set(answer.subject, answer);
-    else if (!savedLate.delete(answer.subject)) return;
+/** One the server took only after the screen had said that it waits. `latest`: no card has been rated here since, nor a rating taken back. */
+export type SavedAnswer = WaitingAnswer & { latest: boolean };
+/** By subject, until another answer about the same is given. */
+const savedLate = new Map<string, SavedAnswer>();
+let late: readonly SavedAnswer[] = [];
+/** A new answer, before it is written: what is said of an earlier one would be read as said of this. */
+export function noteGiven({ kind, subject }: WaitingAnswer): void {
+    savedLate.delete(subject);
+    if (kind === 'rating' || kind === 'undo') for (const [of, a] of savedLate) savedLate.set(of, { ...a, latest: false });
+    late = [...savedLate.values()];
+}
+/**
+ * The server has it, and a screen may have said that it waits. To be said
+ * before it is forgotten: that is when the screens look. One taken back while
+ * it was on its way was never saved, as far as the learner knows.
+ */
+export function noteSaved(id: string): void {
+    const answer = held.get(id);
+    if (!answer || (answer.kind !== 'feed' && answer.kind !== 'rating')) return;
+    savedLate.set(answer.subject, { ...answer, latest: true });
     late = [...savedLate.values()];
 }
 
@@ -150,8 +163,9 @@ function spilled(): WaitingAnswer[] {
     return found;
 }
 
-function ping(): void {
-    try { window.localStorage.setItem(PING, `${Date.now()}.${Math.random()}`); } catch { /* the other tabs read it on their next pass */ }
+/** With `saved`: the server took that answer, which the tab it was given in may be showing as one that waits. */
+export function ping(saved = ''): void {
+    try { window.localStorage.setItem(PING, `${Date.now()}.${Math.random()} ${saved}`); } catch { /* the other tabs read it on their next pass */ }
 }
 
 // ---- the disk -------------------------------------------------------------------
@@ -355,6 +369,8 @@ function takeOldList(): boolean {
 export const allAnswers = (): readonly WaitingAnswer[] => every;
 /** The answers that wait: not the one being sent for the first time, nor one refused. */
 export const waitingAnswers = (): readonly WaitingAnswer[] => unsent;
+/** The answers saved after they had waited, as far as a screen may still say so (`noteGiven`). */
+export const savedAnswers = (): readonly SavedAnswer[] => late;
 /** This device would not store it: it lasts as long as the page. */
 export const isOnlyHere = (id: string): boolean => onlyHere.has(id);
 /** A copy of it is known to be in one of this device's storages. One that is slow to say so is not counted yet. */
@@ -436,7 +452,7 @@ export function onAnswersChange(fn: () => void): () => void {
  * What `read` makes of the waiting answers, live, and of those saved since that
  * had waited (`noteSaved`). It must return the same value for the same answers.
  */
-export function useWaiting<T>(read: (answers: readonly WaitingAnswer[], saved: readonly WaitingAnswer[]) => T): T {
+export function useWaiting<T>(read: (answers: readonly WaitingAnswer[], saved: readonly SavedAnswer[]) => T): T {
     const now = () => read(unsent, late);
     return useSyncExternalStore(onAnswersChange, now, now);
 }
@@ -469,6 +485,8 @@ if (typeof window !== 'undefined') {
         // Cleared, whatever the number says: a full storage may never have held it.
         if (e.key === null) { mendCleared(); writeAllDown(); }
         else if (e.key !== PING && e.key !== OLD_LIST && e.key !== CLEARED && !e.key.startsWith(PREFIX)) return;
+        const saved = e.key === PING ? e.newValue?.split(' ')[1] : '';
+        if (saved && !fresh.has(saved)) noteSaved(saved);
         readSoon();
     });
 }

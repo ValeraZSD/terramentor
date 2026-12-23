@@ -4721,7 +4721,7 @@
   "Your cards, plus everything this app adds on top.": "あなたのカードに、このアプリの追加機能をすべて加えたもの。",
   "Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.": "このアプリ向けの ChatGPT プランの上限に達しました。ChatGPT の「設定」→「使用状況」で確認してください。",
   "Your code": "あなたのコード",
-  "Your computer can't save your answers right now. They are kept on this device and sent once it can.": "現在、コンピューターは回答を保存できません。回答はこのデバイスに保管されており、保存できるようになると送信されます。",
+  "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.": "現在、コンピューターは回答を保存できません。回答はこのデバイスに保管されており、コンピューターが保存できる状態で、このページが開いているときに送信されます。",
   "Your correct placement answer on “{{title}}”, later in this section, suggests you know this too, so it starts at {{priorPct}}% instead of zero.": "このセクションの後半にある「{{title}}」でレベル診断に正解したため、これも知っていると考えられ、ゼロではなく {{priorPct}}% から始まります。",
   "Your Courses": "あなたのコース",
   "Your data": "あなたのデータ",

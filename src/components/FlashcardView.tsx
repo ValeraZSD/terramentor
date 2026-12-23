@@ -13,7 +13,7 @@ import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, keepsItsDate, ReviewRating } from '../utils/srs';
 import { gapInWords } from '../utils/comesBack';
-import { rateCard, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
+import { rateCard, stillWaiting, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
@@ -57,7 +57,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
      */
     const writing = useRef(false);
     const [saving, setSaving] = useState(false);
-    /** Every rating given in this run, by name: one that waits to be sent is said to. */
+    /** Every rating given in this run, by name, and those before it that wait: one that waits to be sent is said to. */
     const [ratingsGiven, setRatingsGiven] = useState<string[]>([]);
     const waits = useRatingsWait(ratingsGiven);
     const [editing, setEditing] = useState(false);
@@ -189,7 +189,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
 
                     <div className="flex gap-3 mt-8 justify-center">
-                        <Button onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
+                        <Button onClick={() => { setFlashcards(given); setDeleted(0); setRatingsGiven(stillWaiting); queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                         <Button variant="primary" onClick={onClose}>

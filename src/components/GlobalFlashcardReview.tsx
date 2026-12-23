@@ -17,7 +17,7 @@ import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, ReviewRating } from '../utils/srs';
-import { cardsAsRated, rateCard, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
+import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
 import {
     ArrowLeft, RotateCcw, Brain,
     BookOpen, ChevronRight, CheckCircle2, Check,
@@ -246,7 +246,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // review keys would stay off with nothing on screen to close.
     useEffect(() => { if (!compact) setMoreOpen(false); }, [compact]);
     const sessionLabel = title ?? t("Flashcard Review");
-    /** Every rating given in this session, by name: one that waits to be sent is said to. */
+    /** Every rating given in this round, by name, and those before it that wait: one that waits to be sent is said to. */
     const [given, setGiven] = useState<string[]>([]);
     const waits = useRatingsWait(given);
 
@@ -689,6 +689,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 disabled={undoing}
                                 onClick={() => {
                                     undoSteps.current = [];
+                                    setGiven(stillWaiting);
                                     queue.reset();
                                     setSkipped(0);
                                     setRemoved(0);
