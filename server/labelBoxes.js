@@ -225,6 +225,97 @@ export function cutAtGaps(line, px, width, height) {
     return parts.length ? parts : [line];
 }
 
+/** A colour this near to the letters' own is a letter's too. */
+const SAME_INK = 70;
+
+/**
+ * The line made longer until its first and last letters are whole: the text
+ * model loses a letter on a busy ground, and a cover would then leave it to
+ * read. Only what has the colour of the line's own letters counts, at most as
+ * far from them as they stand from each other; a pointer line, a frame and the
+ * next line of writing (`others`) end it.
+ */
+export function wholeLetters(line, px, width, height, others = []) {
+    if (Math.abs(line.angle) > UPRIGHT) return line;
+    const x0 = Math.round(line.cx - line.w / 2), x1 = Math.round(line.cx + line.w / 2);
+    const reach = line.h * 0.42;
+    const y0 = Math.max(0, Math.round(line.cy - reach)), y1 = Math.min(height - 1, Math.round(line.cy + reach));
+    const inked = [];
+    for (let x = Math.max(0, x0); x <= Math.min(width - 1, x1); x++) {
+        for (const y of inkIn(px, width, height, x, line.cy, reach) ?? []) inked.push((Math.min(height - 1, Math.round(y + line.cy)) * width + x) * 4);
+    }
+    if (inked.length < line.h) return line;
+    const ink = [0, 1, 2].map(c => middleOf(inked.map(i => px[i + c])));
+    const rowsAt = (x, from = y0, to = y1) => {
+        const rows = [];
+        for (let y = Math.max(0, from); y <= Math.min(height - 1, to); y++) {
+            const i = (y * width + x) * 4;
+            if (Math.max(Math.abs(px[i] - ink[0]), Math.abs(px[i + 1] - ink[1]), Math.abs(px[i + 2] - ink[2])) < SAME_INK) rows.push(y);
+        }
+        return rows;
+    };
+    // Letters this colour fill a part of the line; a ground of the colour fills it all.
+    let filled = 0, last = null;
+    const gaps = [];
+    for (let x = Math.max(0, x0); x <= Math.min(width - 1, x1); x++) {
+        const n = rowsAt(x).length;
+        if (!n) continue;
+        filled += n;
+        if (last !== null && x - last > 1) gaps.push(x - last);
+        last = x;
+    }
+    // A scrap of the word that the model took for a line of its own does not end it.
+    const ends = others.filter(o => o.w > line.h * 1.2);
+    if (last === null || filled > 0.6 * (x1 - x0) * (y1 - y0)) return line;
+    // Letters set wide apart, all by about the same step, have the next one as far off.
+    const usual = middleOf(gaps), wide = gaps.length > 2 && usual > line.h * 0.5;
+    const space = Math.max(2, Math.min(line.h * (wide ? 2 : 0.9), Math.max(line.h * 0.16, usual * 1.4)));
+    const thin = Math.max(3, line.h * 0.2), longest = line.h * 3;
+    const grown = (dir) => {
+        const edge = dir < 0 ? x0 : x1;
+        let end = edge, empty = 0, thinRun = 0;
+        // From a letter's width inside, so that a letter cut in two is seen as one.
+        for (let i = 0; i <= longest; i++) {
+            const x = edge + dir * i;
+            if (x < 0 || x >= width) break;
+            if (ends.some(o => x > o.cx - o.w / 2 && x < o.cx + o.w / 2 && Math.abs(o.cy - line.cy) < (o.h + line.h) * 0.4)) break;
+            const rows = rowsAt(x);
+            if (!rows.length) { thinRun = 0; if (++empty > space) break; continue; }
+            empty = 0;
+            // Ink from far above to far below is a frame or a drawing's edge.
+            const tall = rowsAt(x, Math.round(line.cy - line.h), Math.round(line.cy + line.h));
+            if (tall[0] <= line.cy - line.h * 0.85 || tall[tall.length - 1] >= line.cy + line.h * 0.85) return i < 2 ? edge : end;
+            const flat = rows.length <= thin && rows[rows.length - 1] - rows[0] <= thin;
+            thinRun = flat ? thinRun + 1 : 0;
+            if (thinRun > line.h * 0.45) return end;
+            if (!flat) end = x;
+        }
+        return end;
+    };
+    const from = grown(-1), to = grown(1);
+    const a = from < x0 ? from - line.h * 0.1 : line.cx - line.w / 2, b = to > x1 ? to + line.h * 0.1 : line.cx + line.w / 2;
+    return { ...line, cx: (a + b) / 2, w: b - a };
+}
+
+/**
+ * Of a line and the same line made longer, both read, the one to keep. What
+ * came in may be the rest of the word ("obe" to "Lobe"), or a map's dot, an
+ * arrow or a pointer beside it, read as a letter before a capital, or as a
+ * sign or a character of another script: then the line was whole as it stood.
+ */
+export function betterReading(was, longer) {
+    const a = (was.text || '').trim(), b = (longer.text || '').trim();
+    if ((longer.conf ?? 0) < (was.conf ?? 0) - 0.12) return was;
+    const extra = b.startsWith(a) ? [b.slice(a.length).trim(), ''] : b.endsWith(a) ? [b.slice(0, b.length - a.length).trim(), firstLetter(a)] : null;
+    if (!extra || !extra[0]) return longer;
+    const [came, next] = extra;
+    if (!/^[\p{L}\p{N}()[\].,'’\s-]+$/u.test(came) || !/[\p{L}\p{N}()]/u.test(came)) return was;
+    if (/\p{Script=Han}/u.test(came) && !/\p{Script=Han}/u.test(a)) return was;
+    // One letter before a capital: a round or forked mark, or no part of a word in small letters.
+    const lone = [...came].length === 1 && isBig(next);
+    return lone && (/[ODQ0Y]/.test(came) || (/\p{L}/u.test(came) && !/^\p{Lu}\p{Lu}/u.test(a))) ? was : longer;
+}
+
 /** `b` seen from `a`: along its writing, across it, and how the two line up. */
 function seenFrom(a, b) {
     const c = Math.cos(a.angle), s = Math.sin(a.angle);
@@ -247,6 +338,8 @@ function seenFrom(a, b) {
  *  a line that plainly goes on (a bracket, a small letter) may stand further. */
 const CLOSE = 1.35;
 const CLOSE_WHEN_IT_GOES_ON = 1.7;
+/** Two lines this close, with nothing else above or below, are one name. */
+const CLOSE_ALONE = 1.2;
 
 const firstLetter = (t) => (t || '').match(/\p{L}/u)?.[0] || '';
 const isSmall = (c) => c !== '' && c !== c.toUpperCase();
@@ -259,6 +352,13 @@ function eachPointed(a, b, across) {
         const p = a.pointers?.[i], q = b.pointers?.[i];
         return p != null && q != null && Math.abs(across + q - p) > 0.55;
     });
+}
+
+/** "Primary cell wall" over "Secondary cell wall": a name does not say a word twice. */
+function sayTheSame(at, bt) {
+    const words = (t) => t.toLowerCase().match(/\p{L}{3,}/gu) || [];
+    const said = new Set(words(at));
+    return words(bt).some(w => said.has(w));
 }
 
 /** How the line under another lines up with it: on its middle, on an edge, or
@@ -275,7 +375,7 @@ function setting({ start, end, middle }) {
  * same distance: three and more, each starting like a name of its own, are a
  * list. `centred` says the picture sets its broken names on their middle.
  */
-function goesOn(top, { a, b, see }, run, centred) {
+function goesOn(top, { a, b, see }, run, centred, alone) {
     const at = (a.text || '').trim(), bt = (b.text || '').trim();
     const sure = a.sure && b.sure;
     if (sure && ENTRY.test(bt)) return false;
@@ -284,10 +384,12 @@ function goesOn(top, { a, b, see }, run, centred) {
     const from = firstLetter(top.text), to = firstLetter(bt);
     if (sure && isBig(from) && isSmall(to)) return true;
     if (see.across > CLOSE || eachPointed(a, b, see.across)) return false;
+    if (sure && !isSmall(to) && sayTheSame(at, bt)) return false;
     const how = setting(see);
     const middle = how === 'middle' || (how === 'either' && centred && run < 3);
-    // Two capitals, or a script without them: only the setting can tell.
-    if (sure && !isSmall(to)) return middle;
+    // Two capitals, or a script without them: only the setting can tell, or
+    // that the two stand together and apart from every other line.
+    if (sure && !isSmall(to)) return middle || (alone && see.across < CLOSE_ALONE);
     return middle || run < 3;
 }
 
@@ -323,7 +425,7 @@ export function joinLines(lines) {
         taken.add(first);
         for (let p = below.get(first); p && !taken.has(p.b); p = below.get(p.b)) {
             taken.add(p.b);
-            if (goesOn(label[0], p, runOf(p), centred)) label.push(p.b);
+            if (goesOn(label[0], p, runOf(p), centred, !above.has(p.a) && !below.has(p.b))) label.push(p.b);
             else { out.push(label); label = [p.b]; }
         }
         out.push(label);
@@ -339,8 +441,24 @@ function tidyLine(text) {
     let t = (text || '').replace(/\s+/g, ' ').trim();
     t = t.replace(/^[\s.,·•_'’`|~–—-]+(?=\p{L})/u, '');
     t = t.replace(/[\s,·•_`|~–—-]+$/u, '');
+    // A quotation mark without its other half is a mark beside the word.
+    if ((t.match(/["“”„«»]/gu) || []).length === 1) t = t.replace(/^["“”„«»]\s*|\s*["“”„«»]$/gu, '');
+    t = closedUp(t);
     // "Septum." is a dot beside the word; "Renal v." is how the word is written.
     return t.replace(/(\p{L}{4,})\.$/u, '$1');
+}
+
+/** "F R I E S L A N D" is Friesland's name set wide: letters that stand alone,
+ *  three and more, are one word, a dash among them its own. */
+function closedUp(text) {
+    const parts = text.split(' ');
+    const lone = parts.filter(p => /^\p{L}$/u.test(p)).length;
+    const short = (n) => parts.every(p => new RegExp(`^(?:\\p{L}{1,${n}}|[-‐–])$`, 'u').test(p));
+    if (short(3) && lone >= 3 && lone * 2 >= parts.length) return parts.join('');
+    // Some of its letters read together, "LIM BUR G": in capitals only, and no row of Roman numbers.
+    const letters = parts.join('').length;
+    return short(4) && lone >= 1 && parts.length >= 3 && letters <= parts.length * 2.4 && text === text.toUpperCase() && text !== text.toLowerCase()
+        && !parts.every(p => /^[IVX]+$/.test(p)) ? parts.join('') : text;
 }
 
 /** The words of a label from its lines: a word broken over two lines is put
@@ -403,7 +521,10 @@ export function labelsOf(lines, width, height, { sureAt = NAME_SURE } = {}) {
         // the usual size, and long if it does not lie level.
         return l.score > 0.65 && l.h > typical * 0.6 && l.h < typical * 2 && l.w > l.h * (Math.abs(l.angle) < UPRIGHT ? 1.1 : 3);
     });
-    let labels = joinLines(kept).map(ls => {
+    // A scrap inside a line that was made longer over it is part of that line.
+    const inside = (s) => kept.some(l => l !== s && s.w < l.h * 1.2 && l.w > s.w * 1.5 && Math.abs(l.cy - s.cy) < l.h * 0.4
+        && Math.abs(l.angle) < UPRIGHT && s.cx > l.cx - l.w / 2 && s.cx < l.cx + l.w / 2);
+    let labels = joinLines(kept.filter(l => !inside(l))).map(ls => {
         const boxes = ls.map(boxOf);
         const box = [Math.max(0, Math.min(...boxes.map(b => b[0]))), Math.max(0, Math.min(...boxes.map(b => b[1]))),
             Math.min(width, Math.max(...boxes.map(b => b[2]))), Math.min(height, Math.max(...boxes.map(b => b[3])))];

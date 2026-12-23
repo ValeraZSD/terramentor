@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import * as ort from 'onnxruntime-web';
-import { cutAtGaps, labelsOf, linesOf, pointersOf } from './labelBoxes.js';
+import { betterReading, cutAtGaps, labelsOf, linesOf, pointersOf, wholeLetters } from './labelBoxes.js';
 
 /** The shipped files, by what they hold (server/labelModels/README.md says where from). */
 const SHA256 = {
@@ -124,11 +124,18 @@ async function labels(bytes, ready) {
     checkStop();
     const found = await findLines(ready.finder, img, sheet);
     const px = sheet.getContext('2d').getImageData(0, 0, sheet.width, sheet.height).data;
-    const lines = found.flatMap(l => cutAtGaps(l, px, sheet.width, sheet.height));
-    for (const line of lines) {
+    const cut = found.flatMap(l => cutAtGaps(l, px, sheet.width, sheet.height));
+    const lines = [];
+    for (const found of cut) {
         checkStop();
+        let line = found, read = await readLine(ready, sheet, line);
+        const longer = wholeLetters(line, px, sheet.width, sheet.height, cut.filter(o => o !== line));
+        if (longer.w > line.w) {
+            const again = await readLine(ready, sheet, longer);
+            if (betterReading(read, again) === again) { line = longer; read = again; }
+        }
+        lines.push(line);
         line.pointers = pointersOf(line, px, sheet.width, sheet.height);
-        let read = await readLine(ready, sheet, line);
         // Writing that runs up or down the page: which of the two, only reading tells.
         if (Math.abs(line.angle) > 1.2) {
             const other = await readLine(ready, sheet, line, Math.PI);

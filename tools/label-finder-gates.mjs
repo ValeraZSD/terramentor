@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createCanvas } from '@napi-rs/canvas';
+import { FONT_FAMILY } from '../server/instruments/font.js';
 import { drawPlant, PLANT, PLANT_GREEK } from './fixtures/label-finder/draw.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'label-finder-gates-'));
@@ -38,7 +39,7 @@ const near = (label, got, want, by) => ok(label, got.length === want.length && g
 const section = (s) => console.log(`\n=== ${s} ===`);
 
 const B = new URL('../server/', import.meta.url).href;
-const { cutAtGaps, isNoLabel, labelsOf, linesOf, nameOf, pointersOf, readingOrder } = await import(`${B}labelBoxes.js`);
+const { betterReading, cutAtGaps, isNoLabel, labelsOf, linesOf, nameOf, pointersOf, readingOrder, wholeLetters } = await import(`${B}labelBoxes.js`);
 
 // ---------------------------------------------------------------------------
 section('patches of the text map become lines');
@@ -82,6 +83,18 @@ section('lines become labels');
     same('a word broken over two lines is one word', nameOf([{ text: 'Photo-' }, { text: 'synthesis' }]), 'Photosynthesis');
     same('…and a double name keeps its dash', nameOf([{ text: 'Austria-' }, { text: 'Hungary' }]), 'Austria-Hungary');
 
+    // Set on their left edge, close together, with nothing above or below.
+    same('two lines close together and alone are one name', names([line('Left', 100, 100, 40), line('Ventricle', 100, 122, 90)]), ['Left Ventricle']);
+    same('…further apart they are two', names([line('Left', 100, 100, 40), line('Ventricle', 100, 126, 90)]), ['Left', 'Ventricle']);
+    same('…and so are two that say a word twice', names([line('Primary Wall', 100, 100, 110), line('Secondary Wall', 90, 122, 130)]), ['Primary Wall', 'Secondary Wall']);
+
+    const one = (text) => names([line(text, 100, 100, 200)])[0];
+    same('a name set wide is closed up', ['F R I E S L A N D', 'N O O R D - B R A B A N T', 'D R E NT HE', 'LIM BUR G', 'D r e n t he'].map(one), ['FRIESLAND', 'NOORD-BRABANT', 'DRENTHE', 'LIMBURG', 'Drenthe']);
+    same('…and words, short ones and Roman numbers too, stay apart', ['Vena cava', 'Lobe of the ear', 'VITAMIN B C', 'TYPE A CELL', 'I II IV'].map(one), ['Vena cava', 'Lobe of the ear', 'VITAMIN B C', 'TYPE A CELL', 'I II IV']);
+    same('a quotation mark without its other half is no part of the name', ['"Aorta', 'Aorta”', '"Aorta"'].map(one), ['Aorta', 'Aorta', '"Aorta"']);
+    same('a scrap inside a line belongs to it', names([line('Friesland', 100, 100, 200), line('ie', 130, 101, 20)]), ['Friesland']);
+    same('…and a short line beside it does not', names([line('Friesland', 100, 100, 200), line('Ee', 330, 101, 20)]), ['Friesland', 'Ee']);
+
     ok('numbers, distances, addresses, credits and lone letters are no label',
         ['12', '5 cm', '0 50 100 km', 'www.example.org', '© 2020 A. Person', 'Not to scale', 'B'].every(isNoLabel), ['12', '5 cm', '0 50 100 km', 'www.example.org', '© 2020 A. Person', 'Not to scale', 'B'].filter(n => !isNoLabel(n)));
     ok('…and words, a year and a name with a number are', ['Aorta', '1914', 'Vitamin B12', '心臓'].every(n => !isNoLabel(n)));
@@ -119,6 +132,38 @@ section('what the pixels beside the writing say');
     const [before, after] = pointersOf(word, paper([...bars(20), [140, 29, 300, 31]]), w, h);
     ok('a line that ends beside a word is its pointer', before === null && after !== null && Math.abs(after) < 0.1, [before, after]);
     same('a picture beside a word is not', pointersOf(word, paper([...bars(20), [140, 0, 300, 60]]), w, h), [null, null]);
+
+    // A word of nine letters, each three strokes over each other, 8 wide with 4
+    // between: from 20 to 124. It was found from its second letter to its eighth.
+    const letters = (from) => Array.from({ length: 9 }, (_, i) => [20, 28, 37].map(y => [from + i * 12, y, from + i * 12 + 8, y + 3])).flat();
+    const cutWord = { cx: 74, cy: 30, w: 84, h: 26, angle: 0 };
+    const ends = (l) => [l.cx - l.w / 2, l.cx + l.w / 2];
+    const whole = (marks, more = {}, others = [], colour) => {
+        const px = paper(marks);
+        for (const [x0, y0, x1, y1] of colour ?? []) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) px.set([220, 40, 40], (y * w + x) * 4);
+        return ends(wholeLetters({ ...cutWord, ...more }, px, w, h, others));
+    };
+    const all = [20 - 2.6, 123 + 2.6];
+    near('a line that cuts its letters is made longer until they are whole', whole(letters(20)), all, 1.1);
+    near('…not along its pointer line', whole([...letters(20), [126, 29, 300, 31]]), all, 1.1);
+    near('…not past it to what it points at', whole([...letters(20), [126, 29, 160, 31], [160, 22, 168, 38]]), all, 1.1);
+    near('…not into a frame', whole([...letters(20), [127, 0, 131, 60]]), all, 1.1);
+    near('…not into another colour', whole(letters(20), {}, [], [[127, 20, 160, 40]]), all, 1.1);
+    near('…not over the next label', whole([...letters(20), ...letters(150)]), all, 1.1);
+    near('…nor over another line of writing, however close', whole([...letters(20), ...letters(128)], {}, [{ cx: 180, cy: 30, w: 106, h: 26 }]), all, 1.1);
+    near('…but over a scrap that was taken for one', whole(letters(20), {}, [{ cx: 122, cy: 30, w: 8, h: 26 }]), all, 1.1);
+    // Strokes 8 wide set 24 apart: from 20 to 220, found from the second to the sixth.
+    const wideSet = Array.from({ length: 7 }, (_, i) => [20, 28, 37].map(y => [20 + i * 32, y, 28 + i * 32, y + 3])).flat();
+    near('letters set wide apart are followed as far as they stand from each other', whole(wideSet, { cx: 116, w: 136 }), [20 - 2.6, 219 + 2.6], 1.1);
+    same('writing on a slant is left as it is', whole(letters(20), { angle: 0.4 }), ends(cutWord));
+    const dark = paper(letters(20));
+    for (let y = 18; y < 42; y++) for (let x = 0; x < w; x++) if (dark[(y * w + x) * 4]) dark.fill(65, (y * w + x) * 4, (y * w + x) * 4 + 3);
+    same('…and so is a line on a ground close to its letters\' colour', ends(wholeLetters(cutWord, dark, w, h)), ends(cutWord));
+
+    const kept = (was, longer, conf = 0.95) => betterReading({ text: was, conf: 0.95 }, { text: longer, conf }).text;
+    same('of the two readings the longer one is kept when a letter came back', [['obe', 'Lobe'], ['RIESLAND', 'FRIESLAND'], ['Left', 'Left atrium'], ['', 'Aorta']].map(p => kept(...p)), ['Lobe', 'FRIESLAND', 'Left atrium', 'Aorta']);
+    same('…and the first when only a mark came in', [['Breda', 'O Breda'], ['BREDA', 'OBREDA'], ['Aorta', 'LAorta'], ['Aorta', 'Aorta →'], ['Aorta', 'Aorta 一'], ['Aorta', 'Aorta -']].map(p => kept(...p)), ['Breda', 'BREDA', 'Aorta', 'Aorta', 'Aorta', 'Aorta']);
+    same('…or when it is read with more doubt', kept('Aorta', 'Aortas', 0.8), 'Aorta');
 }
 
 // ---------------------------------------------------------------------------
@@ -173,6 +218,15 @@ const checkPlaces = (what, found, drawn) => {
     const photo = await findLabels(Buffer.concat([jpg.subarray(0, 2), tag, jpg.subarray(2)]));
     same('a photo is measured the way it is shown', [photo.w, photo.h], [plant.w, plant.h]);
     checkPlaces('a photo on its side', photo, plant);
+
+    // A map's names: towns, and a province set so wide that the text model finds a part of it.
+    const map = createCanvas(1000, 500), m = map.getContext('2d');
+    m.fillStyle = '#f3efe4'; m.fillRect(0, 0, 1000, 500);
+    m.fillStyle = '#223'; m.font = `400 26px "${FONT_FAMILY}"`;
+    ['Amsterdam', 'Utrecht', 'Rotterdam', 'Den Haag'].forEach((n, i) => m.fillText(n, 720, 60 + i * 90));
+    m.letterSpacing = '46px'; m.fillText('FRIESLAND', 60, 60);
+    const wide = (await findLabels(map.toBuffer('image/png'))).labels.filter(l => l.at[0] < 0.65);
+    same('a name set wide on a map is one label, whole', wide.map(l => l.name), ['FRIESLAND']);
 
     const bare = createCanvas(600, 400), q = bare.getContext('2d');
     q.fillStyle = '#fff'; q.fillRect(0, 0, 600, 400);
