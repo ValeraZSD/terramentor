@@ -85,10 +85,10 @@ other limits.
     it, the test calls of a connection you add or test (including OpenRouter's `/key` route,
     and its public model list for the thinking levels a model offers), and with *Continue with
     ChatGPT* the sign-in, token refresh and revocation at `auth.openai.com` (all below).
-  - **(b) Resource curation while the AI creates a project**, which is **on by default**
+  - **(b) Resource curation while the AI creates a course**, which is **on by default**
     (Settings → AI & Models → Model jobs → "Resource hunting"), and the same curation for one topic when you
     press **Find resources** on it, whether that switch is on or not. It sends search queries
-    the model writes from each topic's *title* (and, while a project is being created, the
+    the model writes from each topic's *title* (and, while a course is being created, the
     one-line description the AI has just written for it), never your notes or documents, to
     DuckDuckGo, Wikipedia and GitHub, plus your own SearXNG if you configured one, plus any
     hosted search engine whose API key you saved in Settings (Tavily, Brave, Jina: see "Web
@@ -1198,7 +1198,7 @@ you set it up and under every message box while it is on.
   it, and nothing checks a query against that text, so a query can carry words from it. The
   model is told never to put your notes or library text into a search, and every query is shown
   to you as it runs.
-- **The assistant can also search your OWN library** (project names, topic titles, resources
+- **The assistant can also search your OWN library** (course names, topic titles, resources
   and vault documents) and read one course in depth to answer questions about what you already
   have. That is a query against your own SQLite file: it opens no socket and is not part of
   anything above.
@@ -1561,7 +1561,7 @@ while nobody runs it nothing here changes.
   check as every page. `tools/mcp-gates.mjs` fails if anything under `mcp/` imports the server.
   It connects to `TERRAMENTOR_URL` and nowhere else.
 - **What an agent can read:**
-  - your projects and their outlines;
+  - your courses and their outlines;
   - a search of the library;
   - what is due today;
   - a topic's Overview and Material;
@@ -1698,13 +1698,13 @@ about ten minutes:
 1. Stop the app. Turn **off** AI features in Settings (or point them at a local endpoint).
    Leave "Check automatically" off; it is off unless you turned it on.
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
-3. Start the app, use it hard: browse the feed, open projects, add notes, run a review. Upload a
+3. Start the app, use it hard: browse the feed, open courses, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
    the path that would download a language model, if any did.
 4. You should see **zero** outbound connections beyond loopback.
 5. Now turn AI features on and repeat. You should see connections to your configured endpoint
    (and to the connections you gave a job or chose as backups, if you did)
-   and to nothing else, except for the following, each started by a setting you can turn off or a button you press: creating a project with
+   and to nothing else, except for the following, each started by a setting you can turn off or a button you press: creating a course with
    "Find resources" on adds DuckDuckGo, Wikipedia, GitHub (and your SearXNG, and any hosted
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
@@ -1747,7 +1747,7 @@ Node version, platform and build time, the configured AI provider and model, you
 user-agent string and window size; it shows you the text and opens a pre-filled GitHub issue
 form. It sends
 nothing itself; GitHub receives it when you press Submit there. The block deliberately
-contains no project names, topics, notes or file paths, because a public issue tracker is not
+contains no course names, topics, notes or file paths, because a public issue tracker is not
 the place for them. Read it before you submit; it is on screen for exactly that reason.
 
 What you type into its fields, and a report the assistant drafts from a conversation, travel
@@ -1763,7 +1763,7 @@ when the endpoint reports them, and the cost in US dollars when the endpoint is 
 sends it with every answer; the app keeps no price list of its own), background jobs and
 their failures (why one failed, as a word from a fixed list or an HTTP status: `http 402`,
 `timeout`, `unusableReply` for an answer the app could not use, `vetoed` for one a check
-refused; never the error's text), projects created, imported and deleted, each server
+refused; never the error's text), courses created, imported and deleted, each server
 start (the app version, how it is installed, the update channel, the commit when known, the
 Node.js version and the operating system), and each press of
 "Share it on Tailscale" with whether it took and, if not, which kind of refusal (a word from a
