@@ -9,6 +9,8 @@
 import { createHash } from 'node:crypto';
 import db from './database.js';
 import { PROJECT_SETTING_PREFIXES, settingSpec } from './settingsSchema.js';
+import { projectTeaches } from './nodeRole.js';
+import { WORK_LEAF } from './today.js';
 
 /**
  * Goes up when a copy made before could not be read as one made now. The tag
@@ -134,6 +136,21 @@ function reads() {
     return statements;
 }
 
+/**
+ * What the learner is told about a course on a device (src/offline/downloads.ts):
+ * the topics it teaches, those of them with a lesson (the others get theirs
+ * from a model once they are reached), and the cards with a picture or a sound,
+ * which are files and stay here.
+ */
+function holds(project) {
+    const taught = projectTeaches(project) ? db.prepare(`SELECT COUNT(*) AS topics, COALESCE(SUM(EXISTS (
+        SELECT 1 FROM feed_items f WHERE f.node_id = n.id AND f.kind = 'lesson' AND f.status IN ('ready', 'consumed'))), 0) AS lessons
+        FROM live_nodes n WHERE n.project_id = ? AND ${WORK_LEAF}`).get(project) : { topics: 0, lessons: 0 };
+    const files = db.prepare(`SELECT COUNT(*) FROM live_flashcards WHERE ${OF_TOPIC} AND CASE WHEN json_valid(media)
+        THEN COALESCE(json_array_length(media, '$.front'), 0) + COALESCE(json_array_length(media, '$.back'), 0) ELSE 0 END > 0`).pluck().get({ project });
+    return { ...taught, files };
+}
+
 const collect = db.transaction((project) => {
     const course = db.prepare('SELECT id, uuid, name FROM live_projects WHERE id = ?').get(project);
     if (!course) return null;
@@ -154,7 +171,7 @@ const collect = db.transaction((project) => {
     // course, for not every answer is kept with the topic it was about.
     const counted = db.prepare(`SELECT attempt_id FROM answer_attempts WHERE created_at >= datetime('now', '-${ANSWER_NAMES_DAYS} days')
         UNION ALL SELECT id FROM study_time_flushes`).pluck().all();
-    return { version: COPY_VERSION, course, courses, library, tables, counted };
+    return { version: COPY_VERSION, course, holds: holds(project), courses, library, tables, counted };
 });
 
 /**

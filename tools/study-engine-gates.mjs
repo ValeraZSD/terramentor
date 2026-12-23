@@ -312,6 +312,25 @@ const copies = new Map();
     check('...though the other course holds that word, and the library its keys', copies.get(other.id).text.includes(PRIVATE) && !!db.prepare("SELECT 1 FROM settings WHERE value LIKE '%' || ? || '%'").get(PRIVATE));
     check('it names the courses being studied and all there are, so the phone knows whether it has them all', JSON.stringify(mine.body.courses) === JSON.stringify([sampleId, studied.id, other.id].sort((a, b) => a - b))
         && JSON.stringify(mine.body.library) === JSON.stringify([sampleId, studied.id, other.id, shelved.id].sort((a, b) => a - b)), JSON.stringify([mine.body.courses, mine.body.library]));
+    check('its length is said, unpacked, for a page to show how much has come', Number(mine.headers.get('x-body-length')) === Buffer.byteLength(mine.text), `${mine.headers.get('x-body-length')} of ${Buffer.byteLength(mine.text)}`);
+    // Counted by hand: every topic of the fixture was given a lesson, and the sample comes with none.
+    const topicsOf = (id) => db.prepare('SELECT COUNT(*) FROM live_nodes a WHERE project_id = ? AND is_note = 0 AND NOT EXISTS (SELECT 1 FROM live_nodes b WHERE b.parent_id = a.id AND b.is_note = 0)').pluck().get(id);
+    const [ours, sampled] = [topicsOf(studied.id), topicsOf(sampleId)];
+    check('it says how many of its topics have a lesson, and that no card needs a file', JSON.stringify(mine.body.holds) === JSON.stringify({ topics: ours, lessons: ours, files: 0 }) && ours > 0, JSON.stringify([mine.body.holds, ours]));
+    check('...or that none has', JSON.stringify(copies.get(sampleId).body.holds) === JSON.stringify({ topics: sampled, lessons: 0, files: 0 }) && sampled > 0, JSON.stringify([copies.get(sampleId).body.holds, sampled]));
+    {
+        const [front, back, none] = studied.topics[0].cards;
+        const file = [{ hash: 'b'.repeat(64), kind: 'sound', name: 'a.mp3' }];
+        const give = (id, media) => db.prepare('UPDATE flashcards SET media = ? WHERE id = ?').run(media, id);
+        give(front, JSON.stringify({ front: file, back: [] })); give(back, JSON.stringify({ front: [], back: file })); give(none, JSON.stringify({ front: [], back: [] }));
+        check('...or how many do, on either side', (await download(studied.id)).body.holds.files === 2);
+        for (const id of [front, back, none]) give(id, null);
+    }
+    const deck = await onServer('POST', '/api/projects', { name: 'A deck' });
+    db.prepare("UPDATE projects SET kind = 'deck' WHERE id = ?").run(deck.body.id);
+    insert('nodes', { project_id: deck.body.id, title: 'Words' });
+    check('a deck teaches no topic, so none is said to lack a lesson', JSON.stringify((await download(deck.body.id)).body.holds) === JSON.stringify({ topics: 0, lessons: 0, files: 0 }));
+    db.prepare('DELETE FROM projects WHERE id = ?').run(deck.body.id);
     const tag = mine.headers.get('etag');
     const again = () => download(studied.id, { 'if-none-match': tag });
     const same = await again();
