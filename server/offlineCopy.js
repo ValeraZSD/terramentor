@@ -147,7 +147,7 @@ const collect = db.transaction((project) => {
     // Numbers over every course are only shown by a device that holds them all:
     // `courses` are those being studied, `library` those the learner's pace is read from.
     const courses = db.prepare("SELECT id FROM live_projects WHERE COALESCE(status, 'active') = 'active' ORDER BY id").pluck().all();
-    const library = db.prepare(`SELECT id FROM projects p WHERE ${LIVE} OR EXISTS (
+    const library = db.prepare(`SELECT id FROM projects p /* with deleted */ WHERE ${LIVE} OR EXISTS (
         SELECT 1 FROM nodes n JOIN flashcards f ON f.node_id = n.id JOIN review_log r ON r.card_id = f.id WHERE n.project_id = p.id) /* with deleted */ ORDER BY id`).pluck().all();
     // Every answer this library has, by the id its device gave it: which of
     // them this course has in it (src/offline/engine/counted.js). Of any
