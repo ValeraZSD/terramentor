@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Coffee } from 'lucide-react';
+import { Check, Coffee, Layers } from 'lucide-react';
+import { api } from '../../api';
 import GlobalFlashcardReview from '../GlobalFlashcardReview';
 import { Button } from '../ui/Button';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -8,21 +9,36 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { dayAfter, longDay, type CatchUp, type DaysOff } from './breakData';
 import type { useBreaks } from './useBreaks';
 
-const CARD = 'rounded-2xl border border-line bg-surface px-4 py-6 sm:py-8 shadow-sm';
-const COLUMN = 'mx-auto flex max-w-sm flex-col items-center text-center';
+/** The one shape of Today's three cards about being away: a round icon, what is so, and what to do. */
+function Card({ id, icon, title, framed, state, children }: {
+    id: string; icon: ReactNode; title: string; framed: boolean; state: string; children: ReactNode;
+}) {
+    return (
+        <section aria-labelledby={id} data-break={state} className={framed ? 'rounded-2xl border border-line bg-surface px-4 py-6 sm:py-8 shadow-sm' : undefined}>
+            <div className="mx-auto flex max-w-sm flex-col items-center text-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-full bg-accent/10 text-accent-fg [&>svg]:h-7 [&>svg]:w-7" aria-hidden="true">{icon}</span>
+                <h2 id={id} className="mt-4 text-title text-strong text-balance">{title}</h2>
+                {children}
+            </div>
+        </section>
+    );
+}
 const TEXT = 'text-body sm:text-sm text-secondary text-balance';
 
 /**
  * Today, after days away: the reviews that piled up, shared out over the coming
- * days. One switch for how many days, one number for what a day then costs. No
- * due date is changed: the plan only decides how many of the cards owed are
- * asked for today.
+ * days. One switch for how many days, each with what a day then costs. No due
+ * date is changed: the plan only decides how many of the cards owed are asked
+ * for today.
  */
-export function CatchUpCard({ plan, onSpread, onReview }: {
+export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
     plan: CatchUp;
     onSpread: (days: number) => void;
+    /** Another day's share, today. */
+    onMore: () => void;
     /** Open today's share, every course's cards in one session. */
     onReview: () => void;
+    busy: boolean;
 }) {
     const { t } = useTranslation();
     const num = useNumberFormat();
@@ -30,70 +46,82 @@ export function CatchUpCard({ plan, onSpread, onReview }: {
     const chosen = plan.options.find(o => o.days === plan.days) ?? plan.options[0];
     if (plan.todayLeft === 0) {
         return (
-            <section aria-labelledby={id} data-break="catch-up" className={CARD}>
-                <div className={COLUMN}>
-                    <Check className="h-8 w-8 text-success" aria-hidden="true" />
-                    <h2 id={id} className="mt-2 text-heading font-semibold text-strong text-balance">{t("Today's reviews are done")}</h2>
-                    <p className={`mt-1 ${TEXT}`}>{t("{{count}} more tomorrow. You will be caught up on {{day}}.", { count: chosen.perDay, day: longDay(chosen.until) })}</p>
-                    <Button variant="quiet" className="mt-3" onClick={() => onSpread(1)}>{t("Do more today")}</Button>
-                </div>
-            </section>
+            <Card id={id} framed state="catch-up" icon={<Check />} title={t("Today's reviews are done")}>
+                <p className={`mt-2 ${TEXT}`}>
+                    <span className="block">{t("{{count}} cards are still waiting.", { count: plan.total })}</span>
+                    <span className="block">{t("Caught up by {{day}}", { day: longDay(chosen.until) })}</span>
+                </p>
+                <Button className="mt-5" busy={busy} onClick={onMore}>{t("Do more today")}</Button>
+            </Card>
         );
     }
     return (
-        <section aria-labelledby={id} data-break="catch-up" className={CARD}>
-            <div className={COLUMN}>
-                <h2 id={id} className="text-heading font-semibold text-strong text-balance">{t("Welcome back")}</h2>
-                <p className={`mt-1 ${TEXT}`}>{t("{{count}} cards are waiting. How fast do you want to catch up?", { count: plan.total })}</p>
-                <div className="mt-5 w-full">
-                    <SegmentedControl
-                        block
-                        label={t("How fast to catch up")}
-                        value={chosen.days}
-                        onChange={onSpread}
-                        options={plan.options.map(o => ({ value: o.days, label: o.days === 1 ? t("Today") : t("{{count}} days", { count: o.days }) }))}
-                    />
-                </div>
-                <p className="mt-6" aria-live="polite">
-                    <span className="block text-4xl font-semibold tabular-nums text-strong">{num(chosen.perDay)}</span>
-                    <span className="mt-1 block text-body text-strong">{chosen.days === 1 ? t("cards, all today") : t("cards a day until {{day}}", { day: longDay(chosen.until) })}</span>
-                    <span className="mt-1 block text-sm text-muted text-balance">{chosen.days === 1
-                        ? t("New cards start again tomorrow.")
-                        : t("That includes the cards that come due meanwhile. New cards wait until then.")}</span>
-                </p>
-                <Button variant="primary" size="lg" onClick={onReview} className="mt-6 w-full">{t("Start with {{count}} cards", { count: plan.todayLeft })}</Button>
+        <Card id={id} framed state="catch-up" icon={<Layers />} title={plan.begun ? t("Catching up") : t("Welcome back")}>
+            <p className={`mt-2 ${TEXT}`}>
+                <span className="block">{plan.begun ? t("{{count}} cards are still waiting.", { count: plan.total }) : t("{{count}} cards are waiting.", { count: plan.total })}</span>
+                {!plan.begun && <span className="block">{t("How fast do you want to catch up?")}</span>}
+            </p>
+            <div className="mt-5 w-full">
+                <SegmentedControl
+                    block
+                    label={t("How fast to catch up")}
+                    value={chosen.days}
+                    onChange={onSpread}
+                    options={plan.options.map(o => ({
+                        value: o.days,
+                        label: o.days === 1 ? t("Today") : t("{{count}} days", { count: o.studyDays }),
+                        detail: o.days === 1 ? num(o.perDay) : t("{{cards}} a day", { cards: num(o.perDay) }),
+                    }))}
+                />
             </div>
-        </section>
+            {/* The height of the longest answer: the button under it stays where it is. */}
+            <div className="mt-4 flex min-h-[4.75rem] flex-col gap-1" aria-live="polite">
+                <p className="text-body font-medium text-strong text-balance">{chosen.days === 1 ? t("Caught up by tonight") : t("Caught up by {{day}}", { day: longDay(chosen.until) })}</p>
+                <p className="text-sm text-muted text-balance">
+                    {chosen.coming > 0 && <span className="block">{t("With about {{count}} more cards that come up on the way.", { count: chosen.coming })}</span>}
+                    {chosen.studyDays < chosen.days && <span className="block">{t("Your days off are not counted.")}</span>}
+                    <span className="block">{chosen.days === 1 ? t("New cards wait until then.") : t("New cards wait. If you miss a day, the date moves.")}</span>
+                </p>
+            </div>
+            <Button variant="primary" size="lg" onClick={onReview} className="mt-2 w-full">{t("Start with {{count}} cards", { count: plan.todayLeft })}</Button>
+        </Card>
     );
 }
 
 /** Today, on a day off: only this, in the middle of the page, until the learner wants to study anyway. */
-export function DayOffCard({ off, onBack, onStudy }: { off: DaysOff; onBack: () => void; onStudy: (() => void) | null }) {
+export function DayOffCard({ off, onBack, onStudy, busy }: { off: DaysOff; onBack: () => void; onStudy: () => void; busy: boolean }) {
     const { t } = useTranslation();
     const id = useId();
     return (
-        <section aria-labelledby={id} data-break="day-off" className={COLUMN}>
-            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-accent/10 text-accent-fg" aria-hidden="true"><Coffee className="h-8 w-8" /></span>
-            <h2 id={id} className="mt-4 text-title text-strong text-balance">{t("Enjoy your days off")}</h2>
-            <p className={`mt-2 ${TEXT}`}>{t("Nothing is planned and your reviews wait. You are back on {{day}}.", { day: longDay(dayAfter(off.last)) })}</p>
+        <Card id={id} framed={false} state="day-off" icon={<Coffee />} title={t("Enjoy your days off")}>
+            <p className={`mt-2 ${TEXT}`}>
+                <span className="block">{t("Nothing is planned and your reviews wait.")}</span>
+                <span className="block">{t("You are back on {{day}}.", { day: longDay(dayAfter(off.last)) })}</span>
+            </p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
-                <Button onClick={onBack}>{t("End days off")}</Button>
-                {onStudy && <Button onClick={onStudy}>{t("Study today")}</Button>}
+                <Button disabled={busy} onClick={onStudy}>{t("Study just today")}</Button>
+                <Button variant="quiet" disabled={busy} onClick={onBack}>{t("End my days off")}</Button>
             </div>
-        </section>
+        </Card>
     );
 }
 
 /** The one card of Today about being away: on a day off, or while catching up. Nothing otherwise. */
-export default function BreakCard({ breaks: { data, write, load }, resting, onStudy }: { breaks: ReturnType<typeof useBreaks>; resting: boolean; onStudy: () => void }) {
+export default function BreakCard({ breaks: { data, write, load } }: { breaks: ReturnType<typeof useBreaks> }) {
     const [reviewing, setReviewing] = useState(false);
-    if (data?.current) return resting ? <DayOffCard off={data.current} onStudy={onStudy} onBack={() => { void write(`/breaks/${data.current!.id}/end`, 'POST'); }} /> : null;
-    if (data?.catchUp) return (
+    const [busy, setBusy] = useState(false);
+    const run = async (call: Parameters<typeof write>[0]) => { setBusy(true); await write(call); setBusy(false); };
+    const off = data?.current;
+    if (off) return <DayOffCard off={off} busy={busy} onStudy={() => { void run(api.studyOnDayOff(off.id)); }} onBack={() => { void run(api.endDaysOff(off.id)); }} />;
+    // The session stays open over its last card: the plan it came from may be over by then.
+    return (
         <>
-            <CatchUpCard plan={data.catchUp} onReview={() => setReviewing(true)}
-                onSpread={days => { void write('/breaks/spread', 'POST', { days }); }} />
+            {data?.catchUp && (
+                <CatchUpCard plan={data.catchUp} busy={busy} onReview={() => setReviewing(true)}
+                    onMore={() => { void run(api.reviewMoreToday()); }}
+                    onSpread={days => { void run(api.spreadReviews(days)); }} />
+            )}
             {reviewing && <GlobalFlashcardReview onClose={() => { setReviewing(false); load(); }} onComplete={load} />}
         </>
     );
-    return null;
 }

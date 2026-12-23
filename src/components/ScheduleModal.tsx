@@ -6,7 +6,7 @@ import { api } from '../api';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { todayStr } from '../utils/tree';
-import DaysOffSection from './breaks/DaysOffSection';
+import DaysOffSection, { isDaysOff } from './breaks/DaysOffSection';
 import { useBreaks } from './breaks/useBreaks';
 import type { DaysOffDraft } from './breaks/breakData';
 import { isoDayShort } from '../utils/locale';
@@ -57,8 +57,9 @@ export default function ScheduleModal() {
     const project = projects.find(p => p.id === projectId);
 
     const today = todayStr();
-    const daysOff = useBreaks();
+    const daysOff = useBreaks(open);
     const [offDraft, setOffDraft] = useState<DaysOffDraft[] | null>(null);
+    const [offRefused, setOffRefused] = useState(false);
     const off = offDraft ?? daysOff.data?.breaks ?? [];
     const [start, setStart] = useState(today);
     const [deadline, setDeadline] = useState('');
@@ -105,6 +106,7 @@ export default function ScheduleModal() {
         setDeadline(project.deadline || '');
         setDays(savedDays);
         setFixedDraft(null);
+        setOffDraft(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, projectId, known]);
 
@@ -162,9 +164,14 @@ export default function ScheduleModal() {
     const end = deadlineLocked && fixedDraft === null ? (project.deadline || '') : deadline;
     const datesEdited = start !== (project.start_date || today) || end !== (project.deadline || '');
     const markEdited = fixed !== savedFixed;
-    const offEdited = !!offDraft && off.every(b => b.first && b.last && b.first <= b.last);
-    const dirty = datesEdited || markEdited || offEdited
+    // Days off are every course's, so they are written on their own, before the
+    // course's dates. A row whose dates are not both picked yet is not written.
+    const offRemoved = offDraft ? (daysOff.data?.breaks ?? []).filter(b => !offDraft.some(d => d.id === b.id)) : [];
+    const offAdded = (offDraft ?? []).filter(b => b.id == null && isDaysOff(b, today));
+    const offEdited = offRemoved.length + offAdded.length > 0;
+    const courseEdited = datesEdited || markEdited
         || [...days].sort().join() !== [...savedDays].sort().join();
+    const dirty = offEdited || courseEdited;
     // Taking the mark off starts the field from the saved date; ticking it
     // again with that date untouched is no edit at all, so the locked field
     // goes back to following the saved date.
@@ -184,12 +191,21 @@ export default function ScheduleModal() {
     // past four letters (Polish "niedz") takes the smaller size, all seven at once.
     const dayNames = [1, 2, 3, 4, 5, 6, 7].map(isoDayShort);
     const longDayNames = dayNames.some(n => n.length > 4);
-    const canSave = dirty && !!start && !!end && !reversed && days.length > 0 && busy === null;
+    const canSave = busy === null && dirty && !offRefused && (!courseEdited || (!!start && !!end && !reversed && days.length > 0));
 
     async function save() {
         if (!projectId || !canSave) return;
         const s = session.current;
         setBusy('save');
+        for (const b of offRemoved) if (!await daysOff.write(api.removeDaysOff(b.id))) { setBusy(null); return; }
+        for (const b of offAdded) if (!await daysOff.write(api.addDaysOff(b.first, b.last))) { setBusy(null); return; }
+        if (offEdited && session.current === s) setOffDraft(null);
+        if (!courseEdited) {
+            setBusy(null);
+            useStore.getState().addToast('success', t("Plan saved"));
+            if (session.current === s) loadPace();
+            return;
+        }
         // A course with nothing to lay out yet (no topics, no cards) still
         // takes its dates, as a plain write: the scheduler refuses an empty
         // course. Only a count known to be zero: an unknown one lays out.
@@ -260,7 +276,8 @@ export default function ScheduleModal() {
                 // A changed mark alone is saved without laying anything out
                 // (the server writes the mark by itself), so "Save and plan"
                 // would not plan: the offer returns once the mark is saved.
-                if (datesEdited || markEdited) return null;
+                // Days off typed and not saved yet move the topics by themselves once they are.
+                if (datesEdited || markEdited || offEdited) return null;
                 // With the study days edited, laying the topics out IS saving
                 // them (the one write path), so the button says it saves. A
                 // window that starts later is laid out from its start, not
@@ -487,7 +504,7 @@ export default function ScheduleModal() {
                         </div>
                     </section>
 
-                    <DaysOffSection value={off} today={today} preview={daysOff.preview} onChange={setOffDraft} disabled={busy !== null} />
+                    <DaysOffSection value={off} today={today} onChange={setOffDraft} onRefused={setOffRefused} disabled={busy !== null} />
                 </div>
 
                 <div className="shrink-0 px-6 py-4 bg-raised border-t border-line flex items-center justify-end gap-3 max-sm:[&>button:only-child]:w-full">

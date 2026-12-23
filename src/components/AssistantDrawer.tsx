@@ -38,6 +38,7 @@ import SettingChangeChips from './SettingChangeChips';
 import AiActions from './AiActions';
 import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto } from '../types';
 import AiModelBadge from './AiModelBadge';
+import { aiHealth } from '../utils/aiStatus';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
 import { isAIUsable, isAINotConnected } from '../utils/aiStatus';
@@ -2380,8 +2381,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const panel = (
         <aside
             // Docked or not it runs the screen's full height at its right edge.
-            className={`relative h-full min-h-0 safe-pt-0 safe-pb-0 safe-pe-0 bg-white dark:bg-slate-800 border-s border-slate-200 dark:border-slate-700 flex flex-col ${
-                docked ? 'shrink-0' : 'w-full sm:w-[28rem] max-w-full shadow-2xl'
+            className={`relative h-full min-h-0 safe-pt-0 safe-pb-0 safe-pe-0 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 flex flex-col ${
+                docked ? 'shrink-0 border-s' : 'w-full sm:border-s sm:w-[28rem] max-w-full shadow-2xl'
             }`}
             style={docked ? { width } : undefined}
             aria-label={tr("Assistant")}
@@ -2451,7 +2452,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         </span>
                         <div className="min-w-0">
                             <h2 className="font-semibold text-strong truncate leading-tight">{tr("Assistant")}</h2>
-                            <AiModelBadge status={status} loading={statusLoading && !status} fallbackLabel={tr("Assistant")} />
+                            {/* A phone has no room for a line that says all is well. */}
+                            <AiModelBadge status={status} loading={statusLoading && !status} fallbackLabel={tr("Assistant")} className={aiHealth(status).level === 'online' ? 'max-sm:hidden' : ''} />
                         </div>
                     </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -2758,7 +2760,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 offered for About you: drawn only once
                                                 the server found it in their own typed
                                                 words and none of the refused kinds. */}
-                                            <BreakProposals breaks={writes.breaks} />
+                                            <BreakProposals breaks={writes.breaks} catchUps={writes.catchUps} />
                                             <RememberProposals
                                                 remembers={writes.remembers}
                                                 turnKey={turnKey}
@@ -2771,7 +2773,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 `[[open:…]]` markers are stripped: they
                                                 are an instruction to this app, and mean
                                                 nothing anywhere else. */}
-                                            {(body.trim() || prepared) && (
+                                            {(body.trim() || prepared) && writes.breaks.length + writes.catchUps.length === 0 && (
                                                 <div className="flex items-center gap-1">
                                                     <ReadAloudButton
                                                         find={b => {

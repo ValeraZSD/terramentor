@@ -172,9 +172,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // rather than guessing an offset that fits one breakpoint only.
     const headerWrapRef = useRef<HTMLDivElement | null>(null);
     const [headerHeight, setHeaderHeight] = useState(0);
-    const breaks = useBreaks(!scoped);
-    const [studyAnyway, setStudyAnyway] = useState(false);
-    const resting = !scoped && !!breaks.data?.current && !studyAnyway;
+    // Read again on a new day and after each thing done: a share of the reviews gets smaller as they are answered.
+    const breaks = useBreaks(!scoped, `${feedHeader?.date}:${feedHeader?.stats.itemsDoneToday}`);
+    const resting = !scoped && !!breaks.data?.current;
     useEffect(() => {
         const el = headerWrapRef.current;
         if (!el) return;
@@ -517,7 +517,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     }
     if (failedHere && !feedHeader) return failedPage;
 
-    if ((feedLoading && feedCards.length === 0) || (scoped && !scopeMatches)) {
+    // Today waits for its days off too: the feed would show and be taken away again.
+    if ((feedLoading && feedCards.length === 0) || (scoped ? !scopeMatches : !breaks.asked)) {
         return <BuildingFeed />;
     }
 
@@ -729,7 +730,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     today's date and another project's deadline chip, with
                     nothing on screen saying which course was being taught or
                     how to get back. */}
-                {scoped ? studyHeader : (feedHeader && <FeedHeader header={feedHeader} />)}
+                {scoped ? studyHeader : (feedHeader && <FeedHeader header={feedHeader} resting={resting} />)}
             </div>
             {/* A fixed bottom padding would only guess at how tall the task dock
                 is, and the dock floats over the last card whenever it is taller
@@ -748,7 +749,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     what a model adds, and which size to run. Nothing once AI answers
                     or once the learner chooses to go without. */}
                 {!scoped && !resting && <AiSetupCard />}
-                {!scoped && <BreakCard breaks={breaks} resting={resting} onStudy={() => setStudyAnyway(true)} />}
+                {!scoped && <BreakCard breaks={breaks} />}
                 {/* A first course still being written, with nothing on Today but
                     notices: say where its first lesson will appear, in place of
                     the checklist. The lesson's own card replaces it. */}

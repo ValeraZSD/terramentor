@@ -12,11 +12,13 @@ export interface DaysOffDraft { id?: number; first: string; last: string }
 export interface DaysOffEffect {
     projectId: number;
     name: string;
-    /** Topics (or new cards) a week the date asks for, now and with the days off. */
-    before: number;
-    after: number;
-    /** Topics in the learner's best weeks, what `fits` is judged by. */
-    best: number;
+    /** What the course is counted in: its topics, or for a deck its new cards. */
+    unit: 'topics' | 'cards';
+    /** How many a week the date asks for, now and with the days off. */
+    before: number | null;
+    after: number | null;
+    /** How many in the learner's best weeks, what `fits` is judged by. */
+    best: number | null;
     /** Does the learner's own pace still reach the date? */
     fits: boolean;
     deadline: string;
@@ -24,16 +26,21 @@ export interface DaysOffEffect {
     lastDay?: string;
 }
 
+/**
+ * One speed: `perDay` cards a day until `until`, `coming` of them not due yet.
+ * `days` is how long that takes, `studyDays` the same without the days off in between.
+ */
+export interface CatchUpChoice { days: number; studyDays: number; perDay: number; until: string; coming: number }
+
 /** Reviews that piled up while the learner was away, shared out over the days after. */
 export interface CatchUp {
-    /** Cards that piled up while away. */
+    /** Cards waiting now. */
     total: number;
-    /** Days since the last one studied. */
-    awayDays: number;
+    /** Studied since coming back: not the first look any more. */
+    begun: boolean;
     /** The choice in force, in days; 1 is all of them today. */
     days: number;
-    /** What each choice asks a day, the cards that come due meanwhile among them. */
-    options: { days: number; perDay: number; until: string }[];
+    options: CatchUpChoice[];
     /** Of today's share, not reviewed yet. */
     todayLeft: number;
 }

@@ -6,6 +6,8 @@ import { inlineArrow } from '../../utils/direction';
 export interface Segment<T extends string | number> {
     value: T;
     label: ReactNode;
+    /** A second, quieter line under the label: what this choice costs. */
+    detail?: ReactNode;
     /** Tooltip / accessible detail when the label alone is terse. */
     title?: string;
     /** A key that picks this segment from elsewhere, for `aria-keyshortcuts`. */
@@ -294,7 +296,12 @@ export function SegmentedControl<T extends string | number>({
                                 : cx('text-secondary can-hover:hover:text-strong', outlined),
                         )}
                     >
-                        {o.label}
+                        {o.detail == null ? o.label : (
+                            <span className="flex flex-col items-center py-1">
+                                <span>{o.label}</span>
+                                <span className="text-xs font-normal text-secondary">{o.detail}</span>
+                            </span>
+                        )}
                     </button>
                 );
             })}

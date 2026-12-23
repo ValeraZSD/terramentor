@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarCheck, Layers, TriangleAlert } from 'lucide-react';
+import { Calendar, CalendarCheck, Layers, TriangleAlert } from 'lucide-react';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { shortDay } from '../plan/verdict';
-import type { DaysOffPreview } from './breakData';
+import type { DaysOffEffect, DaysOffPreview } from './breakData';
 
 /**
  * What days off do, in at most a line for each thing worth knowing: whether the
@@ -13,20 +13,32 @@ import type { DaysOffPreview } from './breakData';
 export default function BreakSummary({ preview: { effects, waiting }, today }: { preview: DaysOffPreview; today: string }) {
     const { t } = useTranslation();
     const num = useNumberFormat();
+    // A date never breaks over two lines.
+    const day = (d: string) => shortDay(d, today).replace(/ /g, '\u00a0');
     const late = effects.filter(e => !e.fits);
     const early = effects.filter(e => e.fits && e.lastDay);
+    const price = ({ unit, after, best }: DaysOffEffect) => {
+        if (after == null || best == null) return null;
+        // Whole ones, rounded apart: what is asked for is never less than what was done.
+        const [need, did] = [Math.ceil(after), Math.floor(best)];
+        if (did < 1 || need <= did) return null;
+        const values = { after: num(need), best: num(did) };
+        return unit === 'cards'
+            ? t("You would need {{after}} new cards a week. In your best weeks you did {{best}}.", values)
+            : t("You would need {{after}} topics a week. In your best weeks you did {{best}}.", values);
+    };
     if (!effects.length && !waiting) return null;
     return (
         <ul className="space-y-2 text-body sm:text-sm text-secondary text-pretty" aria-live="polite">
             {late.map(e => (
                 <Line key={e.projectId} icon={<TriangleAlert className="text-warning" />}>
-                    <span className="block text-strong">{t("{{course}} may not be done by {{date}}", { course: e.name, date: shortDay(e.deadline, today) })}</span>
-                    <span className="block text-sm text-muted">{t("It would take {{after}} topics a week. Your best weeks were {{best}}.", { after: num(e.after), best: num(e.best) })}</span>
+                    <span className="block text-strong">{t("{{course}} may not be done by {{date}}", { course: e.name, date: day(e.deadline) })}</span>
+                    <span className="block text-sm text-muted">{price(e)}</span>
                 </Line>
             ))}
             {early.map(e => (
-                <Line key={e.projectId} icon={<CalendarCheck className="text-muted" />}>
-                    {t("{{course}} ends in your days off: its last topic is planned for {{date}}", { course: e.name, date: shortDay(e.lastDay!, today) })}
+                <Line key={e.projectId} icon={<Calendar className="text-muted" />}>
+                    {t("The deadline of {{course}}, {{deadline}}, is in your days off. Its last topic is planned for {{date}}.", { course: e.name, deadline: day(e.deadline), date: day(e.lastDay!) })}
                 </Line>
             ))}
             {effects.length > 0 && !late.length && !early.length && (
@@ -35,8 +47,8 @@ export default function BreakSummary({ preview: { effects, waiting }, today }: {
             {waiting && (
                 <Line icon={<Layers className="text-muted" />}>
                     {waiting.days > 1
-                        ? t("About {{cards}} cards will wait, shared out over {{days}} days", { cards: num(waiting.cards), days: num(waiting.days) })
-                        : t("About {{cards}} cards will wait for you", { cards: num(waiting.cards) })}
+                        ? t("About {{cards}} cards will wait when you are back, shared out over {{count}} days", { cards: num(waiting.cards), count: waiting.days })
+                        : t("About {{count}} cards will wait when you are back", { count: waiting.cards })}
                 </Line>
             )}
         </ul>

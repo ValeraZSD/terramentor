@@ -1242,6 +1242,8 @@ interface AppState {
     setFeedFocusItem: (feedItemId: number | null) => void;
     /** Initial load — replaces the stream. */
     loadFeed: (scope?: FeedScope) => Promise<void>;
+    /** Days off or the catch-up changed: every course's dates and counts are read again, and Today when what it asks for changed. */
+    planMoved: (askedToday: boolean) => Promise<void>;
     /** Open the feed scoped to one topic or section: `/project/:id/study/:nodeId`. */
     studyNode: (projectId: number, nodeId: number) => void;
     /** Open the feed scoped to one course: `/project/:id/study`. */
@@ -3760,6 +3762,16 @@ export const useStore = create<AppState>((set, get) => ({
         showScheduleModal: show,
         scheduleModalProjectId: projectId ?? get().currentProjectId,
     }),
+
+    planMoved: async (askedToday) => {
+        if (get().currentProjectId) paceSeq++;
+        await get().loadProjects();
+        void refreshFeedHeader();
+        const projectId = get().currentProjectId;
+        if (projectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
+        // Today's stream is drawn again only when what it asks for changed.
+        if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
+    },
 
     scheduleProject: async (projectId, config) => {
         try {
