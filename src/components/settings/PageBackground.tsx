@@ -316,7 +316,7 @@ export function PageBackground() {
                     void takePhoto(file, back);
                 }}
             />
-            {photoError && <p role="alert" className="text-sm text-danger">{photoError}</p>}
+            {photoError && <p role="alert" className="px-0.5 text-sm text-danger">{photoError}</p>}
             {chosen !== 'none' && contrastMore && (
                 <SettingNote>{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
             )}

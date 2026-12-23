@@ -157,7 +157,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                     threshold: masteryThreshold || '85', pass: checkPass || '80', days: decayDays || '14',
                                 })}
                             </p>
-                            <Explain id={settingTargetId('mastery-numbers')} summary={tr("Fine-tune these numbers")}>
+                            <Explain id={settingTargetId('mastery-numbers')} className="mt-1" summary={tr("Fine-tune these numbers")}>
                             {/* Two by two while the box has room, one per line
                                 when not; measured on the box (`auto-fit`, at
                                 most two since a column takes 45%). Three

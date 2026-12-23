@@ -777,7 +777,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     {activeConnection && !modelFixed && (
                         <section id={settingTargetId('job-models')} className="mt-section mb-section">
                             <h2 ref={jobModelsTitle} tabIndex={-1} className={`${GROUP_CAPTION} focus:outline-none`}>{tr("Which model does each job")}</h2>
-                            <JobModelsSection active={active && sub === null} onRetry={() => jobModelsTitle.current?.focus({ preventScroll: true })} />
+                            <JobModelsSection active={active && aiEnabled && sub === null} onRetry={() => jobModelsTitle.current?.focus({ preventScroll: true })} />
                         </section>
                     )}
                 </Collapse>

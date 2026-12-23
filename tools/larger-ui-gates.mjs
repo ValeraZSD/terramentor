@@ -731,7 +731,6 @@ for (const [state, m] of Object.entries(seen)) {
     check(`${state}: the page ${on ? 'carries' : 'does not carry'} data-larger-ui`, m.attr === on);
     // A screen that never rendered would pass every count below with nothing in it. The barest
     // real one holds four controls: a card's question on a phone.
-    // A screen that never rendered would pass every count below with nothing in it.
     if (state.startsWith('settings-colours ')) check(`${state}: the colours switch was measured (${m.segments.length} segments)`, m.segments.length >= 3);
     check(`${state}: every segment holds its label`, m.segments.every((x) => x.over <= 0), list(m.segments.filter((x) => x.over > 0), (x) => `${x.over}px over  "${x.name}"`));
     if (state.startsWith('settings-pattern ')) check(`${state}: the pattern's sliders were measured (${m.sliders.length})`, m.sliders.length >= 3);

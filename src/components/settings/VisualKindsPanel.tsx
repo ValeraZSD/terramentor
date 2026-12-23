@@ -277,7 +277,7 @@ function draw() {
             heavy: true,
             // A water molecule seen from a little above and to the side, so the
             // card reads as a solid thing and not as a flat drawing of three
-            // circles. It stands still: a thumbnail drops the title, caption
+            // circles. No labels: at a row's size they lie over the atoms. It stands still: a thumbnail drops the title, caption
             // and view buttons, and a scene that turned on its own would be the
             // one card on the page moving for no reason. Switched off, it greys
             // itself from inside the frame (`muteSketch`), as the sketch does.
@@ -287,9 +287,6 @@ const H1 = sphere({r: 0.38, at: [1.5 * Math.sin(half), -1.5 * Math.cos(half), 0]
 const H2 = sphere({r: 0.38, at: [-1.5 * Math.sin(half), -1.5 * Math.cos(half), 0], color: 'blue'});
 rod(O, H1, {r: 0.09, color: 'grey'});
 rod(O, H2, {r: 0.09, color: 'grey'});
-label(O, ${q(t("Oxygen"))});
-label(H1, ${q(t("Hydrogen"))});
-label(H2, ${q(t("Hydrogen"))});
 views({'A': [0.55, 0.35, 1], 'B': [0, 0, 1]});`,
         },
         { id: 'widget', heavy: true, sample: null },

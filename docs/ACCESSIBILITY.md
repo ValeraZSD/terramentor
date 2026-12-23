@@ -79,7 +79,7 @@ Elsewhere in the app:
   scripts written without spaces (Chinese, Japanese, Thai) are never forgiven. Nor is a
   slip in a task about the form itself (a verb form, an ending, an article, spelling): the
   line under its answer box says spelling counts there.
-- Settings → AI & Models → Describe card pictures lists every card picture beside its
+- Settings → AI & Models → Model jobs → Describe card pictures lists every card picture beside its
   description, so a description a model wrote can be checked and corrected. A description
   a model writes is refused, and the picture keeps waiting for one, when it is a refusal,
   when it only names the kind of picture ("A bar chart.") in words the check lists for some
@@ -289,7 +289,7 @@ Latest result, 14 December 2026 on the 1.9.0 release, NVDA 2026.3 with Microsoft
 - `theme-ramp-gates.mjs` and `color-gates.mjs`: every colour theme keeps body and muted text
   above their contrast floors in light and dark, and a project colour is darkened until white
   text on it meets AA.
-- `page-pattern-gates.mjs`: a background pattern (Settings → General → Colours and background)
+- `page-pattern-gates.mjs`: a background pattern (Settings → General → Background pattern or photo)
   keeps muted text in the reading column, and across the whole page on a narrow screen, at AA
   over its strongest line, in every shipped colour
   theme, light and dark (a theme whose muted text is under AA on the plain page loses at most 3%

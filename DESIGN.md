@@ -163,7 +163,6 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 | `Button`, `IconButton`, `ButtonLink`, `IconLink` | every action: `primary` (once a screen), `neutral`, `subtle`, `quiet` (a dismissal), `danger` | a link inside text |
 | `ListSection` + `ListRow` (`ui/List.tsx`) | a grouped list of rows that open a page (chevron) or show a value | a row holding a control |
 | `AddRow` (`ui/List.tsx`) | the last row of a list the reader can add to; it names what it adds ("Add a search link") and the form opens in its place | a separate button under the list, or "Add one" |
-| `ChoiceRow` in a `ListSection` | one of many on a page of its own (a language), the chosen one ticked | two to four short options: `SegmentedControl` |
 | `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper); one that does not fit goes under its name and fills the line, a switch stays at the end | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
 | `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |
