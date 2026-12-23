@@ -512,6 +512,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await page.evaluate(`document.getElementById('labels').remove()`);
             await tab(0); await type('x', '1');
             await tab(2);
+            check('...the slope says in a line what its number means', /how much y changes/.test(await page.evaluate(`document.querySelector('.vb-plot-key table').nextElementSibling?.textContent ?? ''`)));
             got = `${await box('x')}: ${await ask('y')}; ${await ask('slope')}`;
             check(`Slope keeps the x asked under Find y, and gives y and the slope there (${got})`, got === '1: −3 | 3; 2 | 2');
             check(`...a tangent on the parabola, none over the line that is its own tangent (${await marks('line.vb-readout-tangent')})`,
@@ -610,9 +611,19 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await tab(0); await type('x', '3');
             got = await signed('y');
             check(`...and = where it is exact (${got})`, got === 'y = 8 | y = 10');
-            await type('x', '20');
+            await type('x', '-1'); await tab(2);
+            got = await signed('slope');
+            check(`...a slope is rounded or whole by itself (${got})`, got === '≈ 0.3466 | 0');
+            await tab(0); await type('x', '20');
             got = await signed('y');
             check(`past the graph's edge the answer says it is off the graph (${got})`, got.startsWith('off the graph y = 1,048,576'));
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"},{"fn":"2x+1"}],"xAxis":{"domain":[-4,4]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(0); await type('x', '1');
+            got = await signed('y'); await tab(1); await type('y', '5'); got += '; ' + await signed('x');
+            check(`a whole answer below zero is said with = as any other (${got})`, got === 'y = −3 | y = 3; x = −3, 3 | x = 2');
+            await tab(3); await q(`k.querySelectorAll('[data-stepper] button:last-child')[1].click();`); await sleep(150);
+            got = await q(`return k.querySelector('[role="status"]')?.textContent ?? '';`);
+            check(`+ on the second end of an area names that end and each curve (${got})`, /^Area to x = \S+: y = x\^2-4, .+; y = 2x\+1, /.test(got));
             // A value the panel writes is one the box reads back: no thousands mark to pass for a decimal one.
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2"}],"xAxis":{"domain":[-100,100]}}'));
             await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1);
@@ -622,7 +633,7 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
                 /^\d{4}$/.test(wrote) && Math.abs(Number((await ask('x')).split(', ')[1]) - Math.sqrt(Number(await box('y')))) < 0.01);
             await q(`k.querySelector('[data-stepper] button:last-child').click();`); await sleep(150);
             got = await q(`return k.querySelector('[role="status"]')?.textContent ?? '';`);
-            check(`+ is heard with the value and its answers (${got})`, /^y = \d+: .*x [=≈] /.test(got));
+            check(`+ is heard with the value and its answers (${got})`, /^y = \d+: .*x [=≈]\s/.test(got));
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the values\' marks, handles or coordinates', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts, #g g.vb-readout-grips, #g .is-value').length`) === 0);
         } catch (err) {

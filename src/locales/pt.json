@@ -4688,6 +4688,7 @@
   "The site your account and key were made on. Each region has its own keys.": "O site em que a sua conta e a sua chave foram criadas. Cada região tem as próprias chaves.",
   "The size of {{model}} is unknown, so these three are left out.": "O tamanho de {{model}} é desconhecido, por isso estes três ficam excluídos.",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "O tamanho de {{model}} é desconhecido. Ligar isto exclui os três.",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "A inclinação é quanto y muda quando x aumenta 1, ao longo da tangente.",
   "The source is no longer staged.": "A fonte já não está preparada.",
   "The stopped run is still stopping; try again in a moment": "A execução parada ainda está a parar; tente de novo daqui a pouco",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "O professor precisa do seu microfone para ouvir o que diz. Permita-o nas definições do site desta página e volte a partilhar.",

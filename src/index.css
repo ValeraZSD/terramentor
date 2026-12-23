@@ -2028,8 +2028,10 @@ body > div[id^="dvisual-mermaid-"] {
 .visual-block-stage .vb-readout-grips .is-held .vb-readout-knob {
   transform: scale(1.25);
 }
-.visual-block-stage .vb-readout-grips .is-past .vb-readout-knob {
-  stroke-dasharray: 3 2.5;
+/* Waiting at the edge for a value past the window: there, but not at a value. */
+.visual-block-stage .vb-readout-grips .is-past .vb-readout-knob,
+.visual-block-stage .vb-readout-grips .is-past .vb-readout-arrow {
+  opacity: 0.45;
 }
 /* The line itself is taken by a mouse only (plotReadoutLayer.ts). */
 .vb-readout-grips .vb-readout-line {

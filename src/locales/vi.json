@@ -4176,6 +4176,7 @@
   "The site your account and key were made on. Each region has its own keys.": "Trang nơi bạn tạo tài khoản và khóa API. Mỗi khu vực dùng khóa riêng.",
   "The size of {{model}} is unknown, so these three are left out.": "Không rõ kích thước của {{model}}, nên ba loại này bị bỏ qua.",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "Không rõ kích thước của {{model}}. Nếu bật mục này, cả ba loại sẽ bị bỏ qua.",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "Hệ số góc cho biết y thay đổi bao nhiêu khi x tăng 1, dọc theo tiếp tuyến.",
   "The source is no longer staged.": "Nguồn không còn trong vùng đệm.",
   "The stopped run is still stopping; try again in a moment": "Tiến trình đã yêu cầu dừng vẫn đang kết thúc; hãy thử lại sau một lát",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "Giáo viên cần micrô của bạn để nghe bạn nói. Hãy cho phép trong cài đặt trang web của trang này, rồi chia sẻ lại.",

@@ -4176,6 +4176,7 @@
   "The site your account and key were made on. Each region has its own keys.": "アカウントとキーを作成したサイトです。キーはリージョンごとに別です。",
   "The size of {{model}} is unknown, so these three are left out.": "{{model}} のサイズは不明なため、この3つは省かれます。",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "{{model}} のサイズは不明です。これをオンにすると、この3つは省かれます。",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "傾きは、接線に沿って x が 1 増えるときの y の変化量です。",
   "The source is no longer staged.": "このソースはすでに待機状態ではなくなっています。",
   "The stopped run is still stopping; try again in a moment": "中止した処理がまだ完全に停止していません。しばらくしてからもう一度お試しください",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "先生が音声を聞くにはマイクが必要です。このページのサイト設定で許可してから、もう一度共有してください。",

@@ -4432,6 +4432,7 @@
   "The site your account and key were made on. Each region has its own keys.": "वह साइट जहाँ आपका खाता और कुंजी बनी थी। हर क्षेत्र की अपनी कुंजियाँ होती हैं।",
   "The size of {{model}} is unknown, so these three are left out.": "{{model}} का आकार पता नहीं है, इसलिए ये तीनों छोड़े जाते हैं।",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "{{model}} का आकार पता नहीं है। इसे चालू करने पर ये तीनों छोड़ दिए जाएँगे।",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "ढलान बताती है कि स्पर्शरेखा पर x के 1 बढ़ने से y कितना बदलता है।",
   "The source is no longer staged.": "स्रोत अब स्टेज में नहीं है।",
   "The stopped run is still stopping; try again in a moment": "रोका गया रन अभी रुक ही रहा है; थोड़ी देर में फिर कोशिश करें",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "शिक्षक को आपकी आवाज़ सुनने के लिए माइक्रोफ़ोन चाहिए। इस पेज की साइट सेटिंग्स में इसकी अनुमति दें, फिर दोबारा साझा करें।",

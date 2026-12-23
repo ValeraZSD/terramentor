@@ -4944,6 +4944,7 @@
   "The site your account and key were made on. Each region has its own keys.": "Strona, na której utworzono twoje konto i klucz. Każdy region ma własne klucze.",
   "The size of {{model}} is unknown, so these three are left out.": "Rozmiar {{model}} jest nieznany, więc te trzy są pomijane.",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "Rozmiar {{model}} jest nieznany. Po włączeniu tej opcji te trzy będą pomijane.",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "Nachylenie mówi, o ile zmienia się y, gdy x rośnie o 1, wzdłuż stycznej.",
   "The source is no longer staged.": "Źródło nie jest już przygotowane.",
   "The stopped run is still stopping; try again in a moment": "Zatrzymane uruchomienie jeszcze się zatrzymuje; spróbuj za chwilę",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "Nauczyciel potrzebuje Twojego mikrofonu, aby słyszeć, co mówisz. Zezwól na to w ustawieniach witryny dla tej strony, a potem udostępnij ponownie.",

@@ -4176,6 +4176,7 @@
   "The site your account and key were made on. Each region has its own keys.": "你的账号和密钥所在的站点。每个地域的密钥各不相同。",
   "The size of {{model}} is unknown, so these three are left out.": "{{model}} 的大小未知，所以不制作这三项。",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "{{model}} 的大小未知。开启此项后将不制作这三项。",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "斜率是沿切线 x 每增加 1 时 y 的变化量。",
   "The source is no longer staged.": "该来源已不在暂存区。",
   "The stopped run is still stopping; try again in a moment": "请求停止的运行仍在停止中，请稍后再试",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "老师需要使用你的麦克风才能听到你说话。请在此页面的网站设置中允许，然后重新共享。",

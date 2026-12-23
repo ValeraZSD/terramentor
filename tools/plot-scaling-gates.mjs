@@ -43,7 +43,7 @@ const { planLogScales, applyLogScales } = await load('vegaScales');
 const { functionPlotParts } = await load('functionPlotModule');
 const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
 const { formulaTex } = await load('plotFormula');
-const { valueAt, xsAt, slopeAt, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, keyCurves } = await load('plotReadouts');
+const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves } = await load('plotReadouts');
 const { niceStep, stepFrom, dragValue, startX, startY, startSpan, dipsBelow, asksLevel } = await load('plotReadoutSteps');
 const { isQuestionSurface } = await load('registry');
 rmSync(scratch, { recursive: true, force: true });
@@ -439,6 +439,14 @@ section('plot — a typed number is answered on every curve');
     check('|x| has no slope at its corner, and one beside it', slopeAt({ fn: 'abs(x)' }, 0, evaluate) === null && near(slopeAt({ fn: 'abs(x)' }, 1, evaluate), 1, 1e-7));
     check('1/x has no slope at its pole', slopeAt({ fn: '1/x' }, 0, evaluate) === null);
     check('a steep smooth curve is not a corner (e^(5x) at 2)', near(slopeAt({ fn: 'exp(5*x)' }, 2, evaluate), 5 * Math.exp(10), 1e-6));
+    const level = [['x^2-2*x', 1], ['x^3-3*x', 1], ['x^3-3*x', -1], ['sin(x)', Math.PI / 2], ['1000*cos(x)', Math.PI], ['x^3', 0], ['x^2-4*x+4', 2]].map(([fn, x]) => slopeAt({ fn }, x, evaluate));
+    check('the slope at a turn is 0, not what rounding left of it', level.every(s => s === 0), level.join());
+    const small = [['1e-12*x', 3, 1e-12], ['2^x', -40, 2 ** -40 * Math.LN2], ['x^3', 1e-5, 3e-10]].map(([fn, x, want]) => [slopeAt({ fn }, x, evaluate), want]);
+    check('...and a real slope of 10⁻¹² is still one', small.every(([s, want]) => near(s, want, 0.03 * want)), small.join(' | '));
+    const off = [['x^2-2*x', 1 + 1.05e-8], ['sin(x)', Math.PI / 2 - 1.05e-8], ['x^3-3*x', -1 + 2e-8], ['2^x-x', Math.log2(1 / Math.LN2) + 1e-8]].map(([fn, x]) => slopeAt({ fn }, onTurn([{ fn }], x, 6, evaluate), evaluate, 6));
+    check('a line dragged onto a turn stands on it: slope 0, not 10⁻⁸', off.every(s => s === 0), off.join());
+    check('...and one dragged anywhere else stays where it was put', onTurn([{ fn: 'x^2-2*x' }, { fn: '2*x+1' }], 1.01, 6, evaluate) === 1.01);
+    check('a wave of 440 Hz drawn over 5 ms has its slope', near(slopeAt({ fn: 'sin(2*PI*440*x)' }, 0.001, evaluate, 0.005), 880 * Math.PI * Math.cos(0.88 * Math.PI), 0.01), String(slopeAt({ fn: 'sin(2*PI*440*x)' }, 0.001, evaluate, 0.005)));
     // area
     check('area under x² from 0 to 3 is 9', near(areaBetween({ fn: 'x^2' }, 0, 3, evaluate), 9));
     check('…from 3 to 0 it is −9', near(areaBetween({ fn: 'x^2' }, 3, 0, evaluate), -9));
@@ -489,6 +497,11 @@ section('plot — a typed number is answered on every curve');
         measureValue(8 * Math.LN2, dot) === '5.545' && measureValue(7 / Math.LN2, dot) === '10.1' && measureValue(0.00012345, dot) === '0.0001235', measureValue(0.00012345, dot));
     check('…and one past ten decimals as a power of ten, never 0: a slope of 10⁻¹² is 1 × 10⁻¹²',
         measureValue(1e-12, dot) === '1 × 10⁻¹²' && measureValue(-2.5e-9, dot) === '−2.5 × 10⁻⁹', `${measureValue(1e-12, dot)} | ${measureValue(-2.5e-9, dot)}`);
+    const says = (v, text, noise) => wholeValue(v, text, noise);
+    check('= before a value written whole, below zero and as a power of ten too: 8, −3, −0.5, 2 × 10⁻⁹',
+        says(8, '8') && says(-3, '−3') && says(-0.5, '−0.5') && says(2e-9, '2 × 10⁻⁹') && says(-2.5e-10, '−2.5 × 10⁻¹⁰') && says(1e-10, '0', 6e-9));
+    check('...and ≈ before a rounded one, however small: 3.322, −7.333, 0.0001235, and 0.004 written 0 on an axis of a million',
+        !says(Math.log2(10), '3.322') && !says(-22 / 3, '−7.333') && !says(0.000123456, '0.0001235') && !says(1.23456e-9, '1.23 × 10⁻⁹') && !says(0.004, '0', 1e-3));
     // "every x" is said only where it holds past the window
     const rootPan = xsAt({ fn: 'sqrt(x)' }, 0, [-1, 0], evaluate);
     check('√x panned to [−1, 0] reaches 0 at 0 only, not "every x" (undefined is not on the level)', !rootPan.every && rootPan.xs.length === 1 && Math.abs(rootPan.xs[0]) < 1e-9 && !rootPan.outside, JSON.stringify(rootPan));
@@ -531,8 +544,10 @@ section('plot — the values asked about before anything is typed, and how they 
     check('no number for an area whose climb a logarithm bends: 1/(x ln x) from 0', near0.every(v => v === null), near0.join());
     const roots = [[0.5, 2], [0.9, 10]].map(([p, want]) => [areaBetween({ fn: `x^(-${p})` }, 0, 1, evaluate), want]);
     check('...while a true power still has its area: x^-0.5 is 2 and x^-0.9 is 10 from 0 to 1', roots.every(([v, want]) => v !== null && Math.abs(v - want) < 0.01), roots.join(' | '));
-    const onPole = [['tan(x)', 0, Math.PI / 2], ['1/cos(x)^2', 0, Math.PI / 2], ['tan(x)', -Math.PI / 2, 0]].map(([fn, a, b]) => areaBetween({ fn }, a, b, evaluate));
-    check('no number up to a pole that rounding lands beside: tan x and 1/cos² x to π/2', onPole.every(v => v === null), onPole.join());
+    const onPole = [['tan(x)', 0, Math.PI / 2], ['1/cos(x)^2', 0, Math.PI / 2], ['tan(x)', -Math.PI / 2, 0], ['tan(PI/2-x)', 0, 1], ['1/sin(x+PI)', 0, 1]].map(([fn, a, b]) => areaBetween({ fn }, a, b, evaluate));
+    const wave = areaUnder({ fn: 'sin(x)' }, -Math.PI, Math.PI, evaluate);
+    check('the integral of sin x from −π to π is 0, its area 4', wave.integral === 0 && Math.abs(wave.area - 4) < 1e-6, JSON.stringify(wave));
+    check('no number up to a pole that rounding lands beside: tan x and 1/cos² x to π/2, cot x from 0', onPole.every(v => v === null), onPole.join());
     const beside = areaBetween({ fn: '1/x' }, 1e-12, 1, evaluate), quarter = areaBetween({ fn: 'tan(x)' }, 0, 1.5, evaluate);
     check('...but one that only starts near it has its area: 1/x from 10⁻¹² is 27.63, tan x to 1.5 is 2.649', Math.abs(beside - 27.631) < 0.01 && Math.abs(quarter + Math.log(Math.cos(1.5))) < 1e-6, `${beside} ${quarter}`);
     check('a level line is on its own level through rounding: 0.1*3 at 0.3', xsAt({ fn: '0.1*3' }, 0.3, [-1, 5], evaluate).every);

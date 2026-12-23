@@ -4432,6 +4432,7 @@
   "The site your account and key were made on. Each region has its own keys.": "Hesabınızın ve anahtarınızın oluşturulduğu site. Her bölgenin kendi anahtarları vardır.",
   "The size of {{model}} is unknown, so these three are left out.": "{{model}} modelinin boyutu bilinmiyor, bu yüzden bu üçü atlanıyor.",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "{{model}} modelinin boyutu bilinmiyor. Bunu açarsanız üçü de atlanır.",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "Eğim, teğet boyunca x 1 arttığında y’nin ne kadar değiştiğidir.",
   "The source is no longer staged.": "Kaynak artık hazır değil.",
   "The stopped run is still stopping; try again in a moment": "Durdurulan çalıştırma hâlâ durduruluyor; biraz sonra tekrar deneyin",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "Öğretmenin sizi duyabilmesi için mikrofonunuza ihtiyacı var. Bu sayfanın site ayarlarından izin verin, sonra yeniden paylaşın.",

@@ -4176,6 +4176,7 @@
   "The site your account and key were made on. Each region has its own keys.": "เว็บไซต์ที่สร้างบัญชีและคีย์ของคุณ แต่ละภูมิภาคมีคีย์ของตัวเอง",
   "The size of {{model}} is unknown, so these three are left out.": "ไม่ทราบขนาดของ {{model}} จึงไม่ใช้สามอย่างนี้",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "ไม่ทราบขนาดของ {{model}} หากเปิดตัวเลือกนี้ จะไม่ใช้ทั้งสามอย่าง",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "ความชันคือค่าที่ y เปลี่ยนไปเมื่อ x เพิ่มขึ้น 1 ตามแนวเส้นสัมผัส",
   "The source is no longer staged.": "แหล่งข้อมูลไม่ได้พักไว้แล้ว",
   "The stopped run is still stopping; try again in a moment": "การรันที่หยุดไว้ยังกำลังหยุดอยู่ ลองอีกครั้งในอีกสักครู่",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "ครูต้องใช้ไมโครโฟนเพื่อฟังเสียงของคุณ อนุญาตได้ในการตั้งค่าเว็บไซต์ของหน้านี้ แล้วแชร์อีกครั้ง",

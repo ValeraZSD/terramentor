@@ -30,7 +30,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import type { Domain, PlotEvaluator } from './plotDomain';
 import { formulaTex } from './plotFormula';
-import { areaUnder, coordinateValue, measureValue, readTyped, slopeAt, valueAt, xsAt, type LevelHits, type ReadoutCurve } from './plotReadouts';
+import { areaUnder, coordinateValue, measureValue, onTurn, readTyped, slopeAt, valueAt, wholeValue, xsAt, type LevelHits, type ReadoutCurve } from './plotReadouts';
 import { asksLevel, dipsBelow, startSpan, startX, startY, stepFrom, type PlotWindow } from './plotReadoutSteps';
 
 /** A value the panel asks about, by its box. */
@@ -203,11 +203,10 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
 
     // A rounded answer says so (≈), a whole one does not: 2³ = 8, log₂10 ≈ 3.322.
     const plain = (v: number, decimals: number) => v.toFixed(decimals);
-    const sign = (v: number, written: string, scale: number) => (Math.abs(Number(written) - v) <= 1e-7 * Math.max(Math.abs(v), scale) ? '=' : '≈');
-    const xSign = (v: number) => sign(v, coordinateValue(v, xSpan, plain, view.xLog), view.xLog ? 0 : xSpan);
-    const ySign = (v: number) => sign(v, coordinateValue(v, ySpan, plain, view.yLog), view.yLog ? 0 : ySpan);
+    const xSign = (v: number) => (wholeValue(v, coordinateValue(v, xSpan, plain, view.xLog), view.xLog ? 0 : 1e-9 * xSpan) ? '=' : '≈');
+    const ySign = (v: number) => (wholeValue(v, coordinateValue(v, ySpan, plain, view.yLog), view.yLog ? 0 : 1e-9 * ySpan) ? '=' : '≈');
     const about = <span className="font-normal text-muted">≈{'\u00a0'}</span>;
-    const measured = (v: number) => <>{sign(v, measureValue(v, plain), 1) === '≈' && about}{measureValue(v, format)}</>;
+    const measured = (v: number) => <>{!wholeValue(v, measureValue(v, plain)) && about}{measureValue(v, format)}</>;
     /** "x ≈" before an answer: a bare 3.322 beside "y = 2ˣ" read as the curve's own value. */
     const lead = (name: string, is: string) => <span className="whitespace-nowrap font-normal text-muted"><Var>{name}</Var> {is}{'\u00a0'}</span>;
 
@@ -272,9 +271,13 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
         const field = stepped.current, table = rootRef.current?.querySelector('table');
         if (!field || !table) return;
         stepped.current = null;
-        const answers = [...table.querySelectorAll('td[data-ask]')].map(c => c.textContent?.trim()).filter(Boolean).join('; ');
-        setHeard(`${field === 'y' ? 'y' : 'x'} = ${asked.boxes[field]?.text ?? ''}: ${answers}`);
-    }, [asked]);
+        const answers = [...table.querySelectorAll('tbody tr')].map((row, i) => {
+            const said = [...row.querySelectorAll('td[data-ask]')].map(c => c.textContent?.trim()).filter(Boolean).join(', ');
+            return curves.length > 1 && curves[i] ? `${curves[i].name ?? `y = ${curves[i].fn}`}, ${said}` : said;
+        }).join('; ');
+        const box = field === 'from' ? t('Area from x =') : field === 'to' ? t('Area to x =') : `${field} =`;
+        setHeard(`${box} ${asked.boxes[field]?.text ?? ''}: ${answers}`);
+    }, [asked, curves, t]);
     const step = (field: ReadoutField, dir: 1 | -1) => {
         const v = read(field);
         // Nothing to step from: back to the value the question starts with.
@@ -298,7 +301,8 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     dragged.current = {
         start: field => { beforeDrag.current = asked.boxes[field]; },
         // A drag taken back leaves the box as it was typed: "pi/2", not 1.571.
-        to: (field, v) => (v === null ? beforeDrag.current && setBox(field, beforeDrag.current) : setValue(field, v)),
+        to: (field, v) => (v === null ? beforeDrag.current && setBox(field, beforeDrag.current)
+            : setValue(field, question === 'slope' ? onTurn(curves.map(c => c.datum), v, spanOf(view.x), evaluate) : v)),
     };
     useEffect(() => {
         controller.onDrag((field, v) => dragged.current.to(field, v), field => dragged.current.start(field));
@@ -314,7 +318,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
 
     const rows = useMemo(() => curves.map(c => ({
         y: askX ? valueAt(c.datum, x as number, evaluate) : null,
-        slope: askX && question === 'slope' ? slopeAt(c.datum, x as number, evaluate) : null,
+        slope: askX && question === 'slope' ? slopeAt(c.datum, x as number, evaluate, view.xLog ? undefined : view.x[1] - view.x[0]) : null,
         hits: askY ? xsAt(c.datum, y as number, view.x, evaluate, { xLog: view.xLog }) : null,
         lookedIn: view.x,
         area: askArea ? areaUnder(c.datum, from as number, to as number, evaluate) : null,
@@ -546,6 +550,9 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                             ))}
                         </tbody>
                     </table>
+                    {question === 'slope' && (
+                        <p className="mt-1 text-sm text-muted">{t('The slope is how much y changes for each 1 that x grows, along the tangent.')}</p>
+                    )}
                     {question === 'area' && (
                         <p className="mt-1 text-sm text-muted">
                             {below ? t('Parts below the x-axis count as negative in the integral and as positive in the area.') : `${t('The area lies between each curve and the x-axis.')}${apart ? '' : ` ${t('Here the integral is the same, as no part is below the x-axis.')}`}`}

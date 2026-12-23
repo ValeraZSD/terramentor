@@ -4176,6 +4176,7 @@
   "The site your account and key were made on. Each region has its own keys.": "Situs tempat akun dan kunci Anda dibuat. Setiap wilayah memiliki kuncinya sendiri.",
   "The size of {{model}} is unknown, so these three are left out.": "Ukuran {{model}} tidak diketahui, jadi ketiganya dilewati.",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "Ukuran {{model}} tidak diketahui. Jika ini diaktifkan, ketiganya akan dilewati.",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "Gradien adalah besarnya perubahan y setiap x bertambah 1, sepanjang garis singgung.",
   "The source is no longer staged.": "Sumber tidak lagi disiapkan.",
   "The stopped run is still stopping; try again in a moment": "Proses yang dihentikan belum selesai berhenti; coba lagi sebentar lagi",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "Guru memerlukan mikrofon Anda untuk mendengar. Izinkan di pengaturan situs halaman ini, lalu bagikan lagi.",

@@ -4944,6 +4944,7 @@
   "The site your account and key were made on. Each region has its own keys.": "Сайт, на якому створено ваш обліковий запис і ключ. У кожного регіону свої ключі.",
   "The size of {{model}} is unknown, so these three are left out.": "Розмір моделі {{model}} невідомий, тому ці три не використовуються.",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "Розмір моделі {{model}} невідомий. Якщо ввімкнути це, усі три не використовуватимуться.",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "Нахил показує, на скільки змінюється y, коли x зростає на 1, уздовж дотичної.",
   "The source is no longer staged.": "Джерела вже немає серед підготовлених.",
   "The stopped run is still stopping; try again in a moment": "Зупинений запуск ще зупиняється; спробуйте ще раз за мить",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "Вчителю потрібен ваш мікрофон, щоб чути вас. Дозвольте його в налаштуваннях сайту для цієї сторінки, потім поділіться знову.",

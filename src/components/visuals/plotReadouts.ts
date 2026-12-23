@@ -172,7 +172,7 @@ export function xsAt(datum: Datum, level: number, window: Domain, evaluate: Plot
  * The slope of the curve at x (dy/dx), or null where it has none: a gap, a
  * pole, or a corner such as |x| at 0, whose two sides disagree.
  */
-export function slopeAt(datum: Datum, x: number, evaluate: PlotEvaluator): number | null {
+export function slopeAt(datum: Datum, x: number, evaluate: PlotEvaluator, span = Infinity): number | null {
     const f = (t: number) => valueAt(datum, t, evaluate);
     const y = f(x);
     if (y === null) return null;
@@ -180,7 +180,8 @@ export function slopeAt(datum: Datum, x: number, evaluate: PlotEvaluator): numbe
         const a = f(x + h), b = f(x - h);
         return a === null || b === null ? null : (a - b) / (2 * h);
     };
-    const h = 1e-4 * Math.max(1, Math.abs(x));
+    // Never a step wider than the window's own detail: sin(880πx) over 5 ms.
+    const h = 1e-4 * Math.min(Math.max(1, Math.abs(x)), span);
     const d1 = central(h), d2 = central(h / 2);
     if (d1 === null || d2 === null) return null;
     // Richardson: the h² error of the central difference cancels.
@@ -198,7 +199,37 @@ export function slopeAt(datum: Datum, x: number, evaluate: PlotEvaluator): numbe
     // centred estimates keep growing as the step shrinks. On a smooth curve
     // they agree to about h²·f‴.
     if (Math.abs(d2 - d1) > 1e-3 * Math.max(1, Math.abs(d))) return null;
+    // At a turn the estimate is only what rounding left (x² − 2x at 1 gave
+    // 1.85 × 10⁻¹³). Noise changes with the step it is measured by; a real
+    // slope, however small, does not.
+    if (d !== 0 && Math.abs(d) <= 1e-9 * Math.max(1, Math.abs(y))) {
+        const again = [[0.83, 0.37], [0.61, 0.29]].map(([p, q]) => {
+            const a = central(h * p), b = central(h * q);
+            return a === null || b === null ? NaN : (p * p * b - q * q * a) / (p * p - q * q);
+        });
+        if (again.some(v => !(Math.abs(v - d) <= 0.02 * Math.abs(d)))) return 0;
+    }
     return Number.isFinite(d) ? d : null;
+}
+
+/**
+ * A line dragged onto a named turn stands within about 10⁻⁸ of it, and there
+ * the slope is 10⁻⁸ and not the 0 the learner brought it there to see. The
+ * turn itself, when a curve has one that close; `x` as it is when not.
+ */
+export function onTurn(data: Datum[], x: number, span: number, evaluate: PlotEvaluator): number {
+    for (const datum of data) {
+        const at = slopeAt(datum, x, evaluate, span);
+        if (!at) continue;
+        const e = 1e-4 * Math.min(Math.max(1, Math.abs(x)), span);
+        const a = slopeAt(datum, x + e, evaluate, span), b = slopeAt(datum, x - e, evaluate, span);
+        if (a === null || b === null || a === b) continue;
+        const step = at * 2 * e / (a - b);
+        if (Math.abs(step) > 1e-6 * span) continue;
+        const next = slopeAt(datum, x - step, evaluate, span);
+        if (next !== null && Math.abs(next) < Math.abs(at)) return x - step;
+    }
+    return x;
 }
 
 /** The evaluations an area may spend before it is called unbounded (a pole in the interval). */
@@ -252,7 +283,7 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
             const y1 = valueAt(datum, end + inward * nudge, evaluate), y2 = valueAt(datum, end + inward * nudge * 100, evaluate);
             if (!y1 || !y2 || !(Math.abs(y) > Math.abs(y1))) continue;
             const power = Math.log10(Math.abs(y1 / y2)) / 2;
-            if (power > 0.99 && nudge * Math.abs(y1 / y) ** (1 / power) <= 4 * Number.EPSILON * Math.abs(end)) return null;
+            if (power > 0.99 && nudge * Math.abs(y1 / y) ** (1 / power) <= 4 * Number.EPSILON * Math.max(1, Math.abs(end))) return null;
             continue;
         }
         if (y === 0) continue;
@@ -321,7 +352,8 @@ export function areaUnder(datum: Datum, a: number, b: number, evaluate: PlotEval
         if (piece === null) return null;
         area += Math.abs(piece);
     }
-    return { area, integral };
+    // The two halves of sin x from −π to π leave 10⁻¹⁷ of rounding, not an integral.
+    return { area, integral: Math.abs(integral) <= 1e-10 * area ? 0 : integral };
 }
 
 /**
@@ -401,6 +433,17 @@ function numbersRead(text: string): string | null {
         i += m[0].length;
     }
     return out;
+}
+
+/**
+ * Whether the text written for a value is all of it (= before it) or a
+ * rounding (≈). `noise` is how far the value itself may be off, for one
+ * found by a search: a share of the axis it was searched along.
+ */
+export function wholeValue(v: number, written: string, noise = 0): boolean {
+    const [m, power] = written.replace('−', '-').split(' × 10');
+    const e = power ? Number([...power].map(c => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).map(i => (i === 0 ? '-' : i - 1)).join('')) : 0;
+    return Math.abs(Number(`${m}e${e}`) - v) <= 1e-7 * Math.abs(v) + noise;
 }
 
 /** A coordinate at the precision its axis reads to, never under two decimals, as a named point keeps. */

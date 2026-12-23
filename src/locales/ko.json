@@ -4176,6 +4176,7 @@
   "The site your account and key were made on. Each region has its own keys.": "계정과 키를 만든 사이트예요. 리전마다 키가 따로 있어요.",
   "The size of {{model}} is unknown, so these three are left out.": "{{model}}의 크기를 알 수 없어 이 세 가지는 빠져요.",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "{{model}}의 크기를 알 수 없어요. 이 설정을 켜면 세 가지가 빠져요.",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "기울기는 접선을 따라 x가 1 늘 때 y가 변하는 양입니다.",
   "The source is no longer staged.": "그 자료는 더 이상 준비된 상태가 아니에요.",
   "The stopped run is still stopping; try again in a moment": "중지된 작업이 아직 중지되는 중이에요. 잠시 후 다시 시도해 주세요",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "선생님이 목소리를 들으려면 마이크가 필요해요. 이 페이지의 사이트 설정에서 허용한 다음 다시 공유하세요.",

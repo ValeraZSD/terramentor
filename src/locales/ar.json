@@ -5456,6 +5456,7 @@
   "The site your account and key were made on. Each region has its own keys.": "الموقع الذي أنشئ عليه حسابك ومفتاحك. لكل منطقة مفاتيحها الخاصة.",
   "The size of {{model}} is unknown, so these three are left out.": "حجم النموذج {{model}} غير معروف، لذلك هذه الثلاثة مستبعدة.",
   "The size of {{model}} is unknown. Turning this on leaves the three out.": "حجم النموذج {{model}} غير معروف. تشغيل هذا الخيار يستبعد الثلاثة.",
+  "The slope is how much y changes for each 1 that x grows, along the tangent.": "الميل هو مقدار تغيّر y كلما زاد x بمقدار 1، على امتداد المماس.",
   "The source is no longer staged.": "لم يعد المصدر مجهزا.",
   "The stopped run is still stopping; try again in a moment": "لا يزال التشغيل الذي تم إيقافه قيد الإيقاف؛ يرجى إعادة المحاولة بعد قليل",
   "The teacher needs your microphone to hear you. Allow it in this page's site settings, then share again.": "يحتاج المعلم إلى الميكروفون ليسمع. يرجى السماح به من إعدادات الموقع لهذه الصفحة، ثم إعادة المشاركة.",
