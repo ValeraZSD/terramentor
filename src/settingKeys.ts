@@ -16,7 +16,7 @@ export const CLIENT_SETTING_KEYS = [
     'read_aloud', 'speech_rate', 'card_audio_autoplay', 'confirm_answers', 'larger_ui',
     'sidebarWidth', 'detailPanelWidth',
     'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'phone_nav_icons_only',
-    'welcome_done', 'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
+    'welcome_done', 'about_you_ask', 'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
     // What is taught, scheduled and measured
     'user_profile', 'remember_offers', 'mastery_gate_mode', 'mastery_threshold', 'mastery_check_pass', 'mastery_check_size', 'decay_days',
     'feed_focus_total', 'feed_focus_per_project', 'feed_due_per_day', 'feed_new_per_project', 'feed_recall_per_batch', 'feed_max_parts',

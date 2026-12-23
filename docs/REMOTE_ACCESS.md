@@ -208,9 +208,9 @@ the page on the computer.
 
 ## What this does not change
 
-- Your data does not move. There is no sync, no account and no copy anywhere; the
-  phone is a window onto the computer, and when the computer is off there is
-  nothing to look at.
+- Your data does not move. Pairing a phone needs no Terramentor account and syncs
+  nothing; the phone is a window onto the computer, and when the computer is off
+  there is nothing to look at.
 - Nothing new is sent outbound. Tailscale carries your own traffic between your
   own devices; `SECURITY.md` lists everything the app itself ever calls.
 - Turning it off is one command (`tailscale serve reset`) and the app is back
