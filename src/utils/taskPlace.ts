@@ -117,7 +117,10 @@ export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
 
 /** Settings' own tab hashes (see SETTINGS_SECTIONS in settings/sections.ts). */
 const SETTINGS_AI = '/settings#ai';
-const SETTINGS_LEARNING = '/settings#learning';
+/** The background jobs' own page inside AI & Models. */
+const SETTINGS_JOBS = '/settings#jobs';
+/** Every task Settings → Learning starts is a fit, and those are on this page. */
+const SETTINGS_LEARNING = '/settings#tuning';
 
 /**
  * A visual block's reading surface (the `surface` prop `Markdown` carries for
@@ -183,6 +186,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
         case 'settings':
             if (origin.detail === 'learning') return { go: 'route', route: SETTINGS_LEARNING, openKey: k("Open Settings → Learning") };
             if (origin.detail === 'data') return { go: 'route', route: '/settings#library', openKey: k("Open Settings → Library & about") };
+            if (origin.detail === 'ai') return { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
             return { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
         case 'atlas':
             return { go: 'route', route: '/atlas', openKey: k("Open the atlas") };
@@ -195,7 +199,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
                     return { go: 'route', route: '/', openKey: k("Open the home feed") };
                 case 'index_document':
                 case 'recover_pdf':
-                    return topic ?? project ?? { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
+                    return topic ?? project ?? { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
                 case 'name_regions':
                     return { go: 'route', route: '/atlas', openKey: k("Open the atlas") };
                 case 'search_words':
@@ -205,7 +209,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
                     return project;
                 case 'index_topics':
                 case 'describe_media':
-                    return { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
+                    return { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
                 default:
                     return null;
             }
@@ -322,7 +326,7 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
         case 'embed':
         case 'recover':
         case 'media_describe':
-            return { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
+            return { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
 
         // Each course's words are in its Edit dialog; a short course is a card
         // on the Courses page like any other.

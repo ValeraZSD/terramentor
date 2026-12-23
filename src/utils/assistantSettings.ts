@@ -195,7 +195,7 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
         const hex = named ?? (/^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : null);
         if (!hex) return null;
         const pretty = named ? value.toLowerCase().replace(/^./, c => c.toUpperCase()) : hex;
-        return { key: 'theme_tint', value: hex, label: i18n.t("Page colour → {{name}}", { name: pretty }) };
+        return { key: 'theme_tint', value: hex, label: i18n.t("Background colour → {{name}}", { name: pretty }) };
     }
 
     if (key === 'accent_color' || key === 'accent') {
