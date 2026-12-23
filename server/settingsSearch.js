@@ -11,6 +11,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { extractWords, findMatchRanges, prepareFields, rankPrepared } from './search.js';
+import { settingRefused } from './extension.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingHref } from './settingsIndex.js';
 
 /** @typedef {import('./settingsIndex.js').SettingsIndexEntry} SettingsIndexEntry */
@@ -187,7 +188,10 @@ export function searchSettings(query, { lang = 'en', limit = 6, desktop = proces
     if (!q) return [];
     const base = baseLanguage(lang);
     const table = tableOf(base);
-    let { hits, whole } = rankIn(q, preparedIn(base, desktop, phone));
+    // What the server refuses is asked now, not kept with the prepared fields.
+    const offered = new Set(offeredEntries({ desktop, phone, refused: settingRefused }));
+    const rowsIn = (language) => preparedIn(language, desktop, phone).filter(row => offered.has(row.item));
+    let { hits, whole } = rankIn(q, rowsIn(base));
     // A query in another language than the app's ("шрифт" with English set)
     // is matched in the language that finds it best; the results still read
     // in the app's language. A near miss here does not stop that: "motyw" is
@@ -196,7 +200,8 @@ export function searchSettings(query, { lang = 'en', limit = 6, desktop = proces
     let found = table;
     if (!whole && (q.length >= 3 || NO_SPACES.test(q))) {
         for (const other of otherLanguages(base)) {
-            const these = shortWordsWhole(q, rankIn(q, preparedIn(other, desktop, phone)), preparedIn(other, desktop, phone));
+            const rows = rowsIn(other);
+            const these = shortWordsWhole(q, rankIn(q, rows), rows);
             if (!these.hits.length) continue;
             const better = these.whole !== whole ? these.whole : (these.hits[0].score > (hits[0]?.score ?? 0));
             if (better) { ({ hits, whole } = these); found = tableOf(other); }
