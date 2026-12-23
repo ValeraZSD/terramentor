@@ -158,7 +158,8 @@ const renderVega: VisualRenderer = async (el, code, ctx) => {
         );
     }
 
-    spec.$schema ??= 'https://vega.github.io/schema/vega-lite/v6.json';
+    // Always this one: the chart's own is dropped (see sanitizeVega.ts).
+    spec.$schema = 'https://vega.github.io/schema/vega-lite/v6.json';
 
     // The title is drawn as clipped SVG text; render it as wrapping HTML above
     // the chart instead (see chartTitle.ts).

@@ -206,7 +206,7 @@ const SURFACES = {
         'page (slate-100)': ['100'],
         'card (white)': ['white'],
         'panel (slate-50: bulk, pace, schedule)': ['white', '50'],
-        'accent card on a card (chapter end)': ['white', 'accent/5'],
+        'accent tint on a card': ['white', 'accent/5'],
         'accent card on the page': ['100', 'accent/5'],
         'accent/10 on a card': ['white', 'accent/10'],
     },

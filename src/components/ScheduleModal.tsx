@@ -481,7 +481,7 @@ export default function ScheduleModal() {
                     </section>
                 </div>
 
-                <div className="shrink-0 px-6 py-4 bg-raised border-t border-line flex items-center justify-end gap-3">
+                <div className="shrink-0 px-6 py-4 bg-raised border-t border-line flex items-center justify-end gap-3 max-sm:[&>button:only-child]:w-full">
                     <Button variant="primary" onClick={save} disabled={!canSave} busy={busy === 'save'}>
                         {t("Save")}
                     </Button>
