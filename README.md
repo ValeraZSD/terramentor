@@ -198,9 +198,9 @@ flashcards, lessons and visuals, and the assistant, take a connected model.
 ## Your data
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
-media. Nothing reports back to this project. If you turn on sync, the server you connect to keeps
-a copy of your library, and whoever runs that server can read it. Apart from that, what leaves
-the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
+media. Without sync, nothing reports back to this project. If you turn sync on, the server you
+connect to keeps a copy of your library and can read it: `learn.terramentor.com`, which this
+project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer

@@ -161,9 +161,10 @@ other limits.
     browser on Windows arrives through a relay that runs as root, which is accepted too.
     While connected, the server receives the library's changes (courses, cards, notes, answers,
     progress and the library's own settings, your About you text among them) and the stored files
-    they use, all of which it can read. Chats with the assistant and your "This is wrong" reports
-    are not sent. The server sends back the changes and files made on your other devices, plus
-    the account label and storage used shown on the Sync screen. The key and the address live in
+    they use, what is still in Recently deleted included, and it can read all of it. Chats with
+    the assistant are not sent, nor are your "This is wrong" reports, though the marks they left
+    on questions and lessons are. The server sends back the changes and files made on your other
+    devices, plus the account label and storage used shown on the Sync screen. The key and the address live in
     the credentials file (`server/secrets.js`), never in the library, and go only to that
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not

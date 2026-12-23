@@ -180,7 +180,7 @@ if (bundle) {
         check('it is named "Sync with my account"', /Sync with my account/.test(s.text()));
         check('it is marked early access', /Early access/.test(s.text()));
         check('it says where the library goes', s.text().includes(`Your library online at ${HOST}`), s.text());
-        check('it says who can read it there', s.text().includes(`Whoever runs ${HOST} can read the library you sync`), s.text());
+        check('it says who can read it there', s.text().includes(`We run ${HOST} and can read the library you sync`), s.text());
         check('it says a backup comes first', /a backup of this library is saved on this computer/.test(s.text()));
         // A browser that opened by itself alarmed a reader who was not told it would.
         check('it says turning it on opens the browser', /Turning it on opens your browser, to sign in or create an account\./.test(s.text()), s.text());
