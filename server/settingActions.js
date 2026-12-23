@@ -43,6 +43,8 @@ import {
 export const MAX_CHANGES_PER_TURN = 6;
 /** Other matches `open_setting` names beside the one it opened. */
 const OTHERS = 3;
+/** How many of their search links the tool list names, at most. */
+const LINKS_NAMED = 20;
 
 /** A change in one English line, for the model and for the check. */
 export function changeLine(/** @type {SettingChange} */ change) {
@@ -109,6 +111,16 @@ function recentLine(entry, keys) {
     return recent.length ? `Your last changes here, newest first: ${recent.join('; ')}. To put one back, change it to what it was.` : '';
 }
 
+/** What a request already asked for is met with: a model that asks back leaves the learner to say it twice. */
+const CALL_NOW = 'When they asked for it, call it now and never ask first whether to: an Undo or a press of theirs always follows.';
+
+/** Their search links by name, so that "turn Google off" is known to mean one of them. */
+function linkNames() {
+    const links = listProviders({ kind: 'search_provider' });
+    const named = links.slice(0, LINKS_NAMED).map(p => `${flat(String(p.name || p.label)).slice(0, 24)} (${p.enabled ? 'on' : 'off'})`).join(', ');
+    return links.length > LINKS_NAMED ? `${named} and ${links.length - LINKS_NAMED} more` : named || 'none';
+}
+
 /** How an entry is changed, in the words its level allows. */
 function howLines(/** @type {SettingsIndexEntry} */ entry, guide) {
     if (guide.readOnly) return [`You cannot change this one. ${guide.readOnly} Say why in a few words and give them its button.`];
@@ -121,6 +133,7 @@ function howLines(/** @type {SettingsIndexEntry} */ entry, guide) {
         return [
             `The links, each with the site it opens:\n${links.map(p => `- ${flat(String(p.name || p.label))}: ${p.enabled ? 'on' : 'off'}, ${linkHost(p.urlTemplate)}${p.builtin ? '' : ', added by them'}`).join('\n')}`,
             'How to change it: call add_search_link with a name and the site\'s own search address ({query} where the words go), switch_search_link to turn one on or off, or remove_search_link for one they added. Adding and switching are saved at once when their own words asked for it; removing always waits for their press.',
+            CALL_NOW,
         ];
     }
     const rows = Object.keys(guide.rows ?? {}).map(key => `- ${key} ("${fillKey(guide.rows[key].label, {})}"): now ${inWords(key)}; takes ${takes(key)}`);
@@ -128,7 +141,7 @@ function howLines(/** @type {SettingsIndexEntry} */ entry, guide) {
     return [
         `How to change it: call change_setting with one of these and its new value. ${guide.act === 'apply'
             ? 'It is saved at once when their own words asked for it.'
-            : 'It is only prepared: they see now and after, and press Apply.'}\n${[...rows, ...left].join('\n')}`,
+            : 'It is only prepared: they see now and after, and press Apply.'} ${CALL_NOW}\n${[...rows, ...left].join('\n')}`,
     ];
 }
 
@@ -205,7 +218,7 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
         }
         made.push(change);
         const reason = why || (atOnce ? ' It was not saved at once because their own typed words do not plainly ask for exactly this.' : '');
-        return answer(`NOT CHANGED YET: ${line}. It stands under your answer with "${PRESS[change.what]}" to press.${reason} Say in one short sentence what you prepared, worded so that it is still true after they press; the box says what to press. Never say it is done.`, label, 'waits for their press', { change });
+        return answer(`NOT CHANGED YET: ${line}. It stands under your answer with "${PRESS[change.what]}" to press.${reason} Say in one short sentence what you prepared, beginning with "I prepared" in their language, so that it is still true after they press; the box says what to press. Never say it is done.`, label, 'waits for their press', { change });
     }
 
     const linkTitle = () => settingNames(settingEntry('search-links'), uiLanguage(acceptLanguage)).title;
@@ -331,7 +344,10 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
         name: 'open_setting',
         param: 'setting',
         arg: 'one setting: its id from find_setting, or a few words for it, e.g. "search links", "new cards a day", "web search"',
-        why: 'reading one setting in full: what it does, what changing it changes, what it is set to and how it is changed. Always the first step when they ask to change something about the app (add a search link, more reviews a day, turn something on or off): it brings the tool that makes the change, when there is one',
+        get why() {
+            return 'reading one setting in full: what it does, what changing it changes, what it is set to and how it is changed. Always the first step when they ask to change something about the app (add a search link, more reviews a day, turn something on or off): it brings the tool that makes the change, when there is one. '
+                + `Their search links, the sites that open with a topic filled in, are ${linkNames()}. To turn one of these on or off, or to add or remove a site, open "search links"; your own web search is another setting`;
+        },
         note: (q) => `Reading about the setting “${q}”`,
         // Named here so that a call made before the reading is told where to begin.
         brings: [changeSetting, addLink, switchLink, removeLink].map(t => t.name),

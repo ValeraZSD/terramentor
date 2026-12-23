@@ -426,6 +426,16 @@ const ACTIONS = ['change_setting', 'add_search_link', 'switch_search_link', 'rem
     ok('a turn starts with the readers alone: nothing that changes anything is offered', !t.names().some(n => ACTIONS.includes(n)) && t.names().includes('open_setting'), t.names().join());
     ok('...and a change asked for unread is not a call', parseToolCalls('change_setting: feed_due_per_day = 40\nadd_search_link: X | https://x.example/?q={query}', t.tools).length === 0);
 }
+{
+    const seen = () => turn().tools.find(t => t.name === 'open_setting').why;
+    const now = seen();
+    ok('the model knows their search links by name before it looks anything up', /Google \((on|off)\)/.test(now) && /Wikipedia \((on|off)\)/.test(now) && !/https?:/.test(now), now);
+    const was = getProvider('google').enabled;
+    db.prepare("UPDATE search_providers SET enabled = ? WHERE id = 'google'").run(was ? 0 : 1);
+    ok('...as they stand now', seen().includes(`Google (${was ? 'off' : 'on'})`), seen());
+    db.prepare("UPDATE search_providers SET enabled = ? WHERE id = 'google'").run(was ? 1 : 0);
+    ok('...in both protocols', js(wireTools(turn().tools)).includes('Google ('));
+}
 process.env.TERRAMENTOR_DESKTOP = '1';
 const poor = [];
 const wrongTools = [];
@@ -465,7 +475,7 @@ judged.length = 0;
     const said = await t.run('change_setting: feed_due_per_day = 40');
     const c = t.calls.at(-1);
     ok('what changes scheduling waits for a press, asked for or not', /NOT CHANGED YET/.test(said) && c.change?.state === 'waiting' && c.change.after === '40' && row('feed_due_per_day') === null && judged.length === 0, said);
-    ok('...and the model is told not to say it is done', /never say/i.test(said));
+    ok('...and the model is told not to say it is done', /never say/i.test(said) && /"I prepared"/.test(said));
     ok('the same change twice is one', /ALREADY PREPARED/.test(await t.run('change_setting: feed_due_per_day: 40')) && t.calls.filter(x => x.change).length === 1);
     const bad = await t.run('change_setting: feed_due_per_day = lots');
     ok('a value it does not take is refused with what it takes', /NOT CHANGED/.test(bad) && /from 0 to 500/.test(bad) && !t.calls.at(-1).change, bad);
@@ -507,6 +517,7 @@ for (const [key, value] of [['ai_enabled', 'off'], ['ai_web_search', 'on'], ['ma
 {
     const t = turn(['add PubChem and turn YouTube off']);
     const read1 = await t.run('open_setting: search-links');
+    ok('a request is met with the call, not with a question back', /never ask first/.test(read1) && /never ask first/.test(await turn().run('open_setting: feed-reviews')));
     ok('the links are listed by name, on or off, with the site and not the whole address', /YouTube: on/.test(read1) && /www\.youtube\.com/.test(read1) && !/results\?search_query/.test(read1), read1);
     const said = await t.run('add_search_link: PubChem | https://pubchem.ncbi.nlm.nih.gov/#query={query}');
     ok('a link they asked for by name is added', /^SAVED/.test(said) && getProvider('pubchem')?.enabled === true && t.calls.at(-1).change?.link.url === 'https://pubchem.ncbi.nlm.nih.gov/#query={query}', said);
