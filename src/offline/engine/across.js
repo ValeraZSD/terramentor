@@ -16,13 +16,18 @@ export const NEVER_HERE = {
     '/api/today/activity': reply => ({ ...reply, time: null }),
 };
 
-const header = ({ date }) => ({ date, stats: null, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null });
+const uncounted = header => ({ ...header, stats: null, catchUp: { active: false, overdueLeaves: 0, projects: [] } });
 /** On a phone that holds only some of the courses the learner studies. Null when nothing would be left. */
-export const WITHOUT_THE_REST = {
-    '/api/feed': reply => ({ ...reply, header: header(reply.header) }),
-    '/api/feed/header': header,
+export const WITHOUT_EVERY_COURSE = {
+    '/api/feed': reply => ({ ...reply, header: uncounted(reply.header) }),
+    '/api/feed/header': uncounted,
     '/api/feed/consume': ({ stats: _, ...reply }) => reply,
+    '/api/today/activity': () => null,
+};
+/** On a phone without every course the learner's pace is read from: those done with and put away are part of it (server/pace.js). */
+export const WITHOUT_THE_RECORD = {
+    '/api/feed': reply => ({ ...reply, header: { ...reply.header, deadline: null } }),
+    '/api/feed/header': header => ({ ...header, deadline: null }),
     '/api/projects/:id/pace': ({ workOverTime: _, ...pace }) => ({ ...pace, verdict: null, learnerPace: null, weekSoFar: null, workSoFar: null }),
     '/api/schedule/overview': reply => ({ ...reply, projects: reply.projects.map(p => ({ ...p, verdict: null })) }),
-    '/api/today/activity': () => null,
 };

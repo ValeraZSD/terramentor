@@ -18,6 +18,11 @@ const from = (wasm) => (imports, done) => {
 
 const quoted = (name) => `"${name.replace(/"/g, '""')}"`;
 
+/** Two courses can bring the same row of these: a preference, a comparison between their topics. */
+const SHARED = new Set(['settings', 'topic_comparisons']);
+/** Rows made here are numbered from this on, so that no number of theirs is one of the computer's. */
+const NUMBERED_FROM = 1_000_000_000;
+
 /** Put the copies' rows in. A column this build does not know is left out; one the copy lacks takes its default. */
 function fill(db, copies) {
     const known = new Map();
@@ -27,11 +32,16 @@ function fill(db, copies) {
             const has = columnsOf(table);
             const at = columns.map((c, i) => (has.has(c) ? i : -1)).filter(i => i >= 0);
             if (!rows.length || !at.length) continue;
-            // Two courses can bring the same row: a setting, a comparison between their topics.
             const insert = db.prepare(`INSERT OR IGNORE INTO ${quoted(table)} (${at.map(i => quoted(columns[i])).join()}) VALUES (${at.map(() => '?').join()})`);
-            for (const row of rows) insert.run(at.map(i => row[i]));
+            let lost = 0;
+            for (const row of rows) lost += 1 - insert.run(at.map(i => row[i])).changes;
+            // The course opens without them, which is better than not at all.
+            if (lost && !SHARED.has(table)) console.error(`[study engine] ${lost} of ${rows.length} rows of ${table} could not be put in`);
         }
     }
+    db.exec('DELETE FROM sqlite_sequence');
+    const number = db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)');
+    for (const name of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%AUTOINCREMENT%'").pluck().all()) number.run(name, NUMBERED_FROM);
 }
 
 /**
@@ -52,5 +62,6 @@ export async function startEngine({ wasm, copies }) {
     use(db);
     const { dispatcher } = await import('./dispatch.js');
     const here = new Set(copies.map(c => c.course.id));
-    return dispatcher({ whole: copies.every(c => c.courses.every(id => here.has(id))) });
+    const holds = (which) => copies.every(c => c[which].every(id => here.has(id)));
+    return dispatcher(copies, { everyCourse: holds('courses'), wholeRecord: holds('library') });
 }

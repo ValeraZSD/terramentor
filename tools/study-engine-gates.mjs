@@ -16,7 +16,8 @@
  *    3  the engine's file: what is in it and what is not
  *    4  every read the phone answers is the server's reply
  *    5  the same answers on both sides, then every read again
- *    6  what only the computer can do is said, never answered wrongly
+ *    6  courses downloaded at different times: each answer counts once
+ *    7  what only the computer can do is said, never answered wrongly
  *
  * Scratch library, no model, nothing leaves loopback. DB_PATH and VAULT_ROOT
  * are set here, before any server module is imported.
@@ -175,6 +176,13 @@ const setUp = [];
     await said(onServer('DELETE', `/api/ai/flashcards/${studied.topics[1].cards[1]}`));
     await said(onServer('DELETE', `/api/nodes/${last.id}`));
     await said(onServer('PUT', `/api/projects/${shelved.id}`, { status: 'archived' }));
+    // Ten weeks of a course since put away, three topics a week: most of the learner's pace is in it.
+    for (let i = 0; i < 30; i++) insert('nodes', { project_id: shelved.id, parent_id: shelved.part, title: `Word ${i}`, position: 10 + i, status: 'completed', completed_at: isoAgo((3 + i * 2.3) * DAY) });
+    db.prepare(`UPDATE projects SET created_at = ? WHERE id IN (${[studied.id, other.id, shelved.id].join()})`).run(isoAgo(75 * DAY));
+    // A head start from topics of another course, as masteryTransfer.js keeps it.
+    const source = { node_id: other.topics[0].id, title: `Alpha ${PRIVATE}`, project_id: other.id, project_name: `Secret plans ${PRIVATE}`, project_color: '#123456', similarity: 0.8, mastery: 0.9, decayed: 0.9, contribution: 0.72 };
+    db.prepare("INSERT INTO node_mastery (node_id) VALUES (?) ON CONFLICT DO NOTHING").run(studied.topics[2].id);
+    db.prepare('UPDATE node_mastery SET transferred_prior = 0.4, transfer_sources = ?, transfer_at = ? WHERE node_id = ?').run(JSON.stringify([source]), isoAgo(DAY), studied.topics[2].id);
     for (const [k, v] of Object.entries({ user_profile: `I am ${PRIVATE}`, ai_api_key: `key-${PRIVATE}`, search_tavily_key: `key-${PRIVATE}` })) setSetting(k, v);
     const chat = insert('chat_conversations', { node_id: studied.topics[0].id, title: `Talk ${PRIVATE}`, created_at: isoAgo(DAY), updated_at: isoAgo(DAY) });
     insert('chat_messages', { conversation_id: chat, node_id: studied.topics[0].id, role: 'user', content: `Tell me ${PRIVATE}` });
@@ -185,12 +193,15 @@ console.log(`        ${Math.round(performance.now() / 1000)} s to study it`);
 const built = await buildStudyEngine();
 console.log(`        ${Math.round(performance.now() / 1000)} s with the engine built`);
 
+/** What an engine said went wrong. */
+const complaints = [];
 /** The built file as text in a worker that looks like a browser's: what Node has and a browser has not is not reachable by name. */
 async function phoneWith(copies) {
     const shim = `
 const { parentPort } = require('node:worker_threads');
 globalThis.self = globalThis; globalThis.WorkerGlobalScope = function () {}; globalThis.location = new URL('http://phone/engine.js');
 self.postMessage = (m) => parentPort.postMessage(m);
+console.error = (...said) => parentPort.postMessage({ said: said.join(' ') });
 ${DRAWS}
 parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
 `;
@@ -200,6 +211,7 @@ parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
     await new Promise((up, failed) => {
         worker.on('error', failed);
         worker.on('message', (m) => {
+            if (m.said) return complaints.push(m.said);
             if (m.ready) return up();
             if (m.failed) return failed(new Error(m.failed));
             const [done, no] = waits.get(m.id);
@@ -213,18 +225,19 @@ parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
         waits.set(id, [done, no]);
         worker.postMessage({ id, method, url, body, headers: { 'X-Time-Zone': ZONE, ...headers } });
     });
+    downloaded = copies.join();
+    numbers = new Map();
     return { ask, close: () => worker.terminate() };
 }
 
 const TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?Z?$/;
 const msOf = (t) => Date.parse(/Z$/.test(t) ? t : `${t.replace(' ', 'T')}Z`);
-/** Rows made on both sides since the download have numbers of their own on each: the same pair wherever they are named. */
-const numbers = new Map();
-let downloaded = '';
+/** What the newest phone took along. Rows made on both sides since then have numbers of their own on each: the same pair wherever they are named. */
+let downloaded = '', numbers = new Map();
 const NUMBER = /(^|\.|_)(id|evidence_id|evidenceId|from|through)$/;
 const NAME = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function sameRow(place, a, b) {
-    const made = typeof a === 'string' ? NAME.test(a) && NAME.test(b) && !downloaded.includes(a) : NUMBER.test(place) && a > b;
+    const made = typeof a === 'string' ? NAME.test(a) && NAME.test(b) && !downloaded.includes(a) : NUMBER.test(place) && b > 1_000_000_000 && a < b;
     if (!made) return false;
     const key = `${place.replace(/\.\d+/g, '')} ${a}`;
     if (!numbers.has(key)) numbers.set(key, b);
@@ -283,17 +296,27 @@ const copies = new Map();
     const tablesThere = Object.keys(SYNC_TABLES).filter(t => there.has(t) && SYNC_TABLES[t].class !== 'index');
     const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"`).all()));
     const before = everything();
-    for (const id of [sampleId, studied.id, other.id]) copies.set(id, await download(id));
+    for (const id of [sampleId, studied.id, other.id, shelved.id]) copies.set(id, await download(id));
     check('each course downloads', [...copies.values()].every(c => c.status === 200), [...copies.values()].map(c => `${c.status} ${c.text.slice(0, 120)}`).join(' | '));
     check('a download changes no row', everything() === before);
-    downloaded = [...copies.values()].map(c => c.text).join();
     const mine = copies.get(studied.id);
     check('nothing of another course, no chat, no key, no half-typed question', !mine.text.includes(PRIVATE), mine.text.slice(Math.max(0, mine.text.indexOf(PRIVATE) - 160), mine.text.indexOf(PRIVATE) + 20));
     check('...though the other course holds that word, and the library its keys', copies.get(other.id).text.includes(PRIVATE) && !!db.prepare("SELECT 1 FROM settings WHERE value LIKE '%' || ? || '%'").get(PRIVATE));
-    check('it names the courses there are, so the phone knows whether it has them all', JSON.stringify(mine.body.courses) === JSON.stringify([sampleId, studied.id, other.id].sort((a, b) => a - b)), JSON.stringify(mine.body.courses));
+    check('it names the courses being studied and all there are, so the phone knows whether it has them all', JSON.stringify(mine.body.courses) === JSON.stringify([sampleId, studied.id, other.id].sort((a, b) => a - b))
+        && JSON.stringify(mine.body.library) === JSON.stringify([sampleId, studied.id, other.id, shelved.id].sort((a, b) => a - b)), JSON.stringify([mine.body.courses, mine.body.library]));
     const tag = mine.headers.get('etag');
-    const same = await download(studied.id, { 'if-none-match': tag });
+    const again = () => download(studied.id, { 'if-none-match': tag });
+    const same = await again();
     check('asked again with its tag: unchanged, and no body', same.status === 304 && same.text === '', `${same.status} ${same.text.length}`);
+    const elsewhere = randomUUID(), card = other.topics[0].cards[3];
+    await rate(card, 3, HOUR);
+    await onServer('POST', '/api/feed/consume', { key: `fi-${other.topics[0].asks[0]}`, kind: 'question', feedItemId: other.topics[0].asks[0], nodeId: other.topics[0].id, attemptId: elsewhere, result: { correct: true, answer: 'de', gradedBy: 'local' } }, late(HOUR, elsewhere));
+    const still = await again();
+    check('...nor by answers given in another course', still.status === 304, `${still.status}`);
+    const cardName = db.prepare('SELECT uuid FROM flashcards WHERE id = ?').pluck().get(card);
+    const now = await download(studied.id);
+    check('...of which it holds an id and nothing else', now.body.counted.includes(elsewhere) && !now.text.includes(cardName) && now.text.split(elsewhere).length === 2, `${now.text.split(elsewhere).length - 1} times, card ${now.text.includes(cardName)}`);
+    copies.set(other.id, await download(other.id));
     const gone = await download(999_999);
     check('a course that is not there is said', gone.status === 404, String(gone.status));
 }
@@ -342,17 +365,21 @@ const ONLY_THERE = Symbol('only the computer knows'), SKIP = Symbol('not compare
 /** What differs on every phone (across.js), written out here. */
 const AWAY = 'Without your computer, the feed shows lessons already written, your notes, saved questions and reviews.';
 const inTheStream = (i) => (i.key === 'notice-ai' ? { ...i, message: AWAY } : i.kind === 'revisit' ? { ...i, needsComputer: true } : i);
+const everywhere = [sampleId, studied.id, other.id, shelved.id];
+/** Where a head start came from, without the name of the other course: that is looked up when it is shown. */
+const unnamed = (sources) => sources && JSON.stringify(JSON.parse(sources).map(({ title, project_id, project_name, project_color, ...rest }) => rest));
 const hereOnly = (body, url) => (url.startsWith('/api/today/activity') ? { ...body, time: null }
+    : /^\/api\/nodes\/\d+\/mastery$/.test(url) ? { ...body, transfer_sources: unnamed(body.transfer_sources) }
     : /^\/api\/feed\?/.test(url) ? { ...body, items: body.items.map(inTheStream) } : body);
 /** The preferences of the page and of these courses; the zone is the one both sides were asked in. */
 const settingsOf = (all, courses) => Object.fromEntries(Object.entries(all).filter(([key]) => key === 'time_zone'
     || [null, ...courses.map(id => db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(id))].some(uuid => copiesSetting(key, uuid ?? undefined))));
-async function compare(phone, what, { courses = [sampleId, studied.id, other.id], least = 300, expected = hereOnly } = {}) {
+async function compare(phone, what, { courses = everywhere, least = 300, expected = hereOnly } = {}) {
     const bad = new Map();
     let same = 0, notHere = 0;
     for (const url of reads(courses)) {
         const [a, b] = await Promise.all([onServer('GET', url), phone.ask('GET', url).catch(err => ({ status: 0, body: err.message }))]);
-        // A course put away is not among those a phone takes along.
+        // Of the courses there are, those that are here.
         if (url === '/api/projects') a.body = a.body.filter(p => courses.includes(p.id));
         if (url === '/api/settings') a.body = settingsOf(a.body, courses);
         a.body = expected(a.body, url);
@@ -423,8 +450,65 @@ await compare(phone, 'after the answers');
 }
 
 // ============================================================================
-section('6. what only the computer can do');
+section('6. courses downloaded at different times');
 {
+    const [mine, theirs] = [studied.topics[3], other.topics[1]];
+    const older = new Map();
+    for (const id of everywhere) older.set(id, (await download(id)).text);
+    // Given on the phone a minute apart, and taken by the computer. The time is of topics in both courses.
+    const given = [];
+    const give = async (method, path, body, node, card) => {
+        const id = body.flushId ?? randomUUID(), now = Date.now();
+        const name = (table, row) => [row, db.prepare(`SELECT uuid FROM ${table} WHERE id = ?`).pluck().get(row)];
+        const sent = body.attemptId === undefined ? body : { ...body, attemptId: id };
+        const request = [method, path, sent, { 'x-answer': JSON.stringify({ id, at: now - (30 - given.length) * MIN, sent: now, ...(node ? { node: name('nodes', node.id) } : {}), ...(card ? { card: name('flashcards', card) } : {}) }) }];
+        given.push(request);
+        return onServer(...request);
+    };
+    const said = [];
+    for (const topic of [mine, theirs]) {
+        const course = topic === mine ? studied : other;
+        said.push(await give('PUT', `/api/ai/flashcards/${topic.cards[2]}`, { rating: 3 }, topic, topic.cards[2]));
+        said.push(await give('POST', '/api/feed/consume', { key: `fi-${topic.parts[1]}`, kind: 'lesson', feedItemId: topic.parts[1], nodeId: topic.id, attemptId: '', result: { read: true } }, topic));
+        said.push(await give('POST', `/api/projects/${course.id}/mastery/mastery-check`, { ...checkOf(topic, 6), attemptId: '' }, topic));
+        said.push(await give('POST', '/api/item-reports', { ref: `card:${topic.cards[1]}`, reason: 'wrong', surface: 'review' }, topic));
+    }
+    said.push(await give('POST', '/api/study-time', { flushId: randomUUID(), entries: [mine, theirs].map(t => ({ nodeId: t.id, activity: 'reading', hour: isoAgo(2 * HOUR).slice(0, 13), ms: 4 * MIN })) }));
+    check('the computer takes them', said.every(r => r.outcome === 'recorded'), said.map(r => `${r.status} ${r.outcome} ${r.text.slice(0, 80)}`).join(' | '));
+    const newer = new Map();
+    for (const id of everywhere) newer.set(id, (await download(id)).text);
+    for (const [what, fresh] of [['neither course has them', []], ['only the first has them', [studied.id]], ['only the second has them', [other.id]], ['both have them', [studied.id, other.id]]]) {
+        const two = await phoneWith(everywhere.map(id => (fresh.includes(id) ? newer : older).get(id)));
+        const replies = [];
+        for (const request of given) replies.push(await two.ask(...request));
+        await compare(two, `${what}, and all are given to the phone`);
+        const [a, b] = [fresh.includes(studied.id), fresh.includes(other.id)];
+        const theComputers = [a, a, a, a, b, b, b, b, a && b];
+        check('...which leaves to the computer the reply to those it has', replies.every((r, i) => (r === null) === theComputers[i]) && replies.every(r => !r || r.status < 300), replies.map(r => r && r.status).join());
+        await two.close();
+    }
+    copies.clear();
+    for (const id of everywhere) copies.set(id, { text: newer.get(id) });
+}
+
+// ============================================================================
+section('7. what only the computer can do');
+{
+    // Everything being studied is here, and the course put away is not: the pace of both is not to be told from these.
+    const most = await phoneWith([sampleId, studied.id, other.id].map(id => copies.get(id).text));
+    const header = (await most.ask('GET', '/api/feed/header')).body, there = (await onServer('GET', '/api/feed/header')).body;
+    check('without a course that was put away, the day is counted and no date is judged', header.stats && differences(there.stats, header.stats).length === 0 && there.deadline && header.deadline === null, JSON.stringify([there, header]).slice(0, 400));
+    const pace = (await most.ask('GET', `/api/projects/${studied.id}/pace`)).body, paceThere = (await onServer('GET', `/api/projects/${studied.id}/pace`)).body;
+    check('...nor any pace', paceThere.verdict && paceThere.verdict.band !== 'learning' && pace.verdict === null && pace.learnerPace === null, JSON.stringify([paceThere.verdict?.band, pace.verdict]));
+    const coursesIn = async (ask) => new Set((await ask('GET', '/api/feed?limit=50')).body.items.map(i => i.projectId ?? i.card?.project_id).filter(Boolean));
+    const [served, servedThere] = [await coursesIn(most.ask), await coursesIn(onServer)];
+    check('...and no course the computer serves waits its turn for it', servedThere.size > 1 && [...servedThere].every(id => served.has(id)), JSON.stringify([[...servedThere], [...served]]));
+    await most.close();
+    const thrown = course('Thrown away', '', ['Ape']);
+    await rate(thrown.topics[0].cards[0], 3, 2 * DAY);
+    await onServer('DELETE', `/api/projects/${thrown.id}`);
+    check('a course thrown away with reviews in it is one the phone cannot have', (await download(studied.id)).body.library.includes(thrown.id));
+
     const only = await phoneWith([(await download(studied.id)).text]);
     // Written out here, not taken from the engine's own list (across.js).
     await compare(only, 'one course of three, without what counts them all', {
@@ -433,13 +517,15 @@ section('6. what only the computer can do');
             const path = url.split('?')[0];
             const header = (h) => ({ date: h.date, stats: null, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null });
             if (/^\/api\/feed\?limit=/.test(url)) return SKIP; // read below
-            if (path === '/api/feed') return { ...hereOnly(body, url), header: header(body.header) };
+            // A head start from a topic that is not here is not told of.
+            const known = (all) => Object.fromEntries(Object.entries(all).filter(([, t]) => t.sources.some(s => s.project_id === studied.id)));
+            if (path === '/api/feed') return { ...hereOnly(body, url), header: header(body.header), transfers: known(body.transfers) };
             if (path === '/api/feed/header') return header(body);
             if (path === '/api/today/activity') return ONLY_THERE;
             if (path === '/api/flashcards/due') return body.filter(c => studied.topics.some(t => t.cards.includes(c.id)));
             if (path === '/api/schedule/overview') return { ...body, projects: body.projects.filter(p => p.id === studied.id).map(p => ({ ...p, verdict: null })) };
             if (path.endsWith('/pace')) return { ...body, verdict: null, learnerPace: null, weekSoFar: null, workSoFar: null };
-            return body;
+            return hereOnly(body, url);
         },
     });
     const silent = async (label, ...request) => { const r = await only.ask(...request); check(label, r === null, JSON.stringify(r)?.slice(0, 200)); };
@@ -463,6 +549,7 @@ section('6. what only the computer can do');
 }
 
 await phone.close();
+check('every row of every download went in, and no engine complained', complaints.length === 0, complaints.slice(0, 5).join('\n        '));
 server.close();
 server.closeAllConnections();
 db.close();

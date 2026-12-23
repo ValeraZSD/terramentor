@@ -18,7 +18,7 @@ const CARDS = `SELECT id FROM live_flashcards WHERE node_id IN (${TOPICS})`;
 const OF_TOPIC = `node_id IN (${TOPICS})`;
 const OF_CARD = `card_id IN (${CARDS})`;
 const LIVE = 'deleted_at IS NULL';
-/** How long an answer's own id is sent along: past that, the device that gave it has long been told. */
+/** How long an answer's own id is sent along (`counted`): past that, the device that gave it has long been told. */
 const ANSWER_NAMES_DAYS = 60;
 
 /** Which rows of a table belong to the course. `settings` goes by its key (copiesSetting). */
@@ -33,7 +33,8 @@ export const COPIED = Object.freeze({
     topic_comparisons: OF_TOPIC,
     node_photos: OF_TOPIC,
     placement_probes: 'project_id = @project',
-    review_log: OF_CARD,
+    // A review of a card deleted since still counts in the learner's record (pace.js).
+    review_log: 'card_id IN (SELECT f.id FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = @project /* with deleted */)',
     schedule_events: OF_CARD,
     quiz_attempts: `quiz_id IN (SELECT id FROM live_quizzes WHERE ${OF_TOPIC})`,
     question_log: `quiz_id IN (SELECT id FROM live_quizzes WHERE ${OF_TOPIC})`,
@@ -47,11 +48,9 @@ export const COPIED = Object.freeze({
     answer_log: OF_TOPIC,
     item_reports: `(project_id = @project OR ${OF_TOPIC})`,
     study_time: OF_TOPIC,
-    study_time_flushes: '1',
-    // Named by the device that gave the answer, not by a course: that one is
-    // never counted twice. A card's keep what its rating was (cardEvidence.js).
-    answer_attempts: `created_at >= datetime('now', '-${ANSWER_NAMES_DAYS} days')
-        OR (surface = 'card_rating' AND json_extract(outcome, '$.review') IN (SELECT uuid FROM review_log WHERE ${OF_CARD}))`,
+    // What a rating was, for its undo and its card's report (lateRating.js,
+    // cardEvidence.js). Of every other answer only its id goes along (`counted`).
+    answer_attempts: `surface = 'card_rating' AND subject IN (SELECT 'card|' || uuid || '|' FROM live_flashcards WHERE ${OF_TOPIC})`,
 });
 
 /** What a copied table has and the device does not get; it takes the column's default there. */
@@ -60,9 +59,12 @@ const LEFT_COLUMNS = Object.freeze({
     nodes: ['chat_draft'],
     placement_probes: ['questions', 'answers'],
 });
-/** A column sent as something else. An answer's outcome repeats what it was about, of any course. */
+/** A column sent as something else. A head start can come from another course: which topics, without their names (masteryTransfer.js reads those anew). */
 const SENT_AS = Object.freeze({
-    answer_attempts: { outcome: "CASE WHEN surface = 'card_rating' THEN outcome END" },
+    node_mastery: {
+        transfer_sources: `CASE WHEN json_valid(transfer_sources) THEN (
+            SELECT json_group_array(json_remove(json(value), '$.title', '$.project_id', '$.project_name', '$.project_color')) FROM json_each(transfer_sources)) END`,
+    },
 });
 
 /** What stays, and why. A table of the search or of this computer itself (`index` and `device` in syncTables.js) stays without being named. */
@@ -138,13 +140,27 @@ const collect = db.transaction((project) => {
     }
     const settings = db.prepare("SELECT key, value FROM settings WHERE key NOT GLOB 'word_list_pending_*' ORDER BY key").raw().all();
     tables.settings = { columns: ['key', 'value'], rows: settings.filter(([key]) => copiesSetting(key, course.uuid)) };
-    // Numbers over every course are only shown by a device that holds them all.
+    // Numbers over every course are only shown by a device that holds them all:
+    // `courses` are those being studied, `library` those the learner's pace is read from.
     const courses = db.prepare("SELECT id FROM live_projects WHERE COALESCE(status, 'active') = 'active' ORDER BY id").pluck().all();
-    return { version: COPY_VERSION, course, courses, tables };
+    const library = db.prepare(`SELECT id FROM projects p WHERE ${LIVE} OR EXISTS (
+        SELECT 1 FROM nodes n JOIN flashcards f ON f.node_id = n.id JOIN review_log r ON r.card_id = f.id WHERE n.project_id = p.id) /* with deleted */ ORDER BY id`).pluck().all();
+    // Every answer this library has, by the id its device gave it: which of
+    // them this course has in it (src/offline/engine/counted.js). Of any
+    // course, for not every answer is kept with the topic it was about.
+    const counted = db.prepare(`SELECT attempt_id FROM answer_attempts WHERE created_at >= datetime('now', '-${ANSWER_NAMES_DAYS} days')
+        UNION ALL SELECT id FROM study_time_flushes`).pluck().all();
+    return { version: COPY_VERSION, course, courses, library, tables, counted };
 });
 
-/** The copy of one course, and a tag that changes with anything in it; null when there is no such course. */
+/**
+ * The copy of one course, and a tag that changes with anything of the course;
+ * null when there is no such course. `counted` is not in the tag: an answer that
+ * changed nothing here is no reason to fetch the course again.
+ */
 export function offlineCopy(project) {
     const copy = collect(project);
-    return copy && { copy, tag: `"${createHash('sha256').update(JSON.stringify(copy)).digest('base64url')}"` };
+    if (!copy) return null;
+    const { counted: _, ...course } = copy;
+    return { copy, tag: `"${createHash('sha256').update(JSON.stringify(course)).digest('base64url')}"` };
 }

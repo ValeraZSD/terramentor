@@ -5,8 +5,10 @@
 import { answerClock } from '../../../server/answerTime.js';
 import { errorBody } from '../../../server/clientError.js';
 import { isOtherRow } from '../../../server/rowIdentity.js';
+import { recordIsPartial } from '../../../server/pace.js';
 import { learnerClock } from '../../../server/studyDay.js';
-import { NEVER_HERE, WITHOUT_THE_REST } from './across.js';
+import { NEVER_HERE, WITHOUT_EVERY_COURSE, WITHOUT_THE_RECORD } from './across.js';
+import { uncounted } from './counted.js';
 import { neededSince } from './needsComputer.js';
 import { paramsOf } from './reads.js';
 import { isHere, runsHere, table } from './routes.js';
@@ -47,12 +49,16 @@ class Reply {
 /**
  * Answers `{ method, url, headers, body }` with `{ status, headers, text }`,
  * or null when only the computer can: a request that is not on the list, one
- * that reached something the phone has not, or one about a course that is not
- * here, which must never read as "deleted". `whole`: every course the learner
- * studies is here (across.js).
+ * that reached something the phone has not, one about a course that is not
+ * here, which must never read as "deleted", or an answer the copies have in
+ * them (counted.js). `everyCourse` the learner studies is here, and the
+ * `wholeRecord` of what they have done (across.js).
  */
-export function dispatcher({ whole }) {
+export function dispatcher(copies, { everyCourse, wholeRecord }) {
     const clocks = [answerClock(isOtherRow), learnerClock];
+    const left = uncounted(copies);
+    const without = [NEVER_HERE, ...(everyCourse ? [] : [WITHOUT_EVERY_COURSE]), ...(wholeRecord ? [] : [WITHOUT_THE_RECORD])];
+    if (!wholeRecord) recordIsPartial();
 
     async function run({ method = 'GET', url, headers = {}, body }) {
         const at = new URL(url, 'http://phone');
@@ -63,9 +69,11 @@ export function dispatcher({ whole }) {
         const query = queryOf(at.searchParams);
         if (!isHere(route.path, { ...query, ...body, ...params })) return null;
         const given = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+        const counts = method === 'GET' ? {} : left(route.path, params, given['x-answer'], body ?? {});
+        if (!counts) return null;
         const res = new Reply();
         const req = {
-            method, params, query, body: body ?? {}, headers: given, originalUrl: url, path: path.slice(API.length),
+            method, params, query, body: counts, headers: given, originalUrl: url, path: path.slice(API.length),
             get: name => given[name.toLowerCase()], on() { return this; }, once() { return this; }, res,
         };
         const steps = [...clocks, () => { req.path = path; return step(); }, ...route.handlers];
@@ -73,9 +81,9 @@ export function dispatcher({ whole }) {
         const needed = neededSince();
         try { await step(); } catch (err) { if (!res.headersSent) res.status(500).json(errorBody(err)); }
         if (!res.writableEnded || needed() || res.statusCode === 404) return null;
-        const less = res.statusCode === 200 ? [NEVER_HERE[route.path], !whole && WITHOUT_THE_REST[route.path]].filter(Boolean) : [];
+        const less = res.statusCode === 200 ? without.flatMap(by => by[route.path] ?? []) : [];
         if (!less.length) return { status: res.statusCode, headers: res.headers, text: res.text };
-        const reply = less.reduce((value, without) => without(value), JSON.parse(res.text));
+        const reply = less.reduce((value, leaves) => value && leaves(value), JSON.parse(res.text));
         return reply && { status: res.statusCode, headers: res.headers, text: JSON.stringify(reply) };
     }
 
