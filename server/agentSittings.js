@@ -631,6 +631,14 @@ export function reviewUndo(token, presentationId) {
             ? 'This card has been deleted since, so that rating stays.'
             : 'This card was reviewed again since, so that rating stays.' };
         s.undone.set(presentationId, kept);
+        if (reason === 'deleted') {
+            // Out of the session, as when it is met on the way: not owed, not
+            // counted as finished, and none of its ratings left to take back.
+            s.reviewed.add(last.idx);
+            s.gone.add(last.idx);
+            s.pending.delete(last.idx);
+            s.undo = s.undo.filter(u => u.idx !== last.idx);
+        }
         return { kind: 'review', ...kept, ...reviewCounts(s) };
     }
     if (written.status !== 200) {

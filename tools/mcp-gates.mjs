@@ -1488,6 +1488,8 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     ok('Undo of a card deleted since its rating says so, takes nothing back and names the rating before it',
         !isErr(lostUndo) && data(lostUndo).undone === false && data(lostUndo).reason === 'deleted' && /deleted/.test(data(lostUndo).message || '')
         && data(lostUndo).undoable === lostRated[1]?.presentationId && ratingOf(lostRated[2].cardId) === 1, textOf(lostUndo).slice(0, 300));
+    ok('…and that card is not counted as finished, though the bar stays full', data(lostUndo).reviewed === 3 && data(lostUndo).finished === 2,
+        JSON.stringify({ reviewed: data(lostUndo).reviewed, finished: data(lostUndo).finished }));
     const lostAgain = await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[2]?.presentationId });
     ok('…and sent again it gets the same answer', !isErr(lostAgain) && data(lostAgain).undone === false && data(lostAgain).duplicate === true
         && data(lostAgain).undoable === lostRated[1]?.presentationId, textOf(lostAgain).slice(0, 300));
