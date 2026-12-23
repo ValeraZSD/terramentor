@@ -129,7 +129,19 @@ ok('DELETE /api/search/keys/:provider exists', indexSrc.includes("app.delete('/a
 ok('an unknown provider is a 400, not a stored row', /Object\.hasOwn\(SEARCH_BACKENDS, req\.params\.provider\)/.test(indexSrc) && !/SEARCH_BACKENDS\[/.test(indexSrc));
 ok('the status route answers searchKeysStatus() (booleans only)', indexSrc.includes('res.json(searchKeysStatus())'));
 ok('the generic settings dump still strips secrets via isSecretSettingKey', indexSrc.includes('!isSecretSettingKey(s.key)'));
-ok('the generic settings writer still refuses secret keys', /isSecretSettingKey\(req\.params\.key\)/.test(indexSrc));
+// The route hands every write to settingsWriter.js, so the refusal is asked of that writer,
+// as the owner: the password does not open this door either.
+{
+    const { writeSettingChecked } = await import(B + 'settingsWriter.js');
+    const secrets = [...SECRET_SEARCH_KEYS, 'auth_password_hash', 'auth_session_secret', 'ai_openai_api_key'];
+    const refused = secrets.filter(key => {
+        try { writeSettingChecked(key, 'x', { owner: true }); return false; }
+        catch (e) { return e.status === 403 && /managed via the security or AI settings/.test(e.message); }
+    });
+    check('the generic settings writer still refuses secret keys', refused.join(), secrets.join());
+    const rows = db.prepare(`SELECT COUNT(*) AS n FROM settings WHERE value = 'x' AND key IN (${secrets.map(() => '?').join()})`).get(...secrets);
+    check('…and stores none of them', rows.n, 0);
+}
 
 console.log('\n--- a name that is not a backend never reaches the key store ---');
 // "constructor" and "__proto__" are found on every object's prototype chain,
