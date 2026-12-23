@@ -1765,11 +1765,14 @@ export const useStore = create<AppState>((set, get) => ({
 
         let ok = false;
         if (written && outcome === 'completed') {
-            // Nothing to write: refresh what a completion write would have.
+            // Nothing to write, so the caller hears it before the reload: a
+            // check passed on this device may be a fail on the computer, and
+            // that can come while the outline loads.
+            onResolved?.({ outcome, proven });
             ok = true;
+            // Refresh what a completion write would have.
             if (inLoadedProject) {
-                // The topic is completed whatever this reload does, so a failed
-                // reload must not stop the caller hearing it below.
+                // The topic is completed whatever this reload does.
                 try {
                     await get().refreshNodes();
                 } catch {
@@ -1806,7 +1809,7 @@ export const useStore = create<AppState>((set, get) => ({
                 get().addToast('error', i18n.t('Failed to update topic'), e.message);
             }
         }
-        if (ok) onResolved?.({ outcome, proven });
+        if (ok && !written) onResolved?.({ outcome, proven });
         if (ok && gate.projectId) get().checkProjectCompletion(gate.projectId);
     },
 
@@ -2738,8 +2741,10 @@ export const useStore = create<AppState>((set, get) => ({
         // What comes below them is the computer's, and nothing is taken away
         // before it is there. Only the card under a finished topic's lesson is
         // the computer's then too, in its place: what it offers is done there.
-        // It goes if the topic is not finished on the computer.
-        const awayCard = (c: FeedCard) => c.kind === 'revisit' && !!c.needsComputer;
+        // It goes if the topic is not finished on the computer, and stays while
+        // that has not got the check that finished it.
+        const checksOut = new Set(waitingAnswers().flatMap(a => (a.kind === 'check' ? [a.body.nodeId] : [])));
+        const awayCard = (c: FeedCard) => c.kind === 'revisit' && !!c.needsComputer && !checksOut.has(c.nodeId);
         const heldOf = (cards: FeedCard[]) => heldKeys(cards.filter(c => !awayCard(c)), get().feedReplacedKeys);
         const kept = (cards: FeedCard[]) => {
             const front = readFeedFront();
@@ -3997,10 +4002,12 @@ export const useStore = create<AppState>((set, get) => ({
 
 // What the computer made of a check it got later, or that it did not take it.
 onCheckJudged(({ projectId, nodeId, outcome, told, onScreen }) => {
-    const { currentProjectId, nodes, feedCards, refreshNodes, noteAnswerSaved, reopenFeedTopic, checkProjectCompletion, masteryGate, addToast } = useStore.getState();
+    const { currentProjectId, nodes, feedCards, refreshNodes, continueFeed, noteAnswerSaved, reopenFeedTopic, checkProjectCompletion, masteryGate, addToast } = useStore.getState();
     if (projectId === currentProjectId) void refreshNodes().catch(() => { /* read again at the next return */ });
     if (outcome) noteAnswerSaved(nodeId);
     if (told.passed && !outcome?.passed && !outcome?.completed) reopenFeedTopic(nodeId);
+    // The feed was read while the check was still on its way: the card under this topic's lesson waited for it.
+    if (feedOpen && !fromHere.feed && !serverDown() && feedCards.some(c => c.kind === 'revisit' && c.needsComputer && c.nodeId === nodeId)) void continueFeed();
     // The dialog says it itself, and closing it asks for the rest (`resolveMasteryGate`). A refusal is said like any other, below.
     if (onScreen || !outcome) return;
     const title = told.topic ?? nodes.find(n => n.id === nodeId)?.title ?? feedCards.flatMap(c => ('nodeTitle' in c && c.nodeId === nodeId ? [c.nodeTitle] : []))[0];

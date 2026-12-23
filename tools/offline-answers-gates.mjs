@@ -1382,10 +1382,11 @@ const DIFFERENT = /scored this check differently/;
 const ENDCARD = { ...COMMON, nodeId: 3, key: 'checkpoint-3', kind: 'checkpoint', nodeStatus: 'in_progress', gateMode: 'advisory', masteryScore: 0, eligible: false, feedCorrect: 0, feedTotal: 0, isOverdue: false, scheduledEnd: null, deadline: null, cards: { due: 0, total: 0 } };
 const FACTS = '/api/feed/nodes/3/checkpoint';
 /** A page whose check has been handed in with the connection cut, judged here as `here`; the computer's reply is `there`. The topic's end card is beside it. */
-async function judgedHere(here, there, { routes = {}, pick, storage, ...ways } = {}) {
+async function judgedHere(here, there, { routes = {}, pick, storage, take, ...ways } = {}) {
     const p = page({ storage, routes: { [DRAW]: () => json(drawn([0, 1, 2, 3].map(MCQ))), [CHECK]: there, '/api/projects/1/nodes': () => json([{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }]), ...routes } });
     p.g.act(() => p.g.useStore.setState({ currentProjectId: 1, nodes: [{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }], feedCards: [ENDCARD] }));
     p.deviceSays(here);
+    if (take) p.w.__deviceTake = take;
     const { openMasteryGate, resolveMasteryGate, closeMasteryGate } = p.g.useStore.getState();
     const shut = () => { closeMasteryGate(); c.m.done(); };
     p.g.act(() => openMasteryGate(3, 'Word order', true, 1, () => p.g.useStore.getState().markFeedCardDone('checkpoint-3')));
@@ -1421,13 +1422,81 @@ for (const [what, here, there, shows, hides] of [
     await open.p.comeBack(700);
     check('control: a topic that is open there can be passed by', /Skip topic/.test(open.text()) && /Mark done without the check/.test(open.text()), open.text().slice(-300));
     open.p.close();
-    const c = await judgedHere(HERE, says({ ...THERE_NOT, completed: true }), waysPast);
+    const c = await judgedHere(HERE, says({ ...THERE_NOT, completed: true }), { ...waysPast, routes: { [FACTS]: () => json({ nodeStatus: 'completed', eligible: true }) } });
+    const card = c.p.mount(c.p.h(function End() {
+        return c.p.h(c.p.g.M.CheckpointCard, { card: c.p.g.useStore(s => s.feedCards[0]), done: c.p.g.useStore(s => !!s.feedDone['checkpoint-3']), onDone() { } });
+    }));
     await c.p.comeBack(700);
     check('passed here, not by the computer, and completed there: it is said that the topic stays so', /Not Yet Mastered/.test(c.text()) && /The topic stays completed/.test(c.text()), c.text().slice(0, 500));
     check('...and nothing in the dialog passes it by', !/Skip topic|Mark done without the check/.test(c.text()) && c.p.buttons(c.body, 'Retry the mastery check').length === 1, c.p.buttons(c.body).map(b => b.textContent).join(' | '));
+    // Opened from the stream, where no other course's outline is read again.
+    c.p.g.act(() => c.p.g.useStore.setState({ currentProjectId: 2, toasts: [] }));
     await c.p.click(c.p.buttons(c.body, 'Study More')[0]);
     await c.p.wait(200);
-    check('...closed, its card stays done', c.done(), JSON.stringify(c.p.g.useStore.getState().feedDone));
+    check('...closed, nothing says that this check completed it', c.said().length === 0 && !c.done(), JSON.stringify([c.said(), c.done()]));
+    check('...and its card has it completed, from the computer', /Topic completed/.test(card.host.textContent), card.host.textContent.slice(0, 300));
+    c.p.close();
+}
+{
+    // The computer has five of the ten left. One it may not have counted is reported on its result.
+    const TEN = [...Array(10).keys()].map(MCQ);
+    const p = page({ routes: { [DRAW]: () => json(drawn(TEN)), [CHECK]: says({ passed: false, pass_threshold: 0.8, completed: false, proven_score: 3, proven_total: 5 }), '/api/projects/1/nodes': () => json([]), '/api/nodes/3': () => json({ id: 3 }) } });
+    p.deviceSays({ ...HERE, proven_score: 8, proven_total: 10 });
+    const c = await openCheck(p, { questions: TEN, pick: (i) => (i < 8 ? '4' : '3') });
+    p.net.mode = 'gone';
+    await c.submit();
+    check('control: eight of ten, passed here', /Mastery check passed/.test(c.text()) && /You scored 8\/10/.test(c.text()), c.text().slice(0, 300));
+    await p.comeBack(700);
+    await p.g.act(async () => { p.g.useItemReports.setState(s => ({ byRef: { ...s.byRef, [`q:${MCQ(8).uuid}`]: { id: 1, ref: `q:${MCQ(8).uuid}`, kind: 'question', nodeId: 3, projectId: 1, reason: 'wrong_key', note: null, surface: 'mastery_check', createdAt: '2026-01-01T00:00:00.000Z', undoneAt: null } } })); });
+    await p.wait(100);
+    check('a question reported on the computer\'s result of fewer questions does not make a pass of it', /Not Yet Mastered/.test(c.text()) && /You scored 3\/5 \(60%\)/.test(c.text()) && !/Mastery check passed/.test(c.text()), c.text().slice(0, 400));
+    p.close();
+}
+{
+    // Continue is pressed on this device's pass while the computer's word is on its way.
+    let word = null, held = false;
+    const reads = [];
+    const OUTLINE = [{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }];
+    const c = await judgedHere(HERE, () => new Promise((ok) => { word = () => ok(json(THERE_NOT)); }), { routes: { [FACTS]: () => json({ nodeStatus: 'in_progress' }), '/api/projects/1/nodes': () => (held ? new Promise((ok) => { reads.push(() => ok(json(OUTLINE))); }) : json(OUTLINE)) } });
+    await c.p.comeBack(300);
+    check('control: sent, and no word yet', !!word && /Mastery check passed/.test(c.text()), c.text().slice(0, 200));
+    held = true;
+    await c.p.click(c.p.buttons(c.body, 'Continue')[0]);
+    await c.p.wait(50);
+    const reading = reads.length;
+    await c.p.g.act(async () => { word(); });
+    await c.p.wait(100);
+    held = false;
+    await c.p.g.act(async () => { for (const r of reads) r(); });
+    await c.p.wait(100);
+    check('a fail that comes while the dialog closes on this device\'s pass: the topic\'s card is open', reading > 0 && !c.done(), JSON.stringify([reading, c.p.g.useStore.getState().feedDone]));
+    c.p.close();
+}
+{
+    // The engine takes a while to start, and the computer is back before it has.
+    let started = null;
+    const c = await judgedHere(null, says(THERE_NOT), { take: () => new Promise((ok) => { started = () => ok({ status: 200, headers: {}, text: JSON.stringify(HERE) }); }) });
+    await c.p.comeBack(700);
+    check('fixture: the computer has judged it before this device has', !!started && c.p.kept().length === 0 && !/Mastery check passed|Not Yet Mastered/.test(c.text()), c.text().slice(0, 200));
+    await c.p.g.act(async () => { started(); });
+    await c.p.wait(200);
+    check('...then the computer\'s word is the only one shown', /Not Yet Mastered/.test(c.text()) && /You scored 2\/3/.test(c.text()) && !DIFFERENT.test(c.text()), c.text().slice(0, 300));
+    c.p.close();
+}
+{
+    // Refused before it had a result, handed in again under its name without the computer, and taken then.
+    let taken = false;
+    const c = await judgedHere(null, () => (taken ? json(THERE_NOT) : json({ error: 'Not a check.' }, 400)));
+    const name = c.p.kept()[0]?.id;
+    await c.p.comeBack(700);
+    check('fixture: refused, and it can be handed in again', !!name && c.p.buttons(c.body, 'Submit mastery check')[0]?.disabled === false, c.text().slice(-300));
+    taken = true;
+    c.p.deviceSays(HERE);
+    c.p.net.mode = 'gone';
+    await c.submit();
+    check('fixture: ...under the same name, and judged here now', c.p.kept().some(k => k.id === name && k.refused === undefined) && /Mastery check passed/.test(c.text()), `${JSON.stringify(c.p.kept().map(k => [k.id === name, k.refused]))} :: ${c.text().slice(0, 200)}`);
+    await c.p.comeBack(700);
+    check('a check refused once and taken later: the computer\'s word is shown', /Not Yet Mastered/.test(c.text()) && DIFFERENT.test(c.text()), c.text().slice(0, 300));
     c.p.close();
 }
 for (const [what, there, says_, done] of [
@@ -1572,6 +1641,35 @@ for (const [what, verdict, theirs, left] of [
     const [sent, read] = [asked.findIndex(x => x.endsWith('/mastery/mastery-check')), asked.findIndex(x => x === '/api/feed')];
     check(`the computer gets the check before it is asked for the feed, ${what}`, sent >= 0 && read > sent, asked.join(' | '));
     check('...and what stands under the lesson is what it makes of the topic then', JSON.stringify(cards().map(x => x.key)) === JSON.stringify(left) && !cards().some(x => x.needsComputer), JSON.stringify(cards().map(x => [x.key, x.needsComputer])));
+    p.close();
+}
+{
+    // The computer is back, and cannot save the check at once.
+    const feedOf = (items) => ({ items, header: null, exhausted: true, lessonWrites: {}, courseNext: {} });
+    const mine = { ...COMMON, nodeId: 3, key: 'revisit-3', kind: 'revisit', saved: 1, practice: 0, canWrite: false, writing: false, needsComputer: true };
+    let busy = true, judged = false;
+    const p = page({ routes: {
+        [DRAW]: () => json(drawn([0, 1, 2, 3].map(MCQ))),
+        [CHECK]: () => { if (busy) return json({ error: 'The library is busy.' }, 503); judged = true; return json(HERE); },
+        '/api/projects/1/nodes': () => json([]),
+        '/api/feed': () => json(feedOf(judged ? [{ ...mine, canWrite: true, needsComputer: undefined }] : [])),
+    } });
+    p.g.setFeedReaderFront(() => null);
+    p.g.setDeviceReplies((url) => (p.net.mode === 'gone' && /\/api\/feed\?/.test(url) ? Promise.resolve(new Response(JSON.stringify(feedOf([{ ...LCARD, nodeId: 3, key: 'fi-12', saved: true }, mine])), { status: 200, headers: { 'Content-Type': 'application/json', 'x-study-engine': '1' } })) : null));
+    p.deviceSays(HERE);
+    const c = await openCheck(p);
+    p.net.mode = 'gone';
+    await c.submit();
+    c.m.done();
+    await p.goAway();
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed({ kind: 'node', id: 3 }); });
+    const cards = () => JSON.stringify(p.g.useStore.getState().feedCards.map(x => [x.key, !!x.needsComputer]));
+    await p.comeBack(1_500);
+    check('the computer cannot save the check yet: the card under the lesson stays as it was', p.kept().length === 1 && p.sent('/api/feed', 'GET').length > 0 && cards() === '[["fi-12",false],["revisit-3",true]]', `${p.kept().length} kept :: ${cards()}`);
+    busy = false;
+    for (let i = 0; i < 24 && p.kept().length; i++) await p.wait(500);
+    await p.wait(500);
+    check('...and is the computer\'s once that has it', p.kept().length === 0 && cards() === '[["fi-12",false],["revisit-3",false]]', `${p.kept().length} kept :: ${cards()}`);
     p.close();
 }
 

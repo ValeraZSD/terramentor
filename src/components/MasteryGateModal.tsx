@@ -678,7 +678,7 @@ export default function MasteryGateModal({
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, helped, nodeId, nodeTitle, projectId, onPassed, t, isReported, minQ, clocks]);
+    }, [questions, answers, helped, nodeId, nodeTitle, projectId, t, isReported, minQ, clocks]);
 
     useEffect(() => {
         if (computerSaid && !submitting) showOutcome(computerSaid, false);
@@ -721,7 +721,9 @@ export default function MasteryGateModal({
     const shownResult = (() => {
         if (!result) return null;
         const graded = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i) ? [i] : []));
-        if (graded.length === result.sent) return { ...result, tooFew: false };
+        // Where the computer counted fewer than were sent, which ones is not
+        // known here: its result stands.
+        if (graded.length === result.sent || result.total !== result.sent) return { ...result, tooFew: false };
         const score = graded.filter(i => answerResults[i].correct).length;
         const total = graded.length;
         return {
@@ -743,8 +745,9 @@ export default function MasteryGateModal({
     // server completes the topic with the pass itself, so onPassed is told
     // and only refreshes: a second write could undo a skip made since in
     // another tab. A retake has nothing to finish.
-    // One the computer refused later finished nothing: the card asks anew.
-    const leave = submitted && !retake && !checkRefused && (shownResult?.passed || completedHere) ? () => onPassed(completedHere) : onClose;
+    // One the computer refused later finished nothing: the card asks anew. Nor
+    // did a fail, where the topic has been completed another way.
+    const leave = submitted && !retake && !checkRefused && (shownResult?.passed || (completedHere && result?.passed)) ? () => onPassed(completedHere) : onClose;
 
     // The shared dialog contract. Escape closes it only while nothing typed
     // would go with it: half-answered, the X is the deliberate way out.
