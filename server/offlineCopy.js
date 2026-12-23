@@ -8,6 +8,7 @@
 
 import { createHash } from 'node:crypto';
 import db from './database.js';
+import { offersRemembering } from './rememberOffers.js';
 import { PROJECT_SETTING_PREFIXES, settingSpec } from './settingsSchema.js';
 import { projectTeaches } from './nodeRole.js';
 import { WORK_LEAF } from './today.js';
@@ -90,6 +91,7 @@ export const LEFT = Object.freeze({
     chat_conversations: 'chats',
     chat_messages: 'chats',
     chat_attachments: 'chats',
+    chat_photos: 'chats',
     assistant_edits: 'chats',
     assistant_checks: 'chats',
     search_providers: 'where this computer searches',
@@ -160,6 +162,8 @@ const collect = db.transaction((project) => {
         if (rows.length) tables[table] = { columns, rows };
     }
     const settings = db.prepare("SELECT key, value FROM settings WHERE key NOT GLOB 'word_list_pending_*' ORDER BY key").raw().all();
+    // Untouched, the switch is where this deployment has it (rememberOffers.js), which only the computer knows.
+    if (!settings.some(([key]) => key === 'remember_offers')) settings.push(['remember_offers', String(offersRemembering())]);
     tables.settings = { columns: ['key', 'value'], rows: settings.filter(([key]) => copiesSetting(key, course.uuid)) };
     // Numbers over every course are only shown by a device that holds them all:
     // `courses` are those being studied, `library` those the learner's pace is read from.

@@ -61,6 +61,8 @@ ok('one unbroken word longer than the limit is cut, not dropped', conversationTi
 // ---- stub model --------------------------------------------------------------------
 const requests = [];
 let failNext = false;
+let downModel = null; // the model that answers 500, by name
+let answerText = 'A stub answer.';
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -75,7 +77,11 @@ const stub = createServer((req, res) => {
             res.writeHead(400, { 'content-type': 'application/json' });
             return res.end('{"error":{"message":"stub: refused on purpose"}}');
         }
-        const content = 'A stub answer.';
+        if (downModel && body.model === downModel) {
+            res.writeHead(500, { 'content-type': 'application/json' });
+            return res.end('{"error":{"message":"stub: down on purpose"}}');
+        }
+        const content = answerText;
         if (body.stream) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
             res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
@@ -199,6 +205,90 @@ const failed = await ask('This one will fail');
 failNext = false;
 ok('a first turn that produced nothing takes its conversation with it',
     failed.frames.some(f => f.error) && (await list()).length === 3 && !(await list()).some(r => r.title === 'This one will fail'));
+
+console.log('\n4b. an answer says which model wrote it, and what its setting change replaced');
+{
+    const isStub = (who) => who?.provider === 'openai' && who.model === 'stub-model' && who.host === '127.0.0.1';
+    const done = second.frames.find(f => f.done);
+    ok('the last frame names the model, its provider and its host', isStub(done?.answeredBy), JSON.stringify(done));
+    const stored = await messagesOf(first.conversationId);
+    ok('…and so does the stored answer, read back', stored.filter(m => m.role === 'assistant').every(m => isStub(m.answered_by)), JSON.stringify(stored.map(m => m.answered_by)));
+    ok('a question names no model', stored.filter(m => m.role === 'user').every(m => m.answered_by == null));
+    ok('…only the one it was sent to', stored.every(m => (m.role === 'user' ? isStub(m.asked_with) : m.asked_with == null)), JSON.stringify(stored.map(m => m.asked_with)));
+    ok('the raw column stays on the server', stored.every(m => !('generated_by' in m)));
+    {
+        // Naming the model is the last step before the answer is stored.
+        const { chatModelIdentity } = await import('../server/ai.js');
+        let named = 'threw';
+        try { named = chatModelIdentity(() => { throw new Error('no route'); }); } catch { /* checked below */ }
+        ok('a model that cannot be named costs the name, never the answer', named === null, String(named));
+    }
+    setSetting.run('theme', 'light');
+    answerText = 'Dark it is. [[set:theme:dark]]';
+    const changed = await ask('Make it dark', { conversationId: first.conversationId });
+    answerText = 'A stub answer.';
+    ok('a setting change carries what it replaces, on the frame and on the stored row',
+        changed.frames.find(f => f.done)?.settingsBefore?.theme === 'light' && (await messagesOf(first.conversationId)).at(-1).settings_before?.theme === 'light',
+        JSON.stringify(changed.frames.find(f => f.done)));
+    ok('…and an answer that changed nothing carries none', stored.every(m => m.settings_before == null) && done?.settingsBefore == null);
+    const stamp = db.prepare("UPDATE chat_messages SET generated_by = ?, settings_before = ? WHERE conversation_id = ? AND role = 'assistant'");
+    stamp.run('not json', '[1', first.conversationId);
+    const broken = await messagesOf(first.conversationId);
+    ok('an unreadable stamp reads as none, never as a failed chat', Array.isArray(broken) && broken.every(m => m.answered_by == null && m.settings_before == null));
+    stamp.run(JSON.stringify({ provider: 'openai', model: 'old' }), null, first.conversationId);
+    ok('a stamp from before hosts were kept has the model and no host',
+        (await messagesOf(first.conversationId)).filter(m => m.role === 'assistant').every(m => m.answered_by?.model === 'old' && !m.answered_by.host));
+    const st = await (await fetch(`${base}/api/ai/status`)).json();
+    ok('the status names the model the chat is answered by', isStub(st.chatModel), JSON.stringify(st.chatModel));
+}
+
+console.log('\n4c. the model a question was sent to, beside the one that answered');
+{
+    // A model named in the environment overrules every list, so it is lifted here.
+    const env = Object.fromEntries(['AI_PROVIDER', 'AI_BASE_URL', 'AI_MODEL', 'AI_API_KEY'].map(k => [k, process.env[k]]));
+    for (const k of Object.keys(env)) delete process.env[k];
+    const { addConnection, removeConnection } = await import('../server/aiConnections.js');
+    const { setJobRoute, clearJobRoutes } = await import('../server/aiJobs.js');
+    const connect = (model) => addConnection({ kind: 'custom', baseUrl: env.AI_BASE_URL, model });
+    const mainConn = connect('model-main');
+    const spare = addConnection({ kind: 'custom', baseUrl: env.AI_BASE_URL.replace('127.0.0.1', 'localhost'), model: 'model-first' });
+    const route = (job, connectionId, model) => setJobRoute(job, model ? [{ connectionId, model, effort: '' }] : []);
+    try {
+        setJobRoute('conversation', [{ connectionId: mainConn, model: 'model-first', effort: '' }, { connectionId: mainConn, model: 'model-backup', effort: '' }]);
+        downModel = 'model-first';
+        const covered = await ask('Who answers this?');
+        downModel = null;
+        const [q, a] = await messagesOf(covered.conversationId);
+        ok('a backup that answered is named on the answer, the first choice on the question',
+            q?.asked_with?.model === 'model-first' && a?.answered_by?.model === 'model-backup', JSON.stringify([q?.asked_with, a?.answered_by]));
+
+        // A question left without an answer, asked again word for word.
+        const again = async () => (await ask('Who answers this?', { conversationId: covered.conversationId }));
+        const drop = () => db.prepare("DELETE FROM chat_messages WHERE conversation_id = ? AND role = 'assistant'").run(covered.conversationId);
+        drop();
+        route('conversation', mainConn, 'model-second');
+        await again();
+        let rows2 = await messagesOf(covered.conversationId);
+        ok('asked again after a change of model, the question names the new one', rows2.length === 2 && rows2[0].id === q.id && rows2[0].asked_with?.model === 'model-second', JSON.stringify(rows2.map(m => m.asked_with)));
+
+        drop();
+        route('conversation', spare, 'model-first');
+        await removeConnection(spare);
+        // A main model that works: it must not be named in the removed one's place.
+        for (const [k, v] of [['ai_provider', 'openai'], ['ai_openai_base_url', env.AI_BASE_URL], ['ai_openai_model', 'model-main']]) setSetting.run(k, v);
+        const refused = await again();
+        rows2 = await messagesOf(covered.conversationId);
+        ok('asked again with the chosen connection removed: refused, and the question keeps the model it really went to',
+            refused.frames.some(f => f.error) && rows2.length === 1 && rows2[0].asked_with?.model === 'model-second' && !requests.length, JSON.stringify({ frames: refused.frames.slice(-1), asked: rows2.map(m => m.asked_with), sent: requests.map(r => r.model) }));
+        const gone = await (await fetch(`${base}/api/ai/status`)).json();
+        ok('…and the status names no model for the chat, though the main one works', gone.chatModel === null && gone.model === 'model-main', JSON.stringify([gone.model, gone.chatModel]));
+        await fetch(`${base}/api/ai/conversations/${covered.conversationId}`, { method: 'DELETE' });
+    } finally {
+        downModel = null;
+        clearJobRoutes();
+        Object.assign(process.env, env);
+    }
+}
 
 console.log('\n5. delete, and the tutor routes are gone');
 const del = await fetch(`${base}/api/ai/conversations/${first.conversationId}`, { method: 'DELETE' });

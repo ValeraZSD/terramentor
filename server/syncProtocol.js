@@ -96,18 +96,27 @@ export function ensureKept(db) {
     db.exec(KEPT_SQL);
 }
 
+/** The highest number given to an entry, by library, while this process runs. */
+const lastKept = new WeakMap();
+
 /**
  * Keep a version this copy gave up: the columns of a row as they were (`data`,
  * wire values), whose they were (`device`) and why (a refusal's reason, or
  * `conflict` for a version a later edit replaced, `gone` for one removed with
  * a row deleted for good elsewhere). An edit time alone is not kept: it says
  * nothing a learner could want back.
+ *
+ * All a round keeps has one `at`, and SQLite gives a freed number out again: a
+ * press on an entry already gone would reach the next one kept under both. So
+ * no number comes twice while the app runs; the next run's rounds have a later time.
  */
 export function keepVersion(db, { table, key, group, device = null, reason, detail = null, at, data }) {
     if (group === 'edited') return;
-    cached(db, `INSERT INTO sync_kept (tbl, row_key, grp, device, reason, detail, kept_at, data)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(table, key, group, device, reason, detail == null ? null : String(detail).slice(0, 300), at,
+    const id = Math.max(lastKept.get(db) ?? 0, cached(db, 'SELECT COALESCE(MAX(id), 0) FROM sync_kept').pluck().get()) + 1;
+    lastKept.set(db, id);
+    cached(db, `INSERT INTO sync_kept (id, tbl, row_key, grp, device, reason, detail, kept_at, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, table, key, group, device, reason, detail == null ? null : String(detail).slice(0, 300), at,
             data == null ? null : JSON.stringify(data));
 }
 

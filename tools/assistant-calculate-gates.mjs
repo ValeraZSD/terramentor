@@ -395,7 +395,7 @@ console.log('\nPrompt and wiring\n');
         && /tr\("calculated \{\{count\}\} times"/.test(actions) && /tr\("looked through your past answers \{\{count\}\} times"/.test(actions));
     // A wrapped row keeps its mark after its last words (inside the text, in
     // the group that cannot break), not at the panel's far edge.
-    check('the row mark ends the text, not the row box', /whitespace-nowrap">· \{outcome\}\{mark\}/.test(actions)
+    check('the row mark ends the text, not the row box', /whitespace-nowrap">\{outcome\}\{mark\}/.test(actions)
         && /whitespace-nowrap">”\{mark\}/.test(actions) && !/<\/span>\s*\{running\s*\?/.test(actions));
 }
 

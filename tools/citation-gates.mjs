@@ -276,7 +276,7 @@ check('the vault is searched on every turn, the open topic\'s documents first', 
 check('...and the whole library when the page\'s scope finds nothing', /searchDocuments\(message, null, null, limit\)/.test(indexSrc));
 check('the web is only searched when the setting allows it',
     /chatTools\(\{ web: webSearchEnabled\(\)/.test(indexSrc));
-check('the streaming turn resolves before it stores', /resolveCitations\(fullResponse, ragSources\)/.test(indexSrc));
+check('the streaming turn resolves before it stores', /resolveCitations\(placedText\.text, ragSources\)/.test(indexSrc));
 check('the resolved answer is handed back in the terminal frame', /content: finalContent \|\| null/.test(indexSrc));
 
 section('a source cannot write into the answer the app acts on');

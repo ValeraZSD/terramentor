@@ -121,7 +121,7 @@ window.HTMLCanvasElement.prototype.getContext = () => ({
 // build answers once it settles.
 globalThis.__author = { calls: [], answer: '', gate: null };
 const stubs = {
-    store: `const state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
+    store: `const state = { theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
             export const useStore = Object.assign((sel) => sel(state), { getState: () => state });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,

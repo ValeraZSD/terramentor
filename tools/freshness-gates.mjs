@@ -150,6 +150,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
         (template.match(/__BUILD__/g) || []).length, 1);
     check('__PRECACHE__ appears exactly once in the template',
         (template.match(/__PRECACHE__/g) || []).length, 1);
+    check('__STARTUP__ appears exactly once in the template',
+        (template.match(/__STARTUP__/g) || []).length, 1);
     check('__ENGINE__ appears exactly once in the template',
         (template.match(/__ENGINE__/g) || []).length, 1);
     check('__LANGUAGES__ appears exactly once in the template',
@@ -178,7 +180,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     const first = emit(bundleOf('assets/index-1.js'));
     check('it is emitted as sw.js', first.fileName, 'sw.js');
     ok('no placeholder survives into the emitted worker',
-        !/__(BUILD|PRECACHE|ENGINE|LANGUAGES)__/.test(first.source));
+        !/__(BUILD|PRECACHE|STARTUP|ENGINE|LANGUAGES)__/.test(first.source));
     ok('the cache is named after the build',
         /const CACHE = `terramentor-\$\{BUILD\}`/.test(first.source) && /const BUILD = '[0-9a-f]{8,}'/.test(first.source));
 
@@ -243,6 +245,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // changes, so the worker must precache it and know when its bytes did.
     ok('the theme boot script is precached', precache.includes('/theme-boot.js'));
     ok('the language boot script is precached', precache.includes('/lang-boot.js'));
+    // The film an update is installed behind is asked for while the server is away.
+    ok('the update film is precached', precache.includes('/update-moment.js'));
     const withBoot = (text) => {
         let emitted = null;
         serviceWorkerPlugin({ readPublic: () => text }).generateBundle.call({ emitFile: (f) => { emitted = f; } }, {}, bundleOf('assets/index-1.js'));
@@ -545,11 +549,28 @@ console.log('\n--- the service worker is a build artefact ----------------------
             (await within(cut('/theme-boot.js'), 1500))?.body ?? 'no answer', 'kept');
         check('the boot guard comes from the network first',
             (await within(online('/boot-guard.js'), 1500))?.body ?? 'no answer', 'fresh');
+        // The page after an update waits for its film before the first paint.
+        check('the update film comes from the cache first',
+            (await within(online('/update-moment.js'), 1500))?.body ?? 'no answer', 'kept');
+        // Not kept (its download failed at install) and a server that never
+        // answers: the page is waiting for this script, so the wait has an end.
+        const empty = runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: (_, { signal } = {}) => new Promise((_r, no) => { signal?.addEventListener('abort', () => no(new Error('aborted'))); }) });
+        check('...and one that was never kept does not hold the page on a silent server',
+            (await within(empty('/update-moment.js'), 1500))?.type ?? 'HUNG', 'error');
         check('a hashed asset is still served from the cache first',
             (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
         // The app then does not wait for the computer to not answer once more.
         check('offline, a navigation still gets the kept shell, which says that it is the copy',
             (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
+        // Reloaded by hand in the middle of an update, behind such a proxy: the
+        // app's own page, which goes on waiting, never the proxy's error page.
+        const answers = (code, cache) => runWorker({ open: async () => cache, fetchImpl: async () => ({ ...answer('proxy'), ok: false, status: code, headers: new Headers({ 'content-type': 'text/html' }) }) });
+        check('a navigation a proxy answers 502 for gets the kept shell',
+            (await within(answers(502, kept)('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
+        check('...the 502 itself when there is no copy',
+            (await within(answers(502, { match: async () => undefined, put: async () => { } })('/', 'navigate'), 1500))?.body ?? 'no answer', 'proxy');
+        check('...and the server\'s own 404 stands',
+            (await within(answers(404, kept)('/', 'navigate'), 1500))?.body ?? 'no answer', 'proxy');
         // A real cache compares the headers a stored answer varies on. Install
         // stores under a bare URL and the page asks with its own headers, so
         // `Vary: Origin` made every kept /assets file a miss: the first start
@@ -813,7 +834,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 if (msg?.type === 'KEEP') { (tab.toKeep ??= []).push(msg.urls); w.asked = msg; w.onKeep?.((word) => transfer[0].postMessage(word)); return; }
                 if (msg?.type === 'HOLDS') {
                     tab.holdsAsked = (tab.holdsAsked ?? 0) + 1;
-                    const yes = Array.isArray(msg.urls) && msg.urls.length > 0 && msg.urls.every((u) => u === entry);
+                    const yes = Array.isArray(msg.urls) && msg.urls.includes(entry);
                     if (answers) setTimeout(() => transfer?.[0]?.postMessage(yes), 0);
                     return;
                 }
@@ -1097,6 +1118,10 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 viteMetadata: { importedCss: new Set(['assets/index-A1.css']) } },
             'assets/vendor-react-A1.js': { type: 'chunk', isEntry: false, imports: [], viteMetadata: { importedCss: new Set() } },
             'assets/lazy-A1.js': { type: 'chunk', isEntry: false, imports: [], viteMetadata: { importedCss: new Set() } },
+            // Stored for offline, loaded by no first screen: a page of this
+            // build has none of it and is this build all the same.
+            'assets/on-demand-A1.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ON_DEMAND.map((m) => `/repo/${m}`), viteMetadata: { importedCss: new Set(['assets/on-demand-A1.css']) } },
+            'assets/KaTeX_Main-Regular-A1.woff2': { type: 'asset' },
         };
         let emitted = null;
         serviceWorkerPlugin().generateBundle.call({ emitFile: (f) => { emitted = f; } }, {}, bundle);
@@ -1120,7 +1145,19 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const same = mod.documentShell(html('/assets/index-A1.js', '/assets/index-A1.css'));
         check('the page reads its scripts and stylesheet as paths, nothing else', JSON.stringify(same),
             JSON.stringify(['/assets/index-A1.js', '/assets/vendor-react-A1.js', '/assets/index-A1.css']));
+        ok('(the worker stores the on-demand code too)', ['on-demand-A1.js', 'on-demand-A1.css', 'KaTeX_Main-Regular-A1.woff2'].every((f) => emitted.source.includes(`/assets/${f}`)));
         ok('the emitted worker says yes to the page of its own build', ask({ type: 'HOLDS', urls: same }) === true);
+        // By the time a slow connection has the new worker installed, the app
+        // has started and Vite has added preloads for the parts it opened.
+        const started = html('/assets/index-A1.js', '/assets/index-A1.css');
+        for (const [rel, href] of [['modulepreload', '/assets/lazy-A1.js'], ['modulepreload', '/assets/lazy-A1.js'], ['stylesheet', '/assets/lazy-A1.css']]) {
+            const link = started.createElement('link');
+            link.setAttribute('rel', rel);
+            link.setAttribute('href', href);
+            started.head.appendChild(link);
+        }
+        ok('...and still yes once that page has loaded more of its own build', ask({ type: 'HOLDS', urls: mod.documentShell(started) }) === true,
+            'a no here loads the page a second time, seconds after the update');
         const cssOnly = mod.documentShell(html('/assets/index-A1.js', '/assets/index-B2.css'));
         ok('...and no when only the stylesheet differs (the entry kept its name)', ask({ type: 'HOLDS', urls: cssOnly }) === false);
         const other = mod.documentShell(html('/assets/index-B2.js', '/assets/index-B2.css'));
@@ -1314,6 +1351,168 @@ console.log('\n--- the container build can reach the plugins -------------------
     for (const rel of reachable) {
         ok(`${rel} survives .dockerignore`, !excluded(rel));
     }
+}
+
+console.log('\n--- installing an update ends in one load of the new version ---');
+{
+    // The real src/utils/updateMoment.ts, with a server that answers from a
+    // script and a film that only writes down what it is told.
+    const { build } = await import('esbuild');
+    const outfile = join(scratch, 'moment-bundle.mjs');
+    await build({
+        entryPoints: [join(repoRoot, 'src/utils/updateMoment.ts')], outfile, bundle: true, format: 'esm', target: 'es2022',
+        define: { 'import.meta.env.DEV': 'false' }, logLevel: 'silent',
+        plugins: [{
+            name: 'stubs', setup(b) {
+                b.onResolve({ filter: /(\/i18n|useDesktop)$/ }, (a) => ({ path: a.path, namespace: 'stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default { t: (s) => s }; export const pingNow = () => globalThis.__pinged?.();' }));
+            },
+        }],
+    });
+    const realTimeout = globalThis.setTimeout;
+    const realNow = Date.now;
+    /** Press Restart on a page that knows `from`; `server(n)` is the n-th answer to "which version?" (null: away, an object: that body with a 403).
+     *  `resumed`: the page was loaded by hand in the middle of it instead, or (`phase` 'reloading') is the new version's own.
+     *  `hidden`: nobody is looking at the tab until the film has been waiting for them. `oldFilm`: it cannot do `finish` yet.
+     *  `noFilm`: its file never came. `page`: the build this page was loaded from. */
+    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing', hidden = false, oldFilm = false, noFilm = false, page: ownBuild = phase === 'reloading' ? 'the-new-build' : 'the-old-build', noBuild = false }) => {
+        const seen = { pings: 0, whileHidden: null, asked: 0, last: undefined, reloadedOn: [], film: [], said: [], queued: [] };
+        const film = {
+            active: false, record: null, ready() { },
+            start() { film.active = true; seen.film.push('start'); }, say(line) { if (seen.said.at(-1) !== line) seen.said.push(line); }, carry() { seen.film.push('carry'); }, finish(title, line) { seen.film.push(`${title}: ${line}`); },
+            leave: async () => { film.active = false; seen.film.push('leave'); }, drop() { },
+        };
+        if (oldFilm) delete film.finish;
+        let filmLeft = () => { };
+        const left = new Promise((r) => { filmLeft = r; });
+        const leave = film.leave;
+        film.leave = async () => { await leave(); filmLeft('left'); };
+        const looks = new Set();
+        const page = {
+            querySelector: () => ({ getAttribute: () => ownBuild }),
+            createElement: () => ({ remove() { } }), head: { appendChild: (script) => queueMicrotask(() => script.onerror()) },
+            visibilityState: hidden ? 'hidden' : 'visible', addEventListener: (_, f) => looks.add(f), removeEventListener: (_, f) => looks.delete(f) };
+        globalThis.document = page;
+        globalThis.__pinged = () => { seen.pings++; };
+        let loaded = () => { };
+        const load = new Promise((r) => { loaded = r; });
+        globalThis.window = { terramentorMoment: noFilm ? undefined : film, location: { reload: () => { seen.reloadedOn.push(seen.last); loaded('loaded'); } } };
+        globalThis.location = { hostname: 'pc.example' };
+        Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
+        globalThis.fetch = async (path) => {
+            if (path === '/api/version') { seen.last = server(++seen.asked); if (!seen.last) throw new TypeError('Failed to fetch'); if (typeof seen.last === 'object') return { ok: false, status: 403, json: async () => seen.last }; return { ok: true, status: 200, json: async () => ({ version: seen.last }) }; }
+            if (path === '/api/updates') return { ok: true, status: 200, json: async () => ({ install: { result: result(seen.asked) } }) };
+            return { ok: true, status: 200, text: async () => '<html></html>', json: async () => (path === '/api/build' ? { buildId: noBuild ? null : 'the-new-build' } : {}) };
+        };
+        // The clock stands still until the test moves it to the next timer
+        // that is due, once everything that needs no time has run.
+        let now = Date.UTC(2026, 0, 5, 9);
+        let timers = [];
+        globalThis.setTimeout = (fn, ms = 0, ...a) => { timers.push({ at: now + ms, run: () => fn(...a) }); };
+        Date.now = () => now;
+        /** Move the clock until `done()`, or for `ms`. */
+        const run = async (done, ms = 10 * 60_000) => {
+            const until = now + ms;
+            for (;;) {
+                await new Promise((r) => setImmediate(r));
+                if (done()) return true;
+                const next = timers.reduce((a, b) => (!a || b.at < a.at ? b : a), null);
+                if (!next || next.at > until) { now = until; return false; }
+                timers = timers.filter((t) => t !== next);
+                now = Math.max(now, next.at);
+                next.run();
+            }
+        };
+        try {
+            const { runUpdate, finishUpdateMoment, afterUpdateMoment } = await import(`${pathToFileURL(outfile).href}?run=${Math.random()}`);
+            let stayed = new Promise(() => { });
+            if (resumed) {
+                Object.assign(film, { active: true, record: { version: '1.11.0', from, before: null, started: Date.now(), phase } });
+                finishUpdateMoment(Promise.resolve());
+            } else stayed = runUpdate({ version: '1.11.0', shownVersion: '1.11.0', from, before: null, simple: false, stayed: async (...told) => { seen.stayed = told; seen.film.push('window brought up to date'); } });
+            // What UpdatePrompt does when it sees the new build by itself.
+            afterUpdateMoment(() => seen.queued.push('ran'));
+            if (hidden) {
+                // Until it waits for the person, or has left without them.
+                await run(() => looks.size || !film.active);
+                seen.whileHidden = [...seen.film];
+                page.visibilityState = 'visible';
+                [...looks].forEach((f) => f());
+            }
+            let ended = false;
+            seen.end = 'HUNG';
+            void Promise.race([stayed, load, ...(phase === 'reloading' ? [left] : [])]).then((end) => { seen.end = end; ended = true; });
+            await run(() => ended);
+            // A second load would come within the next polls: ten seconds of them.
+            await run(() => false, 10_000);
+        } finally { globalThis.setTimeout = realTimeout; Date.now = realNow; delete globalThis.document; delete globalThis.__pinged; }
+        return seen;
+    };
+    const around = (n) => (n <= 2 ? '1.10.0' : n <= 4 ? null : '1.11.0');
+    const plain = await install({ from: '1.10.0', server: around });
+    check('the page loads once, when the new version answers', plain.reloadedOn, ['1.11.0']);
+    check('...with the film kept for the page that follows', plain.film, ['start', 'carry']);
+    check('...and the app\'s own reload for a new build is held back, not a second one', plain.queued, []);
+    const byHand = await install({ from: '1.10.0', server: around, resumed: true });
+    check('a page loaded by hand in the middle waits on, and loads the new version once', [byHand.reloadedOn, byHand.film], [['1.11.0'], ['carry']]);
+    const after = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading' });
+    check('the new version says it is there before the film leaves, and loads nothing more', [after.reloadedOn, after.film], [[], ['Updated: Terramentor 1.11.0', 'leave']]);
+    const other = await install({ from: '1.10.0', server: () => '1.10.0', resumed: true, phase: 'reloading' });
+    check('...but not while another version is the one answering', other.film, ['leave']);
+    const kept = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', page: 'the-old-build' });
+    check('...nor while this page is still the version before', [kept.film, kept.queued], [['leave'], ['ran']]);
+    const untold = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', noBuild: true });
+    check('...nor when nobody can say which build the server has', [untold.reloadedOn, untold.film], [[], ['leave']]);
+    const away = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', hidden: true });
+    check('...and to someone in another tab once they are back', [away.whileHidden, away.film], [[], ['Updated: Terramentor 1.11.0', 'leave']]);
+    const older = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading', oldFilm: true });
+    check('a film from an older version that cannot say it still leaves, and what was held back runs', [older.film, older.queued], [['leave'], ['ran']]);
+    const refused = await install({ from: '1.10.0', server: (n) => (n > 4 && n < 8 ? { error: 'no' } : around(n)) });
+    check('an answer with no version in it is not a new version', refused.reloadedOn, ['1.11.0']);
+    // Open since before an earlier update: the server still running is already
+    // "another version" than this page's, and is about to go away.
+    const old = await install({ from: '1.9.0', server: around });
+    check('a tab that knows an even older version waits for the new one too', old.reloadedOn, ['1.11.0']);
+    const back = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
+    check('an update that was put back loads nothing, brings the window up to date under the film, then leaves', [back.reloadedOn, back.film, back.end?.reason], [[], ['start', 'window brought up to date', 'leave'], 'why']);
+    check('...and what was held back runs then', back.queued, ['ran']);
+    check('...and the launcher hears from the window as soon as the old version answers again', back.pings, 1);
+    const oldBack = await install({ from: '1.9.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null), result: (n) => (n > 5 ? { ok: false, at: 'now', reason: 'why' } : null) });
+    check('...also in a tab that knows an even older version', [oldBack.reloadedOn, oldBack.end?.reason], [[], 'why']);
+    const silent = await install({ from: '1.10.0', server: (n) => (n <= 2 || n > 4 ? '1.10.0' : null) });
+    check('the old version back with no word about it ends the wait', [silent.reloadedOn, silent.end], [[], null]);
+    check('...and the window is told so, to say it', silent.stayed, [null, false, null]);
+    // Loaded by hand once the old version was back, its result already cleared.
+    const missed = await install({ from: '1.10.0', server: () => '1.10.0', resumed: true });
+    check('...also on a page that never saw the server go away', [missed.reloadedOn, missed.film, missed.queued], [[], ['leave'], ['ran']]);
+    const slow = await install({ from: '1.10.0', server: (n) => (n <= 80 ? '1.10.0' : n <= 90 ? null : '1.11.0') });
+    check('...but an old version slow to go away is waited for', slow.reloadedOn, ['1.11.0']);
+    const never = await install({ from: '1.10.0', server: (n) => (n <= 2 ? '1.10.0' : null) });
+    check('a server that stays away: no load, and each longer wait is said, with the progress safe', [never.reloadedOn, never.said.length, never.said.every((s) => s.includes('Your progress is safe.'))], [[], 2, true]);
+    check('...and it can be waited for as long as the person likes', never.end, 'HUNG');
+    const blind = await install({ from: '1.10.0', server: (n) => (n <= 2 ? '1.10.0' : null), noFilm: true });
+    check('...but with no film to close, the wait ends by itself, says so, and what was held back runs', [blind.end, blind.stayed?.[2]?.includes('Your progress is safe.'), blind.queued], [null, true, ['ran']]);
+}
+
+{
+    // The dialog can close while the film's file is still on its way.
+    const late = async (again) => {
+        const { loadUpdateMoment, putUpdateMomentAway } = await import(`${pathToFileURL(join(scratch, 'moment-bundle.mjs')).href}?late=${again}`);
+        const built = [];
+        let script;
+        globalThis.window = {};
+        globalThis.document = { createElement: () => (script = {}), head: { appendChild() { } } };
+        const arrived = loadUpdateMoment(false);
+        putUpdateMomentAway();
+        if (again) void loadUpdateMoment(true);
+        globalThis.window.terramentorMoment = { ready: (on, simple) => built.push([on, simple]) };
+        script.onload();
+        await arrived;
+        return built;
+    };
+    check('a film that arrives after the dialog closed is not built', await late(false), []);
+    check('...and is once the dialog is open again, with the logo asked for last', await late(true), [[true, true]]);
+    delete globalThis.document;
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle */ }

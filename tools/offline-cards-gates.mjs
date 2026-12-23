@@ -556,6 +556,30 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         check('...Undo goes to the rated one, and takes its rating back', front() === '9' && takenBack() === 1, `${front()}, ${takenBack()} taken back`);
         p.close();
     }
+    {
+        // The first is reported and passed, another was reviewed on the computer meanwhile. The
+        // pass taken back and the report undone, the first is rated, and counts like any other.
+        const p = page({ routes: { ...Object.fromEntries(five.map(card => [`/api/ai/flashcards/${card.id}`, () => json(card)])), [path]: () => json([five[1]]) } });
+        p.g.setDeviceReplies((url, init, network) => { if (p.net.mode !== 'gone' || new URL(url, 'http://localhost/').pathname !== path) return network(); const res = json(five.slice(0, 3)); res.headers.set('x-study-engine', '1'); return Promise.resolve(res); });
+        await p.goAway();
+        p.mount(p.h(p.g.M.GlobalFlashcardReview, { projectId: 1, onClose() { } }));
+        await p.wait(400);
+        const body = p.w.document.body;
+        const said = () => body.querySelector('[role="region"]')?.textContent ?? '';
+        const front = () => /card (\d+)/.exec(said())?.[1] ?? 'none';
+        const report = (row) => p.g.act(async () => { p.g.useItemReports.getState().setReport('card:9', row && { id: 1, ref: 'card:9', reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+        await report(true);
+        await p.click(p.buttons(body, 'Next card')[0]);
+        await p.comeBack(600);
+        check('fixture: the reported card is passed, and the third is no longer due', front() === '10' && p.sent(path, 'GET').length === 1, front());
+        await p.click(p.buttons(body, 'Undo the last rating')[0]);
+        await p.wait(200);
+        await report(null);
+        const asked = [];
+        for (let i = 0; i < 5 && ratingButtons(body).length + p.buttons(body, 'Reveal answer').length; i++) { asked.push(front()); await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200); }
+        check('...the pass taken back is that card\'s, and the end counts both that were rated', asked.join() === '9,10' && /reviewed 2 flashcards/.test(said()) && /(^|\D)2 Good/.test(said()), `${asked}; ${said().slice(0, 200)}`);
+        p.close();
+    }
 }
 {
     // The end of the stream of every course: a device with some of them does not say that there is nothing left.

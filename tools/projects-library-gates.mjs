@@ -203,6 +203,8 @@ async function page(path, lib = LIB, overview = [], phone = null) {
         text, radios, radio, find, fill, el, grid, card, press, asked, doc: w.document, where: () => w.__where, store: () => useStore.getState(),
         /** The library changes under the page (a course deleted, moved, finished). */
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
+        /** The list comes back from the server: what is on screen is then known. */
+        load: async () => { await act(async () => { await useStore.getState().loadProjects(); }); await settle(act); },
         setLoaded: async (yes) => { await act(async () => { useStore.setState({ projectsLoaded: yes }); }); },
         /** Names from `names` on screen, in the order they are drawn. */
         order: (names) => names.filter(n => text().includes(n)).sort((a, b) => text().indexOf(a) - text().indexOf(b)),
@@ -368,6 +370,15 @@ section('the courses behind schedule are named once, above the cards');
     if (fix) await pg.press(fix);
     check('…which writes the course\'s schedule over its own dates', pg.asked.includes('POST /api/projects/2/schedule'), pg.asked.filter(a => /schedule/.test(a)).join(' | '));
     pg.close();
+
+    // Reorder mode is the order and nothing else.
+    const mode = await page('/projects', lib, overview);
+    const before = !!mode.el.querySelector('[data-behind-line]');
+    await mode.press(mode.el.querySelector('button[data-reorder-toggle]'));
+    check('in Reorder mode the line steps aside', before && !mode.el.querySelector('[data-behind-line]'), `before ${before}`);
+    await mode.press(mode.el.querySelector('button[data-reorder-toggle]'));
+    check('…and Done brings it back', !!mode.el.querySelector('[data-behind-line]'));
+    mode.close();
 
     const quiet = await page('/projects');
     check('with nothing behind there is no line', !quiet.el.querySelector('[data-behind-line]'));
@@ -557,7 +568,7 @@ section('a first library gets no switch');
 }
 
 // ---- 5b. where New course stands -------------------------------------------------
-section('New course: beside the heading on a PC, in the row of views on a phone');
+section('New course: after Reorder wherever there is one, else in the row of views on a phone');
 {
     // Every control that opens the way to a new course, by its name for a screen reader.
     const news = (pg) => [...pg.el.querySelectorAll('button')].filter(b => (b.getAttribute('aria-label') ?? b.textContent).trim() === 'New course');
@@ -568,10 +579,21 @@ section('New course: beside the heading on a PC, in the row of views on a phone'
 
     const pc = await page('/projects');
     check('PC: one New course, in words, in the heading\'s row, not stretched',
-        news(pc).length === 1 && inWords(news(pc)[0]) && !wide(news(pc)[0]) && !!news(pc)[0].parentElement.querySelector('h2'), say(pc));
+        news(pc).length === 1 && inWords(news(pc)[0]) && !wide(news(pc)[0]) && !!news(pc)[0].parentElement.parentElement.querySelector(':scope > h2'), say(pc));
+    // Reorder and New course are one row, in that order, so neither leaves an
+    // empty strip beside it: on a PC and on a phone, records or none.
+    const reorder = (pg) => pg.el.querySelector('button[data-reorder-toggle]');
+    const paired = (pg) => {
+        const [a, b] = [reorder(pg), news(pg)[0]];
+        return !!a && news(pg).length === 1 && inWords(b) && a.nextElementSibling === b && a.parentElement.children.length === 2;
+    };
+    check('PC: Reorder stands just before New course, in one row', paired(pc), say(pc));
     pc.close();
 
-    const ph = await page('/projects', LIB, [], { viewsFit: true, newFits: false });
+    const active = LIB.filter(p => p.status === 'active');
+    const record = LIB.find(p => p.status === 'completed');
+    const few = [active[0], ...LIB.filter(p => p.status !== 'active')];
+    const ph = await page('/projects', few, [], { viewsFit: true, newFits: false });
     const plus = news(ph);
     check('phone: one New course; where only a plus fits, a plus that ends the row of views', plus.length === 1 && !inWords(plus[0]) && besideViews(ph, plus[0]), say(ph));
     check('…with the views before it', !!plus[0] && ph.radios().length === 3
@@ -586,12 +608,10 @@ section('New course: beside the heading on a PC, in the row of views on a phone'
         return b.length !== 1 ? `${b.length} of them` : inWords(b[0]) && wide(b[0]) && !besideViews(pg, b[0]) ? 'words'
             : !besideViews(pg, b[0]) ? 'loose' : b[0].textContent.trim() === 'New' ? 'New' : b[0].textContent.trim() === '' ? 'plus' : 'other';
     };
-    const active = LIB.filter(p => p.status === 'active');
-    const record = LIB.find(p => p.status === 'completed');
     const stages = [
         ['no course', [], 'words'], ['one active course', active.slice(0, 1), 'words'], ['ten active, none ended', active, 'words'],
-        ['one active, one finished', [active[0], record], 'New'], ['five courses', [...active.slice(0, 4), record], 'New'],
-        ['a large library', LIB, 'New'], ['the last record gone', active.slice(0, 4), 'words'],
+        ['one active, one finished', [active[0], record], 'New'], ['five courses', [...active.slice(0, 4), record], 'words'],
+        ['a large library', LIB, 'words'], ['the last record gone', active.slice(0, 4), 'words'],
     ];
     const live = await page('/projects', [], [], { viewsFit: true });
     // Before the list has come its size is unknown: its place waits unseen.
@@ -603,15 +623,24 @@ section('New course: beside the heading on a PC, in the row of views on a phone'
     await live.setLoaded(true);
     for (const [why, lib, want] of stages) {
         await live.setLib(lib);
-        check(`phone, ${why}: ${want}`, size(live) === want, `${size(live)}: ${say(live)}`);
+        const order = lib.filter(p => p.status === 'active').length >= 2;
+        check(`phone, ${why}: ${want}${order ? ', after Reorder in one row' : ', no Reorder'}`, size(live) === want && (order ? paired(live) : !reorder(live)), `${size(live)}: ${say(live)}`);
     }
+    await live.press(reorder(live));
+    check('phone, in Reorder mode: Done alone in the row, no New course beside it',
+        reorder(live).textContent.trim() === 'Done' && reorder(live).parentElement.children.length === 1 && news(live).length === 0, say(live));
     live.close();
+    // Finished has no Reorder: New course fills the row, under the views.
+    const ended = await page('/projects?show=finished', LIB, [], { viewsFit: true });
+    check('phone, Finished open: New course alone in its row, in words', size(ended) === 'words' && !reorder(ended)
+        && ended.radios().every(b => b.compareDocumentPosition(news(ended)[0]) & 4), say(ended));
+    ended.close();
     const tight = await page('/projects', [active[0], record], [], { viewsFit: true, newFits: false });
     check('phone, no room for "New" beside the views: the plus', size(tight) === 'plus', say(tight));
     tight.close();
 
     for (const [why, lib, fit] of [
-        ['the views do not fit beside a plus', LIB, false],
+        ['the views do not fit beside a plus', few, false],
         ['nothing finished or archived, so no row of views', LIB.filter(p => p.status === 'active'), true],
         ['no active course, where the page says "New course"', LIB.filter(p => p.status !== 'active'), true],
     ]) {
@@ -719,6 +748,20 @@ section('the page stays usable when the library changes under it');
         check(`${locale}: "${label}" breaks once, after its separator`,
             breaks.length === 1 && ['–', '—', '~', '～', '-'].includes(before) && same, JSON.stringify(wrapped));
     }
+}
+
+// ---- an empty library ----------------------------------------------------------
+section('No courses yet: New course stands where the reader is told so');
+{
+    const pg = await page('/projects', []);
+    const creates = () => [...pg.el.querySelectorAll('button')].filter(b => b.textContent.trim() === 'New course');
+    check('before the list has come, New course keeps its place unseen', creates().length === 1 && creates()[0].classList.contains('invisible'), creates()[0]?.className);
+    await pg.load();
+    const line = [...pg.el.querySelectorAll('p')].find(p => p.textContent === 'No courses yet');
+    check('the empty page has one New course button, under "No courses yet"', creates().length === 1 && !!line?.parentElement.contains(creates()[0]), `${creates().length} buttons`);
+    await pg.setLib([LIB[0]]);
+    check('…and with a course, one again, in the heading row', creates().length === 1 && !/No courses yet/.test(pg.text()), `${creates().length} buttons`);
+    pg.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed${BASE ? ` (the page and its cards at ${BASE})` : ''}`);

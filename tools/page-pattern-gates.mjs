@@ -1209,13 +1209,13 @@ const bootRun = (cache, systemDark = false) => {
     ok('boot · no other address is replayed from the cache', foreign.image === undefined, 'a remote URL was set as the page pattern');
 }
 ok('store · Higher contrast paints and caches no pattern',
-    /const imageFor = \(mode: Theme\) => \{\s*if \(contrastMore\) return null;/.test(STORE) && /otherPagePattern: choice === 'system' \? imageFor\(other\)/.test(STORE),
+    /const pagePicture = \([^)]*\): string \| null => \{\s*if \(contrastMore\) return null;/.test(STORE) && /otherPagePattern: choice === 'system' \? pagePicture\(other, tint, colour\)/.test(STORE),
     'applyPagePatternToDom no longer drops the image under more contrast (the boot script would paint it)');
 {
     // The cache the store writes in applyPagePatternToDom, field by field.
     const cacheBody = /const applyPagePatternToDom[\s\S]*?patchThemeCache\(\{([\s\S]*?)\}\);/.exec(STORE)?.[1] ?? '';
     const writes = {
-        pagePattern: /\bpagePattern: image,/, otherPagePattern: /\botherPagePattern: choice === 'system' \? imageFor\(other\)/,
+        pagePattern: /\bpagePattern: photoInk\.draft \? pagePicture\(theme, tint, colour\) : image,/, otherPagePattern: /\botherPagePattern: choice === 'system' \? pagePicture\(other, tint, colour\)/,
         pageVeilNarrow: /\bpageVeilNarrow: veil,/, otherPageVeilNarrow: /\botherPageVeilNarrow: otherVeils\?\.narrow,/,
         pagePatternTileRem: /\bpagePatternTileRem: tileRem,/, pagePatternId: /\bpagePatternId: id,/,
         pagePatternSize: /\bpagePatternSize: storedPatternSize\(size\),/, pagePatternSpacing: /\bpagePatternSpacing: storedPatternSpacing\(spacing\),/,

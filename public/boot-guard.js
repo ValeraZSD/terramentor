@@ -155,6 +155,8 @@
     }
     function showPanel() {
         if (panel) return;
+        // An update's film would lie over the one thing to press.
+        try { if (window.terramentorMoment) window.terramentorMoment.drop(); } catch (e) { /* no film */ }
         var lang = (document.documentElement.getAttribute('lang') || 'en').toLowerCase().split('-')[0];
         var words = TEXT[lang] || TEXT.en;
         panel = document.createElement('div');

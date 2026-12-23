@@ -12,6 +12,7 @@ import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, keepsItsDate, ReviewRating } from '../utils/srs';
+import { whyRatingStays } from './flashcards/ratingStays';
 import { gapInWords } from '../utils/comesBack';
 import { rateCard, stillWaiting, unrateCard, useDeletedMeanwhile, useRatingsWait, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
@@ -162,10 +163,12 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             undoSteps.current.pop();
             queue.back();
         } catch (e: any) {
+            const stays = whyRatingStays(e);
             if (isCardGone(e)) {
-                // Deleted elsewhere since it was rated: nothing to give back.
+                // Deleted since it was rated, in another tab or on another
+                // device: nothing to give back, so the card leaves the run.
                 dropCard(step.index);
-                addToast('info', t("Flashcard deleted"));
+                addToast('info', t("Flashcard deleted"), stays ? t(stays) : undefined);
                 return;
             }
             // Reported since: once the report is undone it can be taken back, so
@@ -180,7 +183,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             // the report goes with it.
             undoSteps.current.pop();
             queue.forgetLast();
-            addToast('error', t("Couldn't undo that"), e?.data?.conflict === 'reported' ? undefined : e?.message);
+            addToast('error', t("Couldn't undo that"), stays ? t(stays) : e?.data?.conflict === 'reported' ? undefined : e?.message);
         } finally {
             writing.current = false;
             setUndoing(false);

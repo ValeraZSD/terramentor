@@ -394,7 +394,7 @@ await block('5. on screen: the header, the name once, the headings', async () =>
     const stubs = {
         'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } });`,
         'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
-        'store': `const state = { addToast() { }, theme: 'light', themeTint: null, searchProviders: [], projects: [], a11y: {} };
+        'store': `const state = { addToast() { }, theme: 'light', themeTint: null, pageTint: null, searchProviders: [], projects: [], a11y: {} };
             export const useStore = (sel) => sel(state); useStore.getState = () => state; useStore.setState = () => { }; useStore.subscribe = () => () => { };
             export const isDarkTheme = () => false; export const themeKeyOf = () => 'light';`,
         'api': `export const api = new Proxy({}, { get: () => () => new Promise(() => { }) }); export const newAttemptId = () => 'a';`,

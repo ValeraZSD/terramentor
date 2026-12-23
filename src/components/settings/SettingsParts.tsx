@@ -1,3 +1,4 @@
+import { Loader2 } from 'lucide-react';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 
 // The small shapes more than one settings section is built from.
@@ -119,3 +120,16 @@ export function StatusDot({ tone, title, children }: {
  * to carry its own bordered version of it plus two hand-written near-copies in
  * the AI tab that differed by a tint and a missing marker reset.
  */
+
+/** A row that says what is happening now, with the spinner when it is under way. */
+export function StateRow({ label, detail, busy = false }: { label: string; detail?: React.ReactNode; busy?: boolean }) {
+    return (
+        <div className="flex items-start gap-3 px-4 py-3" role="status">
+            {busy && <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-accent-fg motion-off:animate-none" aria-hidden="true" />}
+            <div className="min-w-0">
+                <p className="font-medium text-strong">{label}</p>
+                {detail && <div className="mt-0.5 text-help text-muted">{detail}</div>}
+            </div>
+        </div>
+    );
+}
