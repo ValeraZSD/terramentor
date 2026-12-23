@@ -426,7 +426,7 @@ section('deleting the whole picture');
 // ---------------------------------------------------------------------------
 section('the page: moving, stretching, listing');
 {
-    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'nameFits'] });
+    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn'] });
     if (page) {
         const near = (a, b) => JSON.stringify(a.flat().map(v => Math.round(v * 1e6))) === JSON.stringify(b.flat().map(v => Math.round(v * 1e6)));
         const box = { n: 1, kind: 'box', at: [0.6, 0.1, 0.9, 0.2], name: 'Aorta' };
@@ -443,7 +443,24 @@ section('the page: moving, stretching, listing');
         ok('a flat swipe along a label covers a line of it', flat && near([flat[0], flat[2]], [0.2, 0.4]) && (flat[3] - flat[1]) * 800 >= 17.9 && flat[1] < 0.5 && flat[3] > 0.5, flat);
         const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
         same('a picture is one row, where its first card stood', page.cardRows([c1, plain, other, c2]).map(r => [r.card.id, r.picture?.map(c => c.id) ?? null]), [[1, [1, 2]], [9, null], [3, [3]]]);
-        same('a name is written on a cover only where it fits', [page.nameFits('Aorta', 60, 16), page.nameFits('Aorta', 30, 16), page.nameFits('Left common carotid', 60, 30), page.nameFits('Left common carotid', 60, 50), page.nameFits('', 60, 60)], [true, false, false, true, false]);
+        // "Superior" over "vena cava", found as two parts, and "Aorta" beside them.
+        const two = [
+            { n: 1, kind: 'box', at: [0.1, 0.24, 0.3, 0.28], name: 'vena cava' },
+            { n: 2, kind: 'box', at: [0.5, 0.2, 0.6, 0.24], name: 'Aorta' },
+            { n: 3, kind: 'box', at: [0.12, 0.2, 0.28, 0.24], name: 'Superior' },
+        ];
+        const none = new Set();
+        const over = page.takeIn(two, [0.09, 0.19, 0.29, 0.29], null, none);
+        ok('a box drawn over two covers makes one part of them, named in reading order', over && JSON.stringify(over.shapes.map(s => [s.n, s.name])) === JSON.stringify([[1, 'Superior vena cava'], [2, 'Aorta']]) && over.place === 0, over);
+        ok('…and covers all the two did', over && near(over.shapes[0].at, [0.09, 0.19, 0.3, 0.29]), over?.shapes[0].at);
+        same('…under the number that has a card, so its reviews stay', page.takeIn(two, [0.09, 0.19, 0.31, 0.29], null, new Set([2, 3]))?.shapes.map(s => s.n), [3, 2]);
+        same('a box over no cover, or over a corner of one, takes nothing in', [page.takeIn(two, [0.7, 0.7, 0.8, 0.8], null, none), page.takeIn(two, [0.55, 0.2, 0.9, 0.24], null, none)], [null, null]);
+        const line = [{ n: 1, kind: 'box', at: [0.3, 0.5, 0.4, 0.54], name: 'ventricle' }, { n: 2, kind: 'box', at: [0.18, 0.505, 0.41, 0.545], name: 'Left' }];
+        const grown = page.takeIn(line, line[1].at, 1, none);
+        same('a cover stretched over its neighbour takes it in, and is the one left chosen', [grown?.shapes.length, grown?.place, grown?.shapes[0].name], [1, 0, 'Left ventricle']);
+        same('a cover stretched over nothing stays as it is', page.takeIn(two, two[1].at, 1, none), null);
+        const spread = page.takeIn([...two, { n: 3, kind: 'box', at: [0.8, 0.8, 0.9, 0.84], name: 'Superior' }], [0.09, 0.19, 0.31, 0.29], null, none);
+        same('a part covered in two places stays one part, under its new number', spread?.shapes.map(s => [s.n, s.name]), [[1, 'Superior vena cava'], [2, 'Aorta'], [1, 'Superior vena cava']]);
     }
 }
 

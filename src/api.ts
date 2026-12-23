@@ -915,7 +915,7 @@ export interface CoverSet extends CoverSetEdit {
     cardId: number;
     nodeId: number;
     projectId: number;
-    picture: { hash: string; name: string | null; w: number | null; h: number | null };
+    picture: { hash: string; name: string | null; w: number | null; h: number | null; credit?: PhotoCreditFields | null };
     cards: { id: number; n: number; name: string; reviews: number }[];
     /** The highest number the picture ever gave a part, removed ones included. */
     highest: number;
