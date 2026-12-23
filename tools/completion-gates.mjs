@@ -882,6 +882,46 @@ section('the screen');
             await offer.act(() => offer.useStore.getState().checkProjectCompletion(8));
             eq('an answer nobody can read does not hold up the line', offer.useStore.getState().completionPending, null);
         });
+        await run([project(8, 0.5)], [], async ({ state }) => {
+            for (const [name, body] of [['an empty', null], ['a half', { complete: true, celebrated: false }]]) {
+                state.answer = () => body;
+                await offer.act(() => offer.useStore.getState().checkProjectCompletion(8));
+                eq(`${name} answer does not hold up the line`, offer.useStore.getState().completionPending, null);
+            }
+        });
+        await run([], [], async ({ state, shown, close }) => {
+            // Two wait out a session; the second is asked about again before
+            // the first has had its turn.
+            const check1 = (id) => offer.act(() => offer.useStore.getState().checkProjectCompletion(id));
+            const session2 = offer.holdReload('gate');
+            await check1(1); await check1(2);
+            session2();
+            await check1(2);
+            eq('one that waits second does not open first', shown(), null);
+            await until(() => shown() != null);
+            eq('the first in the line opens first', shown(), 1);
+            await close();
+            await until(() => shown() === 2);
+            eq('and the second follows it, asked about once', `${shown()} ${state.asked.join(',')}`, '2 1,2');
+        });
+        await run([project(9, 0.5)], [], async ({ state, shown, close }) => {
+            // Two questions about one course cross, and the older answer comes
+            // in after the screen was closed.
+            const finished = state.answer;
+            const check1 = () => offer.useStore.getState().checkProjectCompletion(9);
+            let arrive, out = false;
+            const slow = new Promise(r => { arrive = r; });
+            state.answer = () => { out = true; return slow.then(() => ({ ...finished(9), celebrated: false })); };
+            const older = check1();
+            await until(() => out);
+            state.answer = finished;
+            await offer.act(check1);
+            eq('the newer answer opens the screen', shown(), 9);
+            await close();
+            arrive();
+            await offer.act(() => older);
+            eq('and an older one does not open it again', shown(), null);
+        });
         const release = offer.holdReload('gate');
         await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
             await wait(40);

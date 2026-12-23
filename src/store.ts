@@ -1909,7 +1909,9 @@ export const useStore = create<AppState>((set, get) => ({
         if (shown?.project.id === projectId) return;
         const asked = (completionAsked.get(projectId) ?? 0) + 1;
         completionAsked.set(projectId, asked);
-        if (shown || !canReloadNow()) { waitItsTurn(); return; }
+        // One that already stands behind another opens after it, not before.
+        const behind = get().completionWaiting.includes(projectId);
+        if (shown || behind || !canReloadNow()) { waitItsTurn(); return; }
         // It keeps its place while the question is out, and leaves the line
         // once the answer is used; then the next one moves up.
         const leaveTheLine = () => {
@@ -1917,17 +1919,17 @@ export const useStore = create<AppState>((set, get) => ({
                 .filter(id => id != null && id !== projectId) as number[];
             set({ completionPending: first, completionWaiting: rest });
         };
-        // An answer with nothing to show ends only its own question: the
-        // course can have been finished, and asked about again, since.
-        const nothingToShow = () => {
-            if (completionAsked.get(projectId) === asked) leaveTheLine();
-        };
+        // Asked about again since: the newer question decides (it is out, in
+        // the line, or was shown and closed), so this answer changes nothing.
+        const outdated = () => completionAsked.get(projectId) !== asked;
         try {
             const data = await api.getProjectCompletion(projectId);
-            if (!data.complete || data.celebrated) { nothingToShow(); return; }
+            if (outdated()) return;
+            // `?.`: an answer without the summary in it has nothing to show.
+            if (!data?.complete || data.celebrated) { leaveTheLine(); return; }
             // Only an ACTIVE project interrupts: one already filed as completed
             // or archived has had its ending, whatever the setting row says.
-            if (data.project.status !== 'active') { nothingToShow(); return; }
+            if (data.project?.status !== 'active') { leaveTheLine(); return; }
             // The answer takes a moment: a session can have begun or another
             // ending can have opened since the question. Then it waits its turn.
             const open = get().completion;
@@ -1936,11 +1938,12 @@ export const useStore = create<AppState>((set, get) => ({
             leaveTheLine();
             set({ completion: data });
         } catch (e) {
+            if (outdated()) return;
             // Not worth a toast. An error with a status is the server's answer,
             // and so is one that came whole but cannot be read; with neither it
             // was away, so the ending waits in the line.
             if ((e as { status?: number })?.status === undefined && !(e instanceof SyntaxError)) waitItsTurn();
-            else nothingToShow();
+            else leaveTheLine();
         }
     },
 
