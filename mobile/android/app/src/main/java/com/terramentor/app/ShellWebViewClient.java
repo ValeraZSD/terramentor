@@ -77,7 +77,6 @@ final class ShellWebViewClient extends BridgeWebViewClient {
         activity.pageStarted();
     }
 
-    /** Its first part is there now, and drawn when the callback comes. */
     @Override
     public void onPageFinished(WebView view, String url) {
         super.onPageFinished(view, url);

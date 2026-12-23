@@ -376,26 +376,41 @@ console.log('\n--- opening the app ---');
     check(`a start that never draws is shown at the cap (${FIRST_SCREEN_CAP_MS} ms), never kept hidden`,
         early && !html.hasAttribute('data-first-screen'));
 
-    // In the phone app the mark of its start-up screen stands until there is a screen (public/theme-boot.js, index.css).
+    // In the phone app the mark of its start-up screen stands until there is a screen (public/theme-boot.js, index.css)
+    // and the phone has drawn it: a phone that draws slowly showed an empty page between the two.
+    let frames = [];
+    globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+    const drawFrame = async () => { const due = frames; frames = []; for (const fn of due) fn(clock.now); await settle(); };
+    const marked = () => html.hasAttribute('data-starting');
+    const waiting = () => html.hasAttribute('data-first-screen');
     html.setAttribute('data-starting', '');
     revealFirstScreen();
     await advance(FIRST_SCREEN_CAP_MS + 400);
-    // The screen drawn after the cap is out of sight as long as the mark stands: they are never seen together.
-    const alone = () => html.hasAttribute('data-starting') && html.getAttribute('data-first-screen') === 'pending';
-    const past = alone();
+    check('the phone app\'s mark stays past the cap while nothing is drawn', marked() && waiting());
     appRoot.innerHTML = '<main><p aria-busy="true">Your projects</p></main>';
-    const drawnUnder = alone();
     await advance(40);
-    check('the phone app\'s mark stays past the cap while nothing is drawn, and nothing is seen with it', past && drawnUnder, `${past} ${drawnUnder}`);
-    check('...and goes with the first screen, whole or not', !html.hasAttribute('data-starting') && !html.hasAttribute('data-first-screen'));
+    const over = marked() && !waiting();
+    await advance(5000);
+    check('...and over the first screen, whole or not, until the phone draws, however long that takes', over && marked(), `${over} ${marked()}`);
+    await drawFrame();
+    await drawFrame();
+    const twice = marked();
+    for (let i = 0; i < 8 && marked(); i++) await drawFrame();
+    check('...then goes, a few frames later, by itself', twice && !marked() && !frames.length, `${twice} ${marked()}`);
     html.setAttribute('data-starting', '');
     appRoot.innerHTML = '<main><p aria-busy="true">Your projects</p></main>';
     revealFirstScreen();
     await advance(200);
-    const together = html.hasAttribute('data-starting') && html.hasAttribute('data-first-screen');
+    for (let i = 0; i < 8; i++) await drawFrame();
+    check('...and no number of frames takes it from a screen still loading', marked() && waiting());
     appRoot.innerHTML = '<main><p>Your projects</p></main>';
     await advance(60);
-    check('...in one step: never the mark over a screen', together && !html.hasAttribute('data-starting') && !html.hasAttribute('data-first-screen'));
+    for (let i = 0; i < 8; i++) await drawFrame();
+    check('...which it leaves once that is whole', !marked() && !waiting());
+    revealFirstScreen();
+    await advance(60);
+    check('a browser has no mark and waits for no frame', !waiting() && !frames.length);
+    delete globalThis.requestAnimationFrame;
 }
 
 // The harness above wires the pieces the way the app does; these pin that the
@@ -416,6 +431,17 @@ console.log('\n--- the app is wired to it ---');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);
     check('...hidden by opacity alone, so a field can still take focus and a click still lands',
         !!rule && /opacity:\s*0/.test(rule[1]) && !/visibility|pointer-events|display/.test(rule[1]), rule?.[1] ?? 'no rule');
+    // Under the phone app's mark the screen is drawn from the start, behind a cover the browser does not take for solid:
+    // what a solid one hides is not drawn until it goes.
+    const part = (selector) => css.split(`\n${selector} {`)[1]?.split('}')[0] ?? '';
+    const cover = part('html[data-starting]::before');
+    const layer = (text) => Number(text.match(/z-index: (\d+)/)?.[1]);
+    const guard = Number(src('public/boot-guard.js').match(/zIndex = '(\d+)'/)?.[1]);
+    check('the phone app\'s first screen is drawn while its mark stands, under a cover of the page\'s colour',
+        css.indexOf('\nhtml[data-starting] #root {') > rule.index && /opacity: 1;/.test(part('html[data-starting] #root'))
+        && /inset: 0;/.test(cover) && /background-color: inherit;/.test(cover) && /opacity: 0\.99\d*;/.test(cover) && /pointer-events: none;/.test(cover), cover || 'no cover');
+    check('...the mark over the cover, and the reload panel of a page that never starts over both',
+        layer(cover) > 9999 && layer(cover) < layer(part('html[data-starting]::after')) && layer(part('html[data-starting]::after')) < guard, `${layer(cover)} ${layer(part('html[data-starting]::after'))} ${guard}`);
 }
 
 console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'}: ${pass} passed, ${fail} failed`);

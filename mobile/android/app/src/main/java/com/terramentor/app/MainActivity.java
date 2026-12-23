@@ -78,7 +78,6 @@ public class MainActivity extends BridgeActivity {
     /** The page's address, for a start after the phone closed the app. */
     private String at;
     private boolean screenUp;
-    /** The page has something to show: at least its own start-up mark. */
     /** Counts the pages, so that a clock of an earlier one stops. */
     private int pages;
     private Runnable afterPage;

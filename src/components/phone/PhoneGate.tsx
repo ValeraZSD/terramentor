@@ -42,12 +42,12 @@ function InPhone({ children }: { children: ReactNode }) {
     useEffect(() => onAccount(takeAccount), []);
     useEffect(() => { void phoneApp()?.look({ dark, followsPhone }).catch(() => { }); }, [dark, followsPhone]);
 
-    // The app is told once a screen is drawn and shown (utils/screenSwap.ts hides the first one until it is whole).
+    // The app is told once a screen is drawn and shown (utils/screenSwap.ts takes the start-up mark off the first one).
     // The due times go after it: they are for the reminder, never for the screen.
     useEffect(() => {
         if (asking) return;
         const timer = window.setInterval(() => {
-            if (!document.getElementById('root')?.childElementCount || document.documentElement.hasAttribute('data-first-screen')) return;
+            if (!document.getElementById('root')?.childElementCount || document.documentElement.hasAttribute('data-starting')) return;
             window.clearInterval(timer);
             void phoneApp()?.ready({ buildId: ownBuildId() ?? undefined }).catch(() => { }).then(handOverDueTimes);
         }, LOOK_MS);

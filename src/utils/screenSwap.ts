@@ -96,6 +96,9 @@ function whole(since: number, seq: number): Promise<void> {
 /** The longest the app is kept out of sight while it starts. Longer than a
  *  move's cap: the first screen also waits for the app's own code. */
 export const FIRST_SCREEN_CAP_MS = 1500;
+/** Frames the first screen is drawn under the phone app's start-up mark before
+ *  that goes. Counted, not timed: the next frame waits for a slow drawing. */
+const FRAMES_UNDER_MARK = 4;
 
 /**
  * Show the app once its first screen is whole. Until then `#root` is hidden
@@ -106,13 +109,23 @@ export const FIRST_SCREEN_CAP_MS = 1500;
  * knows whether a password or the welcome comes first it draws nothing.
  *
  * In the phone app the mark of its start-up screen stands meanwhile
- * (`html[data-starting]`). It goes in the same step as the screen comes, also
- * past the cap: with nothing drawn yet there is nothing to show in its place.
+ * (`html[data-starting]`), also past the cap: with nothing drawn yet there is
+ * nothing to show in its place. It covers the first screen until the phone has
+ * drawn that: taken away together with `data-first-screen`, it left an empty
+ * page for as long as the drawing took, seconds on a slow phone.
  */
 export function revealFirstScreen(): void {
     const root = document.documentElement;
     const drawn = () => (document.getElementById('root')?.childElementCount ?? 0) > 0;
-    const reveal = () => { root.removeAttribute('data-first-screen'); root.removeAttribute('data-starting'); };
+    const reveal = () => {
+        root.removeAttribute('data-first-screen');
+        let frames = root.hasAttribute('data-starting') ? FRAMES_UNDER_MARK : 0;
+        const uncover = () => {
+            if (frames-- > 0) requestAnimationFrame(uncover);
+            else root.removeAttribute('data-starting');
+        };
+        uncover();
+    };
     const started = performance.now();
     let quiet = 0;
     const check = () => {
