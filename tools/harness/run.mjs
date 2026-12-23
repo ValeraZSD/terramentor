@@ -1782,16 +1782,91 @@ console.log('\n--- the planet draws what shows ---');
     const over = homes.filter(t => t.cuts);
     check('close in, topics\' names stand inside their own borders', homes.length > 10 && over.length < homes.length * 0.25,
         `${over.length} of ${homes.length} lines cross a border: ${over.slice(0, 4).map(t => t.t).join(', ')}`);
+    // Close in or not, no name stands mostly on other ground: there it would be
+    // read as that ground's. One with no better place waits for the reader.
+    const astray = [];
+    let placedNames = 0;
+    // On a phone's frame, where a city is small beside its name.
+    resizeTo(390, 700);
+    flush(20);
+    for (const to of [2, 2.5, 3, 4]) {
+        const snap = await rested(k0 * to);
+        const depth = Math.min(...snap.fills.filter(f => f.rule === 'evenodd' && f.n > 8).map(f => f.clips));
+        const cities = snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth).map(f => f.pts);
+        const cityOf = (x, y) => cities.findIndex(pts => {
+            let odd = false, start = 0;
+            for (let i = 0; i < pts.length; i++) {
+                if (pts[i].move) start = i;
+                const a = pts[i], b = i + 1 < pts.length && !pts[i + 1].move ? pts[i + 1] : pts[start];
+                if ((a.y > y) !== (b.y > y) && x < a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) odd = !odd;
+            }
+            return odd;
+        });
+        const rings = snap.arcs.filter(c => c.r > 2 && c.r < 12);
+        for (const t of snap.texts.filter(isTopicName)) {
+            const near = rings.reduce((a, b) => (Math.hypot(b.x - t.x, b.y - t.y) < Math.hypot(a.x - t.x, a.y - t.y) ? b : a), rings[0]);
+            const home = near && cityOf(near.x, near.y);
+            if (home == null || home < 0) continue;
+            placedNames++;
+            const half = t.t.length * 6.2 / 2;
+            const over = [-1, -0.5, 0, 0.5, 1].filter(s => cityOf(t.x + half * s, t.y - t.size * 0.35) !== home).length;
+            if (over > 3) astray.push(`${t.t} at x${to}`);
+        }
+    }
+    resizeTo(900, 600);
+    flush(20);
+    check('no name stands mostly on other ground', placedNames > 5 && astray.length === 0,
+        `${astray.length} of ${placedNames}: ${astray.slice(0, 4).join(', ')}`);
+    // A name on its way to another place fades in there: none is anywhere at
+    // full strength that it was not a frame before. And then the map is quiet.
+    const hops = [];
+    let watched = 0;
+    for (const to of [7, 3.2, 6, 2.8, 5, 3.6, 4.4]) {
+        zoomTo(k0 * to);
+        let last = null;
+        for (let i = 0; i < 24; i++) {
+            if (i % 6 === 5) await new Promise(r => setTimeout(r, 100));
+            reset();
+            resizeTo(frameBox.w, frameBox.h);
+            flush(1);
+            const now = snapshot().texts.filter(isTopicName);
+            // By the line: a name broken another way is at another place too.
+            for (const n of last ? now : []) {
+                watched++;
+                if (n.a > 0.3 && !last.some(p => p.t === n.t && Math.hypot(n.x - p.x, n.y - p.y) < 3)) hops.push(`${n.t} at x${to}`);
+            }
+            last = now;
+        }
+    }
+    check('no name hops: at another place it fades in', watched > 100 && hops.length === 0,
+        `${hops.length} of ${watched}: ${hops.slice(0, 4).join(', ')}`);
+    await rested(k0 * 7);
+    const quiet = rec.rects;
+    for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 110)); flush(12); }
+    check('…and a rested map draws nothing', rec.rects === quiet, `${rec.rects - quiet} fills`);
     // Pointing at things moves no name.
     const spotsOf = (snap) => snap.texts.filter(isTopicName).map(t => `${t.t} ${t.x.toFixed(1)} ${t.y.toFixed(1)}`).sort().join('|');
     const rest = snapshot(), before = spotsOf(rest);
-    const pointed = rest.arcs.filter(c => c.r > 2 && c.r < 12).slice(0, 6).map(c => {
+    const pointed = [];
+    for (const c of rest.arcs.filter(c => c.r > 2 && c.r < 12).slice(0, 6)) {
         globalThis.__act(() => canvas4.dispatchEvent(new PointerEventPolyfill('pointermove', { clientX: c.x, clientY: c.y, bubbles: true })));
         flush(20);
-        return spotsOf(redrawn());
-    });
+        await new Promise(r => setTimeout(r, 110));
+        flush(20);
+        pointed.push(spotsOf(redrawn()));
+    }
     check('…and none moves when the pointer crosses the circles', pointed.length > 2 && pointed.every(s => s === before),
         `${pointed.filter(s => s !== before).length} of ${pointed.length} times`);
+    // A topic renamed under a map nobody moves gets its new name.
+    const shown = homes.at(-1).t, topicOf = atlas.regions.flatMap(r => r.topics).find(t => t.title.startsWith(shown));
+    const renamed = atlas.regions.map(r => ({ ...r, topics: r.topics.map(t => (t.id === topicOf.id ? { ...t, title: 'Quartz clocks' } : t)) }));
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, regions: renamed, ref: g.ref })));
+    for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 110)); flush(40); }
+    const after = redrawn().texts.map(t => t.t);
+    check('a topic renamed under a still map gets its new name', after.join(' ').includes('Quartz') && !after.includes(shown),
+        after.join(' | '));
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref })));
+    flush(5);
     globalThis.__act(() => g.ref.current.reset());
     flush(120);
     zoomTo(k0 * 2.5);

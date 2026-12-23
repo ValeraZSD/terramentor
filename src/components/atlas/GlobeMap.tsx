@@ -36,7 +36,7 @@ import { cityAt } from './globeCities';
 import { cityLines, waterlines, type CityLines } from './cityLines';
 import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
 import { newNameSpots, spotFor } from './countryNames';
-import { STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
+import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { landView, flatHomeYaw } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
@@ -473,8 +473,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** Topics whose name stands under its circle, because above had no room. */
     const nameBelowRef = useRef(new Set<number>());
     /** Where each topic's name stands round its circle (`topicNames.ts`), whether
-     *  that is inside its city, and the view it was looked for in. */
-    const topicSpotsRef = useRef(new Map<number, { view: string; at: NamePlace | null; inside: boolean }>());
+     *  that is inside its city, and the view it was looked for in. `none`: it was
+     *  looked for and there is no place for it. */
+    const topicSpotsRef = useRef(new Map<number, { view: string; at: NamePlace | null; inside: boolean; none?: boolean }>());
+    const groundSeenRef = useRef<{ cityMap: unknown; terrain: unknown; turn: number }>({ cityMap: null, terrain: null, turn: 0 });
     /** Where each country's name stands on its land (`countryNames.ts`). */
     const nameSpotsRef = useRef(newNameSpots());
     /**
@@ -2317,7 +2319,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const named: { ring: Ring; a: number }[] = [];
             const style = { size: labelPx(TOPIC_NAME_PX), weight: 500 };
             const spots = topicSpotsRef.current;
-            const viewNow = `${cam.yaw} ${cam.pitch} ${cam.k} ${w} ${h} ${flat} ${style.size}`;
+            // The ground is part of what was looked at: borders that arrive under a
+            // still map, or a library that changed, are looked at again.
+            const ground = groundSeenRef.current;
+            if (ground.cityMap !== cityMap || ground.terrain !== terrain) groundSeenRef.current = { cityMap, terrain, turn: ground.turn + 1 };
+            const seen = `${cam.yaw} ${cam.pitch} ${cam.k} ${w} ${h} ${flat} ${style.size} ${groundSeenRef.current.turn}`;
             const sheetW = 2 * Math.PI * FLAT_DX_DLON * R;
             /** A city's border on screen, or null when part of it is round the back. */
             const outlineOf = (region: number, id: number, x: number) => {
@@ -2382,65 +2388,73 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 };
                 // Inside its own city first. While the view is changing a name
                 // keeps the place it has, and looks again once the map rests.
+                // Only a circle on the frame looks at all.
+                const viewNow = `${seen} ${topic.title}`;
+                const looks = want > 0 && x >= 0 && x <= w && y >= 0 && y <= h;
+                if (!looks && !spots.has(topic.id)) spots.set(topic.id, { view: '', at: null, inside: false });
                 const had = spots.get(topic.id), held = had?.at ?? null;
-                const look = !had || (settled && had.view !== viewNow);
-                if (!look && had.view !== viewNow && want > 0) waiting = true;
-                const put = (at: NamePlace, alpha = next) => {
-                    const { dx, dy } = placeOffset(at, lift);
-                    return labeller.placeLayout(at.layout, x + dx, y + dy, { ...style, alpha: Math.max(alpha, 0.05) }, mark, clear);
+                const look = looks && (!had || (settled && had.view !== viewNow));
+                if (looks && had && !look && had.view !== viewNow) waiting = true;
+                const middle = (at: NamePlace) => { const { dx, dy } = placeOffset(at, lift); return [x + dx, y + dy] as const; };
+                const put = (at: NamePlace, alpha = next) =>
+                    labeller.placeLayout(at.layout, ...middle(at), { ...style, alpha: Math.max(alpha, 0.05) }, mark, clear);
+                // Anywhere but where it was, a name comes in from nothing: it never hops.
+                const from = (same: boolean) => (!had || same || reduceMotion ? next : Math.min(next, 0.05));
+                // The first look is taken while other names are still finding
+                // their places, so it is taken once more at rest.
+                const note = (at: NamePlace | null, inside: boolean, none = false) => {
+                    spots.set(topic.id, { view: settled ? viewNow : '', at, inside, none });
+                    if (!settled) waiting = true;
                 };
-                /** Take the first of these with free ground. Anywhere but where it
-                 *  was, the name comes in from nothing: it never hops. */
-                const take = (places: readonly NamePlace[], inside: boolean) => {
-                    for (const at of places) {
-                        const alpha = !held || samePlace(at, held) || reduceMotion ? next : Math.min(next, 0.05);
-                        if (!put(at, alpha)) continue;
-                        // The first look is taken while other names are still finding
-                        // their places, so it is taken once more at rest.
-                        spots.set(topic.id, { view: settled ? viewNow : '', at, inside });
-                        if (!settled) waiting = true;
+                /** Take the plainest of these with free ground: the one it has
+                 *  first, unless another is a good deal plainer. */
+                const take = (places: { at: NamePlace; cost: number }[], inside: boolean, fits: (at: NamePlace) => boolean) => {
+                    const own = (at: NamePlace) => !!held && samePlace(at, held);
+                    for (const p of places) if (own(p.at)) p.cost -= STAY;
+                    for (const { at } of places.sort((a, b) => a.cost - b.cost)) {
+                        const alpha = from(own(at));
+                        if (!fits(at) || !put(at, alpha)) continue;
+                        note(at, inside);
                         finish(true, alpha);
                         return true;
                     }
                     return false;
                 };
-                /** The one it has first, unless another is a good deal plainer. */
-                const ranked = (places: { at: NamePlace; cost: number }[]) => places
-                    .map(p => (held && samePlace(p.at, held) ? { ...p, cost: p.cost - STAY } : p))
-                    .sort((a, b) => a.cost - b.cost).map(p => p.at);
-                if (!look && had.inside && held && put(held)) { finish(true, next); continue; }
-                // In the view it was placed in, only a card opened over it can be
-                // in its way, and pointing moves no name: it is left out.
-                const covered = held && had?.view === viewNow;
-                const outline = want > 0 && !covered && (look || held) ? outlineOf(region, topic.id, x) : null;
+                if (!look && held && had?.inside) { finish(put(held), next); continue; }
+                const outline = look ? outlineOf(region, topic.id, x) : null;
                 const all = outline ? placesRound(labeller.layouts(topic.title, style)) : [];
-                const middle = (at: NamePlace) => { const { dx, dy } = placeOffset(at, lift); return [x + dx, y + dy] as const; };
                 const lands = (px: number, py: number) => {
                     const at = worldAt(px, py);
                     return !!at && terrain.ownerNear(at, NAME_GROUND_PX / R) === region;
                 };
-                if (outline && (look || had.inside)) {
-                    if (take(ranked(all.filter(at => nameInside(outline, at, ...middle(at), lands)).map(at => ({ at, cost: at.cost }))), true)) continue;
-                }
-                const place = (under: boolean) => labeller.wrapLabel(topic.title, x, under ? y + lift : y - lift,
-                    { ...style, alpha: Math.max(next, 0.05) }, Math.min(w * 0.5, 210), 2, under ? 'top' : 'bottom', mark, clear);
+                if (outline && take(all.map(at => ({ at, cost: at.cost })), true, at => nameInside(outline, at, ...middle(at), lands))) continue;
+                // The topic the reader picked or searched for is always named.
+                const asked = !!matched?.has(topic.id) || pinnedRef.current?.topic?.id === topic.id;
                 const outside = () => {
-                    if (!look && held && put(held)) { finish(true, next); return; }
-                    if (covered) { finish(false, next); return; }
-                    if (outline && take(ranked(all.map(at => ({ at, cost: at.cost + overCost(outline, at, ...middle(at), lands) }))), false)) return;
-                    if (want > 0) {
-                        spots.set(topic.id, { view: settled ? viewNow : '', at: null, inside: false });
-                        if (!settled && look) waiting = true;
+                    // In its way is a card opened over it, or a name that moved
+                    // with the view: it is left out until the next look.
+                    if (!look && held) { finish(put(held), next); return; }
+                    if (outline) {
+                        const places = all.flatMap(at => {
+                            const over = overCost(outline, at, ...middle(at), lands);
+                            return over <= MOST_OVER || asked ? [{ at, cost: at.cost + over }] : [];
+                        });
+                        if (take(places, false, () => true)) return;
                     }
+                    if (look) note(null, false, !!outline);
+                    if ((look ? !!outline : had?.none) && !asked) { finish(false, next); return; }
+                    const alpha = from(!held);
+                    const place = (under: boolean) => labeller.wrapLabel(topic.title, x, under ? y + lift : y - lift,
+                        { ...style, alpha: Math.max(alpha, 0.05) }, Math.min(w * 0.5, 210), 2, under ? 'top' : 'bottom', mark, clear);
                     const below = nameBelowRef.current;
                     const was = below.has(topic.id);
                     const kept = place(was);
                     const placedName = kept || place(!was);
                     if (!kept && placedName) { if (was) below.delete(topic.id); else below.add(topic.id); }
-                    finish(placedName, next);
+                    finish(placedName, alpha);
                 };
-                // The topic the reader picked or searched for waits for nobody.
-                if (matched?.has(topic.id) || pinnedRef.current?.topic?.id === topic.id) outside(); else over.push(outside);
+                // …and waits for nobody.
+                if (asked) outside(); else over.push(outside);
             }
             for (const outside of over) outside();
             for (const id of [...spots.keys()]) if (!onScreen.has(id)) spots.delete(id);

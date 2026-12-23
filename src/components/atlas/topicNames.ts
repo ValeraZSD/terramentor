@@ -5,7 +5,8 @@
  * neighbour's. The name tries every place round its circle, in one line, two
  * or three, and takes the plainest one that lies wholly inside the city's
  * border. A city too small for its name in any of them has it cross the border
- * by as little as it can, because a name there still says more than none.
+ * by as little as it can. A name mostly on other ground is left out until the
+ * reader comes closer: there it reads as that ground's.
  */
 
 /** A name broken into lines, each line's width, and the block they make. */
@@ -25,6 +26,8 @@ const CORNER_COST = 1.6;
 const ASIDE_COST = 1.6;
 /** A name wholly over the border; one that only touches it costs next to none of this. */
 const OVER_COST = 12;
+/** The most a name may cost to cross its border: half of it is over. */
+export const MOST_OVER = OVER_COST / 2;
 /** How much plainer another place must be before a name leaves the one it has. */
 export const STAY = 1.5;
 
