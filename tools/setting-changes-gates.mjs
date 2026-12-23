@@ -928,10 +928,34 @@ ok('...claimed twice, the app says so beside it', r.last?.content.endsWith(CARD)
     const drawn = (t) => Object.entries(page.splitWriteBlocks(t, false)).some(([k, v]) => k !== 'body' && Array.isArray(v) && v.length > 0);
     const differ = [FULL, HALF].flatMap(set => Object.entries(set).filter(([k, v]) => { const t = `\`\`\`${k}\n${v}\n\`\`\``; return drawn(t) !== (set === FULL) || boxesIn(t).length !== (set === FULL ? 1 : 0); }).map(([k]) => `${set === FULL ? 'whole' : 'half'} ${k}`));
     ok('every kind of box is one here when the page draws it, and none when it does not', differ.length === 0, js(differ));
+    // Blocks as models write them, whole and broken: a value on the next line, a bullet, a
+    // field twice, one missing. The same answer here as from the page, for each of them.
+    let seed = 7;
+    const pick = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+    const KEYS = {
+        card: ['topic', 'front', 'back', 'extra'], link: ['topic', 'url', 'link', 'title'], topic: ['topic', 'title', 'name'], project: ['project', 'course', 'name', 'icon', 'colour', 'description', 'New cards per day'],
+        course: ['name', 'goal', 'icon', 'language'], short: ['name', 'from', 'topics', 'source', 'topics'], save: ['file', 'attachment id', 'to', 'description'], wrong: ['item', 'reason', 'undo', 'note'],
+        report: ['kind', 'title', 'what happened', 'steps', 'environment', 'idea'], outline: ['course', 'add', 'section', 'move', 'describe', 'remove', 'skip'], remember: ['line', 'sentence'],
+    };
+    const VALUES = ['', '1:2', '1 : 2', '3', '#5', '0', 'Birds', 'A new topic', 'https://x.org', 'https://x.org a note', 'top | A', '12 | A | what it covers', '#4 | under 7', '4 | after x', '4 | ', 'new | B', 'bug', 'an idea', 'bug (broken)', 'card:3', '[card:3]', 'card:x', 'x'.repeat(201), 'x'.repeat(2001), '\n- One\n- Two\n- Three', '\n- One\n- Two', '\n1. One\n2. One\n3. Two', '\nWhat does this print?\n\nprint(1)', ' \n1:2', '\nBirds'];
+    const apart = [];
+    let boxed = 0;
+    for (const kind of Object.keys(KEYS)) for (let i = 0; i < 1500; i++) {
+        const lines = i < 40 && kind !== 'remember' ? FULL[kind].split('\n') : [];
+        for (let n = pick([0, 1, 2, 3, 4]); n >= 0; n--) lines.push(`${pick(['', '', '', '- ', '  '])}${pick(KEYS[kind])}${pick([':', ':', ' :', ''])} ${pick(VALUES)}`);
+        const t = `\`\`\`${kind}\n${pick(['', '', 'Here:\n'])}${lines.join('\n')}\n\`\`\``;
+        const there = drawn(t);
+        boxed += there;
+        if (there !== (boxesIn(t).length === 1)) apart.push(t);
+    }
+    ok(`...and for ${1500 * Object.keys(KEYS).length} written at random, ${boxed} of them drawn`, apart.length === 0 && boxed > 1000, js(apart.slice(0, 3)));
+    const good = '```link\ntopic: 1:1\nurl: https://x.org\n```';
+    ok('a broken box does not take the good one of the second answer with it', under('```link\ntopic: 1:1\nurl: https://x.org\nA note.\n```', `On.\n\n${good}`) === `On.\n\n${good}`);
     const { text, place } = withBoxesOf(card('A'), `On.\n\n${card('A')}\n\nThen this.`);
     ok('...and a place after a box that went is still at its words', text.slice(place(`On.\n\n${card('A')}\n\n`.length)).startsWith('Then this.'), js(text));
     const t = Date.now();
     boxesIn(`\`\`\`card\n${' '.repeat(200000)}x`);
+    boxesIn(`\`\`\`short\nname: A\nfrom: b\ntopics: ${'word '.repeat(20000)}\n${'word '.repeat(20000)}\n\`\`\``);
     ok('...read at once, however long', Date.now() - t < 500, Date.now() - t);
     claimed = (read) => /turned Google off/.test(read.answer);
     script = [`I turned Google off.\n\n${CARD.replace('A ring', 'A ring. '.repeat(170))}`, `${'Benzene is flat. '.repeat(95)}I turned Google off.`];

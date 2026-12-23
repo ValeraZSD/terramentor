@@ -9,6 +9,7 @@
 
 import { generateResponse } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
+import { pageDraws } from './drawnBlocks.js';
 import { settingKeysIn } from './assistantSettings.js';
 import { linksNamed, uiLanguage } from './settingsTools.js';
 import { SETTINGS_INDEX } from './settingsIndex.js';
@@ -63,22 +64,6 @@ export const changedSomething = (calls, text) => calls.some(c => c.change) || se
 /** The opening line of a block the page draws as a box of its own with a press, and its end: read as src/utils/assistantWrites.ts reads them. */
 const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
 const BOX_CLOSES = /```[ \t]*(?=\n|$)/g;
-/** The lines a block needs before the page draws it, where a model often leaves one out. */
-const says = (names, value = '\\S') => new RegExp(`^[ \\t]*(?:[-*][ \\t]+)?(?:${names})[ \\t]*:[ \\t]*${value}`, 'im');
-const TOPIC_ID = '\\d+[ \\t]*:[ \\t]*\\d+[ \\t]*$';
-const NEEDS = {
-    card: [says('topic', TOPIC_ID), says('front'), /^[ \t]*back[ \t]*:\s*\S/im],
-    link: [says('topic', TOPIC_ID), says('url|link|page', '\\S+[ \\t]*$')],
-    outline: [says('course|project', '#?\\d+[ \\t]*$'), says('section|new section|part|add|topic|new topic|move|describe|description|scope|remove|drop|delete|skip')],
-    project: [says('project|course', '\\d+[ \\t]*$'), says('name|title|icon|colou?r|description|goal|status|new[- _]cards.*?|new[- _]per[- _]day|cards[- _]per[- _]day')],
-    topic: [says('topic', TOPIC_ID), says('title|name')],
-    report: [says('kind')],
-    course: [says('name|title|goal|description')],
-    short: [says('name|title'), says('from|source'), /^[ \t]*topics[ \t]*:(?:[^\n]*\S[^\n]*)?(?:\s*\n[^\n]*\S[^\n]*){2}/im],
-    save: [says('file|attachment|attachment[- _]id|id', '#?\\d+[ \\t]*$'), says('to|where|topic|into', '\\d')],
-    wrong: [says('item|ref|undo')],
-    remember: [/^\s*\S[^\n]*\s*$/],
-};
 /**
  * Every such block in the answer, whole; one never closed runs to the end. `drawn`: the
  * page makes a box of it.
@@ -96,7 +81,7 @@ function blocksIn(text) {
         const end = close ? close.index + close[0].length : src.length;
         const kind = open[2].toLowerCase();
         const words = src.slice(inside, close ? close.index : end);
-        boxes.push({ kind, start, end, open: !close, drawn: NEEDS[kind].every(re => re.test(words)), text: close ? src.slice(start, end) : `${src.slice(start).trimEnd()}\n\`\`\`` });
+        boxes.push({ kind, start, end, open: !close, drawn: pageDraws(kind, words), text: close ? src.slice(start, end) : `${src.slice(start).trimEnd()}\n\`\`\`` });
         BOX_OPENS.lastIndex = end;
     }
     return boxes;
@@ -121,7 +106,7 @@ export function withBoxesOf(first, second) {
     if (last?.open && !gone.includes(last)) body += '\n```';
     return {
         text: [body, ...kept.map(b => b.text)].filter(Boolean).join('\n\n'),
-        place: (o) => Math.min(body.length, gone.reduce((at, b) => at - Math.max(0, Math.min(o, b.end) - b.start), o)),
+        place: (o) => (o >= second.length ? body.length : Math.min(body.length, gone.reduce((at, b) => at - Math.max(0, Math.min(o, b.end) - b.start), o))),
     };
 }
 
@@ -154,14 +139,19 @@ const BOXES_NOTE = `
 
 "boxes" names what the answer itself prepared in a box of its own, waiting for a press: a card, a change to a course's outline, a line to remember. Saying that this is prepared, ready or there to be pressed is true and is NOT a claim. Only a setting or a search link said to be changed, saved or prepared is one.`;
 
+/** Said only where the app marked parts on a photo in this answer. */
+const MARKED_NOTE = `
+
+"marked" names parts the app really marked on a photo in this answer. Saying that they are marked, circled or shown is true and is NOT a claim.`;
+
 /**
  * Whether an answer of a turn that changed nothing says something was changed.
  * An unread verdict is no: the answer then stands as it was written.
- * @param {{ text: string, message?: string, typed?: string, earlier?: string[], signal?: AbortSignal }} what
- *   `message`: what the learner sent. `typed`: the part of it they typed. `earlier`: changes made before, a line each
+ * @param {{ text: string, message?: string, typed?: string, earlier?: string[], marked?: string[], signal?: AbortSignal }} what
+ *   `marked`: parts marked on a photo this turn. `message`: what the learner sent. `typed`: the part of it they typed. `earlier`: changes made before, a line each
  * @returns {Promise<boolean>}
  */
-export async function claimsChange({ text, message = '', typed = '', earlier = [], signal }) {
+export async function claimsChange({ text, message = '', typed = '', earlier = [], marked = [], signal }) {
     // Only asked of a turn that changed nothing, so a marker here is one the app does not know.
     if (NAMED_AS_TEXT.test(text) || SET_MARKER.test(text)) return true;
     const held = boxesIn(text);
@@ -172,8 +162,8 @@ export async function claimsChange({ text, message = '', typed = '', earlier = [
     const boxes = [...new Set(held.map(b => b.kind))];
     try {
         const resp = await generateResponse(
-            JSON.stringify({ asked: message.slice(0, ASKED_SHOWN), links: links.map(p => p.name), before: earlier, ...(boxes.length && { boxes }), answer: said }),
-            boxes.length ? CLAIM_PROMPT + BOXES_NOTE : CLAIM_PROMPT, [],
+            JSON.stringify({ asked: message.slice(0, ASKED_SHOWN), links: links.map(p => p.name), before: earlier, ...(boxes.length && { boxes }), ...(marked.length && { marked }), answer: said }),
+            `${CLAIM_PROMPT}${boxes.length ? BOXES_NOTE : ''}${marked.length ? MARKED_NOTE : ''}`, [],
             // It reads the conversation: it goes where the conversation may go.
             { temperature: 0, think: false, signal, timeout: CLAIM_TIMEOUT_MS, job: 'conversation', operation: 'assistant_check', callId: 'settings.claimed' },
         );
@@ -189,12 +179,15 @@ export async function claimsChange({ text, message = '', typed = '', earlier = [
 }
 
 /** What the model is told when it claimed one: the facts, and the two ways on. */
-export const CLAIM_NOTE = `[From the app, not from the learner] Your answer above says that something in the app was changed or prepared, but no tool was called, so NOTHING WAS CHANGED and nothing waits for a press. The learner will not see that answer; write it again, whole, in the language you used.
+export const CLAIM_NOTE = `[From the app, not from the learner] Your answer above says that a setting or a search link was changed or prepared, but no tool that does it was called, so NOTHING WAS CHANGED and nothing waits for a press. The learner will not see that answer; write it again, whole, in the language you used.
 If the learner themselves asked for that change in their last message, make it now: call open_setting, then the tool it brings, as real tool calls and never as text in the answer. A [[set:…]] marker does not change a search link. Then say what the result says.
 If they did not ask for it, or it cannot be done, leave the claim out. Do not mention this note.`;
 
 /** Added for an answer that also prepared boxes: they stay, whatever is written again. */
 export const BOXES_KEPT_NOTE = 'The box your answer prepared for something else (a card, a change to an outline) is kept and is shown under the new answer, waiting for a press. Do not write it again; you may say it is there.';
+
+/** Added where parts were marked on a photo: that work stands, and what it found is said again. */
+export const MARKS_KEPT_NOTE = 'What was marked on a photo stands and is shown with the new answer. Say again what your answer said about the photo, also about a part that was not found or not certain, and keep its [[photo:N]] marker.';
 
 /** The app's own row beside an answer that claims a change after all: "Setting · not changed". */
 export const NOT_CHANGED_ROW = Object.freeze({ tool: 'change_setting', arg: '', summary: 'not changed', count: 0, state: 'done' });

@@ -221,7 +221,8 @@ script.place = () => ({ subject: SUBJECT, marks: [box(1, 200, 200, 400, 400)] })
 r = await ask('Mark the tail on the photo you showed.', { conversationId: first.conversationId, nodeId: bare });
 ok('a photo an earlier answer showed is marked, on a page without photos', r.photos.length === 1 && marksOf(r.photos[0])[0]?.label === 'tail' && r.photos[0].author === 'Bea Smit', JSON.stringify({ p: r.photos, told: r.told }));
 ok('the earlier answer\'s own marks stay', marksOf(db.prepare('SELECT marks FROM chat_photos WHERE message_id = ?').get(first.answer?.id))[0]?.label === 'wing bar');
-const history = requests.filter(b => kindOf(b) === 'chat').map(promptOf).join('\n');
+// The reader of claimed changes is given the answer as it is stored; it is no turn of the chat.
+const history = requests.filter(b => kindOf(b) === 'chat' && !/In that answer the app changed NOTHING/.test(promptOf(b))).map(promptOf).join('\n');
 ok('a later turn is told what was marked, in words', /Marked on it: “wing bar”\./.test(history) && !/\[\[photo:[0-9a-f]{8}-/.test(history));
 
 const named = await upload(picture('#884466', 640, 480), 'passport scan.jpg', 'image/jpeg');
@@ -239,6 +240,31 @@ script.place = () => ({ subject: SUBJECT, marks: [{ part: 1, found: false }] });
 script.answer = `Your photo: [[img:${named}|1,1,90,90|crest]] shows none.`;
 r = await ask('Mark the crest.', { conversationId: r.conversationId });
 ok('a sent photo with nothing found stays where the answer shows it, without the answer\'s box', r.answer?.content === `Your photo: [[img:${named}]] shows none.`, r.answer?.content);
+// A picture's own marker, taken out of the middle of a setting's, would leave a setting nobody judged.
+{
+    const kept = () => JSON.parse(r.answer?.settings_before || 'null');
+    script.place = () => ({ subject: SUBJECT, marks: [box(1, 200, 200, 400, 400)] });
+    script.call = { photo: `attachment ${sent}`, parts: 'front brake' };
+    const loose = [];
+    for (const around of [`[[s[[img:${sent}]]\net:theme:dark]]`, `[[set:theme:d[[img:${sent}]]\nark]]`]) {
+        script.answer = `[[img:${sent}]]\n\n${around}`;
+        r = await ask('Mark the front brake.', { conversationId: sentConv });
+        if (!/\[\[set:theme:dark\]\]/.test(r.answer?.content || '') || kept()?.held !== true || r.done.settingsBefore?.held !== true) loose.push([r.answer?.content, r.answer?.settings_before, r.done.settingsBefore]);
+    }
+    ok('a setting put together around a picture\'s marker waits for a press', loose.length === 0, JSON.stringify(loose));
+    // The photo is placed, then cannot be kept: its marker goes after the answer was judged.
+    db.exec("CREATE TEMP TRIGGER no_photo BEFORE INSERT ON chat_photos BEGIN SELECT RAISE(ABORT, 'no room'); END");
+    script.call = null;
+    script.answer = '[[set:theme:[[photo:1]]dark]]';
+    r = await ask('Show me the bird.', { nodeId: topic });
+    db.exec('DROP TRIGGER no_photo');
+    ok('...and one put together when a photo could not be kept', /\[\[set:theme:\s*dark\]\]/.test(r.answer?.content || '') && kept()?.held === true && r.done.settingsBefore?.held === true, JSON.stringify([r.answer?.content, r.answer?.settings_before, r.done.settingsBefore]));
+    // "I marked it" is no claim of a changed setting: the reader is told, and so is the second answer.
+    const { claimsChange } = await import('../server/changeClaims.js');
+    requests.length = 0;
+    await claimsChange({ text: 'I marked the bell.', message: 'Mark the bell.', marked: ['bell'] });
+    ok('the check for a claimed change is told what was marked', /"marked":\["bell"\]/.test(promptOf(requests[0])) && /NOT a claim/.test(promptOf(requests[0])), promptOf(requests[0]).slice(-300));
+}
 
 // ---- 3. an ordinary question -----------------------------------------------------
 section('3. an ordinary question');

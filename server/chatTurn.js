@@ -21,7 +21,7 @@ import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
 import { changesDoneNote, changesInHistory, markersAskedFor, settingActionTools } from './settingActions.js';
 import { typedMessages } from './askedFor.js';
-import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, boxesIn, changedSomething, claimsChange, mayClaimChange, withBoxesOf } from './changeClaims.js';
+import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, MARKS_KEPT_NOTE, boxesIn, changedSomething, claimsChange, mayClaimChange, withBoxesOf } from './changeClaims.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingMarkersIn, settingsBefore } from './assistantSettings.js';
 import {
@@ -590,8 +590,17 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     let othersReadBefore = false;
     // Read as it will be stored: a photo marker taken out of the middle of another
     // marker would leave a setting nobody had judged.
-    const answerText = () => stripSendStamp(resolveCitations(placeChatPhotos(fullResponse, photoTurn.list).text, ragSources).text);
+    const answerText = () => stripSendStamp(resolveCitations(photoTurn.place(fullResponse, { append: !signal.aborted }).text, ragSources).text);
+    // The markers that were judged. A stored answer with any other waits for a press,
+    // whatever was taken out of it in between.
+    const markersOf = (text) => JSON.stringify([settingMarkersIn(text), markersUnclear(text)]);
+    let judgedMarkers = null;
+    const settingsReplaced = (content) => {
+        const was = settingsBefore(content, getSetting);
+        return was && (settingsHeld || markersOf(content) !== judgedMarkers) ? { ...was, held: true } : was;
+    };
     const holdSettings = async () => {
+        judgedMarkers = markersOf(answerText());
         if (!settingKeysIn(answerText()).length) return;
         // The whole conversation: an answer can carry on what the one before it took from a page.
         const others = () => othersReadBefore || ragItems.length || ragLooked.length || convHasFiles || page.nodeId != null || page.projectId != null || page.quotes
@@ -637,8 +646,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         // client applies them at settle, so the next turn can put them back.
         // `held` is how the page, and a reload, tell a change to make from one
         // that waits for a press; what it would replace is kept for its Undo.
-        before = settingsBefore(finalContent, getSetting);
-        if (before && settingsHeld) before = { ...before, held: true };
+        before = settingsReplaced(finalContent);
         answeredBy = chatModelIdentity(() => firstChoice('conversation'));
         const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(conversationId, 'assistant', finalContent,
@@ -657,9 +665,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         if (finalPhotos.length < photos.placed.length) {
             try {
                 const again = stored(photoTurn.placeKept(fullResponse, photos.placed, finalPhotos.map(p => p.uuid), whole));
-                db.prepare('UPDATE chat_messages SET content = ?, actions = ? WHERE id = ?')
-                    .run(again.content, again.actions ? JSON.stringify(again.actions) : null, messageId);
+                const replaced = settingsReplaced(again.content);
+                db.prepare('UPDATE chat_messages SET content = ?, actions = ?, settings_before = ? WHERE id = ?')
+                    .run(again.content, again.actions ? JSON.stringify(again.actions) : null, replaced ? JSON.stringify(replaced) : null, messageId);
                 ({ content: finalContent, actions: finalActions } = again);
+                before = replaced;
             } catch (e) {
                 console.error('[chat photos] could not tidy the answer:', e.message);
             }
@@ -744,7 +754,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         if (signal.aborted || !ragTools.some(t => t.name === 'open_setting') || !none()
             || !mayClaimChange({ text: first, message, calls: toolCalls, afterChange: !!changedEarlier.at(-1)?.length, acceptLanguage })) return;
         const earlier = changedEarlier.flat();
-        const claims = () => claimsChange({ text: answerText(), message, typed: String(typed().at(-1) ?? ''), earlier, signal });
+        const marks = toolCalls.filter(c => c.tool === 'mark_photo');
+        const marked = marks.filter(c => c.count).map(c => c.label ?? '').filter(Boolean);
+        const claims = () => claimsChange({ text: answerText(), message, typed: String(typed().at(-1) ?? ''), earlier, marked, signal });
         const standCorrected = () => {
             toolCalls.push({ ...NOT_CHANGED_ROW, at: { reasoning: thinkingText.length, content: fullResponse.length } });
             emitTurn({ actions: toolCalls.map(c => ({ ...c })) });
@@ -753,7 +765,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         try {
             claimed = await claims();
             if (!claimed) return;
-            const note = boxesIn(first).length ? `${CLAIM_NOTE}\n${BOXES_KEPT_NOTE}` : CLAIM_NOTE;
+            const note = [CLAIM_NOTE, ...(boxesIn(first).length ? [BOXES_KEPT_NOTE] : []), ...(marks.length ? [MARKS_KEPT_NOTE] : [])].join('\n');
             const before = toolCalls.length;
             const thought = thinkingText.length;
             const hist = [...history, { role: 'user', content: user, ...(images.length ? { images } : {}) }, { role: 'assistant', content: first }];
