@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { onAccount, onReview, onToday, phoneApp } from '../../phoneApp';
 import { askPhoneSession, phoneSignedOut, takeAccount, usePhoneSession } from '../../phoneSession';
-import { isDarkTheme, useStore } from '../../store';
+import { followSystemLook, isDarkTheme, useStore } from '../../store';
 import { handOverDueTimes, watchReviews } from '../../utils/dueHandOver';
 import { ownBuildId } from '../../utils/freshness';
 import { watchFileLinks } from '../../utils/openOrSave';
@@ -12,12 +12,14 @@ const PhoneStart = lazy(() => import('./PhoneStart'));
 const SharedPdf = lazy(() => import('./SharedPdf'));
 
 /**
- * Around the whole app. In a browser it is its children and nothing else. In
+ * Around the whole app, whose page follows the device's dark mode from here, so
+ * also while nobody is signed in. In a browser it draws only its children. In
  * the phone app nothing is drawn, and nothing asked of the site, until the app
  * has said who is signed in; signed out, the app's start screen stands in the
  * app's place, and whatever it had running is unmounted.
  */
 export default function PhoneGate({ children }: { children: ReactNode }) {
+    useEffect(followSystemLook, []);
     return phoneApp() ? <InPhone>{children}</InPhone> : <>{children}</>;
 }
 

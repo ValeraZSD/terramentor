@@ -599,6 +599,10 @@ const repaintA11y = (get: () => AppState, atOnce = false) => {
     useStore.setState({ theme: mode, pageTint: themeTint, painted: { theme: mode, tint: themeTint, colour: pagePatternPref.colour, photo: pagePatternPref.photo } });
 };
 
+/** Keeps the page with the device's own dark mode, contrast and motion, from the
+ *  first screen on: a lock or start screen comes before any settings. */
+export const followSystemLook = (): (() => void) => watchSystemPreferences(() => repaintA11y(useStore.getState));
+
 /**
  * The page as the settings now say it: mode, tint, accent text and background,
  * changed in one step once its picture is ready (`utils/pagePainter.ts`). The
@@ -654,7 +658,6 @@ const holdTransitions = () => {
         heldTransitions = requestAnimationFrame(() => root.removeAttribute('data-recolouring'));
     });
 };
-let stopSystemWatch: (() => void) | null = null;
 
 /**
  * WHAT A PHONE PAINTS BEFORE THIS CODE HAS RUN AT ALL.
@@ -2429,7 +2432,6 @@ export const useStore = create<AppState>((set, get) => ({
             // from the root font size, so it has to see the loaded one.
             applyUiScale(uiScale);
             repaintA11y(get, true);
-            if (!stopSystemWatch) stopSystemWatch = watchSystemPreferences(() => repaintA11y(get));
             applyIcon(appIcon);
             // The server's choice wins over this device's cache — a language picked
             // on the desktop reaches the phone on its next load.

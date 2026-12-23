@@ -103,9 +103,11 @@ const SIGNED_OUT = { status: 401, body: { error: 'Sign in again', authRequired: 
  * value, an Error it refuses with, or a function of what it was asked.
  * `answer(url, init)` is the server: { status, body }. `extension`: a client
  * module of the site's own (src/clientExtension.ts). `kept`: the answers the
- * phone kept at an earlier start, as its storage holds them.
+ * phone kept at an earlier start, as its storage holds them. `look`: the theme
+ * and accessibility choices an earlier visit left there. `p.system(query, on)`
+ * is the device changing its own dark mode or contrast.
  */
-function page({ native = null, extension = null, kept = null, answer = () => ({ status: 200, body: {} }), at = '/' } = {}) {
+function page({ native = null, extension = null, kept = null, look = null, answer = () => ({ status: 200, body: {} }), at = '/' } = {}) {
     const p = {};
     // A reload is a navigation, which jsdom only reports.
     const reported = new VirtualConsole();
@@ -115,7 +117,16 @@ function page({ native = null, extension = null, kept = null, answer = () => ({ 
     const w = dom.window;
     Object.assign(p, { w, calls: [], fetched: [], workers: { registered: 0, unregistered: 0 }, caches: new Set(['terramentor-old']), xhr: [], clicked: [], revoked: 0, reloads: 0 });
     if (extension) w.__glob = (files) => (files.startsWith('./extensions/') ? { './extensions/site.ts': { default: extension } } : {});
-    w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+    const asks = new Set(), system = new Set();
+    w.matchMedia = (media) => {
+        const heard = new Set();
+        const list = { media, get matches() { return system.has(media); }, addEventListener: (_, cb) => { heard.add(cb); asks.add(list); }, removeEventListener: (_, cb) => { heard.delete(cb); }, tell: () => heard.forEach((cb) => cb({ matches: list.matches })) };
+        return list;
+    };
+    p.system = (media, on) => {
+        if (on) system.add(media); else system.delete(media);
+        for (const list of asks) if (list.media === media) list.tell();
+    };
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
@@ -169,6 +180,7 @@ function page({ native = null, extension = null, kept = null, answer = () => ({ 
     w.console.error = () => { };
     w.console.warn = () => { };
     if (kept) w.localStorage.setItem('terramentor.keptAnswers', kept);
+    for (const [key, value] of Object.entries(look ?? {})) w.localStorage.setItem(`terramentor-${key}`, JSON.stringify(value));
     w.eval(bundle);
     p.g = w.gate;
     p.named = (name) => p.calls.filter(([n]) => n === name);
@@ -381,6 +393,22 @@ section('signed out');
     await p.g.act(async () => { await p.g.useStore.getState().setTheme('system'); });
     check('the app is told the theme on the screen and whether that is the phone\'s own, at start and when it changes', p.named('look').map(([, o]) => o),
         [{ dark: false, followsPhone: true }, { dark: true, followsPhone: false }, { dark: false, followsPhone: true }]);
+    // No settings are read before someone is in, so the page follows the device without them.
+    const DARK = '(prefers-color-scheme: dark)';
+    const turns = async (p, media) => {
+        const root = p.w.document.documentElement, seen = [];
+        for (const on of [true, false]) {
+            await p.g.act(async () => { p.system(media, on); await wait(50); });
+            seen.push([root.classList.contains('dark'), root.dataset.contrast]);
+        }
+        return seen;
+    };
+    const out = await gate({ account: { state: 'out' } });
+    check('signed out, the start screen turns dark and light with the phone, and the app is told', [await turns(out, DARK), out.named('look').map(([, o]) => o.dark), out.fetched.length],
+        [[[true, 'standard'], [false, 'standard']], [false, true, false], 0]);
+    const locked = page({ look: { theme: { theme: 'light', themeChoice: 'system' }, a11y: { contrast: 'more' } } });
+    await locked.g.mount(locked.g.createElement(locked.g.PhoneGate, null, 'THE LOCK SCREEN'));
+    check('  and so does a lock screen in a browser, in the contrast chosen before', await turns(locked, DARK), [[true, 'more'], [false, 'more']]);
     await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('tm:review')); });
     const place = () => p.w.document.getElementById('path').textContent;
     const review = place(), listed = () => p.g.useStore.getState().todayTopicsOpen;
