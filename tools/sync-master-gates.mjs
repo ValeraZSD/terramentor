@@ -1500,6 +1500,10 @@ console.log('--- settings the deployment keeps for itself ---');
     await w.settle();
     check('...and one set again after a removal whose round was cut short stays too', [get(d1, 'ai_provider_sort'), roundState(d1.db).lines, roundState(d1.db).inbox], ['price', 0, 0]);
     w.net.hello = hello;
+    w.later();
+    put(d1, 'ai_provider_sort', 'latency');
+    await w.settle();
+    check('...and once the server says it keeps the setting, it is no longer listed', [get(d1, 'ai_provider_sort'), kept(d1), roundState(d1.db).lines], ['latency', [], 0]);
 
     const { P } = course(d1);
     put(d1, `desired_retention_${P}`, '0.85');

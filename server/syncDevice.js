@@ -350,6 +350,7 @@ function takeAnswers(ctx, batch, res, tally, now, settingsKept) {
             if (a.s === 'refused' && wire.t === 'settings' && a.reason === 'unknown_column'
                 && (settingsKept.includes(wire.k) || !present(db, 'settings', wire.k))) {
                 if (local && same) clearLine(db, local);
+                forgetStays(db, wire.t, wire.k);
                 return;
             }
             if (a.s === 'refused' && a.gone && a.reason !== 'gone' && local && local.grp !== GONE_LINE && present(db, wire.t, wire.k)) {
