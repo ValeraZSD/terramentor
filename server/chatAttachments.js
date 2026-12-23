@@ -24,6 +24,7 @@
 
 import db from './database.js';
 import vaultStorage from './vaultStorage.js';
+import { keepFile } from './storageRoom.js';
 import { extractText } from './extract.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { imageSize } from './imageHeader.js';
@@ -107,7 +108,7 @@ export async function stageAttachment(buffer, originalname, now = Date.now()) {
     let row;
     if (sniffed?.kind === 'image' && IMAGE_TYPES[sniffed.ext]) {
         const { width, height } = imageSize(buffer);
-        const { hash, size } = vaultStorage.put(buffer);
+        const { hash, size } = keepFile('vault', buffer);
         const info = db.prepare(`INSERT INTO chat_attachments
             (name, kind, file_type, mime, file_hash, file_size, width, height, created_at)
             VALUES (?, 'image', ?, ?, ?, ?, ?, ?, ?)`)
@@ -132,7 +133,7 @@ export async function stageAttachment(buffer, originalname, now = Date.now()) {
         }
         const { text, kind, meta } = extracted;
         if (!text) return refuse(name, 'unsupported', k('This file could not be read.'));
-        const { hash, size } = vaultStorage.put(buffer);
+        const { hash, size } = keepFile('vault', buffer, { text });
         const info = db.prepare(`INSERT INTO chat_attachments
             (name, kind, file_type, mime, file_hash, file_size, page_count, content, created_at)
             VALUES (?, 'document', ?, NULL, ?, ?, ?, ?, ?)`)
@@ -320,7 +321,7 @@ const sizeWords = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
 const what = (row) => (row.kind === 'image' ? 'picture' : KIND_WORDS[row.file_type] || row.file_type);
 
 /** "photo.jpg (picture, id 12)" — how a file is named in a block or a history line. */
-const fileLabel = (row) => `${promptTitle(row.name)} (${what(row)}, attachment id ${row.id})`;
+export const fileLabel = (row) => `${promptTitle(row.name)} (${what(row)}, attachment id ${row.id})`;
 
 /** Share a character budget across documents, smallest first, so a short note is never cut for a long book. */
 function shareBudget(rows, total) {
@@ -400,7 +401,7 @@ export const ATTACH_HINT = `PHOTOS FROM THE LEARNER. The learner can attach a ph
 export const ATTACHMENTS_GUIDE = `FILES THE LEARNER ATTACHED. A picture attached to a message is shown to you with it: look at it and answer from what you see, as you would from their words. Pictures from older messages are not sent again; their history line names them, and open_attachment brings any file of this conversation back (a picture to look at, a document's text a part at a time) — use it when a question is about an older file, never guess from the name.
 SHOWING A PART OF A PICTURE: when pointing at a place helps more than describing it, write a marker on its own line:
 [[img:ATTACHMENT_ID|x0,y0,x1,y1|short label]]
-where the four numbers box the part in thousandths of the picture's width and height (0,0 is the top-left corner, 1000,1000 the bottom-right); [[img:ATTACHMENT_ID]] shows the whole picture. The app draws the picture with the box on it. At most 2 per message, only for pictures of this conversation, and only when you can see the picture now.
+where the four numbers box the part in thousandths of the picture's width and height (0,0 is the top-left corner, 1000,1000 the bottom-right); [[img:ATTACHMENT_ID]] shows the whole picture. The app draws the picture with the box on it. At most 2 per message, only for pictures of this conversation, and only when you can see the picture now. When the learner ASKS where something is on a picture, or to mark, circle or point at it, call mark_photo instead ("attachment ID"): its marks are checked, and the app shows the picture with them.
 SAVING A FILE: when the learner asks to keep an attached file, or — once, never again for the same file — when it plainly belongs with the topic they have open, prepare it with one fenced block; nothing is saved until they press Save. Never offer it for every file:
 \`\`\`save
 file: ATTACHMENT_ID

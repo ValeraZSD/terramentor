@@ -4,7 +4,7 @@ import { appVersion, UPDATE_CHANNELS } from '../version.js';
 import { setSettingValue } from '../settingsStore.js';
 import { currentChannel, freshUpdateState, heardLatest, readUpdateState, runUpdateCheck, setUpdateChannel, startUpdatePoll, stopUpdatePoll } from '../updatePoll.js';
 import { cancelDownload, channelChanged, dismissResult, installPending, installState, requestInstall, setChannelReader, startDownload } from '../appUpdate.js';
-import { mayPressUpdates } from '../auth.js';
+import { mayPressUpdates, ownerWindowCookie } from '../auth.js';
 import { extension } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
@@ -150,7 +150,9 @@ app.post('/api/updates/restart', wrap(async (req, res) => {
     // instead, and the page shows its progress; nothing restarts.
     await freshUpdateState();
     const latest = heardLatest();
-    const out = requestInstall({ latest });
+    // Only the app's own window can be left open for: a phone's press says
+    // nothing about the window on the computer.
+    const out = requestInstall({ latest, windowStays: req.body?.stays === true && ownerWindowCookie(req) });
     if (!out.ok && out.overtaken && latest) {
         startDownload({ latest });
         return res.status(409).json({ ...keyed('A newer version, {{version}}, came out after this one was downloaded. It is downloading now.', { version: latest.version }), overtaken: true, version: latest.version });

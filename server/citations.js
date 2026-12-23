@@ -24,7 +24,7 @@
  * streaming (src/utils/citations.ts); tools/citation-gates.mjs runs one table
  * of spellings through both.
  */
-const CITATION_MARKER = /\s*\[\[\s*src(?![a-z])([^[\]\n]*)(?:\]\]?|$)/gi;
+export const CITATION_MARKER = /\s*\[\[\s*src(?![a-z])([^[\]\n]*)(?:\]\]?|$)/gi;
 /** Is there anything marker-shaped in the text at all? */
 const MARKER_HINT = /\[\[\s*src(?![a-z])/i;
 

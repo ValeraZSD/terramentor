@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
-import { Check, ImagePlus, Loader2, PenLine, Plus, Trash2 } from 'lucide-react';
+import { Check, ImagePlus, Loader2, PenLine, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useStore } from '../../store';
+import { useStore, watchCardPictures, type Painted } from '../../store';
 import { api } from '../../api';
 import {
     PAGE_PATTERN_IDS, PAGE_PATTERNS, DEFAULT_PATTERN_STRENGTH, MIN_PATTERN_STRENGTH,
@@ -9,7 +9,7 @@ import {
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
     PHOTO_LOOKS, PHOTO_LOOK_NAMES, INK_LOOKS, pagePhotoUrl,
-    type PatternColour, type PatternColourMode, type PagePatternId, type PhotoLook,
+    type CustomDesign, type PatternColour, type PatternColourMode, type PagePatternId, type PhotoLook,
 } from '../../utils/pagePattern';
 import { isMovingPicture, prepareImage } from '../../utils/attachImage';
 import { SegmentedControl } from '../ui/SegmentedControl';
@@ -28,7 +28,7 @@ import { cx, FOCUS_RING } from '../ui/vocabulary';
 import { k } from '../../i18n';
 
 /** A card's narrowest width and the gap between cards, in rem. */
-const CARD_MIN_REM = 6.5;
+const CARD_MIN_REM = 5.75;
 const GAP_REM = 0.75;
 /** A card's least height, in rem (`min-h-[5.5rem]`): the shorter side your design's card is drawn for. */
 const CARD_MIN_H_REM = 5.5;
@@ -63,8 +63,22 @@ function columnsFor(width: number, rootPx: number): number {
     return fits(4) ? 4 : fits(3) ? 3 : 2;
 }
 
+/** Each pattern card's picture for a page. */
+const tileCards = ({ theme, tint, colour }: Painted, custom: CustomDesign, rootPx: number) =>
+    new Map(PAGE_PATTERN_IDS.map(id => [id, id === 'custom'
+        // Your design is the page made small: its shapes are drawn larger
+        // than to scale, or a margin's shapes would be specks on the card.
+        ? customCardImage(theme, tint, PREVIEW_STRENGTH, custom, CARD_MIN_H_REM * rootPx)
+        : pagePatternImage(id, theme, tint, PREVIEW_STRENGTH, undefined, undefined, colour, rootPx * PREVIEW_SCALE)]));
+
+/** Your photo's picture in a look for a page, a card's size; null with no photo. */
+const photoCard = ({ theme, tint, colour, photo }: Painted, look: PhotoLook) => {
+    const url = pagePhotoUrl({ ...photo, look }, theme, tint, colour, PHOTO_CARD_WIDTH);
+    return url ? `url("${url}")` : null;
+};
+
 /**
- * Settings → General → Appearance → Background: which drawing fills the page
+ * Settings → General → Background pattern or photo: which drawing fills the page
  * around a screen's content, how strongly, how large, how far apart, and in
  * what colour.
  *
@@ -124,24 +138,27 @@ export function PageBackground() {
     const contrastMore = contrastPref === 'system' ? systemMore : resolveContrast(contrastPref) === 'more';
     const rootPx = useRootFontSize();
 
-    const images = useMemo(
-        () => new Map(PAGE_PATTERN_IDS.map(id => [id, id === 'custom'
-            // Your design is the page made small: its shapes are drawn larger
-            // than to scale, or a margin's shapes would be specks on the card.
-            ? customCardImage(theme, tint, PREVIEW_STRENGTH, custom, CARD_MIN_H_REM * rootPx)
-            : pagePatternImage(id, theme, tint, PREVIEW_STRENGTH, undefined, undefined, colour, rootPx * PREVIEW_SCALE)])),
-        [theme, tint, colour, rootPx, custom],
-    );
-    // A colour being dragged keeps the photo's cards in the colour the page
-    // is drawn in until it rests, as the page does (store.ts PHOTO_INK_REST_MS).
-    const photoInk = useStore(s => s.photoInkHeld) ?? colour;
+    // The cards show what the PAGE is painted in, not what was just pressed:
+    // the store loads their pictures with the page's and changes both at once.
+    const painted = useStore(s => s.painted);
+    const images = useMemo(() => tileCards(painted, custom, rootPx), [painted, custom, rootPx]);
+    useEffect(() => watchCardPictures(page => [
+        ...tileCards(page, custom, rootPx).values(),
+        photoCard(page, page.photo.look),
+        // The looks are on view only under Your photo, and come with it when it
+        // was just pressed.
+        ...(useStore.getState().pagePattern === 'photo' ? PHOTO_LOOKS.map(look => photoCard(page, look)) : []),
+    ].filter(image => image !== null)), [custom, rootPx]);
+    // The server works out this photo's looks ahead of the first colour.
+    const shownPhoto = chosen === 'photo' ? photo.id : '';
+    useEffect(() => { if (shownPhoto) void api.warmPagePhoto(shownPhoto, useStore.getState().theme === 'dark').catch(() => { /* drawn when asked */ }); }, [shownPhoto]);
     /** Your photo in a look, as a card's picture: drawn the way the page draws it. */
-    const photoPicture = (look = photo.look): CSSProperties | undefined => {
-        const url = pagePhotoUrl({ ...photo, look }, theme, tint, photoInk, PHOTO_CARD_WIDTH);
-        return url ? { backgroundImage: `url("${url}")`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' } : undefined;
+    const photoPicture = (look = painted.photo.look): CSSProperties | undefined => {
+        const image = photoCard(painted, look);
+        return image ? { backgroundImage: image, backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' } : undefined;
     };
     // A gradient and your design are one picture the card's size, not a tile.
-    const whole = (id: PagePatternId) => id === 'custom' || colour.mode === 'gradient';
+    const whole = (id: PagePatternId) => id === 'custom' || painted.colour.mode === 'gradient';
     const cardSize = (id: PagePatternId) => (whole(id) ? '100% 100%' : `${20 * PREVIEW_SCALE}rem ${20 * PREVIEW_SCALE}rem`);
     const cardPicture = (id: PagePatternId): CSSProperties | undefined => {
         if (id === 'photo') return photoPicture();
@@ -280,7 +297,7 @@ export function PageBackground() {
             <div
                 ref={gridRef}
                 role="radiogroup"
-                aria-label={tr("Background")}
+                aria-label={tr("Background pattern or photo")}
                 className="grid"
                 style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: `${GAP_REM}rem` }}
             >
@@ -295,7 +312,7 @@ export function PageBackground() {
                         name={id === 'none' ? tr("No pattern") : id === 'custom' ? tr("Your design") : id === 'photo' ? tr("Your photo") : tr(PAGE_PATTERNS[id].label)}
                         // An empty design or photo is a card still to be made: its edge is dashed.
                         empty={(id === 'custom' && emptyDesign) || (id === 'photo' && noPhoto)}
-                        icon={id === 'custom' && emptyDesign ? <Plus className="h-6 w-6" /> : id === 'photo' && noPhoto ? <ImagePlus className="h-6 w-6" /> : undefined}
+                        icon={id === 'custom' && emptyDesign ? <PenLine className="h-6 w-6" /> : id === 'photo' && noPhoto ? <ImagePlus className="h-6 w-6" /> : undefined}
                         busy={id === 'photo' && uploading}
                     />
                 ))}
@@ -316,7 +333,7 @@ export function PageBackground() {
                     void takePhoto(file, back);
                 }}
             />
-            {photoError && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{photoError}</p>}
+            {photoError && <p role="alert" className="px-0.5 text-sm text-danger">{photoError}</p>}
             {chosen !== 'none' && contrastMore && (
                 <SettingNote>{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
             )}
@@ -389,7 +406,7 @@ export function PageBackground() {
                             value={colour.mode}
                             onChange={mode => void setPatternColour({ ...colour, mode })}
                             options={[
-                                { value: 'page', title: tr("A deeper shade of the page colour"), label: <Chip label={tr("Page")} paint={patternInk(theme, tint, strength).ink} /> },
+                                { value: 'page', title: tr("A deeper shade of the background colour"), label: <Chip label={tr("Background")} paint={patternInk(theme, tint, strength).ink} /> },
                                 { value: 'solid', label: <Chip label={tr("One colour")} paint={colour.solid} /> },
                                 { value: 'gradient', label: <Chip label={tr("Gradient")} paint={cornerLayers(colour.corners)} /> },
                             ]}
@@ -493,7 +510,7 @@ function PictureCard({ selected, name, picture, empty = false, icon, busy = fals
     picture?: CSSProperties;
     /** A card still to be made (an empty design, no photo yet): a dashed edge. */
     empty?: boolean;
-    /** Drawn in the middle of an empty card: what pressing it makes. */
+    /** Drawn in the middle of an empty card's free space: what pressing it makes. */
     icon?: ReactNode;
     /** Its picture is on its way (a photo being sent): a spinner in the middle. */
     busy?: boolean;
@@ -509,27 +526,27 @@ function PictureCard({ selected, name, picture, empty = false, icon, busy = fals
             aria-busy={busy || undefined}
             {...rest}
             className={cx(
-                'relative flex items-end p-1.5 text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900',
+                'relative flex flex-col items-start justify-end p-1 text-start rounded-xl border-2 overflow-hidden transition bg-canvas',
                 FOCUS_RING,
                 selected
                     ? 'border-accent-fg ring-2 ring-accent-fg/30'
-                    : cx(empty && 'border-dashed', 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600'),
+                    : cx(empty && 'border-dashed', 'border-line can-hover:hover:border-strong'),
                 className,
             )}
             style={picture}
         >
             {busy ? (
-                <span aria-hidden="true" className="absolute inset-0 m-auto h-fit w-fit -translate-y-2 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
-                    <Loader2 className="h-5 w-5 animate-spin text-slate-500 dark:text-slate-300" />
+                <span aria-hidden="true" className="absolute inset-0 m-auto h-fit w-fit -translate-y-2 rounded-md bg-surface p-1 shadow-sm">
+                    <Loader2 className="h-5 w-5 animate-spin text-secondary" />
                 </span>
             ) : icon && (
-                <span aria-hidden="true" className="absolute inset-0 m-auto h-6 w-6 -translate-y-2 text-slate-400 dark:text-slate-500">{icon}</span>
+                <span aria-hidden="true" className="grid flex-1 place-items-center self-stretch text-faint">{icon}</span>
             )}
-            <span className="min-w-0 rounded-md bg-white dark:bg-slate-800 px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-slate-900 dark:text-slate-50 shadow-sm">
+            <span className="max-w-full rounded-md bg-surface px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-strong shadow-sm">
                 {name}
             </span>
             {selected && (
-                <span aria-hidden="true" className="absolute top-1.5 end-1.5 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
+                <span aria-hidden="true" className="absolute top-1.5 end-1.5 rounded-md bg-surface p-1 shadow-sm">
                     <Check className="w-3.5 h-3.5 text-accent-fg" />
                 </span>
             )}
@@ -564,7 +581,7 @@ function GradientCorners({ colour, onChange }: { colour: PatternColour; onChange
         <div className="space-y-3">
             {/* Left to right as the page is, so the arrows match what they move between;
                 as wide as the rows above it, like the page it stands for. */}
-            <div dir="ltr" role="radiogroup" aria-label={tr("Gradient corners")} className="relative h-36 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700" style={{ background: bottom }}>
+            <div dir="ltr" role="radiogroup" aria-label={tr("Gradient corners")} className="relative h-36 w-full rounded-xl overflow-hidden border border-line" style={{ background: bottom }}>
                 <TopLayer paint={top} />
                 {CORNERS.map((c, i) => {
                     const on = pick === i;
@@ -585,7 +602,7 @@ function GradientCorners({ colour, onChange }: { colour: PatternColour; onChange
                             )}
                             style={{ background: colour.corners[c.corner] }}
                         >
-                            {on && <span className="rounded-md bg-white dark:bg-slate-800 p-0.5 shadow-sm"><Check aria-hidden="true" className="w-3.5 h-3.5 text-accent-fg" /></span>}
+                            {on && <span className="rounded-md bg-surface p-0.5 shadow-sm"><Check aria-hidden="true" className="w-3.5 h-3.5 text-accent-fg" /></span>}
                         </button>
                     );
                 })}

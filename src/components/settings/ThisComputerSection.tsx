@@ -42,7 +42,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                     {/* The intro paragraph that stood here said what the two
                         rows under it already say. */}
                     <h2 className={GROUP_CAPTION}>{tr("This computer")}</h2>
-                    <div className="mb-6 bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
+                    <div className="mb-6 bg-surface rounded-xl shadow-sm divide-y divide-hairline">
                         {/* Every row is a `SettingRow`: its control beside the
                             name while the row has room, under it when it has
                             not. They stacked below `sm:`, a viewport width,
@@ -61,7 +61,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                                 </p>
                                 <Explain summary={tr("Show the full path")} className="mt-1">
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <code className="text-xs break-all font-mono text-slate-500 dark:text-slate-400">{desktop.dataDir}</code>
+                                        <code className="text-xs break-all font-mono text-muted">{desktop.dataDir}</code>
                                         <Button
                                             size="sm"
                                             onClick={async () => {
@@ -73,7 +73,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                                                 setTimeout(() => setCopiedPath(false), 1500);
                                             }}
                                             icon={copiedPath
-                                                ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                                ? <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
                                                 : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
                                         >
                                             {copiedPath ? tr("Copied") : tr("Copy path")}
@@ -111,7 +111,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                                 : tr("Whether the app keeps serving when you close it, starts with the computer, and how to stop it for good.")}
                             flushBody
                         >
-                            <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
+                            <div className="divide-y divide-hairline">
                         {/* KEEP RUNNING — a row only where it is a CHOICE. Under a
                             tray icon it is not one: the icon IS the app's presence,
                             so the server outliving its window is what makes the icon
