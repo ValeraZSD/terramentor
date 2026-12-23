@@ -219,9 +219,13 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         onUndo: () => void handleUndo(),
     });
 
+    // The run's own cards: the caller's list can grow meanwhile, when more are being made.
+    // One deleted on the way is counted neither as done nor in the number to do.
+    const total = flashcards.length - deleted;
+    const done = queue.reviewedCount - deleted;
+
     if (queue.isComplete) {
-        // The run's own cards: the caller's list can grow meanwhile, when more are being made.
-        const reviewed = flashcards.length - deleted;
+        const reviewed = total;
         return (
             <div ref={runRef} className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
@@ -275,7 +279,10 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                         </Button>
                     )}
                     <span className="text-sm text-slate-500 dark:text-slate-400">
-                        {t("{{min}} of {{length}}", { min: Math.min(queue.reviewedCount + 1, flashcards.length), length: flashcards.length })}
+                        {/* A card rated Again, Hard or Good can be due again within minutes: it is not
+                            counted yet, and without these words the press seemed to do nothing. */}
+                        {queue.pendingCount > 0 && <>{t("{{count}} coming back", { count: queue.pendingCount })}{' · '}</>}
+                        {t("{{min}} of {{length}}", { min: Math.min(done + 1, total), length: total })}
                     </span>
                 </div>
             </div>
@@ -283,7 +290,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             {/* Progress reflects cards actually reviewed, not the current card's
                 position — otherwise the bar reads as already-full before the
                 last card is rated. */}
-            <ProgressBar value={queue.reviewedCount} max={flashcards.length} decorative />
+            <ProgressBar value={done} max={total} decorative />
 
             {/* Card. CONTENT, not a button, as in the review session: a
                 button's children are read as one name, the card's own audio
