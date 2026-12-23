@@ -97,7 +97,8 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // assistant panel with the rest of the card empty; a function graph past
     // ~820px is all margin, so that is the ceiling and the graph is centred in
     // whatever is left.
-    const available = Math.max(260, Math.min(ctx.width, 820));
+    // A thumbnail's stage does not scroll: it is cut at its edge, so it is drawn to fit.
+    const available = Math.max(ctx.thumbnail ? 200 : 260, Math.min(ctx.width, 820));
     const specWidth = typeof options.width === 'number' && options.width > 0 ? options.width : null;
     const specHeight = typeof options.height === 'number' && options.height > 0 ? options.height : null;
     const width = available;

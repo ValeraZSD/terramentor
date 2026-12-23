@@ -7,6 +7,7 @@ import Stepper from '../ui/Stepper';
 import Slider from '../ui/Slider';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import { Explain } from '../ui/Disclosure';
+import { MainPage } from './SubPage';
 import { ThemeCards, LanguageRow } from './AppearanceControls';
 import { ColourChooser } from './ColourFields';
 import { PageBackground } from './PageBackground';
@@ -27,24 +28,26 @@ export default function GeneralSettings({ active }: { active: boolean }) {
     const setUiScale = useStore(s => s.setUiScale);
     const numberFormat = useStore(s => s.numberFormat);
     const setNumberFormat = useStore(s => s.setNumberFormat);
+    const largerUi = useStore(s => s.a11y.largerUi);
+    const setA11y = useStore(s => s.setA11y);
     const phoneNav = usePhoneNav();
     const phoneNavIconsOnly = useStore(s => s.phoneNavIconsOnly);
     const setPhoneNavIconsOnly = useStore(s => s.setPhoneNavIconsOnly);
 
     return (
         <>
-            {/* APPEARANCE — three rows, no paragraphs. What each
-                control does is visible the moment it is used: the
-                theme repaints the page, the accent repaints this
-                card, the size resizes the words you are reading. A
-                sentence explaining any of that is a sentence
-                describing what the reader can already see. The app
-                icon is the exception, because it is the one choice
-                whose effect is somewhere else — so it keeps its
-                line, under the palette while the icon is chosen. */}
-            <section className={active ? '' : 'hidden'}>
+            {/* APPEARANCE — how the app looks, whole and in one place: light
+                or dark, its colours, what is drawn behind the page, then how
+                big it all is. Few paragraphs: what each control does is
+                visible the moment it is used. */}
+            <MainPage active={active}>
                 <SettingGroup title={tr("Appearance")}>
                     <SettingRow id={settingTargetId('theme')} label={tr("Theme")} block control={<ThemeCards />} />
+                    {/* The theme answers light or dark; the colours are the
+                        other half of the same question, and the background is
+                        drawn in them. So the three are read together. */}
+                    <SettingRow id={settingTargetId('colours')} label={tr("Colours")} block control={<ColourChooser />} />
+                    <SettingRow id={settingTargetId('background')} label={tr("Background pattern or photo")} block control={<PageBackground />} />
                     {/* UI SCALE. Not a font-size preference — it moves the
                         root font size, and this app's sizes are `rem`, so
                         the interface grows as a piece instead of becoming
@@ -55,10 +58,7 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         with one could not be nudged back to itself with
                         the other. Reset is disabled at 100%, not hidden: a
                         control that appears and disappears moves
-                        everything beside it. It sits second, under the
-                        theme, because "the letters are too small" is the
-                        most common reason to open Settings at all and it
-                        must not wait below the colour swatches. */}
+                        everything beside it. */}
                     <SettingRow
                         id={settingTargetId('text-size')}
                         label={tr("Text & interface size")}
@@ -76,45 +76,37 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                                     onChange={v => void setUiScale(v)}
                                     label={tr("Interface size")}
                                     valueText={`${uiScale}%`}
-                                    className="flex-1 min-w-[8rem]"
+                                    className="flex-1 min-w-[5.5rem]"
                                 />
-                                <Stepper
-                                    value={uiScale}
-                                    min={MIN_UI_SCALE}
-                                    max={MAX_UI_SCALE}
-                                    step={UI_SCALE_STEP}
-                                    onChange={v => void setUiScale(v)}
-                                    label={tr("Interface size")}
-                                    suffix="%"
-                                />
-                                <IconButton
-                                    variant="neutral"
-                                    onClick={() => void setUiScale(DEFAULT_UI_SCALE)}
-                                    disabled={uiScale === DEFAULT_UI_SCALE}
-                                    label={tr("Reset to {{DEFAULT_UI_SCALE}}%", { DEFAULT_UI_SCALE })}
-                                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                                />
+                                <span className="flex flex-wrap items-center gap-3">
+                                    <Stepper
+                                        value={uiScale}
+                                        min={MIN_UI_SCALE}
+                                        max={MAX_UI_SCALE}
+                                        step={UI_SCALE_STEP}
+                                        onChange={v => void setUiScale(v)}
+                                        label={tr("Interface size")}
+                                        suffix="%"
+                                    />
+                                    <IconButton
+                                        variant="neutral"
+                                        onClick={() => void setUiScale(DEFAULT_UI_SCALE)}
+                                        disabled={uiScale === DEFAULT_UI_SCALE}
+                                        label={tr("Reset to {{DEFAULT_UI_SCALE}}%", { DEFAULT_UI_SCALE })}
+                                        icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                                    />
+                                </span>
                             </div>
                         }
                     />
-                    {/* …and what colour it is: the page, the accent and
-                        the app's own icon, in one palette with a switch
-                        (ColourChooser). The theme answers light or dark;
-                        this answers the other half. */}
+                    {/* The other half of "these letters are too small": the
+                        size moves everything, this one lifts what is smaller
+                        than the rest and makes every button bigger. */}
                     <SettingRow
-                        id={settingTargetId('colours')}
-                        label={tr("Colours")}
-                        block
-                        control={<ColourChooser />}
-                    />
-                    {/* …and what is drawn on it: the page around a screen's
-                        content, plain or patterned (PageBackground). Last,
-                        because it is drawn in the colours chosen above. */}
-                    <SettingRow
-                        id={settingTargetId('background')}
-                        label={tr("Background")}
-                        block
-                        control={<PageBackground />}
+                        id={settingTargetId('larger-ui')}
+                        label={tr("Larger text and buttons")}
+                        hint={tr("Small text grows to normal size, and every button gets bigger so it is easier to press.")}
+                        control={<Switch checked={largerUi} onChange={on => void setA11y('largerUi', on)} label={tr("Larger text and buttons")} />}
                     />
                     {/* Only where the bar is: a phone. A name that does not
                         fit drops all four to their icons anyway. */}
@@ -127,7 +119,6 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         />
                     )}
                 </SettingGroup>
-            </section>
 
             {/* LANGUAGE & REGION — the interface language and how numbers
                 are written. They are one group for the same reason every
@@ -139,7 +130,6 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                 the reverse. 'auto' follows the browser's language list,
                 and the choice is applied before the round trip, like the
                 theme. */}
-            <section className={active ? '' : 'hidden'}>
                 <SettingGroup title={tr("Language & region")}>
                     <SettingRow
                         id={settingTargetId('language')}
@@ -149,11 +139,6 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         control={<LanguageRow id="ui-language" />}
                         more={
                             <Explain summary={tr("About the translations")}>
-                                {/* What is TRUE here is that English is the
-                                    source the other eleven were made from.
-                                    It said "the only language written by a
-                                    person", which claims an authorship the
-                                    English text does not have either. */}
                                 {tr("English is the app’s original language. The rest were translated from it by machine and then corrected by hand where mistakes were found. If you spot a sentence that reads wrong, corrections are welcome: each language is a single file in the app’s source.")}
                             </Explain>
                         }
@@ -184,7 +169,8 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         }
                     />
                 </SettingGroup>
-            </section>
+            </MainPage>
+
         </>
     );
 }

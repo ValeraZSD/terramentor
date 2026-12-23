@@ -910,8 +910,8 @@ check('an assistant turn opens the assistant, not a page', await press({ kind: '
 check('bulk generation opens the project', (await press({ kind: 'bulk', projectId: 7, nodeId: null })).routes, ['/project/7/dashboard']);
 check('the feed opens the home page', (await press({ kind: 'feed', projectId: null, nodeId: null })).routes, ['/']);
 check('region naming opens the atlas', (await press({ kind: 'atlas', projectId: null, nodeId: null })).routes, ['/atlas']);
-check('indexing opens the panel that runs it', (await press({ kind: 'embed', projectId: null, nodeId: null })).routes, ['/settings#ai']);
-check('interval tuning opens its own panel', (await press({ kind: 'srs_optimize', projectId: null, nodeId: null })).routes, ['/settings#learning']);
+check('indexing opens the panel that runs it', (await press({ kind: 'embed', projectId: null, nodeId: null })).routes, ['/settings#jobs']);
+check('interval tuning opens its own panel', (await press({ kind: 'srs_optimize', projectId: null, nodeId: null })).routes, ['/settings#tuning']);
 
 // The planner is a DRAWER over whatever is on screen: reaching it must open the
 // drawer and navigate nowhere. Sending the reader to '/' instead would take them
@@ -1106,7 +1106,7 @@ const settleLabels = async () => { await act(async () => { await new Promise(r =
         [false, false, true]);
     const embed = { kind: 'embed', projectId: null, nodeId: null };
     check('a settings panel counts only under its own section',
-        [await offersGo('/settings', embed, false), await offersGo('/settings#ai', embed), await offersGo('/settings#learning', embed)],
+        [await offersGo('/settings', embed, false), await offersGo('/settings#jobs', embed), await offersGo('/settings#ai', embed)],
         [true, false, true]);
     const planner = { kind: 'today_chat', projectId: null, nodeId: null };
     check('"Open the assistant" is offered only while the drawer is shut',
@@ -1118,7 +1118,7 @@ const settleLabels = async () => { await act(async () => { await new Promise(r =
     check('a page with no section counts on that page only',
         [await offersGo('/atlas', atlas), await offersGo('/atlas#x', atlas), await offersGo(ELSEWHERE, atlas)], [false, false, true]);
     check('a section\'s own sub-anchor still counts as that section',
-        [await offersGo('/settings#ai/models-jobs', embed), await offersGo('/settings#aix', embed)], [false, true]);
+        [await offersGo('/settings#jobs/embeddings', embed), await offersGo('/settings#jobsx', embed)], [false, true]);
     check('a creation run is offered even from the projects page',
         await offersGo('/projects', { kind: 'create_project', projectId: null, nodeId: null }), true);
 
