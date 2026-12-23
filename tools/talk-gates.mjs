@@ -188,20 +188,34 @@ try {
                 { kept: w.kept.at(-1), shown: w.events.filter(e => e.type === 'said') });
         }
 
-        // Block names nobody listed, one inside another, cut anywhere; a lesson's own tags stay.
+        // Block names nobody listed, one inside another, cut anywhere; what a lesson says about code stays.
         {
-            const raw = 'It makes sugar. <generator><possession_agent><subject>they</subject> <possession>their</possession></possession_agent></generator> <sources ids="1, 2"> </sources>Put it in <p>a paragraph</p> or a <title>name</title>. A list<string> is a <string> list.';
-            const words = 'It makes sugar. Put it in <p>a paragraph</p> or a <title>name</title>. A list<string> is a <string> list.';
+            const long = 'word '.repeat(110);
+            const cases = [
+                ['It makes sugar. <generator><possession_agent><subject>they</subject> <possession>their</possession></possession_agent></generator> <sources ids="1, 2"> </sources>Why?', 'It makes sugar. Why?'],
+                ['Put it in <p>a paragraph</p> or <details>the answer</details>.'],
+                ['Use a <div> to group. <generator>junk words</generator> Clear?', 'Use a <div> to group. Clear?'],
+                ['A vector<size_t> holds sizes. GET /users/<user_id> returns one. Why?'],
+                ['If count <max and count >min then stop. For i<n step=1 we loop.'],
+                [`Use a <string> here. ${long}Then what?`],
+                ['Hm. <search open now> Next.'],
+            ];
             const wrong = [];
-            for (const size of [1, 2, 3, 7, 19, raw.length]) {
+            for (const [raw, words = raw] of cases) for (const size of [1, 2, 3, 7, 19, raw.length]) {
                 const w = await makeTalk();
                 w.f.emit({ type: 'audio', data: 'AAAA' });
                 for (let i = 0; i < raw.length; i += size) w.f.emit({ type: 'said', text: raw.slice(i, i + size) });
-                const shown = w.events.filter(e => e.type === 'said').map(e => e.text).join('').replace(/\s+/g, ' ');
+                const shown = w.events.filter(e => e.type === 'said').map(e => e.text).join('').replace(/\s+/g, ' ').trim();
                 w.f.emit({ type: 'turn' });
-                if (w.kept.at(-1)?.text !== words || !words.startsWith(shown.trim()) || shown.length < 90) wrong.push({ size, shown, kept: w.kept.at(-1)?.text });
+                // Only a tag that never closes makes the words on the page wait, and never past its limit.
+                const whole = words.includes('<user_id>') || words.includes('<search') ? words.startsWith(shown) : shown === words;
+                if (w.kept.at(-1)?.text !== words || !whole) wrong.push({ size, shown, kept: w.kept.at(-1)?.text });
             }
-            ok('a block of the engine\'s own under any name is neither shown nor kept, however it is cut up', wrong.length === 0, wrong);
+            ok('a block of the engine\'s own under any name is neither shown nor kept, however it is cut up, and code a lesson names is', wrong.length === 0, wrong);
+            const w = await makeTalk();
+            speaks(w.f, 'It makes sugar. <generator><subject>th');
+            w.f.emit({ type: 'interrupted' });
+            ok('an answer cut off inside such a block keeps only what was shown', w.kept.at(-1)?.text === 'It makes sugar.' && w.kept.at(-1)?.cut === true, w.kept.at(-1));
         }
 
         // Typed instead of said, while the tutor speaks.

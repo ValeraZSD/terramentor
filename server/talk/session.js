@@ -37,14 +37,21 @@ export const TALK_VOICE = Object.freeze({ triggerTokens: 24000, targetTokens: 80
  *  it is answering, not an interruption: its transcript of the learner runs behind. */
 const LATE_WORDS_MS = 1500;
 /** The engine now and then writes its own workings into the words it says it spoke: a block such as
- *  `<tool_code>…</tool_code>` or `<generator>…</generator>`, never heard aloud. Its names change, so any
- *  such block goes, except one a lesson may name (`<p>…</p>`). */
-const OWN_NAME = '(?:\\w+_\\w+|thoughts?|ctrl\\d+)';
-const WORKINGS = new RegExp(`<(${OWN_NAME})(?:\\s[^<>]*)?>[\\s\\S]*?(?:</\\1>|$)|</${OWN_NAME}>`, 'gi');
-const BLOCK = /(?<!\w)<([a-z]\w{2,})(?:\s[^<>]*)?>[\s\S]*?(<\/\1>|$)/g;
-const HTML = new Set('abbr address area article aside audio base body button canvas caption code col data dialog div embed fieldset figure font footer form frame head header html iframe img input label legend link main map mark math meta meter nav object option output param picture pre progress script section select slot small source span strong style sub summary sup svg table tbody template textarea tfoot thead time title track var video wbr'.split(' '));
+ *  `<tool_code>…</tool_code>`, never heard aloud. With these names it goes even when it never closes. */
+const OWN = '(?:(?:prompt|tool)_\\w+|thoughts?|ctrl\\d+)';
+/** What may stand in a tag after its name; a comparison ("count <max and count >min") is no tag. */
+const ATTRS = '(?=[^<>]{0,90}>)(?:\\s+\\w+\\s*=\\s*(?:"[^"<>]*"|\'[^\'<>]*\'|[\\w.,-]+))*\\s*';
+const WORKINGS = new RegExp(`<(${OWN})${ATTRS}>[\\s\\S]*?(?:</\\1>|$)|</${OWN}>`, 'gi');
+/** The names change (`<generator>…</generator>`), so a short block under any other name goes too, once it
+ *  closes. Not HTML, which a lesson may be about, nor a type (`vector<size_t>`). */
+const HTML = 'abbr|address|area|article|aside|audio|base|bdi|bdo|blockquote|body|button|canvas|caption|cite|code|col|colgroup|data|datalist|del|details|dfn|dialog|div|embed|fieldset|figcaption|figure|font|footer|form|frame|head|header|hgroup|html|iframe|img|input|ins|kbd|label|legend|link|main|map|mark|math|menu|meta|meter|nav|noscript|object|optgroup|option|output|param|picture|pre|progress|samp|script|search|section|select|slot|small|source|span|strong|style|sub|summary|sup|svg|table|tbody|template|textarea|tfoot|thead|time|title|track|var|video|wbr';
+const OPEN = `(?<![\\w/])<(?!(?:${HTML})(?!\\w))([a-z]\\w{2,})${ATTRS}>`;
+const BLOCK_MAX = 400;
+const BLOCK = new RegExp(`${OPEN}[\\s\\S]{0,${BLOCK_MAX}}?</\\1>`, 'g');
+/** One that may still close: what follows it waits. */
+const OPENED = new RegExp(`${OPEN}[\\s\\S]{0,${BLOCK_MAX + 40}}$`);
 /** A tag still arriving: `<`, `</gen`, `<sources ids="1`. */
-const HALF_TAG = /<(?:\/?\w*|\w+\s+\w*(?:=[^<>]*)?)$/;
+const HALF_TAG = /<\/?\w*$|(?<!\w)<\w{3,}\s[^<>]{0,90}$/;
 /** It also writes a passage's number after what it took from it ("one sugar [3]."), not heard either. */
 const MARKS = /\s*(?<!\w)\[(\d+(?:\s*,\s*\d+)*)\]/g;
 /**
@@ -55,10 +62,9 @@ const MARKS = /\s*(?<!\w)\[(\d+(?:\s*,\s*\d+)*)\]/g;
 function spokenOf(raw, more, known) {
     /** @type {number[]} */
     const named = [];
-    const text = (more ? raw.replace(HALF_TAG, '') : raw).replace(WORKINGS, '')
-        // One that never closes is somebody's own `<string>`, known only once the turn is over.
-        .replace(BLOCK, (block, name, close) => (HTML.has(name) || (!close && !more) ? block : ''))
-        .replace(MARKS, (mark, list) => {
+    let own = (more ? raw.replace(HALF_TAG, '') : raw).replace(WORKINGS, '').replace(BLOCK, '');
+    if (more) own = own.replace(OPENED, '');
+    const text = own.replace(MARKS, (mark, list) => {
         const numbers = String(list).split(',').map(Number);
         if (!numbers.every(known)) return mark;
         named.push(...numbers);
@@ -283,7 +289,8 @@ export function createTalkSession({
             else next = over;
             over = '';
         }
-        const spoken = spokenOf(written, false, isPassage);
+        // Of an answer cut off, what was still waiting to be shown is left out.
+        const spoken = spokenOf(written, cut, isPassage);
         for (const n of spoken.named) cited.add(n);
         const question = tidy(asked), answer = tidy(spoken.text);
         for (const n of restsOn(answer, passages)) cited.add(n);
