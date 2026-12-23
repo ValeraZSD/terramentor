@@ -9,6 +9,7 @@
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { allAnswers, answersKnown, type WaitingAnswer } from './answerStore';
 import { courseTexts, coursesOpen, engineFiles, heldCourses, journalAnswers } from './courses';
+import { MARK } from './fromDevice';
 
 export interface DeviceRequest { method: string; url: string; headers?: Record<string, string>; body?: unknown }
 export interface DeviceReply { status: number; headers: Record<string, string>; text: string }
@@ -18,7 +19,6 @@ const START_MS = 60_000;
 const REPLY_MS = 30_000;
 /** How long it stays after the computer is back, which may be for a moment. */
 const LINGER_MS = 2 * 60_000;
-const MARK = 'x-study-engine';
 
 interface Engine {
     /** What it was started with. */

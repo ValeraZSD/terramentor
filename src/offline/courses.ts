@@ -14,10 +14,10 @@
 // a copy asked for afterwards has arrived, for every course held at the time:
 // opened in between, a course shows it as answered. Kept too long it does no
 // harm, for the engine counts an answer once by its id, as the server does.
-import { api } from '../api';
+import { api, setSignedOutHandler } from '../api';
 import { keepApp } from '../sw-register';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
-import { onAnswerSettled, sendWaiting } from './answerSender';
+import { sendWaiting, setJournal } from './answerSender';
 import { answersRead, type WaitingAnswer } from './answerStore';
 import { diskOf } from './disk';
 
@@ -89,16 +89,21 @@ function mirror(next: readonly HeldCourse[]): void {
     list = next;
 }
 
-/** Shut or open: kept in both places too, under a number that grows, so that the later word counts. */
-interface Word { n: number; shut: boolean }
+/**
+ * Open, or shut, for this device is signed out. `gone`: it was signed out here,
+ * and the courses are to leave it, which a page closed too soon leaves to the
+ * next one. Kept in both places too, under a number that grows, so that the
+ * later word counts.
+ */
+interface Word { n: number; is: 'open' | 'shut' | 'gone' }
 function word(): Word {
     try {
-        const [n, what] = (window.localStorage.getItem(SHUT) ?? '').split(' ');
-        return { n: Number(n) || 0, shut: what === 'shut' };
-    } catch { return { n: 0, shut: true }; }
+        const [n, is] = (window.localStorage.getItem(SHUT) ?? '').split(' ');
+        return { n: Number(n) || 0, is: is === 'shut' || is === 'gone' ? is : 'open' };
+    } catch { return { n: 0, is: 'shut' }; }
 }
-function say({ n, shut }: Word): void {
-    try { window.localStorage.setItem(SHUT, `${n} ${shut ? 'shut' : 'open'}`); } catch { /* the disk has it */ }
+function say(is: Word['is'], n = word().n + 1): void {
+    try { window.localStorage.setItem(SHUT, `${n} ${is}`); } catch { /* the disk has it */ }
 }
 const writeWord = (s: Stores) => s('state').put({ name: SHUT_ROW, ...word() });
 
@@ -112,24 +117,29 @@ async function change(act: (s: Stores) => void): Promise<void> {
     }));
 }
 
+/** A device that keeps no course opens no database. */
+const anyHere = async () => heldCourses().length > 0 || ('caches' in window && await caches.has(FILES));
+
 let mended = false;
-/** Put an older mirror right, once a page. Rejects when the disk cannot be read. */
+/** Put an older mirror right, once a page, and finish a signing out. Rejects when the disk cannot be read. */
 async function mend(): Promise<void> {
     if (mended) return;
-    // A device that keeps no course opens no database.
-    if (disk && (heldCourses().length || ('caches' in window && await caches.has(FILES)))) {
+    if (disk && await anyHere()) {
         let row: IDBRequest<unknown> | undefined;
         const found = await disk('readonly', ['courses', 'state'], (s) => {
             row = s('state').get(SHUT_ROW);
             return s('courses').getAll() as IDBRequest<HeldCourse[]>;
         });
         const kept = row?.result as Word | undefined;
-        if (kept && kept.n > word().n) say(kept);
+        if (kept && kept.n > word().n) say(kept.is, kept.n);
+        const { is } = word();
         // The computer has said since who is signed in.
-        if (told !== undefined && told !== word().shut) say({ n: word().n + 1, shut: told });
+        const now = leaving ? 'gone' : is === 'gone' ? is : told ?? is;
+        if (now !== is) say(now);
         mirror(found);
     }
     mended = true;
+    if (word().is === 'gone') await empty();
 }
 
 /** One tab at a time changes what is kept, where the browser can arrange that. */
@@ -152,19 +162,23 @@ export function listKnown(): Promise<void> {
 }
 
 /** What the computer last told this page. */
-let told: boolean | undefined;
+let told: 'open' | 'shut' | undefined;
+/** This page was asked to take the courses away and has not finished. */
+let leaving = false;
 /** A password is set and this device is signed out: what it keeps stays shut until it has signed in again. */
 export function closeCourses(shut: boolean): void {
-    told = shut;
-    const now = word();
-    if (now.shut !== shut) say({ n: now.n + 1, shut });
+    told = shut ? 'shut' : 'open';
+    const { is } = word();
+    // They go first; `empty` says the rest.
+    if (is === 'gone') return;
+    if (is !== told) say(told);
     else if (mended) return;
     void listKnown().then(() => (heldCourses().length ? disk?.('readwrite', ['state'], writeWord) : undefined))
         .catch((e) => { console.error('[courses] shut or open could not be written down:', e); });
 }
 
 /** Can a course be opened here now? */
-export const coursesOpen = (): boolean => heldCourses().length > 0 && !word().shut;
+export const coursesOpen = (): boolean => heldCourses().length > 0 && word().is === 'open';
 
 // ---- the app and the engine's files -----------------------------------------------
 
@@ -184,7 +198,9 @@ async function keepFiles(): Promise<void> {
         if (!res.ok || res.redirected || /^text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error(`${url} is not there`);
         await cache.put(url, res);
     }
-    if (!(await keepApp())) throw new Error('not all of the app could be kept on this device');
+    const kept = await keepApp();
+    if (kept === null) throw new NotKeptError('unsupported');
+    if (!kept) throw new Error('not all of the app could be kept on this device');
 }
 
 // ---- the journal ------------------------------------------------------------------
@@ -195,7 +211,9 @@ const unwritten = new Map<string, Entry>();
 let stampRead: string | null | undefined;
 
 function stamp(): void {
-    try { window.localStorage.setItem(STAMP, stampRead = `${Date.now()}.${Math.random()}`); } catch { stampRead = undefined; }
+    try { window.localStorage.setItem(STAMP, `${Date.now()}.${Math.random()}`); } catch { /* the other tabs read it when they start */ }
+    // Another tab may have written just before, and its mark is the one that is gone now.
+    stampRead = undefined;
 }
 
 async function readJournal(): Promise<void> {
@@ -222,8 +240,14 @@ async function remember(answer: WaitingAnswer): Promise<void> {
     await listKnown();
     entry.lacking = heldCourses().map(c => c.uuid);
     if (!entry.lacking.length) { journal.delete(entry.id); unwritten.delete(entry.id); return; }
-    await disk?.('readwrite', ['journal'], s => s('journal').put(entry));
-    unwritten.delete(entry.id);
+    // With those whose own write failed. One that does not know its courses yet is still on its way here.
+    const left = [...unwritten.values()].filter(e => e.lacking.length);
+    await disk?.('readwrite', ['journal'], (s) => {
+        let last: IDBRequest = s('journal').count();
+        for (const e of left) last = s('journal').put(e);
+        return last;
+    });
+    for (const e of left) if (unwritten.get(e.id) === e) unwritten.delete(e.id);
     stamp();
 }
 
@@ -278,7 +302,14 @@ export function downloadCourse(id: number): Promise<HeldCourse> {
     return alone(async () => {
         try {
             await keepFiles();
-            const course = await fetchCourse(id);
+            let course = await fetchCourse(id);
+            // An answer that the computer took while the copy was on its way is not in it,
+            // and was not kept for a course that was not here yet. So: is this still it?
+            try {
+                course = await fetchCourse(id, course);
+            } catch {
+                await change(s => s('courses').put({ ...course, at: 0 }));
+            }
             // Asks the browser not to clear this site when the device runs short. It may say no.
             void navigator.storage?.persist?.().catch(() => false);
             return course;
@@ -299,20 +330,30 @@ async function drop(uuids: readonly string[]): Promise<void> {
 /** Take a course off this device. The answers that wait to be sent are not part of it. */
 export const removeCourse = (uuid: string): Promise<void> => alone(() => drop([uuid]));
 
-/** Take every course off this device: it was signed out. */
-export const forgetCourses = (): Promise<void> => alone(async () => {
-    const held = heldCourses().map(c => c.uuid);
-    if (held.length) await drop(held);
-});
+/** The courses go, and the word is again what the computer says. */
+async function empty(): Promise<void> {
+    if (await anyHere()) await drop(heldCourses().map(c => c.uuid));
+    leaving = false;
+    say(told ?? 'shut');
+}
+
+/** Take every course off this device: it was signed out. From this moment none opens. */
+export async function forgetCourses(): Promise<void> {
+    leaving = true;
+    say('gone');
+    // At once: another tab may be long about its work on them.
+    if (await anyHere()) await disk?.('readwrite', ['state'], writeWord);
+    await alone(async () => { if (word().is === 'gone') await empty(); });
+}
 
 let looking: Promise<void> | null = null;
-/** Ask the computer about every course kept here. */
+/** Ask the computer about every course kept here. Signed out, it would not say. */
 export function refreshCourses(): Promise<void> {
     return looking ??= alone(async () => {
         // The browser may have cleared some, and an update may still be on its way in.
-        if (heldCourses().length && !serverDown()) await keepFiles().catch((e) => { console.error('[courses] not all their files are here:', e); });
+        if (coursesOpen() && !serverDown()) await keepFiles().catch((e) => { console.error('[courses] not all their files are here:', e); });
         for (const course of heldCourses()) {
-            if (serverDown()) return;
+            if (serverDown() || !coursesOpen()) return;
             try {
                 await fetchCourse(course.id, course);
             } catch (e) {
@@ -323,20 +364,24 @@ export function refreshCourses(): Promise<void> {
     }).catch((e) => { console.error('[courses] looking for changes failed:', e); }).finally(() => { looking = null; });
 }
 
-/** The texts of these courses, in their order. One the browser has cleared leaves the list; then null. */
+/** The texts of these courses, in their order. One the browser has cleared leaves the list. Null: none is here. */
 export async function courseTexts(courses: readonly HeldCourse[]): Promise<string[] | null> {
     if (!disk) return null;
     const found = await disk('readonly', ['copies'], s => s('copies').getAll() as IDBRequest<Copy[]>);
-    const lost = courses.filter(c => !found.some(f => f.uuid === c.uuid)).map(c => c.uuid);
-    if (!lost.length) return courses.map(c => found.find(f => f.uuid === c.uuid)!.text);
-    await alone(() => drop(lost));
-    return null;
+    const texts = courses.flatMap(c => found.find(f => f.uuid === c.uuid)?.text ?? []);
+    // Not waited for: a tab asking a silent computer about a course may be long about it.
+    if (texts.length < courses.length) void alone(dropLost).catch((e) => { console.error('[courses] one the browser cleared is still listed:', e); });
+    return texts.length ? texts : null;
+}
+async function dropLost(): Promise<void> {
+    const texts = await disk!('readonly', ['copies'], s => s('copies').getAllKeys());
+    const lost = heldCourses().filter(c => !texts.includes(c.uuid)).map(c => c.uuid);
+    if (lost.length) await drop(lost);
 }
 
 if (typeof window !== 'undefined') {
-    onAnswerSettled(({ answer, outcome }) => {
-        if (outcome === 'recorded' && (heldCourses().length || !mended)) void remember(answer).catch(() => { /* this page still knows it */ });
-    });
+    setJournal(answer => (heldCourses().length || !mended ? remember(answer).catch(() => { /* this page still knows it */ }) : null));
+    setSignedOutHandler(() => closeCourses(true));
     const lookSoon = () => { if (heldCourses().length && !serverDown()) void sendWaiting().then(refreshCourses); };
     /** Asked a while ago, or by a clock that has since been changed. */
     const old = () => heldCourses().some(c => Math.abs(Date.now() - c.at) >= LOOK_AGAIN_MS);

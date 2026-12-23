@@ -100,9 +100,10 @@ function unspill(id: string, text?: string): void {
     } catch { /* no storage: nothing was written */ }
 }
 
-export function hasFirstCopy(id: string): boolean {
-    try { return window.localStorage.getItem(PREFIX + id) !== null; } catch { return false; }
+function firstCopy(id: string): string | null {
+    try { return window.localStorage.getItem(PREFIX + id); } catch { return null; }
 }
+export const hasFirstCopy = (id: string): boolean => firstCopy(id) !== null;
 
 function spilled(): WaitingAnswer[] {
     const found: WaitingAnswer[] = [];
@@ -169,15 +170,21 @@ function onStorage(id: string): void {
     if (onlyHere.delete(id) || news) publish();
 }
 
-/** The server has it, or it is not wanted any more. */
-export async function forgetAnswer(id: string): Promise<void> {
+/**
+ * The server has it, or it is not wanted any more. This page knows it no longer
+ * from now on; the storages let go of it once `after` is done.
+ */
+export async function forgetAnswer(id: string, after: Promise<unknown> | null = null): Promise<void> {
     forgotten.add(id);
     loose.delete(id);
     onlyHere.delete(id);
     fresh.delete(id);
     if (held.delete(id)) publish();
-    unspill(id);
-    await onDisk(() => browserDisk!.remove(id));
+    if (after) {
+        const text = firstCopy(id);
+        void after.then(() => { if (text !== null) unspill(id, text); });
+    } else unspill(id);
+    await onDisk(async () => { await after; await browserDisk!.remove(id); });
     ping();
 }
 
