@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX, Images, SlidersHorizontal } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX, Images, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -36,6 +36,7 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     read_topic: BookOpen,
     find_in_chats: MessagesSquare,
     find_photos: Images,
+    mark_photo: ScanSearch,
     // Not `History`: that clock is the drawer header's chat-list button.
     past_mistakes: ListX,
     calculate_exact: Calculator,
@@ -64,6 +65,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 // that fit, so "4 photos" over one shown photo reads as three lost.
                 // A plain value, so the key stays one string with no plural forms.
                 const photosFound = (n: number) => tr("{{photos}} found", { photos: num(n) });
+                const partsMarked = (n: number) => tr("{{marks}} marked", { marks: num(n) });
                 const Icon = TOOL_ICON[a.tool] ?? Search;
                 const running = a.state === 'running';
                 // A lookup that could not run (an engine that refused, a tool
@@ -78,6 +80,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : a.tool === 'find_in_library' ? tr("Looked through your library")
                     : a.tool === 'find_in_chats' ? tr("Looked through your old chats")
                     : a.tool === 'find_photos' ? tr("Looked for photos of")
+                    : a.tool === 'mark_photo' ? tr("Looked on the photo for")
                         // A label, not a verb: "Read the state of" before a
                         // quoted name has an English word order.
                         : a.tool === 'project_state' ? tr("Course state")
@@ -102,11 +105,12 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 const outcome = running ? ''
                     : failed ? tr("failed")
                     : typeof a.count !== 'number' ? ''
-                    : a.count === 0 ? tr("nothing")
+                    : a.count === 0 ? (a.tool === 'mark_photo' ? tr("not marked") : tr("nothing"))
                         : oneThing ? partText
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
                                 : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
                                 : a.tool === 'find_photos' ? photosFound(a.count)
+                                : a.tool === 'mark_photo' ? partsMarked(a.count)
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
                 // The mark sits INSIDE the text, after its last word: a mark
                 // beside a wrapped text box lands at the panel's far edge,
@@ -120,7 +124,8 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         : <Check className={`${markCls} dark:text-slate-500`} aria-hidden="true" />;
                 // read_settings is asked by id ("text-size, theme"): the row waits
                 // for the names the lookup sends back, and never shows the ids.
-                const quoted = a.label || (a.tool === 'read_settings' ? '' : a.arg);
+                // mark_photo is asked "photo | parts": only the parts are words for the learner.
+                const quoted = a.label || (a.tool === 'read_settings' ? '' : a.tool === 'mark_photo' ? a.arg.slice(a.arg.indexOf('|') + 1).trim() : a.arg);
                 return (
                     <li
                         key={`${a.tool}:${a.arg}:${i}`}
@@ -174,6 +179,8 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("looked through your old chats {{count}} times", { count });
             case 'find_photos':
                 return tr("looked for photos {{count}} times", { count });
+            case 'mark_photo':
+                return tr("looked for parts on a photo {{count}} times", { count });
             case 'past_mistakes':
                 return tr("looked through your past answers {{count}} times", { count });
             case 'calculate_exact':

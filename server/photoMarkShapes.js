@@ -330,6 +330,15 @@ function namedIn(shows, words) {
     return keys.every(k => there.has(k) || (UNSPACED.test(k) && line.includes(k)));
 }
 
+/** Where an answer says the photo's subject is: its bounds in fractions (null when it does not), whether it is small, its middle. */
+function subjectOf(reply) {
+    const s = reply?.subject;
+    const sides = s && typeof s === 'object' ? [s.left, s.top, s.right, s.bottom].map(num) : [];
+    const at = sides.length ? fractionsOf(sides, unitOf(sides)) : null;
+    if (!at || !(at[2] > at[0] && at[3] > at[1])) return { bounds: null, small: false, middle: undefined };
+    return { bounds: at, small: (at[2] - at[0]) * (at[3] - at[1]) < SMALL_SUBJECT, middle: [(at[0] + at[2]) / 2, (at[1] + at[3]) / 2] };
+}
+
 /**
  * An answer's marks held to "only where the learner needs one", as a list for
  * `cleanMarks`, with where the subject is (`middle`, `around`) and `max` for it.
@@ -343,11 +352,8 @@ function namedIn(shows, words) {
 export function neededMarks(reply, { shows = '' } = {}) {
     const list = Array.isArray(reply?.marks) ? reply.marks : [];
     const scale = scaleOf(list);
-    const s = reply?.subject;
-    const sides = s && typeof s === 'object' ? [s.left, s.top, s.right, s.bottom].map(num) : [];
-    const bounds = sides.length ? fractionsOf(sides, unitOf(sides)) : null;
-    const known = !!bounds && bounds[2] > bounds[0] && bounds[3] > bounds[1];
-    const small = !known || (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) < SMALL_SUBJECT;
+    const { bounds, small: isSmall, middle } = subjectOf(reply);
+    const known = !!bounds, small = !known || isSmall;
     const marks = [];
     for (const m of list) {
         if (!saysNeeded(m)) continue;
@@ -361,7 +367,7 @@ export function neededMarks(reply, { shows = '' } = {}) {
     }
     return {
         marks, scale, max: small ? 1 : MAX_MARKS,
-        middle: known ? [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2] : undefined,
+        middle,
         around: known && small ? bounds : null,
     };
 }
@@ -413,6 +419,69 @@ export function cleanMarks(reply, { width = null, height = null, subject = null,
         }
         names.add(nameKey(label));
         out.push({ kind: m.kind, at, label });
+    }
+    return out;
+}
+
+/** An asked part covering at least this much of a small subject is the subject itself, near enough: an outline covers nothing of it. */
+const WHOLE_SHARE = 0.5;
+
+/**
+ * The marks for parts a learner ASKED to see (server/photoMarks.js `markAsked`),
+ * in fractions, one for each of `parts` the answer says it found, labelled with
+ * the learner's own words. `reply` is `{ subject, marks: [{ part, found, kind,
+ * ...numbers, from }] }`. The learner asked, so none of the lesson's reasons to
+ * leave a mark out applies (`neededMarks`): a part plain to see is marked too.
+ * What an outline would spoil becomes an arrow at its middle: a part too small
+ * for one, one over most of the photo, a part of a small subject, and outlines
+ * that cross. Returns `{ marks, missing }`, `missing` the parts not found.
+ */
+export function askedMarks(reply, parts, { width = null, height = null } = {}) {
+    const list = (Array.isArray(reply?.marks) ? reply.marks : []).filter(m => m && typeof m === 'object');
+    const { bounds, small, middle } = subjectOf(reply);
+    const inner = small ? bounds : null;
+    // Read by the numbers an entry carries, whatever it calls its shape.
+    const pointOf = (m) => [m.x, m.y].map(num);
+    const boundsOfPart = (m) => [m.left, m.top, m.right, m.bottom].map(num);
+    const scale = unitOf(list.flatMap(m => [...pointOf(m), ...boundsOfPart(m)]));
+    const placed = [], missing = [];
+    parts.forEach((label, i) => {
+        const m = list.find(x => num(x.part) === i + 1);
+        const at = m && (m.found === true || m.found === 'true') ? fractionsOf(boundsOfPart(m), scale) : null;
+        const point = m && (m.found === true || m.found === 'true') ? fractionsOf(pointOf(m), scale) : null;
+        const area = at && at[2] > at[0] && at[3] > at[1] ? at.map(round) : null;
+        const tip = area ? [(at[0] + at[2]) / 2, (at[1] + at[3]) / 2] : point;
+        if (!tip) { missing.push(label); return; }
+        const share = area && inner ? areaOf({ at }) / areaOf({ at: inner }) : 1;
+        const outlined = area && m.kind !== 'arrow' && boundsOk(area) && share >= WHOLE_SHARE;
+        placed.push({ label, tip, from: m.from, kind: outlined ? (m.kind === 'circle' ? 'circle' : 'box') : 'arrow', at: outlined ? area : null });
+    });
+    const crossed = placed.filter(a => a.at && placed.some(b => b !== a && b.at && crosses(a, b)));
+    for (const m of crossed) { m.kind = 'arrow'; m.at = null; }
+    const aspect = width > 0 && height > 0 ? width / height : 1;
+    const marks = [];
+    for (const { label, tip, from, kind, at } of placed) {
+        const point = tip.map(round);
+        const tail = at ? null : arrowTail(point, aspect, { middle, around: inner, from });
+        if (at) marks.push({ kind, at, label });
+        else if (tail) marks.push({ kind, at: [...tail, ...point], label });
+        else missing.push(label);
+    }
+    return { marks, missing };
+}
+
+/** True when an answer about asked parts can be read: a list that says of at least one part whether it was found. */
+export const readableAsked = (list) => list.some(m => num(m?.part) >= 1 && ['true', 'false'].includes(String(m.found)));
+
+/** The parts a learner named, as labels: cleaned, once each, in their order. */
+export function askedParts(raw, max = Infinity) {
+    const out = [], names = new Set();
+    for (const words of String(raw ?? '').split(/[;\uff1b\n]/)) {
+        const label = markLabel(words);
+        if (!label || names.has(nameKey(label))) continue;
+        names.add(nameKey(label));
+        out.push(label);
+        if (out.length >= max) break;
     }
     return out;
 }

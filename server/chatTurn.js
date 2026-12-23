@@ -31,7 +31,7 @@ import {
     fileLabel, getAttachment, historyAttachmentNote, hotPictureMessages, openAttachmentTool, pictureFor, rememberPicturesRefused,
     releaseAttachments, rowsByMessage, turnAttachmentsBlock, warmChatVision,
 } from './chatAttachments.js';
-import { createPhotoTurn, keepChatPhotos, photosAsWords, photosGuide, placeChatPhotos, placeKeptOnly } from './chatPhotos.js';
+import { createPhotoTurn, keepChatPhotos, photosAsWords, photosGuide, placeChatPhotos } from './chatPhotos.js';
 
 /** Said when the endpoint turned a lookup's pictures down: the lookup's own words say they are attached. */
 const PICTURES_REFUSED_NOTE = 'None of the pictures named above is attached after all: this model takes no pictures. Go by their names and descriptions only, and never describe what one shows beyond those words.';
@@ -164,7 +164,7 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // states the thing from memory while the line beneath says the web was
     // searched for it. The old-chats and photo lookups are left out: their own
     // empty results say what to do.
-    const empty = calls.filter(c => !c.failed && c.tool !== 'find_in_chats' && c.tool !== 'find_photos'
+    const empty = calls.filter(c => !c.failed && c.tool !== 'find_in_chats' && c.tool !== 'find_photos' && c.tool !== 'mark_photo'
         && (!c.summary || /^(no results|nothing)$/.test(c.summary)));
     const broke = calls.filter(c => c.failed);
     const gap = (empty.length
@@ -417,7 +417,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // Photos this answer may show (server/chatPhotos.js): the open topic's
     // kept ones, and what find_photos finds. The model is shown what a lookup
     // found while it may be sent pictures at all this turn.
-    const photoTurn = createPhotoTurn({ nodeId: page.nodeId ?? null, signal, canSee: async () => sees && await chatModelSees() });
+    // Parts the learner asks about are marked on any of them, on one an earlier
+    // answer showed and on a picture they sent.
+    const photoTurn = createPhotoTurn({ nodeId: page.nodeId ?? null, conversationId, pending: pending.map(r => r.id), signal, canSee: async () => sees && await chatModelSees() });
     ({ text: ragContext, sources: ragSources, calls: toolCalls = [], tools: ragTools, items: ragItems, context: ragLooked, images: ragImages = [] } = await buildSourceContext(
         page.nodeId ?? null, page.projectId ?? null, searchText, {
             pageContext: page.text || '', history, emit, signal, native: tryNativeTools,
@@ -428,6 +430,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 ...settingsTools({ acceptLanguage }),
                 ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
                 ...(photoTurn.tool ? [photoTurn.tool] : []),
+                ...(photoTurn.markTool ? [photoTurn.markTool] : []),
             ],
         }));
     // The snapshot names the projects it leaves out, and the tool that reads
@@ -455,7 +458,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     if (chatModelKnownToSee()) system = `${system}\n\n${ATTACH_HINT}`;
     // What photos are for and how one is placed, and the open topic's own; the
     // lookup is named only when this turn's tools hold it.
-    const photoGuide = photosGuide({ kept: photoTurn.kept, tool: ragTools.some(t => t.name === 'find_photos'), web: photoTurn.web });
+    const photoGuide = photosGuide({ kept: photoTurn.kept, tool: ragTools.some(t => t.name === 'find_photos'), web: photoTurn.web, mark: ragTools.some(t => t.name === 'mark_photo') });
     if (photoGuide) system = `${system}\n\n${photoGuide}`;
     // The volatile tail — the clock and what is running right now — goes after
     // everything a provider can cache, and is rebuilt for every turn. The turn
@@ -546,7 +549,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 : toolCalls;
             return { content, actions: toolCalls.length ? storedActions(calls, { raw: placedText.text, stored: content, reasoning: keptReasoning || '' }) : null };
         };
-        const photos = placeChatPhotos(fullResponse, photoTurn.list);
+        const whole = { append: !signal.aborted };
+        const photos = photoTurn.place(fullResponse, whole);
         ({ content: finalContent, actions: finalActions } = stored(photos));
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
@@ -567,7 +571,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         }
         if (finalPhotos.length < photos.placed.length) {
             try {
-                const again = stored(placeKeptOnly(fullResponse, photoTurn.list, photos.placed, finalPhotos.map(p => p.uuid)));
+                const again = stored(photoTurn.placeKept(fullResponse, photos.placed, finalPhotos.map(p => p.uuid), whole));
                 db.prepare('UPDATE chat_messages SET content = ?, actions = ? WHERE id = ?')
                     .run(again.content, again.actions ? JSON.stringify(again.actions) : null, messageId);
                 ({ content: finalContent, actions: finalActions } = again);
