@@ -1,7 +1,8 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { AtlasColorMode, AtlasRegion } from '../../types';
 import { useStore } from '../../store';
-import { ColourSurface, CourseHue, regionColor } from './atlasColors';
+import type { ColourSurface, CourseHue } from './atlasColors';
+import { countryColor } from './cityLook';
 import TopicRow from './TopicRow';
 import { ChevronDown, Check, Pencil, RotateCcw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -207,7 +208,7 @@ export default function RegionList({ regions, selectedId, onSelect, dark, accent
                     <span
                         aria-hidden="true"
                         className="w-3 h-3 rounded shrink-0 ring-1 ring-black/10 dark:ring-white/15"
-                        style={{ background: regionColor(region, colorMode, hues, accent, dark, surface) }}
+                        style={{ background: countryColor(region, colorMode, hues, accent, dark) }}
                     />
                     <span className={`min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100 ${open ? 'font-medium' : ''}`}>
                         <OwnLine>{region.label}</OwnLine>

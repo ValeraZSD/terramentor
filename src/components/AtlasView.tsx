@@ -8,6 +8,7 @@ import RegionList from './atlas/RegionList';
 import StudyNext from './atlas/StudyNext';
 import BridgeList from './atlas/BridgeList';
 import CourseList from './atlas/CourseList';
+import TopicMark from './atlas/TopicMark';
 import TracePanel from './atlas/TracePanel';
 import { CourseTrace, listCourses, traceCourse } from './atlas/coursePaths';
 import { AtlasStage, useJourneyReplay } from './atlas/useJourneyReplay';
@@ -780,10 +781,12 @@ export default function AtlasView() {
     // so a screen reader reads the line once and skips the bar.
     const progress = (
         <div className="space-y-1.5">
-            <p className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                {tr("{{proven}} proven · {{learning}} in progress · {{untouched}} not started", {
-                    proven: num(stats.proven), learning: num(stats.learning), untouched: num(stats.untouched),
-                })}
+            <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                {([['completed', tr("{{count}} proven", { count: stats.proven })],
+                    ['in_progress', tr("{{count}} in progress", { count: stats.learning })],
+                    ['not_started', tr("{{count}} not started", { count: stats.untouched })]] as const).map(([status, words]) => (
+                    <span key={status} className="inline-flex items-center gap-1.5 whitespace-nowrap"><TopicMark status={status} />{words}</span>
+                ))}
             </p>
             <div
                 aria-hidden="true"

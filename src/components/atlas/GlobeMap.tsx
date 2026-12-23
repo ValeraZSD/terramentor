@@ -34,7 +34,9 @@ import {
 } from './globeProjection';
 import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuild';
 import { cityAt, type City } from './globeCities';
-import { cityLines, citiesShown, waterlines, type CityLines } from './cityLines';
+import { cityLines, waterlines, type CityLines } from './cityLines';
+import { CLOSED, LEAN, arrive, circleRadius, groundOf, openingOf, proofColor, type Ground, type Opening } from './cityLook';
+import { newNameSpots, spotFor } from './countryNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { landView, flatHomeYaw } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
@@ -211,7 +213,7 @@ interface Surface {
     minK: number; maxK: number; fadeStart: number; fadeFull: number; followK: number; legMinK: number;
 }
 const GLOBE: Surface = { minK: 0.85, maxK: 4.5, fadeStart: 1.15, fadeFull: 2.1, followK: 3.4, legMinK: 1 };
-const SHEET: Surface = { minK: 1, maxK: 16, fadeStart: 3, fadeFull: 6.5, followK: 7.5, legMinK: 1 };
+const SHEET: Surface = { minK: 1, maxK: 16, fadeStart: 1.1, fadeFull: 2.6, followK: 6, legMinK: 1 };
 /**
  * …and how far into it the topics become the layer being pointed at: past here
  * a click picks a topic before its cap, and a hover picks a topic or nothing
@@ -285,6 +287,11 @@ const SPIN_FLOOR = 0.012;
 const WATERLINE_DETAIL = 0.45;
 /** Cities that arrive on a map already drawn fade in over this long, ms. */
 const CITIES_FADE_MS = 400;
+/** How much smaller a country's largest name is once its circles are out. */
+const OPEN_NAME_LESS = 3;
+/** And how much of that it takes back among its topics' names, where it has to
+ *  read as the country and not as one of them. */
+const CLOSE_NAME_MORE = 2;
 /** Half the box the replay's head keeps clear of names, px: its marker and glow. */
 const HEAD_CLEAR = 12;
 /** The margin kept clear round a panel floating over the map, px. */
@@ -459,6 +466,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const frameRef = useRef(0);
     const lastFrame = useRef(0);
     const nameAlphaRef = useRef(new Map<number, number>());
+    /** Topics whose name stands under its circle, because above had no room. */
+    const nameBelowRef = useRef(new Set<number>());
+    /** Where each country's name stands on its land (`countryNames.ts`). */
+    const nameSpotsRef = useRef(newNameSpots());
     /**
      * The replay, integrated in `coursePaths.ts` — the same arithmetic the flat
      * map flies, because a replay must mean the same thing on both surfaces.
@@ -483,7 +494,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const pinnedRef = useRef<Hit | null>(null);
     const anchorRef = useRef<{ x: number; y: number; r: number } | null>(null);
     /** Everything drawn on the near side this frame, for the pointer to hit. */
-    const drawnRef = useRef<{ placed: Placed[]; detail: number }>({ placed: [], detail: 0 });
+    const drawnRef = useRef<{ placed: Placed[]; open: Map<number, Opening> }>({ placed: [], open: new Map() });
     /** Every colour a frame paints, kept until what decides it changes: the
      *  regions, the colour mode, the course hues, the accent or the theme.
      *  Asked per frame it was a status check, a string key and a map lookup
@@ -491,7 +502,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const paintRef = useRef<{
         key: readonly unknown[];
         dots: Map<number, { step: number; fill: string }>;
-        lands: Map<number, string>;
+        grounds: Map<string, Ground>;
     } | null>(null);
 
     const reduceMotion = useMemo(
@@ -568,12 +579,19 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  and can land seconds after it is drawn; ones that were ready when it
      *  opened are simply there, and so are a film's. */
     const cityFadeRef = useRef(cityMap || capture ? 1 : 0);
+    /** Each country's circles and names on their way in or out (`arrive`). */
+    const arrivingRef = useRef(new Map<number, { circles: { at: number; on: boolean }; names: { at: number; on: boolean } }>());
     /** Topic by id, for the cities' fill. */
     const topicById = useMemo(() => {
         const m = new Map<number, AtlasTopic>();
         for (const r of regions) for (const t of r.topics) m.set(t.id, t);
         return m;
     }, [regions]);
+    /** The usual city's half-width, as an angle: what every circle is sized by. */
+    const usualCity = useMemo(() => {
+        const all = [...(cityMap?.values() ?? [])].map(c => c.cityAngle).sort((a, b) => a - b);
+        return all.length ? all[all.length >> 1] : 0;
+    }, [cityMap]);
     /** With its country's cities built, a topic's dot sits in the middle of its
      *  city — where the route runs to and the pointer finds it. */
     const placed = useMemo<Placed[]>(() => !cityMap ? placed0 : placed0.map(p => {
@@ -844,45 +862,20 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      * card puts a panel over the topics at every step of dot → gap → dot. A
      * press still takes the region: it is deliberate, and opens no card.
      */
-    const pick = useCallback((px: number, py: number, forHover = false): Hit | null => {
+    const pick = useCallback((px: number, py: number, _forHover = false): Hit | null => {
         const world = worldAt(px, py);
         if (!world) return null;                       // off the planet
-        const R = radius();
-        const { placed: all, detail } = drawnRef.current;
-        const countryAt = () => {
-            const owner = live.current.terrain.ownerAt(world);
-            return owner === OCEAN ? undefined : all.find(x => x.region.id === owner);
-        };
-
-        if (detail > TOPIC_PICK_DETAIL) {
-            const p = countryAt();
-            const country = p && live.current.cityMap?.get(p.region.id);
-            if (p && country && citiesShown(country.cityAngle * R) > 0.5) {
-                const id = cityAt(country, world);
-                const t = p.topics.find(x => x.topic.id === id);
-                if (t) return { kind: 'topic', region: p.region, topic: t.topic };
-            }
-            // A thumb's worth of slack around the dot, converted to an angle so
-            // the tolerance shrinks with the foreshortening the way the dot
-            // itself does.
-            let best: { hit: Hit; a: number } | null = null;
-            for (const p of all) {
-                const slack = p.dotAngle + 8 / R;
-                if (angleBetween(world, p.u) > p.spread + slack) continue;
-                for (const t of p.topics) {
-                    const a = angleBetween(world, t.u);
-                    if (a <= slack && (!best || a < best.a)) {
-                        best = { hit: { kind: 'topic', region: p.region, topic: t.topic }, a };
-                    }
-                }
-            }
-            if (best) return best.hit;
-            // …and nothing else, for a hover. See above.
-            if (forHover) return null;
+        const { placed: all, open } = drawnRef.current;
+        const owner = live.current.terrain.ownerAt(world);
+        const p = owner === OCEAN ? undefined : all.find(x => x.region.id === owner);
+        const country = p && live.current.cityMap?.get(p.region.id);
+        if (p && country && (open.get(p.region.id) ?? CLOSED).ground > 0.5) {
+            const id = cityAt(country, world);
+            const t = p.topics.find(x => x.topic.id === id);
+            if (t) return { kind: 'topic', region: p.region, topic: t.topic };
         }
         // The ground under the pointer belongs to exactly one territory, or to
         // the sea — the same rule that drew it, asked at this one point.
-        const p = countryAt();
         return p ? { kind: 'region', region: p.region, topic: null } : null;
     }, [radius, worldAt]);
 
@@ -900,7 +893,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             if (!t) return null;
             const v = rotate(t.u, cam.yaw, cam.pitch, flat);
             const s = project(v, cx, cy, R);
-            return { x: s.x, y: s.y, r: Math.max(4, p.dotAngle * R) };
+            // Clear of the city, not only of its circle: the city is what is pointed at.
+            const city = (live.current.cityMap?.get(p.region.id)?.cityAngle ?? 0) * R;
+            return { x: s.x, y: s.y, r: Math.max(4, p.dotAngle * R, Math.min(city * 1.15, 90)) };
         }
         const v = rotate(p.u, cam.yaw, cam.pitch, flat);
         const e = capOnScreen(v, p.cap, cx, cy, R, flat);
@@ -1202,7 +1197,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // the labels if the map asks for it. Same cadence as the pixel ratio.
         refreshRootFontScale();
         const detail = ramped(cam.k, S.fadeStart, S.fadeFull);
-        const nameFade = clamp((detail - NAME_FADE_START) / (1 - NAME_FADE_START), 0, 1);
         const {
             placed: all, terrain, selectedId: selected, matches: matched,
             colorMode: paint, hues: courseHue, regionNames: namesWanted,
@@ -1212,10 +1206,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const paintKey = [all, paint, courseHue, accent, dark, steps] as const;
         let paints = paintRef.current;
         if (!paints || paints.key.some((x, i) => x !== paintKey[i])) {
-            paints = { key: paintKey, dots: new Map(), lands: new Map() };
+            paints = { key: paintKey, dots: new Map(), grounds: new Map() };
             paintRef.current = paints;
         }
-        const { dots: dotPaints, lands: landPaints } = paints;
+        const { dots: dotPaints, grounds: groundPaints } = paints;
         /** A topic's rung (0 untouched, 2 under way, 4 done) and its colour. */
         const dotPaint = (topic: AtlasTopic) => {
             let known = dotPaints.get(topic.id);
@@ -1230,11 +1224,30 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             }
             return known;
         };
-        const landPaint = (region: AtlasRegion) => {
-            let known = landPaints.get(region.id);
-            if (known === undefined) {
-                known = regionColor(region, paint, courseHue, accent, dark, 'globe');
-                landPaints.set(region.id, known);
+        // PROTOTYPE knobs, set by the shooting script; they go before a commit.
+        const V = { lean: LEAN, openPicked: true, half: true, whiteRing: false, replayFill: true,
+            ...((window as unknown as { __atlas?: object }).__atlas ?? {}) };
+        // A replay tells the course as it was: a topic it has not reached yet is
+        // not finished yet, and fills as the arrow comes in to land on it.
+        const replaying = V.replayFill && !!tracing && !!flown && stepNow != null && stepNow < tracing.journey.length;
+        const stepAt = new Map<number, number>();
+        if (replaying) tracing!.journey.forEach((id, i) => stepAt.set(id, i));
+        const shareOf = (topic: AtlasTopic): number => {
+            const step = stepAt.get(topic.id);
+            // …and one it never reaches was not begun yet, as far as the dates say.
+            if (step === undefined) return replaying && traceAt?.has(topic.id) && dotPaint(topic).step < 4 ? 0 : dotPaint(topic).step / 4;
+            if (step < flown!.landed) return 1;
+            return step === flown!.landed && flown!.inAir ? clamp((flown!.frac - 0.55) / 0.45, 0, 1) : 0;
+        };
+        const groundPaint = (region: AtlasRegion): Ground => {
+            let key = `${region.id}`;
+            if (replaying) for (const t of region.topics) if (stepAt.has(t.id)) key += `,${shareOf(t).toFixed(2)}`;
+            let known = groundPaints.get(key);
+            if (!known) {
+                if (groundPaints.size > 4000) groundPaints.clear();
+                known = groundOf(region.topics.map(t => ({ id: t.id, projectId: t.projectId, share: shareOf(t) })),
+                    region.projects, paint, courseHue, accent, dark, V.lean);
+                groundPaints.set(key, known);
             }
             return known;
         };
@@ -1556,16 +1569,35 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         else if (cityFadeRef.current < 1) {
             cityFadeRef.current = reduceMotion ? 1 : Math.min(1, cityFadeRef.current + dt * 1000 / CITIES_FADE_MS);
         }
-        /** Each country's cities on this frame: how large one is, how far they
-         *  are in, and the lines that go with it. A country with none is whole. */
+        /** Each country's cities on this frame: how large one is, how far the
+         *  country is open, and the lines that go with it. */
         // A film is judged at the size of the FILM: its frame is drawn in a small
         // preview box and scaled up, and what fits must not depend on that box.
         const seenAt = capture ? dpr : 1;
-        const cities = new Map<number, { px: number; shown: number; lines: CityLines }>();
+        const cities = new Map<number, { px: number; open: Opening; lines: CityLines }>();
+        const opened = new Map<number, Opening>();
+        let arriving = false;
+        const step = reduceMotion ? 0 : dt;
         if (cityMap) for (const [id, country] of cityMap) {
+            if (tracedIn && !tracedIn.has(id)) continue;
             const px = country.cityAngle * R;
-            const shown = citiesShown(px * seenAt) * cityFadeRef.current;
-            if (shown > 0.01) cities.set(id, { px, shown, lines: cityLines(shown, px) });
+            const o = openingOf(detail, px * seenAt);
+            if (V.openPicked && (tracedIn?.has(id) || id === selected)) {
+                const picked = openingOf(0.8, px * seenAt);
+                o.borders = Math.max(o.borders, picked.borders);
+                o.ground = Math.max(o.ground, picked.ground);
+                o.circles = Math.max(o.circles, picked.circles);
+            }
+            const f = cityFadeRef.current;
+            const was = arrivingRef.current.get(id);
+            const circles = arrive(was?.circles.at, was?.circles.on ?? false, o.circles, step);
+            const names = arrive(was?.names.at, was?.names.on ?? false, o.names, step);
+            arrivingRef.current.set(id, { circles, names });
+            if (circles.at !== +circles.on || names.at !== +names.on) arriving = true;
+            const open = { borders: o.borders * f, ground: o.ground * f, circles: circles.at * f, names: names.at * f };
+            if (open.borders <= 0.01) continue;
+            opened.set(id, open);
+            cities.set(id, { px, open, lines: cityLines(open.borders, px) });
         }
         const ripple = waterlines(detail / WATERLINE_DETAIL);
         ctx.strokeStyle = palette.waterline;
@@ -1602,7 +1634,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // Full strength at every zoom: a dot carries an ink edge, so it
             // stands on ground of its own colour without the ground fading.
             ctx.globalAlpha = dim;
-            ctx.fillStyle = landPaint(p.region);
+            ctx.fillStyle = groundPaint(p.region).country;
             ctx.fill('evenodd');
         }
 
@@ -1617,7 +1649,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             for (const land of terrain.territories) {
                 const its = cities.get(land.id);
                 if (!its) continue;
-                const { shown, lines } = its;
+                const { open, lines } = its;
                 const country = cityMap.get(land.id);
                 const p = byRegion.get(land.id);
                 if (!country || !p || !land.loops.some(facesUs)) continue;
@@ -1630,13 +1662,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // rest share one clip. Each city is filled on its own: two
                 // neighbours' simplified shared edges can overlap by a hair,
                 // and one even-odd path of both would leave that hair unfilled.
-                const ground = landPaint(p.region);
+                const ground = groundPaint(p.region);
                 let clipped: boolean | null = null;
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
                     if (!topic) continue;
-                    const { fill } = dotPaint(topic);
-                    if (fill === ground || !c.loops.some(facesUs)) continue;
+                    const off = !!traceAt && !traceAt.has(c.id);
+                    // Another course's city, in a country the picked one shares
+                    // with it: bare ground, so the picked course stands out.
+                    const fill = off ? palette.ground : ground.cities.get(c.id) ?? ground.country;
+                    if (fill === ground.country || !c.loops.some(facesUs)) continue;
                     if (clipped === null) {
                         ctx.save();
                         ctx.beginPath();
@@ -1650,8 +1685,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     let any = false;
                     for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
                     if (!any) continue;
-                    const off = !!traceAt && !traceAt.has(c.id);
-                    ctx.globalAlpha = shown * here * (off ? TRACE_TOPIC_DIM : 1);
+                    ctx.globalAlpha = open.ground * here * (off ? 0.75 : 1);
                     ctx.fillStyle = fill;
                     ctx.fill('evenodd');
                 }
@@ -1691,15 +1725,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // a grey one read as one more city border. It follows whichever of the
         // two is less far in, so no country drawn whole gets a white edge.
         for (const white of [false, true]) {
-            ctx.strokeStyle = white ? palette.surface : palette.border;
+            // On a light page it is the coast's own line instead, heavier: city
+            // borders are white there, and two countries of one course read as one.
+            ctx.strokeStyle = !white ? palette.border : dark ? palette.surface : palette.coast;
             for (const b of terrain.borders) {
                 if (!facesUs(b.line)) continue;
                 const one = cities.get(b.a), two = cities.get(b.b);
-                const lines = one && two ? (one.shown < two.shown ? one : two).lines : null;
+                const lines = one && two ? (one.open.borders < two.open.borders ? one : two).lines : null;
                 const surface = lines?.surface ?? 0;
                 const share = white ? surface : 1 - surface;
                 if (share < 0.01) continue;
-                ctx.lineWidth = lines?.borderWidth ?? 1;
+                ctx.lineWidth = white && !dark ? 2 : lines?.borderWidth ?? 1;
                 ctx.globalAlpha = share * Math.max(presence.get(b.a) ?? 1, presence.get(b.b) ?? 1);
                 strokeLine(b.line);
             }
@@ -1712,8 +1748,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             strokeLine(c.line);
         }
 
-        // The selected and the hovered territory, outlined in the accent.
-        for (const [id, strong] of [[focus?.region.id, false], [selected, true]] as const) {
+        // The picked and the pointed-at country, outlined in the accent; with a
+        // city pointed at, the city: the city IS the topic, so all of it lights.
+        for (const [id, strong] of [[focus?.topic ? null : focus?.region.id, false], [selected, true]] as const) {
             if (id == null) continue;
             const land = terrain.territories.find(x => x.id === id);
             if (!land) continue;
@@ -1721,6 +1758,33 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             ctx.strokeStyle = acc(strong ? 0.95 : 0.6);
             ctx.lineWidth = strong ? 2.5 : 1.5;
             for (const loop of land.loops) if (facesUs(loop)) strokeLine(loop);
+        }
+        for (const hit of new Set([pinnedRef.current, hoverRef.current])) {
+            if (!hit?.topic) continue;
+            const land = terrain.territories.find(x => x.id === hit.region.id);
+            const city = cityMap?.get(hit.region.id)?.cities.find(c => c.id === hit.topic!.id);
+            if (!land || !city || !city.loops.some(facesUs)) continue;
+            // Clipped to its country: a coastal city's outline runs past the coast.
+            ctx.save();
+            ctx.beginPath();
+            for (const loop of land.loops) if (facesUs(loop)) traceLoop(loop);
+            ctx.clip('evenodd');
+            ctx.beginPath();
+            for (const loop of city.loops) if (facesUs(loop)) traceLoop(loop);
+            ctx.globalAlpha = dark ? 0.14 : 0.4;
+            ctx.fillStyle = dark ? palette.ink : palette.lit;
+            ctx.fill('evenodd');
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = palette.ink;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            // Where the city ends at its country's edge, that edge is its outline.
+            ctx.clip('evenodd');
+            ctx.beginPath();
+            for (const loop of land.loops) if (facesUs(loop)) traceLoop(loop);
+            ctx.lineWidth = 5;
+            ctx.stroke();
+            ctx.restore();
         }
         ctx.globalAlpha = 1;
 
@@ -1907,7 +1971,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const d = dirs[i], v = d ? view(d) : null;
                 if (!v || v[2] <= 0) continue;
                 const pt = project(v, cx, cy, R);
-                const strength = (i < landed ? 1 : 1 - (cut?.p ?? 1)) * ramped(v[2], 0, LIMB_FADE);
+                const inOpen = opened.get(traceAt.get(tracing.journey[i])?.regionId ?? -1)?.circles ?? 0;
+                const strength = (i < landed ? 1 : 1 - (cut?.p ?? 1)) * ramped(v[2], 0, LIMB_FADE) * (1 - inOpen);
+                if (strength < 0.01) continue;
                 for (const [r, colour] of [[JOURNEY_STOP_HALO, palette.lit], [JOURNEY_STOP_RADIUS, palette.ink]] as const) {
                     ctx.globalAlpha = strength;
                     ctx.fillStyle = colour;
@@ -2017,6 +2083,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const wrapEl = wrapRef.current;
         if (wrapEl) {
             const base = wrapEl.getBoundingClientRect();
+            // The open card with them: it covers what is under it, and half a
+            // neighbour's name sticking out from behind it is no name.
+            const card = wrapEl.querySelector<HTMLElement>('[data-testid="atlas-card"]');
+            if (card) {
+                // Where it is GOING, not where it is: its rectangle still says the
+                // last place on the frame it moves, and no later frame asks again.
+                const x = parseFloat(card.style.left), y = parseFloat(card.style.top), half = card.offsetWidth / 2;
+                labeller.reserve(x - half - CHROME_CLEAR, y - CHROME_CLEAR, x + half + CHROME_CLEAR, y + card.offsetHeight + CHROME_CLEAR);
+            }
             for (const el of wrapEl.querySelectorAll('[data-map-chrome] .pointer-events-auto')) {
                 const r = el.getBoundingClientRect();
                 if (r.width < 1 || r.height < 1) continue;
@@ -2043,34 +2118,103 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 { size: 13, weight: 700, alpha: label.alpha }, Math.min(w * 0.6, 260), 2, 'bottom');
         }
 
-        // The topics' names, once the reader is close enough to read them, and
-        // the dots. A city IS its topic, so a country drawn as cities has no dot
-        // on every one of them: only what stands out keeps its mark, a search
-        // match, the topic being pointed at, the place a replay is arriving at
-        // (the route puts its own beads on the stops it has made). A traced
-        // course in a country too small for cities keeps its dots at every
-        // distance: the ends of a line have to be somewhere.
-        if (detail > 0.01 || traceAt) {
-            /** A dot that may take a name: where its ring goes if the name
-             *  lands (null for a dot already ringed in the accent, or off the
-             *  frame), and how strong the dot was drawn. */
+        // ---- the countries' names, biggest and most relevant first. A country's
+        // name holds until its cities have names of their own, then hands over.
+        let sliding = false;
+        const circleR = circleRadius(usualCity * R * seenAt, !!tracedIn) / seenAt;
+        const placesOf = (p: Placed) => p.topics.map(t => {
+            const tv = turn(t.u);
+            return { x: cx + tv[0] * R, y: cy - tv[1] * R, z: tv[2] };
+        });
+        let circlesNow: { x: number; y: number; z: number }[] | null = null;
+        const circles = () => (circlesNow ??= visible.filter(f => circlesOf(f.p.region.id) > 0.01)
+            .flatMap(f => placesOf(f.p)).filter(c => c.z > 0));
+        const circlesOf = (id: number) => (matched ? 1 : opened.get(id)?.circles ?? 0);
+        const landNames: { x0: number; y0: number; x1: number; y1: number; a: number }[] = [];
+        /** A country is often called after the topic at its heart: that name is
+         *  on the map once, as the country's. */
+        const landNamed = new Map<number, string>();
+        const regionClaim = (p: Placed) => ({
+            selected: p.region.id === selected,
+            focus: p.region.id === focus?.region.id,
+            undimmed: regionMatches(p.region) && (!tracedIn || tracedIn.has(p.region.id)),
+            size: p.region.size,
+        });
+        const named = [...visible].sort((a, b) => labelOrder(regionClaim(a.p), regionClaim(b.p)));
+        // Off means the measure-and-wrap pass does not happen, not that it
+        // happens and paints nothing. The selected cap keeps its name: it is
+        // the one place the reader pointed at.
+        for (const { p, v } of named) {
+            if (!showNames && p.region.id !== selected) continue;
+            const e = capOnScreen(v, p.cap, cx, cy, R, flat);
+            if (flat && (e.x < -e.ry || e.x > w + e.ry || e.y < -e.ry || e.y > h + e.ry)) continue;
+            if (e.facing <= 0) continue;
+            // How big the cap is AS DRAWN — the geometric mean of the two
+            // axes, which is the radius of a circle with the same area. Taking
+            // the tangential axis alone (the one that never foreshortens) gave
+            // a full-size name to every sliver at the limb, so the rim of the
+            // planet carried a ring of text belonging to shapes two pixels
+            // wide.
+            const on = Math.sqrt(Math.max(e.rx, 0.2) * e.ry);
+            if (on < MIN_NAMED_RADIUS && p.region.id !== selected) continue;
+            const isSelected = p.region.id === selected;
+            // Smaller once the circles are out: they are what is being read now,
+            // and a name that kept its size stood on half of them.
+            const sizeAt = (circles: number, names: number) => labelPx(clamp(Math.round(on * 0.34), MIN_LABEL_PX, MAX_NAME_PX - OPEN_NAME_LESS * circles + CLOSE_NAME_MORE * names))
+                + (isSelected ? 2 : 0);
+            // A traced course dims the region NAMES with the regions they
+            // belong to. Without it the picture is the one thing the reader
+            // asked for — one line across the library — under a hundred place
+            // names at full strength, all of them about somewhere else. The
+            // course's own regions stay bright, which is what makes the route
+            // legible as a route.
+            const alpha = (regionMatches(p.region) ? 1 : 0.3)
+                * ramped(e.facing, 0, 0.3)
+                * (tracedIn && !tracedIn.has(p.region.id) ? TRACE_REGION_DIM : 1);
+            if (alpha < 0.04) continue;
+            const names = opened.get(p.region.id)?.names ?? 0;
+            const style = { size: sizeAt(circlesOf(p.region.id), names), weight: isSelected ? 800 : 700, alpha };
+            const settled = { ...style, size: sizeAt(circlesOf(p.region.id) > 0.01 ? 1 : 0, names > 0.01 ? 1 : 0) };
+            const maxLines = on > 26 ? 3 : 2;
+            const spot = spotFor(nameSpotsRef.current, {
+                id: p.region.id, x: e.x, y: e.y, on, facing: flat ? 1 : e.facing, w, h,
+                turn: flat ? 0 : Math.round(v[0] * 25) * 100 + Math.round(v[1] * 25),
+                circle: circlesOf(p.region.id) > 0.01 ? circleR : 0,
+                places: () => placesOf(p),
+                circles,
+                ownerAt: (x, y) => {
+                    const at = worldAt(x, y);
+                    return at ? terrain.ownerAt(at) : OCEAN;
+                },
+                boxAt: (x, y) => labeller.regionBox(p.region.label, x, y, on, settled, maxLines),
+                free: labeller.free,
+                instant: reduceMotion,
+            });
+            if (!spot) continue;
+            if (spot.moving) sliding = true;
+            const box = labeller.placeRegion(p.region.label, spot.x, spot.y, on, style, { maxLines, fits: spot.fits });
+            spot.tried(!!box);
+            if (box) { landNames.push({ ...box, a: alpha }); landNamed.set(p.region.id, p.region.label); }
+        }
+        // ---- the circles, one in every city of an open country. The ground is
+        // quiet, so this is where "how far am I" is said, at full strength: an
+        // empty ring, half full, full. A circle whose name is on the map wears
+        // its ring in the name's ink; the others keep a faint one.
+        {
             type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
-            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; claim?: LabelClaim }[] = [];
-            const namesIn = nameFade > 0;
+            const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; said: boolean; claim?: LabelClaim }[] = [];
             for (const { p, v: cv } of visible) {
                 if (cv[2] < -0.02) continue;
-                const dim = regionMatches(p.region) ? 1 : 0.16;
                 const its = cities.get(p.region.id);
-                const cityA = its?.shown ?? 0;
-                const rr = Math.max(p.dotAngle * R * (1 - 0.7 * cityA), 1.4);
-                // With the cities in, a topic's name is its CITY's name, and
-                // the room it has is the city's, not the shrinking dot's.
-                const nameRoom = its ? Math.max(rr, its.px * cityA) : rr;
+                const inCircles = its?.open.circles ?? 0;
+                if (inCircles <= 0.01 && !matched) continue;
+                const dim = regionMatches(p.region) ? 1 : 0.16;
+                const px = its?.px ?? (cityMap?.get(p.region.id)?.cityAngle ?? 0) * R;
+                // One size for every circle on the map, held inside a small city.
+                const rr = Math.min(circleR, Math.max(2.4, px * 0.4));
                 let slot = 0;
-                const nameable = nameRoom > NAME_DOT_MIN && namesIn;
+                const nameable = (its?.open.names ?? 0) > 0.01;
                 for (const { topic, u } of p.topics) {
-                    // `turn`, written out: this runs for every topic in view,
-                    // and most of them end at the first test below.
                     const x1 = u[0] * cY - u[1] * sY;
                     const y1 = u[0] * sY + u[1] * cY;
                     const vy = u[2] * cP - y1 * sP, vz = u[2] * sP + y1 * cP;
@@ -2083,96 +2227,53 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     } else {
                         sx = cx + x1 * R; sy = cy - vy * R;
                     }
-                    const s = { x: sx, y: sy };
-                    // A dot off the frame is not painted. Zoomed in on the
-                    // planet most of the near side is: thousands of discs a
-                    // frame nobody sees. Its name may still reach into view,
-                    // as it always could on the planet. The reach takes in the
-                    // replay's lit ring (4 px out, 2.5 px wide).
                     const reach = rr + 6;
                     const shown = sx >= -reach && sx <= w + reach && sy >= -reach && sy <= h + reach;
                     if (!shown && (flat || !nameable)) continue;
-                    const depth = flat ? 1 : vz;
-                    const edge = ramped(depth, 0, LIMB_FADE);
+                    const edge = ramped(flat ? 1 : vz, 0, LIMB_FADE);
                     const isMatch = matched ? matched.has(topic.id) : false;
                     const isFocused = focus?.topic?.id === topic.id || carded?.topic?.id === topic.id;
-                    // Per TOPIC once a course is traced, not per cap: a cap the
-                    // course reaches is usually shared with other courses, and
-                    // dimming it wholesale would hide the very dots the path
-                    // runs between while leaving their neighbours just as bright.
                     const onCourse = !traceAt || traceAt.has(topic.id);
-                    const lit = journeyLit?.get(topic.id) ?? 0;
-
-                    // The traced course's own topics keep a floor; every other
-                    // dot still fades in only as the reader arrives.
-                    const solid = traceAt && onCourse ? Math.max(detail, TRACE_DOT_MIN) : detail;
-                    const alpha = solid * edge
-                        * (matched && !isMatch ? 0.14 : dim)
-                        * (onCourse ? 1 : TRACE_TOPIC_DIM);
-                    // Zoomed out with a course traced, everything off the route
-                    // is invisible — and painting the whole library's worth of
-                    // invisible discs is what the floor above would otherwise
-                    // cost on every frame of every replay.
-                    if (alpha <= 0.004 && lit <= 0.02) continue;
-                    let ring: Ring | null = null;
-                    // How far the drawn dot reaches from its centre, rings
-                    // included: its name stands above that, and keeps it clear.
-                    let dotReach: number | null = null;
-                    // How much of the dot is left once its city is in.
-                    // A replay's arrival comes and goes with its light.
-                    const mark = isMatch || isFocused ? 1 : Math.max(1 - cityA, lit);
-                    if (shown && mark <= 0.01) {
-                        // No dot, but the small ring its name points with.
-                        dotReach = NAMED_RING + 0.75;
-                        ring = { x: s.x, y: s.y, rx: NAMED_RING, ry: NAMED_RING, rotation: 0, a: alpha };
-                    } else if (shown) {
-                        ctx.globalAlpha = alpha * mark;
-                        // A dot is a small cap ON THE GROUND, drawn the way a
-                        // region's cap is: squeezed along the line to the planet's
-                        // centre as the ground turns away. Drawn as a screen circle
-                        // it kept its full width at the limb while the spacing
-                        // between dots shrank, and they piled up into each other.
-                        // The sheet keeps shapes where it is read: a circle.
-                        const shape = flat ? { rx: rr, ry: rr, rotation: 0 } : capEllipse([x1, vy, vz], rr / R, cx, cy, R);
-                        ctx.beginPath();
-                        ctx.ellipse(s.x, s.y, shape.rx, shape.ry, shape.rotation, 0, Math.PI * 2);
-                        ctx.fillStyle = dotPaint(topic).fill;
-                        ctx.fill();
-                        // The lit ring is drawn 4px out, 2.5px wide; the accent
-                        // edge and the ink ring sit on the rim.
-                        dotReach = Math.max(shape.rx, shape.ry, 2.5) + (lit > 0.02 ? 5.25 : isMatch || isFocused ? 1 : 0.75);
-                        if (lit > 0.02) {
-                            // The place the replay is arriving at, lit — and the one
-                            // it is leaving, draining. Both at once while the arrow
-                            // is in the air, so an arrival is something the planet
-                            // does gradually and finishes ON the beat, rather than a
-                            // lamp that switches on after the fact.
-                            ctx.globalAlpha = solid * edge * lit;
-                            ctx.strokeStyle = acc(0.95);
-                            ctx.lineWidth = 2.5;
-                            ctx.beginPath();
-                            ctx.ellipse(s.x, s.y, shape.rx + 4, shape.ry + 4, shape.rotation, 0, Math.PI * 2);
-                            ctx.stroke();
-                        } else if (isMatch || isFocused) {
-                            ctx.strokeStyle = acc(0.95);
-                            ctx.lineWidth = 2;
-                            ctx.stroke();
-                        } else {
-                            ring = { x: s.x, y: s.y, ...shape, a: alpha };
-                        }
-                        if (ring && rr > 2) {
-                            // Ink, not the hairline rim: a dot now stands on
-                            // ground painted from the same ramp, and an untouched
-                            // topic on an untouched territory is one colour on
-                            // itself without an edge that is not that colour.
-                            ctx.globalAlpha = solid * edge * 0.6 * dim * mark;
-                            ctx.strokeStyle = palette.coast;
-                            ctx.lineWidth = 1;
-                            ctx.stroke();
-                        }
+                    let alpha = (isMatch ? 1 : inCircles) * edge * (matched && !isMatch ? 0.14 : dim) * (onCourse ? 1 : 0);
+                    for (const b of landNames) {
+                        const away = Math.max(b.x0 - sx, sx - b.x1, b.y0 - sy, sy - b.y1);
+                        // A circle goes only when a name really covers it, never for a touch.
+                        if (away < rr * 0.75) alpha *= 1 - Math.min(1, b.a * 1.6) * clamp((0.75 - away / rr) / 0.35, 0, 1);
                     }
-                    if (nameable && edge > 0.5) {
-                        wanted.push({ topic, x: s.x, y: s.y, slot: slot++, dot: edge, ring, dotReach });
+                    if (alpha <= 0.01) continue;
+                    const shape = flat ? { rx: rr, ry: rr, rotation: 0 } : capEllipse([x1, vy, vz], rr / R, cx, cy, R);
+                    if (shown) {
+                        const share = shareOf(topic);
+                        const full = proofColor(courseHue.get(topic.projectId), paint, accent, dark);
+                        // Half full is halved straight down the SCREEN, however the globe tilts the circle.
+                        const upright = Math.atan2(Math.cos(shape.rotation) / shape.ry, Math.sin(shape.rotation) / shape.rx);
+                        const disc = (grow: number, from = 0, to = Math.PI * 2) => {
+                            ctx.beginPath();
+                            ctx.ellipse(sx, sy, shape.rx * grow, shape.ry * grow, shape.rotation, from, to);
+                        };
+                        disc(1);
+                        ctx.globalAlpha = alpha;
+                        // Empty is a ring with its own ground showing through,
+                        // on either theme: a disc of the page's colour is paper
+                        // on a light page and a full black dot on a dark one.
+                        ctx.fillStyle = dark ? palette.surface : palette.lit;
+                        ctx.globalAlpha = alpha * (dark ? 0.2 : 0.55);
+                        ctx.fill();
+                        ctx.globalAlpha = alpha;
+                        ctx.fillStyle = full;
+                        if (stepAt.has(topic.id)) { if (share > 0.01) { disc(Math.sqrt(share)); ctx.fill(); } }
+                        else if (share >= 1) ctx.fill();
+                        else if (share > 0) { if (V.half) disc(1, upright, upright + Math.PI); else disc(0.5); ctx.fill(); }
+                        disc(1);
+                        ctx.strokeStyle = isMatch ? acc(0.95) : palette.ink;
+                        ctx.lineWidth = isMatch || isFocused ? 2 : 1.25;
+                        ctx.globalAlpha = alpha * (isMatch || isFocused ? 1 : dark ? 0.6 : 0.5);
+                        ctx.stroke();
+                    }
+                    if (nameable && edge > 0.5 && onCourse) {
+                        wanted.push({ topic, x: sx, y: sy, slot: slot++, dot: edge * its!.open.names,
+                            ring: shown ? { x: sx, y: sy, ...shape, a: alpha } : null, dotReach: shown ? Math.max(shape.rx, shape.ry) + 1 : null,
+                            said: landNamed.get(p.region.id) === topic.title });
                     }
                 }
             }
@@ -2193,11 +2294,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             for (const n of wanted) n.claim = claimOf(n);
             wanted.sort((a, b) => labelOrder(a.claim!, b.claim!));
             const fades = nameAlphaRef.current;
+            const drawn = wanted.flatMap(n => (n.ring && n.ring.a > 0.3 ? [{ id: n.topic.id, x: n.x, y: n.y, r: Math.max(n.ring.rx, n.ring.ry) * 0.6 }] : []));
             const onScreen = new Set<number>();
             const named: { ring: Ring; a: number }[] = [];
-            for (const { topic, x, y, dot, ring, dotReach } of wanted) {
+            for (const { topic, x, y, dot, ring, dotReach, said } of wanted) {
+                if (said) continue;
                 onScreen.add(topic.id);
-                const want = nameFade * dot * (matched && !matched.has(topic.id) ? 0.3 : 1)
+                const want = dot * (matched && !matched.has(topic.id) ? 0.3 : 1)
                     // While the planet is TURNING it carries no topic names.
                     // Two reasons, and either would do on its own. Text sliding
                     // across a globe is not readable, so what it costs the
@@ -2226,10 +2329,18 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const lift = dotR + 1;
                 // The dot a name points at stays visible: the name goes only
                 // where its dot is uncovered, and no later name crosses it.
-                const placedName = labeller.wrapLabel(topic.title, x, y - lift, {
+                // Nor does it cover another topic's: it goes under its own circle
+                // when above has no room, and keeps its side while that holds.
+                const place = (under: boolean) => labeller.wrapLabel(topic.title, x, under ? y + lift : y - lift, {
                     size: labelPx(TOPIC_NAME_PX), weight: 500, alpha: Math.max(next, 0.05),
-                }, Math.min(w * 0.5, 210), 2, 'bottom',
-                dotReach != null ? { x0: x - dotR, y0: y - dotR, x1: x + dotR, y1: y + dotR } : undefined);
+                }, Math.min(w * 0.5, 210), 2, under ? 'top' : 'bottom',
+                dotReach != null ? { x0: x - dotR, y0: y - dotR, x1: x + dotR, y1: y + dotR } : undefined,
+                box => !drawn.some(c => c.id !== topic.id && c.x > box.x0 - c.r && c.x < box.x1 + c.r && c.y > box.y0 - c.r && c.y < box.y1 + c.r));
+                const below = nameBelowRef.current;
+                const was = below.has(topic.id);
+                const held = place(was);
+                const placedName = held || place(!was);
+                if (!held && placedName) { if (was) below.delete(topic.id); else below.add(topic.id); }
                 fades.set(topic.id, placedName ? next : 0);
                 if (placedName && Math.abs(next - want) > 0.01) fading = true;
                 if (placedName && ring) named.push({ ring, a: ring.a * Math.min(1, next) });
@@ -2245,60 +2356,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 if (a < 0.02) continue;
                 ctx.globalAlpha = a;
                 ctx.beginPath();
-                ctx.ellipse(ring.x, ring.y, Math.max(ring.rx, 2.5), Math.max(ring.ry, 2.5), ring.rotation, 0, Math.PI * 2);
+                ctx.ellipse(ring.x, ring.y, ring.rx, ring.ry, ring.rotation, 0, Math.PI * 2);
                 ctx.stroke();
             }
             ctx.globalAlpha = 1;
         }
 
-        // ---- region names. Placed AFTER the topic names would be placed is
-        // wrong in this labeller — first placed is first served — so they go
-        // first, largest and most relevant first, and the topic names fill in
-        // around whatever ground is left. Except that the topic pass above has
-        // already run, so these are placed against it: the order below is the
-        // one that matters, and it is why the region names are collected here
-        // and painted with everything else on `flush()`.
-        const regionClaim = (p: Placed) => ({
-            selected: p.region.id === selected,
-            focus: p.region.id === focus?.region.id,
-            undimmed: regionMatches(p.region) && (!tracedIn || tracedIn.has(p.region.id)),
-            size: p.region.size,
-        });
-        const named = [...visible].sort((a, b) => labelOrder(regionClaim(a.p), regionClaim(b.p)));
-        // Off means the measure-and-wrap pass does not happen, not that it
-        // happens and paints nothing. The selected cap keeps its name: it is
-        // the one place the reader pointed at.
-        for (const { p, v } of named) {
-            if (!showNames && p.region.id !== selected) continue;
-            const e = capOnScreen(v, p.cap, cx, cy, R, flat);
-            if (flat && (e.x < -e.ry || e.x > w + e.ry || e.y < -e.ry || e.y > h + e.ry)) continue;
-            if (e.facing <= 0) continue;
-            // How big the cap is AS DRAWN — the geometric mean of the two
-            // axes, which is the radius of a circle with the same area. Taking
-            // the tangential axis alone (the one that never foreshortens) gave
-            // a full-size name to every sliver at the limb, so the rim of the
-            // planet carried a ring of text belonging to shapes two pixels
-            // wide.
-            const on = Math.sqrt(Math.max(e.rx, 0.2) * e.ry);
-            if (on < MIN_NAMED_RADIUS && p.region.id !== selected) continue;
-            const isSelected = p.region.id === selected;
-            const size = labelPx(clamp(Math.round(on * 0.34), MIN_LABEL_PX, MAX_NAME_PX));
-            // A traced course dims the region NAMES with the regions they
-            // belong to. Without it the picture is the one thing the reader
-            // asked for — one line across the library — under a hundred place
-            // names at full strength, all of them about somewhere else. The
-            // course's own regions stay bright, which is what makes the route
-            // legible as a route.
-            const alpha = (regionMatches(p.region) ? 1 : 0.3) * (1 - detail)
-                * ramped(e.facing, 0, 0.3)
-                * (tracedIn && !tracedIn.has(p.region.id) ? TRACE_REGION_DIM : 1);
-            if (alpha < 0.04) continue;
-            labeller.placeRegion(p.region.label, e.x, e.y, on, {
-                size: isSelected ? size + 2 : size,
-                weight: isSelected ? 800 : 700,
-                alpha,
-            }, { maxLines: on > 26 ? 3 : 2 });
-        }
         // The clip comes off BEFORE the names are painted. A name is chrome
         // FOR a place, not paint on it, and clipping the text to the
         // silhouette cut every name near the limb in half: "ombinator Deal",
@@ -2320,7 +2383,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // was held back this far.
         drawHead?.();
 
-        drawnRef.current = { placed: all, detail };
+        drawnRef.current = { placed: all, open: opened };
 
         // The card follows whatever it is anchored to, because the thing it is
         // anchored to MOVES: on a turning planet a card that stayed put would
@@ -2343,7 +2406,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // A cut still fading is the same: nothing may move, and the old path
         // is still going away.
         const citiesArriving = !!cityMap && cityFadeRef.current < 1;
-        const busy = moving || fading || citiesArriving || flying || !!flown?.cut;
+        const busy = moving || fading || sliding || arriving || citiesArriving || flying || !!flown?.cut;
         stillRef.current = !busy;
         if (busy) requestDraw();
         else lastFrame.current = 0;
@@ -2379,6 +2442,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     useEffect(() => { requestDraw(); },
         [placed, terrain, selectedId, matches, colorMode, hues, palette, spinning, trace, journeyStep,
             tracePlaces, tracedRegions, pace, regionNames, cityMap, topicById, requestDraw]);
+
+    // The card is on the page a moment after the pointer found its place, and
+    // the names under it make room once it is there.
+    useEffect(() => { requestDraw(); }, [hover, pinned, anchor, requestDraw]);
 
     // An open card holds a region and a topic, and the layout under it is
     // rebuilt when a region is renamed or the atlas is drawn again: look the
@@ -2706,7 +2773,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // so on the sheet a fly-to also comes close enough to see the country —
         // never further in than its topics, and never back out.
         const k = flatRef.current
-            ? Math.max(camRef.current.k, Math.min(reachK(p.cap * 1.6), SHEET.fadeStart))
+            ? Math.max(camRef.current.k, Math.min(reachK(p.cap * 1.6), 3))
             : undefined;
         targetRef.current = { yaw: wrapped, pitch: pitchAt(pitch, k ?? camRef.current.k), k };
         spinRef.current = 0;

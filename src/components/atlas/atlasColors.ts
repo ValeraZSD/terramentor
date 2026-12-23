@@ -235,10 +235,13 @@ export const GLOBE_PALEST = { light: GLOBE_RUNGS.light[0], dark: GLOBE_RUNGS.dar
  * colour modes start from the same palest land and the sea, measured against
  * it, is one sea whichever mode is on. The flat map keeps `ramp`.
  */
-export function globeRamp(accentHex: string, dark: boolean): string[] {
+export function accentHue(accentHex: string): CourseHue {
     const rgb = hexToRgb(accentHex) || [3, 105, 161];
     const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
-    const hue = { h, s: Math.max(s, 0.5) };
+    return { h, s: Math.max(s, 0.5) };
+}
+export function globeRamp(accentHex: string, dark: boolean): string[] {
+    const hue = accentHue(accentHex);
     return [0, 1, 2, 3, 4].map(step => courseFill(hue, step, dark, 'globe'));
 }
 
@@ -253,7 +256,7 @@ export function globeRamp(accentHex: string, dark: boolean): string[] {
  * repeat — one course's hue at one rung is one colour.
  */
 const solved = new Map<string, string>();
-function fillAtLuminance(h: number, s: number, target: number): string {
+export function fillAtLuminance(h: number, s: number, target: number): string {
     const key = `${h.toFixed(4)}|${s.toFixed(3)}|${target}`;
     const hit = solved.get(key);
     if (hit) return hit;
