@@ -59,9 +59,12 @@ export default function Stepper({ value, min, max, step = 1, onChange, label, su
     );
     return (
         <div
+            data-stepper=""
             className={cx(
                 'inline-flex shrink-0 items-stretch h-10 touch:h-11 overflow-hidden rounded-lg',
-                'border border-control bg-field',
+                // The frame is an outline drawn inside the box: a border would
+                // take its 2px off the height of the buttons it holds.
+                'outline outline-1 -outline-offset-1 outline-control bg-field',
                 'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus',
                 className,
             )}
