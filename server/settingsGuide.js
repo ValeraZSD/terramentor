@@ -155,10 +155,10 @@ export const SETTINGS_GUIDE = {
         readOnly: 'It is picked from the list the connected service offers, with prices, on its page; it decides what they are billed.' },
     'job-models': { does: 'Which model does each kind of work, and which one steps in when another fails.', changes: 'The cost and quality of each kind of work.',
         readOnly: 'Each model is picked from the connected service\'s list on the page, and decides what they are billed.' },
-    visuals: { act: 'ask', does: 'Which kinds of picture the tutor may draw, and whether simulations and widgets are offered to every model or only to one named 14B or larger.', changes: 'What new lessons and answers may contain. Anything already drawn stays.',
+    visuals: { act: 'ask', does: 'Which kinds of picture the tutor may draw, and whether simulations, 3D models and widgets are offered to every model or only to one named 14B or larger.', changes: 'What new lessons and answers may contain. Anything already drawn stays.',
         rows: {
             visual_kinds_off: { label: k("Kinds of picture switched off"), lists: 'the kinds that are switched OFF. Give the whole new list, or none to switch every kind on',
-                values: { mermaid: k("Diagrams"), 'vega-lite': k("Charts"), plot: k("Function graphs"), smiles: k("Molecules"), drill: k("Practice drills"), animation: k("Animations"), p5: k("Simulations"), widget: k("Interactive widgets") } },
+                values: { mermaid: k("Diagrams"), 'vega-lite': k("Charts"), plot: k("Function graphs"), smiles: k("Molecules"), drill: k("Practice drills"), animation: k("Animations"), p5: k("Simulations"), scene3d: k("3D models"), widget: k("Interactive widgets") } },
             visual_tier: { label: k("Offer simulations and widgets to any model"), values: { full: k("On"), auto: k("Off"), basic: k("Off") }, offer: ['full', 'auto'] },
         } },
     'resource-hunting': { act: 'ask', does: 'Whether links are searched for every topic while a course is created, and whether a lesson reads its topic\'s first two links before it is written.', changes: 'Courses created and lessons written from now on. Both open web pages, so both take time.',
@@ -178,6 +178,10 @@ export const SETTINGS_GUIDE = {
     'card-pictures': { does: 'Writes descriptions of the pictures on flashcards, for the AI and for screen readers.', changes: 'Which cards the tutor and a screen reader can read.', readOnly: 'It is a job they start on the page, with the number of pictures it will send to the model shown first.' },
     embeddings: { does: 'Searching files by meaning, and the map in the atlas, through an embedding model.', changes: 'Changing it re-reads the whole library.', readOnly: 'It can re-index every document, which takes long and may cost money; the page says how much first.' },
     'labs-screen-teacher': { does: 'An experiment: a teacher that sees one shared window and hears the microphone.', changes: 'Whether that screen exists in the app.', readOnly: 'It sends a picture of their screen and their voice to an outside service, so only they turn it on.' },
+    'labs-screen-teacher-record': { does: 'Keeps what was said in a screen teacher session, the marks, and pictures of the shared window, on this computer only.', changes: 'Whether sessions from now on are kept. Records already kept stay until they delete them, under Past sessions.', readOnly: 'It keeps pictures of their screen, so only they turn it on or off.' },
+
+    // ---- Account & sync -------------------------------------------------------
+    'sync-account': { does: 'Keeps this library the same online and on every computer they connect, through a Terramentor server.', changes: 'Where the library is stored: the whole of it is also kept on that server.', readOnly: 'It signs them in and sends their library to a server, so only they connect or disconnect it.' },
 
     // ---- Web & research -------------------------------------------------------
     'web-answers': { act: 'ask', does: 'Whether an answer may search the web and read pages.', changes: 'On, the words of a search leave this computer, and each search is shown in the chat. Off, answers use only the model and their own library.',

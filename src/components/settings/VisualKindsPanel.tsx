@@ -53,7 +53,7 @@ const ANIMATION_LOOP_S = 3.2;
  * "offer them to any model" override the old "Always on" was.
  */
 
-type Kind = 'mermaid' | 'vega-lite' | 'plot' | 'smiles' | 'drill' | 'animation' | 'p5' | 'widget';
+type Kind = 'mermaid' | 'vega-lite' | 'plot' | 'smiles' | 'drill' | 'animation' | 'p5' | 'scene3d' | 'widget';
 
 interface KindSpec {
     id: Kind;
@@ -272,6 +272,23 @@ function draw() {
   if (gather > 0) gather--;
 }`,
         },
+        {
+            id: 'scene3d',
+            heavy: true,
+            // A water molecule seen from a little above and to the side, so the
+            // card reads as a solid thing and not as a flat drawing of three
+            // circles. No labels: at a row's size they lie over the atoms. It stands still: a thumbnail drops the title, caption
+            // and view buttons, and a scene that turned on its own would be the
+            // one card on the page moving for no reason. Switched off, it greys
+            // itself from inside the frame (`muteSketch`), as the sketch does.
+            sample: `const half = deg(104.5 / 2);
+const O = sphere({r: 0.62, color: 'red'});
+const H1 = sphere({r: 0.38, at: [1.5 * Math.sin(half), -1.5 * Math.cos(half), 0], color: 'blue'});
+const H2 = sphere({r: 0.38, at: [-1.5 * Math.sin(half), -1.5 * Math.cos(half), 0], color: 'blue'});
+rod(O, H1, {r: 0.09, color: 'grey'});
+rod(O, H2, {r: 0.09, color: 'grey'});
+views({'A': [0.55, 0.35, 1], 'B': [0, 0, 1]});`,
+        },
         { id: 'widget', heavy: true, sample: null },
     ];
 }
@@ -379,7 +396,7 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
         const el = ref.current;
         const turnedOff = muted && !wasMuted.current;
         wasMuted.current = muted;
-        if (el && kind === 'p5') muteSketch(el, muted);
+        if (el && (kind === 'p5' || kind === 'scene3d')) muteSketch(el, muted);
         if (!el || kind !== 'animation') return;
         stopFinishing();
         if (!muted) holdSampleStill(el, null, !reducedMotion());
@@ -399,7 +416,8 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
         if (reducedMotion()) return;
         // A simulation is already alive: it is asked to react, not redrawn, and
         // the card around it does not move at all.
-        if (kind === 'p5') { nudgeSketch(el); return; }
+        // A 3D model turns once round instead of dissolving.
+        if (kind === 'p5' || kind === 'scene3d') { nudgeSketch(el); return; }
         return playSampleArrival(el, kind);
     }, [reveal, kind, muted, failed]);
 
@@ -411,7 +429,7 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
             // opacity-50` + transition: the dissolve has to START from the
             // muted look, so it is declared once in index.css where the
             // keyframe can read it.
-            className={`visual-block-stage vk-sample h-40 overflow-hidden flex items-center justify-center p-2 bg-canvas [&>*]:max-h-full [&_svg]:max-h-36 ${muted ? 'vk-muted' : ''} ${failed ? 'text-xs text-faint' : ''}`}
+            className={`visual-block-stage vk-sample h-40 overflow-hidden flex items-center justify-center p-2 [&>*]:max-h-full [&_svg]:max-h-36 ${muted ? 'vk-muted' : ''} ${failed ? 'text-xs text-faint' : ''}`}
             inert
         >
             {failed ? '—' : null}
@@ -437,7 +455,7 @@ function DrillMock({ code, muted, reveal }: { code: string; muted: boolean; reve
 
     return (
         <span
-            className={`vk-sample h-40 p-3 flex items-center bg-canvas ${muted ? 'vk-muted' : ''}`}
+            className={`vk-sample h-40 p-3 flex items-center ${muted ? 'vk-muted' : ''}`}
             inert
         >
             <span ref={ref} className="block w-full"><DrillLauncher code={code} /></span>
@@ -616,7 +634,7 @@ function WidgetMock({ muted, play, reveal }: { muted: boolean; play: boolean; re
         <div
             ref={rootRef}
             aria-hidden="true"
-            className={`vk-sample relative h-40 p-4 flex flex-col justify-center gap-3 overflow-hidden bg-canvas ${muted ? 'vk-muted' : ''}`}
+            className={`vk-sample relative h-40 p-4 flex flex-col justify-center gap-3 overflow-hidden ${muted ? 'vk-muted' : ''}`}
         >
             <div ref={barBoxRef} className="flex items-end gap-1.5 h-16 px-1">
                 {barHeights(ANGLE_REST).map((h, i) => (
@@ -667,7 +685,8 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
     // a stale spec would leave four English labels in a Russian panel — and when
     // the accent moves, because one sample NAMES a colour (see `buildSamples`).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const samples = useMemo(() => buildSamples(tr, readVisualPalette(theme).accent), [tr, theme, accentColor]);
+    const palette = useMemo(() => readVisualPalette(theme), [theme, accentColor]);
+    const samples = useMemo(() => buildSamples(tr, palette.accent), [tr, palette]);
     const addToast = useStore(s => s.addToast);
     const [off, setOff] = useState<Set<Kind>>(new Set());
     const [anyModel, setAnyModel] = useState(true);
@@ -702,6 +721,7 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
         drill: { title: tr("Practice drills"), blurb: tr("A quick prompt-and-answer game.") },
         animation: { title: tr("Animations"), blurb: tr("Moves over time; drawn by a second AI pass.") },
         p5: { title: tr("Simulations"), blurb: tr("Live behaviour: flocking, diffusion, random walks.") },
+        scene3d: { title: tr("3D models"), blurb: tr("Solid shapes a learner can turn and view from each side.") },
         widget: { title: tr("Interactive widgets"), blurb: tr("Built by a second AI pass, kept once built.") },
     };
 
@@ -711,7 +731,7 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
             const set = readOff(s.visual_kinds_off);
             // The retired "Off" tier meant exactly "no simulations, no widgets";
             // read it as those two switches so an old choice survives verbatim.
-            if (s.visual_tier === 'basic') { set.add('p5'); set.add('widget'); }
+            if (s.visual_tier === 'basic') { set.add('p5'); set.add('scene3d'); set.add('widget'); }
             setOff(set);
             offNow.current = set;
             offStored.current = set;
@@ -804,8 +824,9 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
                                 rather than being broken in the middle. */}
                             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
                             {/* The sample at the size it is drawn for, shown small:
-                                the words in it are part of the picture. */}
-                            <span className={cx('pointer-events-none relative block h-[3.75rem] w-24 shrink-0 overflow-hidden rounded-lg border border-line', !enabled && 'border-dashed')}>
+                                the words in it are part of the picture. The box takes the
+                                ground a sandboxed frame paints, or it shows round the frame. */}
+                            <span className={cx('pointer-events-none relative block h-[3.75rem] w-24 shrink-0 overflow-hidden rounded-lg border border-line', !enabled && 'border-dashed')} style={{ background: palette.bg }}>
                                 <span className="absolute start-0 top-0 block w-64 origin-top-left rtl:origin-top-right" style={{ transform: `scale(${THUMB_SCALE})` }}>
                                     {spec.sample == null
                                         ? <WidgetMock muted={!enabled} play={active && enabled && !reducedMotion()} reveal={reveal.widget ?? 0} />

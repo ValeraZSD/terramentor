@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, KeyRound, Link2, LogIn, MoreVertical, Plus
 import { api, type ConnectionFailure, type ConnectionTest, type ConnectionsResponse, type SavedConnection } from '../../../api';
 import { useStore } from '../../../store';
 import { Button, IconButton } from '../../ui/Button';
+import ActionLine from '../../ui/ActionLine';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../../ui/Popover';
 import Modal from '../../Modal';
 import { cx } from '../../ui/vocabulary';
@@ -217,12 +218,14 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
                         {/* A floor on the sentence's width: in a narrow panel the
                             button wraps under it rather than squeezing it into a
                             column of one-word lines. */}
-                        <p className="min-w-64 flex-1 text-sm text-muted">
+                        <p className="min-w-64 flex-[999] text-sm text-muted">
                             {list.length > 1 && t("One connection is used at a time, for everything: lessons, questions, checks and the assistant. The others stay saved.")}
                         </p>
-                        <Button variant="neutral" onClick={() => setDialog({ open: true, kind: null, editing: null })} icon={<Plus className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Add a connection")}
-                        </Button>
+                        <ActionLine>
+                            <Button variant="neutral" onClick={() => setDialog({ open: true, kind: null, editing: null })} icon={<Plus className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Add a connection")}
+                            </Button>
+                        </ActionLine>
                     </div>
                 </>
             )}

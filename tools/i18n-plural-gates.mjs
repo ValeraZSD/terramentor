@@ -127,15 +127,21 @@ const NOUN_STAYS_SINGULAR = new Set(['tr', 'fa', 'hi']);
  *  An entry is a prefix of the base; one ending in `$` is the whole base, for a
  *  short base that other keys start with ("{{count}} items" vs "{{count}} items added"). */
 const SAME_BY_DESIGN = {
-    // German: "Zeichen" does not change in the plural.
-    de: ['{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
+    // German: "Zeichen" does not change in the plural, nor does a participle
+    // with no noun ("3 vom Server nicht angenommen").
+    de: ['{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway',
+        '{{count}} not taken by the server'],
     es: ['{{name}} —'],
-    fr: ['{{name}} —'],
+    // French: "cours" is the same word in the plural.
+    fr: ['{{name}} —', '{{count}} courses'],
     // Italian nouns ending in a consonant are invariable (le flashcard), so the
     // loanword reads the same after 1 and after 3 — that is the language, not a lapse.
     it: ['{{name}} —', '{{count}} AI tasks', 'Attaching',
-        'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.'],
-    nl: ['{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
+        'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.',
+        '{{count}} files'],
+    // Dutch: a participle with no noun ("3 niet aangenomen door de server").
+    nl: ['{{name}} —', '{{count}} occurrences', 'Show them now anyway',
+        '{{count}} not taken by the server'],
     pl: ['{{name}} —', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
     pt: ['{{name}} —', 'Show them now anyway'],
     ru: ['{{name}} —', 'Show them now anyway', 'and keep their'],
@@ -151,11 +157,13 @@ const SAME_BY_DESIGN = {
     uk: ['{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
         '{{count}} links found', '{{label}}: {{count}} links found', 'Show them now anyway',
         'and keep their', '{{count}} questions', 'Added {{added}} readings', 'Describe {{pending}} pictures',
-        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings', 'Show {{count}} more AI tasks',
+        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings',
         'Generate {{count}} questions'],
-    // English: the sentence reads its numbers out of two placeholders that
-    // are formatted before they get here, so no noun follows the count.
-    en: ['{{name}} —'],
+    // English: the first sentence reads its numbers out of two placeholders
+    // that are formatted before they get here, so no noun follows the count.
+    // "Could not be read" and "not taken" carry no noun and no verb that
+    // agrees with the count.
+    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server'],
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same
@@ -168,16 +176,16 @@ const SAME_BY_DESIGN = {
 // {{bank}}"), or that avoids agreement with a colon ("выполнено дел: 3"),
 // reads the same for every count by construction.
 const SAME_SINCE_PLURAL_SWEEP = {
-    de: ['({{length}} chars)', '{{charCount}} characters generated', '{{chars}} chars', '{{length}} chars',
-        '{{resourceCount}} links', '{{thinkingChars}} characters', '{{times}} times', '{{totalResources}} links',
-        '{{width}} × {{height}} pixels', 'Building widget…', 'Designing the widget…', 'Drawing…', 'Generating…',
-        'Planning the scene…', 'Reasoning…', 'The model reasoned for', 'It moved on {{count}} times',
+    de: [
+        '{{resourceCount}} links', '{{times}} times', '{{totalResources}} links',
+        '{{width}} × {{height}} pixels',
+        'It moved on {{count}} times',
         // The server's refusals (2026-11-21): "Zeichen" again.
         'At most {{count}} characters', 'New password must be at least', 'Password must be at least',
         // The 2026-12 read: "Kapitel", "Vorkommen" and "Zeichen" do not inflect; "-mal" is an adverb.
         '{{count}} chapters', '{{count}} occurrences', 'Longer than {{count}} characters', 'Read it first ({{fmt}} characters)',
         'listed documents {{count}} times', 'looked through your past answers {{count}} times'],
-    fr: ['({{length}} chars)', '{{chars}} chars', '{{rows}} of {{max}} events', '{{times}} times',
+    fr: ['{{rows}} of {{max}} events', '{{times}} times',
         'Writing search words for {{count}} courses',
         // "mois" is the same word in the plural.
         '{{count}} months',
@@ -192,9 +200,9 @@ const SAME_SINCE_PLURAL_SWEEP = {
     pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read',
         // "{{times}}× standardowej prędkości": the sign, not a counted noun.
         '{{times}} times the standard speed'],
-    ru: ['({{length}} chars)', '{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
-        'A sitting of {{n}}', 'Building widget…', 'Busiest day', 'Designing the widget…', 'Drawing…', 'Generating…',
-        'Planning the scene…', 'You reviewed all {{length}} flashcards'],
+    ru: ['{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
+        'A sitting of {{n}}', 'Busiest day',
+        'You reviewed all {{length}} flashcards'],
     uk: ['{{date}}: {{done}} things done', '{{length}} questions', '{{resourceCount}} links', '{{round}}% recalled over',
         '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
         'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews',

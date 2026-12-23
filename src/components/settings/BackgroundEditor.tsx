@@ -949,6 +949,7 @@ export default function BackgroundEditor({ onClose }: { onClose: () => void }) {
                     onChange={v => change(selected, { size: levelSize(v) }, `s${selected}`)}
                     resetLabel={t("Reset shape size")}
                     glide={false}
+                    room={5}
                 />
                 <SliderLine
                     stacked={false}

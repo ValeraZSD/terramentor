@@ -21,7 +21,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync, statfsSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { KeyedError, fillKey, k } from './clientError.js';
+import { KeyedError, inLanguage, k } from './clientError.js';
 
 /** The environment variable that lets a start change the schema with no copy. */
 export const MIGRATE_WITHOUT_BACKUP = 'MIGRATE_WITHOUT_BACKUP';
@@ -127,17 +127,4 @@ export function snapshotRefusal({ target, cause, free, needed, lang }) {
 }
 
 /** `key` in `lang` from the app's own translations, filled; English when there is none. */
-function translated(lang, key, params) {
-    let code = String(lang || '').trim();
-    if (!code || code === 'auto') {
-        try { code = Intl.DateTimeFormat().resolvedOptions().locale; } catch { code = 'en'; }
-    }
-    const base = code.split(/[-_]/)[0].toLowerCase();
-    if (base !== 'en' && /^[a-z]{2,3}$/.test(base)) {
-        try {
-            const table = JSON.parse(readFileSync(new URL(`../src/locales/${base}.json`, SERVER_DIR), 'utf8'));
-            if (typeof table[key] === 'string' && table[key]) return fillKey(table[key], params);
-        } catch { /* no file for this language: English below */ }
-    }
-    return fillKey(key, params);
-}
+const translated = inLanguage;

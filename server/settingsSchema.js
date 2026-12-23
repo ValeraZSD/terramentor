@@ -360,6 +360,9 @@ export const SETTINGS = {
     // sent live to the engine whose key is saved (server/live/). Off until the
     // learner turns it on, from this computer or with the password.
     labs_screen_teacher: client('network', oneOf('off', 'on')),
+    // Whether an ended session leaves a record on this computer (server/live/record.js): what was
+    // said, the marks, and the window as the teacher saw it at each reply. Off until turned on.
+    labs_screen_teacher_record: client('network', oneOf('off', 'on')),
     // Embeddings are set through /api/embeddings/*, which re-indexes on a change.
     embedding_provider: server('network'),
     embedding_model: server('ai'),
@@ -466,7 +469,7 @@ export const SETTING_SCOPES = Object.freeze({
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'phone_nav_icons_only',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',
-        'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher',
+        'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher', 'labs_screen_teacher_record',
         'embedding_provider', 'embedding_model', 'embedding_enabled', 'embedding_dim', 'embedding_space',
         'desktop_keep_running', 'desktop_window_mode', 'desktop_autostart_window',
         'update_latest', 'update_last_check', 'update_last_error', 'update_answer_channel', 'update_channel',

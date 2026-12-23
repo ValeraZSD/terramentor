@@ -82,9 +82,9 @@ function levelOf({ record, rows, eligibility, fading, deck }) {
 
 /**
  * The topic's estimate and its newest evidence rows, or null when there is no
- * such topic. `gate` is getGateConfig()'s threshold, checkPass and decayDays.
+ * such topic. `gate` is getGateConfig()'s threshold, checkPass, decayDays and mode.
  */
-export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, decayDays = 14 } = {}, now = new Date()) {
+export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, decayDays = 14, mode = 'enforced' } = {}, now = new Date()) {
     const node = stmt(`
         SELECT n.id, n.title, n.status, n.is_note, n.project_id, p.kind AS project_kind
         FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
@@ -155,6 +155,8 @@ export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, de
         status: node.status,
         projectKind: node.project_kind === 'deck' ? 'deck' : 'curriculum',
         threshold,
+        // Whether proof is asked for at all: the line under the bar says so.
+        gateMode: mode,
         estimate: {
             level,
             // What every learner-facing reader prints (the end card, the refusal).

@@ -5,6 +5,7 @@ import { useStore } from '../../store';
 import { api } from '../../api';
 import { Download, Upload, Trash2, MessageSquareWarning } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
 import { ListSection } from '../ui/List';
 import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
@@ -114,7 +115,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                         id={settingTargetId('import-export')}
                         label={tr("Course files")}
                         hint={tr("Export saves a course to a file: a backup, or a copy for another computer.")}
-                        control={<div className="flex items-center gap-2">
+                        control={<div className="flex items-center gap-2 [&>*]:grow">
                         <Button
                             busy={importing}
                             onClick={() => fileInputRef.current?.click()}
@@ -200,7 +201,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                 file on the left, what you can do with it
                                 on the right. */}
                             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <div className="min-w-0 flex-1 basis-48 text-sm text-muted">
+                                <div className={`${ACTION_LINE_TEXT} text-sm text-muted`}>
                                     {visualFeedback && visualFeedback.count > 0 ? (
                                         <>
                                             {/* A path is a place, not a fact to read:
@@ -230,7 +231,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                         </p>
                                     )}
                                 </div>
-                                <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                <ActionLine>
                                     <ButtonLink
                                         href="/api/visual-feedback/export"
                                         download="visual-feedback.jsonl"
@@ -262,7 +263,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                     >
                                         {tr("Delete")}
                                     </Button>
-                                </div>
+                                </ActionLine>
                             </div>
                         </section>
                 </ListSection>

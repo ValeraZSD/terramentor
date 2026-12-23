@@ -43,6 +43,7 @@
 //     collects it into en.json like the app's own k().
 
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
 
 // A thrown value is typed `any` throughout: it is usually an Error carrying
@@ -68,6 +69,39 @@ const SLOT = /\{\{\s*(\w+)\s*\}\}/g;
 export function fillKey(key, params) {
     if (!params) return key;
     return String(key).replace(SLOT, (slot, name) => (params[name] == null ? slot : String(params[name])));
+}
+
+/**
+ * The language code a page the server writes itself is in: the app's
+ * `ui_language` setting, or the computer's locale for "auto"; its base only.
+ * @param {string | null | undefined} lang
+ */
+export function baseLanguage(lang) {
+    let code = String(lang || '').trim();
+    if (!code || code === 'auto') {
+        try { code = Intl.DateTimeFormat().resolvedOptions().locale; } catch { code = 'en'; }
+    }
+    const base = code.split(/[-_]/)[0].toLowerCase();
+    return /^[a-z]{2,3}$/.test(base) ? base : 'en';
+}
+
+/**
+ * `key` in `lang` from the app's own translations (src/locales), filled; English
+ * when there is none. For text the server shows itself, with no app to
+ * translate it: a page in the browser, an error a migration throws.
+ * @param {string | null | undefined} lang
+ * @param {string} key
+ * @param {KeyParams} [params]
+ */
+export function inLanguage(lang, key, params) {
+    const base = baseLanguage(lang);
+    if (base !== 'en') {
+        try {
+            const table = JSON.parse(readFileSync(new URL(`../src/locales/${base}.json`, import.meta.url), 'utf8'));
+            if (typeof table[key] === 'string' && table[key]) return fillKey(table[key], params);
+        } catch { /* no file for this language: English below */ }
+    }
+    return fillKey(key, params);
 }
 
 /**
@@ -214,16 +248,16 @@ export function learnerError(key, params) {
 // log (and in the task dock's failure record, which is built for bug reports).
 /** @type {Record<number, string>} */
 const AI_ANSWERED = {
-    401: k("The AI model's endpoint answered {{status}}. Check the API key in Settings → AI & Models. (ref {{ref}})"),
-    403: k("The AI model's endpoint answered {{status}}. Check the API key in Settings → AI & Models. (ref {{ref}})"),
-    404: k("The AI model's endpoint answered {{status}}. Check the model name in Settings → AI & Models. (ref {{ref}})"),
-    429: k("The AI model's endpoint answered {{status}}. It is limiting requests; try again in a moment. (ref {{ref}})"),
+    401: k("The AI model did not answer (error {{status}}). Check the API key in Settings → AI & Models. (ref {{ref}})"),
+    403: k("The AI model did not answer (error {{status}}). Check the API key in Settings → AI & Models. (ref {{ref}})"),
+    404: k("The AI model did not answer (error {{status}}). Check the model name in Settings → AI & Models. (ref {{ref}})"),
+    429: k("The AI model did not answer (error {{status}}). Its provider is limiting requests; try again in a moment. (ref {{ref}})"),
 };
 // Whatever the status (a 403, 429 or 400 by provider): a limit the learner set
 // is spent, so neither "check the key" nor "try again in a moment" helps.
-const AI_LIMIT = k("The AI model's endpoint answered {{status}}: a spending limit set at the provider is used up. Raise the limit on the provider's site to go on. (ref {{ref}})");
-const AI_FAILED = k("The AI model's endpoint answered {{status}}. The endpoint itself failed; try again, or pick another model. (ref {{ref}})");
-const AI_OTHER = k("The AI model's endpoint answered {{status}}. (ref {{ref}})");
+const AI_LIMIT = k("The AI model did not answer (error {{status}}): a spending limit set at the provider is used up. Raise the limit on the provider's site to go on. (ref {{ref}})");
+const AI_FAILED = k("The AI model failed on its side (error {{status}}). Try again, or pick another model. (ref {{ref}})");
+const AI_OTHER = k("The AI model did not answer (error {{status}}). (ref {{ref}})");
 
 /**
  * A model endpoint's refusal (tagged by ai.js), said without its address or body.

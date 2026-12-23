@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { isAppleOS, modShortcut, usePhysicalKeyboard } from '../utils/platform';
 import { usePhoneNav } from '../hooks/usePhoneNav';
+import { useSyncState } from '../hooks/useSyncState';
+import { sectionShown } from './settings/sections';
 import { shortcutLetter } from '../utils/escapeKey';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -17,7 +19,7 @@ import type {
 } from '../types';
 import {
     Search, X, Folder, FileText, Link, BookOpen, Settings as SettingsIcon,
-    Loader2, RefreshCw, ExternalLink,
+    Loader2, RefreshCw, ExternalLink, MessageSquare, CornerDownLeft,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
@@ -252,6 +254,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     // landscape clears `sm:` but still has no keys to press.
     const hasKeyboard = usePhysicalKeyboard();
     const phoneNav = usePhoneNav();
+    const syncShown = sectionShown('sync', useSyncState());
     const keycap = hasKeyboard && !iconOnly && !field;
 
     const navigate = useAppNavigate();
@@ -264,6 +267,8 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     const searchLoading = useStore(s => s.searchLoading);
     const performSearch = useStore(s => s.performSearch);
     const setSearchOpen = useStore(s => s.setSearchOpen);
+    const openAssistant = useStore(s => s.openAssistant);
+    const examFocus = useStore(s => s.examFocus);
 
     const debouncedQuery = useDebounce(query, 300);
     // The library's answer is shown only for the query it answers: while a
@@ -336,11 +341,12 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
             ...searchResults.nodes,
             ...searchResults.resources,
             ...searchResults.documents,
-            // A row drawn only where there are keys, or only beside the
-            // phone's bottom bar, is not offered where it is not drawn.
+            // A row drawn only where there are keys, only beside the phone's
+            // bottom bar, or on a page this copy leaves out, is not offered
+            // where it is not drawn.
             ...(searchResults.settings ?? []).filter(s => {
                 const needs = settingEntry(s.id)?.needs;
-                return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : true;
+                return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : needs === 'sync' ? syncShown : true;
             }),
         ]) {
             const itemId = item.type === 'node'
@@ -373,7 +379,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         }
 
         return capResults(combined, 30);
-    }, [searchResults, instantResults, hasKeyboard, phoneNav]);
+    }, [searchResults, instantResults, hasKeyboard, phoneNav, syncShown]);
 
     // Trigger backend search on debounced query
     useEffect(() => {
@@ -400,6 +406,16 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, []);
+
+    // Ctrl+K opens the search over anything, a review session or a dialog too;
+    // the assistant would open behind that, or on a page made inert. (The
+    // full-screen map makes room for it.)
+    const [overCover, setOverCover] = useState(false);
+    useLayoutEffect(() => {
+        if (!isOpen) return;
+        setOverCover([...document.querySelectorAll('[data-owns-keyboard], [aria-modal="true"]')]
+            .some(el => el !== panelRef.current && !el.matches('[data-assistant-overlay]')));
+    }, [isOpen]);
 
     // Focus input when opening
     useEffect(() => {
@@ -452,10 +468,28 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         handleClose();
     };
 
+    // The library has answered this very query, and with nothing: only then is
+    // "No results" true.
+    const foundNothing = trimmedQuery.length >= 2 && !searchFailed && searchResults !== null && allResults.length === 0;
+    // A mock exam puts the assistant away until it ends (Layout), and Ctrl+K
+    // still opens the search there.
+    const offersAssistant = foundNothing && !examFocus && !overCover;
+
+    // Asks the assistant the typed words: it sends them itself where it can, and
+    // keeps them in its box where it cannot (no model, a draft waiting). The
+    // search is closed first, on its own, so focus is back on what opened it
+    // before the assistant takes note of where to return it.
+    const askAssistant = () => {
+        const question = trimmedQuery;
+        flushSync(handleClose);
+        openAssistant(question, { send: true });
+    };
+
     // Keyboard navigation within results (walks display/grouped order)
     const handleKeyDown = (e: React.KeyboardEvent) => {
-        // Keys inside an IME composition (Enter confirms the conversion) are the IME's.
-        if (e.nativeEvent.isComposing) return;
+        // Keys inside an IME composition (Enter confirms the conversion) are the IME's;
+        // Safari has already ended it by then, and says 229.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
             setSelectedIndex(i => Math.min(i + 1, displayResults.length - 1));
@@ -465,6 +499,9 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         } else if (e.key === 'Enter' && displayResults[selectedIndex]) {
             e.preventDefault();
             handleResultClick(displayResults[selectedIndex]);
+        } else if (e.key === 'Enter' && offersAssistant) {
+            e.preventDefault();
+            askAssistant();
         }
     };
 
@@ -557,7 +594,9 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                 />
                             </div>
 
-                            <div ref={resultsRef} className="max-h-[60vh] overflow-auto">
+                            {/* The offer's row below takes its height from the list's,
+                                so the box is never taller for it. */}
+                            <div ref={resultsRef} className={`${offersAssistant ? 'max-h-[calc(60vh-6rem)]' : 'max-h-[60vh]'} overflow-auto`}>
                                 {searchFailed && totalResults > 0 && (
                                     <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 border-b border-slate-200 dark:border-slate-700">
                                         <p className="text-sm text-slate-600 dark:text-slate-300">
@@ -610,10 +649,10 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                     <div className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                                         {tr("Searching…")}
                                     </div>
-                                ) : trimmedQuery.length >= 2 ? (
-                                    <div className="px-4 py-8 text-center">
+                                ) : foundNothing ? (
+                                    <div className={`px-4 pt-8 ${offersAssistant ? '' : 'pb-8'} text-center`}>
                                         <Search className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-                                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                                        <p className="text-sm text-slate-500 dark:text-slate-400 break-words line-clamp-3">
                                             {tr("No results for “{{query}}”", { query })}
                                         </p>
                                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -629,6 +668,24 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                                     </div>
                                 )}
                             </div>
+
+                            {/* Outside the scroll, so large text on a short screen never
+                                hides it. With no AI connected the assistant opens on its
+                                own "connect a model" notice, as from the top bar. */}
+                            {offersAssistant && (
+                                <div className="px-4 pt-4 pb-8 flex justify-center">
+                                    <Button
+                                        onClick={askAssistant}
+                                        aria-keyshortcuts={hasKeyboard ? 'Enter' : undefined}
+                                        icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
+                                        trailing={hasKeyboard
+                                            ? <kbd aria-hidden="true" className="px-1 py-1 bg-fill rounded"><CornerDownLeft className="w-3.5 h-3.5" /></kbd>
+                                            : undefined}
+                                    >
+                                        {tr("Ask the assistant")}
+                                    </Button>
+                                </div>
+                            )}
 
                             {totalResults > 0 && (
                                 <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">

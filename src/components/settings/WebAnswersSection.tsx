@@ -5,6 +5,7 @@ import { useStore } from '../../store';
 import { api } from '../../api';
 import { Trash2 } from 'lucide-react';
 import { Button } from '../ui/Button';
+import ActionLine from '../ui/ActionLine';
 import { Field, PasswordInput, TextInput } from '../ui/Field';
 import Switch from '../ui/Switch';
 import { Explain, ExpandableSection } from '../ui/Disclosure';
@@ -363,7 +364,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                         // when not; `sm:` keyed it on the window.
                                         <div className="flex flex-wrap gap-2">
                                             <TextInput
-                                                className="flex-[1_1_12rem]"
+                                                className="flex-[999_1_12rem]"
                                                 id={id}
                                                 ref={searxngInputRef}
                                                 value={searxngUrl}
@@ -387,18 +388,14 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                 autoComplete="off"
                                                 placeholder="http://localhost:8080"
                                             />
-                                            {/* Two buttons BESIDE each other at every width.
-                                                They were `w-full` below `sm`, which on a
-                                                phone drew the field and both actions as
-                                                three stacked full-width bars — a shape that
-                                                says "three equal things to do" about one
-                                                field and two small actions on it. They are
-                                                short words; they fit a 390px row with room
-                                                to spare. */}
-                                            <div className="flex gap-2 shrink-0">
+                                            {/* Two buttons BESIDE each other, sharing the line under
+                                                the field on a phone. Stacked there, the field and both
+                                                actions were three full-width bars, which says "three
+                                                equal things to do" about one field. */}
+                                            <ActionLine>
                                                 <Button onClick={handleTestSearxng}>{tr("Test")}</Button>
                                                 <Button onClick={handleSetDefaultSearxng}>{tr("Use the default")}</Button>
-                                            </div>
+                                            </ActionLine>
                                         </div>
                                     )}
                                 </Field>
@@ -468,7 +465,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                     <p className="mt-1.5 text-xs text-danger break-words">{status.detail}</p>
                                                 )}
                                                 {searchKeySaved[pid] && (
-                                                    <div className="mt-auto flex gap-2 pt-3">
+                                                    <ActionLine className="mt-auto grow-0 pt-3">
                                                         <Button
                                                             size="sm"
                                                             variant="neutral"
@@ -484,7 +481,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                         >
                                                             {tr("Clear")}
                                                         </Button>
-                                                    </div>
+                                                    </ActionLine>
                                                 )}
                                             </div>
                                         );

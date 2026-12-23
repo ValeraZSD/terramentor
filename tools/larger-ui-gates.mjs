@@ -729,7 +729,8 @@ const list = (items, fmt) => items.slice(0, 6).map((x) => `        ${fmt(x)}`).j
 for (const [state, m] of Object.entries(seen)) {
     const on = state.endsWith(' on');
     check(`${state}: the page ${on ? 'carries' : 'does not carry'} data-larger-ui`, m.attr === on);
-    // A screen that never rendered would pass every count below with nothing in it.
+    // A screen that never rendered would pass every count below with nothing in it. The barest
+    // real one holds four controls: a card's question on a phone.
     if (state.startsWith('settings-colours ')) check(`${state}: the colours switch was measured (${m.segments.length} segments)`, m.segments.length >= 3);
     check(`${state}: every segment holds its label`, m.segments.every((x) => x.over <= 0), list(m.segments.filter((x) => x.over > 0), (x) => `${x.over}px over  "${x.name}"`));
     if (state.startsWith('settings-pattern ')) check(`${state}: the pattern's sliders were measured (${m.sliders.length})`, m.sliders.length >= 3);
@@ -738,7 +739,7 @@ for (const [state, m] of Object.entries(seen)) {
     // The topic screen holds tree, outline and card titles, so it cannot pass with none.
     if (state.includes(' contrast ')) check(`${state}: only the open title wears a high-contrast frame (${m.titles.all} titles)`,
         m.titles.framed.length === 0 && (!state.startsWith('topic ') || m.titles.all >= 5), list(m.titles.framed, (x) => `framed at rest  "${x}"`));
-    check(`${state}: the screen rendered (${m.examined.controls} controls, ${m.examined.text} text runs)`, m.examined.controls >= 5 && m.examined.text >= 5);
+    check(`${state}: the screen rendered (${m.examined.controls} controls, ${m.examined.text} text runs)`, m.examined.controls >= (state.startsWith('card-front phone ') ? 4 : 5) && m.examined.text >= 5);
     if (m.rows) {
         // A title starts at one x per depth, whatever stands before it (a fold
         // chevron or a status mark): with the switch on, a topic's 20px spacer

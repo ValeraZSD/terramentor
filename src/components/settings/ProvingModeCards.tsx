@@ -23,8 +23,8 @@ export default function ProvingModeCards({ gateMode, onChange }: {
         <div ref={grid} className={`grid gap-2 ${threeAcross ? 'grid-cols-3' : 'grid-cols-1'}`}>
             {([
                 { value: 'off', label: tr("Just track"), desc: tr("Mark topics done. Nothing is checked.") },
-                { value: 'advisory', label: tr("Ask me"), desc: tr("Offers the quiz. You can always mark a topic done anyway.") },
-                { value: 'enforced', label: tr("Require proof"), desc: tr("A topic counts as done only once you pass the quiz."), tag: tr("Recommended") },
+                { value: 'advisory', label: tr("Ask me"), desc: tr("Offers the mastery check. You can always mark a topic done anyway.") },
+                { value: 'enforced', label: tr("Require proof"), desc: tr("A topic counts as done only once you pass the mastery check."), tag: tr("Recommended") },
             ] as const).map(opt => (
                 <label
                     key={opt.value}

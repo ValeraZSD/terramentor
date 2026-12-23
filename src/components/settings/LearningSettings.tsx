@@ -4,8 +4,8 @@ import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Lock } from 'lucide-react';
-import { TextInput } from '../ui/Field';
-import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
+import { Field, TextInput } from '../ui/Field';
+import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import Switch from '../ui/Switch';
 import { Explain } from '../ui/Disclosure';
 import { ListSection } from '../ui/List';
@@ -57,7 +57,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
     const typing = useRef<{ field: string; from: string } | null>(null);
     const field = (name: string, value: string, set: (v: string) => void, save: () => void) => ({
         value,
-        onFocus: () => { typing.current = { field: name, from: value }; },
+        onFocus: () => { typing.current = { field: name, from: value }; enteredWith.current = value; },
         onChange: (e: ChangeEvent<HTMLInputElement>) => set(e.target.value),
         onBlur: () => { typing.current = null; save(); },
     });
@@ -100,13 +100,20 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         setGateMode(mode);
         try {
             await api.setSetting('mastery_gate_mode', mode);
-            addToast('success', tr("Saved"), tr("Mastery gating updated."));
+            addToast('success', tr("Saved"), tr("Mastery check settings updated."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
     };
 
+    // What each number was when its field was entered: a field left as it was
+    // writes nothing, or the number on this screen would go back over one
+    // changed on another computer since the screen opened.
+    const enteredWith = useRef<string | null>(null);
+    const unsaved = useRef(new Set<string>());
+
     const saveGateNumber = async (key: 'mastery_threshold' | 'mastery_check_pass' | 'mastery_check_size' | 'decay_days', raw: string) => {
+        if (raw === enteredWith.current && !unsaved.current.has(key)) return;
         // The clamped number goes back into the field once it is saved: the
         // sentence above it and the stored value must say what the field says,
         // and a save that failed must not leave a number on screen that was never
@@ -137,8 +144,10 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         }
         try {
             await api.setSetting(key, value);
+            unsaved.current.delete(key);
             setField(show);
         } catch (e: any) {
+            unsaved.current.add(key);
             addToast('error', tr("Failed to save"), e.message);
         }
     };
@@ -163,7 +172,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                     threshold: masteryThreshold || '85', pass: checkPass || '80', days: decayDays || '14',
                                 })}
                             </p>
-                            <Explain id={settingTargetId('mastery-numbers')} summary={tr("Fine-tune these numbers")} className="mt-1">
+                            <Explain id={settingTargetId('mastery-numbers')} className="mt-1" summary={tr("Fine-tune these numbers")}>
                             {/* Two by two while the box has room, one per line
                                 when not; measured on the box (`auto-fit`, at
                                 most two since a column takes 45%). Three
@@ -179,46 +188,30 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                     at each call site: a fourth control height on a
                                     page that has exactly three, and the only fields
                                     in Settings that did not come from `ui/Field`. */}
-                                <label className="block">
-                                    <span className="block text-sm font-medium text-secondary mb-1 mt-2">{tr("Mastery estimate to pass (%)")}</span>
-                                    <TextInput
+                                <Field label={tr("Mastery estimate to pass (%)")} hint={tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.")}>
+                                    {(id) => <TextInput id={id}
                                         type="number" min={1} max={100}
                                         {...field('mastery_threshold', masteryThreshold, setMasteryThreshold, () => saveGateNumber('mastery_threshold', masteryThreshold))}
-                                    />
-                                    <SettingNote>
-                                        {tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this clears the check without a fresh quiz.")}
-                                    </SettingNote>
-                                </label>
-                                <label className="block">
-                                    <span className="block text-sm font-medium text-secondary mb-1 mt-2">{tr("Mastery check score to pass (%)")}</span>
-                                    <TextInput
+                                    />}
+                                </Field>
+                                <Field label={tr("Mastery check score to pass (%)")} hint={tr("One mastery check at this score proves the topic on the spot, whatever the estimate says.")}>
+                                    {(id) => <TextInput id={id}
                                         type="number" min={1} max={100}
                                         {...field('mastery_check_pass', checkPass, setCheckPass, () => saveGateNumber('mastery_check_pass', checkPass))}
-                                    />
-                                    <span className="block text-sm text-muted mt-1">
-                                        {tr("One quiz at this score proves the topic on the spot, whatever the estimate says.")}
-                                    </span>
-                                </label>
-                                <label className="block">
-                                    <span className="block text-sm font-medium text-secondary mb-1 mt-2">{tr("Questions in a mastery check")}</span>
-                                    <TextInput
+                                    />}
+                                </Field>
+                                <Field label={tr("Questions in a mastery check")} hint={tr("Drawn from the topic's question bank, the ones you have not been asked first. A topic with a bigger bank is asked the rest next time.")}>
+                                    {(id) => <TextInput id={id}
                                         type="number" min={4} max={30}
                                         {...field('mastery_check_size', checkSize, setCheckSize, () => saveGateNumber('mastery_check_size', checkSize))}
-                                    />
-                                    <SettingNote>
-                                        {tr("Drawn from the topic's question bank, the ones you have not been asked first. A topic with a bigger bank is asked the rest next time.")}
-                                    </SettingNote>
-                                </label>
-                                <label className="block">
-                                    <span className="block text-sm font-medium text-secondary mb-1 mt-2">{tr("Days before a proven topic fades")}</span>
-                                    <TextInput
+                                    />}
+                                </Field>
+                                <Field label={tr("Days before a proven topic fades")} hint={tr("After this long without practice, the estimate starts dropping and the feed brings the topic back as a quick recall question.")}>
+                                    {(id) => <TextInput id={id}
                                         type="number" min={1} max={365}
                                         {...field('decay_days', decayDays, setDecayDays, () => saveGateNumber('decay_days', decayDays))}
-                                    />
-                                    <SettingNote>
-                                        {tr("After this long without practice, the estimate starts dropping and the feed brings the topic back as a quick recall question.")}
-                                    </SettingNote>
-                                </label>
+                                    />}
+                                </Field>
                             </div>
                         </Explain>
                         </div>

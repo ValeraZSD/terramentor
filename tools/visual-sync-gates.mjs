@@ -163,7 +163,7 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     // A turn's own reload and a reload for a change heard on the feed can
     // overlap and answer out of order: the older answer is not applied.
     check('an older load of the conversation never replaces a newer one',
-        /const seq = \+\+loadSeqRef\.current;/.test(drawer) && /if \(seq < shownLoadRef\.current\) return messagesRef\.current;\s+shownLoadRef\.current = seq;\s+const traces/.test(drawer));
+        /const seq = \+\+loadSeqRef\.current;/.test(drawer) && /if \(seq < shownLoadRef\.current\) return messagesRef\.current;\s+shownLoadRef\.current = seq;\s+if \(id != null\) unreadRef\.current = false;\s+const traces/.test(drawer));
     // A failed turn asks the answer whether its question is still there; an
     // older snapshot can say no while the screen says yes, and it is put twice.
     check('an older load answers with the rows on screen, not its own snapshot',

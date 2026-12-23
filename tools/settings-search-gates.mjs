@@ -61,7 +61,7 @@ const { default: db } = await import(B + 'database.js');
 const { SETTINGS } = await import(B + 'settingsSchema.js');
 const { isSecretSettingKey } = await import(B + 'auth.js');
 const { setSecrets, MOVED_SETTING_KEYS } = await import(B + 'secrets.js');
-const { SETTINGS_INDEX, SETTINGS_PAGES, SETTINGS_SUBPAGES, NOT_INDEXED_KEYS, NOT_INDEXED_ROWS, NOT_INDEXED_GROUPS, settingEntry, settingHref } = await import(B + 'settingsIndex.js');
+const { SETTINGS_INDEX, SETTINGS_PAGES, SETTINGS_SUBPAGES, NOT_INDEXED_KEYS, NOT_INDEXED_ROWS, NOT_INDEXED_GROUPS, STATE_ROW_FILES, settingEntry, settingHref } = await import(B + 'settingsIndex.js');
 const { searchSettings, baseLanguage } = await import(B + 'settingsSearch.js');
 const { settingActionTools } = await import(B + 'settingActions.js');
 const { findSetting, readSettings, settingsTools, modelName, KIND_NAMES, READABLE_KEYS, UNSET } = await import(B + 'settingsTools.js');
@@ -90,13 +90,18 @@ console.log('\n1. the table');
     check('`within` names another entry on the same page', badWithin.length === 0, badWithin.map(e => e.id).join(', '));
     // The assistant's link does not know the screen it is read on, so a row
     // drawn only sometimes always has a row to land on.
-    const badNeeds = SETTINGS_INDEX.filter(e => e.needs && (!['keyboard', 'bottom-bar'].includes(e.needs) || !e.within));
-    check('`needs` is keyboard or bottom-bar, with a `within` row', badNeeds.length === 0, badNeeds.map(e => e.id).join(', '));
+    // Not so for sync: its whole page is left out, so no row of it is there.
+    const badNeeds = SETTINGS_INDEX.filter(e => e.needs && (e.needs === 'sync' ? e.page !== 'sync' : !['keyboard', 'bottom-bar'].includes(e.needs) || !e.within));
+    check('`needs` is keyboard or bottom-bar with a `within` row, or sync on the sync page', badNeeds.length === 0, badNeeds.map(e => e.id).join(', '));
     const searchBarSrc = read('src/components/SearchBar.tsx');
     check('the search box leaves keyboard-only rows out without keys',
         /needs === 'keyboard' \? hasKeyboard/.test(searchBarSrc));
     check('the search box leaves bottom-bar rows out where the bar is not',
         /needs === 'bottom-bar' \? phoneNav/.test(searchBarSrc) && /const phoneNav = usePhoneNav\(\)/.test(searchBarSrc));
+    check('every row of the sync page is offered only where Settings draws that page',
+        SETTINGS_INDEX.filter(e => e.page === 'sync').every(e => e.needs === 'sync' && e.only === 'desktop')
+        && /needs === 'sync' \? syncShown/.test(searchBarSrc) && /const syncShown = sectionShown\('sync', useSyncState\(\)\)/.test(searchBarSrc)
+        && /sectionShown\(s\.id, sync\)/.test(read('src/components/Settings.tsx')));
     // The row's own condition and the search box's must be the same hook.
     check('the bottom-bar row is drawn under the same hook the search box reads',
         /phoneNav && \(\s*<SettingRow\s+id=\{settingTargetId\('bottom-bar-names'\)\}/.test(read('src/components/settings/GeneralSettings.tsx'))
@@ -261,6 +266,15 @@ console.log('\n3. the pages');
                     const label = attr('label')?.value?.expression;
                     const text = label && isCall(label) && isStringish(label.arguments[0]) ? stringText(label.arguments[0]) : '?';
                     const page = pagesOf(file);
+                    // A state row's label is worked out as it is drawn ('?' here).
+                    // One that holds a control to set is a setting, whatever its label.
+                    let sets = false;
+                    const control = attr('control');
+                    if (control) forEachChild(control, function look(n) {
+                        if (n.type === 'JSXOpeningElement' && /^(?:Switch|Checkbox|Select|Segmented\w*|\w*Input|Radio\w*|Slider|Stepper|ColorField|input|select|textarea)$/.test(n.name?.name ?? '')) sets = true;
+                        forEachChild(n, look);
+                    });
+                    if (text === '?' && !sets && STATE_ROW_FILES.some(s => s.file === file)) return void forEachChild(node, visit);
                     if (!NOT_INDEXED_ROWS.some(r => r.label === text && page.includes(r.page))) rowsWithoutId.push(`${file}:${node.loc?.start.line} "${text}"`);
                 }
             }
@@ -277,8 +291,9 @@ console.log('\n3. the pages');
     });
     check('every target a page draws is an entry of that page', strays.length === 0, strays.map(([id, files]) => `${id} in ${[...files].join(', ')}`).join('; '));
     check('every <SettingRow> on a page has an id or is listed as not indexed', rowsWithoutId.length === 0, rowsWithoutId.join('; '));
-    const staleRows = NOT_INDEXED_ROWS.filter(r => !(r.label in en));
+    const staleRows = NOT_INDEXED_ROWS.filter(r => !(r.label in en) && !(`${r.label}_other` in en)); // a counted label is stored by its plural forms
     check('every row listed as not indexed names a real label', staleRows.length === 0, staleRows.map(r => r.label).join(', '));
+    check('every file of state rows is drawn, with a reason', STATE_ROW_FILES.every(s => s.why && allFiles.has(s.file)));
     check('no group is excluded without a reason', NOT_INDEXED_GROUPS.every(g => g.why));
     // The pages inside a section. What each <SubPage id> and <MainPage> holds: the
     // targets written in it, and those of every component it renders.
@@ -386,6 +401,9 @@ console.log('\n4. search');
     check('the desktop-only row is offered only on the desktop app',
         !searchSettings('window', { lang: 'en' }).some(r => r.id === 'window-mode')
         && searchSettings('window', { lang: 'en', desktop: true }).some(r => r.id === 'window-mode'));
+    check('sync is found on the desktop app only, by the words people use',
+        ['sync', 'cloud', 'another computer'].every(q => searchSettings(q, { lang: 'en', desktop: true }).slice(0, 2).some(r => r.id === 'sync-account')
+            && !searchSettings(q, { lang: 'en' }).some(r => r.id === 'sync-account')));
     check('a result opens its row', searchSettings('dark', { lang: 'en' })[0]?.href === '/settings#general/theme');
     // The second line is the phrase the query found: the one with most of its
     // words, matched at word starts, in the language it was found in.
@@ -545,6 +563,19 @@ console.log('\n5. the assistant\'s readers');
     delete process.env.TERRAMENTOR_TRAY;
     check('keep running reads the switch, and on while a tray icon holds the app',
         /desktop_keep_running = false/.test(stops) && /desktop_keep_running = on: the tray icon/.test(tray), `${stops} | ${tray}`);
+    // Sync says on or off. What it is connected to is on the page, never here.
+    const syncOff = say(readSettings, 'sync-account');
+    db.exec('CREATE TABLE sync_meta (name TEXT PRIMARY KEY, value TEXT)');
+    db.prepare('INSERT INTO sync_meta (name, value) VALUES (?, ?)').run('device', fake());
+    const syncOn = say(readSettings, 'sync');
+    db.exec('CREATE TABLE sync_log (seq INTEGER PRIMARY KEY)');
+    db.prepare('INSERT INTO sync_meta (name, value) VALUES (?, ?)').run('role', 'master');
+    const syncMaster = say(readSettings, 'sync');
+    db.exec('DROP TABLE sync_log');
+    db.exec('DROP TABLE sync_meta');
+    check('a library other computers sync with is not read as online', /not possible, because other computers sync with it/.test(syncMaster) && !/sync: on/.test(syncMaster) && !syncMaster.includes(SEED), syncMaster);
+    check('sync that is off says where it is turned on', /at the computer itself/.test(syncOff), syncOff);
+    check('sync is read as on or off, and nothing of the connection', /now: sync: off \(/.test(syncOff) && /now: sync: on\n/.test(syncOn) && !syncOn.includes(SEED), `${syncOff} | ${syncOn}`);
     put.run('desktop_autostart_window', 'show');
     const login = say(readSettings, 'autostart');
     delete process.env.TERRAMENTOR_DESKTOP;
@@ -575,7 +606,9 @@ console.log('\n5. the assistant\'s readers');
     put.run('ai_model', 'gpt-test-model');
 
     const web = say(readSettings, 'all');
-    check('read_settings on the web leaves out the desktop-only rows', !/keep-running|window-mode|autostart/.test(web));
+    check('read_settings on the web leaves out the desktop-only rows', !/keep-running|window-mode|autostart|sync-account/.test(web));
+    const lost2 = say(findSetting, 'zzqxv');
+    check('the pages named to the assistant are the ones this copy draws', /\(library\)/.test(lost2) && !/\(sync\)/.test(lost2), lost2);
     const unknownIds = say(readSettings, 'theme, nosuchsetting');
     check('read_settings names an id it does not know', /Not a setting or page here: nosuchsetting/.test(unknownIds), unknownIds);
     const found = say(findSetting, 'dark mode');

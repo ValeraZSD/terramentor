@@ -79,7 +79,7 @@ Elsewhere in the app:
   scripts written without spaces (Chinese, Japanese, Thai) are never forgiven. Nor is a
   slip in a task about the form itself (a verb form, an ending, an article, spelling): the
   line under its answer box says spelling counts there.
-- Settings → AI & Models → Describe card pictures lists every card picture beside its
+- Settings → AI & Models → Model jobs → Describe card pictures lists every card picture beside its
   description, so a description a model wrote can be checked and corrected. A description
   a model writes is refused, and the picture keeps waiting for one, when it is a refusal,
   when it only names the kind of picture ("A bar chart.") in words the check lists for some
@@ -101,8 +101,8 @@ Elsewhere in the app:
   session is open, the page behind it is inert, so browse mode reads and presses only the session.
 - A card in a topic's own card list and in the feed is turned by a Reveal answer button, as in a
   review session; its answer is read out once, and focus moves to the ratings.
-- A rating says when the card comes back in words ("Good, 1.8 months"), not as the short
-  form on the tile. A card rated in the feed has Undo beside when it comes back, as a review
+- A rating says when the card comes back in plain words ("Good 2 months"), the same words the
+  eye reads on the button. A card rated in the feed has Undo beside when it comes back, as a review
   session and a topic's card list have.
 - In the feed, Enter submits a one-line typed answer (a filled-in blank or a number) and the
   verdict is announced, Partly right included.
@@ -289,7 +289,7 @@ Latest result, 14 December 2026 on the 1.9.0 release, NVDA 2026.3 with Microsoft
 - `theme-ramp-gates.mjs` and `color-gates.mjs`: every colour theme keeps body and muted text
   above their contrast floors in light and dark, and a project colour is darkened until white
   text on it meets AA.
-- `page-pattern-gates.mjs`: a background pattern (Settings → General → Colours and background)
+- `page-pattern-gates.mjs`: a background pattern (Settings → General → Background pattern or photo)
   keeps muted text in the reading column, and across the whole page on a narrow screen, at AA
   over its strongest line, in every shipped colour
   theme, light and dark (a theme whose muted text is under AA on the plain page loses at most 3%

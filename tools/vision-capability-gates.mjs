@@ -30,12 +30,55 @@ for (const k of ['AI_PROVIDER', 'AI_BASE_URL', 'AI_MODEL', 'AI_API_KEY', 'OPENAI
 
 const hits = new Map(); // model → requests seen
 let busyLeft = 1;
+/** Told the model of each Ollama `show` once the stub has the request in hand,
+ *  so a check can stop its run after the request left, by order, not a timer. */
+let onShow = null;
+/** Every model a `show` asked about; `onShow` and `onShowDropped` (told of a
+ *  `show` its asker dropped before the answer came) get its number in this
+ *  list too, so a check follows its own request, not an earlier one's late
+ *  hang-up. */
+const shown = [];
+let onShowDropped = null;
+/** Every model an Ollama picture call was sent to, and told of each. */
+const chatted = [];
+let onChat = null;
+/** Told of a picture call its asker dropped before the answer came. */
+let onChatDropped = null;
 const server = createServer((req, res) => {
     const m = /^\/v1\/models\/(.+)\/endpoints$/.exec(req.url);
     const model = m ? decodeURIComponent(m[1]) : req.url;
     hits.set(model, (hits.get(model) || 0) + 1);
     const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     const arch = (inputs) => ({ data: { id: model, architecture: { input_modalities: inputs }, endpoints: [] } });
+    // Ollama's own word on a model; one model's answer never comes.
+    if (req.url === '/api/show') {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+            const asked = JSON.parse(raw || '{}').model;
+            const n = shown.push(asked);
+            res.on('close', () => { if (!res.writableEnded) onShowDropped?.(asked, n); });
+            onShow?.(asked, n);
+            if (asked === 'stall') return;
+            json(200, { capabilities: asked === 'llava-stub' ? ['completion', 'vision'] : ['completion'] });
+        });
+        return;
+    }
+    // An Ollama picture call: which model was sent the picture, then a failure
+    // the next model in a list is asked to fix.
+    if (req.url === '/api/chat') {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+            const asked = JSON.parse(raw || '{}').model;
+            chatted.push(asked);
+            res.on('close', () => { if (!res.writableEnded) onChatDropped?.(asked); });
+            onChat?.(asked);
+            if (asked === 'slow-eye') return;
+            json(500, { error: 'the model failed' });
+        });
+        return;
+    }
     if (model === 'vendor/seeing') return json(200, arch(['text', 'image']));
     if (model === 'vendor/blind') return json(200, arch(['text']));
     if (model === 'vendor/mute') return json(200, { data: { id: model, endpoints: [] } });
@@ -88,6 +131,89 @@ try {
     const before = [...hits.values()].reduce((a, b) => a + b, 0);
     check('a model id that walks the URL → maybe', await ai.visionAvailability('../../keys') === 'maybe');
     check('...and fetches nothing', [...hits.values()].reduce((a, b) => a + b, 0) === before);
+
+    console.log('\n--- an Ollama probe ends with the run that asks ---');
+    const ollama = { enabled: true, provider: 'ollama', ollamaUrl: `http://127.0.0.1:${PORT}`, model: 'llava-stub' };
+    check('an Ollama model that says it sees → yes', await ai.visionAvailability('llava-stub', ollama) === 'yes');
+    const stop = new AbortController();
+    let stallAsked = false;
+    onShow = (asked) => { if (asked === 'stall') { stallAsked = true; stop.abort(); } };
+    // Raced against 5 s of its own, so a probe that ignores the stop fails here instead of hanging the suite.
+    const stalled = await Promise.race([ai.visionAvailability('stall', { ...ollama, model: 'stall' }, { signal: stop.signal }),
+        new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
+    onShow = null;
+    check('a probe whose answer never comes ends when the run asking is stopped, as a no', stallAsked && stalled === 'no', `${stalled}, asked: ${stallAsked}`);
+    // A picture call on Ollama first asks whether its model thinks; that answer
+    // never comes, and the run asking is stopped meanwhile.
+    for (const [k, v] of [['ai_provider', 'ollama'], ['ai_ollama_url', `http://127.0.0.1:${PORT}`], ['ai_model', 'stall']]) setting.run(k, v);
+    const halt = new AbortController();
+    let thinkAsked = false;
+    // The question itself is dropped too: the stub hears its asker hang up.
+    let thinkShow = null;
+    const dropped = new Promise((r) => { onShowDropped = (asked, n) => { if (n === thinkShow) r('dropped'); }; });
+    onShow = (asked, n) => { if (asked === 'stall') { thinkAsked = true; thinkShow = n; halt.abort(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); } };
+    const halted = await Promise.race([
+        ai.transcribeImageToText(Buffer.from('a page'), { signal: halt.signal }).then(() => 'answered', (e) => e?.name || 'failed'),
+        new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
+    const hungUp = await Promise.race([dropped, new Promise((r) => setTimeout(() => r('still open'), 5000).unref())]);
+    onShow = null;
+    onShowDropped = null;
+    check('...and a picture call stopped while its model is asked whether it thinks ends then, as stopped', thinkAsked && halted === 'AbortError', `${halted}, asked: ${thinkAsked}`);
+    check('...and its question whether the model thinks is dropped with it', hungUp === 'dropped', hungUp);
+    // A stopped question is no answer: nothing is kept, and the next call asks again.
+    const askedBefore = shown.filter((m) => m === 'stall').length;
+    const again = new AbortController();
+    onShow = (asked) => { if (asked === 'stall') again.abort(); };
+    const thinks = await Promise.race([ai.modelSupportsThinking('stall', { ...ollama, model: 'stall' }, again.signal),
+        new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
+    onShow = null;
+    // The picture is with the model, which is still at work when the run stops:
+    // the request is closed, so the model does not work on for nobody.
+    setting.run('ai_model', 'slow-eye');
+    const leave = new AbortController();
+    const chatDropped = new Promise((r) => { onChatDropped = (asked) => { if (asked === 'slow-eye') r('dropped'); }; });
+    onChat = (asked) => { if (asked === 'slow-eye') leave.abort(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); };
+    const left = await Promise.race([
+        ai.transcribeImageToText(Buffer.from('a page'), { signal: leave.signal }).then(() => 'answered', (e) => e?.name || 'failed'),
+        new Promise((r) => setTimeout(() => r('still waiting'), 5000).unref())]);
+    const chatHungUp = await Promise.race([chatDropped, new Promise((r) => setTimeout(() => r('still open'), 5000).unref())]);
+    onChat = null;
+    onChatDropped = null;
+    chatted.length = 0;
+    check('...and a picture call stopped while the model works on it closes its request', left === 'AbortError' && chatHungUp === 'dropped', `${left}, ${chatHungUp}`);
+    setting.run('ai_provider', 'openai');
+    check('...and nothing is kept of the stopped question: the next call asks the model again',
+        thinks === false && shown.filter((m) => m === 'stall').length === askedBefore + 1, `${thinks}, asked ${shown.filter((m) => m === 'stall').length - askedBefore} more time(s)`);
+    const stopped = await ai.transcribeImageToText(Buffer.from('not a photo'), { seenOnly: 'listed', signal: AbortSignal.abort() })
+        .then(() => 'answered', (e) => e?.name);
+    check('...and a picture call from a stopped run asks no model what it sees', stopped === 'AbortError', String(stopped));
+
+    console.log('\n--- a picture no longer wanted is sent to no model ---');
+    const conns = await import('../server/aiConnections.js');
+    const jobs = await import('../server/aiJobs.js');
+    const eyes = conns.addConnection({ kind: 'ollama', baseUrl: `http://127.0.0.1:${PORT}`, model: 'first-eye' });
+    jobs.setJobRoute('vision', [{ connectionId: eyes, model: 'first-eye' }, { connectionId: eyes, model: 'second-eye' }]);
+    const ask = (options) => ai.transcribeImageToText(Buffer.from('a photo'), options).then(() => 'answered', (e) => e?.name || 'failed');
+    const sentTo = () => JSON.stringify(chatted);
+    // Wanted no more while the first model is asked whether it thinks (first,
+    // while that answer is not kept yet): no model is sent the picture.
+    let want = true;
+    onShow = (asked) => { if (asked === 'first-eye') want = false; };
+    const midProbe = await ask({ wanted: () => want });
+    onShow = null;
+    check('a picture no longer wanted while its model is asked whether it thinks is sent to no model',
+        midProbe === 'UnwantedError' && sentTo() === '[]' && shown.includes('first-eye'), `${midProbe}, sent to ${sentTo()}`);
+    chatted.length = 0;
+    const plain = await ask({});
+    check('...a picture call whose first model fails is sent to the next one', sentTo() === '["first-eye","second-eye"]', `${plain}, sent to ${sentTo()}`);
+    // Wanted no more while the first model has the picture: the second is not sent it.
+    want = true;
+    chatted.length = 0;
+    onChat = (asked) => { if (asked === 'first-eye') want = false; };
+    const midCall = await ask({ wanted: () => want });
+    onChat = null;
+    check('...and one no longer wanted while the first model has it is not sent to the next', midCall === 'UnwantedError' && sentTo() === '["first-eye"]', `${midCall}, sent to ${sentTo()}`);
+    jobs.setJobRoute('vision', []);
 
     console.log('\n--- who may act on "listed" ---');
     useModel('vendor/seeing');

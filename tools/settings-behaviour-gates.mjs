@@ -61,14 +61,14 @@ globalThis.ResizeObserver = window.ResizeObserver = RO;
 // A 340px row (a phone's card) and a 300px control: the control cannot sit
 // beside the name, so the row stacks. Every other box measures 0. `rowW` is
 // what a case widens; `resize()` then fires the observers as a browser would.
-const CONTROL_W = 300;
+let CONTROL_W = 300;
 let rowW = 340;
 const resize = (w) => { rowW = w; for (const o of [...observers]) o.cb([]); };
-const isRow = (el) => /\bjustify-between\b/.test(el.className) && /\bgap-4\b/.test(el.className);
-const isControl = (el) => /\bshrink-0\b|\bw-max\b/.test(el.className) && el.parentElement && (isRow(el.parentElement) || el.previousElementSibling && isRow(el.previousElementSibling));
-// A stacked control that fills its line (`fill`): a block box, as wide as the
-// row, unless it is being read at `max-content`.
-const isFilledControl = (el) => !el.className && el.previousElementSibling && isRow(el.previousElementSibling);
+const isRow = (el) => el.hasAttribute('data-setting-line');
+const isControl = (el) => /\bshrink-0\b/.test(el.className) && el.parentElement && isRow(el.parentElement);
+// A control under the name fills its line: a box as wide as the row, unless it
+// is being read at `max-content`.
+const isFilledControl = (el) => el.hasAttribute('data-under-name') && isRow(el.parentElement);
 Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return isRow(this) ? rowW : 0; } });
 Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
@@ -184,13 +184,13 @@ async function mounted(label, render, body) {
 section('a row whose control gives way to what it opened forgets that it was stacked');
 await mounted('SettingRow', () => h(SettingRow, { label: 'Connect a phone', control: h('button', null, 'Show code') }), async (el, rerender) => {
     const row = () => [...el.querySelectorAll('div')].find(isRow);
-    check('control: a 300px control in a 340px row goes under the name', row()?.classList.contains('mb-3') && /\bw-max\b/.test(el.innerHTML),
+    check('control: a 300px control in a 340px row goes under the name', row()?.classList.contains('flex-col') && !!el.querySelector('[data-under-name]'),
         row()?.className);
     await rerender(() => h(SettingRow, { label: 'Connect a phone', more: h('div', { id: 'opened' }, 'the code') }));
     check('with the control gone, the row keeps no stacked margin over the opened panel (12px, not 24)',
-        row() && !row().classList.contains('mb-3'), row()?.className);
+        row() && !row().classList.contains('flex-col'), row()?.className);
     await rerender(() => h(SettingRow, { label: 'Connect a phone', control: h('button', null, 'Show code') }));
-    check('…and stacks again when the control comes back', row()?.classList.contains('mb-3'), row()?.className);
+    check('…and stacks again when the control comes back', row()?.classList.contains('flex-col'), row()?.className);
 });
 
 // ---------------------------------------------------------------------------
@@ -198,20 +198,41 @@ section('a row whose control fills its line under the name comes back beside it 
 await mounted('SettingRow fill', () => h(SettingRow, { label: 'Contrast', fill: true, control: h('div', null, 'Standard | More') }), async (el) => {
     const row = () => [...el.querySelectorAll('div')].find(isRow);
     check('fill: a 300px switch in a 340px row goes under the name and fills its line',
-        row()?.classList.contains('mb-3') && row()?.nextElementSibling?.className === '', row()?.nextElementSibling?.outerHTML.slice(0, 120));
+        row()?.classList.contains('flex-col') && !!row()?.lastElementChild?.hasAttribute('data-under-name'), row()?.lastElementChild?.outerHTML.slice(0, 120));
     // Filled, the switch is as wide as the row; read at that width it would
     // never fit beside the name again, however wide the row grew.
     // 540px: 224px left for the name, past the 192px floor but inside the 48px
     // margin a filled switch needs (it measures narrower filling its line, so
     // coming back here would measure wider beside the name and go under again).
     await act(async () => resize(540));
-    check('fill: at 540px it stays under the name (inside the return margin)', row()?.classList.contains('mb-3'), row()?.className);
+    check('fill: at 540px it stays under the name (inside the return margin)', row()?.classList.contains('flex-col'), row()?.className);
     await act(async () => resize(900));
-    check('fill: widened to 900px, the switch is back beside the name', row() && !row().classList.contains('mb-3'), row()?.className);
+    check('fill: widened to 900px, the switch is back beside the name', row() && !row().classList.contains('flex-col'), row()?.className);
     await act(async () => resize(340));
-    check('fill: narrowed again, it goes back under', row()?.classList.contains('mb-3'), row()?.className);
+    check('fill: narrowed again, it goes back under', row()?.classList.contains('flex-col'), row()?.className);
+});
+rowW = 900;
+await mounted('SettingRow, turned mid-edit', () => h(SettingRow, { label: 'Cards a day', control: h('input', { defaultValue: '20' }) }), async (el) => {
+    const field = el.querySelector('input');
+    field.focus();
+    field.value = '4';
+    await act(async () => resize(340));
+    check('a field being typed in goes under its name as the same field, focus and text kept',
+        [!!el.querySelector('[data-under-name] input'), el.querySelector('input') === field, window.document.activeElement === field, el.querySelector('input').value].join() === 'true,true,true,4');
+    await act(async () => resize(900));
+    check('…and comes back beside it the same way', !el.querySelector('[data-under-name]') && el.querySelector('input') === field && window.document.activeElement === field);
 });
 rowW = 340;
+await mounted('SettingRow, another language', () => h(SettingRow, { label: 'Numbers', control: h('button', null, 'Same as the language') }), async (el, rerender) => {
+    const row = () => [...el.querySelectorAll('div')].find(isRow);
+    check('a wide control goes under its name', row()?.classList.contains('flex-col'), row()?.className);
+    // Filling the line, its box is the row's width before and after: no
+    // observer fires for a shorter word, only the render says it.
+    CONTROL_W = 80;
+    await rerender(() => h(SettingRow, { label: 'Getallen', control: h('button', null, 'Auto') }));
+    check('…and is back beside it once its words are short, with no change of size to hear', row() && !row().classList.contains('flex-col'), row()?.className);
+    CONTROL_W = 300;
+});
 
 // ---------------------------------------------------------------------------
 section('a switch can point at the line that explains it');
@@ -495,7 +516,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         await mounted('VisualKindsPanel (settings unreadable)', () => h(VisualKindsPanel, { active: true }), async (el) => {
             await settle();
             const switches = [...el.querySelectorAll('[role="switch"]')];
-            check('control: the eight cards and the any-model switch are drawn', switches.length === 9, String(switches.length));
+            check('control: the nine cards and the any-model switch are drawn', switches.length === 10, String(switches.length));
             check('while the saved list is unread no switch is live', switches.every((s) => s.disabled), switches.filter((s) => !s.disabled).map((s) => s.id).join(', '));
             check('…and the failed read says so, instead of greyed cards with no reason', __toasts.length === 1 && __toasts[0][0] === 'error', JSON.stringify(__toasts));
             await act(async () => { kindSwitch(el, 'p5')?.click(); });
@@ -619,12 +640,19 @@ section('a mastery number that was clamped or left empty goes back into its fiel
     };
     await mounted('LearningSettings', () => h(LearningSettings, { active: true, snapshot: { ok: true, values: {} } }), async (el, rerender) => {
         await flush();
-        const byLabel = (re) => [...el.querySelectorAll('label')].find((l) => re.test(l.textContent))?.querySelector('input');
+        const byLabel = (re) => [...el.querySelectorAll('label')].find((l) => re.test(l.textContent))?.control;
         const threshold = byLabel(/Mastery estimate to pass/);
         const pass = byLabel(/Mastery check score to pass/);
         const decay = byLabel(/Days before a proven topic fades/);
         if (!threshold || !pass || !decay) { check('the four mastery fields are found', false); return; }
         const sentence = () => [...el.querySelectorAll('p')].find((p) => /counts as proven/.test(p.textContent))?.textContent ?? '';
+
+        // With sync on, the same number may have changed on another computer since
+        // this screen opened: passing through a field must not write this one back.
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true })); });
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
+        await flush();
+        check('a field entered and left as it was writes nothing', saved.length === 0, JSON.stringify(saved));
 
         await type(threshold, '150');
         check('150% is saved as 100% and the field says 100', saved.some(([k, v]) => k === 'mastery_threshold' && v === '1') && threshold.value === '100', threshold.value);

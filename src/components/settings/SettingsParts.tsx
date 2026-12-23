@@ -10,7 +10,7 @@ import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 export function Collapse({ open, bleed = false, children }: { open: boolean; bleed?: boolean; children: React.ReactNode }) {
     return (
         <div
-            className={`grid transition-[grid-template-rows] duration-300 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+            className={`!mt-0 grid transition-[grid-template-rows] duration-300 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
             aria-hidden={!open}
         >
             <div
@@ -49,7 +49,8 @@ export function SectionHeader({ title, level: Heading = 'h2', children }: {
     // The same caption `SettingGroup` draws, so a page built from both reads as
     // one page: a quiet label for the card under it, not a chapter heading. It
     // was `text-lg` semibold in near-black, which on a phone made every section
-    // announce itself as loudly as the page's own title.
+    // announce itself as loudly as the page's own title. No icon: half the
+    // captions had one, and the words started at two edges down one page.
     return (
         <>
             <Heading className={GROUP_CAPTION}>{title}</Heading>
