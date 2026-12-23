@@ -12,6 +12,8 @@ import { runnerWorkerPlugin } from './tools/vite-plugin-runner.mjs';
 import { threeClassicPlugin } from './tools/vite-plugin-three.mjs';
 // @ts-expect-error — plain-JS build plugins, deliberately not typed
 import { buildIdPlugin } from './tools/vite-plugin-build-id.mjs';
+// @ts-expect-error — plain-JS build plugins, deliberately not typed
+import { licensesPlugin } from './tools/vite-plugin-licenses.mjs';
 // @ts-expect-error — plain-JS, shared with tools/worktree-setup.mjs
 import { devPorts } from './tools/dev-ports.mjs';
 
@@ -33,8 +35,11 @@ const https = fs.existsSync(keyPath) && fs.existsSync(certPath)
     ? { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }
     : undefined;
 
+const runnerWorker = runnerWorkerPlugin();
+const threeClassic = threeClassicPlugin();
+
 export default defineConfig({
-    plugins: [react(), runnerWorkerPlugin(), threeClassicPlugin(), buildIdPlugin(), serviceWorkerPlugin(), compressPlugin()],
+    plugins: [react(), runnerWorker, threeClassic, buildIdPlugin(), serviceWorkerPlugin(), licensesPlugin([runnerWorker, threeClassic]), compressPlugin()],
     resolve: {
         alias: [
             // function-plot's two formula samplers compile each formula into
@@ -46,6 +51,8 @@ export default defineConfig({
         ],
     },
     build: {
+        // Settings, About shows it; tools/vite-plugin-licenses.mjs completes it.
+        license: { fileName: 'licenses.json' },
         // The gzip pass over every emitted chunk was pure build time spent on a
         // number nobody reads — `tools/precompress.mjs` writes the real
         // compressed files a moment later and reports the real sizes.

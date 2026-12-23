@@ -8,6 +8,7 @@ import Switch from '../ui/Switch';
 import { SettingNote, SettingRow } from '../ui/SettingRow';
 import ReportProblemDialog from '../ReportProblemDialog';
 import DesktopQuitScreen from '../DesktopQuitScreen';
+import LicensesDialog from './LicensesDialog';
 import { diagnosticsBlock } from '../../utils/report';
 import { copyText } from '../../utils/clipboard';
 import { phoneApp } from '../../phoneApp';
@@ -52,6 +53,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [copiedVersion, setCopiedVersion] = useState(false);
     const [reportOpen, setReportOpen] = useState(false);
+    const [licensesOpen, setLicensesOpen] = useState(false);
 
     return (
         <>
@@ -284,8 +286,17 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                             </ButtonLink>
                         }
                     />
+
+                    {/* The licences of what the app is built from ask to travel
+                        with it: the build carries them, and this shows them. */}
+                    <SettingRow
+                        label={tr("Open-source software")}
+                        detail={tr("What the app is built from, with each licence.")}
+                        control={<Button onClick={() => setLicensesOpen(true)}>{tr("Show licences")}</Button>}
+                    />
                 </Panel>
                 <ReportProblemDialog open={reportOpen} onClose={() => setReportOpen(false)} />
+                <LicensesDialog open={licensesOpen} onClose={() => setLicensesOpen(false)} />
                 {quitting && <DesktopQuitScreen onStillRunning={onStillRunning} />}
             </section>
         </>

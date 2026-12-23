@@ -889,6 +889,23 @@ section('the version, in Settings');
     };
     check('a browser shows the version, the source and the updates', await about(null), [true, true, true, true, true]);
     check('the app shows the version and the source, and never asks for the updates', await about({}), [true, true, false, false, false]);
+
+    // The licences of what the app is built from: a build that has no list says so and asks again.
+    let list = false;
+    const p = page({ native: {}, answer: (url) => (!/licenses\.json/.test(url) ? answer(url) : !list ? { status: 404 }
+        : { body: [{ name: 'Capacitor', identifier: 'MIT', text: 'Copyright (c) Somebody\nand others', url: 'https://example.org/capacitor' }, { name: '@a/b', version: '1.0.0', identifier: 'ISC' }] }) });
+    await p.g.session.askPhoneSession();
+    await p.g.mount(p.g.createElement(p.g.AboutSection, { active: true, quitting: false, onStillRunning() { } }));
+    await p.press('Show licences');
+    const missing = /The list could not be loaded/.test(p.w.document.body.textContent);
+    list = true;
+    await p.press('Try again');
+    const rows = [...p.w.document.querySelectorAll('[role="dialog"] details')];
+    const closed = /Somebody/.test(p.w.document.body.textContent);
+    await p.g.act(async () => { for (const row of rows) { row.open = true; row.dispatchEvent(new p.w.Event('toggle')); } });
+    check('the licences: a missing list is said and asked for again, then each part with its text and its page', {
+        missing, closed, text: rows.map((r) => /Copyright \(c\) Somebody and others/.test(r.textContent)), links: rows.map((r) => r.querySelector('a').getAttribute('href')),
+    }, { missing: true, closed: false, text: [true, false], links: ['https://example.org/capacitor', 'https://www.npmjs.com/package/@a/b/v/1.0.0'] });
 }
 
 section('due times for the reminder');

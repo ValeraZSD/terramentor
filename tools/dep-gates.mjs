@@ -33,10 +33,14 @@
  * No model, no network, no database. Pure filesystem.
  */
 
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, extname, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinModules } from 'node:module';
+import { licensesPlugin, packageOf as packageOfFile } from './vite-plugin-licenses.mjs';
+import { runnerWorkerPlugin } from './vite-plugin-runner.mjs';
+import { threeClassicPlugin } from './vite-plugin-three.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -361,6 +365,35 @@ ok(!found.has('block-comment-pkg'), 'an import inside a block comment is not a u
 ok(!found.has('line-comment-pkg'), 'an import inside a line comment is not a use');
 ok(!found.has('string-pkg'), 'a quoted mention inside a string is not a use');
 void fixtureFile;
+
+// --- the licences the built client carries -----------------------------------
+// Vite lists the packages it bundled; what comes in as finished text is added by
+// tools/vite-plugin-licenses.mjs. The real builders say what they read, so a
+// package that joins one of them is on the list without anybody naming it.
+
+{
+    const dir = mkdtempSync(join(tmpdir(), 'dep-gates-'));
+    try {
+        const apart = [threeClassicPlugin(), runnerWorkerPlugin()];
+        for (const plugin of apart) {
+            await plugin.load.call({ addWatchFile() { } }, plugin.resolveId(plugin.name.replace('terramentor-', 'virtual:')));
+        }
+        const file = join(dir, 'licenses.json');
+        writeFileSync(file, JSON.stringify([{ name: 'zustand', version: '5.0.0', identifier: 'MIT', text: 'MIT' }]));
+        const plugin = licensesPlugin(apart);
+        plugin.configResolved({ root: dir, build: { outDir: '.', license: { fileName: 'licenses.json' } } });
+        plugin.writeBundle();
+        plugin.writeBundle();
+        const list = JSON.parse(readFileSync(file, 'utf8'));
+        const names = list.map((e) => e.name);
+        ok(['three', 'quickjs-emscripten-core', 'tailwindcss', 'zustand'].every((n) => names.includes(n)), `the list of licences holds what is built apart (${names.join(', ')})`);
+        ok(names.join() === [...names].sort().join() && new Set(names).size === names.length, 'the list of licences is sorted and names each package once');
+        ok(list.every((e) => e.identifier && e.text), 'each of them with its licence');
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+    ok(packageOfFile('C:\\a\\node_modules\\x\\node_modules\\@s\\y\\lib\\z.js')?.name === '@s/y' && packageOfFile('/a/src/z.ts') === null, 'a file belongs to the last package in its path');
+}
 
 // --- report -----------------------------------------------------------------
 

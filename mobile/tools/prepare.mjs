@@ -24,6 +24,24 @@ import { SANDBOX_FRAME_PATH, sendSandboxFrame } from '../../server/sandboxFrame.
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUT = join(HERE, '..', 'android', 'app', 'src', 'main', 'assets');
 
+/** The client's list of licences (tools/vite-plugin-licenses.mjs), and what the app's own code adds to it. */
+const LICENSES = '/licenses.json';
+const SHELL_PARTS = [
+    { name: 'Capacitor', identifier: 'MIT', file: 'Capacitor.txt', url: 'https://github.com/ionic-team/capacitor' },
+    { name: 'AndroidX', identifier: 'Apache-2.0', file: 'Apache-2.0.txt', url: 'https://github.com/androidx/androidx' },
+    { name: 'Kotlin', identifier: 'Apache-2.0', file: 'Apache-2.0.txt', url: 'https://github.com/JetBrains/kotlin' },
+    { name: 'kotlinx.coroutines', identifier: 'Apache-2.0', file: 'Apache-2.0.txt', url: 'https://github.com/Kotlin/kotlinx.coroutines' },
+    { name: 'kotlinx.serialization', identifier: 'Apache-2.0', file: 'Apache-2.0.txt', url: 'https://github.com/Kotlin/kotlinx.serialization' },
+    { name: 'JetBrains annotations', identifier: 'Apache-2.0', file: 'Apache-2.0.txt', url: 'https://github.com/JetBrains/java-annotations' },
+    { name: 'JSpecify', identifier: 'Apache-2.0', file: 'Apache-2.0.txt', url: 'https://github.com/jspecify/jspecify' },
+    { name: 'Guava, ListenableFuture', identifier: 'Apache-2.0', file: 'Apache-2.0.txt', url: 'https://github.com/google/guava' },
+];
+
+function withShellParts(text) {
+    const parts = SHELL_PARTS.map(({ file, ...part }) => ({ ...part, text: readFileSync(join(HERE, '../licenses', file), 'utf8').trim() }));
+    return JSON.stringify([...parts, ...JSON.parse(text)]);
+}
+
 /** BuildList.java has the same list, and takes no other type. */
 export const TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -133,7 +151,8 @@ export async function prepare({ dist, out = DEFAULT_OUT, screens = JSON.parse(re
             if (path.endsWith('.html') && path !== '/index.html') throw new Error(`${path} has no headers of its own, so the app would show it without a policy`);
             const to = join(work, path);
             mkdirSync(dirname(to), { recursive: true });
-            cpSync(join(dist, path), to);
+            if (path === LICENSES) writeFileSync(to, withShellParts(readFileSync(join(dist, path), 'utf8')));
+            else cpSync(join(dist, path), to);
             add(path, readFileSync(to));
         }
         for (const [path, answer] of Object.entries(made)) {

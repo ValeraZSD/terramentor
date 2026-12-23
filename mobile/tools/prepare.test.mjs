@@ -64,6 +64,22 @@ test('the files of the build, and only those', async () => {
     assert.ok(shell.screens.includes('/project/:projectId') && shell.screens.includes('/'));
 });
 
+test("the client's list of licences, with the app's own parts before it", async () => {
+    const client1 = [{ name: 'react', version: '19.2.0', identifier: 'MIT', text: 'MIT License' }];
+    const { dist, out } = client({ 'licenses.json': JSON.stringify(client1) });
+    await prepare({ dist, out });
+    const bytes = readFileSync(join(out, 'client', 'licenses.json'));
+    const list = JSON.parse(bytes);
+    assert.deepEqual(list.at(-1), client1[0]);
+    const text = (name) => list.find((part) => part.name === name)?.text ?? '';
+    assert.match(text('Capacitor'), /Copyright \(c\) 2017-present Drifty Co\./);
+    for (const name of ['AndroidX', 'Kotlin']) assert.match(text(name), /Apache License[\s\S]+END OF TERMS AND CONDITIONS/);
+    for (const part of list.slice(0, -1)) assert.match(part.url, /^https:/, part.name);
+    // The list the app checks its files against names the bytes it got, not the client's.
+    const shell = JSON.parse(readFileSync(join(out, 'app-shell.json'), 'utf8'));
+    assert.equal(shell.files['/licenses.json'].sha256, createHash('sha256').update(bytes).digest('hex'));
+});
+
 test('which of two builds is newer, and the oldest app it works in', async () => {
     const { dist, out } = client();
     utimesSync(join(dist, 'index.html'), 1_800_000_000, 1_800_000_000);
