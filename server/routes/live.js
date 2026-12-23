@@ -52,6 +52,7 @@ import { apiError, k, keyed } from '../clientError.js';
 import { getSetting } from '../settingsStore.js';
 import { savedKeyOf } from '../aiConnections.js';
 import { logActivity } from '../activityLog.js';
+import { settingRefused } from '../extension.js';
 import { MAX_FRAME_EDGE, cropFrame, jpegSize } from '../live/crop.js';
 import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { createLiveSession } from '../live/session.js';
@@ -373,6 +374,8 @@ app.get('/api/live/history', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({
         pricedAt: LIVE_PRICE.pricedAt,
+        // A deployment can keep the Labs switch to itself: Settings then shows what is past and no switch.
+        switchRefused: settingRefused('labs_screen_teacher'),
         sessions: listLiveSessions().filter(s => local || s.mode !== 'window').map(({ mode: _mode, ...s }) => ({ ...s, recorded: !!s.recorded })),
     });
 });

@@ -103,10 +103,14 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
         await write(true);
     };
 
+    // A server that refuses the switch offers none; sessions from before stay here to open or delete.
+    if (past.switchRefused && !past.sessions.length) return null;
+
     return (
         <section className={active ? 'mb-section' : 'hidden'}>
             <SectionHeader title={t("Labs")} />
             <div className="divide-y divide-hairline rounded-xl bg-surface shadow-sm">
+                {!past.switchRefused && (<>
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
@@ -128,6 +132,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     />
                 )}
                 {recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
+                </>)}
                 {past.sessions.length > 0 && (
                     <div className="px-4 py-3">
                         <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />

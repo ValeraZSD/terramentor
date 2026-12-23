@@ -20,6 +20,8 @@
  *   - A server that sets the model itself (`modelFixed`): the real connection
  *     list shows one line and no service, and the page shows no "Not connected
  *     yet" and no model picker, even for a connection saved before.
+ *   - A server that refuses the Labs switch: the real Labs panel shows no
+ *     switch, and past sessions are still there to open or delete.
  *
  *   node tools/ai-settings-gates.mjs
  *   node tools/ai-settings-gates.mjs --head   (AISettings as it was at HEAD, to watch the cases fail)
@@ -52,6 +54,7 @@ globalThis.localStorage = window.localStorage;
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
 globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window);
+globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 window.matchMedia = (q) => ({ matches: /pointer: fine/.test(q), media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
 
@@ -65,9 +68,7 @@ const stubs = {
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__api(name, args) });
         export const newAttemptId = () => 'attempt';`,
     'nothing': `export default function Stub() { return null; }`,
-    // Labs, seen only as being there or not.
-    'labs': `import { createElement } from 'react';
-        export default function Labs() { return createElement('div', { id: 'labs-panel' }); }`,
+    'navigate': `export const useAppNavigate = () => () => { };`,
     // The connection in use, reported the way the real list reports it.
     'connections': `import { useEffect } from 'react';
         export default function ConnectionsPanel({ onActive, onFixed }) {
@@ -93,7 +94,8 @@ const out = path.join(scratch, 'bundle.cjs');
 try {
     await esbuild.build({
         stdin: { contents: `export { default as AISettings } from ${JSON.stringify(settingsAbs.replace(/\\/g, '/'))};
-            export { default as RealConnectionsPanel } from ${JSON.stringify(path.join(settingsDir, 'connections', 'ConnectionsPanel.tsx').replace(/\\/g, '/'))};`, resolveDir: ROOT, loader: 'tsx' },
+            export { default as RealConnectionsPanel } from ${JSON.stringify(path.join(settingsDir, 'connections', 'ConnectionsPanel.tsx').replace(/\\/g, '/'))};
+            export { default as RealLabsPanel } from ${JSON.stringify(path.join(settingsDir, 'LabsPanel.tsx').replace(/\\/g, '/'))};`, resolveDir: ROOT, loader: 'tsx' },
         bundle: true, format: 'cjs', platform: 'node', outfile: out,
         jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' }, packages: 'external',
         define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
@@ -108,8 +110,8 @@ try {
                 b.onResolve({ filter: /^(\.\.\/)+api$/ }, to('api'));
                 b.onResolve({ filter: /^\.\/connections\/ConnectionsPanel$/ }, to('connections'));
                 b.onResolve({ filter: /^\.\.\/ModelPicker$/ }, to('picker'));
-                b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|JobModelsSection|ThinkingSlider)$/ }, to('nothing'));
-                b.onResolve({ filter: /^\.\/LabsPanel$/ }, to('labs'));
+                b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|JobModelsSection|ThinkingSlider|LabsPanel)$/ }, to('nothing'));
+                b.onResolve({ filter: /\/useAppNavigate$/ }, to('navigate'));
                 b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js', resolveDir: ROOT }));
             },
         }],
@@ -124,7 +126,7 @@ if (HEAD) rmSync(settingsAbs, { force: true });
 
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { AISettings, RealConnectionsPanel } = require(out);
+const { AISettings, RealConnectionsPanel, RealLabsPanel } = require(out);
 const act = (fn) => React.act(fn);
 const flush = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
 const doc = window.document;
@@ -145,6 +147,8 @@ let status = {};
 let endpointsFor = () => ({ available: true, endpoints: [] });
 // What GET /api/ai/connections answers the real connection list.
 let connectionsReply = { connections: [], activeId: null, kinds: {} };
+// What GET /api/live/history answers the real Labs panel.
+let historyReply = { pricedAt: '2026-12-16', switchRefused: false, sessions: [] };
 const endpointCalls = [];
 // The server answers for the model asked for, else for the one saved.
 let savedModel = 'model-a';
@@ -152,6 +156,7 @@ globalThis.__api = async (name, args) => {
     if (name === 'setSetting') { writes.push([args[0], args[1]]); if (args[0] === 'ai_openai_model') savedModel = args[1]; return { success: true }; }
     if (name === 'getAIStatus') return status;
     if (name === 'getConnections') return connectionsReply;
+    if (name === 'liveHistory') return historyReply;
     if (name === 'getModels') return { success: true, models: installed };
     if (name === 'getEfforts') return { levels: null };
     if (name === 'getEmbeddingStatus') throw new Error('stub');
@@ -280,12 +285,9 @@ ok('with the model fixed by the server, the connection state line is not drawn a
 globalThis.__connection = { id: 1, kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', hasKey: true, active: true };
 await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
 ok('with the model fixed, a connection saved earlier shows no model picker', !doc.getElementById('picker'));
-// Labs runs on the learner's own key, which such a server never takes: its switch could only fail.
-ok('with the model fixed, Labs is not offered', !doc.getElementById('labs-panel'));
 globalThis.__fixed = false;
 await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
 ok('…and without it, that connection does show one', !!doc.getElementById('picker'));
-ok('…and Labs is offered', !!doc.getElementById('labs-panel'));
 
 // ── the real connection list, on a server that sets the model ─────────────
 console.log('\nthe real connection list says there is nothing to connect');
@@ -306,6 +308,24 @@ ok('…and reports "not fixed"', fixedSaid.at(-1) === false, JSON.stringify(fixe
 await mountPanel(true);
 ok('a server that sets the model says something, and offers no service, key or button', host.textContent.trim().length > 0 && !host.querySelector('button, input, a'), host.innerHTML.slice(0, 160));
 ok('…and reports "fixed" to the page', fixedSaid.at(-1) === true, JSON.stringify(fixedSaid));
+
+// ── Labs, where the server refuses its switch ─────────────────────────────
+console.log('\nLabs offers its switch only where the server takes it');
+const pastSession = { id: 7, startedAt: '2026-12-01T10:00:00.000Z', endedAt: '2026-12-01T10:05:00.000Z', liveMs: 300000, replies: 4, marks: 2, usd: 0.12, recorded: true };
+const mountLabs = async (switchRefused, sessions) => {
+    historyReply = { pricedAt: '2026-12-16', switchRefused, sessions };
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(React.createElement(RealLabsPanel, { active: true, snapshot: { ok: true, values: {} } })));
+    await flush();
+};
+const labsSwitch = () => host.querySelector('[role="switch"]');
+await mountLabs(false, []);
+ok('where the switch is taken, Labs offers it', !!labsSwitch(), host.innerHTML.slice(0, 160));
+await mountLabs(true, []);
+ok('where it is refused and nothing is past, Labs is not drawn', host.innerHTML === '', host.innerHTML.slice(0, 160));
+await mountLabs(true, [pastSession]);
+ok('where it is refused, past sessions stay and the switch does not', !labsSwitch() && host.textContent.includes('Past sessions') && !!host.querySelector('button'), host.innerHTML.slice(0, 200));
 
 await act(async () => root.unmount());
 rmSync(scratch, { recursive: true, force: true });

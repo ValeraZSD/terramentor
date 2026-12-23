@@ -67,6 +67,8 @@ export interface LiveRecord { version: number; entries: LiveRecordEntry[] }
 export interface LiveHistory {
     /** The day the prices used were read. */
     pricedAt: string;
+    /** This server refuses a write to the Labs switch, so Settings does not offer it. */
+    switchRefused: boolean;
     sessions: LivePastSession[];
 }
 
