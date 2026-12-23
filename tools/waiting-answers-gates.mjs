@@ -158,6 +158,17 @@ function phone() {
     // Its localStorage: full, or forbidden.
     const storage = q.get('storage');
     if (storage === 'full') Storage.prototype.setItem = denied;
+    // Room for so many characters more than it holds now. What is taken out makes room.
+    if (q.has('room')) {
+        const own = Storage.prototype.setItem;
+        const size = () => Object.keys(localStorage).reduce((n, k) => n + k.length + localStorage.getItem(k).length, 0);
+        const most = size() + Number(q.get('room'));
+        Storage.prototype.setItem = function (k, v) {
+            const there = this.getItem(k);
+            if (size() - (there === null ? 0 : k.length + there.length) + k.length + String(v).length > most) denied();
+            own.call(this, k, v);
+        };
+    }
     if (storage === 'none') Object.defineProperty(window, 'localStorage', { get: denied });
     // How long a screen waits for a reply (PATIENCE_MS in src/offline/answerSender.ts) is measured in the scenarios
     // about it; in the others a busy machine must not decide what they see. A disk that failed is left alone for a
@@ -995,29 +1006,104 @@ scenario('an answer given while the storages are being read, with room in neithe
     await c.back(g, tab);
 });
 
+// The list of an earlier version: what it kept, oldest first, with no time on any of it.
+const OLD_LIST = 'terramentor.keptAnswers';
+const inOldList = (a) => (a.answer.kind === 'drill'
+    ? { kind: 'drill', id: a.id, nodeId: a.node, score: 2, total: 2, drillKey: 'cards', tries: 4 }
+    : { kind: 'feed', id: a.id, key: a.answer.body.key, payload: a.answer.body, shown: { correct: true, answer: 'de' }, tries: 1 });
+/** Written by a tab of that version, which other tabs hear of. */
+const writeOldList = (tab, list) => tab.run((key, all) => localStorage.setItem(key, JSON.stringify(all)), OLD_LIST, list.map(inOldList));
+/** So many answers on one topic, in an order their names do not have. */
+const inARow = (n) => { const node = topic(); return Array.from({ length: n }, () => feed(node)).sort((a, b) => (a.id < b.id ? 1 : -1)); };
+
 scenario('answers an earlier version of the page kept', async (c) => {
     const g = await c.device();
-    const [arrived, waiting, round, late] = [feed(), feed(), drill(), feed()];
-    c.expect(arrived, waiting, round, late);
+    const [arrived, round, late] = [feed(), drill(), feed()];
+    const row = inARow(6);
+    const all = [arrived, ...row, round];
+    c.expect(...all, late);
     // The first had reached the server, and the reply was lost.
     await fetch(`${g.url}/api/feed/consume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(arrived.answer.body) });
     c.check('one of them is at the server already', arrived.held() === 1);
-    const old = (a) => { const { attemptId: _, ...payload } = a.answer.body; return { kind: 'feed', id: a.id, payload, shown: { correct: true }, tries: 1 }; };
-    const oldRound = { kind: 'drill', id: round.id, nodeId: round.node, score: 2, total: 2, drillKey: 'cards', tries: 4 };
     const tab = await browser.open(`${g.url}/blank`);
-    await tab.run((list) => localStorage.setItem('terramentor.keptAnswers', JSON.stringify(list)), [old(arrived), old(waiting), oldRound]);
+    await writeOldList(tab, all);
     g.rule = GONE;
     await tab.go(g.url + '/');
-    c.check('they are there at once, before any storage is read', same((await tab.run(inPage.all)).sort(), [arrived.id, waiting.id, round.id].sort()));
+    c.check('they are there at once, before any storage is read, in the order given', same(await tab.run(inPage.all), all.map((a) => a.id)));
     await tab.run(() => t.answersRead);
-    c.check('…and the old list is gone', await tab.run(() => localStorage.getItem('terramentor.keptAnswers')) === null);
+    c.check('…and the old list is gone', await tab.run((key) => localStorage.getItem(key), OLD_LIST) === null);
     // A tab of the earlier version is still open and writes its list again.
     const oldTab = await browser.open(`${g.url}/blank`);
-    await oldTab.run((list) => localStorage.setItem('terramentor.keptAnswers', JSON.stringify(list)), [old(late)]);
+    await writeOldList(oldTab, [late]);
     c.check('one written later by a tab of that version is taken over too', await until(async () => (await tab.run(inPage.all)).includes(late.id), 10_000));
     await c.back(g, tab);
     c.check('all are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    const order = g.log.filter((r) => r.id && r.reached).map((r) => r.id);
+    c.check('…in the order they were given, the later one last', same(order, [...all, late].map((a) => a.id)), order);
     await Promise.all([tab.close(), oldTab.close()]);
+});
+
+scenario('an answer kept by an open tab of an earlier version, with the computer there', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const late = feed();
+    c.expect(late);
+    const oldTab = await browser.open(`${g.url}/blank`);
+    // That tab may be asleep by now, and nothing else happens in this one.
+    await writeOldList(oldTab, [late]);
+    c.check('this tab sends it by itself', await until(() => late.held() === 1, 10_000), await tab.run(inPage.all));
+    await oldTab.close();
+});
+
+for (const [title, query, moved] of [
+    ['no room to copy any', 'room=0', false],
+    ['no room to copy any, and a disk that fails', 'room=0&disk=refused', false],
+    ['room to copy two at a time, and a disk that fails', 'room=1400&disk=refused', true],
+]) scenario(`answers an earlier version kept: ${title}`, async (c) => {
+    const g = await c.device();
+    const all = inARow(5);
+    c.expect(...all);
+    const tab = await browser.open(`${g.url}/blank`);
+    await writeOldList(tab, all);
+    g.rule = GONE;
+    await tab.go(`${g.url}/?${query}`);
+    await tab.run(() => t.answersRead);
+    c.check('they are there, in the order given', same(await tab.run(inPage.all), all.map((a) => a.id)), await tab.run(inPage.all));
+    c.check('…and the page may be closed', await tab.run(() => t.allAnswers().every((a) => t.isStored(a.id))));
+    const left = () => tab.run((key) => JSON.parse(localStorage.getItem(key) ?? '[]').length, OLD_LIST);
+    if (!query.includes('refused')) {
+        c.check('the disk has them, and then the old list lets them go', await until(async () => (await tab.run(inPage.stored)).disk?.length === 5 && await left() === 0), [await tab.run(inPage.stored), await left()]);
+    } else if (moved) {
+        const { first } = await tab.run(inPage.stored);
+        c.check('all are moved: what has gone over makes room for the next', first.length === 5 && await left() === 0, [first.length, await left()]);
+    } else {
+        c.check('they stay in the old list', await left() === 5, await left());
+    }
+    await c.back(g, tab);
+    c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    c.check('…in the order given', same(g.log.filter((r) => r.id && r.reached).map((r) => r.id), all.map((a) => a.id)));
+    c.check('…and the old list is gone', await until(async () => await left() === 0, 5_000), await left());
+    await tab.close();
+});
+
+scenario('the site\'s data is cleared under an open page', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    const all = [feed(), rating(newCard()), drill()];
+    c.expect(...all);
+    for (const a of all) await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 3);
+    const other = await browser.open(`${g.url}/blank`);
+    await other.run(async () => {
+        localStorage.clear();
+        await new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; });
+    });
+    c.check('the page writes down again what it holds', await until(async () => (await tab.run(inPage.stored)).disk?.length === 3, 10_000), await tab.run(inPage.stored));
+    c.check('…and still says that it waits', same(await tab.run(inPage.waiting), all.map((a) => a.id)));
+    await c.back(g, tab);
+    c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    await other.close();
 });
 
 scenario('entries this version cannot read', async (c) => {

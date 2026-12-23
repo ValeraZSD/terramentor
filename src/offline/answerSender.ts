@@ -19,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, onFirstSend, onReadAtLast, QUIET, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, onFirstSend, onFoundMore, QUIET, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -298,5 +298,5 @@ if (typeof window !== 'undefined') {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sendNow(); });
     const sendRead = () => { if (allAnswers().length) void sendWaiting(); };
     void answersRead.then(sendRead);
-    onReadAtLast(sendRead);
+    onFoundMore(sendRead);
 }
