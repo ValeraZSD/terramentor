@@ -34,8 +34,9 @@ corrections and new editions when you ask it to.
 
 ## Not doing
 
-- **Requiring an account to learn.** The app runs on your computer and your library is a file on
-  your disk. Syncing between devices will be optional.
+- **Requiring an account to learn.** The app on your computer needs none, and your library is a
+  file on your disk. The phone app opens a Terramentor site, which has accounts. Syncing between
+  devices will be optional.
 - **Tracking how you use it.** No telemetry, analytics or crash reporting. [SECURITY.md](SECURITY.md)
   shows how to check this yourself with a packet capture.
 - **Gamification.** No streaks, points or leaderboards. The measure is whether you can prove you

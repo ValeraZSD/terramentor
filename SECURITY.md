@@ -11,7 +11,7 @@ NOT protected").
 
 Everything below is about that app, except the section "The phone app". The app in `mobile/` opens a
 Terramentor site that you sign in to, so your library is on that site, under that site's privacy
-policy. That section says how it signs in, what it keeps on the phone and what it sends by itself.
+policy, which its Settings link. That section says how it signs in, what it keeps on the phone and what it sends by itself.
 
 That shapes the whole threat model. The security claim here is **architectural, not
 cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never receive
@@ -1436,7 +1436,8 @@ not sign in to the one on your computer. The shell adds this on the phone:
   your plan has for each of the next days. No card, question or topic title is among them. It also keeps
   your account's e-mail address and id, the reminder's time, and a PDF you shared with it until you say
   which course it is for. A photo you take in the app and a copy of a file you open from it are deleted
-  when the app starts a day or more later. The page keeps on the phone what it keeps in any browser, such
+  when the app starts a day or more later. On Android the photo lies in the app's folder on the phone's
+  shared storage meanwhile; on Android 10 and older, apps with storage access can read it there. The page keeps on the phone what it keeps in any browser, such
   as how you set it up and answers that did not reach the site yet.
 - **What it sends by itself.** About once a day, also while it is closed, it asks the site for the numbers
   above, with your session. The Android app also looks for a newer build of the client, without your

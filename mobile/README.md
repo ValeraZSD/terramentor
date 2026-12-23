@@ -57,6 +57,9 @@ site's server.
 
 ### Make the key, once
 
+This command and the ones under "Publish a build" run in the repository's own folder, and `~` is your home
+folder: in a shell that does not know it, write the whole path.
+
 ```sh
 node mobile/tools/publish.mjs --new-key ~/terramentor-build.key --public mobile/android/app/release-build-key.pem
 ```
@@ -75,7 +78,8 @@ npm run build
 node mobile/tools/publish.mjs --dist dist --key ~/terramentor-build.key --out ~/terramentor-app-build
 ```
 
-The folder holds `build.json`, which is the signed list, and `files/`, each file under its SHA-256. The
+The folder holds `build.json`, which is the signed list, and `files/`, each file under its SHA-256, with a
+`.gz` beside it where that is smaller, for a server that sends those. The
 site hands them out at `/site/app/build.json` and `/site/app/files/<sha256>`. Copy `files/` there first
 and `build.json` last. Give the same folder the next time: a build must be newer than the one in it, and
 the files of that one stay for phones that are in the middle of it. One run at a time works in the
