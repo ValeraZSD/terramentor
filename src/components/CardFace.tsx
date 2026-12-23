@@ -31,6 +31,10 @@ interface Props {
      *  says the question's recordings first, then the answer's. */
     sayQuestion?: boolean;
     size?: 'feed' | 'review';
+    /** One of many in a list to read (`AnsweredCardsDialog`), not a card to
+     *  turn: both sides at once, the lines start-aligned, the question strong
+     *  and the answer plain under it. Goes with `flipped`. */
+    inList?: boolean;
 }
 
 /**
@@ -71,7 +75,7 @@ interface Props {
  * The three review surfaces (session, node panel, feed) all render through here
  * so they cannot drift apart; only the type scale differs.
  */
-export default function CardFace({ front, back, extra, extraFront, flipped, media, say, autoPlay = false, sayQuestion = false, size = 'review' }: Props) {
+export default function CardFace({ front, back, extra, extraFront, flipped, media, say, autoPlay = false, sayQuestion = false, size = 'review', inList = false }: Props) {
     const review = size === 'review';
     const lang = useContentLang();
     // A review session is read at arm's length for an hour at a time, and
@@ -82,6 +86,12 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     // word; `anywhere` lets a word wider than the panel (a URL, a long Korean
     // word kept whole) break rather than run off the card.
     const wrap = '[overflow-wrap:anywhere]';
+    // In a list a line is as wide as the list, so right-to-left text starts at its edge.
+    const width = inList ? 'w-full' : 'max-w-lg';
+    const question = inList ? 'text-body font-semibold text-strong' : `${big} text-slate-800 dark:text-slate-100`;
+    const answer = inList ? 'text-body text-normal' : `${big} text-accent-fg font-medium`;
+    // What a credited photo opens under: the answer, once it is on screen.
+    const photoTitle = flipped ? stripCardMarkup(back) : undefined;
     const sideMedia = flipped ? media.back : media.front;
     const { t, i18n } = useTranslation();
     // A card whose front is only the photo asked about (server/photoCards.js).
@@ -97,8 +107,9 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     // The answer side still shows the question, so the question's recordings
     // keep their buttons there (as Anki's replay buttons do). The flip does not
     // play them again where the question side already spoke; with
-    // `sayQuestion` it says them first. Only a clip that names a line can find it.
-    const questionAudio = flipped ? media.front.filter(m => m.kind === 'audio' && m.at) : [];
+    // `sayQuestion` it says them first. Only a clip that names a line can find
+    // it; in a list the question has a place for the others too, under its words.
+    const questionAudio = flipped ? media.front.filter(m => m.kind === 'audio' && (m.at || inList)) : [];
     const openingAudio = sayQuestion ? [...questionAudio, ...sideAudio] : sideAudio;
     const replayAudio = sayQuestion ? [] : questionAudio;
     const anchored = new Map<string, CardMediaRef[]>();
@@ -219,7 +230,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     const frontSound = lineButton(front);
     const contextLines = (context ?? '').split('\n').filter(l => l.trim());
     const contextRows = contextLines.map((line, i) => (
-        <p key={i} className={`${review ? 'text-lg sm:text-xl' : 'text-sm'} max-w-lg ${wrap} leading-relaxed text-slate-600 dark:text-slate-300`}>
+        <p key={i} className={`${review ? 'text-lg sm:text-xl' : 'text-sm'} ${width} ${wrap} leading-relaxed text-slate-600 dark:text-slate-300`}>
             <span><CardText content={line} hideReadings={!flipped} tail={lineButton(line)} /></span>
         </p>
     ));
@@ -235,13 +246,13 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
 
     return (
         <CardAudioProvider items={openingAudio} replay={replayAudio} autoPlay={autoPlay} lineOf={lineOf}>
-        <div lang={lang} className={`flex w-full min-w-0 flex-col items-center text-center ${review ? 'gap-4' : 'gap-3'}`}>
+        <div lang={lang} className={`flex w-full min-w-0 flex-col ${inList ? 'items-start gap-1.5 text-start' : `items-center text-center ${review ? 'gap-4' : 'gap-3'}`}`}>
             {/* The question — on the front as the prompt, on the back as the
                 thing the answer belongs to. On the back, Read aloud skips it
                 and reads only the answer (as Anki and Quizlet do): the learner
                 heard the question a moment ago. `contents` keeps the gap. */}
             <div data-read-skip={flipped || undefined} className="contents">
-            <p dir={contentDirection(front)} className={`${big} max-w-lg ${wrap} text-slate-800 dark:text-slate-100 ${reading || rubyWord ? 'leading-[2.1]' : ''}`}>
+            {(!inList || photoPrompt || front.trim()) && <p dir={contentDirection(front)} className={`${question} ${width} ${wrap} ${reading || rubyWord ? 'leading-[2.1]' : ''}`}>
                 <span>
                     {photoPrompt
                         // A photo card has no words on its front: the question is
@@ -255,22 +266,26 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                             ? <CardText content={front} reading={reading} tail={frontSound} />
                             : <CardText content={front} tail={frontSound} />}
                 </span>
-            </p>
+            </p>}
 
             {contextRows}
             </div>
+            {/* The question's own picture, above the answer to it: named by it, no
+                longer the thing to guess. A clip with a line drawn further down is
+                that line's, which claims it only after this has rendered. */}
+            {inList && <MediaRegion media={media.front.filter(m => !lineOf(m)).map(m => (m.prompt ? { ...m, prompt: false } : m))} placed={placed} size={size} fit title={photoTitle} />}
 
             {flipped && (
                 <>
                     {/* Each side in the direction most of its words are in
                         (`contentDirection`): a Persian card that opens with a Latin
                         term stays right to left. */}
-                    <p dir={contentDirection(back)} className={`${big} max-w-lg ${wrap} text-accent-fg font-medium`}>
+                    <p dir={contentDirection(back)} className={`${answer} ${width} ${wrap}`}>
                         <span><CardText content={back} tail={backSound} /></span>
                     </p>
                     {/* The line divides the answer from the notes under it: no notes, no line. */}
-                    {(restLines ?? '').trim() && <hr className="w-16 border-t border-slate-300 dark:border-slate-600" />}
-                    <CardExtra text={restLines} size={size} className="max-w-lg text-center" soundFor={lineButton} />
+                    {(restLines ?? '').trim() && !inList && <hr className="w-16 border-t border-slate-300 dark:border-slate-600" />}
+                    <CardExtra text={restLines} size={size} className={inList ? '' : 'max-w-lg text-center'} soundFor={lineButton} />
                 </>
             )}
 
@@ -280,7 +295,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                 space around the media too. Only the play/stop BUTTONS are interactive,
                 so only they stop propagation (see CardMedia); an image is inert
                 and clicking it should flip like any other part of the card. */}
-            <MediaRegion media={sideMedia} placed={placed} size={size} title={flipped ? stripCardMarkup(back) : undefined} />
+            <MediaRegion media={sideMedia} placed={placed} size={size} fit={inList} title={photoTitle} />
         </div>
         </CardAudioProvider>
     );
@@ -292,11 +307,11 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
  * claimed their clips — a sibling expression in the same JSX would evaluate
  * before them.
  */
-function MediaRegion({ media, placed, size, title }: { media: CardMediaRef[]; placed: Set<CardMediaRef>; size: 'feed' | 'review'; title?: string }) {
+function MediaRegion({ media, placed, size, fit, title }: { media: CardMediaRef[]; placed: Set<CardMediaRef>; size: 'feed' | 'review'; fit: boolean; title?: string }) {
     const rest = media.filter(m => m.kind !== 'audio' || !placed.has(m));
     if (!rest.length) return null;
     return (
-        <div className="flex w-full min-w-0 justify-center">
+        <div className={fit ? 'w-fit max-w-full py-1' : 'flex w-full min-w-0 justify-center'}>
             <CardMedia media={rest} size={size} title={title} />
         </div>
     );

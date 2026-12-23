@@ -643,14 +643,6 @@ export function retryOrNew(
     return unsent.current;
 }
 
-/**
- * The endpoint's answer to an undo whose card was rated again since (a 409;
- * `request` in api.ts keeps the body on `err.data`, not the status).
- */
-export function isStaleUndo(error: unknown): boolean {
-    return (error as { data?: { conflict?: string } } | null)?.data?.conflict === 'reviewed_since';
-}
-
 /** The server no longer has the card: it was deleted in another window or on another device. */
 export function isCardGone(error: unknown): boolean {
     return (error as { data?: { messageKey?: string } } | null)?.data?.messageKey === 'Flashcard not found';
