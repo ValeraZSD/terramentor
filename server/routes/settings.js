@@ -13,6 +13,8 @@ import { refreshDesktopIcon } from '../desktopIcon.js';
 import { currentAppIcon } from '../appIconSettings.js';
 import { scheduleSearchWords } from '../searchWords.js';
 import { scheduleWordListResume } from '../wordListDeck.js';
+import { offersRemembering } from '../rememberOffers.js';
+import { forgetRemovedLines } from '../rememberLine.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -32,6 +34,8 @@ app.get('/api/settings', (req, res) => {
         // /api/auth/*, the provider key via /api/ai/key (/api/ai/status says
         // only whether one is saved).
         settings.forEach(s => { if (!isSecretSettingKey(s.key)) result[s.key] = s.value; });
+        // The switch shows what holds before the learner has touched it.
+        result.remember_offers ??= String(offersRemembering());
         res.json(result);
     } catch (err) {
         console.error('[Settings] DB error:', err.message);
@@ -77,6 +81,8 @@ app.put('/api/settings/:key', (req, res) => {
     if (req.params.key === 'ai_provider' || req.params.key === 'ai_openai_base_url') {
         db.prepare("DELETE FROM settings WHERE key = 'ai_api_format'").run();
     }
+    // A line taken out of About you is gone from where Add kept it too.
+    if (req.params.key === 'user_profile') forgetRemovedLines();
     // The log reads its own switch through a cache, so the switch has to say
     // when it moved. (Written before the log line below, so turning it ON
     // records that it was turned on and turning it OFF records nothing.)

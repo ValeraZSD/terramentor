@@ -8,8 +8,10 @@ import { api } from '../api';
  * itself (Settings, the welcome screen) says what it wrote (`noteAboutYou`),
  * so a drawer docked beside it never shows a stale line. `saves` counts those
  * saves: a "Remember this?" card that found its line already there asks again.
+ * `offers`: the switch in Settings, once it was pressed in this window; a card
+ * on screen goes when it is turned off.
  */
-export const useAboutYou = create<{ filled: boolean | null; saves: number }>(() => ({ filled: null, saves: 0 }));
+export const useAboutYou = create<{ filled: boolean | null; saves: number; offers: boolean | null }>(() => ({ filled: null, saves: 0, offers: null }));
 
 // Each note or read takes a number; a read's answer lands only if nothing
 // newer came first, so a slow read never puts back what a save just changed.

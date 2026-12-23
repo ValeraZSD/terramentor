@@ -32,8 +32,7 @@ import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
-import { LINK_MAX_BYTES } from '../utils/uploadLimits';
-import { READ_REASON, READ_REASON_OTHER } from './shortCourses/readReasons';
+import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import type { TFunction } from 'i18next';
@@ -1504,7 +1503,10 @@ type RememberCheck = Awaited<ReturnType<typeof api.checkRememberLine>>;
  * out, so a card drawn again asks again.
  */
 const rememberChecks = new Map<string, RememberCheck>();
-const keepCheck = (key: string, c: RememberCheck) => { if (!c.existed) rememberChecks.set(key, c); };
+const keepCheck = (key: string, c: RememberCheck) => {
+    if (c.why === 'off') rememberChecks.delete(key); // offered again once they are on
+    else if (!c.existed) rememberChecks.set(key, c);
+};
 /** `gone`: Undo found the line already taken out; Add is offered again, with no "Removed". */
 const rememberOutcomes = new Map<string, 'added' | 'undone' | 'gone'>();
 /** The edit each card's Add wrote: its Undo takes back that line, never another card's. */
@@ -1548,6 +1550,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
     // A save of About you elsewhere (Settings beside a docked drawer) may have
     // taken the line out: an "Already in About you" card asks again.
     const saves = useAboutYou(s => s.saves);
+    const offers = useAboutYou(s => s.offers);
     useEffect(() => {
         if (rememberChecks.has(key)) return;
         let live = true;
@@ -1555,8 +1558,9 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
             .then(r => { keepCheck(key, r); if (live) setCheckState(r); })
             .catch(() => { /* no verdict, no offer */ });
         return () => { live = false; };
-    }, [key, conversationId, sentence, saves]);
-    if (check?.verdict !== 'ok') return null;
+    }, [key, conversationId, sentence, saves, offers]);
+    // Turned off in Settings meanwhile: no card but one whose line was added, for its Undo.
+    if (check?.verdict !== 'ok' || (offers === false && outcome !== 'added')) return null;
 
     const add = async () => {
         setBusy(true);
@@ -1574,7 +1578,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
             // that could not run this time ('unchecked') keeps the card: the
             // next press may get a verdict.
             const why = (e as { status?: number; data?: { why?: string } })?.status === 409 ? (e as { data?: { why?: string } }).data?.why : undefined;
-            if (why && why !== 'unchecked') setCheck({ verdict: 'refused' });
+            if (why && why !== 'unchecked') setCheck({ verdict: 'refused', why });
             addToast('error', t("Could not add it to About you"), e instanceof Error ? e.message : String(e));
         } finally { setBusy(false); }
     };
@@ -1749,7 +1753,7 @@ export function ShortCourseProposals({ shorts, attachments, turnKey, onOpen }: {
                 reason === 'no_ai' ? t("Writing it needs an AI connection.")
                     : reason === 'too_big' ? t("It is too long for one short course. Add it with New course on Courses: it becomes a course in phases.")
                     : reason === 'too_small' ? t("Too little for a course.")
-                    : reason ? t(READ_REASON[reason] ?? READ_REASON_OTHER, { size: Math.round(LINK_MAX_BYTES / 1024 / 1024) })
+                    : reason ? readReason({ ...err.data, reason }, t)
                         : err.message);
         } finally {
             setBusy(null);
