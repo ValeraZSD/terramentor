@@ -54,6 +54,13 @@ export const NOTE_TEXT = 'text-help text-muted';
  *  list box inside a row must not be clipped, so the first and last rows round
  *  their own corners instead (`ROW_CORNERS`, `ITEM_CORNERS`). */
 const LIST_CARD = 'divide-y divide-hairline rounded-xl bg-surface shadow-sm';
+/** Rows that are each a thing of their own (a version kept, with what it says
+ *  and two presses) stand apart: a card each, the page between them. A hairline
+ *  between rows this tall read as one more line of the row above. */
+const APART_CARDS = 'flex flex-col gap-stack [&>*]:rounded-xl [&>*]:bg-surface [&>*]:shadow-sm';
+
+/** The tile a row's icon stands in. */
+export const ROW_TILE = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent-fg [&>svg]:h-5 [&>svg]:w-5';
 
 /** One item of a `tiles` section: the list's surface with a line round it, since
  *  a picture's ground can be the page's own colour in dark. An odd last item takes
@@ -78,7 +85,7 @@ const ROW_PRESS = 'group/row transition-colors can-hover:hover:bg-hover active:b
 /** Inside a `list` section the rows are `<li>`s of a `<ul>`. */
 const InList = createContext(false);
 
-export function ListSection({ id, heading, intro, footer, list = false, tiles = false, className, children }: {
+export function ListSection({ id, heading, intro, footer, list = false, apart = false, tiles = false, className, children }: {
     /** For a link into Settings (`utils/settingTarget.ts`) to find it. */
     id?: string;
     /** The caption over the card, an `<h2>`. Leave it out when the page's own
@@ -92,6 +99,8 @@ export function ListSection({ id, heading, intro, footer, list = false, tiles = 
      *  the card is a `<ul>`, each row an `<li>`, so a screen reader says how
      *  many there are. */
     list?: boolean;
+    /** A card for each row instead of one card for all (`APART_CARDS`). */
+    apart?: boolean;
     /** The items stand as cards two across, not as rows of one card: for items
      *  that ARE a picture, where the section has room to show it large. Each item
      *  then draws its own surface (`TILE`). */
@@ -116,7 +125,7 @@ export function ListSection({ id, heading, intro, footer, list = false, tiles = 
                 </div>
             )}
             <InList.Provider value={list}>
-                <Card className={tiles ? 'grid grid-cols-2 gap-3' : LIST_CARD}>{children}</Card>
+                <Card className={tiles ? 'grid grid-cols-2 gap-3' : apart ? APART_CARDS : LIST_CARD}>{children}</Card>
             </InList.Provider>
             {footer && <p className={cx('mt-stack px-1', NOTE_TEXT)}>{footer}</p>}
         </section>
@@ -147,7 +156,7 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
     const body = (
         <>
             {icon && (
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent-fg [&>svg]:h-5 [&>svg]:w-5" aria-hidden="true">
+                <span className={ROW_TILE} aria-hidden="true">
                     {icon}
                 </span>
             )}

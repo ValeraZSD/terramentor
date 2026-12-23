@@ -1,11 +1,11 @@
 /* eslint-disable */
 // Service worker SOURCE. Not shipped as-is: `tools/vite-plugin-sw.mjs` fills the
-// four placeholders below at build time and emits the result as `dist/sw.js`. It
+// five placeholders below at build time and emits the result as `dist/sw.js`. It
 // is not a module the app imports — the placeholders would be nonsense inside
 // the bundle — and it lives in `src/` only because it is app source, not a
 // static file to copy.
 //
-// The placeholder spellings appear exactly once each, in the four lines that use
+// The placeholder spellings appear exactly once each, in the five lines that use
 // them, and nowhere in this prose: the substitution is a plain string replace,
 // so a placeholder spelled in a comment would be stamped while the constants
 // shipped unreplaced. `freshness-gates` asserts that no placeholder survives
@@ -34,6 +34,9 @@ const CACHE = `terramentor-${BUILD}`;
 // chunks Vite marked as loaded up front. Precached on install so the fallback
 // below is never a guess.
 const PRECACHE = __PRECACHE__;
+// The part of it every page of this build has loaded: the entry, what it
+// imports up front, and their stylesheets. The rest is kept for offline.
+const STARTUP = __STARTUP__;
 
 // Every language but English is a file of its own, and the app does not paint
 // before it has the one it is shown in. A worker cannot ask which that is; what
@@ -125,12 +128,14 @@ async function tidyEngine(its = []) {
 self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
     // "Are you the build I am already running?" — asked by a page that loaded its
-    // document from the network while this worker was still waiting. Every script
-    // and stylesheet that document loaded being in this build's shell says yes,
-    // and the page then hands over without a reload (src/sw-register.ts).
+    // document from the network while this worker was still waiting. Yes when it
+    // has loaded every script and stylesheet a page of this build starts with,
+    // and it then hands over without a reload (src/sw-register.ts). What it
+    // loaded beyond those says nothing: by the time a slow connection has this
+    // worker installed, the page has opened parts of the app with files of
+    // their own, and a no because of those loaded the page a second time.
     if (event.data && event.data.type === 'HOLDS' && event.ports && event.ports[0]) {
-        const urls = Array.isArray(event.data.urls) ? event.data.urls : [];
-        event.ports[0].postMessage(urls.length > 0 && urls.every((u) => PRECACHE.includes(u)));
+        event.ports[0].postMessage(isThisBuild(event.data.urls));
     }
     // "Keep the app for when the network is gone, with what I have loaded of it."
     // A page's first visit is over before there is a worker to see its requests,
@@ -143,13 +148,15 @@ self.addEventListener('message', (event) => {
     }
 });
 
+/** Has a page that loaded these started as a page of this build does? */
+const isThisBuild = (urls) => Array.isArray(urls) && STARTUP.length > 0 && STARTUP.every((u) => urls.includes(u));
+
 // Is all of this build here now, and on a device with courses its engine too?
 // A worker that installed before the first course was kept has yet to fetch that.
 async function keepWhole({ urls, shell, engine }) {
     const loaded = (Array.isArray(urls) ? urls : []).filter((u) => /^\/assets\//.test(u) && !isEngine(u));
     // The files of a page of another build are not this one's: only its language is.
-    const own = Array.isArray(shell) && shell.length > 0 && shell.every((u) => PRECACHE.includes(u));
-    const whole = await fill([...new Set([...PRECACHE, ...(own ? loaded : languagesOf(loaded))])], false);
+    const whole = await fill([...new Set([...PRECACHE, ...(isThisBuild(shell) ? loaded : languagesOf(loaded))])], false);
     if (whole && (await caches.has(OFFLINE))) {
         await fillEngine();
         await tidyEngine(Array.isArray(engine) ? engine : []);
@@ -283,6 +290,8 @@ self.addEventListener('fetch', (event) => {
                     // the cached shell the next visitor sees; nor does a file
                     // opened as a page (the icon, a script in the address bar).
                     if (res.ok && !res.redirected && isPage(res) && !res.headers.has('X-Not-App-Shell')) keepShell(res.clone()).catch(() => { });
+                    // A proxy answering for a server that is away (in the middle
+                    // of an update): the app's own page, as when offline.
                     return (res.status >= 500 && (await keptPage())) || res;
                 } catch {
                     silentAt = Date.now();
@@ -307,9 +316,14 @@ self.addEventListener('fetch', (event) => {
     // missing file with the app's page (200, text/html); kept under a script's
     // name, that page was refused as a script on every start after, offline
     // included.
-    //
+    // The film an update is installed behind (public/update-moment.js) is served
+    // like the hashed files: it is wanted while the server is away or has just
+    // come back, the page waits for it, and this worker stored its build's own.
+    // Not stored, it is asked for with an end to the wait: the page can start
+    // without it, and does not start until it has an answer.
+    const film = url.pathname === '/update-moment.js';
+    const hashed = film || url.pathname.startsWith('/assets/');
     // The study engine has its own cache, which the page fills with a course.
-    const hashed = url.pathname.startsWith('/assets/');
     const engine = isEngine(url.pathname);
     event.respondWith(
         (async () => {
@@ -318,7 +332,7 @@ self.addEventListener('fetch', (event) => {
                 if (cached) return cached;
             }
             try {
-                const res = hashed ? await fetch(req) : await fetchWithTimeout(req, 3500);
+                const res = hashed && !film ? await fetch(req) : await fetchWithTimeout(req, 3500);
                 silentAt = -Infinity;
                 if (res && res.ok && res.type === 'basic' && !isPage(res) && !engine) keep(req, res.clone());
                 // A proxy's 5xx: the copy. The server's own "not here" (404) stands.

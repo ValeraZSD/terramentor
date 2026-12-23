@@ -181,6 +181,16 @@ export function settingsBefore(content, getSetting) {
     return Object.fromEntries(keys.map(k => [k, now[k]]));
 }
 
+/** A stored `settings_before`, or null for none and for one that cannot be read. */
+export function readSettingsBefore(raw) {
+    try {
+        const v = JSON.parse(raw ?? 'null');
+        return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * The prompt block. `recent` is newest first: `{ minutesAgo, before }` per
  * earlier answer that changed something.

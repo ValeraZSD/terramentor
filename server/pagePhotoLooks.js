@@ -136,11 +136,12 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
  * Lines: an engraving, parallel lines on a slant, each as wide as the tone
  * under it asks, so a light part is broad lines meeting and a dark one fine
  * hairlines. `period` is the line spacing in pixels of THIS picture. On a
- * slant, so the lines never run along the text on top of them.
+ * slant, so the lines never run along the text on top of them. `tone` is
+ * `toneInk`'s answer where the caller has it (the waves' is the same).
  * @returns {Float32Array} the ink's opacity per pixel, 0 to 1
  */
-export function linesAlpha(lum, w, h, dark, { period = 5, angle = -35 } = {}) {
-    return engraved(toneInk(lum, w, h, dark), w, h, period, angle, null, 0);
+export function linesAlpha(lum, w, h, dark, { period = 5, angle = -35, tone = toneInk(lum, w, h, dark) } = {}) {
+    return engraved(tone, w, h, period, angle, null, 0);
 }
 
 /**
@@ -149,8 +150,7 @@ export function linesAlpha(lum, w, h, dark, { period = 5, angle = -35 } = {}) {
  * page. `period` as in lines.
  * @returns {Float32Array}
  */
-export function wavesAlpha(lum, w, h, dark, { period = 5, bend = 2.2 } = {}) {
-    const tone = toneInk(lum, w, h, dark);
+export function wavesAlpha(lum, w, h, dark, { period = 5, bend = 2.2, tone = toneInk(lum, w, h, dark) } = {}) {
     return engraved(tone, w, h, period, 0, blur(tone, w, h, 1.2 * period), bend);
 }
 
@@ -248,15 +248,16 @@ export function rgbOfHex(hex) {
  * One ink, or four for a gradient held clockwise from the top left (the
  * pattern's corners), blended across in sRGB and then down, as the patterns'
  * gradient picture blends them.
- * @param {Float32Array} alpha
+ * @param {ArrayLike<number>} alpha
  * @param {number} w
  * @param {number} h
  * @param {string[]} inks one hex, or four
  * @param {string} page the page's colour, hex
  * @param {Uint8ClampedArray} [into]
+ * @param {number} [full] the value of `alpha` that is all ink
  * @returns {Uint8ClampedArray}
  */
-export function paintInk(alpha, w, h, inks, page, into = new Uint8ClampedArray(w * h * 4)) {
+export function paintInk(alpha, w, h, inks, page, into = new Uint8ClampedArray(w * h * 4), full = 1) {
     const corners = inks.map(rgbOfHex);
     const [pr, pg, pb] = rgbOfHex(page);
     const ink = [0, 0, 0];
@@ -274,7 +275,7 @@ export function paintInk(alpha, w, h, inks, page, into = new Uint8ClampedArray(w
                     ink[c] = top + (bl[c] + (br[c] - bl[c]) * u - top) * v;
                 }
             }
-            const a = alpha[i];
+            const a = alpha[i] / full;
             const p = i * 4;
             into[p] = pr + (ink[0] - pr) * a;
             into[p + 1] = pg + (ink[1] - pg) * a;

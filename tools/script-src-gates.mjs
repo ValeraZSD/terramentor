@@ -412,7 +412,7 @@ check('renderWidget.ts: the visible widget is built in the theme read when it mo
     /buildWidgetDoc\(html, token, \{ probe: false, palette: currentPalette\(\) \}\)/.test(widgetSrc)
     && !/probe:\s*false,\s*palette:\s*ctx\.palette/.test(widgetSrc));
 check('…with the key the store subscription compares, tint included',
-    /const widgetThemeKey = [^\n]*themeKeyOf\(s\.theme, s\.themeTint\)[^\n]*s\.accentColor/.test(widgetSrc)
+    /const widgetThemeKey = [^\n]*themeKeyOf\(s\.theme, s\.pageTint\)[^\n]*s\.accentColor/.test(widgetSrc)
     && /const builtKey = widgetThemeKey\(useStore\.getState\(\)\);/.test(widgetSrc)
     && /const key = widgetThemeKey\(state\);/.test(widgetSrc));
 check('…and its first size report re-themes it if the theme changed while it was handed over',

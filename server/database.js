@@ -1786,6 +1786,9 @@ addColumnIfMissing('chat_messages', 'actions', 'TEXT DEFAULT NULL');
 // next turn is told, so "undo" is a marker the model can write
 // (server/assistantSettings.js).
 addColumnIfMissing('chat_messages', 'settings_before', 'TEXT DEFAULT NULL');
+// On a question: the model it was sent to, in the stamp's own shape. Its own
+// column, since `generated_by` on a person's words means a model wrote them.
+addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
 
 export { NOW_ISO, NOT_REPORTED };
 
@@ -2254,6 +2257,38 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_chat_attachments_conversation ON chat_attachments(conversation_id);
   CREATE INDEX IF NOT EXISTS idx_chat_attachments_hash ON chat_attachments(file_hash);
 `);
+
+// Photos the assistant placed in an answer (server/chatPhotos.js): the bytes in
+// the blob store, the credit here, so the answer keeps its photo when the course
+// that held it goes. `uuid` is the photo's id in the answer's text and its
+// address (`GET /api/ai/photos/:uuid`). No FK on the message: a cascade would
+// remove a row before its `file_hash` is freed, so every path that removes chat
+// messages frees their photos itself (`deleteConversationPhotos`, or
+// `sweepChatPhotos` after a purge and at start). `created_at` is ISO, by JS.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS chat_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT,
+    conversation_id INTEGER,
+    message_id INTEGER,
+    file_hash TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    title TEXT NOT NULL DEFAULT '',
+    alt TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    licence TEXT,
+    licence_url TEXT,
+    source_url TEXT,
+    marks TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_message ON chat_photos(message_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_conversation ON chat_photos(conversation_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_hash ON chat_photos(file_hash);
+`);
+addColumnIfMissing('chat_photos', 'marks', 'TEXT');
 
 // "This is wrong" (server/itemReports.js): a learner's report on an item that
 // tests them. `item_key` is the item's ref (`q:<uuid>`, `fi:<id>`, `card:<id>`,

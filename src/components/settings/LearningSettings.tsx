@@ -16,7 +16,7 @@ import SrsTuningPanel from './SrsTuningPanel';
 import MasteryTuningPanel from './MasteryTuningPanel';
 import ProvingModeCards from './ProvingModeCards';
 import type { SettingsSnapshot } from './settingsSnapshot';
-import { noteAboutYou } from '../../utils/aboutYou';
+import { noteAboutYou, useAboutYou } from '../../utils/aboutYou';
 
 // About You: hard character cap (mirrored server-side when injecting into AI
 // context) and the fill level at which the counter becomes visible.
@@ -48,6 +48,9 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
     const [userProfile, setUserProfile] = useState('');
     const [profileFocused, setProfileFocused] = useState(false);
     const savedProfileRef = useRef('');
+    // May the assistant offer a line for it (server/rememberOffers.js)? The
+    // server sends what holds before the learner has chosen.
+    const [offersLines, setOffersLines] = useState(true);
 
     // This tab's half of the one settings read (see settingsSnapshot.ts).
     useEffect(() => {
@@ -64,6 +67,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             setUserProfile(settings.user_profile);
             savedProfileRef.current = settings.user_profile;
         }
+        if (settings.remember_offers !== undefined) setOffersLines(settings.remember_offers === 'true');
     }, [snapshot]);
 
     // About You: autosave on blur (only when actually changed)
@@ -78,6 +82,17 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             addToast('success', tr("Learner profile updated"), tr("The AI tutor will use it from your next message."));
         } catch (e: any) {
             addToast('error', tr("Failed to save learner profile"), e?.message);
+        }
+    };
+
+    const saveOffersLines = async (on: boolean) => {
+        setOffersLines(on);
+        try {
+            await api.setSetting('remember_offers', String(on));
+            useAboutYou.setState({ offers: on });
+        } catch (e: any) {
+            setOffersLines(!on);
+            addToast('error', tr("Failed to save"), e.message);
         }
     };
 
@@ -255,6 +270,13 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                         )}
                     </div>
                 </div>
+                <SettingRow
+                    id={settingTargetId('remember-offers')}
+                    label={tr("Let the assistant suggest lines")}
+                    htmlFor="remember-offers-switch"
+                    hint={tr("When you tell the assistant something about yourself, it can offer to add that sentence here. Nothing is added until you press Add.")}
+                    control={<Switch id="remember-offers-switch" label={tr("Let the assistant suggest lines")} checked={offersLines} disabled={!snapshot?.ok} onChange={(on) => void saveOffersLines(on)} />}
+                />
                 </ListSection>
                 {/* How an answer you give is marked. Spelling is off by default:
                     in a language course it is often the skill

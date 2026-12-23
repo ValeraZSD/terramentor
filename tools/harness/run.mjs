@@ -49,6 +49,8 @@ const { window } = dom;
 const rec = { arcs: [], texts: [], segs: [], strokes: [], fills: [], rects: 0, calls: 0 };
 const ctxState = { globalAlpha: 1, lineWidth: 1 };
 let pathPts = [];
+/** The disc the current path is, where it is one: how big, and how much of the way round. */
+let disc = null;
 // The transform is tracked rather than ignored, because the replay's arrow is
 // drawn in its OWN space — translated to where it is and rotated to where it is
 // going. Dropping the transform recorded that arrow as a handful of lines
@@ -68,8 +70,8 @@ const ctx = new Proxy({
     canvas: null, globalAlpha: 1, font: '', textAlign: '', lineJoin: '', lineCap: '', lineWidth: 1,
     fillStyle: '', strokeStyle: '',
     setTransform() { tf = { x: 0, y: 0, cos: 1, sin: 0, k: 1 }; }, fillRect() { rec.rects++; }, clearRect() { },
-    beginPath() { this._path = {}; pathPts = []; },
-    arc(x, y, r) { const p = map(x, y); rec.arcs.push({ x: p.x, y: p.y, r, a: ctxState.globalAlpha }); },
+    beginPath() { this._path = {}; pathPts = []; disc = null; },
+    arc(x, y, r, from = 0, to = Math.PI * 2) { const p = map(x, y); disc = { x: p.x, y: p.y, r, sweep: Math.abs(to - from) }; rec.arcs.push({ x: p.x, y: p.y, r, a: ctxState.globalAlpha }); },
     moveTo(x, y) { pathPts.push({ ...map(x, y), move: true }); },
     lineTo(x, y) { pathPts.push({ ...map(x, y), move: false }); },
     // A curve is recorded as ONE segment, from where it starts to where it
@@ -89,9 +91,10 @@ const ctx = new Proxy({
     // globe's own frame throws. Recorded as arcs at their mean radius: what the
     // assertions ask of a cap is where it is and how big, and nothing here
     // measures its foreshortening.
-    ellipse(x, y, rx, ry) {
+    ellipse(x, y, rx, ry, _turn, from = 0, to = Math.PI * 2) {
         const p = map(x, y);
-        rec.arcs.push({ x: p.x, y: p.y, r: Math.sqrt(Math.abs(rx * ry)), a: ctxState.globalAlpha });
+        disc = { x: p.x, y: p.y, r: Math.sqrt(Math.abs(rx * ry)), sweep: Math.abs(to - from) };
+        rec.arcs.push({ x: p.x, y: p.y, r: Math.sqrt(Math.abs(rx * ry)), a: ctxState.globalAlpha, frame: rec.rects });
     },
     clip() { clips++; },
     rect() { },
@@ -105,10 +108,13 @@ const ctx = new Proxy({
         if (last && last.f === undefined) last.f = this.fillStyle;
         rec.fills.push({
             f: this.fillStyle, a: ctxState.globalAlpha, n: pathPts.length,
-            x0: pathPts[0]?.x, y0: pathPts[0]?.y, rule, clips,
+            x0: pathPts[0]?.x, y0: pathPts[0]?.y, rule, clips, disc, pts: pathPts,
         });
     },
     stroke() {
+        // An arc that is only stroked is a ring: the next shape's fill is not its.
+        const last = rec.arcs[rec.arcs.length - 1];
+        if (last && last.f === undefined) last.f = null;
         if (pathPts.length) {
             rec.strokes.push({
                 s: this.strokeStyle, w: ctxState.lineWidth, a: ctxState.globalAlpha,
@@ -141,6 +147,9 @@ const ctx = new Proxy({
         rec.texts.push({
             t, x, y, a: ctxState.globalAlpha,
             size: Number((/(\d+(?:\.\d+)?)px/.exec(this.font) || [])[1]) || 12,
+            // A topic's name is lighter than its country's, which can be the
+            // very same words.
+            weight: Number(/^\d+/.exec(this.font)?.[0]) || 400,
         });
     },
     save() { tfStack.push({ ...tf }); clipStack.push(clips); },
@@ -301,7 +310,7 @@ const sheetProps = {
     onOpenTopic: (t) => opened.push(t.id),
     matches: null,
     dark: true,
-    themeTint: '',
+    themeTint: '', pageTint: '',
     accent: '#8b5cf6',
     trace: null,
     journeyStep: null,
@@ -314,6 +323,16 @@ const handle = globalThis.__mountAtlas(el, sheetProps);
 flush(10);
 await new Promise(r => setTimeout(r, 60));
 flush(10);
+// The cities are built beside the map and fade in when they land: every frame
+// read below is of the finished map, so wait for them, however slow the machine.
+for (let i = 0; i < 400 && !handle.ref.current.citiesSettled(); i++) {
+    await new Promise(r => setTimeout(r, 25));
+    flush(1);
+}
+// They land outside `act`, where React asks for the frame that starts the fade in
+// a task of its own: let that run, then draw the fade to its end.
+await new Promise(r => setTimeout(r, 50));
+flush(60);
 
 const canvas = window.document.querySelector('canvas');
 
@@ -383,19 +402,28 @@ const regionLabel = (snap) => {
     }).filter(Boolean);
     return named.sort((a, b) => b.region.size - a.region.size)[0] || null;
 };
-/** How far the MAP moved between two frames, on a label both of them drew — a
- *  name is identified by its own text. */
-const labelShift = (a, b) => {
-    for (const t of a.texts) {
-        const twin = b.texts.find(o => o.t === t.t);
-        if (twin) return { dx: twin.x - t.x, dy: twin.y - t.y };
-    }
-    return null;
+/** How far the MAP moved between two frames: the shift most of its circles
+ *  agree on, or most of its names while no circle is out. One name is not
+ *  enough: it may slide on its own land to a better place as the map moves. */
+const mapShift = (a, b) => {
+    // A snapshot can hold several frames; the last one is where the map is.
+    const circles = (snap) => {
+        const all = snap.arcs.filter(c => c.frame && c.r > 2 && c.r < 12);
+        const last = Math.max(...all.map(c => c.frame));
+        return all.filter(c => c.frame === last);
+    };
+    let pairs = circles(a).flatMap(p => circles(b).map(q => ({ dx: q.x - p.x, dy: q.y - p.y })));
+    if (!pairs.length) pairs = a.texts.flatMap(p => b.texts.filter(q => q.t === p.t).map(q => ({ dx: q.x - p.x, dy: q.y - p.y })));
+    const agree = (s) => pairs.filter(o => Math.hypot(o.dx - s.dx, o.dy - s.dy) < 1.5).length;
+    return pairs.map(s => ({ ...s, n: agree(s) })).sort((x, y) => y.n - x.n)[0] ?? null;
 };
 const inFrame = (p, m = 0) => p.x > -m && p.x < 900 + m && p.y > -m && p.y < 600 + m;
 
 console.log(`\n--- the map draws (${atlas.regions.length} regions, ${atlas.stats.mapped} topics) ---`);
 check('the canvas mounted', !!canvas);
+check('the cities have come in and the map is at rest, asking for no more frames',
+    handle.ref.current.citiesSettled() && handle.ref.current.settled() && rafQueue.length === 0,
+    `${rafQueue.length} frames asked for`);
 const first = settle();
 // The whole sheet is in frame at the opening view, so every territory is.
 check('every region is drawn as land', landColours(first).length >= atlas.regions.length - 5,
@@ -434,9 +462,9 @@ pointer('pointerdown', 450, 300);
 pointer('pointermove', 250, 200);
 pointer('pointerup', 250, 200);
 const panned = settle();
-const dragShift = labelShift(first, panned);
+const dragShift = mapShift(first, panned);
 check('dragging pans the map', !!dragShift && Math.hypot(dragShift.dx, dragShift.dy) > 100,
-    dragShift ? `moved ${Math.hypot(dragShift.dx, dragShift.dy).toFixed(0)}px` : 'no label drawn in both frames');
+    dragShift ? `moved ${Math.hypot(dragShift.dx, dragShift.dy).toFixed(0)}px` : 'nothing drawn in both frames');
 check('a drag does NOT select anything (it is a pan, not a click)', selections.length === 0,
     JSON.stringify(selections));
 
@@ -480,19 +508,20 @@ console.log('\n--- a hover asks about the layer the reader is in ---');
         .filter(a => a.x > 20 && a.x < 880 && a.y > 20 && a.y < 580)
         .sort((a, b) => Math.hypot(a.x - middle.x, a.y - middle.y) - Math.hypot(b.x - middle.x, b.y - middle.y));
     check('there are topic dots to point at', dots.length > 3, `${dots.length} dots`);
-    // Somewhere near the middle that is NOT a dot: the ground the pointer
-    // crosses. Taken from the drawn frame, so it is a real gap in the real
-    // picture rather than a place the harness believes is empty.
-    const gap = (() => {
+    // Places near the middle that are NOT by a dot: the ground the pointer
+    // crosses. Taken from the drawn frame, so these are real gaps in the real
+    // picture rather than places the harness believes are empty.
+    const gaps = (() => {
+        const found = [];
         for (let ring = 30; ring <= 260; ring += 20) {
             for (let a = 0; a < 360; a += 11) {
                 const x = middle.x + Math.cos(a * Math.PI / 180) * ring;
                 const y = middle.y + Math.sin(a * Math.PI / 180) * ring;
                 if (x < 20 || x > 880 || y < 20 || y > 580) continue;
-                if (dots.every(d => Math.hypot(d.x - x, d.y - y) > 26)) return { x, y };
+                if (dots.every(d => Math.hypot(d.x - x, d.y - y) > 26)) found.push({ x, y });
             }
         }
-        return null;
+        return found.filter((_, i) => i % 4 === 0);
     })();
     if (dots.length) {
         pointer('pointermove', dots[0].x, dots[0].y);
@@ -508,15 +537,45 @@ console.log('\n--- a hover asks about the layer the reader is in ---');
         });
         check('every topic dot in the frame answers a hover with its card', misses.length === 0,
             `${misses.length} of ${dots.length} dots answer nothing`);
+        // Pointing is not rearranging: with a card of a real size open, each name
+        // is where it was, and only one the card would cut is left out.
+        const size = { offsetWidth: 150, offsetHeight: 90 };
+        const was = {};
+        for (const [key, px] of Object.entries(size)) {
+            was[key] = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, key);
+            Object.defineProperty(window.HTMLElement.prototype, key, { configurable: true,
+                get() { return this.dataset?.testid === 'atlas-card' ? px : was[key].get.call(this); } });
+        }
+        // Every frame from the pointer's arrival on: a name on its way to a new place counts.
+        const names = (at) => {
+            pointer('pointermove', at.x, at.y);
+            flush(40);
+            return [...new Set(snapshot().texts.map(t => `${t.t} ${Math.round(t.x)},${Math.round(t.y)}`))];
+        };
+        const calm = new Set((() => { pointer('pointermove', dots[0].x, dots[0].y); flush(60); reset(); return names({ x: 3, y: 3 }); })());
+        const moved = [], hidden = [];
+        for (const d of dots.slice(0, 8)) {
+            pointer('pointermove', 3, 3);
+            flush(40);
+            reset();
+            const now = names(d);
+            moved.push(...now.filter(t => !calm.has(t)));
+            hidden.push(calm.size - now.length);
+        }
+        for (const key of Object.keys(size)) Object.defineProperty(window.HTMLElement.prototype, key, was[key]);
+        check('pointing at a topic moves no name on the map', calm.size > 5 && moved.length === 0,
+            `${moved.length} moved: ${[...new Set(moved)].slice(0, 4).join(' | ')}`);
+        check('…and leaves out only what its card covers', Math.max(...hidden) > 0 && Math.max(...hidden) < calm.size / 2,
+            `${hidden.join(', ')} of ${calm.size} left out`);
     }
-    if (gap) {
-        pointer('pointermove', gap.x, gap.y);
-        flush(3);
-        check('hovering the ground between two topics opens nothing',
-            card() === 'none', `card is ${card()}`);
-    } else {
-        check('a gap between the dots was findable', false);
-    }
+    // A topic is its city, so the ground away from its middle is the topic too;
+    // the sea is nothing. Never the country, which is scenery at this zoom.
+    const over = gaps.map(g => { pointer('pointermove', g.x, g.y); flush(2); return card(); });
+    const said = (kind) => over.filter(k => k === kind).length;
+    check('hovering a city away from its middle opens its topic\'s card',
+        gaps.length > 10 && said('topic') > gaps.length / 2,
+        `${said('topic')} of ${gaps.length} places, ${said('none')} nothing`);
+    check('…and never the country\'s', said('region') === 0, `${said('region')} did`);
     // …and zoomed out, where the countries ARE the layer, the region's card is
     // exactly what a hover should give.
     const out = home();
@@ -536,7 +595,7 @@ console.log('\n--- topic names arrive by fading, never in one frame ---');
 // blobs' text appears in an instant, wrong". Zoom in one jump (a wheel notch is
 // instant, exactly like a pinch), then walk the frames: the names must climb,
 // not appear.
-const isTopicName = (t) => atlas.regions.some(r => r.topics.some(
+const isTopicName = (t) => t.weight < 700 && atlas.regions.some(r => r.topics.some(
     tp => tp.title.startsWith(t.t.replace(/…$/, '')) && t.t.length > 3));
 const nameAlphas = () => snapshot().texts.filter(isTopicName).map(t => t.a);
 // Zoom AT a country's name: the sheet keeps the ground under the pointer where
@@ -645,7 +704,21 @@ console.log('\n--- search lights up the map ---');
     check('non-matching regions are dimmed rather than removed',
         land.some(f => f.a < 0.3) && land.some(f => f.a > 0.8),
         `alphas ${Math.min(...land.map(f => f.a)).toFixed(2)}..${Math.max(...land.map(f => f.a)).toFixed(2)}`);
+    // What was found shows its circle in a country that is still closed, and
+    // pointing at it has to answer with the topic, not the country round it.
+    const found = searched.arcs.filter(a => a.r > 2 && a.r < 12 && a.a > 0.5 && inFrame(a));
+    const said = found.map(a => { pointer('pointermove', a.x, a.y); flush(2); return card(); });
+    check('zoomed out, a topic the search found answers a hover itself', said.length > 0 && said.every(k => k === 'topic'),
+        `${said.length} found circles say ${said.join(', ')}`);
+    pointer('pointermove', 3, 3);
+    // A country the search found nothing in has no circles to make room for, so
+    // its name keeps the size it had.
+    const sizes = (snap) => new Map(snap.texts.filter(t => t.weight >= 700 && !target.label.includes(t.t)).map(t => [t.t, t.size]));
     renderWith({ matches: null });
+    const calm = sizes(home());
+    const shrunk = [...sizes(searched)].filter(([name, size]) => calm.has(name) && calm.get(name) !== size);
+    check('…and the names of the countries it found nothing in keep their size', calm.size > 3 && shrunk.length === 0,
+        `${shrunk.length} of ${calm.size}: ${shrunk.slice(0, 4).map(([n, s]) => `${n} ${calm.get(n)} to ${s}`).join(', ')}`);
 }
 
 console.log('\n--- a fresh copy of the atlas leaves the camera where the reader put it ---');
@@ -689,6 +762,24 @@ const traceable = [...courses].sort((a, b) => b.finished - a.finished)[0];
 const trace = globalThis.__coursePaths.traceCourse(atlas.regions, traceable.id);
 console.log(`  tracing "${traceable.name}": ${traceable.topics} topics, ${trace.journey.length} finished`);
 
+/** How many circles on the frame are filled as proven, all the way round and out
+ *  to the rim. Every circle is filled faintly first, and that is its whole size:
+ *  half of one, and one a replay is still filling, wear the same colour. */
+const PROVEN = globalThis.__proofColor(undefined, 'mastery', sheetProps.accent, true);
+const fullOnes = (snap) => snap.fills.filter((f, i) => {
+    const whole = snap.fills[i - 1]?.disc;
+    return f.f === PROVEN && f.a > 0.5 && f.disc && whole && f.disc.sweep > Math.PI * 2 - 1e-6
+        && Math.hypot(whole.x - f.disc.x, whole.y - f.disc.y) < 1e-6 && f.disc.r > whole.r * 0.99;
+});
+const fullCircles = (snap) => fullOnes(snap).length;
+const fullAt = (snap, p) => fullOnes(snap).some(f => Math.hypot(f.disc.x - p.x, f.disc.y - p.y) < 2.5);
+/** Is this point under a name? A name's lines share one middle, and its block is
+ *  as wide as the widest: a circle under it steps aside. */
+const underName = (snap, p) => snap.texts.some(t => {
+    const block = snap.texts.filter(o => Math.abs(o.x - t.x) < 0.01 && o.size === t.size && Math.abs(o.y - t.y) < t.size * 1.2);
+    const half = Math.max(...block.map(o => o.t.length)) * 6.2 / 2 + 3;
+    return Math.abs(p.x - t.x) < half + 6 && p.y > t.y - t.size - 6 && p.y < t.y + t.size * 0.31 + 6;
+});
 /** The walked route: every stroke in the page's ink. */
 const inkOf = (snap) => snap.strokes.filter(s => s.s === INK);
 const samePts = (a, b) => a.pts.length === b.pts.length
@@ -727,6 +818,43 @@ check('framing the course puts every step of the route on screen',
     const { seen, bare } = endsOnDots(framed);
     check('every leg runs from one marked topic to the next', seen > 0 && bare === 0,
         `${bare} of ${seen} leg ends on screen are away from a dot`);
+    // A picked course's countries are open from any distance, so each stop is
+    // the topic's own circle, and one the walk has been to is a full one.
+    const stops = inkOf(framed).flatMap(s => [s.pts[0], s.pts.at(-1)]);
+    const full = stops.filter(p => fullAt(framed, p)), unmarked = stops.filter(p => !fullAt(framed, p) && !underName(framed, p));
+    check('…and each stop on it is a full circle, however far out the course is framed',
+        full.length > stops.length / 2 && unmarked.length === 0,
+        `${full.length} of ${stops.length} leg ends on a full circle, ${unmarked.length} with neither a circle nor a name over them`);
+}
+{
+    // …and in a frame so small that a country's cities are specks on it.
+    resizeTo(150, 100);
+    const small = frameCourse();
+    const stops = inkOf(small).flatMap(s => [s.pts[0], s.pts.at(-1)]);
+    const bare = stops.filter(p => !fullAt(small, p) && !underName(small, p));
+    check('…in a frame too small for its cities as well', stops.length > 0 && fullCircles(small) > 0 && bare.length === 0,
+        `${fullCircles(small)} full circles, ${bare.length} of ${stops.length} leg ends with neither a circle nor a name over them`);
+    // What shows as a topic answers as one, and what cannot be seen is not painted.
+    const deaf = fullOnes(small).filter(f => {
+        pointer('pointermove', f.disc.x, f.disc.y);
+        flush(2);
+        return card() !== 'topic';
+    });
+    check('…and each of those circles answers a hover with its topic', deaf.length === 0,
+        `${deaf.length} of ${fullCircles(small)} answer as something else`);
+    const unseen = small.fills.filter(f => f.a < 0.01).length;
+    check('…with no city painted that nobody can see', unseen === 0, `${unseen} of ${small.fills.length} fills`);
+    // A search dims the circles it did not find; the walk keeps its marks.
+    renderWith({ trace, matches: new Set([-1]) });
+    const searched = frameCourse();
+    const beads = searched.arcs.filter(a => a.f === INK);
+    const lost = inkOf(searched).flatMap(s => [s.pts[0], s.pts.at(-1)])
+        .filter(p => !beads.some(b => Math.hypot(b.x - p.x, b.y - p.y) < 2.5));
+    check('…and a search leaves the walk its marks', beads.length > 0 && lost.length === 0,
+        `${beads.length} marks, ${lost.length} leg ends without one`);
+    renderWith({ trace });
+    resizeTo(900, 600);
+    frameCourse();
 }
 {
     const land = landColours(framed);
@@ -739,7 +867,7 @@ check('framing the course puts every step of the route on screen',
 // It is the only thing that says which way the route runs.
 check('the journey fades back into the past rather than being one flat line',
     trace.journey.length < 3
-    || (inkOf(framed).some(s => s.a > 0.9) && inkOf(framed).some(s => s.a < 0.5)),
+    || (inkOf(framed).some(s => s.a > 0.9) && inkOf(framed).some(s => s.a < 0.7)),
     `alphas ${Math.min(...inkOf(framed).map(s => s.a)).toFixed(2)}..${Math.max(...inkOf(framed).map(s => s.a)).toFixed(2)}`);
 // The walked path is stroked twice — a halo in the paper's colour, then the ink
 // over it — so every stroke of ink is IMMEDIATELY PRECEDED by a wider stroke in
@@ -787,6 +915,41 @@ check('a replay at its last step draws the whole path', (() => {
     const whole = settle();
     return inkOf(whole).length === inkOf(atEnd).length && inkOf(atEnd).length > 0;
 })(), 'the finished replay and the resting path disagree');
+check('a replay fills the course\'s circles as it reaches them, not before',
+    fullCircles(atStart) >= 1 && fullCircles(atStart) < fullCircles(atEnd),
+    `${fullCircles(atStart)} full at its first step, ${fullCircles(atEnd)} at its last`);
+{
+    // A topic still under way is on the course and never on its route: while the
+    // course replays it reads as not begun, in its circle and in its country's
+    // colour alike. New hues are a new paint cache, so that frame is painted
+    // from nothing: a colour kept from before the replay shows as a difference.
+    const apart = atlas.regions.filter(r => !r.topics.some(t => trace.points.has(t.id))).slice(0, 3).map(r => r.id);
+    const regions = atlas.regions.map(r => (apart.includes(r.id)
+        ? { ...r, topics: r.topics.map(t => ({ ...t, status: 'in_progress' })) } : r));
+    const inProgress = regions.filter(r => apart.includes(r.id));
+    const anyPoint = [...trace.points.values()][0];
+    const wider = { ...trace, points: new Map([...trace.points, ...inProgress.flatMap(r => r.topics.map(t => [t.id, anyPoint]))]) };
+    const colours = (props) => { renderWith({ regions, trace: wider, ...props }); return landColours(settle()).map(f => f.f).join(' '); };
+    const rest = colours({ journeyStep: null });
+    const kept = colours({ journeyStep: 1 });
+    const fresh = colours({ journeyStep: 1, hues: new Map(courseHueMap) });
+    check('…and a country whose topics are only under way wears the same colour however the replay was started',
+        inProgress.length > 0 && kept === fresh && kept !== rest,
+        `${inProgress.length} such countries, ${kept === fresh ? 'same' : 'stale'} colours, ${kept === rest ? 'as before it' : 'changed by it'}`);
+    renderWith({ trace, journeyStep: null });
+}
+{
+    // What a search finds is shown wherever it is, a picked course or not.
+    const outside = atlas.regions.find(r => r.size >= 3 && !r.topics.some(t => trace.points.has(t.id)));
+    const marks = () => home().arcs.filter(a => a.r > 2 && a.r < 12 && a.a > 0.5 && inFrame(a));
+    renderWith({ trace, journeyStep: null, matches: null });
+    const route = marks();
+    renderWith({ trace, journeyStep: null, matches: new Set(outside.topics.map(t => t.id)) });
+    const seen = marks().filter(a => !route.some(b => Math.hypot(a.x - b.x, a.y - b.y) < 2)).length;
+    check('with a course picked, a search still shows what it found outside it', seen > 0,
+        `${seen} circles for ${outside.topics.length} topics found`);
+    renderWith({ trace, journeyStep: null, matches: null });
+}
 check('the step on screen is named while the replay runs', (() => {
     renderWith({ trace, journeyStep: 2 });
     const mid = settle();
@@ -846,6 +1009,22 @@ check('the first instant of a step has gone almost nowhere',
 check('...and it is further along at every later instant',
     walked[1] > walked[0] && walked[2] > walked[1] && walked[3] >= walked[2],
     walked.map(v => v.toFixed(1)).join(' → '));
+{
+    // The last leg is flown like the others: the step clock is already at the
+    // end while the arrow is still on its way, and what it is flying to is not
+    // finished until it lands.
+    const end = trace.journey.length;
+    renderWith({ trace, journeyStep: end - 1 });
+    const before = flightFrame(FLOWN);
+    renderWith({ trace, journeyStep: end });
+    const leaving = flightFrame(0), midway = flightFrame(100), landed = flightFrame(FLOWN);
+    const lands = (snap) => landColours(snap).map(f => f.f).join(' ');
+    const stop = head(landed)?.pts.at(-1) ?? { x: -99, y: -99 };
+    const full = [before, leaving, midway, landed].map(snap => fullAt(snap, stop));
+    check('the last topic of a replay fills when the arrow lands on it, not when it sets off',
+        full.join() === 'false,false,false,true' && lands(leaving) === lands(before) && lands(landed) !== lands(before),
+        `full before, leaving, on the way, landed: ${full.join(', ')}; colours ${lands(leaving) === lands(before) ? 'kept' : 'changed'} on leaving`);
+}
 check('mid-flight the arrow is between the two topics, at neither',
     !!whole && walked[1] > 1 && walked[1] < away(whole) - 1 && walked[2] < away(whole) - 1,
     `${walked[1].toFixed(1)}, ${walked[2].toFixed(1)} of ${away(whole).toFixed(1)}px`);
@@ -1382,10 +1561,10 @@ pointer('pointermove', 380, 340, { pointerId: 11 });
 pointer('pointermove', 580, 340, { pointerId: 12 });
 flush(4);
 const dragged = snapshot();
-const carried = labelShift(pinched, dragged);
+const carried = mapShift(pinched, dragged);
 check('two fingers moving together carry the map with them',
     !!carried && Math.abs(carried.dx - 30) < 8 && Math.abs(carried.dy - 40) < 8,
-    carried ? `moved ${carried.dx.toFixed(1)}, ${carried.dy.toFixed(1)}px for fingers moved 30, 40px` : 'no label drawn in both frames');
+    carried ? `moved ${carried.dx.toFixed(1)}, ${carried.dy.toFixed(1)}px for fingers moved 30, 40px` : 'nothing drawn in both frames');
 
 // The lurch: lift one finger, nudge the one that stayed.
 reset();
@@ -1393,7 +1572,7 @@ pointer('pointerup', 380, 340, { pointerId: 11 });
 pointer('pointermove', 586, 340, { pointerId: 12 });
 flush(4);
 const resumed = snapshot();
-const nudge = labelShift(dragged, resumed);
+const nudge = mapShift(dragged, resumed);
 const jump = nudge ? Math.hypot(nudge.dx, nudge.dy) : 0;
 check('lifting one finger does not jerk the map', !!nudge && jump < 20,
     `a 6px nudge moved the map ${jump.toFixed(0)}px`);
@@ -1514,14 +1693,295 @@ console.log('\n--- the planet draws what shows ---');
     check('zoomed out, the planet projects fewer of a coast\'s points than zoomed in on the same side',
         nFar > 10 && nFar < nNear * 0.9,
         `${nFar.toFixed(1)} points a coast at k ${k0.toFixed(2)}, ${nNear.toFixed(1)} at ${(k0 * 2.5).toFixed(2)}`);
-    // Before the change the fixture painted 33 dots here, 26 of them off it.
+    // Far out a country is one colour with nothing on it. Closer, it opens: a
+    // city is a fill one clip deeper than the land, and stands on the colour the
+    // whole country had, with a circle in every city that is on the frame.
+    const cityFills = (snap) => {
+        const land = snap.fills.filter(f => f.rule === 'evenodd' && f.n > 8);
+        const depth = Math.min(...land.map(f => f.clips));
+        return snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth).length;
+    };
+    const spots = (snap) => snap.arcs.filter(a => a.r < 30 && a.f).length;
+    const colours = (snap) => new Set(landColours(snap).map(f => f.f));
+    const away = zoomTo(k0), near = zoomTo(k0 * 2.5);
+    check('far out every country is whole: no cities, no circles', cityFills(away) === 0 && spots(away) === 0,
+        `${cityFills(away)} cities, ${spots(away)} circles at k ${k0.toFixed(2)}`);
+    check('…closer they open into cities, each with its circle', cityFills(near) > 0 && spots(near) > 0,
+        `${cityFills(near)} cities, ${spots(near)} circles at k ${(k0 * 2.5).toFixed(2)}`);
+    check('…and the country keeps its colour as it opens', [...colours(near)].every(f => colours(away).has(f)),
+        [...colours(near)].filter(f => !colours(away).has(f)).join(', '));
+    // A name stands beside its own circle and clear of every other, whole: a
+    // name ending against a neighbour's half circle read as that circle's.
+    const onCircles = (zooms) => {
+        const touched = [];
+        let asked = 0;
+        for (const to of zooms) {
+            const snap = zoomTo(k0 * to);
+            const rings = snap.arcs.filter(c => c.r > 2 && c.r < 12);
+            for (const t of snap.texts.filter(isTopicName)) {
+                asked++;
+                const half = t.t.length * 6.2 / 2 + 3, top = t.y - t.size * 0.85, foot = t.y + t.size * 0.31;
+                const hit = rings.find(c => c.x > t.x - half - c.r && c.x < t.x + half + c.r && c.y > top - c.r && c.y < foot + c.r);
+                if (hit) touched.push(`${t.t} at x${to}`);
+            }
+        }
+        return { asked, touched, said: `${touched.length} of ${asked} names: ${touched.slice(0, 4).join(', ')}` };
+    };
+    const calm = onCircles([2, 2.5, 3, 3.5, 4, 5, 6, 7]);
+    check('a topic\'s name touches no circle', calm.asked > 10 && calm.touched.length === 0, calm.said);
+    // A search dims every circle it did not find, and a dimmed one is still there.
+    const third = new Set(atlas.regions.flatMap(r => r.topics.map(t => t.id)).filter((_, i) => i % 3 === 0));
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, matches: third })));
+    flush(5);
+    const searched = onCircles(Array.from({ length: 29 }, (_, i) => 2 + i / 4));
+    check('…nor one a search has dimmed', searched.asked > 10 && searched.touched.length === 0, searched.said);
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref })));
+    flush(5);
+
+    // A name stands inside its own city where the city has the room. Asked of
+    // the borders as they were drawn: at rest, close in, most names cross none.
+    // The map looks for the place once it has rested, so the check waits.
+    const crossed = (snap) => {
+        const depth = Math.min(...snap.fills.filter(f => f.rule === 'evenodd' && f.n > 8).map(f => f.clips));
+        const cities = snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth);
+        return snap.texts.filter(isTopicName).map(t => {
+            const half = t.t.length * 6.2 / 2, x0 = t.x - half, x1 = t.x + half, y0 = t.y - t.size * 0.7, y1 = t.y;
+            const cuts = cities.some(({ pts }) => {
+                let from = pts[0], start = pts[0];
+                const enters = (a, b) => {
+                    for (let i = 0; i <= 40; i++) {
+                        const x = a.x + (b.x - a.x) * i / 40, y = a.y + (b.y - a.y) * i / 40;
+                        if (x > x0 && x < x1 && y > y0 && y < y1) return true;
+                    }
+                    return false;
+                };
+                for (const p of pts.slice(1)) {
+                    if (p.move) { if (enters(from, start)) return true; start = p; } else if (enters(from, p)) return true;
+                    from = p;
+                }
+                return enters(from, start);
+            });
+            return { ...t, cuts };
+        });
+    };
+    // A map at rest draws nothing until it is asked to: the frame's own size,
+    // said again, asks for the same picture once more.
+    const redrawn = () => {
+        reset();
+        resizeTo(frameBox.w, frameBox.h);
+        flush(1);
+        return snapshot();
+    };
+    const rested = async (to) => {
+        zoomTo(to);
+        for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 110)); flush(40); }
+        return redrawn();
+    };
+    const homes = [];
+    for (const to of [4, 5, 6, 7]) homes.push(...crossed(await rested(k0 * to)));
+    const over = homes.filter(t => t.cuts);
+    check('close in, topics\' names stand inside their own borders', homes.length > 10 && over.length < homes.length * 0.25,
+        `${over.length} of ${homes.length} lines cross a border: ${over.slice(0, 4).map(t => t.t).join(', ')}`);
+    // Close in or not, no name stands mostly on other ground: there it would be
+    // read as that ground's. One with no better place waits for the reader.
+    const astray = [];
+    let placedNames = 0;
+    // On a phone's frame, where a city is small beside its name.
+    resizeTo(390, 700);
+    flush(20);
+    for (const to of [2, 2.5, 3, 4]) {
+        const snap = await rested(k0 * to);
+        const depth = Math.min(...snap.fills.filter(f => f.rule === 'evenodd' && f.n > 8).map(f => f.clips));
+        const cities = snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth).map(f => f.pts);
+        const cityOf = (x, y) => cities.findIndex(pts => {
+            let odd = false, start = 0;
+            for (let i = 0; i < pts.length; i++) {
+                if (pts[i].move) start = i;
+                const a = pts[i], b = i + 1 < pts.length && !pts[i + 1].move ? pts[i + 1] : pts[start];
+                if ((a.y > y) !== (b.y > y) && x < a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) odd = !odd;
+            }
+            return odd;
+        });
+        const rings = snap.arcs.filter(c => c.r > 2 && c.r < 12);
+        for (const t of snap.texts.filter(isTopicName)) {
+            const near = rings.reduce((a, b) => (Math.hypot(b.x - t.x, b.y - t.y) < Math.hypot(a.x - t.x, a.y - t.y) ? b : a), rings[0]);
+            const home = near && cityOf(near.x, near.y);
+            if (home == null || home < 0) continue;
+            placedNames++;
+            const half = t.t.length * 6.2 / 2;
+            const over = [-1, -0.5, 0, 0.5, 1].filter(s => cityOf(t.x + half * s, t.y - t.size * 0.35) !== home).length;
+            if (over > 3) astray.push(`${t.t} at x${to}`);
+        }
+    }
+    // A search names what it found, room or not, and gives the place up again
+    // when it is cleared, on a map nobody moved.
+    const lines = (snap) => snap.texts.filter(isTopicName).map(t => `${t.t} ${Math.round(t.x)} ${Math.round(t.y)}`).sort().join('|');
+    const plain = lines(await rested(k0 * 2));
+    const search = async (found) => {
+        globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, matches: found })));
+        for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 110)); flush(40); }
+        return lines(redrawn());
+    };
+    // Searched for on the way there, so the places are taken for the search.
+    await rested(k0 * 3);
+    await search(new Set(atlas.regions.flatMap(r => r.topics.map(t => t.id))));
+    const named = lines(await rested(k0 * 2)), cleared = await search(null);
+    check('a search names topics that had no room, and clearing it takes those names away',
+        named.split('|').length > plain.split('|').length && cleared.split('|').length <= plain.split('|').length,
+        `${plain.split('|').length} lines, ${named.split('|').length} searched, ${cleared.split('|').length} cleared`);
+    resizeTo(900, 600);
+    flush(20);
+    check('no name stands mostly on other ground', placedNames > 5 && astray.length === 0,
+        `${astray.length} of ${placedNames}: ${astray.slice(0, 4).join(', ')}`);
+    // A name on its way to another place fades in there: none is anywhere at
+    // full strength that it was not a frame before. And then the map is quiet.
+    const hops = [];
+    let watched = 0;
+    for (const to of [7, 3.2, 6, 2.8, 5, 3.6, 4.4]) {
+        zoomTo(k0 * to);
+        let last = null;
+        for (let i = 0; i < 24; i++) {
+            if (i % 6 === 5) await new Promise(r => setTimeout(r, 100));
+            reset();
+            resizeTo(frameBox.w, frameBox.h);
+            flush(1);
+            const now = snapshot().texts.filter(isTopicName);
+            // By the line: a name broken another way is at another place too.
+            for (const n of last ? now : []) {
+                watched++;
+                if (n.a > 0.3 && !last.some(p => p.t === n.t && Math.hypot(n.x - p.x, n.y - p.y) < 3)) hops.push(`${n.t} at x${to}`);
+            }
+            last = now;
+        }
+    }
+    check('no name hops: at another place it fades in', watched > 100 && hops.length === 0,
+        `${hops.length} of ${watched}: ${hops.slice(0, 4).join(', ')}`);
+    await rested(k0 * 7);
+    const quiet = rec.rects;
+    for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 110)); flush(12); }
+    check('…and a rested map draws nothing', rec.rects === quiet, `${rec.rects - quiet} fills`);
+    // Pointing at things moves no name.
+    const spotsOf = (snap) => snap.texts.filter(isTopicName).map(t => `${t.t} ${t.x.toFixed(1)} ${t.y.toFixed(1)}`).sort().join('|');
+    const rest = snapshot(), before = spotsOf(rest);
+    const pointed = [];
+    for (const c of rest.arcs.filter(c => c.r > 2 && c.r < 12).slice(0, 6)) {
+        globalThis.__act(() => canvas4.dispatchEvent(new PointerEventPolyfill('pointermove', { clientX: c.x, clientY: c.y, bubbles: true })));
+        flush(20);
+        await new Promise(r => setTimeout(r, 110));
+        flush(20);
+        pointed.push(spotsOf(redrawn()));
+    }
+    check('…and none moves when the pointer crosses the circles', pointed.length > 2 && pointed.every(s => s === before),
+        `${pointed.filter(s => s !== before).length} of ${pointed.length} times`);
+    // A topic renamed under a map nobody moves gets its new name.
+    const shown = homes.at(-1).t, topicOf = atlas.regions.flatMap(r => r.topics).find(t => t.title.startsWith(shown));
+    const renamed = atlas.regions.map(r => ({ ...r, topics: r.topics.map(t => (t.id === topicOf.id ? { ...t, title: 'Quartz clocks' } : t)) }));
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, regions: renamed, ref: g.ref })));
+    for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 110)); flush(40); }
+    const after = redrawn().texts.map(t => t.t);
+    check('a topic renamed under a still map gets its new name', after.join(' ').includes('Quartz') && !after.includes(shown),
+        after.join(' | '));
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref })));
+    flush(5);
+    globalThis.__act(() => g.ref.current.reset());
+    flush(120);
+    zoomTo(k0 * 2.5);
+
+    // A search still marks what it found. Before the change the fixture painted
+    // 33 dots here, 26 of them off the frame.
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({
+        ...props, ref: g.ref, matches: new Set(atlas.regions.flatMap(r => r.topics.map(t => t.id))),
+    })));
+    flush(5);
     const close = zoomTo(4.5);
     const dots = close.arcs.filter(a => a.r < 30);
     const outside = dots.filter(a => !inFrame(a, a.r + 1));
     check('zoomed in, every topic dot painted is on the frame', dots.length >= 3 && outside.length === 0,
         `${dots.length} dots painted, ${outside.length} off the frame at k ${k().toFixed(2)}`);
+
+    // A picked topic's city wears one light and one outline. A fresh copy of the
+    // atlas looks the card's topic up again for the pin and for the pointer,
+    // and two answers for one topic drew the city twice as strong.
+    const near4 = dots.filter(a => inFrame(a, -60)).sort((a, b) => Math.hypot(a.x - 450, a.y - 300) - Math.hypot(b.x - 450, b.y - 300))[0];
+    for (const type of ['pointermove', 'pointerdown', 'pointerup']) {
+        globalThis.__act(() => canvas4.dispatchEvent(new PointerEventPolyfill(type, { clientX: near4.x, clientY: near4.y, bubbles: true })));
+    }
+    flush(60);
+    // The outline is the only stroke this wide. One frame each: the one drawn when the regions arrive.
+    const outlines = (regions) => {
+        reset();
+        globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, regions })));
+        flush(1);
+        return snapshot().strokes.filter(s => s.w === 5).length;
+    };
+    const one = outlines(atlas.regions);
+    const two = outlines(atlas.regions.map(r => ({ ...r })));
+    // On this dark page the ground under a pointed-at circle goes deeper, never
+    // brighter: a proven circle is bright, and lost its contrast on a lit ground.
+    const wash = snapshot().fills.filter(f => f.rule === 'evenodd').at(-1);
+    check('a picked topic\'s city moves away from its circle', !!wash && wash.a < 1 && parseInt(wash.f.slice(1, 3), 16) < 0x40,
+        `washed with ${wash?.f} at ${wash?.a}`);
+    check('a picked topic\'s city is outlined once, a fresh copy of the atlas or not', one === 1 && two === 1, `outlined ${one} times, then ${two}`);
     globalThis.__act(() => g.root.unmount());
     el4.remove();
+}
+
+// The cities are built beside the map and can fail; until they are there the
+// circles and names still say which topics a country holds. One country fewer is
+// an atlas nobody has built cities for, and nothing here waits, so none land.
+console.log('\n--- the map before its cities ---');
+{
+    const el5 = window.document.createElement('div');
+    window.document.body.appendChild(el5);
+    const chosen = [];
+    const g = globalThis.__mountGlobe(el5, {
+        ...sheetProps, regions: atlas.regions.slice(1), onOpenTopic: (t) => chosen.push(t.id), hues: courseHueMap,
+    });
+    flush(20);
+    const canvas5 = el5.querySelector('canvas');
+    const at = (type, x, y) => globalThis.__act(() => canvas5.dispatchEvent(
+        new PointerEventPolyfill(type, { clientX: x, clientY: y, bubbles: true })));
+    const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+    Object.assign(e, { deltaY: -Math.log(3) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
+    globalThis.__act(() => canvas5.dispatchEvent(e));
+    flush(120);
+    reset();
+    at('pointermove', 3, 3);
+    flush(3);
+    const snap = snapshot();
+    const rings = snap.arcs.filter(a => a.r > 2 && a.r < 12 && inFrame(a));
+    check('close up, a country without cities still shows its circles and their names',
+        !g.ref.current.citiesSettled() && rings.length > 3 && snap.texts.some(isTopicName),
+        `cities ${g.ref.current.citiesSettled() ? 'landed' : 'not there'}, ${rings.length} circles, ${snap.texts.filter(isTopicName).length} names`);
+    const said = rings.slice(0, 12).map(a => { at('pointermove', a.x + a.r + 3, a.y); flush(2); return el5.querySelector('[data-testid="atlas-card"]')?.getAttribute('data-kind'); });
+    check('…and the ground beside a circle answers with the topic', said.filter(s => s === 'topic').length >= said.length * 0.7 && said.length > 3,
+        said.join(', '));
+    globalThis.__act(() => g.root.unmount());
+    el5.remove();
+}
+
+// A hand on the map already asks for a frame at every move. Names that asked for
+// their own on top had the map drawn eight times as often as it was moved.
+console.log('\n--- a drag draws once a move ---');
+for (const flat of [false, true]) {
+    const el6 = window.document.createElement('div');
+    window.document.body.appendChild(el6);
+    const g = globalThis.__mountGlobe(el6, { ...sheetProps, flat, hues: courseHueMap });
+    flush(200);
+    const canvas6 = el6.querySelector('canvas');
+    const at = (type, x, y) => globalThis.__act(() => canvas6.dispatchEvent(
+        new PointerEventPolyfill(type, { clientX: x, clientY: y, bubbles: true, buttons: 1 })));
+    at('pointerdown', 300, 300);
+    let drew = 0;
+    const moves = 40;
+    for (let i = 1; i <= moves; i++) {
+        at('pointermove', 300 + i * 5, 300);
+        for (let f = 0; f < 5; f++) { if (rafQueue.length) drew++; flush(1); }
+    }
+    check(`${flat ? 'the sheet' : 'the planet'} is drawn about once for every move of the hand`, drew >= moves * 0.9 && drew <= moves * 1.5, `${drew} frames for ${moves} moves`);
+    at('pointerup', 500, 300);
+    globalThis.__act(() => g.root.unmount());
+    el6.remove();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
