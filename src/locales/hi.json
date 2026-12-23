@@ -2624,6 +2624,7 @@
   "No AI model is connected.": "कोई AI मॉडल कनेक्ट नहीं है।",
   "No AI model is connected. Connect one in Settings → AI & Models.": "कोई AI मॉडल कनेक्ट नहीं है। सेटिंग्स → AI और मॉडल में एक कनेक्ट करें।",
   "No Anki collection was found inside this file. Is it an .apkg exported from Anki?": "इस फ़ाइल के अंदर कोई Anki संग्रह नहीं मिला। क्या यह Anki से निर्यात की गई .apkg फ़ाइल है?",
+  "No answer yet. Try again.": "अभी तक कोई जवाब नहीं आया। फिर कोशिश करें।",
   "No API key yet.": "अभी कोई API कुंजी नहीं है।",
   "No bundle uploaded": "कोई बंडल अपलोड नहीं किया गया",
   "No card has a picture yet.": "अभी किसी कार्ड में तस्वीर नहीं है।",

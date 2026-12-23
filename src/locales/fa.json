@@ -2624,6 +2624,7 @@
   "No AI model is connected.": "هیچ مدل هوش مصنوعی‌ای متصل نیست.",
   "No AI model is connected. Connect one in Settings → AI & Models.": "هیچ مدل هوش مصنوعی‌ای متصل نیست. یکی در تنظیمات ← هوش مصنوعی و مدل‌ها متصل کنید.",
   "No Anki collection was found inside this file. Is it an .apkg exported from Anki?": "هیچ مجموعه Anki در این فایل پیدا نشد. آیا این فایل یک .apkg خروجی‌گرفته‌شده از Anki است؟",
+  "No answer yet. Try again.": "هنوز پاسخی نیامده است. دوباره تلاش کنید.",
   "No API key yet.": "هنوز کلید API وجود ندارد.",
   "No bundle uploaded": "هیچ بسته‌ای بارگذاری نشده است",
   "No card has a picture yet.": "هنوز هیچ کارتی تصویر ندارد.",

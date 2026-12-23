@@ -3528,6 +3528,7 @@
   "No AI model is connected.": "لا يوجد نموذج ذكاء اصطناعي متصل.",
   "No AI model is connected. Connect one in Settings → AI & Models.": "لا يوجد نموذج ذكاء اصطناعي متصل. يمكنك ربط نموذج في الإعدادات ← الذكاء الاصطناعي والنماذج.",
   "No Anki collection was found inside this file. Is it an .apkg exported from Anki?": "لم يتم العثور على مجموعة Anki داخل هذا الملف. هل هو ملف .apkg تم تصديره من Anki؟",
+  "No answer yet. Try again.": "لا رد حتى الآن. يرجى إعادة المحاولة.",
   "No API key yet.": "لا يوجد مفتاح API بعد.",
   "No bundle uploaded": "لم يتم رفع أي حزمة",
   "No card has a picture yet.": "لا توجد صورة في أي بطاقة بعد.",

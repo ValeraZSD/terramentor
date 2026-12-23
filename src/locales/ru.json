@@ -3076,6 +3076,7 @@
   "No AI model is connected.": "Модель ИИ не подключена.",
   "No AI model is connected. Connect one in Settings → AI & Models.": "Модель ИИ не подключена. Подключите её в Настройки → ИИ и модели.",
   "No Anki collection was found inside this file. Is it an .apkg exported from Anki?": "В этом файле не найдена коллекция Anki. Это файл .apkg, экспортированный из Anki?",
+  "No answer yet. Try again.": "Ответа пока нет. Попробуйте снова.",
   "No API key yet.": "Ключа API пока нет.",
   "No bundle uploaded": "Пакет не загружен",
   "No card has a picture yet.": "Пока ни у одной карточки нет картинки.",

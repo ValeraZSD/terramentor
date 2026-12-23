@@ -2398,6 +2398,7 @@
   "No AI model is connected.": "AIモデルが接続されていません。",
   "No AI model is connected. Connect one in Settings → AI & Models.": "AIモデルが接続されていません。設定 → AIとモデル で接続してください。",
   "No Anki collection was found inside this file. Is it an .apkg exported from Anki?": "このファイルには Anki のコレクションが見つかりませんでした。Anki からエクスポートした .apkg ファイルですか？",
+  "No answer yet. Try again.": "まだ応答がありません。もう一度お試しください。",
   "No API key yet.": "APIキーがありません。",
   "No bundle uploaded": "アップロードされたバンドルがありません",
   "No card has a picture yet.": "画像のあるカードはまだありません。",

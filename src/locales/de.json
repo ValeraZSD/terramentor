@@ -2624,6 +2624,7 @@
   "No AI model is connected.": "Kein KI-Modell verbunden.",
   "No AI model is connected. Connect one in Settings → AI & Models.": "Kein KI-Modell verbunden. Verbinde eines unter Einstellungen → KI & Modelle.",
   "No Anki collection was found inside this file. Is it an .apkg exported from Anki?": "In dieser Datei wurde keine Anki-Sammlung gefunden. Ist es eine aus Anki exportierte .apkg-Datei?",
+  "No answer yet. Try again.": "Noch keine Antwort. Versuche es erneut.",
   "No API key yet.": "Noch kein API-Schlüssel.",
   "No bundle uploaded": "Kein Bundle hochgeladen",
   "No card has a picture yet.": "Noch keine Karte hat ein Bild.",

@@ -2398,6 +2398,7 @@
   "No AI model is connected.": "ยังไม่ได้เชื่อมต่อโมเดล AI",
   "No AI model is connected. Connect one in Settings → AI & Models.": "ยังไม่ได้เชื่อมต่อโมเดล AI กรุณาเชื่อมต่อใน การตั้งค่า → AI และโมเดล",
   "No Anki collection was found inside this file. Is it an .apkg exported from Anki?": "ไม่พบชุดข้อมูล Anki ในไฟล์นี้ แน่ใจหรือไม่ว่าเป็นไฟล์ .apkg ที่ส่งออกจาก Anki?",
+  "No answer yet. Try again.": "ยังไม่มีการตอบกลับ ลองอีกครั้ง",
   "No API key yet.": "ยังไม่มีคีย์ API",
   "No bundle uploaded": "ไม่ได้อัปโหลดชุดไฟล์",
   "No card has a picture yet.": "ยังไม่มีการ์ดที่มีรูปภาพ",

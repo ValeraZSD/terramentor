@@ -190,7 +190,8 @@ function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: bo
         : what === 'link_remove' ? { icon: Trash2, press: t("Remove"), before: t("Not removed yet"), after: t("Removed"), same: '' }
             : { icon: Check, press: t("Apply"), before: t("Not changed yet"), after: t("Applied"), same: t("Already like this") };
     const applied = state === 'applied';
-    const noAnswer = t("Can't reach Terramentor on your computer. Check that the computer is on and the app is open.");
+    // What became of the press, and no more: the line at the top of the panel says the connection is gone.
+    const noAnswer = t("No answer yet. Try again.");
     const pressable = applied ? edit != null : state === 'waiting' || state === 'undone' || state === 'failed';
 
     return (

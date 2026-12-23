@@ -2624,6 +2624,7 @@
   "No AI model is connected.": "Bağlı bir yapay zekâ modeli yok.",
   "No AI model is connected. Connect one in Settings → AI & Models.": "Bağlı bir yapay zekâ modeli yok. Ayarlar → Yapay zekâ ve modeller bölümünden bir model bağlayın.",
   "No Anki collection was found inside this file. Is it an .apkg exported from Anki?": "Bu dosyada Anki koleksiyonu bulunamadı. Anki'den dışa aktarılmış bir .apkg dosyası mı?",
+  "No answer yet. Try again.": "Henüz yanıt yok. Tekrar deneyin.",
   "No API key yet.": "Henüz API anahtarı yok.",
   "No bundle uploaded": "Hiçbir paket yüklenmedi",
   "No card has a picture yet.": "Henüz hiçbir kartta resim yok.",
