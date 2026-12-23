@@ -6,6 +6,9 @@ import { api } from '../api';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { todayStr } from '../utils/tree';
+import DaysOffSection from './breaks/DaysOffSection';
+import { useBreaks } from './breaks/useBreaks';
+import type { DaysOffDraft } from './breaks/breakData';
 import { isoDayShort } from '../utils/locale';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { CONTROL_BASE, CONTROL_VARIANT } from './ui/vocabulary';
@@ -54,6 +57,9 @@ export default function ScheduleModal() {
     const project = projects.find(p => p.id === projectId);
 
     const today = todayStr();
+    const daysOff = useBreaks();
+    const [offDraft, setOffDraft] = useState<DaysOffDraft[] | null>(null);
+    const off = offDraft ?? daysOff.data?.breaks ?? [];
     const [start, setStart] = useState(today);
     const [deadline, setDeadline] = useState('');
     const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
@@ -156,7 +162,8 @@ export default function ScheduleModal() {
     const end = deadlineLocked && fixedDraft === null ? (project.deadline || '') : deadline;
     const datesEdited = start !== (project.start_date || today) || end !== (project.deadline || '');
     const markEdited = fixed !== savedFixed;
-    const dirty = datesEdited || markEdited
+    const offEdited = !!offDraft && off.every(b => b.first && b.last && b.first <= b.last);
+    const dirty = datesEdited || markEdited || offEdited
         || [...days].sort().join() !== [...savedDays].sort().join();
     // Taking the mark off starts the field from the saved date; ticking it
     // again with that date untouched is no edit at all, so the locked field
@@ -479,6 +486,8 @@ export default function ScheduleModal() {
                             })}
                         </div>
                     </section>
+
+                    <DaysOffSection value={off} today={today} preview={daysOff.preview} onChange={setOffDraft} disabled={busy !== null} />
                 </div>
 
                 <div className="shrink-0 px-6 py-4 bg-raised border-t border-line flex items-center justify-end gap-3 max-sm:[&>button:only-child]:w-full">

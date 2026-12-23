@@ -9,6 +9,10 @@ import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import Switch from '../ui/Switch';
 import { Explain } from '../ui/Disclosure';
 import { ListSection } from '../ui/List';
+import { DaysOffRows } from '../breaks/DaysOffSection';
+import { useBreaks } from '../breaks/useBreaks';
+import type { DaysOffDraft } from '../breaks/breakData';
+import { todayStr } from '../../utils/tree';
 import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import FeedSettingsPanel from './FeedSettingsPanel';
@@ -28,6 +32,8 @@ const PROFILE_WARN_AT = 2500;
 export default function LearningSettings({ active, snapshot }: { active: boolean; snapshot: SettingsSnapshot | null }) {
     const { t: tr } = useTranslation();
     const num = useNumberFormat();
+    const daysOff = useBreaks(active);
+    const [offDraft, setOffDraft] = useState<DaysOffDraft[] | null>(null);
     const sub = useSubPage();
     const addToast = useStore(s => s.addToast);
     const codeRunner = useStore(s => s.codeRunner);
@@ -232,6 +238,10 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 <ListSection>
                     <SubPageRow to="feed" hint={tr("Topics at once, reviews a day, lesson length")} />
                     <SubPageRow to="tuning" hint={tr("Optional: the defaults already work.")} />
+                </ListSection>
+                <ListSection id={settingTargetId('days-off')} heading={tr("Days off")} intro={tr("For all your courses. Nothing is planned on these days, and reviews wait until you are back.")}>
+                <DaysOffRows value={offDraft ?? daysOff.data?.breaks ?? []} today={todayStr()} preview={daysOff.preview}
+                    onChange={setOffDraft} onSave={() => setOffDraft(null)} />
                 </ListSection>
                 <ListSection
                     id={settingTargetId('learner-profile')}

@@ -1,3 +1,5 @@
+import BreakCard from '../breaks/BreakCards';
+import { useBreaks } from '../breaks/useBreaks';
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, scopeKey, setFeedReaderFront } from '../../store';
 import type { FeedCard, LessonWrite } from '../../types';
@@ -169,6 +171,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // rather than guessing an offset that fits one breakpoint only.
     const headerWrapRef = useRef<HTMLDivElement | null>(null);
     const [headerHeight, setHeaderHeight] = useState(0);
+    const breaks = useBreaks(!scoped);
+    const [studyAnyway, setStudyAnyway] = useState(false);
+    const resting = !scoped && !!breaks.data?.current && !studyAnyway;
     useEffect(() => {
         const el = headerWrapRef.current;
         if (!el) return;
@@ -741,11 +746,12 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     what a model adds, and which size to run. Nothing once AI answers
                     or once the learner chooses to go without. */}
                 {!scoped && <AiSetupCard />}
+                {!scoped && <BreakCard breaks={breaks} onStudy={studyAnyway ? null : () => setStudyAnyway(true)} />}
                 {/* A first course still being written, with nothing on Today but
                     notices: say where its first lesson will appear, in place of
                     the checklist. The lesson's own card replaces it. */}
                 {!scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} />}
-                {scoped ? groups.map(renderGroup) : blocks.map(block => {
+                {resting ? null : scoped ? groups.map(renderGroup) : blocks.map(block => {
                     const lead = groupLead(block.groups[0]);
                     if (block.course == null || lead.kind === 'notice') {
                         return <div key={`block-${lead.key}`} className="space-y-5">{block.groups.map(renderGroup)}</div>;
@@ -766,14 +772,14 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     );
                 })}
                 {roundAt < 0 && <div ref={sentinelRef} aria-hidden="true" />}
-                {roundAt < 0 && feedLoading && feedCards.length > 0 && (
+                {!resting && roundAt < 0 && feedLoading && feedCards.length > 0 && (
                     <div className="flex justify-center py-4">
                         <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
                     </div>
                 )}
                 {/* A lesson slot on the page already says what comes next:
                     no "Writing more lessons" or "That's everything" under it. */}
-                {roundAt < 0 && feedExhausted && feedCards.length > 0 && wait.slots.size === 0 && (
+                {!resting && roundAt < 0 && feedExhausted && feedCards.length > 0 && wait.slots.size === 0 && (
                     // A finished topic's new version is said on its own card,
                     // where its parts land; nothing more is appended below.
                     generating && !revisitWriting ? (

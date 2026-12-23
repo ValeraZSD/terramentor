@@ -1,3 +1,4 @@
+import { BreakProposals } from './breaks/BreakProposals';
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { api } from '../api';
@@ -2755,6 +2756,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 offered for About you: drawn only once
                                                 the server found it in their own typed
                                                 words and none of the refused kinds. */}
+                                            <BreakProposals breaks={writes.breaks} />
                                             <RememberProposals
                                                 remembers={writes.remembers}
                                                 turnKey={turnKey}
