@@ -91,8 +91,9 @@ export default function MasteryGateModal({
     // Questions Explain was pressed on before Submit (`useExplainHelp`): their
     // answers are marked and left out of the score. A new draw starts clean.
     const [helped, setHelped] = useState<ReadonlySet<number>>(() => new Set());
-    // `completed`: the server finished the topic in the same write that
-    // recorded this pass (server/masteryCheck.js), so nothing here has to.
+    // `completed`: the topic is completed on the server, by the write that
+    // recorded this pass (server/masteryCheck.js) or since this check was
+    // drawn, so nothing here has to finish it.
     // `score` and `total` are the ones it was judged on, `sent` the number of
     // questions handed in. `here`: judged on this device, and the computer has
     // yet to say; `changed`: it has, and said otherwise.
@@ -163,9 +164,10 @@ export default function MasteryGateModal({
     const [handedIn, setHandedIn] = useState<string | null>(null);
     const handedInWaits = useCheckWaits(handedIn);
     const checkRefused = useCheckRefused(handedIn);
-    // Completed by this check's pass: a question reported on the result screen
-    // can take the score back under the bar, but the topic stays completed,
-    // and a completed topic is neither skipped nor marked done again.
+    // Completed, by this check's pass or elsewhere since it was drawn. A
+    // question reported on the result screen can take the score back under the
+    // bar, but the topic stays completed, and a completed topic is neither
+    // skipped nor marked done again.
     const completedHere = !retake && !!result?.completed && !checkRefused;
     const locked = handedIn !== null && !result;
     // Neither way past the check can be written without the computer, and one
@@ -549,7 +551,7 @@ export default function MasteryGateModal({
         setResult(was => ({
             score: outcome.proven_score ?? score, total: outcome.proven_total ?? total, sent: total, passed,
             passThreshold: typeof outcome.pass_threshold === 'number' ? outcome.pass_threshold : 0.8,
-            completed: passed && outcome.completed === true,
+            completed: outcome.completed === true,
             here, changed: was?.here ? was.passed !== passed : !!was?.changed,
         }));
         // A pass is already a completed topic on the server. Leaving the

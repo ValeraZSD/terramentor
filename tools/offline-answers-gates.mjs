@@ -74,7 +74,7 @@ const bundle = (await esbuild.build({
             import { act } from 'react';
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter } from 'react-router-dom';
-            import { useStore } from './src/store';
+            import { useStore, setFeedReaderFront } from './src/store';
             import QuestionCard from './src/components/feed/QuestionCard';
             import LessonCard from './src/components/feed/LessonCard';
             import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
@@ -99,7 +99,7 @@ const bundle = (await esbuild.build({
             ${has('offline/checks.ts') ? "import * as checks from './src/offline/checks';" : 'const checks = { };'}
             import { useItemReports } from './src/utils/itemReportStore';
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, useItemReports, canReloadNow, giveAnswer, setDeviceReplies, reach, checks, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, setFeedReaderFront, useItemReports, canReloadNow, giveAnswer, setDeviceReplies, reach, checks, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, RevisitCard, CheckpointCard, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',
@@ -1382,14 +1382,14 @@ const DIFFERENT = /scored this check differently/;
 const ENDCARD = { ...COMMON, nodeId: 3, key: 'checkpoint-3', kind: 'checkpoint', nodeStatus: 'in_progress', gateMode: 'advisory', masteryScore: 0, eligible: false, feedCorrect: 0, feedTotal: 0, isOverdue: false, scheduledEnd: null, deadline: null, cards: { due: 0, total: 0 } };
 const FACTS = '/api/feed/nodes/3/checkpoint';
 /** A page whose check has been handed in with the connection cut, judged here as `here`; the computer's reply is `there`. The topic's end card is beside it. */
-async function judgedHere(here, there, { routes = {}, pick, storage } = {}) {
+async function judgedHere(here, there, { routes = {}, pick, storage, ...ways } = {}) {
     const p = page({ storage, routes: { [DRAW]: () => json(drawn([0, 1, 2, 3].map(MCQ))), [CHECK]: there, '/api/projects/1/nodes': () => json([{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }]), ...routes } });
     p.g.act(() => p.g.useStore.setState({ currentProjectId: 1, nodes: [{ id: 3, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }], feedCards: [ENDCARD] }));
     p.deviceSays(here);
     const { openMasteryGate, resolveMasteryGate, closeMasteryGate } = p.g.useStore.getState();
     const shut = () => { closeMasteryGate(); c.m.done(); };
     p.g.act(() => openMasteryGate(3, 'Word order', true, 1, () => p.g.useStore.getState().markFeedCardDone('checkpoint-3')));
-    const c = await openCheck(p, { pick, onClose: () => shut(), onPassed: (written) => { void resolveMasteryGate('completed', true, written); c.m.done(); } });
+    const c = await openCheck(p, { pick, ...ways, onClose: () => shut(), onPassed: (written) => { void resolveMasteryGate('completed', true, written); c.m.done(); } });
     p.net.mode = 'gone';
     await c.submit();
     return Object.assign(c, { p, said: () => p.g.useStore.getState().toasts.map(t => [t.message, t.details].filter(Boolean).join(' / ')), done: () => !!p.g.useStore.getState().feedDone['checkpoint-3'] });
@@ -1412,6 +1412,22 @@ for (const [what, here, there, shows, hides] of [
     await c.p.click(c.p.buttons(c.body, passed ? 'Continue' : 'Close')[0]);
     await c.p.wait(200);
     check(`...closed, the topic's card is ${passed ? 'done' : 'open'}`, c.done() === passed, JSON.stringify(c.p.g.useStore.getState().feedDone));
+    c.p.close();
+}
+{
+    // Open in the course as it was downloaded, and finished on the computer since.
+    const waysPast = { advisory: true, onSkip() { }, onMarkAnyway() { } };
+    const open = await judgedHere(HERE, says(THERE_NOT), waysPast);
+    await open.p.comeBack(700);
+    check('control: a topic that is open there can be passed by', /Skip topic/.test(open.text()) && /Mark done without the check/.test(open.text()), open.text().slice(-300));
+    open.p.close();
+    const c = await judgedHere(HERE, says({ ...THERE_NOT, completed: true }), waysPast);
+    await c.p.comeBack(700);
+    check('passed here, not by the computer, and completed there: it is said that the topic stays so', /Not Yet Mastered/.test(c.text()) && /The topic stays completed/.test(c.text()), c.text().slice(0, 500));
+    check('...and nothing in the dialog passes it by', !/Skip topic|Mark done without the check/.test(c.text()) && c.p.buttons(c.body, 'Retry the mastery check').length === 1, c.p.buttons(c.body).map(b => b.textContent).join(' | '));
+    await c.p.click(c.p.buttons(c.body, 'Study More')[0]);
+    await c.p.wait(200);
+    check('...closed, its card stays done', c.done(), JSON.stringify(c.p.g.useStore.getState().feedDone));
     c.p.close();
 }
 for (const [what, there, says_, done] of [
@@ -1521,6 +1537,41 @@ for (const [what, theirs, left] of [
         await p.wait();
         check('...and a new version can be written from it', !p.buttons(m.host, 'Write a new version')[0]?.disabled && !/once your computer can be reached/.test(m.host.textContent), m.host.textContent);
     }
+    p.close();
+}
+for (const [what, verdict, theirs, left] of [
+    // The computer has the topic finished only once it has the check that finished it here.
+    ['passed there too', HERE, { ...COMMON, nodeId: 3, key: 'revisit-3', kind: 'revisit', saved: 1, practice: 0, canWrite: true, writing: false }, ['fi-12', 'revisit-3']],
+    ['not passed there', THERE_NOT, { ...LCARD, nodeId: 3, key: 'fi-13', feedItemId: 13, partIndex: 2 }, ['fi-12', 'fi-13']],
+]) {
+    const feedOf = (items) => ({ items, header: null, exhausted: true, lessonWrites: {}, courseNext: {} });
+    const MINE = [{ ...LCARD, nodeId: 3, key: 'fi-12', saved: true }, { ...COMMON, nodeId: 3, key: 'revisit-3', kind: 'revisit', saved: 1, practice: 0, canWrite: false, writing: false, needsComputer: true }];
+    let judged = false;
+    const p = page({ routes: {
+        [DRAW]: () => json(drawn([0, 1, 2, 3].map(MCQ))),
+        [CHECK]: () => { judged = true; return json(verdict); },
+        '/api/projects/1/nodes': () => json([]),
+        // Asked too early it has nothing under the lesson: the topic is open there, with its end card.
+        '/api/feed': () => json(feedOf(judged ? [theirs] : [])),
+    } });
+    p.g.setFeedReaderFront(() => null);
+    p.g.setDeviceReplies((url) => (p.net.mode === 'gone' && /\/api\/feed\?/.test(url) ? Promise.resolve(new Response(JSON.stringify(feedOf(MINE)), { status: 200, headers: { 'Content-Type': 'application/json', 'x-study-engine': '1' } })) : null));
+    p.deviceSays(HERE);
+    const c = await openCheck(p);
+    p.net.mode = 'gone';
+    await c.submit();
+    c.m.done();
+    await p.goAway();
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed({ kind: 'node', id: 3 }); });
+    await p.wait();
+    const cards = () => p.g.useStore.getState().feedCards;
+    check(`control: a check passed here waits (${what}), and the finished topic's card is this device's`, p.kept().map(k => k.kind).join() === 'check' && cards().some(x => x.key === 'revisit-3' && x.needsComputer), JSON.stringify([p.kept().map(k => k.kind), cards().map(x => [x.key, x.needsComputer])]));
+    const from = p.net.log.length;
+    await p.comeBack(1_500);
+    const asked = p.net.log.slice(from).map(r => r.path);
+    const [sent, read] = [asked.findIndex(x => x.endsWith('/mastery/mastery-check')), asked.findIndex(x => x === '/api/feed')];
+    check(`the computer gets the check before it is asked for the feed, ${what}`, sent >= 0 && read > sent, asked.join(' | '));
+    check('...and what stands under the lesson is what it makes of the topic then', JSON.stringify(cards().map(x => x.key)) === JSON.stringify(left) && !cards().some(x => x.needsComputer), JSON.stringify(cards().map(x => [x.key, x.needsComputer])));
     p.close();
 }
 

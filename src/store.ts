@@ -4080,14 +4080,16 @@ onServerReachChange(() => {
 async function readAgain(): Promise<void> {
     const { getState } = useStore;
     if (fromHere.settings) void getState().loadSettings();
+    // The outline and the feed have what a check came to once the computer has the check.
+    const checksSent = waitingAnswers().some(a => a.kind === 'check') ? sendWaiting() : null;
     // The open topic's text is read again with the outline (`outlineReread`).
     void (async () => {
-        // The outline has what a check came to, once the computer has the check.
-        if (waitingAnswers().some(a => a.kind === 'check')) await sendWaiting();
+        await checksSent;
         if (fromHere.nodes) await getState().refreshNodes();
         const open = getState().selectedNodeId;
         if (open != null && fromDevice(getState().resources)) await getState().loadResources(open);
     })().catch(() => { /* the same */ });
+    await checksSent;
     // A page of it that is out has its own say about where it came from.
     if (getState().feedLoading) await new Promise<void>((ok) => { const stop = useStore.subscribe((s) => { if (!s.feedLoading) { stop(); ok(); } }); });
     if (!fromHere.feed || serverDown()) return;
