@@ -33,6 +33,8 @@ interface Engine {
 }
 
 let engine: Engine | null = null;
+/** When it last could not be started. */
+let failedAt = -Infinity;
 /** Started twice with this, it failed twice. */
 let hopeless = '';
 let failures = 0;
@@ -104,7 +106,7 @@ async function upToDate(): Promise<Engine | null> {
     if (engine && (engine.key !== key || [...engine.given.keys()].some(id => !known.has(id)))) stop();
     if (!engine) {
         if (key === hopeless) return null;
-        engine = await start(key);
+        engine = await start(key).catch((e) => { failedAt = performance.now(); throw e; });
     }
     for (const a of all) {
         if (!engine) return null;
@@ -126,11 +128,20 @@ function inTurn<T>(work: () => Promise<T | null>): Promise<T | null> {
     return mine;
 }
 
+/** Nobody waits for a second try: what was asked before the first one failed gets null with it. */
+function ofEngine(ask: (engine: Engine) => Promise<DeviceReply | null> | DeviceReply | null | undefined): Promise<DeviceReply | null> {
+    const asked = performance.now();
+    return inTurn(async () => {
+        const e = asked < failedAt ? null : await upToDate();
+        return (e && await ask(e)) ?? null;
+    });
+}
+
 /** What this device can say to a request, or null. */
-export const askDevice = (request: DeviceRequest): Promise<DeviceReply | null> => inTurn(async () => (await upToDate())?.ask(request) ?? null);
+export const askDevice = (request: DeviceRequest): Promise<DeviceReply | null> => ofEngine(e => e.ask(request));
 
 /** What this device makes of an answer that waits to be sent, or null: the reply its request would get. */
-export const deviceTake = (id: string): Promise<DeviceReply | null> => inTurn(async () => (await upToDate())?.given.get(id) ?? null);
+export const deviceTake = (id: string): Promise<DeviceReply | null> => ofEngine(e => e.given.get(id));
 
 /** The reply as the page reads one. It says where it is from: the computer it is not. */
 export const asResponse = ({ status, headers, text }: DeviceReply): Response => new Response(text, { status, headers: { ...headers, [MARK]: '1' } });

@@ -23,6 +23,8 @@
  * - a mastery check whose save got no reply keeps that sitting (same attempt
  *   id, answers as sent) until a reply comes;
  * - an update's reload waits while answers are open on a screen;
+ * - a review of a downloaded course asks the computer, once that is back, which
+ *   cards are still due; an edit sends only what it changed;
  * - code questions, the explain-back check and the assistant's Send are
  *   greyed out while the computer is gone; a scoped stream does not say there
  *   is nothing to study.
@@ -83,11 +85,15 @@ const bundle = (await esbuild.build({
             import AssistantDrawer from './src/components/AssistantDrawer';
             import { canReloadNow } from './src/utils/freshness';
             import * as reach from './src/utils/serverReach';
+            import CardsPanel from './src/components/deck/CardsPanel';
+            import FlashcardEditor from './src/components/FlashcardEditor';
+            import ResourceList from './src/components/ResourceList';
+            ${has('offline/fromDevice.ts') ? "import { setDeviceReplies } from './src/api';" : 'const setDeviceReplies = () => { };'}
             ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, reach, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, setDeviceReplies, reach, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, DrillModal, MasteryGateModal,
-                InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer } };`,
+                InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -1053,6 +1059,64 @@ for (const last of ['taken back', 'taken at once']) {
     const puts = p.sent('/api/ai/flashcards/9', 'PUT');
     check('...and goes once, naming the rating, when the computer answers', puts.length === 2 && puts[1].body?.undo_answer === given?.name && p.kept().length === 0,
         `${puts.length} sent, ${p.kept().length} kept`);
+    p.close();
+}
+
+console.log('--- a downloaded course, and the computer is back ---');
+for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
+    // Five cards of the copy. One is rated here; two are reviewed on the
+    // computer meanwhile, and one of those is on the screen. `again`: the
+    // review is opened anew with that rating still waiting.
+    const five = [9, 10, 11, 12, 13].map(id => ({ ...FC, id, front: `card ${id}` }));
+    const DECK = { project: { id: 1, name: 'Dutch', color: '#3b82f6', icon: '', kind: 'deck', description: '' }, totals: { new: 0, learning: 0, young: 5, mature: 0, relearning: 0, cards: 5 }, dueReviews: 5, newAvailable: 0, newRemaining: 0, newPerDay: 20, introducedToday: 0, reviewed: 5, lapsed: 0, seen: 5, forecast: { days: [], beyond: 0 }, stages: [], matureDays: 21, currentStageId: null, desiredRetention: 0.9 };
+    const path = view === 'due' ? '/api/projects/1/flashcards/due' : '/api/projects/1/deck/queue';
+    const reply = (cards) => json(view === 'due' ? cards : { cards, counts: DECK, reviews: cards.length, fresh: 0 });
+    const there = five.filter(card => [11, 13].includes(card.id));
+    const p = page({ routes: { ...Object.fromEntries(five.map(card => [`/api/ai/flashcards/${card.id}`, () => json(card)])), [path]: () => reply(there), '/api/projects/1/deck': () => json(DECK) } });
+    const here = (url) => { const at = new URL(url, 'http://localhost/').pathname; const res = at === path ? reply(five) : at === '/api/projects/1/deck' ? json(DECK) : null; res?.headers.set('x-study-engine', '1'); return res; };
+    p.g.setDeviceReplies((url, init, network) => { const res = p.net.mode === 'gone' ? here(url) : null; return res ? Promise.resolve(res) : network(); });
+    await p.goAway();
+    const open = async () => { const m = p.mount(view === 'due' ? p.h(p.g.M.GlobalFlashcardReview, { projectId: 1, onClose() { } }) : p.h(p.g.M.CardsPanel, { projectId: 1, studyNow: true })); await p.wait(400); return m; };
+    const opened = await open();
+    const body = p.w.document.body;
+    const front = () => /card (\d+)/.exec(body.querySelector('[role="region"]')?.textContent ?? '')?.[1] ?? 'none';
+    const rate = async () => { const was = front(); await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200); return was; };
+    const asked = [await rate()];
+    if (again) { opened.done(); await open(); }
+    check(`fixture: a review (${view}${again ? ', opened again' : ''}) of the copy, with one rated and the next on the screen`, asked[0] === '9' && front() === '10' && p.sent(path, 'GET').length === 0, `${asked}, ${front()}`);
+    await p.comeBack(600);
+    check('...the computer is asked, and the card on the screen stays', p.sent(path, 'GET').length === 1 && front() === '10', `${p.sent(path, 'GET').length} asked, ${front()}`);
+    for (let i = 0; i < 5 && ratingButtons(body).length + p.buttons(body, 'Reveal answer').length; i++) asked.push(await rate());
+    check('...of those to come, only what is still due there is asked', asked.join() === '9,10,11,13', asked.join());
+    const end = body.querySelector('[role="region"]')?.textContent ?? '';
+    check('...and the count at the end is of those rated in it', new RegExp(`reviewed ${again ? 3 : 4} flashcards`).test(end), end.slice(0, 300));
+    await p.goAway();
+    await p.comeBack(600);
+    check('...asked once: these cards are the computer\'s now', p.sent(path, 'GET').length === 1, `${p.sent(path, 'GET').length} asked`);
+    p.close();
+}
+{
+    // What the screen has may be older than what the computer has: another
+    // field of it was changed there meanwhile.
+    const LINK = { id: 3, node_id: 5, title: 'A grammar', url: 'https://example.org/a', type: 'article', position: 0, completed: 0 };
+    const p = page({ routes: { '/api/resources/3': (_, body) => json({ ...LINK, ...body }), '/api/ai/flashcards/9': (_, body) => json({ ...FC, ...body }) } });
+    p.g.act(() => p.g.useStore.setState({ resources: [LINK] }));
+    const list = p.mount(p.h(p.g.M.ResourceList, { nodeId: 5 }));
+    await p.wait();
+    await p.click(p.buttons(list.host, 'Edit')[0]);
+    p.typeInto([...list.host.querySelectorAll('input')].find(i => i.value === LINK.title), 'A better grammar');
+    await p.click(p.buttons(list.host, 'Save')[0]);
+    await p.wait();
+    const put = p.sent('/api/resources/3', 'PUT');
+    check('a link renamed: its new name is sent, not the address and kind the screen had', put.length === 1 && JSON.stringify(put[0].body) === '{"title":"A better grammar"}', JSON.stringify(put.map(r => r.body)));
+    list.done();
+    p.mount(p.h(p.g.M.FlashcardEditor, { card: FC, onClose() { }, onSaved() { }, onDeleted() { } }));
+    await p.wait();
+    p.typeInto([...p.w.document.querySelectorAll('textarea')].find(i => i.value === FC.back), 'the bike');
+    await p.click(p.buttons(p.w.document.body, 'Save')[0]);
+    await p.wait();
+    const card = p.sent('/api/ai/flashcards/9', 'PUT');
+    check('an answer rewritten: it is sent, not the question the screen had', card.length === 1 && JSON.stringify(card[0].body) === '{"back":"the bike"}', JSON.stringify(card.map(r => r.body)));
     p.close();
 }
 

@@ -13,11 +13,12 @@
  *
  *    1  every table and every setting goes along, or stays for a stated reason
  *    2  a download holds its own course and nothing of another, and changes nothing
- *    3  the engine's file: what is in it and what is not
+ *    3  the engine's file: what is in it and what is not, and its database against the server's
  *    4  every read the phone answers is the server's reply
  *    5  the same answers on both sides, then every read again
  *    6  courses downloaded at different times: each answer counts once
  *    7  what only the computer can do is said, never answered wrongly
+ *    8  with some of the courses, nothing is said that only all of them can tell
  *
  * Scratch library, no model, nothing leaves loopback. DB_PATH and VAULT_ROOT
  * are set here, before any server module is imported.
@@ -331,6 +332,41 @@ section('3. the file');
     const never = ['ai', 'aiConnections', 'auth', 'embeddings', 'httpBody', 'netSafety', 'secrets', 'syncChanges', 'tasks', 'vaultStorage'];
     const inside = never.filter(m => built.modules.includes(`server/${m}.js`));
     check('no sign-in, key, model, file or network code is in it', inside.length === 0 && built.modules.includes('server/feed.js'), inside.join(', '));
+
+    // The study code was written against better-sqlite3: each of these is asked of that and of the phone's.
+    const { default: startSqlite } = await import('@sqlite.org/sqlite-wasm');
+    const { driverOf } = await import('../src/offline/engine/driver.js');
+    const [Server, Phone] = [db.constructor, driverOf(await startSqlite())];
+    const table = (d) => d.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT UNIQUE, b)') && d;
+    const put = (d, ...values) => table(d).prepare('INSERT INTO t (a, b) VALUES (?, ?)').run(...values);
+    const CALLS = {
+        'a whole number put into text': d => { put(d, 5, 5); return d.prepare('SELECT a, b, typeof(b) AS type FROM t').get(); },
+        'a whole number to divide by': d => d.prepare('SELECT 7 / ? AS half, typeof(?) AS type').get(2, 2),
+        'a number too long for 32 bits': d => d.prepare('SELECT ? AS n').get(1_766_460_000_000),
+        'a number counted in a row limit': d => { put(d, 'x', 1); return d.prepare('SELECT a FROM t LIMIT ?').all(1); },
+        'a whole number from a function of ours': d => { d.function('two', () => 2); return d.prepare('SELECT 5 / two() AS n, typeof(two()) AS type').get(); },
+        'one row asked of a write': d => table(d).prepare("INSERT INTO t (a) VALUES ('x')").get(),
+        'all rows asked of a write': d => table(d).prepare("INSERT INTO t (a) VALUES ('x')").all(),
+        'each row asked of a write': d => [...table(d).prepare("INSERT INTO t (a) VALUES ('x')").iterate()],
+        '...and what such a write has done': d => { table(d); try { d.prepare("INSERT INTO t (a) VALUES ('x')").get(); } catch { /* told above */ } return d.prepare('SELECT COUNT(*) AS n FROM t').get(); },
+        'a write that returns its row': d => table(d).prepare("INSERT INTO t (a) VALUES ('x') RETURNING a").get(),
+        'two statements in one': d => d.prepare('SELECT 1 AS n; SELECT 2 AS n').get(),
+        'two with a remark between them': d => d.prepare('SELECT 1 AS n; /* and */ SELECT 2 AS n').get(),
+        'one with a remark behind it': d => d.prepare('SELECT 1 AS n; -- done\n /* a; b */ ;').get(),
+        'a value missing': d => d.prepare('SELECT ? AS a, ? AS b').get(1),
+        'a value too many': d => d.prepare('SELECT ? AS a').get(1, 2),
+        'a name missing': d => d.prepare('SELECT @a AS a').get({ b: 1 }),
+        'undefined, and by name': d => d.prepare('SELECT ? AS a, @b AS b').get(undefined, { b: undefined }),
+        'not a number': d => d.prepare('SELECT ? AS a, typeof(?) AS type').get(NaN, Infinity),
+        'true': d => d.prepare('SELECT ? AS a').get(true),
+        'a date': d => d.prepare('SELECT ? AS a').get(new Date(0)),
+        'bytes': d => d.prepare('SELECT typeof(?) AS type').get(new Uint8Array([1])),
+        'the same text twice': d => { put(d, 'x', 1); return d.prepare('INSERT INTO t (a) VALUES (?)').run('x'); },
+        'what a write says': d => put(d, 'x', 1),
+    };
+    const tried = (d, call) => { try { return JSON.stringify(call(d)); } catch (e) { return e.code ?? e.name; } finally { d.close(); } };
+    const unlike = Object.entries(CALLS).map(([what, call]) => [what, tried(new Server(':memory:'), call), tried(new Phone(), call)]).filter(([, a, b]) => a !== b);
+    check(`its database answers ${Object.keys(CALLS).length} calls as the server's does`, unlike.length === 0, unlike.map(([what, a, b]) => `${what}: ${a}, the phone ${b}`).join('\n        '));
 }
 
 // ============================================================================
@@ -548,6 +584,71 @@ section('7. what only the computer can do');
     const still = await only.ask('GET', `/api/projects/${studied.id}`);
     check('none of that changed the copy', still?.body?.name === 'Dutch articles', JSON.stringify(still)?.slice(0, 200));
     await only.close();
+}
+
+// ============================================================================
+section('8. some of the courses');
+{
+    // A library of its own, for what is said here depends on every course in it.
+    db.prepare('DELETE FROM projects').run();
+    const day = (inDays) => isoAgo(-inDays * DAY).slice(0, 10);
+    /** A course begun ten weeks ago: `done` topics finished in each of the last five weeks, and `open` ones with a lesson each. */
+    const begun = (name, { done = 0, open = 0, due = null, status = 'active' }) => {
+        const id = insert('projects', { name, status, content_language: 'en', start_date: due === null ? null : day(-60), deadline: due === null ? null : day(due), study_days: [1, 2, 3, 4, 5, 6, 7], created_at: isoAgo(75 * DAY) });
+        const part = insert('nodes', { project_id: id, title: 'Section', position: 0 });
+        const topic = (title, position, row = {}) => insert('nodes', { project_id: id, parent_id: part, title, position, ...row });
+        for (let i = 0; i < done * 5; i++) topic(`${name} done ${i}`, i, { status: 'completed', completed_at: isoAgo((2 + 7 * Math.floor(i / done)) * DAY) });
+        const topics = Array.from({ length: open }, (_, i) => topic(`${name} ${i}`, 100 + i));
+        for (const node_id of topics) insert('feed_items', { node_id, kind: 'lesson', seq: 10, content: 'Text.', meta: { partIndex: 1, partCount: 1 } });
+        return { id, name, topics };
+    };
+    const holding = async (...those) => phoneWith(await Promise.all(those.map(async c => (await download(c.id)).text)));
+    const feedOf = async (ask, query = '') => (await ask('GET', `/api/feed?limit=50${query}`)).body.items;
+    const noticesOf = async (...of) => (await feedOf(...of)).filter(i => i.kind === 'notice').map(i => i.message);
+    const servedOf = async (ask) => new Set((await feedOf(ask)).map(i => i.projectId ?? i.card?.project_id).filter(Boolean));
+
+    // One finished, one with nothing in it yet, one with its cards for today done; and a card due in a course that is not here.
+    const finished = begun('Finished', { done: 1 }), empty = { id: insert('projects', { name: 'Empty', content_language: 'en' }), name: 'Empty' }, dayDone = begun('Cards', { done: 1 }), waits = begun('Waits', { done: 1 });
+    const cardIn = (c) => insert('flashcards', { node_id: db.prepare('SELECT MIN(id) FROM nodes WHERE project_id = ? AND parent_id IS NOT NULL').pluck().get(c.id), front: `Of ${c.name}`, back: 'back' });
+    const due = cardIn(waits);
+    db.prepare('UPDATE flashcards SET state = 2, stability = 3, difficulty = 5, review_count = 2, last_reviewed = ?, next_review = ? WHERE id = ?').run(isoAgo(4 * DAY), isoAgo(DAY), due);
+    cardIn(dayDone);
+    setSetting('deck_new_per_day', '0');
+    check('the computer has a review to do', (await feedOf(onServer)).some(i => i.card?.id === due), JSON.stringify(await feedOf(onServer)).slice(0, 300));
+    const HERE = "That's everything for now from the courses on this device. Your other courses are on your computer.";
+    for (const [c, what] of [[finished, 'finished'], [empty, 'still empty'], [dayDone, 'done for today']]) {
+        const p = await holding(c);
+        const home = await noticesOf(p.ask);
+        check(`a phone whose one course is ${what} does not say that there is nothing left`, home.length === 1 && home[0] === HERE, JSON.stringify(home));
+        const [own, there] = await Promise.all([p.ask, onServer].map(ask => noticesOf(ask, `&projectId=${c.id}`)));
+        check(`...and of that course it says what the computer does: "${there[0]?.slice(0, 40)}..."`, there.length === 1 && JSON.stringify(own) === JSON.stringify(there), JSON.stringify([own, there]));
+        await p.close();
+    }
+    setSetting('deck_new_per_day', '20');
+    db.prepare('DELETE FROM projects').run();
+
+    // Two with a date, which their own record gives no pace for: the learner's is in a course since put away.
+    const near = begun('Near', { done: 1, open: 6, due: 14 }), far = begun('Far', { open: 6, due: 60 });
+    begun('Away', { done: 6, status: 'archived' });
+    const names = (ids) => [near, far].filter(c => ids.has(c.id)).map(c => c.name).join();
+    {
+        const p = await holding(near, far);
+        const [there, here] = [await servedOf(onServer), await servedOf(p.ask)];
+        check('no course the computer serves waits its turn on a phone without the one put away', names(there) === 'Near,Far' && names(here) === names(there), `${names(there)}, the phone ${names(here)}`);
+        await p.close();
+    }
+    // The other way round: the computer holds one back, and what is overdue in it is not work to catch up on.
+    db.prepare('DELETE FROM projects WHERE id NOT IN (?, ?)').run(near.id, far.id);
+    begun('Away', { done: 1, status: 'archived' });
+    db.prepare('UPDATE projects SET start_date = NULL, deadline = NULL WHERE id = ?').run(far.id);
+    db.prepare(`UPDATE nodes SET scheduled_start = ?, scheduled_end = ? WHERE id IN (${far.topics.join()})`).run(day(-20), day(-10));
+    {
+        const p = await holding(near, far);
+        const [there, here] = [(await onServer('GET', '/api/feed/header')).body, (await p.ask('GET', '/api/feed/header')).body];
+        const inStream = (await p.ask('GET', '/api/feed?limit=50')).body.header;
+        check('topics of a course the computer holds back are not called late', there.catchUp.active === false && [here, inStream].every(h => h.catchUp.active === false && h.catchUp.overdueLeaves === 0), JSON.stringify([there.catchUp, here.catchUp, inStream.catchUp]));
+        await p.close();
+    }
 }
 
 await phone.close();

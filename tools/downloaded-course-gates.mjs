@@ -100,10 +100,14 @@ const withStore = await bundle(`${modules}
 /** In the built app: its own modules cannot be reached from outside, so the course is kept by a second copy of them. */
 const keeper = await bundle(`export { downloadCourse } from './src/offline/courses';`, false);
 
-/** Runs before the page's own script: what is wrong with this phone (`?room=none`), or that this page is the kept one (`?copy`). */
+/** Runs before the page's own script: what is wrong with this phone (`?room=none`), that this page is the kept one (`?copy`), and what its first screen asks as it opens (`?project=`, `?due=`). */
 function phone() {
     const q = new URLSearchParams(location.search);
     if (q.has('copy')) document.head.append(Object.assign(document.createElement('meta'), { name: 'from-copy' }));
+    addEventListener('DOMContentLoaded', () => {
+        if (q.has('project')) globalThis.first = t.useStore.getState().openProject(Number(q.get('project')));
+        if (q.has('due')) globalThis.first = t.api.getDueFlashcards(Number(q.get('due')));
+    });
     if (q.get('room') === 'none') {
         const put = IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); };
@@ -117,6 +121,7 @@ async function device() {
     const g = await gateway(appPort, (path, res) => {
         if (path.startsWith('/api/')) return false;
         const [type, body] = path === '/page.js' ? ['text/javascript', script] : path === '/store.js' ? ['text/javascript', withStore] : files[path] ?? ['text/html', path.startsWith('/assets/') ? '<p>not here' : HTML];
+        if (type === 'silent') return true;
         res.writeHead(200, { 'content-type': type });
         res.end(body);
         return true;
@@ -331,6 +336,71 @@ scenario('a computer that is silent, slow, or behind somebody else\'s page', asy
     }
 });
 
+scenario('the computer is back before the phone has answered', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    g.rule = NO_COPY;
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed there', mine.node);
+    const title = () => tab.run(() => t.useStore.getState().nodes[0]?.title);
+    const open = () => tab.run((id) => { globalThis.first = t.useStore.getState().openProject(id); }, mine.id);
+    const opened = () => tab.run(() => globalThis.first.then(() => true));
+
+    // The engine starts slowly, and has not when the computer answers again.
+    for (const was of ['silent', 'gone']) {
+        await tab.go(`${g.url}/?store`);
+        await tab.run(() => { const post = Worker.prototype.postMessage; Worker.prototype.postMessage = function (...a) { setTimeout(() => post.apply(this, a), 4_000); }; });
+        let wake;
+        const silence = new Promise((ok) => { wake = ok; });
+        c.atEnd(() => wake());
+        g.rule = (r) => (isCopy(r) || was === 'gone' ? 'cut' : { hold: silence });
+        await open();
+        await until(() => tab.run(inPage.down));
+        const from = Date.now();
+        g.rule = NO_COPY;
+        wake();
+        await tab.run(() => { dispatchEvent(new Event('online')); });
+        await opened();
+        const ms = Date.now() - from;
+        c.check(`it was ${was}, and the engine still starts: the screen has what the computer has, at once (${ms} ms)`, (await title()) === 'Renamed there' && ms < 3_000, [await title(), ms]);
+        await sleep(4_500);
+        c.check('…and keeps it once the engine is there', (await title()) === 'Renamed there', await title());
+    }
+
+    // The page is about to read what the phone said.
+    await c.off(g, tab);
+    await tab.run(() => {
+        const json = Response.prototype.json;
+        Response.prototype.json = async function () { const said = await json.call(this); if (this.headers.has('x-study-engine') && this.url === '' && !globalThis.readOn) await new Promise((ok) => { globalThis.readOn = ok; }); return said; };
+    });
+    await open();
+    c.check('fixture: the phone has answered, and the page has not read it', await until(() => tab.run(() => !!globalThis.readOn), 15_000));
+    await c.back(g, tab, NO_COPY);
+    await tab.run(() => { globalThis.readOn(); });
+    await opened();
+    c.check('as its reply is read: the screen has what the computer has', (await title()) === 'Renamed there', await title());
+});
+
+scenario('a kept page, and the computer is there all along', async (c) => {
+    const g = await c.device(), desk = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course(2);
+    await tab.run(inPage.keep, mine.id);
+    g.rule = NO_COPY;
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed there', mine.node);
+    // One of its cards is reviewed on the computer itself.
+    const { name } = await (await c.open(desk)).run(inPage.rate, mine.node, mine.cards[0], 'easy');
+    c.expect(name);
+    await until(() => ratingHeld(name) === 1);
+    await tab.go(`${g.url}/?store&copy&project=${mine.id}`);
+    const title = () => tab.run(() => t.useStore.getState().nodes[0]?.title);
+    c.check('what its first screen shows is what the computer has', await until(async () => (await title()) === 'Renamed there', 10_000) && !(await tab.run(inPage.down)), await title());
+    await tab.go(`${g.url}/?copy&due=${mine.id}`);
+    const due = await tab.run(() => globalThis.first.then((cards) => cards.map((f) => f.id)));
+    c.check('…and a card reviewed there is not asked again', same(due, [mine.cards[1]]), due);
+});
+
 scenario('answers given without the computer are in what the phone shows, before and after they are sent', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -441,6 +511,64 @@ scenario('a page closed as the computer takes an answer', async (c) => {
     c.expect(id);
 });
 
+scenario('the note of an answer the computer has taken', async (c) => {
+    const g = await c.device();
+    const mine = course(3), [one, two, three] = mine.cards;
+    const kept = (tab) => tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.map((a) => a.id)); }; }; }));
+    const again = async (tab) => { g.rule = GONE; await tab.go(`${g.url}/`); await tab.run(() => t.answersRead); await c.off(g, tab); return tab.run(inPage.due, mine.id); };
+
+    // No room for it, as long as this page is open.
+    const tab = await c.open(g);
+    await tab.run(inPage.keep, mine.id);
+    g.rule = NO_COPY;
+    await tab.run(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'journal') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); }; });
+    const first = await tab.run(inPage.rate, mine.node, one, 'easy');
+    c.expect(first.name);
+    await until(() => ratingHeld(first.name) === 1);
+    await sleep(1_500);
+    c.check('it cannot be written: this page counts nothing as waiting', (await tab.run(inPage.waiting)) === 0 && same(await tab.run(inPage.onDisk, 'journal'), []), await tab.run(inPage.onDisk, 'journal'));
+    const without = await again(tab);
+    c.check('…and the next one does not ask the card again', same(without.sort(), [two, three].sort()), without);
+    await c.back(g, tab, NO_COPY);
+    await until(async () => (await tab.run(inPage.waiting)) === 0);
+
+    // Something else is writing there, for longer than an answer waits for the note of another.
+    await until(async () => (await kept(tab)).length === 0);
+    await tab.run(() => new Promise((ok) => {
+        const r = indexedDB.open('terramentor-courses');
+        r.onsuccess = () => { const s = r.result.transaction('journal', 'readwrite').objectStore('journal'); (function on() { if (!globalThis.enough) s.count().onsuccess = () => { ok(); on(); }; })(); };
+    }));
+    const second = await tab.run(inPage.rate, mine.node, two, 'easy');
+    await until(async () => ratingHeld(second.name) === 1 && (await tab.run(inPage.waiting)) === 0);
+    g.rule = GONE;
+    const third = await tab.run(inPage.rate, mine.node, three, 'easy');
+    c.expect(second.name, third.name);
+    const here = [second.name, third.name].sort();
+    c.check('it takes long: what is answered meanwhile is stored all the same', await until(async () => same((await kept(tab)).sort(), here), 5_000), [await kept(tab), here]);
+    await tab.run(() => { globalThis.enough = true; });
+    c.check('…and once it is written, only the one that waits is left', await until(async () => same(await kept(tab), [third.name]), 10_000), await kept(tab));
+    const last = await again(tab);
+    c.check('…and the next page asks none of them', same(last, []), last);
+    await c.back(g, tab);
+});
+
+scenario('a topic opened without the computer', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course();
+    const link = insert('resources', { node_id: mine.node, title: 'As it was', url: 'https://example.org/was', type: 'link' });
+    await tab.run(inPage.keep, mine.id);
+    // The outline came from the computer, only its links from here.
+    await tab.run((id) => t.useStore.getState().openProject(id), mine.id);
+    await c.off(g, tab);
+    await tab.run((id) => t.useStore.getState().selectNode(id), mine.node);
+    const titles = () => tab.run(() => t.useStore.getState().resources.map((r) => r.title));
+    c.check('its links are read here', await until(async () => same(await titles(), ['As it was'])), await titles());
+    db.prepare('UPDATE resources SET title = ? WHERE id = ?').run('Changed there', link);
+    await c.back(g, tab, NO_COPY);
+    c.check('back: they are read again', await until(async () => same(await titles(), ['Changed there']), 10_000), await titles());
+});
+
 scenario('what the phone showed is read again when the computer is back', async (c) => {
     const g = await c.device();
     const tab = await c.open(g, 'store');
@@ -547,6 +675,27 @@ scenario('a phone that cannot keep one', async (c) => {
         c.check(`…and a read gets what it would get without one (${time} time)`, r.unreached === true, r);
     }
     g.files[code] = engine;
+});
+
+scenario('an engine whose file does not come', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    // The browser cleared it, and the computer it would come from is silent.
+    g.files[Object.keys(FILES)[1]] = ['silent'];
+    await c.off(g, tab);
+    const r = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check(`a read is told so, and does not wait for ever (${(r.ms / 1000).toFixed(1)} s)`, r.unreached === true && r.ms < 15_000, r);
+});
+
+scenario('a first download that was cut short', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    // The page was closed with some of the files there: they say that a course is here.
+    await tab.run(async () => { await (await caches.open('terramentor-offline')).put('/assets/part.js', new Response('')); });
+    await tab.go(`${g.url}/`);
+    c.check('the next page clears what it left', await until(async () => same(await tab.run(inPage.caches), {}), 10_000), await tab.run(inPage.caches));
 });
 
 scenario('the browser cleared the texts', async (c) => {
@@ -721,6 +870,11 @@ scenario('two tabs', async (c) => {
     await a.run(inPage.setDisk, 'journal', { ...entry, id: randomUUID() }, true);
     c.expect((await a.run(inPage.rate, two.node, two.cards[0], 'good')).name);
     c.check('both wrote at the same moment: the first knows of both all the same', await until(async () => (await a.run(inPage.journal)) === 5, 5_000), await a.run(inPage.journal));
+    // localStorage is full, so neither can say that it wrote.
+    for (const tab of [a, b]) await tab.run(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'terramentor.courseJournal') throw new DOMException('no room', 'QuotaExceededError'); return set.call(this, k, v); }; });
+    const rows = async () => (await a.run(inPage.onDisk, 'journal')).length;
+    for (const [tab, card, n] of [[b, two.cards[1], 6], [a, one.cards[1], 7]]) { c.expect((await tab.run(inPage.rate, card === one.cards[1] ? one.node : two.node, card, 'good')).name); await until(async () => (await rows()) === n, 10_000); }
+    c.check('…and with no room for a mark, once it has written itself', await until(async () => (await a.run(inPage.journal)) === 7, 5_000), [await a.run(inPage.journal), await rows()]);
     await c.back(g, a);
 });
 
@@ -843,6 +997,27 @@ scenario('the app, from a cold start with a computer that is silent', async (c) 
     c.check(`its lesson is on the screen (${ms} ms after the address was opened)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)).catch(() => ''));
     // The service worker waited for the page. The app asks whether it is signed in, and allows 4 s for that.
     c.check(`…without waiting for the computer once more (${p.afterThePage} ms after the page itself)`, p.afterThePage !== null && p.afterThePage < 3_900, p.afterThePage);
+});
+
+scenario('a code question in the app, without the computer', async (c) => {
+    const p = await realPhone(c, 'code');
+    // Its home would show the question, and fetch the editor.
+    await p.tab.go(`${p.g.url}/settings`);
+    const mine = await imported();
+    insert('feed_items', { node_id: mine.topic, kind: 'question', seq: 11, status: 'ready', content: JSON.stringify({ uuid: randomUUID(), question: 'Write a function that returns one.', type: 'code', language: 'python', correct_answer: 'def one():\n    return 1', explanation: 'It returns one.' }), meta: JSON.stringify({ partIndex: 1, partCount: 1, questionType: 'code' }) });
+    const kept = await p.keep(mine.id);
+    c.check('the course is kept by the built app', kept === mine.id, kept);
+    p.g.close();
+    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    const editor = () => p.tab.run(async () => { for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) if (/CodeEditor/.test(r.url)) return true; return false; });
+    c.check('fixture: its editor is not on this phone', !(await editor()));
+    await p.press('Got it, continue');
+    const field = () => p.tab.run(() => { const e = document.querySelector('textarea[aria-label="Your code"]'); return e && e.offsetParent && !e.disabled ? e.value : null; });
+    c.check('it can be written in a plain field', await until(async () => (await field()) !== null, 15_000), await p.tab.run(() => document.body.innerText.slice(-600)));
+    await sleep(1_500);
+    await p.tab.run(() => { const e = document.querySelector('textarea[aria-label="Your code"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, 'def one(): return 1'); e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await sleep(300);
+    c.check('…and keeps what is typed; nothing on the page has gone wrong', (await field()) === 'def one(): return 1' && !(await p.tab.run(onScreen.says, 'Something went wrong')) && !(await p.tab.run(onScreen.says, 'went wrong')), [await field(), await p.tab.run(() => document.body.innerText.slice(-600))]);
 });
 
 // At the same time, a few at once: most of each is waiting for a timer.

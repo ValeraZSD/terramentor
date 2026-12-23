@@ -2,10 +2,10 @@
 // server's study code runs in a page's Worker as it is. In memory only: what
 // has to last is kept by the page (src/offline/courses.ts).
 //
-// The same strictness as better-sqlite3, because the server relies on it: a
-// missing parameter, one too many, `undefined` and booleans are refused, and
-// so are two statements in one and reading from a write. A number is SQLite's
-// REAL, whole or not.
+// It takes and refuses what better-sqlite3 does, because the server relies on
+// it: a missing parameter, one too many, a boolean, two statements in one and
+// reading from a write are refused; `undefined` is NULL, and a number is
+// SQLite's REAL, whole or not.
 //
 // A compiled statement is kept by its text and lent out while it runs. Routes
 // prepare as they go and better-sqlite3 frees what is no longer referenced;
@@ -22,7 +22,7 @@ export function driverOf(sqlite3) {
         return e;
     };
     const bindable = (v) => {
-        if (v === undefined || typeof v === 'boolean' || typeof v === 'function' || typeof v === 'symbol' || (v !== null && typeof v === 'object' && !(v instanceof Uint8Array))) {
+        if (typeof v === 'boolean' || typeof v === 'function' || typeof v === 'symbol' || (v !== null && typeof v === 'object' && !(v instanceof Uint8Array))) {
             throw new TypeError('SQLite3 can only bind numbers, strings, bigints, buffers, and null');
         }
         return v;
@@ -51,7 +51,7 @@ export function driverOf(sqlite3) {
             let named = null;
             for (const a of given) {
                 if (Array.isArray(a)) positional.push(...a);
-                else if (a && typeof a === 'object' && !(a instanceof Uint8Array)) named = a;
+                else if (a && typeof a === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(a))) named = a;
                 else positional.push(a);
             }
             const c = this.database.borrow(this.source);

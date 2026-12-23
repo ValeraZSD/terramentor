@@ -21,8 +21,7 @@ const NO_MORE = "That's everything for now from the courses on this device. Your
 const ENDS = new Set(['notice-clear', 'notice-today', 'notice-empty']);
 const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: NO_MORE } : item);
 
-const NOTHING_LATE = { active: false, overdueLeaves: 0, projects: [] };
-const uncounted = header => ({ ...header, stats: null, catchUp: NOTHING_LATE });
+const uncounted = header => ({ ...header, stats: null });
 /** On a phone that holds only some of the courses the learner studies. Null when nothing would be left. */
 export const WITHOUT_EVERY_COURSE = {
     // The feed of one course says so of that course, and is right.
@@ -32,7 +31,7 @@ export const WITHOUT_EVERY_COURSE = {
     '/api/today/activity': () => null,
 };
 /** By the pace the computer also holds courses back, and those are not late. */
-const unjudged = header => ({ ...header, deadline: null, catchUp: NOTHING_LATE });
+const unjudged = header => ({ ...header, deadline: null, catchUp: { active: false, overdueLeaves: 0, projects: [] } });
 /** On a phone without every course the learner's pace is read from: those done with and put away are part of it (server/pace.js). */
 export const WITHOUT_THE_RECORD = {
     '/api/feed': reply => ({ ...reply, header: unjudged(reply.header) }),
