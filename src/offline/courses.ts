@@ -2,10 +2,12 @@
 // reached: the server's copy of each as it came (server/offlineCopy.js), and
 // what has been answered here since. The engine (engineClient.ts) opens them.
 //
-// Which courses is a short list in localStorage, because a page asks it before
-// it can wait for anything; their texts are in IndexedDB. A course is on the
-// list only once all it needs is on the device: the app, the engine's files,
-// its text.
+// Which courses is a short list beside their texts, in IndexedDB and written
+// with them. A course is on it only once all it needs is on the device: the app,
+// the engine's files, its text. A page asks for the list before it can wait for
+// anything, so localStorage mirrors it. Chromium writes that up to a minute
+// late, and a browser killed before then starts with an older mirror, or none:
+// each page holds it against the disk once (`listKnown`).
 //
 // THE JOURNAL. The computer forgets nothing it was told, but the copy here was
 // made before. So an answer the computer has taken stays in the journal until
@@ -39,7 +41,7 @@ export class NotKeptError extends Error {
 }
 
 const LIST = 'terramentor.courses';
-const CLOSED = 'terramentor.coursesClosed';
+const SHUT = 'terramentor.coursesClosed';
 /** Changed with every write to the journal, so that another tab knows to read it again. */
 const STAMP = 'terramentor.courseJournal';
 /** The service worker knows it by this name (src/sw-template.js), as do the two places that clear caches. */
@@ -47,11 +49,17 @@ const FILES = 'terramentor-offline';
 /** The newest kind of copy this build opens (server/offlineCopy.js). */
 const COPY_VERSION = 1;
 const LOOK_AGAIN_MS = 10 * 60_000;
+const LIST_MS = 2_000;
 
 interface Entry { id: string; answer: WaitingAnswer; /** Courses (uuid) whose copy here is from before it. */ lacking: string[] }
 interface Copy { uuid: string; text: string }
+type Stores = (name: string) => IDBObjectStore;
 
-const disk = diskOf('terramentor-courses', { copies: 'uuid', journal: 'id' }, 20_000);
+const disk = diskOf('terramentor-courses', { copies: 'uuid', courses: 'uuid', state: 'name', journal: 'id' }, 20_000);
+const SHUT_ROW = 'shut';
+
+/** This page is the kept copy of the app, opened because the computer did not answer (src/sw-template.js). */
+export const fromCopy = typeof document !== 'undefined' && !!document.querySelector('meta[name="from-copy"]');
 
 // ---- the list -------------------------------------------------------------------
 
@@ -67,27 +75,96 @@ export function heldCourses(): readonly HeldCourse[] {
             const read: unknown = JSON.parse(now ?? '[]');
             list = Array.isArray(read) ? read.filter((c): c is HeldCourse => typeof c?.uuid === 'string' && Number.isInteger(c.id) && typeof c.tag === 'string') : [];
         }
-    } catch { list = []; }
+    } catch { /* what this page was told last */ }
     return list;
 }
 
-function writeList(next: readonly HeldCourse[]): void {
-    if (next.length) window.localStorage.setItem(LIST, JSON.stringify(next));
-    else window.localStorage.removeItem(LIST);
+/** The list as the disk has it, for every tab to see. A page with no room to write it down still knows it. */
+function mirror(next: readonly HeldCourse[]): void {
+    try {
+        if (next.length) window.localStorage.setItem(LIST, JSON.stringify(next));
+        else window.localStorage.removeItem(LIST);
+    } catch { /* the next page asks the disk */ }
+    try { listText = window.localStorage.getItem(LIST); } catch { /* nor can it be read */ }
+    list = next;
 }
 
-/** A password is set and this device is signed out: what it keeps stays shut until it has signed in again. */
-export function closeCourses(closed: boolean): void {
+/** Shut or open: kept in both places too, under a number that grows, so that the later word counts. */
+interface Word { n: number; shut: boolean }
+function word(): Word {
     try {
-        if (closed) window.localStorage.setItem(CLOSED, '1');
-        else window.localStorage.removeItem(CLOSED);
-    } catch { /* then no course is held either */ }
+        const [n, what] = (window.localStorage.getItem(SHUT) ?? '').split(' ');
+        return { n: Number(n) || 0, shut: what === 'shut' };
+    } catch { return { n: 0, shut: true }; }
+}
+function say({ n, shut }: Word): void {
+    try { window.localStorage.setItem(SHUT, `${n} ${shut ? 'shut' : 'open'}`); } catch { /* the disk has it */ }
+}
+const writeWord = (s: Stores) => s('state').put({ name: SHUT_ROW, ...word() });
+
+/** Change what is kept: texts and list in one write, all of it or nothing. */
+async function change(act: (s: Stores) => void): Promise<void> {
+    if (!disk) return;
+    mirror(await disk('readwrite', ['copies', 'courses', 'state'], (s) => {
+        act(s);
+        writeWord(s);
+        return s('courses').getAll() as IDBRequest<HeldCourse[]>;
+    }));
+}
+
+let mended = false;
+/** Put an older mirror right, once a page. Rejects when the disk cannot be read. */
+async function mend(): Promise<void> {
+    if (mended) return;
+    // A device that keeps no course opens no database.
+    if (disk && (heldCourses().length || ('caches' in window && await caches.has(FILES)))) {
+        let row: IDBRequest<unknown> | undefined;
+        const found = await disk('readonly', ['courses', 'state'], (s) => {
+            row = s('state').get(SHUT_ROW);
+            return s('courses').getAll() as IDBRequest<HeldCourse[]>;
+        });
+        const kept = row?.result as Word | undefined;
+        if (kept && kept.n > word().n) say(kept);
+        // The computer has said since who is signed in.
+        if (told !== undefined && told !== word().shut) say({ n: word().n + 1, shut: told });
+        mirror(found);
+    }
+    mended = true;
+}
+
+/** One tab at a time changes what is kept, where the browser can arrange that. */
+function alone<T>(work: () => Promise<T>): Promise<T> {
+    const mine = async () => { await mend(); return work(); };
+    return navigator.locks ? navigator.locks.request('terramentor-courses', mine) as Promise<T> : mine();
+}
+
+let asking: Promise<void> | null = null;
+/**
+ * The list is as the disk has it. Never rejects, and a page may wait for it: a
+ * disk that takes longer than LIST_MS leaves the mirror to go by.
+ */
+export function listKnown(): Promise<void> {
+    if (mended) return Promise.resolve();
+    return asking ??= Promise.race([
+        alone(async () => { }).catch((e) => { console.error('[courses] their list could not be read:', e); }),
+        new Promise<void>(ok => setTimeout(ok, LIST_MS)),
+    ]).finally(() => { asking = null; });
+}
+
+/** What the computer last told this page. */
+let told: boolean | undefined;
+/** A password is set and this device is signed out: what it keeps stays shut until it has signed in again. */
+export function closeCourses(shut: boolean): void {
+    told = shut;
+    const now = word();
+    if (now.shut !== shut) say({ n: now.n + 1, shut });
+    else if (mended) return;
+    void listKnown().then(() => (heldCourses().length ? disk?.('readwrite', ['state'], writeWord) : undefined))
+        .catch((e) => { console.error('[courses] shut or open could not be written down:', e); });
 }
 
 /** Can a course be opened here now? */
-export function coursesOpen(): boolean {
-    try { return heldCourses().length > 0 && window.localStorage.getItem(CLOSED) === null; } catch { return false; }
-}
+export const coursesOpen = (): boolean => heldCourses().length > 0 && !word().shut;
 
 // ---- the app and the engine's files -----------------------------------------------
 
@@ -139,9 +216,12 @@ export async function journalAnswers(): Promise<WaitingAnswer[]> {
 }
 
 async function remember(answer: WaitingAnswer): Promise<void> {
-    const entry = { id: answer.id, answer, lacking: heldCourses().map(c => c.uuid) };
+    const entry: Entry = { id: answer.id, answer, lacking: [] };
     journal.set(entry.id, entry);
     unwritten.set(entry.id, entry);
+    await listKnown();
+    entry.lacking = heldCourses().map(c => c.uuid);
+    if (!entry.lacking.length) { journal.delete(entry.id); unwritten.delete(entry.id); return; }
     await disk?.('readwrite', ['journal'], s => s('journal').put(entry));
     unwritten.delete(entry.id);
     stamp();
@@ -162,9 +242,6 @@ async function hasThem(uuid: string, ids: readonly string[]): Promise<void> {
 
 // ---- fetching ---------------------------------------------------------------------
 
-/** One tab at a time changes what is kept, where the browser can arrange that. */
-const alone = <T>(work: () => Promise<T>): Promise<T> => (navigator.locks ? navigator.locks.request('terramentor-courses', work) as Promise<T> : work());
-
 const full = (e: unknown) => (e as { name?: string } | null)?.name === 'QuotaExceededError';
 
 /** Ask the computer for a course; with `had`, only if it is no longer as it is here. */
@@ -173,7 +250,7 @@ async function fetchCourse(id: number, had?: HeldCourse): Promise<HeldCourse> {
     await readJournal();
     const known = [...journal.keys()];
     const got = await api.getCourseCopy(id, had?.tag);
-    let course: HeldCourse;
+    let course: HeldCourse, text: string | null = null;
     if (got === null) {
         course = { ...had!, at: Date.now() };
     } else {
@@ -182,10 +259,14 @@ async function fetchCourse(id: number, had?: HeldCourse): Promise<HeldCourse> {
         course = { uuid: copy.course.uuid, id: copy.course.id, name: copy.course.name, tag: got.tag, at: Date.now(), size: got.text.length };
         // Another library was put in its place, and the number is another course's now.
         if (had && had.uuid !== course.uuid) throw new Gone();
-        await disk!('readwrite', ['copies'], s => s('copies').put({ uuid: course.uuid, text: got.text } satisfies Copy));
+        text = got.text;
     }
-    writeList([...heldCourses().filter(c => c.uuid !== course.uuid && c.id !== course.id), course]);
-    await hasThem(course.uuid, known);
+    await change((s) => {
+        for (const { uuid } of heldCourses().filter(c => c.id === course.id && c.uuid !== course.uuid)) { s('copies').delete(uuid); s('courses').delete(uuid); }
+        if (text !== null) s('copies').put({ uuid: course.uuid, text } satisfies Copy);
+        s('courses').put(course);
+    });
+    await hasThem(course.uuid, known).catch(() => { /* kept too long they do no harm */ });
     return course;
 }
 class Gone extends Error { }
@@ -209,12 +290,9 @@ export function downloadCourse(id: number): Promise<HeldCourse> {
 }
 
 async function drop(uuids: readonly string[]): Promise<void> {
-    writeList(heldCourses().filter(c => !uuids.includes(c.uuid)));
+    await change((s) => { for (const uuid of uuids) { s('copies').delete(uuid); s('courses').delete(uuid); } });
     await readJournal();
-    for (const uuid of uuids) {
-        await disk?.('readwrite', ['copies'], s => s('copies').delete(uuid));
-        await hasThem(uuid, [...journal.keys()]);
-    }
+    for (const uuid of uuids) await hasThem(uuid, [...journal.keys()]);
     if (!heldCourses().length) await caches.delete(FILES);
 }
 
@@ -257,7 +335,7 @@ export async function courseTexts(courses: readonly HeldCourse[]): Promise<strin
 
 if (typeof window !== 'undefined') {
     onAnswerSettled(({ answer, outcome }) => {
-        if (outcome === 'recorded' && heldCourses().length) void remember(answer).catch(() => { /* this page still knows it */ });
+        if (outcome === 'recorded' && (heldCourses().length || !mended)) void remember(answer).catch(() => { /* this page still knows it */ });
     });
     const lookSoon = () => { if (heldCourses().length && !serverDown()) void sendWaiting().then(refreshCourses); };
     /** Asked a while ago, or by a clock that has since been changed. */
@@ -267,5 +345,5 @@ if (typeof window !== 'undefined') {
     document.addEventListener('visibilitychange', lookIfOld);
     setInterval(lookIfOld, 60_000);
     // After the first screen has had the connection to itself.
-    void answersRead.then(() => setTimeout(lookSoon, 5_000));
+    void Promise.all([answersRead, listKnown()]).then(() => setTimeout(lookSoon, 5_000));
 }

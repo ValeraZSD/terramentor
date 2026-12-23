@@ -8,7 +8,7 @@
 // that is itself the kept copy was opened after such a silence, and starts there.
 import { setDeviceReplies } from '../api';
 import { answeredByServer, confirmUnreachable, noteSilence, serverDown } from '../utils/serverReach';
-import { coursesOpen } from './courses';
+import { coursesOpen, fromCopy, listKnown } from './courses';
 import { isRead } from './engine/reads.js';
 import { asResponse, askDevice, type DeviceRequest } from './engineClient';
 
@@ -42,13 +42,16 @@ async function reply(url: string, init: RequestInit & { headers: Headers }, netw
     return asResponse(here);
 }
 
-setDeviceReplies((url, init, network) => {
-    if (!/^GET$/i.test(init.method ?? 'GET') || !coursesOpen() || !isRead(new URL(url, window.location.origin).pathname)) return null;
-    return reply(url, init, network);
-});
-
-// Put there by the service worker (src/sw-template.js).
-if (coursesOpen() && document.querySelector('meta[name="from-copy"]')) {
+// A kept page asks at once, and what it can open is known for sure a moment later.
+let known: Promise<void> | null = fromCopy ? listKnown().then(() => {
+    known = null;
+    if (!coursesOpen()) return;
     noteSilence();
     void confirmUnreachable();
-}
+}) : null;
+
+setDeviceReplies((url, init, network) => {
+    if (!/^GET$/i.test(init.method ?? 'GET') || !isRead(new URL(url, window.location.origin).pathname)) return null;
+    if (known) return known.then(() => (coursesOpen() ? reply(url, init, network) : network()));
+    return coursesOpen() ? reply(url, init, network) : null;
+});

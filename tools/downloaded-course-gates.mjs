@@ -95,9 +95,10 @@ const script = await bundle(`
 /** In the built app: its own modules cannot be reached from outside, so the course is kept by a second copy of them. */
 const keeper = await bundle(`export { downloadCourse } from './src/offline/courses';`);
 
-/** Runs before the page's own script: what is wrong with this phone (`?room=none`). */
+/** Runs before the page's own script: what is wrong with this phone (`?room=none`), or that this page is the kept one (`?copy`). */
 function phone() {
     const q = new URLSearchParams(location.search);
+    if (q.has('copy')) document.head.append(Object.assign(document.createElement('meta'), { name: 'from-copy' }));
     if (q.get('room') === 'none') {
         const put = IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); };
@@ -429,6 +430,55 @@ scenario('signed out', async (c) => {
     c.check('signed out on purpose: it is gone', same([await tab.run(inPage.held), await tab.run(inPage.caches)], [[], {}]));
 });
 
+scenario('a browser that was killed before it wrote its localStorage', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const one = course(), two = course();
+    const LIST = 'terramentor.courses', SHUT = 'terramentor.coursesClosed';
+    /** The kept page opened by a browser whose localStorage is this old: what a course's outline gives at once, and what is said to be here. */
+    const startWith = async (old, id) => {
+        await tab.run((was) => { localStorage.clear(); for (const [k, v] of Object.entries(was)) localStorage.setItem(k, v); }, old);
+        await tab.go(`${g.url}/?copy`);
+        const r = await tab.run(inPage.read, 'getNodes', id);
+        return { opens: r.got?.length === 1, held: (await tab.run(inPage.held)).sort(), r };
+    };
+    const now = (key) => tab.run((k) => localStorage.getItem(k), key);
+    const onDisk = () => tab.run(() => new Promise((ok, bad) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const q = r.result.transaction('state').objectStore('state').get('shut'); q.onsuccess = () => { r.result.close(); ok(q.result?.shut); }; q.onerror = bad; }; }));
+    await tab.run(inPage.keep, one.id);
+    const afterOne = await now(LIST);
+    await tab.run(inPage.keep, two.id);
+    g.rule = GONE;
+    const none = await startWith({}, two.id);
+    c.check('the list is gone: both courses are here, and the first read is answered', none.opens && same(none.held, [one.id, two.id].sort()), none);
+    const older = await startWith({ [LIST]: afterOne }, two.id);
+    c.check('the list is older than the last download: both all the same', older.opens && same(older.held, [one.id, two.id].sort()), older);
+
+    await tab.run(() => t.closeCourses(true));
+    await until(onDisk);
+    const shut = await now(SHUT), list = await now(LIST);
+    const lost = await startWith({ [LIST]: list }, one.id);
+    c.check('signed out, and that is gone: what is kept stays shut', lost.r.unreached === true, lost);
+    await tab.run(() => t.closeCourses(false));
+    await until(async () => (await onDisk()) === false);
+    const again = await startWith({ [LIST]: list, [SHUT]: shut }, one.id);
+    c.check('signed in since, and that is gone: it opens', again.opens, again);
+    // The other way round: the browser has it, the disk could not take it.
+    await tab.run(() => { t.closeCourses(true); });
+    const said = await now(SHUT);
+    await until(onDisk);
+    await tab.run(() => new Promise((ok, bad) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const tx = r.result.transaction('state', 'readwrite'); tx.objectStore('state').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; tx.onerror = bad; }; }));
+    const kept = await startWith({ [LIST]: list, [SHUT]: said }, one.id);
+    c.check('signed out, and the disk does not know: shut', kept.r.unreached === true, kept);
+    // The computer's word comes before the disk's: the page asks for both when it opens.
+    await tab.run(() => t.closeCourses(true));
+    await until(onDisk);
+    await tab.run(() => localStorage.removeItem('terramentor.coursesClosed'));
+    await tab.go(`${g.url}/`);
+    await tab.run(() => { t.closeCourses(false); });
+    await tab.run(() => t.listKnown());
+    c.check('the computer says that it is signed in: an older word on the disk does not shut it', await tab.run(() => t.coursesOpen()) && await until(async () => (await onDisk()) === false), await now(SHUT));
+});
+
 scenario('two tabs', async (c) => {
     const g = await c.device();
     const a = await c.open(g), b = await c.open(g);
@@ -489,13 +539,9 @@ async function realPhone(c, name) {
         return there ? Date.now() - from : null;
     };
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
-    // Chromium writes localStorage to the disk some seconds later: a browser killed before that has not kept the list.
-    const storage = join(profile, 'Default', 'Local Storage', 'leveldb');
-    const written = () => readdirSync(storage).some((f) => /\.(log|ldb)$/.test(f) && readFileSync(join(storage, f)).includes('terramentor.courses'));
     p.keep = async (id) => {
         await until(() => p.tab.run(() => !!navigator.serviceWorker.controller));
-        const kept = await p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
-        return await until(written) ? kept : 'the list of courses did not reach the disk';
+        return p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
     };
     return p;
 }
@@ -505,7 +551,7 @@ scenario('the app, from a cold start with the computer off', async (c) => {
     const p = await realPhone(c, 'cold');
     const kept = await p.keep(mine.id);
     c.check('the course is kept by the built app', kept === mine.id, kept);
-    const answersBefore = count('SELECT COUNT(*) AS n FROM answer_log'), reviewsBefore = count('SELECT COUNT(*) AS n FROM review_log');
+    // Chromium writes localStorage up to a minute late. This one is killed at once.
     p.g.close();
     const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     c.check(`its lesson is on the screen (${ms} ms after the address was opened)`, ms !== null && ms < 15_000, ms ?? await p.tab.run(() => document.body.innerText.slice(0, 400)));
@@ -534,7 +580,9 @@ scenario('the app, from a cold start with the computer off', async (c) => {
     await p.g.back();
     await p.tab.run(() => { dispatchEvent(new Event('online')); });
     c.check('the computer is on: nothing waits any more', await until(async () => (await waiting()).length === 0), await waiting());
-    const [answers, reviews] = [count('SELECT COUNT(*) AS n FROM answer_log') - answersBefore, count('SELECT COUNT(*) AS n FROM review_log') - reviewsBefore];
+    // Of this course: the scenarios beside this one review cards of their own.
+    const answers = count('SELECT COUNT(*) AS n FROM answer_log WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)', mine.id);
+    const reviews = count('SELECT COUNT(*) AS n FROM review_log WHERE card_id IN (SELECT id FROM flashcards WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?))', mine.id);
     given += 2; heldOnce += Math.min(reviews, 2);
     c.say(`the server holds ${reviews} card reviews and ${answers} feed answers from that phone`);
     c.check('…and the server holds the two reviews, once', reviews === 2, reviews);
