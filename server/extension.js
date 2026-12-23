@@ -64,6 +64,21 @@
 //                             is about health, religion, origin, sexuality or
 //                             politics, for a deployment that holds the
 //                             learner's data as a controller.
+//   rememberOffers            false: the assistant offers no sentence for About
+//                             you until the learner turns the offers on in
+//                             Settings, Learning (rememberOffers.js). Absent:
+//                             they are on until switched off.
+//   fileRefusal({ store, hash, size })  asked before a file the learner adds
+//                             is written (storageRoom.js): course material, a
+//                             file in the chat, card pictures and sounds, an
+//                             imported course's files, the page's photo. A
+//                             refusal (clientError.js `keyed`) keeps it out and
+//                             is what the learner reads; null lets it in. For a
+//                             deployment that gives each library a share of a
+//                             disk. Synchronous. Never asked about a photo of
+//                             an answer, nor about what the learner writes or
+//                             pastes. `size` holds the text read out of a file
+//                             when that is kept beside it.
 //   childSlot({ heapMb, what })  asked before each isolated child process
 //                             starts (isolatedProcess.js runIsolated: file
 //                             readers, the instrument runner). It returns a
@@ -106,7 +121,8 @@ const HOOK_TYPES = Object.freeze({
     startProblem: 'function', listenPath: 'string', stopOnSignals: 'boolean', quietStart: 'boolean',
     trustProxy: 'trust', requestGuard: 'function', authenticate: 'function', setupCode: 'function',
     settingRefusal: 'function', serverControls: 'boolean', modelChain: 'function', modelFetch: 'function',
-    rememberStrict: 'boolean', childSlot: 'function', syncFileRoom: 'function',
+    rememberStrict: 'boolean', rememberOffers: 'boolean', fileRefusal: 'function', childSlot: 'function',
+    syncFileRoom: 'function',
 });
 export const EXTENSION_HOOKS = Object.freeze(Object.keys(HOOK_TYPES));
 

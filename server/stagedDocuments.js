@@ -16,9 +16,9 @@ import { extractText, isTruncated, MAX_FILE_BYTES } from './extract.js';
 import { queueRecovery } from './pdfRecovery.js';
 import { buildSourceMap, withoutPageMarks } from './sourceMap.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
-import vaultStorage from './vaultStorage.js';
+import { NoRoomError, RoomHookError, keepFile, noRoomBody } from './storageRoom.js';
 import { freeVaultBlobs } from './vaultBlobs.js';
-import { keptBody, keyed } from './clientError.js';
+import { errorBody, keptBody, keyed } from './clientError.js';
 
 export const STAGED_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -184,10 +184,12 @@ function parseMap(json) {
 /**
  * Read one dropped file and hold it. A file that cannot be read comes back as
  * a failure the dialog shows (`reason: 'no_text'` for a scan with no text
- * layer) and nothing is kept. Over `MAX_FILE_BYTES` only its text is held, not
- * its original (`textOnly` in the summary).
+ * layer, `'no_room'` for a full library, `'not_kept'` when the app could not
+ * tell) and nothing is kept. Over `MAX_FILE_BYTES` only its text is held, not
+ * its original (`textOnly` in the summary). `pasted`: the learner's own text,
+ * kept in a full library too.
  */
-export async function stageFile(buffer, originalname, now = Date.now(), { hint = null } = {}) {
+export async function stageFile(buffer, originalname, now = Date.now(), { hint = null, pasted = false } = {}) {
     sweepStaged(now);
     const title = String(originalname || 'file').slice(0, 500);
     let extracted;
@@ -208,7 +210,16 @@ export async function stageFile(buffer, originalname, now = Date.now(), { hint =
     const refusal = keep ? null : textOnlyRefusal(text);
     if (refusal) return { ok: false, title, ...refusal, reason: 'no_text' };
     const map = buildSourceMap({ text, kind, meta, filename: originalname });
-    const { hash, size } = keep ? vaultStorage.put(buffer) : { hash: null, size: buffer.length };
+    let kept = { hash: null, size: buffer.length };
+    try {
+        if (keep) kept = keepFile('vault', buffer, { text, ask: !pasted });
+    } catch (err) {
+        if (err instanceof NoRoomError) return { ok: false, title, ...noRoomBody(err) };
+        // Its answer alone: the files staged before it in this drop stay the dialog's.
+        if (err instanceof RoomHookError) return { ok: false, title, ...errorBody(err), reason: 'not_kept' };
+        throw err;
+    }
+    const { hash, size } = kept;
     const id = randomUUID();
     db.prepare(`INSERT INTO staged_documents
         (id, title, original_filename, file_type, content, file_hash, file_size, page_count, source_map, created_at)
