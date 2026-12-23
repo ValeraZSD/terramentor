@@ -47,7 +47,8 @@ const FIX = fileURLToPath(new URL('./fixtures/anki-covers/', import.meta.url));
 const { default: db } = await import(`${B}database.js`);
 const { parseApkg, buildPreview, commitImport, stageImport, releaseStaged } = await import(`${B}ankiImport.js`);
 const { exportProjectApkg } = await import(`${B}ankiExport.js`);
-const { readMasks } = await import(`${B}ankiCovers.js`);
+const { readCoverEntries, readMasks } = await import(`${B}ankiCovers.js`);
+const { finishCovers } = await import(`${B}ankiCoverImport.js`);
 const { readCoverSet, updateCoverSet } = await import(`${B}coverCards.js`);
 const { coverState, coversColumn, parseCovers } = await import(`${B}pictureCovers.js`);
 const { mediaStorage } = await import(`${B}vaultStorage.js`);
@@ -386,6 +387,17 @@ section('mask files are data, and may be hostile');
     const curves = (n) => svg(`<path id="x" d="M0,0"/>${`<path d="M0,0t${'1 1 '.repeat(4000)}"/>`.repeat(n)}`);
     refused('curves that unfold to millions of points', curves(100), /too many points/);
     ok('…and a drawing with many curves is read', readMasks(curves(2)).masks.length === 2, readMasks(curves(2)).points);
+    // A deck of such files, each within its own limit.
+    const heavy = Buffer.from(curves(2)), deck = { cards: [], pictures: [] };
+    for (let i = 0; i < 60; i++) {
+        deck.cards.push({ noteId: i, deck: 'd', picture: i, ask: 1 });
+        deck.pictures.push({ noteId: i, batch: `b${i}`, image: { file: 'p.png' }, hide: 'all', comments: 0, otherMedia: 0, masks: [{ noteId: i, number: 1, original: `${i}-O.svg`, question: `${i}-Q.svg` }] });
+    }
+    let opened = 0;
+    await finishCovers({ ...deck, skipped: [], deckCounts: new Map(), files: new Map([['p.png', { mime: 'image/png', width: 900, height: 700 }]]), mode: 'stored', read: async () => { opened++; return heavy; } });
+    ok('a deck of files with a million points each way stops being read', opened > 10 && opened < 30, opened);
+    const long = readCoverEntries(`{{c1::image-occlusion:polygon:points=${Array.from({ length: 6000 }, (_, i) => `${(i % 100) / 100},${(i % 97) / 97}`).join(' ')}}}`);
+    ok('an outline of thousands of points in a note is thinned as it is read', JSON.stringify(long.shapes).match(/\[[\d.]+,[\d.]+\]/g)?.length === 2000, JSON.stringify(long).slice(0, 200));
     refused('not an SVG', '<html><body>no</body></html>', /not an SVG/);
     for (const [label, text] of [['a tag never closed', `<svg ${'a'.repeat(1_000_000)}`], ['a million quotes', svg(`<rect ${'"'.repeat(1_000_000)}/>`)], ['a million spaces', svg(`<rect${' '.repeat(1_000_000)}`)], ['a path of numbers', svg(`<path id="x" d="m${'1,1 '.repeat(400_000)}"/>`)]]) {
         const t0 = Date.now(); try { readMasks(text); } catch { /* refusing is fine */ }
