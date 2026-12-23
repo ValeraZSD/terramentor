@@ -216,6 +216,13 @@ await mounted('SettingRow fill', () => h(SettingRow, { label: 'Contrast', fill: 
     await act(async () => resize(340));
     check('fill: narrowed again, it goes back under', row()?.classList.contains('flex-col'), row()?.className);
 });
+for (const [icon, under] of [[undefined, false], [h('svg'), true]]) {
+    // 530px: 214px for the name beside a 300px control, 164px of it once a tile stands there.
+    rowW = 530;
+    await mounted('SettingRow, icon', () => h(SettingRow, { label: 'Photosynthesis', icon, control: h('button', null, 'Restore') }), async (el) => {
+        check(`a tile before the name ${under ? 'takes its room from it' : 'takes no room where there is none'}`, !!el.querySelector('[data-under-name]') === under, el.innerHTML.slice(0, 200));
+    });
+}
 rowW = 900;
 await mounted('SettingRow, turned mid-edit', () => h(SettingRow, { label: 'Cards a day', control: h('input', { defaultValue: '20' }) }), async (el) => {
     const field = el.querySelector('input');
