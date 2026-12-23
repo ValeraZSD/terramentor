@@ -1714,6 +1714,30 @@ console.log('\n--- the map before its cities ---');
     el5.remove();
 }
 
+// A hand on the map already asks for a frame at every move. Names that asked for
+// their own on top had the map drawn eight times as often as it was moved.
+console.log('\n--- a drag draws once a move ---');
+for (const flat of [false, true]) {
+    const el6 = window.document.createElement('div');
+    window.document.body.appendChild(el6);
+    const g = globalThis.__mountGlobe(el6, { ...sheetProps, flat, hues: courseHueMap });
+    flush(200);
+    const canvas6 = el6.querySelector('canvas');
+    const at = (type, x, y) => globalThis.__act(() => canvas6.dispatchEvent(
+        new PointerEventPolyfill(type, { clientX: x, clientY: y, bubbles: true, buttons: 1 })));
+    at('pointerdown', 300, 300);
+    let drew = 0;
+    const moves = 40;
+    for (let i = 1; i <= moves; i++) {
+        at('pointermove', 300 + i * 5, 300);
+        for (let f = 0; f < 5; f++) { if (rafQueue.length) drew++; flush(1); }
+    }
+    check(`${flat ? 'the sheet' : 'the planet'} is drawn about once for every move of the hand`, drew >= moves * 0.9 && drew <= moves * 1.5, `${drew} frames for ${moves} moves`);
+    at('pointerup', 500, 300);
+    globalThis.__act(() => g.root.unmount());
+    el6.remove();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 await library.cleanup();   // a fixture run leaves a scratch database and a stub server behind
 process.exit(fail ? 1 : 0);
