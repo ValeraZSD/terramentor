@@ -15,6 +15,17 @@ import { checkScheduleWrite } from './scheduleBounds.js';
 import { SRS_STATE_FIELDS, srsSnapshot } from '../src/utils/srs.ts';
 
 /**
+ * The refusal for a card that is not in the library. `conflict` names what can
+ * never be written, so an undo of it is let go. One a report took can come back
+ * with the report's Undo: that is `reported`.
+ */
+export function cardGone(id) {
+    return takenByReport(id)
+        ? { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } }
+        : { status: 404, json: { ...keyed('Flashcard not found'), conflict: 'deleted' } };
+}
+
+/**
  * Apply `body` (the fields PUT /api/ai/flashcards/:id takes) to card `id`.
  * Returns `{ status, json }`: the HTTP status and the answer the route sends.
  * `evidence: false` leaves the topic's estimate to the caller, which has more to
@@ -25,13 +36,7 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
         stability, stability_fast, fsrs_difficulty, state, lapses, learning_steps, review_count, rating, undo_review, undo_of } = body;
     // The row as it was: the review log needs the pre-update state.
     const before = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(id);
-    // `conflict` names what can never be written, so an undo of it is let go.
-    // One a report took can come back with the report's Undo: that is `reported`.
-    if (!before) {
-        return takenByReport(id)
-            ? { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } }
-            : { status: 404, json: { ...keyed('Flashcard not found'), conflict: 'deleted' } };
-    }
+    if (!before) return cardGone(id);
     // The two traces are one memory state: a fast trace written beside a slow
     // one from another review would describe neither. The scheduler and the
     // undo snapshot always send both.
