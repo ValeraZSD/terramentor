@@ -209,10 +209,14 @@ export const SETTINGS_GUIDE = {
     'window-mode': { does: 'How the app\'s window opens: a plain window, maximised or full screen.', changes: 'The next time the app starts.', readOnly: 'It is about the computer itself, not the library, so it is set on the page.' },
     'activity-log': { act: 'ask', does: 'A local record of what the app did (never the words of a question), kept on this computer for finding faults.', changes: 'Off, nothing new is written. What is already recorded stays until it is cleared.',
         rows: { activity_log_enabled: onOff(k("Keep a local log")) } },
+    // Kept by the phone app itself (`only: 'phone'`), so `open_setting` never opens these two.
+    'daily-reminder': { does: 'A notification from the phone app on days with topics planned or cards to review.', changes: 'Whether this phone reminds them. Nothing about courses, cards or progress.', readOnly: 'The phone keeps it, not the library, so it is switched on the page, in the phone app.' },
+    'reminder-time': { does: 'The time of day the daily reminder comes.', changes: 'When this phone reminds them.', readOnly: 'The phone keeps it, not the library, so it is set on the page, in the phone app.' },
     version: { does: 'Which version of the app this is.', changes: 'Nothing.', readOnly: 'There is nothing to set.' },
     updates: { does: 'Whether the app looks for a new version, and in which channel.', changes: 'Which version they are offered.', readOnly: 'It decides what software is installed on their computer, so only they set it.' },
     'report-problem': { does: 'Opens a problem report, filled in for them to read before it is sent.', changes: 'Nothing in the app.', readOnly: 'It is an action, not a value. A report can be drafted for them with the report block.' },
     'source-code': { does: 'The app\'s source code and licence.', changes: 'Nothing.', readOnly: 'There is nothing to set.' },
+    licences: { does: 'The open-source software the app is built from, with each licence.', changes: 'Nothing: it opens the list.', readOnly: 'There is nothing to set.' },
 };
 
 /** The guide for an entry's id, or null. */

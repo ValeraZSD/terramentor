@@ -455,7 +455,9 @@ const ACTIONS = ['change_setting', 'add_search_link', 'switch_search_link', 'rem
 process.env.TERRAMENTOR_DESKTOP = '1';
 const poor = [];
 const wrongTools = [];
-for (const e of SETTINGS_INDEX) {
+const onPhone = SETTINGS_INDEX.filter(e => e.only === 'phone');
+const openable = SETTINGS_INDEX.filter(e => e.only !== 'phone');
+for (const e of openable) {
     const guide = SETTINGS_GUIDE[e.id];
     const t = turn();
     const said = await t.run(`open_setting: ${e.id}`);
@@ -468,8 +470,14 @@ for (const e of SETTINGS_INDEX) {
     const want = guide.act === 'links' ? ACTIONS.slice(1).join() : guide.act === 'ask' || guide.act === 'apply' ? 'change_setting' : '';
     if (brought !== want) wrongTools.push(`${e.id}: ${brought || 'none'}, not ${want || 'none'}`);
 }
+const shown = [];
+for (const e of onPhone) {
+    const said = await turn().run(`open_setting: ${e.id}`);
+    if (said.includes(SETTINGS_GUIDE[e.id].does) || said.includes(`[[go:settings:${e.id}]]`)) shown.push(e.id);
+}
+ok('a row only the phone app draws is not opened: the assistant cannot tell where it is read', onPhone.length > 0 && shown.length === 0, shown.join());
 delete process.env.TERRAMENTOR_DESKTOP;
-ok(`each of the ${SETTINGS_INDEX.length} settings opens with what it does, what it changes and how, or why not`, poor.length === 0, poor.join(' | '));
+ok(`each of the ${openable.length} settings opens with what it does, what it changes and how, or why not`, poor.length === 0, poor.join(' | '));
 ok('...and brings the tools that change it, and no other', wrongTools.length === 0, wrongTools.join(' | '));
 {
     const t = turn();
