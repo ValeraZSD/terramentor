@@ -49,7 +49,9 @@ export interface CatchUp {
 export interface Waiting { back: string; cards: number; days: number }
 export interface DaysOffPreview { effects: DaysOffEffect[]; waiting: Waiting | null }
 
-export interface BreaksData { breaks: DaysOff[]; current: DaysOff | null; catchUp: CatchUp | null }
+/** The days off today is in. `back`: the first day of study, after any set right behind them too. */
+export interface CurrentDaysOff extends DaysOff { back: string }
+export interface BreaksData { breaks: DaysOff[]; current: CurrentDaysOff | null; catchUp: CatchUp | null }
 
 /** "Sat, Dec 26 – Mon, Jan 4". No year: days off are never set far enough ahead to need one. */
 export function dayRange(first: string, last: string): string {
@@ -59,5 +61,4 @@ export function dayRange(first: string, last: string): string {
 export function longDay(day: string): string {
     return parseDate(day).toLocaleDateString(uiLocale(), { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
-export const dayAfter = (day: string) => new Date(parseDate(day).getTime() + 864e5).toISOString().slice(0, 10);
 export const dayCount = (first: string, last: string) => Math.round((parseDate(last).getTime() - parseDate(first).getTime()) / 864e5) + 1;

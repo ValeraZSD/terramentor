@@ -9,7 +9,7 @@ import { ChunkFailure } from '../RouteChunk';
 import { Button } from '../ui/Button';
 import SegmentedControl from '../ui/SegmentedControl';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
-import { dayAfter, longDay, type CatchUp, type DaysOff } from './breakData';
+import { longDay, type CatchUp, type CurrentDaysOff } from './breakData';
 import type { useBreaks } from './useBreaks';
 
 /** The one shape of Today's three cards about being away: a round icon, what is so, and what to do. */
@@ -95,14 +95,14 @@ export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
 }
 
 /** Today, on a day off: only this, in the middle of the page, until the learner wants to study anyway. */
-export function DayOffCard({ off, onBack, onStudy, busy }: { off: DaysOff; onBack: () => void; onStudy: () => void; busy: boolean }) {
+export function DayOffCard({ off, onBack, onStudy, busy }: { off: CurrentDaysOff; onBack: () => void; onStudy: () => void; busy: boolean }) {
     const { t } = useTranslation();
     const id = useId();
     return (
         <Card id={id} framed={false} state="day-off" icon={<Coffee />} title={t("Enjoy your days off")}>
             <p className={`mt-2 ${TEXT}`}>
                 <span className="block">{t("Nothing is planned and your reviews wait.")}</span>
-                <span className="block">{t("You are back on {{day}}.", { day: longDay(dayAfter(off.last)) })}</span>
+                <span className="block">{t("You are back on {{day}}.", { day: longDay(off.back) })}</span>
             </p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <Button disabled={busy} onClick={onStudy}>{t("Study just today")}</Button>

@@ -4,7 +4,7 @@
 import { breaksView, previewDaysOff } from '../breaks.js';
 import { moreToday, spreadPreview, spreadReviews } from '../catchUp.js';
 import { apiError, errorBody, keyed, KeyedError } from '../clientError.js';
-import { addDaysOff, endDaysOff, removeDaysOff, studyOnDayOff } from '../daysOff.js';
+import { addDaysOff, backToday, removeDaysOff, studyOnDayOff } from '../daysOff.js';
 import { HORIZON } from '../daysOffModel.js';
 import { studyToday } from '../studyDay.js';
 import { routeTable } from './routeTable.js';
@@ -50,7 +50,7 @@ const change = (write) => (req, res) => {
     });
 };
 app.delete('/api/breaks/:id', change(removeDaysOff));
-app.post('/api/breaks/:id/end', change(endDaysOff));
+app.post('/api/breaks/:id/end', change(backToday));
 app.post('/api/breaks/:id/study', change(studyOnDayOff));
 
 export const routes = app.takeRoutes();

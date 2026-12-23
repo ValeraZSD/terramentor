@@ -44,6 +44,12 @@ const waitingNow = (nowIso, day) => stmt(`
     WHERE f.next_review IS NOT NULL AND f.next_review <= ? AND NOT ${doneToday()}
 `).get(nowIso, day.start, day.end).c;
 
+/** Cards already reviewed today that are due once more: asked for beside the share. */
+const againNow = (nowIso, day) => stmt(`
+    SELECT COUNT(*) AS c FROM ${ACTIVE_CARDS}
+    WHERE f.next_review IS NOT NULL AND f.next_review <= ? AND f.review_count > 0 AND ${doneToday()}
+`).get(nowIso, day.start, day.end).c;
+
 /** Reviews done today, each card once. A card met today for the first time is not one. */
 const reviewedOn = (day) => stmt(`
     SELECT COUNT(*) AS c FROM ${ACTIVE_CARDS}
@@ -128,7 +134,8 @@ function startPlan(plan, nowIso, day) {
     return { gap: last, from: today, perDay: perDayFor(spanOf(suggestedDays(owed, usual), off), owed, comingDue(nowIso, day, off), off) };
 }
 const endedDaysOff = (last, today) => storedDaysOff().some(b => b.last > last && b.last < today);
-const offFrom = (today) => { const ranges = daysOffRanges(); return (k) => ranges.length > 0 && isDayOff(addDays(today, k), ranges); };
+/** Is the day `k` days after `today` a day off? */
+export const offFrom = (today) => { const ranges = daysOffRanges(); return (k) => ranges.length > 0 && isDayOff(addDays(today, k), ranges); };
 
 let startedFor = null;
 let kept = null;
@@ -189,6 +196,7 @@ const quoted = (text) => String(text).split("'").join("''");
 /**
  * SQL: is this card's review asked for now? `reviewDue` in decks.js is the name
  * the app uses. Built when the query is, never at load: the gate moves.
+ * The pile is shared among active courses: one that is not keeps all it is owed.
  */
 export function dueSql(alias) {
     const due = `${alias}.next_review IS NOT NULL AND ${alias}.next_review <= ${NOW_ISO}`;
@@ -196,10 +204,18 @@ export function dueSql(alias) {
     if (off) return `(${due} AND 0)`;
     if (!cut) return `(${due})`;
     return `(${due} AND (${alias}.next_review < '${quoted(cut.at)}' OR (${alias}.next_review = '${quoted(cut.at)}' AND ${alias}.id <= ${Number(cut.id)})
+        OR ${alias}.node_id IN (SELECT gn.id FROM live_nodes gn JOIN live_projects gp ON gp.id = gn.project_id WHERE gp.status <> 'active')
         OR (${alias}.stability IS NOT NULL AND julianday(${alias}.last_reviewed) >= julianday('${day.start}') AND julianday(${alias}.last_reviewed) < julianday('${day.end}'))))`;
 }
 
-/** The same for a card in hand. `gate` is read once by a caller with many. */
+/** The gate for one course's cards, for a caller that judges many in hand. */
+export function gateOf(projectId, { now = new Date() } = {}) {
+    const gate = reviewGate({ now });
+    return gate.cut && !isActiveCourse(projectId) ? { ...gate, cut: null } : gate;
+}
+export const isActiveCourse = (projectId) => stmt("SELECT COALESCE(status, 'active') = 'active' AS yes FROM live_projects WHERE id = ?").get(projectId)?.yes === 1;
+
+/** The same for a card in hand: `gate` is the one of its course. */
 export function passesGate(card, gate) {
     if (gate.off) return false;
     const { cut, day } = gate;
@@ -252,20 +268,21 @@ export function catchUpView({ now = new Date() } = {}) {
     if (!gate.plan || gate.off) return null;
     const today = gate.day.date;
     const owed = gate.waiting + gate.done;
+    const again = againNow(now.toISOString(), gate.day);
     const off = offFrom(today);
     const coming = comingDue(now.toISOString(), gate.day, off);
     const { options, current } = speeds({
         owed, coming, usual: usualReviews(gate.plan.gap, gate.day.timeZone), current: gate.plan.perDay, off,
     });
     return {
-        total: gate.waiting,
+        total: gate.waiting + again,
         begun: (lastStudied(gate.day) ?? '') > gate.plan.gap,
         days: current,
         options: options.map(o => ({
             days: o.days, studyDays: studyDaysIn(o.days, off), perDay: o.perDay, until: addDays(today, o.last),
             coming: coming.slice(1, o.last + 1).reduce((a, b) => a + b, 0),
         })),
-        todayLeft: gate.left,
+        todayLeft: gate.left + again,
     };
 }
 

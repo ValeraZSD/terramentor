@@ -4,7 +4,7 @@
 // separately. A never-seen card is not backlog.
 
 import db from './database.js';
-import { askedOn, dueSql, newCardsWait, passesGate, reviewGate } from './catchUp.js';
+import { askedOn, dueSql, gateOf, isActiveCourse, newCardsWait, offFrom, passesGate } from './catchUp.js';
 import { clearProjectSetting, readProjectSetting, writeProjectSetting } from './projectSettings.js';
 import {
     configureSrs, forecastDailyReviews, normalRetention, MAX_RETENTION, MIN_RETENTION, REQUEST_RETENTION, RETENTION_CHOICES,
@@ -206,7 +206,7 @@ const isDueNow = (card, nowIso, gate) => !!card.next_review && card.next_review 
  */
 export function deckCounts(projectId, { now = new Date() } = {}) {
     const nowIso = now.toISOString();
-    const gate = reviewGate({ now });
+    const gate = gateOf(projectId, { now });
     const cards = loadCards(projectId);
     const totals = { cards: cards.length, new: 0, learning: 0, young: 0, mature: 0 };
     let dueReviews = 0;
@@ -289,8 +289,9 @@ export function deckForecast(projectId, { days = 14, now = new Date() } = {}) {
 
     const buckets = new Array(days).fill(0);
     let beyond = 0;
-    // A course that is not active is in no share: its cards keep their own days.
-    const active = db.prepare("SELECT COALESCE(status, 'active') = 'active' FROM live_projects WHERE id = ?").pluck().get(projectId);
+    // A course that is not active is in no share: its cards keep their own days,
+    // and wait only for days off.
+    const active = isActiveCourse(projectId);
     const asked = active ? askedOn(days, { now }) : null;
     if (asked) {
         for (const id of db.prepare(`
@@ -307,6 +308,16 @@ export function deckForecast(projectId, { days = 14, now = new Date() } = {}) {
         if (r.offset === null) continue;
         if (r.offset < days) buckets[r.offset] += r.n;
         else beyond += r.n;
+    }
+    if (!active) {
+        const off = offFrom(studyDay({ now: now.getTime() }).date);
+        let held = 0;
+        for (let k = 0; k < days; k++) {
+            held += buckets[k];
+            buckets[k] = off(k) ? 0 : held;
+            if (!off(k)) held = 0;
+        }
+        beyond += held;
     }
     return { days: buckets, beyond };
 }
@@ -332,7 +343,7 @@ const STATE_CHAR = { new: 'n', learning: 'l', young: 'y', mature: 'm' };
  */
 export function deckStages(projectId, { now = new Date() } = {}) {
     const nowIso = now.toISOString();
-    const gate = reviewGate({ now });
+    const gate = gateOf(projectId, { now });
     const nodes = db.prepare(`
         SELECT n.id, n.title, n.description, n.position, n.status, n.parent_id,
                p.title AS parent_title
@@ -456,7 +467,7 @@ export function studyQueue(projectId, { now = new Date(), newLimit = null, stage
 
     // A stage opened on purpose and studying ahead both ask for more than the
     // day does, so neither is held back by a day off or a catch-up.
-    const gate = stageId != null || aheadDays > 0 ? null : reviewGate({ now });
+    const gate = stageId != null || aheadDays > 0 ? null : gateOf(projectId, { now });
     const reviews = [];
     const fresh = [];
     for (const r of rows) {

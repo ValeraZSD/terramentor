@@ -2,11 +2,11 @@
 // the one answer every screen about days off and catching up reads.
 import db from './database.js';
 import { catchUpView, waitingAfter } from './catchUp.js';
-import { checkDaysOff, daysOffOn, storedDaysOff } from './daysOff.js';
+import { checkDaysOff, daysOffOn, daysOffRanges, storedDaysOff } from './daysOff.js';
 import { offRanges } from './daysOffModel.js';
 import { libraryPace, projectVerdict } from './pace.js';
 import { getValidStudyDates } from './scheduling.js';
-import { countStudyDays, readStudyDays } from './studyWeek.js';
+import { addDays, countStudyDays, readStudyDays } from './studyWeek.js';
 import { studyToday } from './studyDay.js';
 
 const shown = ({ id, first, last }) => ({ id, first, last });
@@ -17,7 +17,8 @@ export function breaksView({ now = new Date() } = {}) {
     const current = daysOffOn(today);
     return {
         breaks: storedDaysOff().filter(b => b.last >= today).map(shown),
-        current: current && shown(current),
+        // Back after the whole run: days off can follow each other without a gap.
+        current: current && { ...shown(current), back: addDays(daysOffRanges().find(r => r.first <= today && today <= r.last).last, 1) },
         catchUp: catchUpView({ now }),
     };
 }

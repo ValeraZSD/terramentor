@@ -49,11 +49,12 @@ export function checkDaysOff(first, last, today, list = storedDaysOff()) {
     if (list.some(b => b.first <= last && first <= b.last && b.last >= today)) throw new KeyedError(k('Some of these days are already days off.'));
 }
 
+const nextId = () => Math.max(0, ...storedDaysOff().map(b => b.id)) + 1;
+
 export function addDaysOff(first, last, today) {
     checkDaysOff(first, last, today);
-    const list = storedDaysOff();
-    const id = Math.max(0, ...list.map(b => b.id)) + 1;
-    save([...list, { id, first, last }], today);
+    const id = nextId();
+    save([...storedDaysOff(), { id, first, last }], today);
     return id;
 }
 
@@ -82,10 +83,23 @@ export function endDaysOff(id, today) {
     return true;
 }
 
-/** Study today and stay off the other days. */
+/** The same from Today's card, which counts days off set right after these as one: they end too. */
+export function backToday(id, today) {
+    let last = storedDaysOff().find(x => x.id === id)?.last;
+    if (!endDaysOff(id, today)) return false;
+    for (let next; (next = storedDaysOff().find(b => b.first === addDays(last, 1))); last = next.last) removeDaysOff(next.id, today);
+    return true;
+}
+
+/** Study today and stay off the other days. A stretch holds one such day: from the second on, it is split. */
 export function studyOnDayOff(id, today) {
     const b = storedDaysOff().find(x => x.id === id);
     if (!b || b.first > today || b.last < today) return false;
-    save(storedDaysOff().map(x => (x.id === id ? { ...b, study_day: today } : x)), today);
+    if (b.study_day == null || b.study_day === today) {
+        save(storedDaysOff().map(x => (x.id === id ? { ...b, study_day: today } : x)), today);
+        return true;
+    }
+    const until = { ...b, last: addDays(today, -1) };
+    save([...storedDaysOff().map(x => (x.id === id ? until : x)), { id: nextId(), first: today, last: b.last, study_day: today }], today);
     return true;
 }
