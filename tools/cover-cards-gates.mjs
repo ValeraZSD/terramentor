@@ -450,11 +450,12 @@ section('the page: moving, stretching, listing');
         const drawn = (shapes, at) => { const all = page.withLabelsUnder(shapes, [aorta, vein], at, shapes, 5); return page.takeIn(all.shapes, at, null, none)?.shapes.map(s => [s.n, s.name ?? '']) ?? null; };
         same('a box drawn over one label takes its name', drawn([], [0.08, 0.09, 0.22, 0.15]), [[5, 'Aorta']]);
         same('…over two of them, both, as one part', drawn([], [0.08, 0.09, 0.22, 0.21]), [[5, `Aorta ${vein.name}`]]);
+        same('…over the corner of one, none', drawn([], [0.18, 0.12, 0.4, 0.15]), null);
         same('…beside them, none', drawn([], [0.5, 0.5, 0.6, 0.6]), null);
         same('…and over a covered one and one that is not, the cover\'s number stays', drawn([{ n: 2, kind: 'box', at: aorta.at, name: 'The aorta' }], [0.08, 0.09, 0.22, 0.21]), [[2, `The aorta ${vein.name}`]]);
         const over2 = [{ n: 1, kind: 'box', at: [0.08, 0.09, 0.22, 0.21], name: 'Aorta' }];
         same('a cover stretched over a label takes that one in, not the label it already had', page.withLabelsUnder(over2, [aorta, vein], over2[0].at, [{ ...over2[0], at: aorta.at }], 5).under.map(l => l.name), [vein.name]);
-        same('a press means the nearest label within reach', [page.labelNear([aorta, vein], 0.15, 0.147, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.15, 0.158, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.5, 0.5, [0.02, 0.02])], ['Aorta', 'Vein', null]);
+        same('a press means the nearest label within reach', [page.labelNear([aorta, vein], 0.15, 0.147, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.15, 0.158, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.25, 0.12, [0.02, 0.02])], ['Aorta', 'Vein', null]);
         const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
         same('a picture is one row, where its first card stood', page.cardRows([c1, plain, other, c2]).map(r => [r.card.id, r.picture?.map(c => c.id) ?? null]), [[1, [1, 2]], [9, null], [3, [3]]]);
         // "Superior" over "vena cava", found as two parts, and "Aorta" beside them.
