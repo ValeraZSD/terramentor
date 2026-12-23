@@ -165,7 +165,7 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
             {block.title && (
                 <p id={`${id}-title`} className="not-prose mb-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100 break-words">{block.title}</p>
             )}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
+            <div className="isolate rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
                 <div className={wide ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : ''}>
                     {/* Room beside or under the arrow, so no text or Copy runs against it. */}
                     {side(0, `px-3 pt-1 ${flow === null ? 'pb-3' : wide ? 'pb-3 pe-5' : 'pb-4'}`)}
