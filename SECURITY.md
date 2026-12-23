@@ -4,13 +4,19 @@
 
 A study app that runs as a single-user Express server on your own machine, stores everything in
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
-endpoint **you** configure, usually a hosted one under your own key. There is no Terramentor
-server and no account, so this project never receives your data. The model provider you choose
+endpoint **you** configure, usually a hosted one under your own key. It needs no account, and
+unless you turn on sync this project never receives your data. The model provider you choose
 receives what each request needs, under its own terms (see "What is NOT protected").
 
-That shapes the whole threat model. The security claim here is **architectural, not
-cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never receive
-your data at all." Those are different claims and we only make the second one.
+That shapes the whole threat model. Without sync, the security claim here is **architectural,
+not cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never
+receive your data at all." Those are different claims and we only make the second one.
+
+**Sync is off until you connect it, and it changes that claim.** The server you connect to keeps
+a copy of your library and runs the app on it, so that you can open it in any browser. It has to
+read that copy to do so: sync is not end-to-end encrypted, and whoever runs the server can read
+what you sync. That is this project for `learn.terramentor.com`, and you for a Terramentor server
+of your own. What is sent is listed under (h) in "What is protected".
 
 ## How the protections fit together
 
@@ -153,10 +159,11 @@ other limits.
     of its own. On Linux and macOS it must also come from a program of the account the app runs
     under, since other accounts on the computer can read a browser's command line; inside WSL a
     browser on Windows arrives through a relay that runs as root, which is accepted too.
-    While connected, the server receives the library's
-    changes (courses, cards, notes, progress and the library's own settings) and the stored files
-    they use, and sends back the changes and files made on your other devices, plus the
-    account label and storage used shown on the Sync screen. The key and the address live in
+    While connected, the server receives the library's changes (courses, cards, notes, answers,
+    progress and the library's own settings, your About you text among them) and the stored files
+    they use, all of which it can read. Chats with the assistant and your "This is wrong" reports
+    are not sent. The server sends back the changes and files made on your other devices, plus
+    the account label and storage used shown on the Sync screen. The key and the address live in
     the credentials file (`server/secrets.js`), never in the library, and go only to that
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
