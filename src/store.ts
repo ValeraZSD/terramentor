@@ -1662,6 +1662,9 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
     });
 }
 
+/** How many times each project was asked about, so an older answer cannot end a newer question. */
+const completionAsked = new Map<number, number>();
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
@@ -1897,6 +1900,8 @@ export const useStore = create<AppState>((set, get) => ({
         };
         const shown = get().completion;
         if (shown?.project.id === projectId) return;
+        const asked = (completionAsked.get(projectId) ?? 0) + 1;
+        completionAsked.set(projectId, asked);
         if (shown || !canReloadNow()) { waitItsTurn(); return; }
         // It keeps its place while the question is out, and leaves the line
         // once the answer is used; then the next one moves up.
@@ -1905,12 +1910,17 @@ export const useStore = create<AppState>((set, get) => ({
                 .filter(id => id != null && id !== projectId) as number[];
             set({ completionPending: first, completionWaiting: rest });
         };
+        // An answer with nothing to show ends only its own question: the
+        // course can have been finished, and asked about again, since.
+        const nothingToShow = () => {
+            if (completionAsked.get(projectId) === asked) leaveTheLine();
+        };
         try {
             const data = await api.getProjectCompletion(projectId);
-            if (!data.complete || data.celebrated) { leaveTheLine(); return; }
+            if (!data.complete || data.celebrated) { nothingToShow(); return; }
             // Only an ACTIVE project interrupts: one already filed as completed
             // or archived has had its ending, whatever the setting row says.
-            if (data.project.status !== 'active') { leaveTheLine(); return; }
+            if (data.project.status !== 'active') { nothingToShow(); return; }
             // The answer takes a moment: a session can have begun or another
             // ending can have opened since the question. Then it waits its turn.
             const open = get().completion;
@@ -1919,10 +1929,11 @@ export const useStore = create<AppState>((set, get) => ({
             leaveTheLine();
             set({ completion: data });
         } catch (e) {
-            // Not worth a toast. An error with a status is the server's answer;
-            // with none it was away, so the ending waits in the line.
-            if ((e as { status?: number })?.status === undefined) waitItsTurn();
-            else leaveTheLine();
+            // Not worth a toast. An error with a status is the server's answer,
+            // and so is one that came whole but cannot be read; with neither it
+            // was away, so the ending waits in the line.
+            if ((e as { status?: number })?.status === undefined && !(e instanceof SyntaxError)) waitItsTurn();
+            else nothingToShow();
         }
     },
 

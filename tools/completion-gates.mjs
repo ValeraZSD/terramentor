@@ -846,6 +846,37 @@ section('the screen');
             await until(() => shown() === 3);
             eq('and the one behind it still follows', shown(), 3);
         });
+        await run([project(9, 0.5)], [], async ({ state, shown }) => {
+            // A skipped topic is finished while an older "not finished" answer
+            // is on its way, and a session holds the new question back.
+            const finished = state.answer;
+            const check1 = () => offer.useStore.getState().checkProjectCompletion(9);
+            for (const [name, late] of [
+                ['"not finished"', () => ({ ...finished(9), complete: false })],
+                ['error', () => { throw Object.assign(new Error('broken'), { status: 500 }); }],
+            ]) {
+                let arrive, out = false;
+                const slow = new Promise(r => { arrive = r; });
+                state.answer = () => { out = true; return slow.then(late); };
+                const older = check1();
+                await until(() => out);
+                const release = offer.holdReload('gate');
+                await offer.act(check1);
+                state.answer = finished;
+                arrive();
+                await offer.act(() => older);
+                eq(`an older ${name} answer leaves the newer question in the line`, offer.useStore.getState().completionPending, 9);
+                release();
+                await until(() => shown() === 9);
+                eq('and its ending shows after the session', shown(), 9);
+                await offer.act(() => { offer.useStore.setState({ completion: null }); });
+            }
+        });
+        await run([project(8, 0.5)], [], async ({ state }) => {
+            state.answer = () => { throw new SyntaxError('Unexpected token <'); };
+            await offer.act(() => offer.useStore.getState().checkProjectCompletion(8));
+            eq('an answer nobody can read does not hold up the line', offer.useStore.getState().completionPending, null);
+        });
         const release = offer.holdReload('gate');
         await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
             await wait(40);
