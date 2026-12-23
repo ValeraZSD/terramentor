@@ -13,6 +13,7 @@ import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedE
 import { phoneApp, PhoneError, takesForms, type DueTimes } from './phoneApp';
 import { phoneSignedOut, takeSignedOut } from './phoneSession';
 import { filenameFrom, saveBlob } from './utils/openOrSave';
+import { holdReload } from './utils/freshness';
 import { sendFormThroughApp } from './utils/formThroughApp';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { askForModel, asksForModel, keepRefusalQuiet, needsModelPermission } from './modelPermission';
@@ -152,18 +153,21 @@ function sendOnce(url: string, init: RequestInit, background: boolean, carry: Ca
 type UploadAnswer = Pick<Response, 'ok' | 'status' | 'json'>;
 
 /**
- * Every upload: one form, one POST. In the iPhone app the app sends it.
+ * Every upload: one form, one POST. In the iPhone app the app sends it. The
+ * page does not load itself again meanwhile.
  *
  * With `onProgress` (a fraction) it goes by XMLHttpRequest, because fetch
  * cannot report how far an upload is. A stop through `signal` rejects with an
  * AbortError; no answer at all rejects, in the words of `unreached` for one
  * with progress and one the app sends.
  */
-function sendUpload(
-    path: string,
-    form: FormData,
-    { signal, onProgress, unreached = 'The upload could not reach the app.' }: { signal?: AbortSignal; onProgress?: (fraction: number) => void; unreached?: string } = {},
-): Promise<UploadAnswer> {
+function sendUpload(path: string, form: FormData, how: UploadHow = {}): Promise<UploadAnswer> {
+    return postForm(path, form, how).finally(holdReload('upload'));
+}
+
+interface UploadHow { signal?: AbortSignal; onProgress?: (fraction: number) => void; unreached?: string }
+
+function postForm(path: string, form: FormData, { signal, onProgress, unreached = 'The upload could not reach the app.' }: UploadHow): Promise<UploadAnswer> {
     const phone = phoneApp();
     const carry: Carry | undefined = phone && takesForms()
         ? (url, init) => sendFormThroughApp(phone, url, form, init, onProgress).catch((e) => { throw e instanceof PhoneError ? new PhoneError(e.code, unreached) : e; })

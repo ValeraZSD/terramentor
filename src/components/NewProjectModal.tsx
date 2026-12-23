@@ -27,6 +27,7 @@ import ConnectAIActions from './ConnectAIActions';
 import { isAINotConnected } from '../utils/aiStatus';
 import { useStore } from '../store';
 import { api, withModel, type SizeChoice } from '../api';
+import { holdReload } from '../utils/freshness';
 import Modal from './Modal';
 import { StudyLanguageField } from './ProjectFormFields';
 import { freeColour } from '../utils/freeColour';
@@ -211,8 +212,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const filesRef = useRef(files);
     filesRef.current = files;
     // A row the learner added counts even when its read failed: it was theirs.
-    holdsWork.current = !!newName.trim() || !!newDescription.trim() || files.length > 0
+    const hasWork = !!newName.trim() || !!newDescription.trim() || files.length > 0
         || !!brief.level.trim() || !!brief.goal.trim() || !!brief.reply.trim() || !!linkDraft.trim();
+    holdsWork.current = hasWork;
+    useEffect(() => (hasWork ? holdReload('new-course') : undefined), [hasWork]);
     // The links being read, by row: removing a row, or closing the window,
     // stops its read, and a read that ends after that lets its source go.
     const readers = useRef(new Map<string, AbortController>());
