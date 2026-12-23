@@ -1073,11 +1073,12 @@ console.log('\n--- what the map paints ---');
 const colors = await bundleTs('src/components/atlas/atlasColors.ts', scratch,
     { what: 'course colours', needs: ['courseHues', 'courseFill', 'mixCourseHue'] });
 const look = await bundleTs('src/components/atlas/cityLook.ts', scratch,
-    { what: 'what a country looks like', needs: ['groundOf', 'countryColor', 'proofColor', 'courseSwatches', 'openingOf', 'arrive', 'circleRadius'] });
+    { what: 'what a country looks like', needs: ['groundOf', 'countryColor', 'proofColor', 'courseSwatches', 'openingOf', 'arrive', 'circleRadius', 'PICKED_WASH'] });
+const pages = await bundleTs('src/utils/themeSurfaces.ts', scratch, { what: 'the page\'s own shades', needs: ['atlasSurfaces'] });
 
-if (colors && look) {
+if (colors && look && pages) {
     const { courseHues, courseFill, mixCourseHue } = colors;
-    const { groundOf, countryColor, proofColor, courseSwatches, openingOf, arrive, circleRadius } = look;
+    const { groundOf, countryColor, proofColor, courseSwatches, openingOf, arrive, circleRadius, PICKED_WASH } = look;
     const gap = (a, b) => { const d = Math.abs(a - b) % 1; return Math.min(d, 1 - d); };
     // A typical library's shape: one hex shared six ways, plus neighbouring blues.
     const collided = [
@@ -1182,6 +1183,10 @@ if (colors && look) {
             Math.min(...quiet) > 1.08 && Math.max(...quiet) < 1.8, `${Math.min(...quiet).toFixed(2)} to ${Math.max(...quiet).toFixed(2)}`);
         // The circle is what says "proven", so it must show on any ground its
         // own course can have, the strongest included (3:1, WCAG for a mark).
+        const shade = pages.atlasSurfaces(dark).lit, wash = PICKED_WASH[theme];
+        const washed = (g) => `rgb(${g.match(/\d+/g).slice(0, 3).map((v, i) =>
+            Math.round(+v + (parseInt(shade.slice(1 + i * 2, 3 + i * 2), 16) - v) * wash)).join(', ')})`;
+        const pointed = [];
         const marks = lands.flatMap(l => {
             const mine = l.who[0] === '#' ? proofColor(undefined, 'mastery', l.who, dark)
                 : proofColor(wheel.get(Number(l.who.slice(7))), 'course', '#0E7490', dark);
@@ -1192,8 +1197,14 @@ if (colors && look) {
             const pure = new Map([[1, { h: i / 72, s: 1 }]]);
             const { country, cities } = groundOf(Array.from({ length: 8 }, (_, id) => ({ id, projectId: 1, share: 1 })),
                 [{ id: 1, count: 8 }], 'course', pure, '#0E7490', dark);
-            for (const g of [country, ...cities.values()]) marks.push(contrast(proofColor(pure.get(1), 'course', '#0E7490', dark), g));
+            const proof = proofColor(pure.get(1), 'course', '#0E7490', dark);
+            for (const g of [country, ...cities.values()]) {
+                marks.push(contrast(proof, g));
+                pointed.push(contrast(proof, washed(g)));
+            }
         }
+        check(`…and off the ground of the city being pointed at (${theme})`, Math.min(...pointed) >= 3,
+            Math.min(...pointed).toFixed(2));
         check(`a proven circle stands 3:1 off every ground it can be on (${theme})`, Math.min(...marks) >= 3,
             Math.min(...marks).toFixed(2));
     }

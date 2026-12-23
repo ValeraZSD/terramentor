@@ -827,6 +827,17 @@ check('framing the course puts every step of the route on screen',
         `${full.length} of ${stops.length} leg ends on a full circle, ${unmarked.length} with neither a circle nor a name over them`);
 }
 {
+    // …and in a frame so small that a country's cities are specks on it.
+    resizeTo(150, 100);
+    const small = frameCourse();
+    const stops = inkOf(small).flatMap(s => [s.pts[0], s.pts.at(-1)]);
+    const bare = stops.filter(p => !fullAt(small, p) && !underName(small, p));
+    check('…in a frame too small for its cities as well', stops.length > 0 && fullCircles(small) > 0 && bare.length === 0,
+        `${fullCircles(small)} full circles, ${bare.length} of ${stops.length} leg ends with neither a circle nor a name over them`);
+    resizeTo(900, 600);
+    frameCourse();
+}
+{
     const land = landColours(framed);
     check('the rest of the library is dimmed, not deleted',
         land.some(f => f.a < 0.35) && land.some(f => f.a > 0.6),
@@ -1682,20 +1693,31 @@ console.log('\n--- the planet draws what shows ---');
         [...colours(near)].filter(f => !colours(away).has(f)).join(', '));
     // A name stands beside its own circle and clear of every other, whole: a
     // name ending against a neighbour's half circle read as that circle's.
-    const touched = [];
-    let asked = 0;
-    for (const to of [2, 2.5, 3, 3.5, 4, 5, 6, 7]) {
-        const snap = zoomTo(k0 * to);
-        const rings = snap.arcs.filter(c => c.r > 2 && c.r < 12);
-        for (const t of snap.texts.filter(isTopicName)) {
-            asked++;
-            const half = t.t.length * 6.2 / 2 + 3, top = t.y - t.size * 0.85, foot = t.y + t.size * 0.31;
-            const hit = rings.find(c => c.x > t.x - half - c.r && c.x < t.x + half + c.r && c.y > top - c.r && c.y < foot + c.r);
-            if (hit) touched.push(`${t.t} at x${to}`);
+    const onCircles = (zooms) => {
+        const touched = [];
+        let asked = 0;
+        for (const to of zooms) {
+            const snap = zoomTo(k0 * to);
+            const rings = snap.arcs.filter(c => c.r > 2 && c.r < 12);
+            for (const t of snap.texts.filter(isTopicName)) {
+                asked++;
+                const half = t.t.length * 6.2 / 2 + 3, top = t.y - t.size * 0.85, foot = t.y + t.size * 0.31;
+                const hit = rings.find(c => c.x > t.x - half - c.r && c.x < t.x + half + c.r && c.y > top - c.r && c.y < foot + c.r);
+                if (hit) touched.push(`${t.t} at x${to}`);
+            }
         }
-    }
-    check('a topic\'s name touches no circle', asked > 10 && touched.length === 0,
-        `${touched.length} of ${asked} names: ${touched.slice(0, 4).join(', ')}`);
+        return { asked, touched, said: `${touched.length} of ${asked} names: ${touched.slice(0, 4).join(', ')}` };
+    };
+    const calm = onCircles([2, 2.5, 3, 3.5, 4, 5, 6, 7]);
+    check('a topic\'s name touches no circle', calm.asked > 10 && calm.touched.length === 0, calm.said);
+    // A search dims every circle it did not find, and a dimmed one is still there.
+    const third = new Set(atlas.regions.flatMap(r => r.topics.map(t => t.id)).filter((_, i) => i % 3 === 0));
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, matches: third })));
+    flush(5);
+    const searched = onCircles(Array.from({ length: 29 }, (_, i) => 2 + i / 4));
+    check('…nor one a search has dimmed', searched.asked > 10 && searched.touched.length === 0, searched.said);
+    globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref })));
+    flush(5);
     globalThis.__act(() => g.ref.current.reset());
     flush(120);
     zoomTo(k0 * 2.5);

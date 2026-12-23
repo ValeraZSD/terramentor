@@ -31,6 +31,13 @@ export const PROOF_LUMINANCE = { light: 0.06, dark: 0.9 };
  * times the colour of an untouched teal, and outshouted countries half proven.
  */
 const DARK_CHROMA = [0.07, 0.095, 0.13, 0.17, 1];
+/**
+ * How much of the page's own shade goes over a pointed-at or picked city:
+ * paler on a light page, deeper on a dark one. Either way the ground moves AWAY
+ * from the circle, which is what is being pointed at. Lit with ink on a dark
+ * page the ground came toward it, and a proven circle fell to 2.6:1.
+ */
+export const PICKED_WASH = { light: 0.4, dark: 0.2 };
 /** How far a city's ground leans from its country's colour toward its own. */
 export const LEAN = 0.34;
 

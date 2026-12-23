@@ -34,7 +34,7 @@ import {
 import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuild';
 import { cityAt } from './globeCities';
 import { cityLines, waterlines, type CityLines } from './cityLines';
-import { CLOSED, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
+import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
 import { newNameSpots, spotFor } from './countryNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { landView, flatHomeYaw } from './homeView';
@@ -1586,7 +1586,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const picked = openingOf(0.8, px * seenAt);
                 o.borders = Math.max(o.borders, picked.borders);
                 o.ground = Math.max(o.ground, picked.ground);
-                o.circles = Math.max(o.circles, picked.circles);
+                // A stop on a picked course is its topic's own circle however
+                // small its city is, so the walk reads the same at any framing.
+                o.circles = tracedIn ? 1 : Math.max(o.circles, picked.circles);
             }
             const f = country ? cityFadeRef.current : 0;
             const was = arrivingRef.current.get(id);
@@ -1768,8 +1770,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             ctx.clip('evenodd');
             ctx.beginPath();
             for (const loop of city.loops) if (facesUs(loop)) traceLoop(loop);
-            ctx.globalAlpha = dark ? 0.14 : 0.4;
-            ctx.fillStyle = dark ? palette.ink : palette.lit;
+            ctx.globalAlpha = dark ? PICKED_WASH.dark : PICKED_WASH.light;
+            ctx.fillStyle = palette.lit;
             ctx.fill('evenodd');
             ctx.globalAlpha = 1;
             ctx.strokeStyle = palette.ink;
@@ -2209,7 +2211,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // its ring in the name's ink; the others keep a faint one.
         {
             type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
-            /** Every circle there is to see, named or not: no topic's name stands on one. */
+            /** Every circle there is to see, faint or named or neither: no topic's name stands on one. */
             const drawn: { id: number; x: number; y: number; r: number }[] = [];
             const wanted: { topic: AtlasTopic; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; said: boolean; claim?: LabelClaim }[] = [];
             for (const { p, v: cv } of visible) {
@@ -2252,7 +2254,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     if (alpha <= 0.01) continue;
                     const shape = flat ? { rx: rr, ry: rr, rotation: 0 } : capEllipse([x1, vy, vz], rr / R, cx, cy, R);
                     if (shown) {
-                        if (alpha > 0.3) drawn.push({ id: topic.id, x: sx, y: sy, r: Math.max(shape.rx, shape.ry) });
+                        drawn.push({ id: topic.id, x: sx, y: sy, r: Math.max(shape.rx, shape.ry) });
                         const share = shareOf(topic);
                         // Half full is halved straight down the SCREEN, however the globe tilts the circle.
                         const upright = Math.atan2(Math.cos(shape.rotation) / shape.ry, Math.sin(shape.rotation) / shape.rx);
