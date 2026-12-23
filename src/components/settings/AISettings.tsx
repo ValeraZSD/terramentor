@@ -801,7 +801,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 emb={emb}
             />
 
-            <LabsPanel active={active} snapshot={snapshot} />
+            {/* Labs runs on the learner's own key; a server that sets the model takes none, so its switch could only fail. */}
+            {!modelFixed && <LabsPanel active={active} snapshot={snapshot} />}
         </>
     );
 }

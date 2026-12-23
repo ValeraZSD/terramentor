@@ -65,6 +65,9 @@ const stubs = {
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__api(name, args) });
         export const newAttemptId = () => 'attempt';`,
     'nothing': `export default function Stub() { return null; }`,
+    // Labs, seen only as being there or not.
+    'labs': `import { createElement } from 'react';
+        export default function Labs() { return createElement('div', { id: 'labs-panel' }); }`,
     // The connection in use, reported the way the real list reports it.
     'connections': `import { useEffect } from 'react';
         export default function ConnectionsPanel({ onActive, onFixed }) {
@@ -105,7 +108,8 @@ try {
                 b.onResolve({ filter: /^(\.\.\/)+api$/ }, to('api'));
                 b.onResolve({ filter: /^\.\/connections\/ConnectionsPanel$/ }, to('connections'));
                 b.onResolve({ filter: /^\.\.\/ModelPicker$/ }, to('picker'));
-                b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|JobModelsSection|ThinkingSlider|LabsPanel)$/ }, to('nothing'));
+                b.onResolve({ filter: /^\.\/(VisualKindsPanel|ModelJobsSection|JobModelsSection|ThinkingSlider)$/ }, to('nothing'));
+                b.onResolve({ filter: /^\.\/LabsPanel$/ }, to('labs'));
                 b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js', resolveDir: ROOT }));
             },
         }],
@@ -276,9 +280,12 @@ ok('with the model fixed by the server, the connection state line is not drawn a
 globalThis.__connection = { id: 1, kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', hasKey: true, active: true };
 await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
 ok('with the model fixed, a connection saved earlier shows no model picker', !doc.getElementById('picker'));
+// Labs runs on the learner's own key, which such a server never takes: its switch could only fail.
+ok('with the model fixed, Labs is not offered', !doc.getElementById('labs-panel'));
 globalThis.__fixed = false;
 await mount({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_model: 'model-a' });
 ok('…and without it, that connection does show one', !!doc.getElementById('picker'));
+ok('…and Labs is offered', !!doc.getElementById('labs-panel'));
 
 // ── the real connection list, on a server that sets the model ─────────────
 console.log('\nthe real connection list says there is nothing to connect');
