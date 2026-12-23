@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Download, Loader2, RotateCcw, Square, Trash2 } from 'lucide-react';
 import { useStore } from '../../store';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { useServerDown } from '../../hooks/useServerDown';
 import { canKeep, type HeldCourse } from '../../offline/courses';
 import { stopDownload, useDownload, useHeld, useUnderway } from '../../offline/downloads';
 import { uiLocale } from '../../utils/locale';
@@ -36,12 +37,13 @@ function Row({ name, button, children, more }: { name: string; button: ReactNode
 function UnderwayRow({ course }: { course: Named }) {
     const { t } = useTranslation();
     const going = useDownload(course.id);
+    const down = useServerDown();
     if (!going) return null;
     if (going.is === 'failed') {
         const way = wayOut(going.why, course);
         return (
             <Row name={course.name} button={way && (
-                <Button className="shrink-0" aria-label={`${way.label}: ${course.name}`} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={way.run}>{way.label}</Button>
+                <Button className="shrink-0" disabled={down} aria-label={`${way.label}: ${course.name}`} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={way.run}>{way.label}</Button>
             )}>
                 <p role="alert" className="text-sm text-warning">{WHY[going.why]()}</p>
             </Row>

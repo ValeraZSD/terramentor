@@ -599,7 +599,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
  *  `roving={false}` is only for a row outside a `MenuPopover`, where it stays a
  *  plain button with its own Tab stop and no menu role (a `menuitem` promises
  *  the arrow keys that only a `MenuPopover` provides). */
-export function MenuItem({ icon, children, href, onSelect, tone = 'default', roving = true, current = false }: {
+export function MenuItem({ icon, children, href, onSelect, tone = 'default', roving = true, current = false, disabled = false }: {
     icon?: ReactNode;
     children: ReactNode;
     href?: string;
@@ -609,10 +609,12 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
     roving?: boolean;
     /** The page you are on, in a menu of places: accent text and a tick at the end. */
     current?: boolean;
+    /** It cannot be done now, and the page says why. Skipped by the arrow keys. */
+    disabled?: boolean;
 }) {
     const cls = cx(
         'flex w-full items-center gap-2.5 min-h-10 touch:min-h-11 px-3 py-2 rounded-lg text-start text-sm',
-        tone === 'danger'
+        disabled ? 'text-faint cursor-default' : tone === 'danger'
             ? 'text-danger can-hover:hover:bg-danger-soft focus-visible:bg-danger-soft'
             : cx(current ? 'text-accent-fg font-medium' : 'text-normal',
                 'can-hover:hover:bg-highlight focus-visible:bg-highlight'),
@@ -623,7 +625,7 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
         <>
             {/* `text-secondary`, not `text-muted`: a menu is `bg-popover`,
                 a step lighter than a card in dark, where muted is too faint. */}
-            {icon && <span className={cx('shrink-0', tone === 'danger' ? '' : 'text-secondary')} aria-hidden="true">{icon}</span>}
+            {icon && <span className={cx('shrink-0', tone === 'danger' || disabled ? '' : 'text-secondary')} aria-hidden="true">{icon}</span>}
             <span className="min-w-0 truncate">{children}</span>
             {current && <Check className="w-4 h-4 shrink-0 ms-auto" aria-hidden="true" />}
         </>
@@ -633,7 +635,7 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
     const ariaCurrent = current ? 'page' as const : undefined;
     return href
         ? <a role={role} tabIndex={tabIndex} aria-current={ariaCurrent} href={href} target="_blank" rel="noopener noreferrer" onClick={onSelect} className={cls}>{body}</a>
-        : <button role={role} tabIndex={tabIndex} aria-current={ariaCurrent} type="button" onClick={onSelect} className={cls}>{body}</button>;
+        : <button role={role} tabIndex={tabIndex} aria-current={ariaCurrent} aria-disabled={disabled || undefined} disabled={disabled} type="button" onClick={onSelect} className={cls}>{body}</button>;
 }
 
 /** The panel of a menu: `MenuPopover` draws it, and anything hand-placed that

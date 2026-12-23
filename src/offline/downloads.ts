@@ -6,7 +6,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { holdReload } from '../utils/freshness';
 import { isThisComputer } from '../utils/thisComputer';
-import { canKeep, downloadCourse, heldCourses, NotKeptError, onCoursesChange, type HeldCourse, type NotKept } from './courses';
+import { canKeep, coursesOpen, downloadCourse, heldCourses, NotKeptError, onCoursesChange, type HeldCourse, type NotKept } from './courses';
 
 export type Download =
     /** Behind another one of this page. */
@@ -108,3 +108,5 @@ export function useUnderway(): number[] {
 }
 /** The courses on this device, live. */
 export const useHeld = (): readonly HeldCourse[] => useSyncExternalStore(onCoursesChange, heldCourses, heldCourses);
+/** Can those be opened here now? Live. */
+export const useCoursesOpen = (): boolean => useSyncExternalStore(onCoursesChange, coursesOpen, coursesOpen);

@@ -44,6 +44,7 @@ import { cx } from './ui/vocabulary';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { RecordCard } from './projects/RecordCard';
+import { AwayCard } from './projects/AwayCard';
 import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
 import { behindCourses } from './projects/behind';
@@ -52,6 +53,8 @@ import { Project, ScheduleOverviewRow } from '../types';
 import { api } from '../api';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
+import { libraryNames, type KnownCourse } from '../offline/courses';
+import { useCoursesOpen, useHeld } from '../offline/downloads';
 import { usePhoneNav } from '../hooks/usePhoneNav';
 import { useWordsFit } from '../hooks/useWordsFit';
 import { LoadFailedPage } from './LoadFailed';
@@ -100,6 +103,8 @@ const showFrom = (search: string): Show => {
 export default function ProjectsGrid() {
     const { t } = useTranslation();
     const serverDown = useServerDown();
+    const held = useHeld();
+    const offline = useCoursesOpen() && serverDown;
     const phoneNav = usePhoneNav();
     const projects = useStore(s => s.projects);
     const projectsLoaded = useStore(s => s.projectsLoaded);
@@ -360,7 +365,14 @@ export default function ProjectsGrid() {
     // A first library has nothing finished or put away: no switch to explain.
     // Without the switch the page is Active whatever the address says, so the
     // last record leaving Finished never strands the learner on an empty view.
-    const hasRecords = projects.some(p => p.status === 'completed' || p.status === 'archived');
+    // Without the computer only the courses kept on this device open. They come
+    // first, and the others are named after them: a page opened without it knows
+    // those by name alone.
+    const named: readonly KnownCourse[] = offline ? libraryNames().filter(n => !projects.some(p => p.id === n.id)) : [];
+    const isAway = (p: Project) => offline && !held.some(c => c.id === p.id);
+    const hereFirst = (list: Project[]) => (offline ? [...list.filter(p => !isAway(p)), ...list.filter(isAway)] : list);
+    const namedAs = (status: ProjectStatusValue) => named.filter(n => (n.status ?? 'active') === status);
+    const hasRecords = [...projects, ...named].some(p => p.status === 'completed' || p.status === 'archived');
     const show: Show = hasRecords ? showFrom(location.search) : 'active';
     const setShow = (next: Show) => navigate(next === 'active' ? '/projects' : `/projects?show=${next}`, { replace: true });
     // ...and the address follows, so a record made later (another course
@@ -377,15 +389,18 @@ export default function ProjectsGrid() {
     const finishedProjects = projects.filter(p => p.status === 'completed').sort(recent);
     const archivedProjects = projects.filter(p => p.status === 'archived')
         .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? '') || b.id - a.id);
+    const byName: Record<Show, readonly KnownCourse[]> = { active: namedAs('active'), finished: namedAs('completed'), archived: namedAs('archived') };
     const counts: Record<Show, number> = {
-        active: activeProjects.length,
-        finished: finishedProjects.length,
-        archived: archivedProjects.length,
+        active: activeProjects.length + byName.active.length,
+        finished: finishedProjects.length + byName.finished.length,
+        archived: archivedProjects.length + byName.archived.length,
     };
+    const awayCards = byName[show].map(n => <AwayCard key={n.id} course={n} />);
     const behind = behindCourses(activeProjects, schedule);
     // Reorder only where there is an order to change; a mode left on while
     // the list shrank to one (another device archived the rest) ends itself.
-    const canReorder = show === 'active' && activeProjects.length >= 2;
+    // Nor without the computer: it holds the order.
+    const canReorder = show === 'active' && activeProjects.length >= 2 && !offline;
     const inReorder = reordering && canReorder;
 
     // ------
@@ -436,8 +451,8 @@ export default function ProjectsGrid() {
         <>
             {/* The classes are the widest column and its veil; a smaller library
                 narrows both together (columnWidth). */}
-            <div className="h-full overflow-auto px-4 py-6 sm:p-8 page-canvas [--lane:36rem]" style={laneStyle(activeProjects.length)} data-page-canvas="">
-                <div className="mx-auto max-w-6xl" style={{ maxWidth: columnWidth(activeProjects.length) }} data-page-column="">
+            <div className="h-full overflow-auto px-4 py-6 sm:p-8 page-canvas [--lane:36rem]" style={laneStyle(counts.active)} data-page-canvas="">
+                <div className="mx-auto max-w-6xl" style={{ maxWidth: columnWidth(counts.active) }} data-page-column="">
                     {/* The heading is the page's name, the one the top bar
                         shows: a line under it that explained the cards ("Study
                         starts a course • Tap a card to manage it") told what
@@ -456,7 +471,7 @@ export default function ProjectsGrid() {
                             place waits empty until the list says which size it
                             is, so it never shrinks before the learner's eyes. */}
                         {newCourse === 'words' && (
-                            <Button variant="primary" block={phoneNav} className={cx('shrink-0 whitespace-nowrap', phoneNav && !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                            <Button variant="primary" disabled={serverDown} block={phoneNav} className={cx('shrink-0 whitespace-nowrap', phoneNav && !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
                                 {t("New course")}
                             </Button>
                         )}
@@ -486,11 +501,11 @@ export default function ProjectsGrid() {
                                 />
                             </div>
                             {newCourse === 'new' ? (
-                                <Button variant="primary" className="shrink-0 whitespace-nowrap" aria-label={t("New course")} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                <Button variant="primary" disabled={serverDown} className="shrink-0 whitespace-nowrap" aria-label={t("New course")} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
                                     {newWord}
                                 </Button>
                             ) : newCourse === 'plus' && (
-                                <IconButton variant="primary" label={t("New course")} icon={<Plus className="w-5 h-5" aria-hidden="true" />} onClick={() => setShowCreate(true)} />
+                                <IconButton variant="primary" disabled={serverDown} label={t("New course")} icon={<Plus className="w-5 h-5" aria-hidden="true" />} onClick={() => setShowCreate(true)} />
                             )}
                         </div>
                     )}
@@ -510,7 +525,7 @@ export default function ProjectsGrid() {
                                 put in order: Finished and Archived are in the
                                 order they ended, and a course changes view by
                                 its menu. */}
-                            {(canReorder || behind.length > 0) && (
+                            {(canReorder || behind.length > 0) && !offline && (
                                 <div ref={behindRow} data-behind-row={roomyRow ? 'wide' : 'narrow'} className={cx('flex flex-wrap items-start gap-3 mb-4', inReorder && 'mx-auto max-w-2xl')}>
                                     <div className={cx('min-w-0 flex-1', roomyRow ? 'max-w-2xl' : 'has-[details[open]]:basis-full')}>
                                         {!inReorder && <BehindLine items={behind} onRescheduled={() => { void loadSchedule(); }} />}
@@ -542,12 +557,13 @@ export default function ProjectsGrid() {
                                     onSwap={(id, otherId) => { void swapProjects(id, otherId); }}
                                 />
                             ) : (
-                                <div className={COMPACT_GRID} data-card-grid="" data-few={activeProjects.length <= FEW_CARDS ? '' : undefined}>
-                                    {activeProjects.map(project => <ProjectCard key={project.id} project={project} />)}
+                                <div className={COMPACT_GRID} data-card-grid="" data-few={counts.active <= FEW_CARDS ? '' : undefined}>
+                                    {hereFirst(activeProjects).map(project => <ProjectCard key={project.id} project={project} away={isAway(project)} />)}
+                                    {awayCards}
                                 </div>
                             )}
 
-                            {projects.length > 0 && counts.active === 0 && (
+                            {projects.length + named.length > 0 && counts.active === 0 && (
                                 <p className="py-12 text-center text-slate-500 dark:text-slate-400">
                                     {t("Nothing in progress. Start one with New course.")}
                                 </p>
@@ -557,7 +573,7 @@ export default function ProjectsGrid() {
 
                     {show !== 'active' && (() => {
                         const items = show === 'finished' ? finishedProjects : archivedProjects;
-                        if (!items.length) {
+                        if (!counts[show]) {
                             return (
                                 <p className="py-12 text-center text-slate-500 dark:text-slate-400">
                                     {show === 'finished' ? t("Nothing finished yet. A course you finish moves here.")
@@ -567,7 +583,8 @@ export default function ProjectsGrid() {
                         }
                         return (
                             <div className={COMPACT_GRID}>
-                                {items.map(p => <RecordCard key={p.id} project={p} onChanged={recordChanged} />)}
+                                {hereFirst(items).map(p => <RecordCard key={p.id} project={p} away={isAway(p)} onChanged={recordChanged} />)}
+                                {awayCards}
                             </div>
                         );
                     })()}

@@ -146,8 +146,8 @@ export function useCourseDownload(course: Course, { menuRef, close, bar = false 
 
     const item = held ? (
         <MenuItem icon={<CircleMinus className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); void removeDownload(held); }}>{t("Remove download")}</MenuItem>
-    ) : canDownload() && !down ? (
-        <MenuItem icon={<Download className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); void ask(course); }}>{t("Download")}</MenuItem>
+    ) : canDownload() ? (
+        <MenuItem disabled={down} icon={<Download className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); void ask(course); }}>{t("Download")}</MenuItem>
     ) : null;
     const mark = held && (
         <span data-downloaded="" className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -167,6 +167,7 @@ export function useCourseDownload(course: Course, { menuRef, close, bar = false 
                 <Button
                     variant="subtle"
                     size="sm"
+                    disabled={down}
                     title={`${way.label}: ${course.name}`}
                     icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
                     onClick={e => { e.stopPropagation(); way.run(); }}
