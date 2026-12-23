@@ -2319,6 +2319,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const named: { ring: Ring; a: number }[] = [];
             const style = { size: labelPx(TOPIC_NAME_PX), weight: 500 };
             const spots = topicSpotsRef.current;
+            // Looking costs too much for the frames of a zoom: a name new to the
+            // map waits for the first one the camera stands still on.
+            const drawn0 = drawnFrom.current;
+            const camStill = cam.yaw === drawn0.yaw && cam.pitch === drawn0.pitch && cam.k === drawn0.k;
             // The ground is part of what was looked at: borders that arrive under a
             // still map, or a library that changed, are looked at again.
             // So is a pick or a search that comes or goes: it names topics that
@@ -2396,6 +2400,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const looks = want > 0 && x >= 0 && x <= w && y >= 0 && y <= h;
                 if (!looks && !spots.has(topic.id)) spots.set(topic.id, { view: '', at: null, inside: false });
                 const had = spots.get(topic.id), held = had?.at ?? null;
+                if (looks && !had && !camStill && cityMap) { fades.set(topic.id, 0); waiting = true; continue; }
                 const look = looks && (!had || (settled && had.view !== viewNow));
                 if (looks && had && !look && had.view !== viewNow) waiting = true;
                 const middle = (at: NamePlace) => { const { dx, dy } = placeOffset(at, lift); return [x + dx, y + dy] as const; };
