@@ -503,6 +503,21 @@ const PAIRS = [
     db.prepare('UPDATE feed_items SET content = ? WHERE id = ?').run(J({ ...old, media: [{ kind: 'image', url: 'x' }] }), pic.questions[0]);
     answer(pic.questions[0], pic.nodeId, false);
     check('a question about a picture is left alone', [openMisses({ nodeId: pic.nodeId }).length, pendingReask({ nodeId: pic.nodeId })], [1, null]);
+    for (const [title, fence, due] of [['Drawn', 'plot\ny = x^2', false], ['Listing', 'python\nprint(1)', true]]) {
+        const d = topic(pid, title);
+        db.prepare('UPDATE feed_items SET content = ? WHERE id = ?').run(J({ ...old, question: `What does this show?\n\n\`\`\`${fence}\n\`\`\`` }), d.questions[0]);
+        answer(d.questions[0], d.nodeId, false);
+        check(due ? '...while a program in the question is text like any other' : '...also one the app draws from the text of the question', !!pendingReask({ nodeId: d.nodeId }), due);
+    }
+
+    const coin = { question: 'Plants give off carbon dioxide to build sugar.', type: 'true_false', correct_answer: 'False', explanation: 'They take it in.' };
+    const flip = await run('Coin flip', { ...old, type: 'true_false', correct_answer: 'True', options: undefined }, { writer: Array(9).fill(J(coin)), verifier: Array(9).fill(ok(coin)), judge: Array(9).fill(same(true)) });
+    check('a true/false written where a choice was asked for is refused before the checker', [flip.row?.status, seen.verifier.length], ['skipped', 0]);
+
+    const built = { question: 'Build the sentence.', type: 'assemble', template: 'Ich ___ gestern nach Hause ___.', correct_answer: J(['bin', 'gegangen']), tokens: ['gegangen', 'habe', 'bin'], explanation: 'Gehen takes sein.' };
+    await run('Gaps', built, { writer: [J(good)], verifier: [ok(good)], judge: [same(true)] });
+    check('the writer and the judge see where the gaps of a built sentence are, and what fills them',
+        [seen.writer[0], seen.judge[0]].map(c => ['Ich ___ gestern nach Hause ___.', 'bin | gegangen'].every(x => c?.user.includes(x))), [true, true]);
 
     const moved = topic(pid, 'Rescoped');
     answer(moved.questions[0], moved.nodeId, false);
@@ -624,6 +639,7 @@ section('answered over HTTP, written in the background, served');
     for (let i = 0; i < 100 && !lines.size; i++) await new Promise(r => setTimeout(r, 50));
     clearInterval(look);
     check('with nothing left to count, the progress line still says which step it is on', [...lines], ['null|Finished — a missed question again']);
+    replies.writer.length = 0;
     server.closeAllConnections?.();
     server.close();
 }
@@ -670,6 +686,35 @@ section('reports, sweeps, the page that holds the cards');
     fileReport({ ref: `fi:${x.questions[0]}`, reason: 'wrong' });
     answer(x.questions[0], x.nodeId, false);
     check('...even the first one', [openMisses({ nodeId: x.nodeId }), feedEvidence(x.nodeId).length], [[], 0]);
+
+    // The second go still open in another tab when its miss is settled.
+    const tab = (title) => { const n = topic(pid, title); return { n, ...missed(n), before: feedEvidence(n.nodeId).length }; };
+    const facts = (n) => checkpointFacts(n.nodeId, getGateConfig()).feedTotal;
+    const flagged = tab('Reported behind it');
+    fileReport({ ref: `fi:${flagged.n.questions[0]}`, reason: 'wrong' });
+    const left0 = [feedEvidence(flagged.n.nodeId).length, facts(flagged.n)];
+    answer(flagged.row, flagged.n.nodeId, true, { kind: 'reask' });
+    check('its question reported meanwhile: the answer is logged and counts for nothing', [feedEvidence(flagged.n.nodeId).length, facts(flagged.n), logOf(flagged.n.nodeId).length], [...left0, 2]);
+
+    // The same saved question, asked by the check of another topic.
+    const lent = tab('Lent');
+    const borrower = topic(pid, 'Borrower');
+    const quiz = id(db.prepare('INSERT INTO quizzes (node_id, title, questions) VALUES (?, ?, ?)').run(lent.n.nodeId, 'bank', JSON.stringify([{ ...mc('Which is lent?', 'this one'), uuid: 'lent-1' }])));
+    consumeFeedItem({ key: `savedq-${quiz}-0`, kind: 'question', nodeId: lent.n.nodeId, uuid: 'lent-1', attemptId: randomUUID(), result: { correct: false, answer: 'x' } });
+    const ofLent = () => openMisses({ nodeId: lent.n.nodeId }).filter(m => m.itemRef === 'q:lent-1');
+    const lentMiss = ofLent()[0];
+    const lentRow = storeReask(lentMiss, { ...REWORDED, question: 'Which one was lent out?' }, { questionType: 'multiple_choice', verified: true });
+
+    const { buildPageContext } = await import(B + 'pageContext.js');
+    read(lent.n, 0);
+    const beside = buildPageContext({ feedItemId: lentRow }).text;
+    check('a second go that names no part gives the assistant the parts reached, none ahead', [1, 2, 3, 4, 5].map(i => beside.includes(`The lesson of Lent, part ${i}.`)), [true, false, false, false, false]);
+
+    logAnswers('mastery_check', randomUUID(), [{ nodeId: borrower.nodeId, itemRef: 'q:lent-1', format: 'multiple_choice', response: 'this one', verdict: 'right' }]);
+    check('a saved question answered right in another topic\'s check settles its miss', [!!lentMiss, ofLent().length], [true, 0]);
+    const counted = feedEvidence(lent.n.nodeId).length;
+    answer(lentRow, lent.n.nodeId, true, { kind: 'reask' });
+    check('...and its second go, still open in a tab, counts for nothing', feedEvidence(lent.n.nodeId).length, counted);
 
     const { heldKeys } = await bundleTs('src/utils/feedPlacement.ts', scratch, { what: 'the held keys', needs: ['heldKeys'] }) ?? {};
     check('the page sends its cards last, so what follows a card can be counted', heldKeys?.([{ key: 'x' }, { key: 'y' }], ['gone']), ['gone', 'x', 'y']);

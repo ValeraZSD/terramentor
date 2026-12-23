@@ -33,7 +33,7 @@ import { measureAnswer } from './answerMeasures.js';
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
-import { dueReasks, gapAfter, reaskCard, REASK_GAP, REASK_GUESS, REASK_PER_PAGE } from './reask.js';
+import { dueReasks, gapAfter, missSettled, reaskCard, REASK_GAP, REASK_GUESS, REASK_PER_PAGE } from './reask.js';
 import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
@@ -1392,13 +1392,14 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     }
     // A lesson part waits for its own question first, one still being written
     // too. The last part of another course is that course's to finish.
+    let heldLesson = null;
     const afterLesson = (pid) => {
         if (items.length) return items.at(-1).kind === 'lesson' && items.at(-1).projectId === pid;
         const [, held] = /^fi-(\d+)$/.exec([...excludeKeys].at(-1) ?? '') ?? [];
-        return !!held && !!db.prepare(`
+        return !!held && !!(heldLesson ??= db.prepare(`
             SELECT 1 FROM feed_items f JOIN live_nodes n ON n.id = f.node_id
             WHERE f.id = ? AND f.kind = 'lesson' AND n.project_id = ?
-        `).get(Number(held), pid);
+        `)).get(Number(held), pid);
     };
     /** The first of a course's second goes that may stand after the cards so far, or -1. */
     const reaskFor = (pid) => {
@@ -1792,6 +1793,7 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
     let row = null;
     let consumed = false;
     let reaskOf = null;
+    let settled = false;
     if (feedItemId != null) {
         row = db.prepare(`SELECT node_id, kind, meta, content FROM feed_items WHERE id = ?`).get(feedItemId) || null;
         // An older copy of the library put back hands its row numbers out a
@@ -1809,6 +1811,9 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
         if (row?.kind === 'reask') {
             reaskOf = parseJsonText(row.meta)?.missed ?? null;
             key = `fi-${feedItemId}`;
+            settled = consumed && !!reaskOf && missSettled(reaskOf, answerIso());
+            // Neither in the evidence nor in the count at the end of the topic.
+            if (settled) db.prepare('UPDATE feed_items SET result = NULL WHERE id = ?').run(feedItemId);
         }
     }
     if (kind === 'reask') kind = 'question';
@@ -1873,9 +1878,10 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
         };
         // Nothing is left to count it on: its card is gone, so whether it was
         // ever proof cannot be read, or its topic is deleted for good; or the
-        // card was answered before, by another answer.
+        // card was answered before, by another answer; or it is a second go at
+        // a miss settled meanwhile.
         const gone = feedItemId != null ? !row : !nodeExistsStmt().get(nodeId);
-        if (gone || (row && !consumed)) {
+        if (gone || (row && !consumed) || settled) {
             logSaved(unmarked || result?.helped === true ? null : undefined);
             // Said on its row: a repeat is no miss of its own (server/reask.js).
             answer(null, !gone);

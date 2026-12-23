@@ -23,16 +23,27 @@ const PAGE_LESSONS_TOKENS = 2000;
  * of the learner: the parts before a lesson card (the card itself is quoted
  * whole below it), the parts up to a question's own part, and never a part
  * written ahead of the card. Parts are numbered from 1; a part sits at seq
- * 2i - 1 and its question at 2i, unless the row names its part. With no card,
- * every written part.
+ * 2i - 1 and its question at 2i, unless the row names its part. A second go
+ * at a missed question (server/reask.js) that names no part reads up to the
+ * last part reached. With no card, every written part.
  */
 function lessonsBefore(feedItem) {
     if (!['lesson', 'question', 'reask'].includes(feedItem?.kind)) return Infinity;
     let partIndex = null;
     try { partIndex = JSON.parse(feedItem.meta || '{}')?.partIndex ?? null; } catch { /* the slot names the part then */ }
     // A reask row's slot is its miss, not a part.
-    if (!Number.isInteger(partIndex)) partIndex = feedItem.kind === 'reask' ? Infinity : Math.ceil(feedItem.seq / 2);
+    if (!Number.isInteger(partIndex)) partIndex = feedItem.kind === 'reask' ? lastPartReached(feedItem.node_id) : Math.ceil(feedItem.seq / 2);
     return feedItem.kind === 'lesson' ? partIndex : partIndex + 1;
+}
+
+/** The last lesson part of a topic the learner read or answered on; every part of a finished one. */
+function lastPartReached(nodeId) {
+    const r = db.prepare(`
+        SELECT n.status, (SELECT MAX((f.seq + 1) / 2) FROM feed_items f
+            WHERE f.node_id = n.id AND f.kind IN ('lesson', 'question') AND f.status = 'consumed') AS part
+        FROM live_nodes n WHERE n.id = ?
+    `).get(nodeId);
+    return r?.status === 'completed' ? Infinity : r?.part ?? 0;
 }
 const PAGE_MISSES = 3;
 const PAGE_MISS_CHARS = 220;

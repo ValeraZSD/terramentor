@@ -26,6 +26,10 @@ import { SLIPPED_TOPIC, slipParams } from './fading.js';
 import { bankOf, bankPartLookup } from './questionLog.js';
 import { feedRowIsProof, isUnverified } from './questionTrust.js';
 import { parseJsonOrNull } from './jsonRepair.js';
+import { hasDrawnBlock } from './specFences.js';
+import { statementCache } from './statements.js';
+
+const stmt = statementCache();
 
 /** A miss older than this is left to the topic's own checks and recall. */
 export const REASK_DAYS = 14;
@@ -45,7 +49,7 @@ const DAY_MS = 86_400_000;
 function questionOf(nodeId, itemRef) {
     const [, type, id] = /^(fi|q):(.+)$/.exec(itemRef) ?? [];
     if (type === 'fi') {
-        const row = db.prepare("SELECT content, meta FROM feed_items WHERE id = ? AND kind = 'question'").get(Number(id));
+        const row = stmt("SELECT content, meta FROM feed_items WHERE id = ? AND kind = 'question'").get(Number(id));
         const meta = parseJsonOrNull(row?.meta) || {};
         return {
             question: row && feedRowIsProof(row) ? parseJsonOrNull(row.content) : null,
@@ -55,7 +59,7 @@ function questionOf(nodeId, itemRef) {
     }
     const entry = type === 'q' ? bankOf(nodeId).find(b => b.question.uuid === id) : null;
     if (!entry) return { question: null, partIndex: null, cardKeys: [] };
-    const plan = db.prepare("SELECT content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1").get(nodeId);
+    const plan = stmt("SELECT content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1").get(nodeId);
     const planMeta = parseJsonOrNull(plan?.meta);
     const parts = parseJsonOrNull(plan?.content)?.parts;
     return {
@@ -66,15 +70,27 @@ function questionOf(nodeId, itemRef) {
 }
 
 /**
- * Answered right since, wherever it was asked: a quiz or the mastery check
- * settles a miss too. By when it was given, as a miss can arrive after the
- * answer that settled it (server/answerTime.js). Not one given with Explain
- * pressed, which is asked and not judged.
+ * Answered right since, wherever it was asked: a quiz or a mastery check
+ * settles a miss too, also the check of another topic that borrowed the
+ * question. By when it was given, as a miss can arrive after the answer that
+ * settled it (server/answerTime.js). Not one given with Explain pressed, which
+ * is asked and not judged. `until` leaves out later answers.
  */
-const rightSince = (r) => !!db.prepare(`
+const rightSince = (r, until = null) => !!stmt(`
     SELECT 1 FROM answer_log
-    WHERE item_ref = ? AND node_id = ? AND (created_at, id) > (?, ?) AND verdict = 'right' AND help = 0 AND voided_at IS NULL
-`).get(r.item_ref, r.node_id, r.created_at, r.id);
+    WHERE item_ref = ? AND (created_at, id) > (?, ?) AND verdict = 'right' AND help = 0 AND voided_at IS NULL
+      AND (? IS NULL OR created_at < ?)
+`).get(r.item_ref, r.created_at, r.id, until, until);
+
+/**
+ * Was a miss settled by `at` without its second go: its question reported, or
+ * answered right elsewhere? A card still open in another tab can be answered
+ * after that, and its answer counts for nothing.
+ */
+export function missSettled(uuid, at) {
+    const r = stmt('SELECT id, item_ref, created_at, voided_at FROM answer_log WHERE uuid = ?').get(uuid);
+    return !!r && (r.voided_at != null || rightSince(r, at));
+}
 
 /**
  * The misses still owed a second go, newest first: `{ uuid, logId, nodeId,
@@ -196,7 +212,7 @@ export function pendingReask({ now = new Date(), teachable = () => true, ...scop
         if (bare.slot != null || (ready.get(bare.projectId) ?? 0) >= REASK_AHEAD
             || waits.get(bare.uuid)?.until > at || !teachable(bare.nodeId)) continue;
         const miss = withQuestion(bare);
-        if (miss.question && !miss.question.media?.length) return { type: 'reask', miss };
+        if (miss.question && !miss.question.media?.length && !hasDrawnBlock(miss.question.question)) return { type: 'reask', miss };
     }
     return null;
 }

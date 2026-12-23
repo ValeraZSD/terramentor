@@ -1581,7 +1581,9 @@ export async function writeReask(f, miss, signal, scopeMoved = () => false) {
             }),
             callId: 'feed.reask', manifest, signal, strict: true,
             source: part ? feedVerifySource(f.nodeId, partTitle, part.content, i) : questionSource(f.nodeId),
-            refuse: (candidate) => (asked.some(q => sameWords(q, candidate))
+            refuse: (candidate) => (REASKED_AS_CHOICE.has(candidate.type)
+                ? `it is ${candidate.type}, which is not the type asked for`
+                : asked.some(q => sameWords(q, candidate))
                 ? 'it repeats, almost word for word, a question the learner has already been asked' : null),
             confirm: (candidate) => samePoint(missed, candidate, { signal }),
         });

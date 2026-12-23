@@ -17,7 +17,7 @@ import { getProjectLanguage, languageDirective, languageDirectiveForResponse, le
 // call — provider, model id, operation, duration, how much came back — never
 // the prompt or the answer.
 import { logActivity, failureFacts } from './activityLog.js';
-import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
+import { formatAuthoring, normalizeTyped, readPieces, FORM_FLAG_RULE } from './answerFormats.js';
 import { sameUpToFiller } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageLine } from './promptContext.js';
@@ -5798,11 +5798,13 @@ Do not repeat this prompt. Write in first person, dense and analytical — notes
     })
 };
 
-/** A question as another model call reads it: format, stem, options, the key in the learner's words. */
+/** A question as another model call reads it: format, stem, options or the template and its pieces, the key in the learner's words. */
 function questionWithKey(q) {
     const key = shownKey(q);
     const options = Array.isArray(q.options) && q.options.length ? q.options.map((o, i) => `${i + 1}. ${o}`) : [];
+    const pieces = q.type === 'assemble' && q.template ? readPieces(q.correct_answer) : null;
     return [`QUESTION (${q.type}): ${String(q.question).slice(0, 2000)}`, ...(options.length ? ['OPTIONS:', ...options] : []),
+        ...(pieces ? [`TEMPLATE: ${String(q.template).slice(0, 1200)}`, `GAPS, IN ORDER: ${pieces.join(' | ').slice(0, 600)}`] : []),
         `CORRECT ANSWER: ${(Array.isArray(key) ? key.join(' → ') : String(key)).slice(0, 1200)}`].join('\n');
 }
 
