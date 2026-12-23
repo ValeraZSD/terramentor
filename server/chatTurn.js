@@ -264,21 +264,21 @@ function recentSettingChanges() {
     const rows = db.prepare(`
         SELECT settings_before, created_at FROM chat_messages
         WHERE role = 'assistant' AND settings_before IS NOT NULL
-        ORDER BY created_at DESC, id DESC LIMIT 12
+          AND (settings_before NOT LIKE '%"held":true%' OR settings_before LIKE '%"pressed":%')
+        ORDER BY created_at DESC, id DESC LIMIT 50
     `).all();
-    const now = readSettable(getSetting);
     const out = [];
     for (const r of rows) {
-        if (out.length === 3) break;
-        const at = String(r.created_at || '');
+        const stored = readSettingsBefore(r.settings_before);
+        // One that was held back changed something when its button was pressed.
+        const at = String(Object.values(stored?.pressed ?? {}).sort().at(-1) || r.created_at || '');
         const ms = Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(at) ? at : `${at.replace(' ', 'T')}Z`);
         const minutesAgo = Number.isFinite(ms) ? Math.max(0, Math.round((Date.now() - ms) / 60000)) : 0;
         if (minutesAgo > 24 * 60) continue;
-        // One that was held back counts once its button was pressed.
-        const before = changedFrom(readSettingsBefore(r.settings_before), now);
+        const before = changedFrom(stored);
         if (before) out.push({ minutesAgo, before });
     }
-    return out;
+    return out.sort((a, b) => a.minutesAgo - b.minutesAgo).slice(0, 3);
 }
 
 /**

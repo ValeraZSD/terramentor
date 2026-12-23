@@ -182,6 +182,10 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
     /** Make the change or leave it waiting, and say which. */
     async function carryOutNow(/** @type {SettingChange} */ change, label, { atOnce, said = changeLine(change), link = null, why = '' }) {
         const line = changeLine(change);
+        const saved = () => made.some(c => c.state === 'applied' && target(c) === target(change));
+        const savedAlready = () => answer(`ALREADY SAVED: ${line}. It is done, with Undo under your answer.`, label, 'already saved');
+        // A link stays added for the rest of the turn; a setting can be put there and back.
+        if (change.what === 'link_add' && saved()) return savedAlready();
         if (made.some(c => c.state === 'waiting' && target(c) === target(change))) return answer(`ALREADY PREPARED: ${line}. It waits for their press under your answer.`, label, 'already prepared');
         if (count >= MAX_CHANGES_PER_TURN) return refuse(`one answer changes at most ${MAX_CHANGES_PER_TURN} things. Say what is done and what is left.`, label);
         count++;
@@ -193,7 +197,7 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
             try { done = applyChange(change); } catch (e) {
                 if (!(Number(/** @type {any} */ (e)?.status) < 500)) throw e;
                 // Asked for twice in one round: the first one made it.
-                if (made.some(c => c.state === 'applied' && target(c) === target(change))) return answer(`ALREADY SAVED: ${line}. It is done, with Undo under your answer.`, label, 'already saved');
+                if (saved()) return savedAlready();
                 return refuse(/** @type {Error} */ (e).message, label);
             }
             made.push(done);

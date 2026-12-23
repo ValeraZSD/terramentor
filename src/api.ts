@@ -1804,6 +1804,10 @@ export const api = {
     applyAssistantSetting: (change: AssistantChange) =>
         request<{ change: AssistantChange }>('/assistant/settings', { method: 'POST', body: JSON.stringify(change) }),
 
+    /** Apply was pressed on a setting an answer named and the server held back: what it replaced, kept with the message. */
+    noteSettingPressed: (body: { messageId: number; key: string; was: string | number }) =>
+        request<{ noted: boolean }>('/assistant/settings/pressed', { method: 'POST', body: JSON.stringify(body) }),
+
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),

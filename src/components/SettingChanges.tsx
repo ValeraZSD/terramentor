@@ -1,6 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { ArrowRight, Check, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { api } from '../api';
 import { useStore } from '../store';
 import {
     isColourSetting, sameSettingValue, settingName, settingValueName, storedSettingValue, type SettingChange, type SettingKey,
@@ -62,7 +63,7 @@ async function write(s: Store, key: SettingKey, value: SettingValue): Promise<vo
  * A setter resolves whether or not the save arrived (the store puts the old
  * value back and says why), so what the setting holds afterwards is the answer.
  */
-async function put(turn: string, key: SettingKey, value: SettingValue, press: 'arrived' | 'apply' | 'undo'): Promise<void> {
+async function put(turn: string, key: SettingKey, value: SettingValue, press: 'arrived' | 'apply' | 'undo', heldIn?: number): Promise<void> {
     const undoing = press === 'undo';
     const s = useStore.getState();
     const from = heldNow(s, key);
@@ -74,6 +75,8 @@ async function put(turn: string, key: SettingKey, value: SettingValue, press: 'a
     const held = heldNow(useStore.getState(), key);
     const refused = !sameSettingValue(key, held, value) && sameSettingValue(key, held, from);
     patchRow(turn, key, { busy: false, failed: refused && !undoing, ...(refused && undoing ? { undone: false } : {}) });
+    // For the next turn's "undo that". Without it the change stands, and Undo here still knows.
+    if (press === 'apply' && heldIn && sameSettingValue(key, held, value)) void api.noteSettingPressed({ messageId: heldIn, key, was: from }).catch(() => { });
     if (threw) s.addToast('error', settingName(key), threw instanceof Error ? threw.message : String(threw));
 }
 
@@ -89,7 +92,7 @@ function Value({ of: key, value }: { of: SettingKey; value: SettingValue }) {
     );
 }
 
-function SettingRow({ change, turn, claimed, stored }: { change: SettingChange; turn: string; claimed: boolean; stored?: unknown }) {
+function SettingRow({ change, turn, claimed, stored, heldIn }: { change: SettingChange; turn: string; claimed: boolean; stored?: unknown; heldIn?: number }) {
     const { t } = useTranslation();
     const { key, value: after } = change;
     const now = useStore(s => heldNow(s, key));
@@ -136,7 +139,7 @@ function SettingRow({ change, turn, claimed, stored }: { change: SettingChange; 
                         describe={name}
                         // The ledger's own flag, not this render's: two presses
                         // in one frame are one write.
-                        onDo={() => { if (!runOf(turn)?.[key]?.busy) void put(turn, key, after, 'apply'); }}
+                        onDo={() => { if (!runOf(turn)?.[key]?.busy) void put(turn, key, after, 'apply', heldIn); }}
                         onUndo={() => { if (!runOf(turn)?.[key]?.busy && before !== undefined) void put(turn, key, before, 'undo'); }}
                     />
                 </div>
@@ -164,13 +167,15 @@ function SettingRow({ change, turn, claimed, stored }: { change: SettingChange; 
  * and offer the press that is true of it, since both are read from the setting
  * and not from what the answer once did.
  */
-export default function SettingChanges({ changes, turnKey, record = false, stored }: {
+export default function SettingChanges({ changes, turnKey, record = false, stored, heldIn }: {
     changes: SettingChange[];
     /** Stable per message; the apply-once guard is keyed on it. */
     turnKey: string;
     record?: boolean;
     /** What each setting held before this answer, as the server stored it. */
     stored?: Record<string, unknown> | null;
+    /** The stored message, when the server held its settings back: a press is kept with it. */
+    heldIn?: number;
 }) {
     const { t } = useTranslation();
     const run = useSyncExternalStore(subscribeRuns, () => runOf(turnKey));
@@ -195,7 +200,7 @@ export default function SettingChanges({ changes, turnKey, record = false, store
         <ActionBlock icon={SlidersHorizontal} heading={t("Settings")} data-setting-changes="">
             <ul className="divide-y divide-hairline">
                 {changes.map(c => (
-                    <SettingRow key={c.key} change={c} turn={turnKey} claimed={record || !!run} stored={stored?.[c.key]} />
+                    <SettingRow key={c.key} change={c} turn={turnKey} claimed={record || !!run} stored={stored?.[c.key]} heldIn={heldIn} />
                 ))}
             </ul>
         </ActionBlock>

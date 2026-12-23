@@ -21,10 +21,9 @@
 import db from './database.js';
 import { generateResponse } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
-import { changedFrom, readSettable, readSettingsBefore } from './assistantSettings.js';
+import { changedFrom, readSettingsBefore } from './assistantSettings.js';
 import { knownSearchSite } from './knownSearchSites.js';
 import { typedWords, wordsOf } from './rememberLine.js';
-import { getSetting } from './settingsStore.js';
 
 const ASKED_TIMEOUT_MS = 20000;
 /** How many of their earlier messages come along: "yes, and 40 a day" needs the one before. */
@@ -67,8 +66,7 @@ const onRecord = db.prepare('SELECT 1 FROM assistant_edits WHERE source = ?');
 function carriedOut(conversationId, userMessageId) {
     const reply = replyTo.get(conversationId, userMessageId);
     const read = (json) => { try { return JSON.parse(json ?? 'null'); } catch { return null; } };
-    const before = readSettingsBefore(reply?.settings_before);
-    if (before && changedFrom(before, before.held ? readSettable(getSetting) : {})) return true;
+    if (changedFrom(readSettingsBefore(reply?.settings_before))) return true;
     const actions = read(reply?.actions);
     return Array.isArray(actions) && actions.some(a => a?.change && (a.change.state === 'applied'
         // Prepared, and pressed since.

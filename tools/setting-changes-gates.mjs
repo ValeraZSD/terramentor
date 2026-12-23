@@ -64,7 +64,8 @@ const stub = createServer((req, res) => {
         if (isJudge(body)) {
             judged.push(JSON.parse(body.messages.at(-1).content));
             if (verdict === 'down') return json(400, { error: { message: 'stub: refused on purpose' } });
-            const content = typeof verdict === 'string' ? verdict : js(verdict);
+            const said = typeof verdict === 'function' ? verdict(judged.at(-1)) : verdict;
+            const content = typeof said === 'string' ? said : js(said);
             if (body.stream) {
                 res.writeHead(200, { 'content-type': 'text/event-stream' });
                 return res.end(`data: ${js({ choices: [{ delta: { content } }] })}\n\ndata: ${js({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
@@ -267,13 +268,10 @@ ok('two messages back at most, theirs only, without the assistant\'s words or a 
         return typedMessages({ conversationId: doneConv, message: 'and now?', untyped: [] });
     };
     const marked = js([{ text: 'add PubChem', done: true }, 'and now?']);
-    const { readSettable } = await import('../server/assistantSettings.js');
-    const { getSetting } = await import('../server/settingsStore.js');
-    const themeNow = () => ({ theme: readSettable(getSetting).theme });
     const change = (state, ref = 'set:none') => [{ tool: 'add_search_link', arg: 'x', change: { ref, what: 'link_add', state } }];
     ok('a request already carried out says so', js(two(change('applied'))) === marked && js(two(null, { theme: 'light' })) === marked, js(two(change('applied'))));
-    ok('...one that only waits, or was held, is still open', js(two(change('waiting'))) === js(['add PubChem', 'and now?']) && js(two(null, { ...themeNow(), held: true })) === js(['add PubChem', 'and now?']));
-    ok('...until what was held is no longer as it was', js(two(null, { theme: themeNow().theme === 'dark' ? 'light' : 'dark', held: true })) === marked);
+    ok('...one that only waits, or was held, is still open', js(two(change('waiting'))) === js(['add PubChem', 'and now?']) && js(two(null, { theme: 'dark', held: true })) === js(['add PubChem', 'and now?']));
+    ok('...until Apply was pressed on what was held', js(two(null, { theme: 'dark', held: true, pressed: { theme: '2026-12-01T10:02:00.000Z' } })) === marked);
     const w = C.proposeSetting('feed_new_per_project', '7').change;
     C.applyChange(w);
     ok('...until its button was pressed', js(two(change('waiting', w.ref))) === marked, js(two(change('waiting', w.ref))));
@@ -523,6 +521,14 @@ for (const [key, value] of [['ai_enabled', 'off'], ['ai_web_search', 'on'], ['ma
     const linkBoth = await pair.run('add_search_link: Mine | https://my.example/find?q={query}', 'add_search_link: My site | https://my.example/find?q={query}');
     ok('one new link asked for twice side by side is made once, and never called not changed', !/NOT CHANGED/.test(linkBoth) && pair.calls.filter(x => x.change).length === 1 && db.prepare("SELECT COUNT(*) AS n FROM search_providers WHERE instr(manifest, 'my.example') > 0").get().n === 1, js(pair.calls));
     db.prepare("DELETE FROM search_providers WHERE instr(manifest, 'my.example') > 0").run();
+    verdict = () => ({ asked: judged.length === 1 });
+    judged.length = 0;
+    const unsure = turn(['add my.example/find?q={query}']);
+    await unsure.run('open_setting: search-links');
+    const once = await unsure.run('add_search_link: Mine | https://my.example/find?q={query}', 'add_search_link: My site | https://my.example/find?q={query}');
+    ok('...also when the check would say no to the second', /ALREADY SAVED/.test(once) && !/NOT CHANGED/.test(once) && js(unsure.calls.filter(x => x.change).map(x => x.change.state)) === js(['applied']), once);
+    verdict = { asked: true };
+    db.prepare("DELETE FROM search_providers WHERE instr(manifest, 'my.example') > 0").run();
     const twice = turn(['take the pattern off, or set it to sea']);
     await twice.run('open_setting: page_pattern');
     const both = await twice.run('change_setting: page_pattern = sea', 'change_setting: page-pattern = sea');
@@ -739,13 +745,27 @@ ok('...and so is the next turn of that conversation', held(), js(r.end));
     // "Undo that" after Apply was pressed on a held one: the next turn has to know what it was.
     db.prepare("DELETE FROM chat_messages WHERE settings_before NOT LIKE '%held%'").run();
     const told = () => (systemOf(requests[0]).match(/YOUR OWN RECENT CHANGES[^]*?UNDOING/)?.[0] ?? '').includes('theme was system');
-    script = ['Hello.'];
-    await chat('hello');
-    const before = told();
+    const next = async () => { script = ['Hello.']; await chat('hello'); return told(); };
+    const before = await next();
     db.prepare("INSERT INTO settings (key, value) VALUES ('theme', 'dark') ON CONFLICT(key) DO UPDATE SET value = 'dark'").run();
+    const byHand = await next();
+    // Sixty more that nobody pressed do not push it out of the list.
+    const { id: heldId, conversation_id: at } = db.prepare("SELECT id, conversation_id FROM chat_messages WHERE settings_before LIKE '%held%' ORDER BY id LIMIT 1").get();
+    for (let i = 0; i < 60; i++) db.prepare("INSERT INTO chat_messages (conversation_id, role, content, settings_before) VALUES (?, 'assistant', 'x', ?)").run(at, js({ theme: 'light', held: true }));
+    const pressed = (body) => call('POST', '/api/assistant/settings/pressed', body).then(x => x.json.noted);
+    const refused = [];
+    for (const body of [{}, [], { messageId: heldId, key: 'motion', was: 'full' }, { messageId: heldId, key: 'theme', was: 'purple' }, { messageId: heldId, key: 'theme', was: { a: 1 } }, { messageId: heldId, key: 'held', was: 'on' },
+        { messageId: String(heldId), key: 'theme', was: 'system' }, { messageId: 999999, key: 'theme', was: 'system' }]) if (await pressed(body) !== false) refused.push(js(body));
+    ok('a press is taken only for a setting that answer named, with a value it can hold', refused.length === 0, refused.join(' '));
+    const still = await next();
+    const noted = await pressed({ messageId: heldId, key: 'theme', was: 'system' });
+    const after = await next();
+    ok('a held change is among the recent ones once it was pressed, not before, and not when the setting was changed by hand', !before && !byHand && !still && noted === true && after, js([before, byHand, still, noted, after]));
+    await pressed({ messageId: heldId, key: 'theme', was: 'light' });
     script = ['Hello.'];
     await chat('hello');
-    ok('a held change is among the recent ones once it was pressed, and not before', !before && told(), js([before, told()]));
+    ok('...with what the press replaced, not what the answer found', /theme was light/.test(systemOf(requests[0]).match(/YOUR OWN RECENT CHANGES[^]*?UNDOING/)?.[0] ?? ''));
+    db.prepare("DELETE FROM chat_messages WHERE content = 'x'").run();
     drop.run('theme');
 }
 verdict = { asked: true };

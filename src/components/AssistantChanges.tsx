@@ -115,10 +115,10 @@ async function apply(sent: AssistantChange, failTitle: string, noAnswer: string)
     }
 }
 
-async function undo(sent: AssistantChange, failTitle: string): Promise<void> {
+async function undo(sent: AssistantChange, failTitle: string, noAnswer: string): Promise<void> {
     const at = standings.get(sent.ref) ?? startOf(sent);
     if (at.busy || at.edit == null) return;
-    put(sent.ref, { ...at, busy: true });
+    put(sent.ref, { ...at, busy: true, note: undefined });
     try {
         const r = await api.undoAssistantEdit(at.edit);
         put(sent.ref, { ...at, state: r.gone ? 'gone' : r.kept?.length ? 'kept' : 'undone' });
@@ -130,7 +130,9 @@ async function undo(sent: AssistantChange, failTitle: string): Promise<void> {
             void useStore.getState().adoptAssistantChanges([at.change]);
             return;
         }
-        put(sent.ref, at);
+        // Nobody to ask: it may be undone, so the row says neither.
+        if (now === undefined) return put(sent.ref, { ...at, note: noAnswer });
+        put(sent.ref, { ...at, note: undefined });
         useStore.getState().addToast('error', failTitle, e instanceof Error ? e.message : String(e));
     }
 }
@@ -188,6 +190,7 @@ function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: bo
         : what === 'link_remove' ? { icon: Trash2, press: t("Remove"), before: t("Not removed yet"), after: t("Removed"), same: '' }
             : { icon: Check, press: t("Apply"), before: t("Not changed yet"), after: t("Applied"), same: t("Already like this") };
     const applied = state === 'applied';
+    const noAnswer = t("Can't reach Terramentor on your computer. Check that the computer is on and the app is open.");
     const pressable = applied ? edit != null : state === 'waiting' || state === 'undone' || state === 'failed';
 
     return (
@@ -211,7 +214,8 @@ function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: bo
                 {/* Whole, never a host alone: this is where the words of a search go. */}
                 {link && (what !== 'link_switch' || change.enabled) && <Address url={link.url} />}
                 <div role="status">
-                    {applied ? <ActionState tone="done">{words.after}</ActionState>
+                    {applied && note ? <ActionState tone="warning">{note}</ActionState>
+                        : applied ? <ActionState tone="done">{words.after}</ActionState>
                         : state === 'undone' ? <ActionState plain>{t("Undone")}</ActionState>
                             : state === 'same' ? <ActionState>{words.same}</ActionState>
                                 : state === 'kept' ? <ActionState plain>{t("Kept: it was changed again since.")}</ActionState>
@@ -227,8 +231,8 @@ function ChangeRow({ change: sent, fresh }: { change: AssistantChange; fresh: bo
                         done={applied} again={state === 'undone' || state === 'failed'} busy={slow}
                         icon={words.icon} label={words.press} steady describe={name}
                         againLabel={state === 'failed' ? t("Try again") : what === 'link_add' ? t("Add again") : what === 'link_remove' ? words.press : undefined}
-                        onDo={() => void apply(sent, t("Could not apply the change"), t("Can't reach Terramentor on your computer. Check that the computer is on and the app is open."))}
-                        onUndo={() => void undo(sent, t("Could not undo the change"))}
+                        onDo={() => void apply(sent, t("Could not apply the change"), noAnswer)}
+                        onUndo={() => void undo(sent, t("Could not undo the change"), noAnswer)}
                     />
                 </div>
             )}

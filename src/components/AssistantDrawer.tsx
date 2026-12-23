@@ -2634,6 +2634,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 turnKey={turnKey}
                                                 record={!freshIdsRef.current.has(m.id) || m.settings_before == null || !!m.settings_before.held}
                                                 stored={m.settings_before}
+                                                heldIn={m.settings_before?.held ? savedMessageId(m.id) : undefined}
                                             />
                                             {/* What it PREPARED for the learner to press:
                                                 a mastery check, cards

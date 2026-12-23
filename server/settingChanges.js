@@ -31,6 +31,7 @@ import crypto from 'node:crypto';
 import db from './database.js';
 import { VISUAL_KIND_IDS } from './ai.js';
 import { EditError } from './assistantEdits.js';
+import { pressedOn, readSettingsBefore } from './assistantSettings.js';
 import { logActivity } from './activityLog.js';
 import { fillKey, k } from './clientError.js';
 import { getFeedSettings } from './feed.js';
@@ -423,6 +424,20 @@ export function applyPressed(body) {
     const link = sent.link && typeof sent.link === 'object' ? sent.link : {};
     const clean = { id: TEXT(link.id, 60) ?? undefined, name: TEXT(link.name, 80) ?? '', url: TEXT(link.url, 600) ?? '' };
     return applyChange({ ref: source, what: sent.what, state: 'waiting', entry: 'search-links', link: clean, enabled: sent.enabled === true });
+}
+
+/**
+ * Apply was pressed on a setting an answer named and the server held back. The page sets
+ * it, as its own control in Settings does; this keeps what the press replaced, so the next
+ * turn can undo it. False when the message holds no such setting.
+ */
+export function notePressed(body) {
+    const { messageId, key, was } = body && typeof body === 'object' ? body : {};
+    if (!Number.isInteger(messageId) || typeof key !== 'string' || !['string', 'number'].includes(typeof was)) return false;
+    const stored = db.prepare("SELECT settings_before FROM chat_messages WHERE id = ? AND role = 'assistant'").get(messageId);
+    const next = pressedOn(readSettingsBefore(stored?.settings_before), key, was, new Date().toISOString());
+    if (next) db.prepare('UPDATE chat_messages SET settings_before = ? WHERE id = ?').run(JSON.stringify(next), messageId);
+    return !!next;
 }
 
 /** What a recorded setting was before, as the box says it. Undefined where the row was never written. */

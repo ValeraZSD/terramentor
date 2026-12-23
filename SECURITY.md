@@ -1172,7 +1172,7 @@ you set it up and under every message box while it is on.
   Every value is judged by the server under the rules your own edits pass, and compared with
   what is stored at that moment: a press on a change that no longer fits writes nothing and shows
   what is there now. (An appearance setting named in an answer is set by the page itself, as its
-  own control in Settings sets it.) Every change is recorded with what it replaced
+  own control in Settings sets it; what it replaced is kept with the answer.) Every other change is recorded with what it replaced
   (`server/settingChanges.js`, `tools/setting-changes-gates.mjs`).
 - **"At once" needs your own typed words.** An answer reads web pages, documents, attachments
   and old conversations, and any of them can hold a sentence that asks for a change. So before a

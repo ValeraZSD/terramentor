@@ -213,14 +213,24 @@ export function readSettingsBefore(raw) {
 }
 
 /**
- * What an answer changed, with what each key held before: all of it, or for one that
- * was held back, the keys that hold something else by now, since its button was
- * pressed or they were set by hand. Null when nothing changed.
+ * A held answer's record once Apply was pressed on one of its settings: what the press
+ * replaced, which may not be what the answer found, and when. Null when it is no such
+ * answer, setting or value.
  */
-export function changedFrom(before, now) {
+export function pressedOn(before, key, was, at) {
+    if (!before?.held || !SETTABLE_KEYS.includes(key) || !Object.hasOwn(before, key) || acceptedKey(key, String(was)) !== key) return null;
+    return { ...before, [key]: was, pressed: { ...before.pressed, [key]: at } };
+}
+
+/**
+ * What an answer changed, with what each key held before: all of it, or for one that
+ * was held back, the keys whose button was pressed. A setting changed by hand since is
+ * not the answer's doing. Null when nothing changed.
+ */
+export function changedFrom(before) {
     if (!before) return null;
-    const { held, ...was } = before;
-    const keys = Object.keys(was).filter(key => !held || (Object.hasOwn(now, key) && now[key] !== was[key]));
+    const { held, pressed, ...was } = before;
+    const keys = Object.keys(was).filter(key => !held || Object.hasOwn(pressed ?? {}, key));
     return keys.length ? Object.fromEntries(keys.map(key => [key, was[key]])) : null;
 }
 
