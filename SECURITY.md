@@ -69,9 +69,10 @@ described in full further down, with the file that does it.
   does not start.
 
 These layers keep your library from the network and from sites you visit. On a computer with
-other accounts, the desktop app also keeps it from their programs, fully once a password is
-set. A program that runs under your own account, and an administrator of the computer, are
-different cases, covered with the other limits under "What is NOT protected".
+other accounts, the desktop app also keeps it from their programs, more so once a password is
+set; the two ways round it are under "What is NOT protected". A program that runs under your
+own account, and an administrator of the computer, are different cases, covered there with the
+other limits.
 
 ## What is protected
 
@@ -788,16 +789,21 @@ These are the edges of what the app can promise, and what to do at each one.
   protections (its updates, its malware scanner, full-disk encryption) on.
 - **On a computer shared with other accounts, set a password.** Without one, the desktop app
   answers only the account that owns the library (see "In the desktop app, 'this computer'
-  means the account that owns the library"), with one exception: a page another account serves
-  on another port of `127.0.0.1`, if you open it in the app's window. A browser sends a site's
-  cookies to every port of that site, so the page receives the window's owner cookie, and the
-  server accepts a copy of it for up to 30 days.
+  means the account that owns the library"), with two exceptions, both through the app's window.
+  One is a page another account serves on another port of `127.0.0.1`, if you open it in that
+  window: a browser sends a site's cookies to every port of that site. The other is a program of
+  another account that takes the app's own port while the app is away and its window is still
+  open, as it is while an update restarts the app: the window goes on asking there. Either
+  receives the window's owner cookie. The server accepts a copy of it for 30 days, and for longer
+  when the copy is used, since a cookie in use is renewed.
 
-  With a password set, that does not count either: every request needs the password, the API key or a
-  connected device, whichever account sends it. One thing a password does not change is who
-  can read the files. A library in a folder other accounts can read (on Windows, a portable
-  copy's `data` folder or one on another drive takes that folder's permissions) is readable to
-  them directly, so keep it in a folder only you can open.
+  With a password set, a copy of that cookie opens nothing: every request needs the password, the
+  API key or a connected device, whichever account sends it. A signed-in window's session cookie
+  is sent the same two ways, though, and a copy of it works until that session ends. One more
+  thing a password does not change is who can read the files. A library in a folder other
+  accounts can read (on Windows, a portable copy's `data` folder or one on another drive takes
+  that folder's permissions) is readable to them directly, so keep it in a folder only you can
+  open.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run

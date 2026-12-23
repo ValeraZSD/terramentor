@@ -4,6 +4,7 @@ import { onUpdateReady } from '../sw-register';
 import { onNewBuildInApp } from '../utils/appBuild';
 import { watchFreshness } from '../utils/freshness';
 import { installNewBuild, shouldInstallNow } from '../utils/installUpdate';
+import { afterUpdateMoment } from '../utils/updateMoment';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 
@@ -33,10 +34,11 @@ export default function UpdatePrompt() {
     const [dismissed, setDismissed] = useState(false);
 
     useEffect(() => {
-        const stale = () => {
+        // An update being installed loads the new version itself, once.
+        const stale = () => afterUpdateMoment(() => {
             if (shouldInstallNow()) void installNewBuild();
             else setReady(true);
-        };
+        });
         const unsubscribe = onUpdateReady(stale);
         const unwatch = watchFreshness(stale);
         const unhear = onNewBuildInApp(stale);

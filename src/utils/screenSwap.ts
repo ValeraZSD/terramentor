@@ -131,10 +131,17 @@ const FRAMES_UNDER_MARK = 4;
  * phone has drawn that, then goes in one step: taken away together with
  * `data-first-screen`, it left an empty page for as long as the drawing took,
  * seconds on a slow phone.
+ *
+ * Resolves when it is shown. `covered`: something opaque is over the whole page
+ * meanwhile (the film of an update, utils/updateMoment.ts). Then everything is
+ * waited for up to the cap, the stream's cards too, so that it never leaves to
+ * show a spinner; and nothing fades, since what covers the page reveals it.
  */
-export function revealFirstScreen(): void {
+export function revealFirstScreen({ covered = false } = {}): Promise<void> {
     const root = document.documentElement;
     const marked = root.hasAttribute('data-starting');
+    let shown = () => {};
+    const promise = new Promise<void>((resolve) => { shown = resolve; });
     let leaving = false;
     const done = () => {
         leaving = false;
@@ -143,6 +150,7 @@ export function revealFirstScreen(): void {
         root.removeAttribute('data-first-screen');
         root.style.removeProperty('--start-from');
         root.style.removeProperty('--first-screen-ms');
+        shown();
     };
     // The fade's own end, not a timer of its length: a slow phone draws its
     // first frame late, and a timer would cut the fade short there.
@@ -156,7 +164,7 @@ export function revealFirstScreen(): void {
             done();
             return uncover(FRAMES_UNDER_MARK);
         }
-        if (root.getAttribute('data-motion') === 'reduce') return done();
+        if (covered || root.getAttribute('data-motion') === 'reduce') return done();
         // An app at opacity 0 has never been painted, and on a slow device its
         // first paint can take half the fade's length: a fade started now would
         // be seen from its middle. So it is painted first, too faint to see.
@@ -185,8 +193,8 @@ export function revealFirstScreen(): void {
         const waited = performance.now() - started;
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
         if (waited >= FIRST_SCREEN_CAP_MS && (drawn || !marked)) return reveal();
-        const unfinished = waited < FIRST_SCREEN_READS_MS
-            ? readsOpenSince(0) > 0 || screenBusy('#root')
+        const unfinished = covered || waited < FIRST_SCREEN_READS_MS
+            ? readsOpenSince(0) > 0 || screenBusy('#root') || (covered && !!document.querySelector('#root [data-feed-building]'))
             : !!document.querySelector('#root [data-code-loading]');
         quiet = !drawn || unfinished ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
@@ -194,6 +202,7 @@ export function revealFirstScreen(): void {
     };
     root.setAttribute('data-first-screen', 'pending');
     setTimeout(check, CHECK_MS);
+    return promise;
 }
 
 type ViewTransitionStart = (update: () => Promise<void>) => {

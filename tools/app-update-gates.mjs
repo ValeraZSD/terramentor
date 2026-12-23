@@ -502,12 +502,21 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     // Restart pressed in two tabs at once: one updater, both told "restarting".
     appUpdate.resetForTests();
     let runs = 0;
-    appUpdate.setUpdateInstaller(() => { runs++; });
+    let stays = null;
+    appUpdate.setUpdateInstaller((request) => { runs++; stays = request.windowStays; });
     const press = () => appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop' });
     const a = press();
     const b = press();
     await new Promise((r) => setTimeout(r, 400));
     check('two Restart presses at once start the updater once, and both hear "restarting"', [a.ok, b.ok, runs].join() === 'true,true,1', `${a.ok},${b.ok},${runs} ${JSON.stringify(a)}`);
+    // A window left open for nobody is a window beside the new one, so the
+    // launcher closes it unless the press says its page waits.
+    const unsaid = stays;
+    appUpdate.resetForTests();
+    appUpdate.setUpdateInstaller((request) => { stays = request.windowStays; });
+    appUpdate.requestInstall({ appRoot: appA, current: '1.4.0', deployment: 'desktop', windowStays: true });
+    await new Promise((r) => setTimeout(r, 400));
+    check('the launcher hears that the window stays only when the press says so', [unsaid, stays].join() === 'false,true', `${unsaid},${stays}`);
     appUpdate.resetForTests();
 
     // The updater could not even be copied out (a full disk): the launcher's
@@ -1823,6 +1832,9 @@ console.log('\n4. A release staged on one channel, after a switch to the other')
     check('the launcher passes the press\'s channels into the updater\'s plan',
         /setUpdateInstaller\(\((\w+)\)\s*=>[\s\S]{0,200}?startUpdater\(\1\)/.test(launcher)
         && !!param && new RegExp(`^\\s*channels:\\s*${param}\\?\\.channels\\b`, 'm').test(starter), 'desktop/launcher.js');
+    check('…and starts the new version knowing whether a window waits for it',
+        !!param && new RegExp(`if \\(${param}\\?\\.windowStays\\) (\\w+)\\.push\\(WINDOW_STAYS_FLAG\\);[\\s\\S]*?relaunch:[\\s\\S]*?\\.\\.\\.\\1\\b`).test(starter)
+        && /if \(has\(WINDOW_STAYS_FLAG\)\)/.test(launcher), 'desktop/launcher.js');
 
     // And a copy on Nightly installs its nightly, end to end.
     rmSync(upd, { recursive: true, force: true });
