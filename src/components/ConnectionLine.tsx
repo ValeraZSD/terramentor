@@ -77,10 +77,8 @@ export function KeptNote({ saved = false, many = false, centred = false, classNa
 }
 
 /** Why an answer has no verdict: the computer is known gone (`down`), one
- *  check got no answer (`lost`), one check timed out with the computer there
- *  (`slow`), or every answer was checked but the save got no answer in time,
- *  so it may or may not be stored (`unsaved`). */
-export type Unchecked = 'down' | 'lost' | 'slow' | 'unsaved';
+ *  check got no answer (`lost`), or one timed out with the computer there (`slow`). */
+export type Unchecked = 'down' | 'lost' | 'slow';
 
 /**
  * Said where an answer would have been checked: under a question whose check
@@ -96,11 +94,9 @@ export function UncheckedNote({ why, many = false, brief = false, className = ''
         ? t("Not checked yet.")
         : why === 'down'
         ? t("Answers can't be checked while your computer can't be reached.")
-        : why === 'unsaved'
-            ? t("Couldn't confirm that your answers were saved.")
-            : why === 'slow'
-                ? (many ? t("The check took too long, so your answers weren't checked.") : t("The check took too long, so this answer wasn't checked."))
-                : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));
+        : why === 'slow'
+            ? (many ? t("The check took too long, so your answers weren't checked.") : t("The check took too long, so this answer wasn't checked."))
+            : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));
     const Icon = why === 'slow' ? Hourglass : WifiOff;
     return (
         <p data-unchecked-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>

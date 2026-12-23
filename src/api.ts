@@ -1685,7 +1685,13 @@ export const api = {
      */
     /** The questions a mastery check asks — drawn server-side from every quiz row the node owns. */
     drawMasteryCheck: (nodeId: number) =>
-        request<{ size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
+        request<{
+            size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[];
+            /** The smallest check the server judges; an older one does not say. */
+            minQuestions?: number;
+            /** Drawn on this device: so many of the bank only the computer can mark, and they are left out. */
+            needsComputer?: number;
+        }>(`/nodes/${nodeId}/mastery-check/draw`),
 
     deleteQuiz: (quizId: number) => request<{ success: boolean }>(`/ai/quizzes/${quizId}`, { method: 'DELETE' }),
 

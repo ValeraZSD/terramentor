@@ -181,6 +181,8 @@ export function closeCourses(shut: boolean): void {
 
 /** Can a course be opened here now? */
 export const coursesOpen = (): boolean => heldCourses().length > 0 && word().is === 'open';
+/** Can this course be studied without the computer? */
+export const keptHere = (id: number): boolean => coursesOpen() && heldCourses().some(c => c.id === id);
 
 // ---- the app and the engine's files -----------------------------------------------
 

@@ -151,7 +151,7 @@ export const askDevice = (request: DeviceRequest): Promise<DeviceReply | null> =
 export const deviceTake = (id: string): Promise<DeviceReply | null> => ofEngine(e => e.given.get(id));
 
 /** The reply as the page reads one. It says where it is from: the computer it is not. */
-export const asResponse = ({ status, headers, text }: DeviceReply): Response => new Response(text, { status, headers: { ...headers, [MARK]: '1' } });
+export const asResponse = ({ status, headers, text }: DeviceReply, mark = '1'): Response => new Response(text, { status, headers: { ...headers, [MARK]: mark } });
 
 if (typeof window !== 'undefined') {
     let leaves: ReturnType<typeof setTimeout> | null = null;

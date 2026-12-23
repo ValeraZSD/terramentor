@@ -3979,6 +3979,21 @@ export const useStore = create<AppState>((set, get) => ({
     },
 }));
 
+/** What a check sent later came to, or that it was not taken, where its course is on screen. */
+function checkSettled(answer: WaitingAnswer, recorded: boolean, outcome?: { unproven?: boolean }): void {
+    const { currentProjectId, nodes, refreshNodes, noteAnswerSaved, checkProjectCompletion, masteryGate, addToast } = useStore.getState();
+    const projectId = Number(/^\/projects\/(\d+)\//.exec(answer.path)?.[1]);
+    const { nodeId } = answer.body as { nodeId?: number };
+    if (projectId === currentProjectId) void refreshNodes().catch(() => { /* read again at the next return */ });
+    if (!recorded) return;
+    if (nodeId != null) noteAnswerSaved(nodeId);
+    // With the dialog open, it says so itself, and closing it asks this (`resolveMasteryGate`).
+    if (masteryGate.isOpen) return;
+    // Taken, and no check after all: its questions have changed on the computer since.
+    if (outcome?.unproven) addToast('info', i18n.t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later."), nodes.find(n => n.id === nodeId)?.title);
+    else void checkProjectCompletion(projectId);
+}
+
 /** The feed card a refused rating was given on is open again. Another copy of it may have a rating that stands. */
 function feedRatingRefused(answer: WaitingAnswer) {
     const { feedCards, feedRatingGone, unmarkFeedCardDone, dropRequeuedFeedCards } = useStore.getState();
@@ -3999,6 +4014,8 @@ function feedRatingRefused(answer: WaitingAnswer) {
 // What the server says of an answer, when it was given or a day later.
 onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     const { key, nodeId } = answer.body as { key?: string; nodeId?: number };
+    // A reply that came apart on its way has told its screen nothing.
+    if (answer.kind === 'check' && !(watched && (reply || error))) checkSettled(answer, outcome === 'recorded', reply as { unproven?: boolean } | undefined);
     if (outcome === 'recorded') {
         if (answer.kind === 'feed' && key) {
             const stats = (reply as { stats?: FeedStats } | undefined)?.stats;
@@ -4049,6 +4066,8 @@ async function readAgain(): Promise<void> {
     if (fromHere.settings) void getState().loadSettings();
     // The open topic's text is read again with the outline (`outlineReread`).
     void (async () => {
+        // The outline has what a check came to, once the computer has the check.
+        if (waitingAnswers().some(a => a.kind === 'check')) await sendWaiting();
         if (fromHere.nodes) await getState().refreshNodes();
         const open = getState().selectedNodeId;
         if (open != null && fromDevice(getState().resources)) await getState().loadResources(open);
