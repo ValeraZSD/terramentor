@@ -131,7 +131,7 @@ jobs:
               grep -E 'warning: ' "$log" | grep -v node_modules | sort -u || true
             else
               echo "$configuration: failed"
-              grep -E 'error: ' "$log" | sort -u || tail -60 "$log"
+              grep -q 'error: ' "$log" && grep -E 'error: ' "$log" | sort -u || tail -60 "$log"
               failed=1
             fi
           done
