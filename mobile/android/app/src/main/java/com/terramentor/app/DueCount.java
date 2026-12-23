@@ -72,8 +72,10 @@ final class DueCount {
         if (account != Account.IN || due == null) return 0;
         long next = due.nextAfter(now);
         LocalDate today = dayOf(now, zone);
-        LocalDate tomorrow = today.plusDays(1);
-        long midnight = due.topicsOn(tomorrow) == due.topicsOn(today) ? 0 : tomorrow.atStartOfDay(zone).toEpochSecond();
+        // The numbers are good for 26 hours, so for two midnights at most.
+        LocalDate other = today.plusDays(1);
+        if (due.topicsOn(other) == due.topicsOn(today)) other = other.plusDays(1);
+        long midnight = due.topicsOn(other) == due.topicsOn(today) ? 0 : other.atStartOfDay(zone).toEpochSecond();
         for (long end : new long[] { midnight, contact + FRESH_SECONDS + 1, due.until + 1 }) {
             if (end > now && (next == 0 || end < next)) next = end;
         }

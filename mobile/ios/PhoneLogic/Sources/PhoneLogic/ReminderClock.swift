@@ -25,24 +25,18 @@ public enum ReminderClock {
     /// Days without the app after which the reminder stops.
     public static let days = 14
 
-    public struct Moment: Equatable {
-        /// Seconds since 1970, in the zone the phone is in now.
-        public let at: Int64
-        /// The same moment on that zone's clock. The phone keeps to the clock when it travels.
-        public let clock: DateComponents
-    }
-
-    /// The next moments. A time that has passed today starts tomorrow.
-    public static func moments(from now: Int64, zone: TimeZone, time: ClockTime, count: Int = ReminderClock.days) -> [Moment] {
+    /// The next moments, in seconds since 1970. A time that has passed today starts tomorrow.
+    /// - Parameter zone: the one the phone is in now
+    public static func moments(from now: Int64, zone: TimeZone, time: ClockTime, count: Int = ReminderClock.days) -> [Int64] {
         let seconds = Int64(time.hour * 3600 + time.minute * 60)
         let today = PhoneDay.of(now, zone: zone)
         let first = PhoneDay.moment(today, seconds: seconds, zone: zone) > now ? today : today + 1
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        return (first..<(first + Int64(count))).map { day in
-            let at = PhoneDay.moment(day, seconds: seconds, zone: zone)
-            let read = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(at)))
-            return Moment(at: at, clock: DateComponents(year: read.year, month: read.month, day: read.day, hour: read.hour, minute: read.minute))
-        }
+        return (first..<(first + Int64(count))).map { PhoneDay.moment($0, seconds: seconds, zone: zone) }
+    }
+
+    /// A moment as the phone is told it. Without a zone, so that it keeps to the clock when the phone travels.
+    /// - Parameter calendar: the phone's own, in which it reads a date without one: 2026 is 2569 in the Buddhist calendar
+    public static func clock(_ moment: Int64, in calendar: Calendar) -> DateComponents {
+        calendar.dateComponents([.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(moment)))
     }
 }

@@ -138,6 +138,8 @@ public class DueCountTest {
         assertEquals(MIDNIGHT, nextChange(DueCount.Account.IN, none.withTopics(FRIDAY, new long[] { 3, 5, 0 }), NOON, NOON));
         assertEquals(NOON + HOUR, nextChange(DueCount.Account.IN, due.withTopics(FRIDAY, new long[] { 3, 5, 0 }), NOON, NOON));
         assertEquals(NOON + 26 * HOUR + 1, nextChange(DueCount.Account.IN, none.withTopics(FRIDAY, new long[] { 3, 3, 0 }), NOON, NOON));
+        // The site answered late in the evening, so its numbers are still good after the second midnight.
+        assertEquals(MIDNIGHT + DAY, nextChange(DueCount.Account.IN, none.withTopics(FRIDAY, new long[] { 3, 3, 5 }), MIDNIGHT - HOUR, MIDNIGHT - HOUR));
         // An hour is skipped here at two in the morning: midnight is still midnight.
         ZoneId amsterdam = ZoneId.of("Europe/Amsterdam");
         LocalDate day = LocalDate.of(2027, 3, 28);

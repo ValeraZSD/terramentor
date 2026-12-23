@@ -66,7 +66,8 @@ public struct DueCount: Equatable {
     static func nextChange(_ account: Account, due: DueTimes?, contact: Int64, now: Int64, zone: TimeZone) -> Int64? {
         guard account == .in, let due, at(account, due: due, contact: contact, now: now, zone: zone).words != .time else { return nil }
         let today = PhoneDay.of(now, zone: zone)
-        let midnight = due.topicsOn(today + 1) == due.topicsOn(today) ? nil : PhoneDay.moment(today + 1, zone: zone)
+        // The numbers are good for 26 hours, so for two midnights at most.
+        let midnight = (1...2).first { due.topicsOn(today + $0) != due.topicsOn(today) }.map { PhoneDay.moment(today + $0, zone: zone) }
         let moments: [Int64?] = [due.nextAfter(now), midnight, contact + freshSeconds + 1, due.until + 1]
         return moments.compactMap { $0 }.filter { $0 > now }.min()
     }

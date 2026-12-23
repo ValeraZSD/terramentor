@@ -103,6 +103,8 @@ final class DueCountTests: XCTestCase {
         XCTAssertEqual(midnight, next(none?.with(topics: [3, 5, 0], from: friday), noon))
         XCTAssertEqual(noon + hour, next(due?.with(topics: [3, 5, 0], from: friday), noon))
         XCTAssertEqual(noon + 26 * hour + 1, next(none?.with(topics: [3, 3, 0], from: friday), noon))
+        // The site answered late in the evening, so its numbers are still good after the second midnight.
+        XCTAssertEqual(midnight + day, next(none?.with(topics: [3, 3, 5], from: friday), contact: midnight - hour, midnight - hour))
         // Two in the morning is skipped here on 28 March 2027: midnight is still midnight.
         let amsterdam = try XCTUnwrap(TimeZone(identifier: "Europe/Amsterdam"))
         let clock = ISO8601DateFormatter()
@@ -300,7 +302,7 @@ final class PhoneRecordTests: XCTestCase {
 final class NoticeTests: XCTestCase {
 
     private var record = PhoneRecord()
-    private var moments: [ReminderClock.Moment] = []
+    private var moments: [Int64] = []
 
     override func setUpWithError() throws {
         record = PhoneRecord()
@@ -331,7 +333,7 @@ final class NoticeTests: XCTestCase {
 
     func testADayWithNothingToDoStaysSilent() throws {
         record.keepDue(try XCTUnwrap(DueTimes(at: noon + 1, owed: 0, when: [noon + 3 * day], many: [1], until: noon + 60 * day)), now: noon + 1)
-        XCTAssertEqual(moments.filter { $0.at >= noon + 3 * day }, record.notices(from: noon + 1, moments: moments).map(\.moment))
+        XCTAssertEqual(moments.filter { $0 >= noon + 3 * day }, record.notices(from: noon + 1, moments: moments).map(\.moment))
     }
 
     func testNobodyIsRemindedWithoutAskingForIt() throws {
@@ -348,7 +350,7 @@ final class NoticeTests: XCTestCase {
         record.planned(notices, now: noon)
         // Before it is shown the plan stays the same; after that there is nothing more to say.
         XCTAssertEqual(notices, record.notices(from: noon + 1, moments: moments))
-        XCTAssertEqual([], record.notices(from: notices[0].moment.at, moments: moments))
+        XCTAssertEqual([], record.notices(from: notices[0].moment, moments: moments))
         record.signedIn(accountId: "a1", email: "a@learn.example")
         XCTAssertEqual(14, record.notices(from: noon, moments: moments).count)
     }

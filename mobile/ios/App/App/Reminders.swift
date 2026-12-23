@@ -46,7 +46,7 @@ enum Reminders {
             content.userInfo = [goalKey: notice.count.goal.rawValue]
             content.sound = .default
             // The clock on the phone, wherever it is by then.
-            let trigger = UNCalendarNotificationTrigger(dateMatching: notice.moment.clock, repeats: false)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: ReminderClock.clock(notice.moment, in: .current), repeats: false)
             try? await center.add(UNNotificationRequest(identifier: name, content: content, trigger: trigger))
         }
         PhoneStore.app.change { $0.planned(notices, now: now) }

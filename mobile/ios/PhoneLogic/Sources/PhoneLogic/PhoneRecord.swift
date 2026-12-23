@@ -124,15 +124,16 @@ public struct PhoneRecord: Codable, Equatable {
     }
 
     public struct Notice: Equatable {
-        public let moment: ReminderClock.Moment
+        /// Seconds since 1970.
+        public let moment: Int64
         public let count: DueCount
     }
 
     /// The reminders of the days ahead, each with what is known now about its moment. A day with nothing to do gets none.
-    public func notices(from now: Int64, moments: [ReminderClock.Moment], zone: TimeZone = .current) -> [Notice] {
+    public func notices(from now: Int64, moments: [Int64], zone: TimeZone = .current) -> [Notice] {
         if !reminderWanted || account == .out { return [] }
         if account == .ended, let told = endedNotice, told <= now { return [] }
-        let all = moments.map { Notice(moment: $0, count: count($0.at, zone: zone)) }.filter(\.count.worthAReminder)
+        let all = moments.map { Notice(moment: $0, count: count($0, zone: zone)) }.filter(\.count.worthAReminder)
         return account == .ended ? Array(all.prefix(1)) : all
     }
 
@@ -140,6 +141,6 @@ public struct PhoneRecord: Codable, Equatable {
     public mutating func planned(_ notices: [Notice], now: Int64) {
         guard account == .ended else { return }
         if let told = endedNotice, told <= now { return }
-        endedNotice = notices.first?.moment.at
+        endedNotice = notices.first?.moment
     }
 }

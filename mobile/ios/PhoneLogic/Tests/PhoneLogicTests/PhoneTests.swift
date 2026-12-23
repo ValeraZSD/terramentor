@@ -9,7 +9,7 @@ final class ReminderClockTests: XCTestCase {
 
     private func next(_ want: [String], from now: String, _ time: String, zone: String = "Europe/Amsterdam", line: UInt = #line) throws {
         let got = ReminderClock.moments(from: try moment(now), zone: try XCTUnwrap(TimeZone(identifier: zone)), time: try XCTUnwrap(ClockTime(time)), count: want.count)
-        XCTAssertEqual(try want.map(moment), got.map(\.at), line: line)
+        XCTAssertEqual(try want.map(moment), got, line: line)
     }
 
     func testRingsOnceADayAtItsTime() throws {
@@ -24,8 +24,15 @@ final class ReminderClockTests: XCTestCase {
         let zone = try XCTUnwrap(TimeZone(identifier: "Europe/Amsterdam"))
         let all = ReminderClock.moments(from: try moment("2026-07-10T08:00:00Z"), zone: zone, time: try XCTUnwrap(ClockTime("19:00")))
         XCTAssertEqual(14, all.count)
-        XCTAssertEqual(try moment("2026-07-23T17:00:00Z"), all.last?.at)
-        XCTAssertEqual(DateComponents(year: 2026, month: 7, day: 23, hour: 19, minute: 0), all.last?.clock)
+        XCTAssertEqual(try moment("2026-07-23T17:00:00Z"), all.last)
+    }
+
+    func testTheClockIsReadInThePhonesOwnCalendar() throws {
+        for (kind, year) in [(Calendar.Identifier.gregorian, 2026), (.buddhist, 2569)] {
+            var calendar = Calendar(identifier: kind)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Amsterdam"))
+            XCTAssertEqual(DateComponents(year: year, month: 7, day: 23, hour: 19, minute: 0), ReminderClock.clock(try moment("2026-07-23T17:00:00Z"), in: calendar))
+        }
     }
 
     func testTheClockChangesMoveItsMoment() throws {
