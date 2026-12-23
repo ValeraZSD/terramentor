@@ -56,6 +56,7 @@
                 t.theme = wanted;
                 t.themeVars = t.otherVars;
                 t.themeSurface = t.otherSurface;
+                if (t.otherAccentFgRgb) t.accentFgRgb = t.otherAccentFgRgb;
                 t.pagePattern = t.otherPagePattern;
                 t.pageVeilNarrow = t.otherPageVeilNarrow;
                 t.pageVeilLane = t.otherPageVeilLane;

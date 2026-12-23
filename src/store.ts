@@ -190,6 +190,8 @@ interface ThemeCache {
     themeChoice?: ThemeChoice;
     otherVars?: Record<string, string>;
     otherSurface?: string;
+    /** Accent text in the other mode, swapped in with them. */
+    otherAccentFgRgb?: string;
     /** The tint, and the twelve variables it generates. BOTH, because the boot
      *  script in index.html runs before any module is parsed: it can apply a
      *  map of already-computed values, and it cannot import a ramp generator.
@@ -521,9 +523,10 @@ const applyAccentVars = (hex: string, theme: Theme, tint: string) => {
     // would be measured against stock white or stock slate-800 whatever the
     // reader had chosen.
     const accentFgRgb = accentFgTriplet(hex, isDark, accentTextSurface(isDark ? 'dark' : 'light', tint));
+    const otherAccentFgRgb = accentFgTriplet(hex, !isDark, accentTextSurface(isDark ? 'light' : 'dark', tint));
     root.style.setProperty('--accent-rgb', accentRgb);
     root.style.setProperty('--accent-fg-rgb', accentFgRgb);
-    patchThemeCache({ accentRgb, accentFgRgb });
+    patchThemeCache({ accentRgb, accentFgRgb, otherAccentFgRgb });
 };
 
 /**
