@@ -30,7 +30,7 @@ export default function PictureRun({ onClose, children }: { onClose: () => void;
                         role="dialog"
                         aria-modal="true"
                         aria-label={t("Flashcard Review")}
-                        className={cx('board-frame relative flex w-full flex-col overflow-hidden bg-surface shadow-xl outline-none sm:max-w-3xl sm:rounded-2xl', FILL_PANEL,
+                        className={cx('board-frame relative flex w-full flex-col overflow-hidden bg-surface shadow-xl outline-none sm:max-w-5xl sm:rounded-2xl', FILL_PANEL,
                             // A phone on its side: every line of height goes to the card.
                             '[@media(max-height:30rem)]:safe-p-0 [@media(max-height:30rem)]:!h-full [@media(max-height:30rem)]:!max-w-none [@media(max-height:30rem)]:!rounded-none')}
                     >

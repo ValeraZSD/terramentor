@@ -894,7 +894,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             {/* A phone on its side: the answer has to fit under its question, so the
                 line naming the course and the wide margins give way. */}
             <div className="flex-1 min-h-0 flex justify-center p-2 sm:p-6 [@media(max-height:30rem)]:sm:p-2">
-                <div className="w-full max-w-2xl min-h-0 flex flex-col">
+                {/* A picture asked about gets the wider plate: its words stand beside it there. */}
+                <div className={`w-full ${currentCard.covers ? 'max-w-5xl' : 'max-w-2xl'} min-h-0 flex flex-col`}>
                     {/* Category context */}
                     {((!placeHidden && currentCard.categoryTitle) || currentCard.project_name) && (
                         <div className={`items-center justify-center gap-1.5 mb-3 flex-wrap [@media(max-height:30rem)]:hidden ${projectId != null ? 'hidden sm:flex' : 'flex'}`}>

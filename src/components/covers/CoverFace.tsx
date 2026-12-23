@@ -8,7 +8,6 @@ import { creditedPicture, PhotoOpener } from '../TopicPhoto';
 import { Button } from '../ui/Button';
 import { useContentLang } from '../../utils/contentLang';
 import { contentDirection } from '../../utils/direction';
-import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { cx } from '../ui/vocabulary';
 import { coverState, type CardCovers } from '../../utils/covers';
@@ -18,40 +17,73 @@ import CoverLayer from './CoverLayer';
 /** A learner's own picture names no author. */
 const NO_CREDIT = { author: null, licence: null, licenceUrl: null, sourceUrl: null };
 
-/** A note this high, about three lines, is seen without scrolling. */
-const SHORT_NOTE_PX = 84;
+/** Words beside the picture stand in a column at least this wide, in px. */
+const WORDS_PX = 224;
+const GAP_PX = 24;
+/** What the words, the button and the gaps take above and below the picture, about. */
+const STACKED_WORDS_PX = 150;
+
+/** The room a card has on its plate, in px, padding and the plate's own label left out. */
+function roomOf(plate: HTMLElement, face: HTMLElement) {
+    const pad = getComputedStyle(plate);
+    // The plate's own words over the card ("Question"), where it has them inside.
+    let label = 0;
+    for (const el of plate.firstElementChild?.children ?? []) {
+        if (el.contains(face)) continue;
+        const css = getComputedStyle(el);
+        label += (el as HTMLElement).offsetHeight + parseFloat(css.marginTop) + parseFloat(css.marginBottom);
+    }
+    return {
+        w: plate.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight),
+        h: plate.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom) - label,
+    };
+}
 
 /**
- * The picture's height on a review plate, set once for a card and not again when it turns: the
- * learner is looking at a place on it. A short note is given its room; a long one scrolls.
+ * How a card stands on a review plate: its words over the picture or beside
+ * it, whichever shows the picture clearly larger, and the picture's height.
+ * Both are set from the plate and the card, never from the side showing: the
+ * learner is looking at a place on the picture when the card turns.
+ *
+ * A note is given its room when that leaves the picture a good size. Else the
+ * card scrolls to it, and its first line and a half show, so it is not missed.
  */
-function useSteadyHeight(img: HTMLImageElement | null, note: { current: HTMLElement | null }, on: boolean, beside: boolean, card: string) {
+function useSteadyPicture(face: HTMLElement | null, img: HTMLImageElement | null, note: { current: HTMLElement | null }, on: boolean, aspect: number, card: string) {
+    const [beside, setBeside] = useState(false);
     useLayoutEffect(() => {
-        const plate = img?.closest<HTMLElement>('[data-card-scroll]');
-        if (!on || !img || !plate) return;
+        const plate = face?.closest<HTMLElement>('[data-card-scroll]');
+        if (!on || !face || !plate) return;
+        const choose = () => {
+            const { w, h } = roomOf(plate, face);
+            const stacked = Math.min(h - STACKED_WORDS_PX, w / aspect);
+            setBeside(Math.min(h, (w - WORDS_PX - GAP_PX) / aspect) > Math.max(96, stacked) * 1.15);
+        };
+        choose();
+        const watch = new ResizeObserver(choose);
+        watch.observe(plate);
+        return () => watch.disconnect();
+    }, [face, on, aspect]);
+    useLayoutEffect(() => {
+        const plate = face?.closest<HTMLElement>('[data-card-scroll]');
+        if (!on || !face || !img || !plate) return;
         const fit = () => {
+            const { h } = roomOf(plate, face);
+            const box = img.closest<HTMLElement>('[data-cover-picture]')!;
+            box.style.alignSelf = '';
+            if (beside) {
+                img.style.maxHeight = `${Math.max(96, h)}px`;
+                // Words longer than the plate scroll past the picture, which stays in sight.
+                if (face.offsetHeight > h + 1) box.style.alignSelf = 'start';
+                return;
+            }
             img.style.maxHeight = '';
             const full = img.offsetHeight;
             if (!full) return;
-            const content = plate.firstElementChild as HTMLElement | null;
-            const pad = getComputedStyle(plate);
-            const room = plate.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
-            // Its own height, not the least height that centres a short card.
-            const high = (els: Element[]) => els.reduce((sum, el) => {
-                const css = getComputedStyle(el);
-                return sum + (el as HTMLElement).offsetHeight + parseFloat(css.marginTop) + parseFloat(css.marginBottom);
-            }, 0);
-            const parts = [...(content?.children ?? [])];
-            if (beside) {
-                img.style.maxHeight = `${Math.max(96, room - high(parts.filter(el => !el.contains(img))))}px`;
-                return;
-            }
-            const used = high(parts);
             const noteHeight = note.current?.offsetHeight ?? 0;
-            const beforeNote = fitPictureHeight(full, used - noteHeight - room);
-            const withNote = fitPictureHeight(full, used - Math.max(0, noteHeight - SHORT_NOTE_PX) - room);
-            // The note's room never comes out of a picture that is small already: then the note scrolls.
-            const height = withNote >= full * 0.75 ? withNote : beforeNote;
+            const over = face.offsetHeight - h;
+            const whole = fitPictureHeight(full, over);
+            const peek = Math.min(noteHeight, 40);
+            const height = whole >= full * 0.7 ? whole : fitPictureHeight(full, over - noteHeight + peek);
             if (height < full) img.style.maxHeight = `${height}px`;
         };
         fit();
@@ -62,7 +94,8 @@ function useSteadyHeight(img: HTMLImageElement | null, note: { current: HTMLElem
             watch.disconnect();
             img.removeEventListener('load', fit);
         };
-    }, [img, note, on, beside, card]);
+    }, [face, img, note, on, beside, card]);
+    return on && beside;
 }
 
 /**
@@ -92,10 +125,9 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
     const [img, setImg] = useState<HTMLImageElement | null>(null);
     const [failed, setFailed] = useState(false);
     const [lifted, setLifted] = useState<ReadonlySet<number> | 'all'>(new Set());
+    const [face, setFace] = useState<HTMLDivElement | null>(null);
     const noteRef = useRef<HTMLDivElement>(null);
-    /** A phone on its side has no height for words over a picture: they stand beside it. */
-    const beside = useMediaQuery('(max-height: 30rem) and (min-width: 36rem)') && review;
-    useSteadyHeight(img, noteRef, review && !failed, beside, `${picture.hash}:${covers.ask}`);
+    const beside = useSteadyPicture(face, img, noteRef, review && !failed, covers.w && covers.h ? covers.w / covers.h : 4 / 3, `${picture.hash}:${covers.ask}`);
     // The next card, and the same card asked again, start with every cover on.
     useEffect(() => { setLifted(new Set()); setFailed(false); }, [picture.hash, covers.ask, flipped]);
 
@@ -112,25 +144,30 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
     const layer = { covers, flipped, lifted };
 
     return (
-        <div lang={lang} data-cover-card className={cx('w-full min-w-0 text-center', beside ? 'mx-auto grid max-w-2xl grid-cols-[minmax(0,1fr)_auto] items-center justify-items-center gap-x-6 gap-y-1' : 'flex flex-col items-center', !beside && (review ? 'gap-3' : 'gap-2'))}>
-            <div className="contents">
-                {heading.trim() && (
-                    <p dir={contentDirection(heading)} data-read-skip={flipped || undefined} className={`${review ? 'text-base' : 'text-sm'} max-w-lg text-secondary [overflow-wrap:anywhere]`}>
-                        <CardText content={heading} />
-                    </p>
+        <div ref={setFace} lang={lang} data-cover-card={beside ? 'beside' : 'over'}
+            className={cx('w-full min-w-0 text-center', beside
+                ? 'grid grid-cols-[minmax(14rem,20rem)_auto] grid-rows-[1fr_auto_auto_auto_auto_1fr] items-center justify-center justify-items-center gap-x-6'
+                : cx('flex flex-col items-center', review ? 'gap-3' : 'gap-2'))}>
+            {heading.trim() && (
+                <p dir={contentDirection(heading)} data-read-skip={flipped || undefined} className={cx(review ? 'text-base' : 'text-sm', 'max-w-lg text-secondary [overflow-wrap:anywhere]', beside && 'row-start-2 mb-2')}>
+                    <CardText content={heading} />
+                </p>
+            )}
+            {/* The question and the answer lie in one place, as high as the higher of the two. */}
+            <div className={cx('grid items-center justify-items-center [&>*]:[grid-area:1/1]', beside && 'row-start-3')}>
+                {(!flipped || review) && (
+                    <p lang={i18n.language} className={cx(line, 'text-strong', flipped && 'invisible')} aria-hidden={flipped || undefined} data-read-skip={flipped || undefined}>{question}</p>
                 )}
-                {!flipped
-                    ? <p lang={i18n.language} className={`${line} text-strong`}>{question}</p>
-                    : name.trim()
-                        ? <p dir={contentDirection(name)} className={`${line} font-medium text-accent-fg`}><CardText content={name} /></p>
-                        : <p lang={i18n.language} className={`${line} text-secondary`}>{t("The part is uncovered on the picture.")}</p>}
+                {(flipped || review) && (name.trim()
+                    ? <p dir={contentDirection(name)} className={cx(line, 'font-medium text-accent-fg', !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}><CardText content={name} /></p>
+                    : <p lang={i18n.language} className={cx(line, 'text-secondary', !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}>{t("Shown on the picture")}</p>)}
             </div>
             {failed ? (
                 <p role="status" className="flex items-center gap-2 rounded-lg bg-fill px-3 py-2 text-sm text-secondary">
                     <ImageOff className="h-4 w-4 shrink-0" aria-hidden="true" />{t("picture unavailable")}
                 </p>
             ) : (
-                <span dir="ltr" className={cx('relative block w-fit max-w-full', beside && 'col-start-2 row-span-4 row-start-1')}>
+                <span dir="ltr" data-cover-picture className={cx('block w-fit max-w-full', beside ? 'sticky top-0 col-start-2 row-span-6 row-start-1' : 'relative')}>
                     <PhotoOpener
                         className="rounded-lg"
                         picture={{
@@ -147,7 +184,7 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
                             height={covers.h ?? undefined}
                             draggable={false}
                             onError={() => setFailed(true)}
-                            className={`block h-auto w-auto max-w-full rounded-lg bg-[rgb(var(--picture-page))] ${review ? 'max-h-[60vh]' : 'max-h-80'}`}
+                            className={`block h-auto w-auto max-w-full rounded-lg bg-[rgb(var(--picture-page))] ${review ? (beside ? '' : 'max-h-[60vh]') : 'max-h-80'}`}
                         />
                     </PhotoOpener>
                     <CoverLayer {...layer} onLift={n => setLifted(was => (was === 'all' ? was : new Set([...was, n])))} />
@@ -156,13 +193,13 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
             {/* On a review plate the answer's button and note hold their place before the turn, so
                 turning the card moves nothing. */}
             {(flipped || review) && !failed && others > 0 && (
-                <Button size="sm" variant="neutral" aria-pressed={lifted === 'all'} className={flipped ? '' : 'invisible'} data-read-skip={flipped ? undefined : true}
+                <Button size="sm" variant="neutral" aria-pressed={lifted === 'all'} className={cx(!flipped && 'invisible', beside && 'row-start-5 mt-4')} data-read-skip={flipped ? undefined : true}
                     onClick={e => { e.stopPropagation(); setLifted(lifted === 'all' ? new Set() : 'all'); }}>
                     {lifted === 'all' ? t("Cover the other parts") : t("Show the other parts")}
                 </Button>
             )}
             {(flipped || review) && note?.trim() && (
-                <div ref={noteRef} className={flipped ? '' : 'invisible'} aria-hidden={!flipped} data-read-skip={flipped ? undefined : true}>
+                <div ref={noteRef} className={cx(!flipped && 'invisible', beside && 'row-start-4 mt-2')} aria-hidden={!flipped} data-read-skip={flipped ? undefined : true}>
                     <CardExtra text={note} size={size} className="max-w-lg text-center" />
                 </div>
             )}

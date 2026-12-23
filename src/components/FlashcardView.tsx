@@ -338,7 +338,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                 plate above is content) and covers the row the ratings will
                 fill, as in the review session: the card keeps its height when
                 it turns, and the ratings land where the button was. */}
-            <div className="space-y-3">
+            <div className="mx-auto w-full max-w-2xl space-y-3">
                     {/* Greyed ratings say why where the question stood; a card
                         not due yet keeps its date on a known answer, unsent.
                         Before the flip the line only holds its height. */}
