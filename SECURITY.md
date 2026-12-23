@@ -80,7 +80,7 @@ different cases, covered with the other limits under "What is NOT protected".
     and its public model list for the thinking levels a model offers), and with *Continue with
     ChatGPT* the sign-in, token refresh and revocation at `auth.openai.com` (all below).
   - **(b) Resource curation while the AI creates a project**, which is **on by default**
-    (Settings → AI & Models → "Find resources"), and the same curation for one topic when you
+    (Settings → AI & Models → Model jobs → "Resource hunting"), and the same curation for one topic when you
     press **Find resources** on it, whether that switch is on or not. It sends search queries
     the model writes from each topic's *title* (and, while a project is being created, the
     one-line description the AI has just written for it), never your notes or documents, to
@@ -251,7 +251,9 @@ different cases, covered with the other limits under "What is NOT protected".
   the browser only when you press it (below), and a link you open goes to its site in a new
   tab. `script-src 'self'` means the page runs only the app's own script files: no inline
   script, and no code built from a string (`eval`, `new Function`). Nothing in the page needs
-  either. Charts are evaluated by an interpreter, the function plotter's formulas by an
+  either. Charts are evaluated by an interpreter, and a chart cannot choose another way to be
+  drawn (`src/components/visuals/sanitizeVega.ts`, pinned by `tools/visual-sanitizer-gates.mjs`);
+  the function plotter's formulas by an
   interpreter of their parse tree (`src/components/visuals/mathCodegen.cjs`), chart rows written
   as CSV or TSV are read without compiling a row builder (`src/components/visuals/vegaDsv.ts`),
   and a sketch is syntax-checked by the frame it runs in. Pinned by `tools/script-src-gates.mjs`,
@@ -1616,7 +1618,7 @@ Submit on GitHub.
 
 ## The activity log
 
-Settings → Library & about → **Activity log** keeps a local record of what the app did: model calls (which
+Settings → Library & about → Records & diagnostics → **Activity log** keeps a local record of what the app did: model calls (which
 provider, which model id, which operation, how long, how much came back, the tokens in and out
 when the endpoint reports them, and the cost in US dollars when the endpoint is OpenRouter, which
 sends it with every answer; the app keeps no price list of its own), background jobs and
@@ -1723,8 +1725,10 @@ config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 
 `rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
 courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
 through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
-7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing), `postcss-selector-parser` 6.1.5
-→ 6.1.6 (slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
+7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing; `vega-embed` also
+carries a copy of its own that read a chart's `$schema`, so this one was reachable, and the app
+now puts its own `$schema` in place of the chart's), `postcss-selector-parser` 6.1.5 → 6.1.6
+(slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
 `@modelcontextprotocol/node` (a path mix-up in its AWS Lambda adapters, which are not used here).
 
 Closed by an `overrides` entry, because a transitive pin held them back:

@@ -37,7 +37,8 @@ import { FIELD_BASE, FIELD_SIZE, ControlSize, cx } from './vocabulary';
  *     below, and opens downward when there is room for most of it.
  *   - keys: ↑/↓, Home/End, PageUp/PageDown, Enter or Space to choose, Escape
  *     (claimed — the page and the dialog under it do not also act) and Tab to
- *     close, and typing a name jumps to it, open or closed.
+ *     close, and typing a name jumps to it, open or closed (`typingOpens`:
+ *     closed, it opens the list there and chooses nothing).
  *
  * The API stays the `<select>`'s: `<option value>` children, with `onChange`
  * handing over the chosen value as a string. `fit` sizes the box to its WIDEST
@@ -161,13 +162,17 @@ interface SelectProps {
     className?: string;
     id?: string;
     disabled?: boolean;
+    /** A letter on the closed box opens the list at its row instead of choosing
+     *  it. For a choice that is not simply undone by choosing back: a topic's
+     *  status, where leaving Completed drops the date it was completed. */
+    typingOpens?: boolean;
     title?: string;
     'aria-label'?: string;
     'aria-labelledby'?: string;
 }
 
 export function Select({
-    value, onChange, children, size = 'md', fit = false, className, id, disabled, title,
+    value, onChange, children, size = 'md', fit = false, className, id, disabled, typingOpens = false, title,
     'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
 }: SelectProps) {
     const options = readOptions(children);
@@ -263,7 +268,8 @@ export function Select({
             // Typing on the closed box chooses, as a native select's does.
             e.preventDefault();
             const hit = typeTo(e.key);
-            if (hit >= 0 && options[hit].value !== current) onChange(options[hit].value);
+            if (typingOpens) { if (hit >= 0) openList(hit); }
+            else if (hit >= 0 && options[hit].value !== current) onChange(options[hit].value);
         }
     };
 

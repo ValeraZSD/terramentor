@@ -76,7 +76,6 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
 
     return (
         <Explain
-            className="mb-3"
             summary={words
                 ? t("{{count}} words added to your daily review", { count })
                 : t("{{count}} terms added to your daily review", { count })}

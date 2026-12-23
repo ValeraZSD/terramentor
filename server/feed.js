@@ -506,6 +506,8 @@ export function checkpointFacts(nodeId, gate) {
     let practiceCeiling = 0;
     let practiceRight = 0;
     let practiceTotal = 0;
+    let evidenceCount = 0;
+    let checkFailed = false;
     try {
         const detail = getNodeMasteryDetail(nodeId);
         masteryScore = detail?.mastery_score || 0;
@@ -522,12 +524,16 @@ export function checkpointFacts(nodeId, gate) {
         // The number shown is the one the gate counts, so '99%' never sits
         // beside 'not finished'.
         gateScore = el.gate_score ?? masteryScore;
-        // What the card prints: the gate's number, raised by right practice
-        // answers up to a ceiling under the line (its refusal quotes it too).
+        // What a learner is shown (the refusal quotes it): the gate's number, raised by right practice
+        // answers up to a ceiling under the line.
         shownScore = el.shown_score ?? gateScore;
         practiceCeiling = el.practice_ceiling ?? 0;
         practiceRight = el.practice_right ?? 0;
         practiceTotal = el.practice_total ?? 0;
+        // How many rows the evidence view would list: the card opens it only
+        // when there is something in it.
+        evidenceCount = el.evidence_count ?? 0;
+        checkFailed = !!el.check_failed;
         if (borrowedEstimate) {
             borrowedFrom = (detail?.placement_prior ?? 0) > (detail?.transferred_prior ?? 0) ? 'placement' : 'transfer';
         }
@@ -538,7 +544,7 @@ export function checkpointFacts(nodeId, gate) {
     const nodeStatus = db.prepare('SELECT status FROM live_nodes nodes WHERE id = ?').get(nodeId)?.status || 'not_started';
     // The mode as it is NOW: a card composed before the setting changed would
     // otherwise keep offering the old mode's ways out.
-    return { feedCorrect, feedTotal, masteryScore, gateScore, shownScore, practiceCeiling, practiceRight, practiceTotal, eligible, borrowedEstimate, borrowedFrom, practiceLifted, nodeStatus, gateMode: gate.mode };
+    return { feedCorrect, feedTotal, masteryScore, gateScore, shownScore, practiceCeiling, practiceRight, practiceTotal, eligible, borrowedEstimate, borrowedFrom, practiceLifted, evidenceCount, checkFailed, nodeStatus, gateMode: gate.mode };
 }
 
 function cardBase(f) {
