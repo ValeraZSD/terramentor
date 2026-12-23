@@ -548,6 +548,26 @@ console.log('--- in the app: a restored text is an edit like any other ---');
     check('a topic whose place is a studied topic now goes to the top level', [c.driver.restoreKept(k.id, k.keptAt).ok, get(app, "SELECT parent_id, position FROM live_nodes WHERE title = 'Made again'")], [true, { parent_id: null, position: 1 }]);
     app.close();
 }
+// ============================================================================
+console.log('--- a setting ---');
+{
+    // What a person wrote about themselves is a setting too, and up to 20,000 characters of it.
+    const { m, c } = await pair();
+    const set = (db, key, value) => run(db, 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
+    set(c.db, 'user_profile', 'A nurse'); set(c.db, 'speech_rate', '1');
+    await c.sync();
+    const mine = `I am a nurse. ${'x'.repeat(3000)}`;
+    set(c.db, 'user_profile', mine); set(c.db, 'speech_rate', '1.25');
+    await pause();
+    set(m.db, 'user_profile', 'Their line'); set(m.db, 'speech_rate', '1.5');
+    await pause();
+    await c.sync();
+    const of = (key) => c.list().find(k => k.setting === key);
+    check('the text about you is whole and there to copy, under the name of its setting',
+        [of('user_profile')?.table, of('user_profile')?.restore, of('user_profile')?.fields], ['settings', 'by_hand', [{ column: 'value', text: mine }]]);
+    check('…any other setting says which it is, and shows no value', [of('speech_rate')?.restore, of('speech_rate')?.fields], ['no_text', []]);
+    check('…and a Restore of either is refused', [c.press(of('user_profile')).why, c.press(of('speech_rate')).why, val(c.db, "SELECT value FROM settings WHERE key = 'user_profile'")], ['by_hand', 'no_text', 'Their line']);
+}
 } finally {
     try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a temp dir */ }
 }

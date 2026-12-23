@@ -38,7 +38,7 @@ import { freeUnnamed, unnamedFiles } from './syncFreed.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
 import { cached } from './syncWire.js';
-import { restoreKept as putBack, restoreState, textNow, topicWaitedFor } from './syncRestore.js';
+import { restoreKept as putBack, restoreState, settingText, textNow, topicWaitedFor } from './syncRestore.js';
 import { isMaster } from './syncMaster.js';
 import { backupName, forgetMaster, holdsLibrary, librarySummary, savedLibraryReader, takeBackup, waitingLines } from './syncLibrary.js';
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
@@ -894,11 +894,12 @@ export function createSyncDriver(deps) {
             const restore = restoreState(db, k, ask);
             const first = restore === 'topic_first' ? topicWaitedFor(db, k) : null;
             if (first && !listed.has(first.id)) { listed.add(first.id); list.push(first); }
+            const own = k.tbl === 'settings' ? settingText(k) : null;
             out.push({
                 id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
                 title: titleOf(k.data) ?? titleOf(rowNow(k)), restore,
                 // Where the list says to copy the text by hand, it is all there.
-                fields: fieldsOf(k.data, { now: restore === 'ready' ? textNow(db, k) : {}, whole: COPIED_BY_HAND.has(restore) }),
+                fields: own !== null ? [{ column: 'value', text: own }] : fieldsOf(k.data, { now: restore === 'ready' ? textNow(db, k) : {}, whole: COPIED_BY_HAND.has(restore) }),
                 ...(first ? { topic: titleOf(first.data) } : {}),
                 ...(k.tbl === 'settings' ? { setting: k.row_key } : {}),
             });

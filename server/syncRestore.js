@@ -17,7 +17,8 @@
 //   by_hand   the server refused this very text, so it would refuse it again,
 //             it is text no editor here writes, its row was withdrawn by the
 //             app, or the entry does not say where its removed row stood;
-//   no_text   nothing a person wrote: a schedule, a place, a setting.
+//   no_text   nothing a person wrote: a schedule, a place, a setting (all but
+//             the text about themselves, which is `by_hand`).
 //
 // Only text a person writes comes back, and only what the entry holds: a card's
 // schedule and counters, progress, dates and places never do. They are not
@@ -193,6 +194,7 @@ function madeAgain(db, table, key, data, ask) {
 function planOf(db, entry, ask) {
     const { now, clockWrong } = ask;
     const { tbl: table, row_key: key, reason, data } = entry;
+    if (table === 'settings') return { state: settingText(entry) === null ? 'no_text' : 'by_hand' };
     const text = textOf(table, data);
     if (text === null) return { state: 'by_hand' };
     if (!Object.keys(text).length) return { state: WRITTEN[table] || !hasWords(data) ? 'no_text' : 'by_hand' };
@@ -216,6 +218,9 @@ function planOf(db, entry, ask) {
     const wire = readRow(wireContext(db, { now }), { t: table, k: key, v });
     return wire.ok ? { ...plan, wire } : { state: 'by_hand' };
 }
+
+/** The words of a kept setting a person writes, or null: any other is a choice, and its value is not shown. */
+export const settingText = ({ row_key: key, data }) => (key === 'user_profile' && isText(data?.value) ? data.value : null);
 
 /** Columns that hold words in the tables no editor here writes. */
 const WORDS = ['title', 'part_title', 'content'];

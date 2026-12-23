@@ -30,7 +30,7 @@ const FIELD_WORD: Record<string, string> = {
     // A card's two sides as its editor names them: "Back" is the word of a Back button in most languages.
     name: k("Title"), title: k("Title"), part_title: k("Title"), front: k("Question"), back: k("Answer"),
     extra_front: k("Extra on the front"), extra: k("Extra on the back"),
-    description: k("Description"), notes: k("My notes"), content: k("Text"), url: k("Link"),
+    description: k("Description"), notes: k("My notes"), content: k("Text"), value: k("Text"), url: k("Link"),
 };
 /** Those an item takes its name from (server/syncDriver.js `titleOf`). */
 const NAMING = ['name', 'title', 'front'];
@@ -182,7 +182,7 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
                 const name = nameOf(item, t);
                 const reason = t(KEPT_REASON[item.reason] ?? k("Not accepted by the server"));
                 // Why there is no Restore, where there could be one.
-                const no = press && item.table !== 'settings' && item.restore && item.restore !== 'clock' && NO_RESTORE[item.restore];
+                const no = press && !(item.table === 'settings' && item.restore === 'no_text') && item.restore && item.restore !== 'clock' && NO_RESTORE[item.restore];
                 const note = no && (item.restore === 'topic_first' && item.topic
                     ? t("Its topic “{{topic}}” is on this list too. Restore that first.", { topic: item.topic }) : t(no));
                 const Icon = TABLE_ICON[item.table] ?? File;
@@ -200,17 +200,21 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
                                 broke off alone. An item headed by its kind does not say it
                                 again. */}
                             <p>{name !== kind && `${kind} · `}<span className="whitespace-nowrap">{day(item.keptAt, locale)}</span></p>
-                            <p className="text-secondary">{reason}</p>
-                            {note && <p>{note}</p>}
+                            {/* The stronger line is the one that says what to do. */}
+                            <p className={note ? undefined : 'text-secondary'}>{reason}</p>
+                            {note && <p className="text-secondary">{note}</p>}
                         </>}
                         // Its text stands under the name's: `ps-7` and the summary's own
                         // chevron are as wide as the icon and its gap.
                         body={read.length > 0 && (
                             <Explain bare summary={t("Show what was kept")} className="-my-1.5 ps-7 open:mb-0">
-                                <div className="space-y-3">
+                                {/* On a narrow card it starts at the card's edge, level with the icon and
+                                    the presses: under the name it left a strip beside every line. */}
+                                <div className="space-y-6 [[data-body-stacked]_&]:-ms-[3.125rem]">
                                     {read.map(f => (
-                                        // Two texts side by side where both have room to be read.
-                                        <dl key={f.column} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-6 gap-y-5">
+                                        // Two texts side by side where both have room to be read; one under the
+                                        // other, they stay nearer each other than the next field.
+                                        <dl key={f.column} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-6 gap-y-3">
                                             <div className="min-w-0">
                                                 <dt className="text-caption font-medium text-muted">
                                                     {/* Beside the course's text, both read as what is there now. */}

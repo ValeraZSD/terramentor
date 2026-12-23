@@ -233,6 +233,33 @@ export function SettingRow({ id, icon, label, hint, detail, body, control, more,
         </Name>
     );
 
+    const bodyBox = body && (
+        <div key="body" data-body-stacked={stacked ? '' : undefined} className={stacked ? 'min-w-0' : 'col-span-2 row-start-2 min-w-0'}>{body}</div>
+    );
+    // ONE element in both places, moved by its classes: a phone
+    // turned on its side mid-edit must not take the field, its
+    // focus and what was typed in it away and draw a new one.
+    // Beside the name, a flex row, so a `block="narrow"` switch
+    // knows it SHARES its line and keeps its own width: in a plain
+    // block it filled that box with equal segments, and the
+    // longest label ("No clock") broke onto two lines.
+    // Stacked, the control fills its line, all but an on/off
+    // switch, which stays at the end where every other one is. A
+    // column, so what is in it is stretched; a plain segmented
+    // control's segments share the track, or the track would end
+    // in an empty stretch of grey. The measurement reads it at
+    // `max-content`, so filling the line never keeps it stacked.
+    const controlBox = !block && control && (
+        <div
+            key="control"
+            ref={controlRef}
+            data-under-name={stacked ? '' : undefined}
+            className={stacked ? 'flex max-w-full flex-col [&>[role=radiogroup]>*]:flex-1 [&>[role=switch]]:self-end' : cx('flex shrink-0', !!body && 'col-start-2 row-start-1')}
+        >
+            {control}
+        </div>
+    );
+
     return (
         <SettingHintContext.Provider value={hint ? hintId : undefined}>
         <div id={id} data-setting-row="" className={`px-gutter py-row ${className}`}>
@@ -277,29 +304,8 @@ export function SettingRow({ id, icon, label, hint, detail, body, control, more,
                     {detail && <div className={`mt-0.5 ${NOTE_TEXT}`}>{detail}</div>}
                     </div>
                 </div>
-                {body && <div className={stacked ? 'min-w-0' : 'col-span-2 row-start-2 min-w-0'}>{body}</div>}
-                {/* ONE element in both places, moved by its classes: a phone
-                    turned on its side mid-edit must not take the field, its
-                    focus and what was typed in it away and draw a new one.
-                    Beside the name, a flex row, so a `block="narrow"` switch
-                    knows it SHARES its line and keeps its own width: in a plain
-                    block it filled that box with equal segments, and the
-                    longest label ("No clock") broke onto two lines.
-                    Stacked, the control fills its line, all but an on/off
-                    switch, which stays at the end where every other one is. A
-                    column, so what is in it is stretched; a plain segmented
-                    control's segments share the track, or the track would end
-                    in an empty stretch of grey. The measurement reads it at
-                    `max-content`, so filling the line never keeps it stacked. */}
-                {!block && control && (
-                    <div
-                        ref={controlRef}
-                        data-under-name={stacked ? '' : undefined}
-                        className={stacked ? 'flex max-w-full flex-col [&>[role=radiogroup]>*]:flex-1 [&>[role=switch]]:self-end' : cx('flex shrink-0', !!body && 'col-start-2 row-start-1')}
-                    >
-                        {control}
-                    </div>
-                )}
+                {/* In the order they are seen, for the keyboard and a screen reader. */}
+                {stacked ? [bodyBox, controlBox] : [controlBox, bodyBox]}
             </div>
             {/* A `block` row is never measured, so its control is given the
                 full row: the theme cards and the size slider are laid out
