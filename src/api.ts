@@ -208,7 +208,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
             }
             throw err;
         }
-        noteEvidenceWrite(url, options?.method);
+        noteEvidenceWrite(url, options);
         // Back while this device's reply was being read: no screen would ask the computer any more.
         if (noteSource(res, body) && !serverDown()) return sendRequest<T>(url, options);
         return body;
@@ -225,11 +225,13 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
  */
 const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
 export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
+/** The event's detail, where this page wrote it: what was sent, and where. */
+export interface EvidenceWrite { path: string; body?: unknown }
 
 /** After a successful write: tell the evidence readers if it was evidence. */
-function noteEvidenceWrite(url: string, method?: string) {
-    const m = method?.toUpperCase();
-    if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
+function noteEvidenceWrite(url: string, options?: RequestInit) {
+    const m = options?.method?.toUpperCase();
+    if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new CustomEvent<EvidenceWrite>(EVIDENCE_CHANGED, { detail: { path: url, body: options?.body } }));
 }
 
 /** How far a quiz being written and checked is, in questions. */
@@ -2690,7 +2692,7 @@ export const api = {
             throw new Error(msg);
         }
         const graded = await res.json();
-        noteEvidenceWrite(`/paper/${feedItemId}/grade`, 'POST');
+        noteEvidenceWrite(`/paper/${feedItemId}/grade`, { method: 'POST' });
         return graded;
     },
 

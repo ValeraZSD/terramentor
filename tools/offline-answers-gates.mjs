@@ -1579,6 +1579,36 @@ for (const [what, there, says_, done, facts, ends] of [
     c.p.close();
 }
 {
+    // By its topic the page knows what the computer said before of that one alone is old now.
+    const heard = [];
+    const p = page({ routes: { '/api/feed/consume': () => json({ ok: true }) } });
+    p.w.addEventListener('terramentor:evidence-changed', (e) => heard.push([e.detail?.path, JSON.parse(e.detail?.body ?? '{}').nodeId]));
+    const { payload } = keptFeed('told1', QCARD.key);
+    await p.g.act(async () => { await p.g.useStore.getState().consumeFeedCard(QCARD.key, payload); });
+    check('an answer that the computer took is told with its topic', Number.isInteger(payload.nodeId) && JSON.stringify(heard) === JSON.stringify([['/feed/consume', payload.nodeId]]), JSON.stringify([payload.nodeId, heard]));
+    p.close();
+}
+for (const status of [503, 429]) {
+    // The computer is back and answers what is read from it, but cannot save the check yet.
+    let busy = true;
+    const c = await judgedHere(HERE, () => (busy ? json({ error: 'Try again later.' }, status) : json(HERE)), { routes: { [FACTS]: () => json({ nodeStatus: busy ? 'in_progress' : 'completed', eligible: !busy }) } });
+    const card = c.p.mount(c.p.h(function End() {
+        return c.p.h(c.p.g.M.CheckpointCard, { card: c.p.g.useStore(s => s.feedCards[0]), done: c.p.g.useStore(s => !!s.feedDone['checkpoint-3']), onDone() { } });
+    }));
+    await c.p.click(c.p.buttons(c.body, 'Continue')[0]);
+    const line = () => card.host.querySelector('[data-topic-end]')?.textContent;
+    const seen = new Set();
+    new c.p.w.MutationObserver(() => seen.add(line())).observe(card.host, { subtree: true, childList: true, characterData: true });
+    await c.p.comeBack(1_200);
+    const asked = c.p.sent(FACTS, 'GET').length;
+    check(`passed here, and the computer cannot save it yet (${status}): the card asks it, and does not have the topic open`, c.p.kept().length === 1 && asked > 0 && c.done() && line() === 'This topic is closed.' && ![...seen].some(l => l === TO_PROVE) && c.p.buttons(card.host, 'Take the mastery check').length === 0, `${c.p.kept().length} kept, asked ${asked} times :: ${[...seen].join(' | ')}`);
+    busy = false;
+    for (let i = 0; i < 40 && c.p.kept().length; i++) await c.p.wait(500);
+    await c.p.wait(300);
+    check('...and says how it was closed once it is saved', c.p.kept().length === 0 && line() === 'Topic completed: your answers prove you know it.', `${c.p.kept().length} kept :: ${line()}`);
+    c.p.close();
+}
+{
     // The word that it is recorded comes, and what it came to does not, three times.
     let calls = 0;
     const c = await judgedHere(HERE, () => (++calls <= 3 ? new Response('{"passed":fal', { status: 200, headers: { 'Content-Type': 'application/json' } }) : json(THERE_NOT)));
@@ -1656,6 +1686,29 @@ for (const [what, theirs, left] of [
         await p.wait();
         check('...and a new version can be written from it', !p.buttons(m.host, 'Write a new version')[0]?.disabled && !/once your computer can be reached/.test(m.host.textContent), m.host.textContent);
     }
+    p.close();
+}
+for (const [what, before, after, whose] of [
+    // An answer above it says that it is saved, and the end card is pushed below the screen.
+    ['further up', '#reader-at-end', 'checkpoint-5', 'its own'],
+    ['further down', 'checkpoint-5', '#reader-at-end', 'its own'],
+    ['where it was', 'checkpoint-5', 'checkpoint-5', 'the computer\'s'],
+]) {
+    // The reader's screen ends elsewhere when the computer's page comes than when it was asked for.
+    const end = { ...ENDCARD, nodeId: 5, key: 'checkpoint-5' }, more = { ...LCARD, key: 'fi-20', feedItemId: 20, partIndex: 2 };
+    let reply = null, held = null, front = before;
+    const p = page({ routes: { '/api/feed': () => new Promise((ok) => { reply = () => ok(json({ items: [{ ...end, feedTotal: 9 }, more].filter(c => !held.includes(c.key)), header: null, exhausted: true, lessonWrites: {}, courseNext: {} })); }) } });
+    const ask = p.w.fetch;
+    p.w.fetch = (url, init) => { if (/\/api\/feed\?/.test(url)) held = (new URL(url, 'http://localhost/').searchParams.get('exclude') ?? '').split(','); return ask(url, init); };
+    p.g.setFeedReaderFront(() => front);
+    p.g.act(() => p.g.useStore.setState({ feedCards: [{ ...LCARD, key: 'fi-12', saved: true }, end], feedScope: { kind: 'node', id: 5 } }));
+    let done = null;
+    await p.g.act(async () => { done = p.g.useStore.getState().continueFeed(); for (let i = 0; i < 20 && !reply; i++) await new Promise(ok => setTimeout(ok, 10)); });
+    front = after;
+    await p.g.act(async () => { reply(); await done; });
+    const cards = p.g.useStore.getState().feedCards, now = cards.map(c => c.key);
+    check(`the reader's screen ends ${what} when the computer's page comes: no card is lost, none is there twice`, JSON.stringify(now) === JSON.stringify(['fi-12', 'fi-20', 'checkpoint-5']), JSON.stringify([held, now]));
+    check(`...and what the reader has not seen is ${whose}`, (cards.at(-1).feedTotal === 9) === (whose !== 'its own'), JSON.stringify(cards.at(-1)));
     p.close();
 }
 for (const [what, verdict, theirs, left] of [

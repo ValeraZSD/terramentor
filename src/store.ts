@@ -32,6 +32,7 @@ import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendWaiting } from './offline/answerSender';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
+import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown } from './offline/courses';
 import { fromDevice } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
@@ -71,11 +72,18 @@ function countFeedRating(by: 1 | -1, isNew: boolean) {
         newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday + (isNew ? by : 0)),
     });
 }
-/** The answers held as a page of the stream is asked for: one of them may arrive while the page is on its way. */
-const heldNow = () => answersKnown().then(allAnswers);
+/** The answers held as a page of the stream is asked for, and when that was: one of them may arrive while the page is on its way. */
+const heldNow = () => { const at = Date.now(); return answersKnown().then(() => ({ at, answers: allAnswers() })); };
 /** A page of the stream as this device has answered it (`utils/keptAnswers.ts`), `before` being `heldNow` of its request. */
-function answeredHere(cards: FeedCard[], before: readonly WaitingAnswer[]) {
-    const held = new Map([...before, ...allAnswers()].map(a => [a.id, a]));
+function answeredHere(page: { items: FeedCard[] }, before: { at: number; answers: readonly WaitingAnswer[] }) {
+    const held = new Map([...before.answers, ...allAnswers()].map(a => [a.id, a]));
+    const cards = page.items.map((c) => {
+        if (c.kind !== 'checkpoint') return c;
+        // Composed on this device it can be from before the topic was closed, or opened again.
+        if (fromDevice(page)) return withTheComputersWord(c, c);
+        computerSaid(c.nodeId, c, before.at);
+        return c;
+    });
     return asAnsweredHere(cards, [...held.values()].filter(a => a.refused === undefined && !refusedIds.has(a.id)));
 }
 
@@ -1781,6 +1789,7 @@ export const useStore = create<AppState>((set, get) => ({
 
         let ok = false;
         if (written && outcome === 'completed') {
+            computerSaid(nodeId, { nodeStatus: 'completed', eligible: proven });
             // Nothing to write, so the caller hears it before the reload: a
             // check passed on this device may be a fail on the computer, and
             // that can come while the outline loads.
@@ -1814,6 +1823,7 @@ export const useStore = create<AppState>((set, get) => ({
                 await api.updateNode(nodeId, outcome === 'skipped'
                     ? { status: 'skipped' }
                     : { status: 'completed', override: true });
+                computerSaid(nodeId, { nodeStatus: outcome });
                 ok = true;
                 get().addToast(
                     outcome === 'skipped' ? 'info' : 'success',
@@ -2664,7 +2674,7 @@ export const useStore = create<AppState>((set, get) => ({
         const before = heldNow();
         try {
             const res = await api.getFeed(undefined, 15, scope);
-            const here = answeredHere(res.items, await before);
+            const here = answeredHere(res, await before);
             // A slower load — for another scope, or an older load of this one —
             // must not land on the stream that replaced it.
             if (seq !== feedSeq) return;
@@ -2715,7 +2725,7 @@ export const useStore = create<AppState>((set, get) => ({
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
             const before = heldNow();
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice);
-            const here = answeredHere(res.items, await before);
+            const here = answeredHere(res, await before);
             // A page for the stream the learner has left is not a page of this
             // one; the load that replaced it owns the spinner now.
             if (seq !== feedSeq) return;
@@ -2764,10 +2774,10 @@ export const useStore = create<AppState>((set, get) => ({
         const checksOut = new Set(waitingAnswers().flatMap(a => (a.kind === 'check' ? [a.body.nodeId] : [])));
         const awayCard = (c: FeedCard) => c.kind === 'revisit' && !!c.needsComputer && !checksOut.has(c.nodeId);
         const heldOf = (cards: FeedCard[]) => heldKeys(cards.filter(c => !awayCard(c)), get().feedReplacedKeys);
-        const kept = (cards: FeedCard[]) => {
+        const kept = (cards: FeedCard[], atLeast = 0) => {
             const front = readFeedFront();
             const at = front === null ? -1 : cards.findIndex(c => c.key === front);
-            return at < 0 ? cards : cards.slice(0, at);
+            return at < 0 ? cards : cards.slice(0, Math.max(at, atLeast));
         };
         set({ feedLoading: true });
         const seq = feedSeq;
@@ -2777,14 +2787,17 @@ export const useStore = create<AppState>((set, get) => ({
             const cards = kept(get().feedCards);
             const before = heldNow();
             const res = await api.getFeed(heldOf(cards), 15, get().feedScope, heldCourses(cards), feedPractice);
-            const here = answeredHere(res.items, await before);
+            const here = answeredHere(res, await before);
             if (seq !== feedSeq) return;
             // Gone again, and this device has answered.
             if (fromDevice(res)) { set({ feedLoading: false }); return; }
             fromHere.feed = false;
             set(state => {
-                // By now the reader may be further down.
-                const stay = kept(state.feedCards);
+                // By now the reader may be further down, or further up: an
+                // answer above says that it is saved and pushes the rest down.
+                // What was named as held is not in the page and stays.
+                const named = new Set(cards.map(c => c.key));
+                const stay = kept(state.feedCards, state.feedCards.reduce((n, c, i) => (named.has(c.key) ? i + 1 : n), 0));
                 const seen = new Set(heldOf(stay));
                 const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
                 const page = mergeFeedPage({ ...state, feedCards: stay }, here.cards.filter(c => !seen.has(c.key)), writes);
@@ -2836,7 +2849,7 @@ export const useStore = create<AppState>((set, get) => ({
             // Cards still come as the reader scrolls (`extendFeed`).
             const before = heldNow();
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice, { updates: true });
-            const here = answeredHere(res.items, await before);
+            const here = answeredHere(res, await before);
             if (seq !== feedSeq) return;
             fromHere.feed ||= fromDevice(res);
             const seen = new Set(exclude);
@@ -3006,6 +3019,7 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     reopenFeedTopic: (nodeId) => {
+        computerSaid(nodeId, { nodeStatus: 'in_progress', eligible: false });
         for (const c of get().feedCards) if (c.kind === 'checkpoint' && c.nodeId === nodeId) get().unmarkFeedCardDone(c.key);
         // A new card, also when it said nothing of this itself: what a card has heard is kept with it (`CheckpointCard`).
         set(state => ({
@@ -3404,6 +3418,12 @@ export const useStore = create<AppState>((set, get) => ({
     updateNode: async (id, updates) => {
         try {
             await api.updateNode(id, updates);
+            if (updates.status) computerSaid(id, { nodeStatus: updates.status });
+            // Completed because it is proven, or because nothing asks for that: a course kept here cannot know.
+            if (updates.status === 'completed' && !updates.override && coursesOpen()) {
+                const at = Date.now();
+                void api.getCheckpointFacts(id).then(f => { if (!fromDevice(f)) computerSaid(id, f, at); }).catch(() => { /* then it is not said to be proven */ });
+            }
             rememberNodeText(id, updates);
             await get().refreshNodes();
             const projectId = get().currentProjectId;
@@ -3442,6 +3462,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Bypasses the gate entirely (handled server-side).
         try {
             await api.updateNode(id, { status: 'skipped' });
+            computerSaid(id, { nodeStatus: 'skipped' });
             await get().refreshNodes();
             const projectId = get().currentProjectId;
             if (projectId) {

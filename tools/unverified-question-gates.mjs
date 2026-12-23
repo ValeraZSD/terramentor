@@ -566,6 +566,14 @@ check('a stamped question leaves the evidence: 3/4, not 4/5', JSON.stringify(evi
 check('...and the pass mark is judged on the same numbers (3/4 fails at 80%)', r.body?.passed === false && r.body?.raw_score_pct === 75, JSON.stringify(r.body));
 check('...and the reply names the four it counted', JSON.stringify(r.body?.counted) === JSON.stringify(mixedUuids.slice(0, 4)), JSON.stringify(r.body?.counted));
 
+{
+    // Sent with the score alone: it is counted as sent, and no list says that none of its questions were.
+    const node = mkNode('Sent without its questions', 41);
+    mkBank(node, [mc('N1'), mc('N2'), mc('N3'), mc('N4')]);
+    r = await submit(node, 4, 4, []);
+    check('a check that names no questions counts as sent, and its reply names none', r.body?.passed === true && r.body?.proven_total === 4 && !('counted' in r.body), JSON.stringify(r.body));
+}
+
 const allStamped = mkNode('All stamped', 2);
 const stampedBank = mkBank(allStamped, [stamp(mc('S1')), stamp(mc('S2'))]);
 const drawn = await api(`/api/nodes/${allStamped}/mastery-check/draw`);

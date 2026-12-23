@@ -57,9 +57,13 @@ export function asAnsweredHere(cards: FeedCard[], answers: readonly WaitingAnswe
             if (!owed(rated)) done[card.key] = true;
             return { ...card, card: rated };
         }
+        // The computer has its topic as not proven for as long as it lacks the check that was passed here.
+        if (card.kind === 'checkpoint' && !(card.nodeStatus === 'completed' && card.eligible) && answers.some(a => passedHere(a, card.nodeId))) done[card.key] = true;
         return card.kind === 'lesson' && card.preQuestions && asked.has(preQuestionsSubject(card.nodeId)) ? { ...card, preQuestions: undefined } : card;
     });
     return { cards: shown, done };
 }
+
+export const passedHere = ({ kind, body, shown }: WaitingAnswer, nodeId: number) => kind === 'check' && body.nodeId === nodeId && !!(shown as { passed?: boolean } | undefined)?.passed;
 
 export const preQuestionsSubject = (nodeId: number) => `pre-questions:${nodeId}`;
