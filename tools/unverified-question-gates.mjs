@@ -316,7 +316,7 @@ if (argv[0] === '--client') {
         check('...and the grading wait is not counted as time on the topic', globalThis.__clock === null, JSON.stringify(globalThis.__clock));
         await act(async () => { release({ passed: false, pass_threshold: 0.8 }); });
         await settle();
-        check('...and the result then takes the screen', /Not Yet Mastered/.test(m.host.textContent) && !!closeButton(m.host) && !closeButton(m.host).disabled, m.host.textContent.slice(0, 200));
+        check('...and the result then takes the screen', /Not yet mastered/.test(m.host.textContent) && !!closeButton(m.host) && !closeButton(m.host).disabled, m.host.textContent.slice(0, 200));
         check('...with nothing inert, and the clock back on the topic', !m.host.querySelector('[inert]') && globalThis.__clock?.nodeId === 3, JSON.stringify(globalThis.__clock));
         m.done();
     }

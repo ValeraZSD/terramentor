@@ -718,6 +718,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                     onPassed={(written, proven) => resolveMasteryGate('completed', proven, written)}
                     onMarkAnyway={() => resolveMasteryGate('completed')}
                     onSkip={() => resolveMasteryGate('skipped')}
+                    onShowOnAtlas={() => navigate(`/atlas?topic=${masteryGate.nodeId}`)}
                 />
             )}
 

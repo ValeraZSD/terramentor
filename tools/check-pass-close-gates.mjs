@@ -5,7 +5,7 @@
  *
  *   node tools/check-pass-close-gates.mjs [--root DIR]
  *
- * The result of a pass says "You proved it — this topic will be marked
+ * The result of a pass said "You proved it — this topic will be marked
  * completed." Only Continue kept that promise: the X in the header and Escape
  * went to onClose, which closes the dialog and writes nothing, so a learner
  * who passed and closed the window found the topic still offered under
@@ -58,6 +58,8 @@ console.log('--- the server: a pass is a completed topic ---');
     const { default: db } = await import(S + 'database.js');
     if (!process.env.DB_PATH.startsWith(scratch)) throw new Error('refusing: not the scratch library');
     const { recordMasteryCheck } = await import(S + 'masteryCheck.js');
+    const { vecAvailable } = await import(S + 'database.js');
+    const { ensureVecTable } = await import(S + 'embeddings.js');
     const pid = Number(db.prepare(`INSERT INTO projects (name) VALUES ('Fixture: checks')`).run().lastInsertRowid);
     const addNode = (title, { status = 'in_progress', parent = null, completedAt = null } = {}) => Number(db.prepare(
         'INSERT INTO nodes (project_id, parent_id, title, status, completed_at) VALUES (?, ?, ?, ?, ?)',
@@ -112,6 +114,27 @@ console.log('--- the server: a pass is a completed topic ---');
     const { qs, quizId } = bankFor(thin);
     const tooFew = recordMasteryCheck({ nodeId: thin, score: 2, total: 2, questions: qs.slice(0, 2), asked: qs.slice(0, 2).map((q, i) => ({ quizId, index: i, uuid: q.uuid, correct: true })), attemptId: 'thin' });
     check('a check too small to count completes nothing', tooFew.outcome.unproven === true && row(thin).status === 'in_progress', JSON.stringify(tooFew.outcome));
+
+    // The Atlas draws every topic that has a vector, passed or not. What a
+    // pass changes there is the topic's own mark, once: the result says so
+    // only then (`filled_on_atlas`).
+    const filled = (nodeId, right) => sit(nodeId, right).outcome.filled_on_atlas;
+    check('a passed topic with no place on the Atlas is not said to be filled in there', filled(addNode('Unmapped'), 4) === false);
+    if (!vecAvailable) console.log('SKIPPED: sqlite-vec is not available, so no topic has a place on the Atlas here');
+    else {
+        ensureVecTable(4, 'vec_nodes');
+        const map = (nodeId) => { db.prepare('INSERT INTO vec_nodes (rowid, embedding) VALUES (?, ?)').run(BigInt(nodeId), JSON.stringify([1, 0, 0, 0])); return nodeId; };
+        const mapped = map(addNode('Mapped'));
+        check('a failed check fills nothing in', filled(mapped, 1) === false);
+        check('the first pass of a mapped topic fills it in', filled(mapped, 4) === true);
+        check('a retake changes nothing there', filled(mapped, 4) === false);
+        const old = Number(db.prepare(`INSERT INTO projects (name, status) VALUES ('Fixture: put away', 'archived')`).run().lastInsertRowid);
+        const away = map(addNode('In an archived course'));
+        db.prepare('UPDATE nodes SET project_id = ? WHERE id = ?').run(old, away);
+        check('an archived course is not on the Atlas', filled(away, 4) === false);
+        db.prepare(`INSERT INTO settings (key, value) VALUES ('embedding_enabled', 'false') ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run();
+        check('...nor is anything with semantic search switched off', filled(map(addNode('Search is off')), 4) === false);
+    }
 }
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
@@ -174,7 +197,8 @@ mkdirSync(cacheDir, { recursive: true });
 const out = join(mkdtempSync(join(cacheDir, 'check-pass-close-gates-')), 'bundle.cjs');
 await esbuild.build({
     stdin: {
-        contents: `export { default as MasteryGateModal } from '${join(compRoot, 'MasteryGateModal.tsx').replace(/\\/g, '/')}';`,
+        contents: `export { default as MasteryGateModal } from '${join(compRoot, 'MasteryGateModal.tsx').replace(/\\/g, '/')}';
+            export * as ring from '${join(repo, 'src', 'utils', 'checkRing.ts').replace(/\\/g, '/')}';`,
         resolveDir: repo, loader: 'tsx',
     },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
@@ -185,7 +209,7 @@ await esbuild.build({
 });
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { MasteryGateModal } = require(out);
+const { MasteryGateModal, ring } = require(out);
 const h = React.createElement;
 const act = (fn) => React.act(fn);
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 40)); });
@@ -201,11 +225,11 @@ const buttons = (host, label) => [...host.querySelectorAll('button')].filter(b =
  * `answer` and submit; the server says `passed`. Returns the mounted dialog
  * and a log of which callback each way out called.
  */
-async function sitCheck({ status = 'in_progress', answer = '4', passed = true, set = 0 } = {}) {
+async function sitCheck({ status = 'in_progress', answer = '4', passed = true, set = 0, props: more = {}, reply = {} } = {}) {
     const calls = [];
     globalThis.__api = {
         drawMasteryCheck: async () => ({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status, questions: [0, 1, 2, 3].map(i => mcq(i, set)) }),
-        submitMasteryCheck: async (_p, _n, score, total) => ({ passed, pass_threshold: 0.8, score, total, completed: passed || status === 'completed' }),
+        submitMasteryCheck: async (_p, _n, score, total) => ({ passed, pass_threshold: 0.8, score, total, completed: passed || status === 'completed', ...reply }),
     };
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
@@ -217,17 +241,21 @@ async function sitCheck({ status = 'in_progress', answer = '4', passed = true, s
         onPassed: (written, proven) => { calls.push(written === true ? 'passed' : 'passed, to be written'); calls.proven = proven; },
         onSkip: () => calls.push('skip'),
         onMarkAnyway: () => calls.push('markAnyway'),
+        ...more,
     };
     act(() => root.render(h(MasteryGateModal, props)));
     await settle();
+    const frame = host.querySelector('[role="dialog"]')?.className;
     for (let i = 0; i < 4; i++) {
-        act(() => { buttons(host, answer)[0]?.click(); });
+        act(() => { buttons(host, [answer].flat()[i] ?? [answer].flat()[0])[0]?.click(); });
         if (i < 3) act(() => { buttons(host, 'Next')[0]?.click(); });
     }
     await act(async () => { buttons(host, 'Submit mastery check')[0]?.click(); });
     await settle();
-    return { host, calls, done: () => { act(() => root.unmount()); host.remove(); } };
+    return { host, calls, frame, done: () => { act(() => root.unmount()); host.remove(); } };
 }
+/** The footer's buttons on a result, in order. */
+const footer = (host) => [...host.querySelectorAll('button')].map(b => b.textContent.trim()).filter(x => ['Study more', 'Skip topic', 'Mark done without the check', 'Retry the mastery check', 'Continue'].includes(x));
 const pressEscape = (host) => act(() => {
     const dialog = host.querySelector('[role="dialog"]');
     (dialog ?? document).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -238,7 +266,7 @@ console.log('--- a pass, left each way ---');
     const m = await sitCheck();
     // Fixture check: it passes before the fix too, so it detects nothing here.
     check('the passed result is on screen', /Mastery check passed/.test(m.host.textContent), m.host.textContent.slice(0, 200));
-    check('...and says the topic IS completed, not that it will be', /this topic is marked completed/.test(m.host.textContent) && !/will be marked/.test(m.host.textContent), m.host.textContent.slice(0, 300));
+    check('...and says the topic IS completed, not that it will be', /This topic is marked completed/.test(m.host.textContent) && !/will be marked/.test(m.host.textContent), m.host.textContent.slice(0, 300));
     act(() => { buttons(m.host, 'Continue')[0]?.click(); });
     check('Continue finishes the topic', m.calls.join() === 'passed', m.calls.join());
     check('...and says it is proven', m.calls.proven === true, String(m.calls.proven));
@@ -261,8 +289,9 @@ console.log('--- a pass, then a question reported on the result screen ---');
 // The server completed the topic with the pass. A report filed afterwards
 // leaves three graded answers of a four-question check, too few to count, so
 // the screen's own score no longer passes. The topic is still completed, so
-// the X and Escape must still take the refresh path, not a bare close.
-for (const [set, way, leaveBy] of [[1, 'the X', (host) => act(() => { buttons(host, 'Close')[0]?.click(); })], [2, 'Escape', pressEscape]]) {
+// every way out must still take the refresh path, not a bare close, and none
+// offers to skip or complete what is completed.
+for (const [set, way, leaveBy] of [[1, 'the X', (host) => act(() => { buttons(host, 'Close')[0]?.click(); })], [2, 'Escape', pressEscape], [3, 'Study more', (host) => act(() => { buttons(host, 'Study more')[0]?.click(); })]]) {
     const m = await sitCheck({ set });
     const ref = `q:${mcq(0, set).uuid}`;
     globalThis.__api.itemReportTarget = () => Promise.resolve({ item: null, kind: 'question', canRewrite: false, report: null });
@@ -274,6 +303,7 @@ for (const [set, way, leaveBy] of [[1, 'the X', (host) => act(() => { buttons(ho
     const reported = !!m.host.querySelector('button[aria-label="Undo report"]');
     check(`reported after the pass (${way}): the report is filed and the screen says the topic stays completed`,
         reported && /The topic stays completed/.test(m.host.textContent), `reported ${reported}; ${m.host.textContent.slice(0, 300)}`);
+    check('...with no way past a topic that is completed', footer(m.host).join() === 'Study more,Retry the mastery check', footer(m.host).join());
     leaveBy(m.host);
     check(`...and ${way} still finishes the topic, never a bare close`, m.calls.join() === 'passed', m.calls.join() || 'nothing called');
     check('...and no longer says it is proven', m.calls.proven === false, String(m.calls.proven));
@@ -286,7 +316,7 @@ for (const [set, way, leaveBy] of [[1, 'the X', (host) => act(() => { buttons(ho
 console.log('--- nothing to finish (controls) ---');
 {
     const m = await sitCheck({ answer: '3', passed: false });
-    check('a failed result is on screen', /Not Yet Mastered/.test(m.host.textContent), m.host.textContent.slice(0, 200));
+    check('a failed result is on screen', /Not yet mastered/.test(m.host.textContent), m.host.textContent.slice(0, 200));
     act(() => { buttons(m.host, 'Close')[0]?.click(); });
     check('the X after a FAILED check only closes', m.calls.join() === 'close', m.calls.join());
     m.done();
@@ -299,7 +329,7 @@ console.log('--- nothing to finish (controls) ---');
 }
 {
     const m = await sitCheck({ status: 'completed' });
-    check('a retake says the topic stays completed', /the topic stays completed/.test(m.host.textContent), m.host.textContent.slice(0, 200));
+    check('a retake says the topic stays completed', /The topic stays completed/.test(m.host.textContent), m.host.textContent.slice(0, 200));
     act(() => { buttons(m.host, 'Close')[0]?.click(); });
     check('the X after a passed RETAKE only closes (the topic is already completed)', m.calls.join() === 'close', m.calls.join());
     m.done();
@@ -316,6 +346,101 @@ console.log('--- nothing to finish (controls) ---');
     act(() => { buttons(host, 'Close')[0]?.click(); });
     check('the X before Submit only closes', calls.join() === 'close', calls.join());
     act(() => root.unmount()); host.remove();
+}
+
+console.log('--- what the result says and offers ---');
+const asked = (host) => [...host.textContent.matchAll(/Question (\d)\?/g)].map(m => m[1]).join('');
+{
+    // Two of four right, 80% to pass: four of four are needed.
+    const m = await sitCheck({ answer: ['4', '3', '4', '3'], passed: false, props: { advisory: true } });
+    check('not passed: says how many more answers pass it', /2 more/.test(m.host.textContent) && /to pass/.test(m.host.textContent), m.host.textContent.slice(0, 300));
+    check('...the missed questions come first, each group in the order asked', asked(m.host) === '1302', asked(m.host));
+    check('the result keeps the frame the questions had, so the dialog does not change size', !!m.frame && m.host.querySelector('[role="dialog"]').className === m.frame, `${m.frame} -> ${m.host.querySelector('[role="dialog"]').className}`);
+    m.done();
+}
+// Two buttons under a result that did not pass, and no way out lost: one way
+// past the topic where there is one, else back to study; the X always leaves.
+for (const [name, opts, want, pressed] of [
+    ['the check is advice (both ways past on offer)', { props: { advisory: true } }, 'Mark done without the check', 'markAnyway'],
+    ['the check is required', { props: { advisory: false } }, 'Skip topic', 'skip'],
+    ['the check is advice and the topic cannot be skipped', { props: { advisory: true, onSkip: undefined } }, 'Mark done without the check', 'markAnyway'],
+    ['neither way past is on offer', { props: { advisory: false, onSkip: undefined } }, 'Study more', 'close'],
+    ['a retake', { status: 'completed', props: { advisory: true } }, 'Study more', 'close'],
+]) {
+    const m = await sitCheck({ answer: '3', passed: false, ...opts });
+    check(`not passed, ${name}: "${want}" and Retry`, footer(m.host).join() === `${want},Retry the mastery check`, footer(m.host).join());
+    act(() => { buttons(m.host, want)[0]?.click(); });
+    check('...and it does what it says', m.calls.join() === pressed, m.calls.join());
+    m.done();
+}
+for (const [name, opts, shown] of [
+    ['a first pass the server says is filled in', { reply: { filled_on_atlas: true } }, true],
+    ['a pass with no place on the Atlas', { reply: { filled_on_atlas: false } }, false],
+    ['a pass on a server that does not say', {}, false],
+    ['a failed check', { answer: '3', passed: false, reply: { filled_on_atlas: false } }, false],
+]) {
+    const m = await sitCheck({ ...opts, props: { onShowOnAtlas: () => m.calls.push('atlas') } });
+    const link = buttons(m.host, 'This topic is now filled in on your Atlas')[0];
+    check(`${name}: the Atlas line is ${shown ? 'there' : 'not there'}`, !!link === shown);
+    if (link) {
+        act(() => link.click());
+        check('...and it finishes the topic before it opens the Atlas', m.calls.join() === 'passed,atlas', m.calls.join());
+    }
+    m.done();
+}
+
+console.log('--- the ring ---');
+{
+    // A canvas that writes down what is drawn. `at(t)` is one frame as text.
+    const frames = (opts) => {
+        let log = [];
+        const ctx = new Proxy({}, {
+            get: (_, k) => (k === 'createLinearGradient' ? (...a) => { log.push(k, ...a); return { addColorStop: (...c) => log.push('stop', ...c) }; } : (...a) => { log.push(k, ...a); }),
+            set: (_, k, v) => { log.push(k, typeof v === 'object' ? '' : v); return true; },
+        });
+        const scene = ring.createRing(ctx, { width: 366, centre: 183, phone: true, dark: true, scale: 2, bar: { x: 24, y: 41, w: 318, h: 8 }, fill: [167, 139, 250], accent: [124, 58, 237], card: [41, 41, 41], ...opts });
+        return (t) => { log = []; scene.draw(t); return log; };
+    };
+    const results = (n, wrong = 0) => Array.from({ length: n }, (_, i) => i >= wrong);
+    const bad = [], moving = [], early = [];
+    for (let n = 1; n <= 20; n++) for (const passed of [true, false]) for (const wrong of new Set([0, Math.min(1, n - 1), n])) {
+        const at = frames({ results: results(n, wrong), passed });
+        for (let t = 0; t <= ring.RING_END; t += 1 / 30) if (at(t).some(v => typeof v === 'number' && !Number.isFinite(v))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
+        if (JSON.stringify(at(ring.RING_END)) !== JSON.stringify(at(ring.RING_END + 60))) moving.push(`${n}/${wrong}`);
+        // Not passed has no show: one picture at any time.
+        if (!passed && JSON.stringify(at(0)) !== JSON.stringify(at(60))) early.push(`${n}/${wrong}`);
+    }
+    check('every size of check from 1 to 20 draws real numbers at every moment', !bad.length, bad.join(' '));
+    check('the ring is at rest when its time is up, so the last frame drawn is the picture that stays', !moving.length, moving.join(' '));
+    check('a check that did not pass is one still picture', !early.length, early.join(' '));
+    // Every corner of the first frame's outline, against the bar it grows from.
+    const first = frames({ results: results(10), passed: true })(0), xs = [], ys = [];
+    first.forEach((v, i) => { if (v === 'moveTo' || v === 'lineTo') { xs.push(first[i + 1]); ys.push(first[i + 2]); } });
+    const outline = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    check('the first frame is the full progress bar, where the question had it',
+        [24, 342, 41, 49].every((want, i) => Math.abs(outline[i] - want) < 0.5), outline.map(v => v.toFixed(1)).join());
+}
+{
+    // Mounted: with motion off, the end picture and nothing else is drawn.
+    let drawn = 0;
+    const real = window.HTMLCanvasElement.prototype.getContext;
+    window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: (_, k) => (k === 'clearRect' ? () => { drawn++; } : k === 'createLinearGradient' ? () => ({ addColorStop() { } }) : () => { }), set: () => true });
+    window.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 366, bottom: 600, width: 366, height: 600 });
+    const frames = async (motion, passed = true) => {
+        document.documentElement.setAttribute('data-motion', motion);
+        const m = await sitCheck({ passed, answer: passed ? '4' : '3' });
+        drawn = 0;
+        await act(async () => { await new Promise(r => setTimeout(r, 120)); });
+        const n = drawn;
+        m.done();
+        return n;
+    };
+    const full = await frames('full'), off = await frames('reduce'), failed = await frames('full', false);
+    check('a pass is drawn frame by frame', full > 2, String(full));
+    check('...with motion off it is not', off === 0, String(off));
+    check('...and neither is a check that did not pass', failed === 0, String(failed));
+    window.HTMLCanvasElement.prototype.getContext = real;
+    delete window.HTMLElement.prototype.getBoundingClientRect;
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

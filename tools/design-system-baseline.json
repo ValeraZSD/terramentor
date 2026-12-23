@@ -162,8 +162,8 @@
   "tiny": 6
  },
  "src/components/MasteryGateModal.tsx": {
-  "raw": 72,
-  "dark": 42
+  "raw": 50,
+  "dark": 26
  },
  "src/components/Modal.tsx": {
   "raw": 7,

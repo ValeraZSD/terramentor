@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, newAttemptId } from '../api';
-import { X, ShieldCheck, AlertTriangle, CheckCircle, XCircle, Brain, Check, Info } from 'lucide-react';
+import { X, ShieldCheck, AlertTriangle, Brain, Check, Info } from 'lucide-react';
 import { QuizQuestion, DrawnQuestion } from '../types';
 import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
 import AnswerReviewItem from './answer/AnswerReviewItem';
+import CheckRing, { ringStartOf, type RingStart } from './CheckRing';
 import { formatOf, answerHint, defaultAnswer } from './answer/formats';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, notMarked, type GradedAnswer } from '../utils/grading';
@@ -20,6 +21,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DialogFooter } from './ui/Dialog';
+import { cx, FOCUS_RING } from './ui/vocabulary';
 import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
@@ -55,6 +57,8 @@ interface MasteryGateModalProps {
     onMarkAnyway?: () => void;
     /** Mark the topic skipped (honestly closed, not verified). */
     onSkip?: () => void;
+    /** Open this topic on the Atlas; called once the dialog is left. */
+    onShowOnAtlas?: () => void;
 }
 
 export default function MasteryGateModal({
@@ -67,6 +71,7 @@ export default function MasteryGateModal({
     advisory = true,
     onMarkAnyway,
     onSkip,
+    onShowOnAtlas,
 }: MasteryGateModalProps) {
     const { t } = useTranslation();
     const num = useNumberFormat();
@@ -90,7 +95,7 @@ export default function MasteryGateModal({
     const [helped, setHelped] = useState<ReadonlySet<number>>(() => new Set());
     // `completed`: the server finished the topic in the same write that
     // recorded this pass (server/masteryCheck.js), so nothing here has to.
-    const [result, setResult] = useState<{ score: number; total: number; passed: boolean; passThreshold: number; completed: boolean } | null>(null);
+    const [result, setResult] = useState<{ score: number; total: number; passed: boolean; passThreshold: number; completed: boolean; filledOnAtlas: boolean } | null>(null);
     /** The smallest check the server judges, as the draw said (MIN_GATE_QUESTIONS). */
     const [minQ, setMinQ] = useState(4);
     const [loading, setLoading] = useState(false);
@@ -165,6 +170,10 @@ export default function MasteryGateModal({
     runtimeRef.current = runtime;
 
     const lastTriggerRef = useRef<string | null>(null);
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const bodyRef = useRef<HTMLDivElement>(null);
+    const barRef = useRef<HTMLDivElement>(null);
+    const [ringStart, setRingStart] = useState<RingStart | null>(null);
     // The last send of the check on screen: the draw it answers, its answers
     // and reports, how they were graded, and its attempt id. `mayBeStored`:
     // a send of it got no answer in time, so it may be on the server; it
@@ -618,7 +627,12 @@ export default function MasteryGateModal({
                 passed,
                 passThreshold: typeof result.pass_threshold === 'number' ? result.pass_threshold : 0.8,
                 completed: passed && result.completed === true,
+                filledOnAtlas: passed && result.filled_on_atlas === true,
             });
+            // The result takes the question's place, top first, and its ring
+            // grows out of the bar as it stands now.
+            if (bodyRef.current) bodyRef.current.scrollTop = 0;
+            setRingStart(ringStartOf(barRef.current, dialogRef.current));
 
             setSubmitted(true);
             // A pass is already a completed topic on the server. Leaving the
@@ -683,12 +697,20 @@ export default function MasteryGateModal({
             tooFew: total < minQ,
         };
     })();
+    // The ring's pieces: every question the score counts, in the order asked.
+    const ringResults = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i) ? [answerResults[i].correct] : []));
+    const moreToPass = (r: { score: number; total: number; passThreshold: number }) => Math.max(1, Math.ceil(r.passThreshold * r.total - 1e-9) - r.score);
+    const missedAt = (i: number) => !answerResults[i].correct && !answerResults[i].unmarked;
+    const answeredAt = questions.flatMap((_, i) => (i in answerResults ? [i] : []));
+    const reviewOrder = [...answeredAt.filter(missedAt), ...answeredAt.filter(i => !missedAt(i))];
     // Answering questions — the phase that gets the fixed frame, so its
     // furniture (progress bar, Previous/Next) doesn't move between a short
-    // true/false question and a tall multiple choice one. Loading, errors and
-    // the results review stay content-sized: they're read top-to-bottom once,
-    // and there's nothing to hold still.
+    // true/false question and a tall multiple choice one. Loading and
+    // errors stay content-sized: there's nothing to hold still.
     const questionPhase = !loading && !error && !submitted && questions.length > 0;
+    // The result keeps the questions' frame and header line: it grows out of
+    // the last question, so the dialog must not change size between them.
+    const resultPhase = submitted && !!shownResult;
 
     // Every way out of a pass is the same: Continue, the X and Escape all go
     // through onPassed. A learner who closed a pass with the X found the topic
@@ -698,9 +720,21 @@ export default function MasteryGateModal({
     // another tab. A retake has nothing to finish.
     const leave = submitted && !retake && (shownResult?.passed || completedHere) ? () => onPassed(completedHere, !!shownResult?.passed) : onClose;
 
+    // ONE way past the topic, where the check stops the learner: done without it
+    // where it is advice, else Skip topic (still in the topic's own menu, and
+    // under the questions). Never both: a footer holds two buttons.
+    const wayPast = offerMarkAnyway ? (
+        <Button wrap className="me-auto self-stretch" onClick={onMarkAnyway}>
+            {t("Mark done without the check")}
+        </Button>
+    ) : offerSkip ? (
+        <Button wrap className="me-auto self-stretch" onClick={onSkip}>
+            {t("Skip topic")}
+        </Button>
+    ) : null;
+
     // The shared dialog contract. Escape closes it only while nothing typed
     // would go with it: half-answered, the X is the deliberate way out.
-    const dialogRef = useRef<HTMLDivElement>(null);
     useDialogFocus(isOpen, dialogRef, {
         onEscape: () => { if (!submitting && (submitted || answeredCount === 0)) leave(); },
     });
@@ -756,7 +790,7 @@ export default function MasteryGateModal({
                 aria-modal="true"
                 aria-labelledby="mastery-check-title"
                 tabIndex={-1}
-                className={`bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700 outline-none ${questionPhase ? 'modal-frame-stable' : 'modal-shell'}`}
+                className={`bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700 outline-none ${questionPhase || resultPhase ? 'modal-frame-stable' : 'modal-shell'}`}
             >
                 <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
                     <div className="flex items-center gap-3">
@@ -770,7 +804,7 @@ export default function MasteryGateModal({
                             <p className="text-sm text-slate-500 dark:text-slate-400">
                                 {nodeTitle}
                             </p>
-                            {questionPhase && bankSize > questions.length && (
+                            {(questionPhase || resultPhase) && bankSize > questions.length && (
                                 <p className="text-xs text-slate-500 dark:text-slate-400">
                                     {t("{{n}} of the topic's {{bank}} questions, the ones you have not been asked first", { count: bankSize, n: questions.length, bank: num(bankSize) })}
                                 </p>
@@ -806,13 +840,13 @@ export default function MasteryGateModal({
                                 </span>
                             </span>
                         </div>
-                        <ProgressBar value={keptCount ? (answeredCount / keptCount) * 100 : 100} decorative />
+                        <div ref={barRef}><ProgressBar value={keptCount ? (answeredCount / keptCount) * 100 : 100} decorative /></div>
                     </div>
                 )}
 
                 {/* inert while grading: the answers sent are the ones on screen,
                     and the input and the report flag cannot change them. */}
-                <div inert={submitting} className="flex-1 min-h-0 overflow-auto px-6 py-4">
+                <div ref={bodyRef} inert={submitting} className="flex-1 min-h-0 overflow-auto px-6 py-4">
                     {loading && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12">
                             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent-fg" />
@@ -936,14 +970,14 @@ export default function MasteryGateModal({
                     )}
 
                     {submitted && shownResult && (() => { const result = shownResult; return (
-                        <div ref={resultFocus.ref} tabIndex={-1} className="py-6 outline-none">
+                        <div ref={resultFocus.ref} tabIndex={-1} className="pb-2 outline-none">
                             <div className="text-center">
                                 {result.tooFew ? (
                                     <>
-                                        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-slate-100 dark:bg-slate-700 mb-4">
-                                            <Info className="w-8 h-8 text-slate-500 dark:text-slate-300" aria-hidden="true" />
+                                        <div className="mt-4 inline-flex items-center justify-center w-16 h-16 rounded-full bg-fill mb-4">
+                                            <Info className="w-8 h-8 text-secondary" aria-hidden="true" />
                                         </div>
-                                        <p className="text-slate-600 dark:text-slate-300">
+                                        <p className="text-normal">
                                             {t("Too few questions are left once the reported ones are taken out, so this can't count as a mastery check.")}
                                         </p>
                                         {/* A report filed after a pass: the server
@@ -955,54 +989,62 @@ export default function MasteryGateModal({
                                             </p>
                                         )}
                                     </>
-                                ) : result.passed ? (
-                                    <>
-                                        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-900/30 mb-4">
-                                            <CheckCircle className="w-8 h-8 text-emerald-500" />
-                                        </div>
-                                        <h3 className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mb-2">
-                                            {t("Mastery check passed")}
-                                        </h3>
-                                        <p className="text-slate-600 dark:text-slate-300">
-                                            {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math.round((result.score / result.total) * 100) })}
-                                        </p>
-                                        <p className="text-sm text-emerald-500 dark:text-emerald-400 mt-1">
-                                            {retake
-                                                ? t("You proved it again — the topic stays completed.")
-                                                : result.completed
-                                                    ? t("You proved it — this topic is marked completed.")
-                                                    : t("You proved it — this topic will be marked completed.")}
-                                        </p>
-                                    </>
                                 ) : (
                                     <>
-                                        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 mb-4">
-                                            <XCircle className="w-8 h-8 text-red-500" />
-                                        </div>
-                                        <h3 className="text-xl font-bold text-red-600 dark:text-red-400 mb-2">
-                                            {t("Not Yet Mastered")}
+                                        <CheckRing results={ringResults} passed={result.passed} start={ringStart} dialog={dialogRef} body={bodyRef}>
+                                            {!result.passed && (
+                                                // Two short lines that fit inside the ring in every language.
+                                                <p className="relative">
+                                                    <span className="block text-base sm:text-lg font-bold leading-6 sm:leading-6 text-strong">{t("{{n}} more", { n: num(moreToPass(result)) })}</span>{' '}
+                                                    <span className="block text-caption text-secondary">{t("to pass")}</span>
+                                                </p>
+                                            )}
+                                        </CheckRing>
+                                        <h3 className="mt-3 text-xl font-bold text-strong">
+                                            {result.passed ? t("Mastery check passed") : t("Not yet mastered")}
                                         </h3>
-                                        <p className="text-slate-600 dark:text-slate-300">
+                                        <p className="mt-1 text-body text-normal">
                                             {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math.round((result.score / result.total) * 100) })}
                                         </p>
-                                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                                            {t("You need at least {{round}}% to pass this mastery check.", { round: Math.round(result.passThreshold * 100) })}
+                                        <p className="mt-0.5 text-help text-secondary">
+                                            {!result.passed
+                                                ? t("You need at least {{round}}% to pass this mastery check.", { round: Math.round(result.passThreshold * 100) })
+                                                : retake
+                                                    ? t("You proved it again. The topic stays completed.")
+                                                    : result.completed
+                                                        ? t("You proved it. This topic is marked completed.")
+                                                        : t("You proved it. This topic will be marked completed.")}
                                         </p>
-                                        {(retake || completedHere) && (
-                                            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                                        {!result.passed && (retake || completedHere) && (
+                                            <p className="mt-1 text-help text-secondary">
                                                 {t("The topic stays completed. This score goes into its mastery estimate.")}
+                                            </p>
+                                        )}
+                                        {/* What a first pass changed there: the topic was on the
+                                            map before it. Left the way Continue leaves, so the
+                                            topic is finished before the Atlas opens. */}
+                                        {result.passed && result.filledOnAtlas && onShowOnAtlas && (
+                                            <p className="mt-2 text-help">
+                                                <button
+                                                    type="button"
+                                                    data-link="atlas"
+                                                    onClick={() => { leave(); onShowOnAtlas(); }}
+                                                    className={cx('-my-0.5 inline-block rounded py-0.5 font-medium text-accent-fg underline underline-offset-2 can-hover:hover:decoration-2 touch:-my-3 touch:py-3', FOCUS_RING)}
+                                                >
+                                                    {t("This topic is now filled in on your Atlas")}
+                                                </button>
                                             </p>
                                         )}
                                     </>
                                 )}
                                 {/* The score counts fewer than were answered: why, once. */}
                                 {!result.tooFew && unmarkedCount > 0 && (
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
+                                    <p className="text-help text-secondary mt-3">
                                         {t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
                                     </p>
                                 )}
                                 {!result.tooFew && helpedCount > 0 && (
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
+                                    <p className="text-help text-secondary mt-3">
                                         {t("{{count}} answers came after you used Explain on their question, so they are left out of the score.", { count: helpedCount })}
                                     </p>
                                 )}
@@ -1014,19 +1056,21 @@ export default function MasteryGateModal({
                             {questions.length > 0 && Object.keys(answerResults).length > 0 && (() => {
                                 const wrongCount = questions.filter((_, i) => answerResults[i] && !answerResults[i].correct && !answerResults[i].unmarked && !isReported(i)).length;
                                 return (
-                                    <div className="mt-8 text-start">
-                                        <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3">
+                                    <div className="mt-6 text-start">
+                                        <h4 className="text-help font-semibold text-strong mb-3">
                                             {t("Review Answers")}
                                             {wrongCount > 0 && (
-                                                <span className="ms-2 font-normal text-slate-500 dark:text-slate-400">
+                                                <span className="ms-2 font-normal text-secondary">
                                                     {t("· {{wrongCount}} to revisit", { wrongCount })}
                                                 </span>
                                             )}
                                         </h4>
                                         <div className="space-y-3">
-                                            {/* A question reported before Submit was never
-                                                graded and is not read back. */}
-                                            {questions.map((q, i) => i in answerResults && (
+                                            {/* The missed ones first; within each group, the order
+                                                asked. A row reported here keeps its place. A question
+                                                reported before Submit was never graded and is not
+                                                read back. */}
+                                            {reviewOrder.map(i => ({ q: questions[i], i })).map(({ q, i }) => (
                                                 <AnswerReviewItem
                                                     key={i}
                                                     question={q}
@@ -1063,7 +1107,7 @@ export default function MasteryGateModal({
                     result with a long "Review answers" list put Continue and
                     Retry below the window, as the questions once did Submit. */}
                 {submitted && shownResult && (
-                    <DialogFooter inset="px-6">
+                    <DialogFooter inset="px-6" className="flex-nowrap">
                         {shownResult.passed ? (
                             <Button
                                 variant="primary"
@@ -1075,27 +1119,21 @@ export default function MasteryGateModal({
                             </Button>
                         ) : (
                             <>
-                                {/* The ways out of a failed check are still quiet, as
-                                    in the footer while answering: a new draw is the
-                                    way on. Outlined, up to four buttons would wrap
-                                    this row, so it waits for a cut (QUIET_ALLOWED in
-                                    dialog-footer-gates); the footer of a check that
-                                    could not start, below, is already outlined. */}
-                                <Button variant="quiet" className="me-auto" onClick={leave}>
-                                    {t("Study More")}
-                                </Button>
-                                {offerSkip && (
-                                    <Button variant="quiet" onClick={onSkip}>
-                                        {t("Skip topic")}
-                                    </Button>
-                                )}
-                                {offerMarkAnyway && (
-                                    <Button variant="quiet" onClick={onMarkAnyway}>
-                                        {t("Mark done without the check")}
+                                {/* The pair of a check that could not start, below:
+                                    one way past the topic and a new draw, in one row
+                                    on a phone, long labels breaking inside their own
+                                    button. Going back to study is the X and Escape;
+                                    it is a button only where there is no way past
+                                    (the topic is already completed). */}
+                                {wayPast ?? (
+                                    <Button variant="quiet" wrap className="me-auto self-stretch" onClick={leave}>
+                                        {t("Study more")}
                                     </Button>
                                 )}
                                 <Button
                                     variant="primary"
+                                    wrap
+                                    className="self-stretch"
                                     // A fresh draw, never the same ten with their
                                     // answer keys just shown on the review screen.
                                     onClick={() => setDrawSeq(s => s + 1)}
@@ -1121,17 +1159,9 @@ export default function MasteryGateModal({
                     "Opnieuw proberen" at 390px). Both stretch to one height.
                     Try again is capped at 60% of the row, so at a large text
                     size it wraps too rather than push the row off the side. */}
-                {error && !submitted && ((!uncheckedOnly && !notTopic) || offerMarkAnyway || offerSkip) && (
+                {error && !submitted && ((!uncheckedOnly && !notTopic) || wayPast) && (
                     <DialogFooter inset="px-6" className="flex-nowrap">
-                        {offerMarkAnyway ? (
-                            <Button wrap className="me-auto self-stretch" onClick={onMarkAnyway}>
-                                {t("Mark done without the check")}
-                            </Button>
-                        ) : offerSkip && (
-                            <Button wrap className="me-auto self-stretch" onClick={onSkip}>
-                                {t("Skip topic")}
-                            </Button>
-                        )}
+                        {wayPast}
                         {!uncheckedOnly && !notTopic && (
                             <Button variant="primary" wrap className="shrink-0 max-w-[60%] only:max-w-full self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
                                 {t("Try again")}

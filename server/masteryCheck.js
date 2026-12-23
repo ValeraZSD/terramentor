@@ -5,6 +5,7 @@
 // pass bar and the same "written once" as one taken in the app.
 import db, { NOW_ISO } from './database.js';
 import { answerIso, answerSql } from './answerTime.js';
+import { topicOnAtlas } from './atlas.js';
 import { MIN_GATE_QUESTIONS, recordOnce, updateMasteryFromAttempt } from './mastery.js';
 import { logAsked } from './questionLog.js';
 import { provenSitting } from './questionTrust.js';
@@ -148,7 +149,14 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         // PC shut down before that request would leave a passed topic open. No
         // override is needed: the pass just written satisfies the completion
         // gate.
+        const before = topicStatus(nodeId);
         if (passed) completeProvenTopic(Number(nodeId));
+        const completed = topicStatus(nodeId) === 'completed';
+        // The Atlas draws a topic before it is passed too; a completion fills
+        // its mark in, once. Said only then, and only for a topic on the map.
+        let filled = false;
+        try { filled = completed && before !== 'completed' && topicOnAtlas(Number(nodeId)); }
+        catch (e) { console.error('[mastery-check] failed to look the topic up on the Atlas:', e.message); }
         // pass_threshold lets the UI show the configured bar. proven_score /
         // proven_total are the counts judged (a question the bank no longer
         // holds is left out). `completed` is the topic's state after this
@@ -156,7 +164,7 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         return {
             ...result, passed, raw_score_pct: Math.round((proven.score / proven.total) * 100), pass_threshold: checkPass,
             proven_score: proven.score, proven_total: proven.total,
-            completed: topicStatus(nodeId) === 'completed',
+            completed, filled_on_atlas: filled,
         };
     }, `node:${Number(nodeId)}`);
 }

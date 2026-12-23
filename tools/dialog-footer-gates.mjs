@@ -55,12 +55,14 @@ const ALLOWED = [
       why: "a typed answer's own submit, under its text box: it sends the answer, it is not the dialog's way on (Next and Skip are in the footer)" },
     { file: 'src/components/QrScanner.tsx', tag: 'onClick={photo.open}',
       why: 'drawn only when the live camera is off, as the dialog\'s whole body: one sentence and this button, which never overflows' },
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'data-link="atlas"',
+      why: "a line of the result's own text that is a link; the ways on (Continue, or a way past the topic and Retry) are in the footer" },
     { file: 'src/components/atlas/AtlasSettingsModal.tsx', tag: 'isDefaultAtlasSettings(settings)',
       why: "Reset to defaults ends the settings list it resets, like a Settings page's; Render is in its own row above" },
 ];
 
 /** The labels a quiet footer button may carry: each only leaves, or stops what runs. */
-const WAYS_OUT = new Set(['Cancel', 'Close', 'Not now', 'Later', 'Set up later', 'Back', 'Done', 'Dismiss', 'Stop', 'Study More']);
+const WAYS_OUT = new Set(['Cancel', 'Close', 'Not now', 'Later', 'Set up later', 'Back', 'Done', 'Dismiss', 'Stop', 'Study more']);
 
 /**
  * Quiet footer buttons that do something, left for a change of their own, with
@@ -69,10 +71,6 @@ const WAYS_OUT = new Set(['Cancel', 'Close', 'Not now', 'Later', 'Set up later',
  * a habit, and none outlives its button.
  */
 const QUIET_ALLOWED = [
-    { file: 'src/components/MasteryGateModal.tsx', tag: 'variant="quiet" onClick={onSkip}>', label: 'Skip topic',
-      why: 'a failed result\'s footer holds up to four buttons; outlining two of them wraps it onto two rows, so it needs a cut first' },
-    { file: 'src/components/MasteryGateModal.tsx', tag: 'variant="quiet" onClick={onMarkAnyway}>', label: 'Mark done without the check',
-      why: 'the same four-button footer of a failed result' },
     { file: 'src/components/MasteryGateModal.tsx', tag: 'onClick={onSkip} disabled={submitting}', label: 'Skip topic',
       why: 'the question footer holds up to four buttons beside Previous and Next; it needs a cut first' },
     { file: 'src/components/MasteryGateModal.tsx', tag: 'onClick={onMarkAnyway} disabled={submitting}', label: 'Mark done without the check',
