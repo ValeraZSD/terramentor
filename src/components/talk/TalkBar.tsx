@@ -69,7 +69,8 @@ function MicButton() {
             variant={heard ? 'primary' : 'neutral'}
             label={label}
             onClick={() => switchMic(!on)}
-            className="relative !rounded-full"
+            round
+            className="relative"
             icon={on ? <>
                 {heard && <span ref={ring} className="pointer-events-none absolute inset-0 rounded-full bg-accent opacity-0" aria-hidden="true" />}
                 <Mic className="relative h-5 w-5" aria-hidden="true" />
