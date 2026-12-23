@@ -43,3 +43,40 @@ export function createPaintCoalescer(
         cancel,
     };
 }
+
+export interface DeltaBatcher {
+    push: (id: number, delta: string) => void;
+    /** Hand over what is waiting now (the turn ended). */
+    flush: () => void;
+    /** Drop what is waiting (unmount). */
+    cancel: () => void;
+}
+
+/** The same, for text kept per message and handed over in pieces to append:
+ *  what arrived within `ms` is applied in one go, and nothing is lost. */
+export function createDeltaBatcher(
+    apply: (id: number, text: string) => void,
+    ms: number,
+    timers: PaintTimers = browserTimers,
+): DeltaBatcher {
+    const waiting = new Map<number, string>();
+    let handle: unknown = null;
+    const stop = () => {
+        if (handle != null) { timers.clear(handle); handle = null; }
+    };
+    const flush = () => {
+        stop();
+        const pieces = [...waiting];
+        waiting.clear();
+        for (const [id, text] of pieces) apply(id, text);
+    };
+    return {
+        push(id, delta) {
+            if (!delta) return;
+            waiting.set(id, (waiting.get(id) ?? '') + delta);
+            if (handle == null) handle = timers.set(flush, ms);
+        },
+        flush,
+        cancel() { stop(); waiting.clear(); },
+    };
+}

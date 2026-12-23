@@ -1,10 +1,10 @@
 {
     "about": "Budgets for tools/perf-budget-gates.mjs. `measured` is the number the budget was set from, where and when. Bytes: about 15% above it; the release zips about 10%; times: about twice the slower CI runner, the phone screens 1.5 times (their time is mostly the emulated network, which does not vary). Raise a budget here, on purpose, with the reason in the commit.",
     "budgets": {
-        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 782000, "measured": { "value": 680114, "on": "vite build, 2026-12-10, with photo practice and photo kinds" } },
-        "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 2790000, "measured": { "value": 2427573, "on": "vite build, 2026-12-10, with photo practice and photo kinds" } },
-        "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 36000, "measured": { "value": 32348, "on": "vite build in CI (ubuntu-latest), 2026-12-21, colour tokens" } },
-        "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 224000, "measured": { "value": 201672, "on": "vite build in CI (ubuntu-latest), 2026-12-21, colour tokens" } },
+        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 383000, "measured": { "value": 333258, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
+        "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 1300000, "measured": { "value": 1130864, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
+        "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 29200, "measured": { "value": 25356, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
+        "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 201500, "measured": { "value": 175198, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
         "largestJsChunk": { "label": "Largest JavaScript chunk, raw", "unit": "bytes", "budget": 1730000, "measured": { "value": 1498958, "on": "vite build, 2026-11-19" } },
         "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 26600000, "measured": { "value": 23114110, "on": "vite build in CI (ubuntu-latest), 2026-12-10, twenty interface languages" } },
         "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 42700000, "measured": { "value": 37090335, "on": "vite build in CI (ubuntu-latest), 2026-12-10, twenty interface languages" } },
@@ -14,8 +14,8 @@
         "searchAfterWrite": { "label": "Library search after a write, 3,000 topics", "unit": "ms", "budget": 75, "measured": { "value": 36, "on": "CI windows-latest (the slower runner), 2026-12-15 (the code before: 340 ms on a desktop)" } },
         "firstScreenWelcome-desktop": { "label": "Welcome screen, desktop", "unit": "ms", "budget": 1500, "measured": { "value": 743, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
         "firstScreenHome-desktop": { "label": "Home screen, desktop", "unit": "ms", "budget": 1000, "measured": { "value": 471, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
-        "firstScreenWelcome-phone": { "label": "Welcome screen, phone on slow 4G", "unit": "ms", "budget": 7000, "measured": { "value": 4747, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
-        "firstScreenHome-phone": { "label": "Home screen, phone on slow 4G", "unit": "ms", "budget": 7000, "measured": { "value": 4700, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
+        "firstScreenWelcome-phone": { "label": "Welcome screen, phone on slow 4G", "unit": "ms", "budget": 5000, "measured": { "value": 3346, "on": "CI windows-latest (the slower runner), 2026-12-22, Markdown and KaTeX out of the first load" } },
+        "firstScreenHome-phone": { "label": "Home screen, phone on slow 4G", "unit": "ms", "budget": 5700, "measured": { "value": 3790, "on": "CI windows-latest (the slower runner), 2026-12-22, Markdown and KaTeX out of the first load" } },
         "package-win32-x64": { "label": "Windows package", "unit": "bytes", "budget": 153000000, "measured": { "value": 139029045, "on": "release workflow, nightly 1.6.0-nightly.20261118.2" } },
         "package-linux-x64": { "label": "Linux package", "unit": "bytes", "budget": 178000000, "measured": { "value": 161516934, "on": "release workflow, nightly 1.6.0-nightly.20261118.2" } },
         "package-darwin-arm64": { "label": "macOS package", "unit": "bytes", "budget": 156000000, "measured": { "value": 141631132, "on": "release workflow, nightly 1.6.0-nightly.20261118.2" } }

@@ -17,7 +17,7 @@ import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOf
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncKeptItem, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
-import type { LiveEvent, LiveHelpLevel, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
+import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
@@ -198,6 +198,14 @@ export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
 function noteEvidenceWrite(url: string, method?: string) {
     const m = method?.toUpperCase();
     if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
+}
+
+/** How far a quiz being written and checked is, in questions. */
+export interface QuizSteps {
+    written?: number;
+    verified?: number;
+    verifyTotal?: number;
+    replacing?: number;
 }
 
 /** What the server says after a study-clock flush (server/studyTime.js). */
@@ -1036,12 +1044,17 @@ export const api = {
 
     /** The screen teacher (Labs): its switch, whether a Gemini key is saved, the session running. */
     liveStatus: () => request<LiveStatus>('/live'),
+    liveHistory: () => request<LiveHistory>('/live/history'),
+    liveRecord: (id: number) => request<LiveRecord>(`/live/history/${id}/record`),
+    liveRecordPicture: (id: number, n: number) => `${BASE}/live/history/${id}/pictures/${n}`,
+    liveRecordDelete: (id: number) => request<{ deleted: boolean }>(`/live/history/${id}/record`, { method: 'DELETE' }),
     /** The windows the desktop helper could watch, and its pause key (the desktop app on Windows only). */
     liveWindows: () => request<{ windows: LiveWindow[]; key: string | null }>('/live/windows', { timeout: 15000 }),
-    /** Waits for the engine to be ready, so longer than a plain call. On `window` the desktop helper
+    /** Waits for the engine to be ready, so longer than a plain call. `record`: the page said a record is
+     *  kept; the server keeps one only when this and the setting agree. On `window` the desktop helper
      *  watches that window, with the strip beside it in the page's words (`labels`) and look. */
-    liveStart: (helpLevel: LiveHelpLevel, onWindow?: { window: string; labels: Record<string, string>; look: { theme: 'light' | 'dark'; accent: string; dir: 'ltr' | 'rtl' } }) =>
-        request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel, ...onWindow }), timeout: 45000 }),
+    liveStart: (helpLevel: LiveHelpLevel, record: boolean, onWindow?: { window: string; labels: Record<string, string>; look: { theme: 'light' | 'dark'; accent: string; dir: 'ltr' | 'rtl' } }) =>
+        request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel, record, ...onWindow }), timeout: 45000 }),
     /** Another window for a window session whose window was closed. */
     liveWindow: (id: string, window: string) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/window`, { method: 'POST', body: JSON.stringify({ window }), timeout: 15000 }),
     liveMute: (id: string, on: boolean, press?: string, seen?: number) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/mute`, { method: 'POST', body: JSON.stringify({ on, press, seen }) }),
@@ -1584,13 +1597,16 @@ export const api = {
         // Fires while the model server is loading the model (cold swap), before
         // the first token — lets the UI show a "warming up" state instead of a
         // dead-looking 0-char spinner. `waitedMs` is time elapsed since request.
-        // `detail` carries the verification pass's progress ({verified, verifyTotal}) —
-        // that pass runs AFTER the last token, so the character counter has stopped
-        // and without it the modal would sit on a frozen number for a minute.
-        onPhase?: (phase: string, waitedMs: number, detail?: { verified?: number; verifyTotal?: number }) => void,
+        // `detail` says how far the set is: `written` and `verified` of `verifyTotal`
+        // questions, and how many are being written in place of failed ones
+        // (`replacing`). An older server sends `verified` and `verifyTotal` only,
+        // and only once every question is written.
+        onPhase?: (phase: string, waitedMs: number, detail?: QuizSteps) => void,
         opts?: {
             /** Labels the background task "mastery check" in the dock. */
             masteryCheck?: boolean;
+            /** Join the generation already running, never start one: rejects with `code: 'not_writing'` when it is over. */
+            joinOnly?: boolean;
             /** Receives the background task id (for cancel / reattach). */
             onTask?: (taskId: string) => void;
         },
@@ -1598,7 +1614,7 @@ export const api = {
         const response = await apiFetch(`${SSE_BASE}/ai/quiz/stream`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ nodeId, questionCount, questionType, includeGhosts, masteryCheck: !!opts?.masteryCheck }),
+            body: JSON.stringify({ nodeId, questionCount, questionType, includeGhosts, masteryCheck: !!opts?.masteryCheck, joinOnly: !!opts?.joinOnly }),
             signal,
         });
 
@@ -1609,12 +1625,14 @@ export const api = {
         if (!response.ok) {
             let message = `Quiz generation failed (HTTP ${response.status})`;
             let raw: string | null = null;
+            let code: string | undefined;
             try {
                 const errData: any = await response.json();
                 message = serverText(errData) ?? message;
                 raw = errData?.rawResponse ?? errData?.raw_response ?? null;
+                code = errData?.code;
             } catch { /* body wasn't JSON — keep the status-based message */ }
-            throw Object.assign(new Error(message), { rawResponse: raw });
+            throw Object.assign(new Error(message), { rawResponse: raw, code });
         }
 
         const body = response.body;
@@ -1628,7 +1646,7 @@ export const api = {
             if (typeof json.progress === 'number') onProgress?.(json.progress);
             if (typeof json.thinking === 'number') onThinking?.(json.thinking);
             if (typeof json.phase === 'string') {
-                onPhase?.(json.phase, json.waitedMs ?? 0, { verified: json.verified, verifyTotal: json.verifyTotal });
+                onPhase?.(json.phase, json.waitedMs ?? 0, { verified: json.verified, verifyTotal: json.verifyTotal, written: json.written, replacing: json.replacing });
             }
             if (json.cancelled) {
                 // Explicit cancel (task dock ✕) — distinguishable from a failure.
@@ -1656,7 +1674,7 @@ export const api = {
      */
     /** The questions a mastery check asks — drawn server-side from every quiz row the node owns. */
     drawMasteryCheck: (nodeId: number) =>
-        request<{ size: number; bankSize: number; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
+        request<{ size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
 
     deleteQuiz: (quizId: number) => request<{ success: boolean }>(`/ai/quizzes/${quizId}`, { method: 'DELETE' }),
 

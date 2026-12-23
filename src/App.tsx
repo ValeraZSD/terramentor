@@ -12,7 +12,8 @@ import PasswordAgainDialog from './components/PasswordAgainDialog';
 import { ErrorBoundary, workspaceFallback } from './components/ErrorBoundary';
 import RouteChunk, { preloadRouteChunk } from './components/RouteChunk';
 import { preloadScheduleModal } from './components/ScheduleModalHost';
-import FeedView from './components/feed/FeedView';
+import { preloadOverlays } from './components/overlays';
+import FeedScreen from './components/feed/FeedScreen';
 import UpdatePrompt from './components/UpdatePrompt';
 import { useDesktop } from './hooks/useDesktop';
 import { useUpdateStatusRefresh } from './hooks/useUpdateStatusRefresh';
@@ -127,10 +128,13 @@ export default function App() {
     // background, so opening one for the first time draws it at once rather
     // than a blank page while its module arrives (it took 300 ms on loopback).
     // Not before: the first screen's own code goes first.
-    const inApp = authChecked && (!authEnabled || authenticated) && welcome === 'done';
+    const inApp = authChecked && (!authEnabled || authenticated)
+        && (welcome === 'done' || (welcome === 'needed' && arrivedByCourseLink()));
     useEffect(() => {
         if (!inApp) return;
         const preload = () => {
+            // Markdown, KaTeX and the cards: a first lesson finds them here.
+            void preloadOverlays();
             void preloadRouteChunk(k("Workspace"), importWorkspace);
             void preloadRouteChunk(k("Courses Grid"), importProjectsGrid);
             void preloadRouteChunk(k("Settings"), importSettings);
@@ -206,7 +210,7 @@ export default function App() {
                     <Routes location={shown}>
                         <Route path="/" element={
                             <ErrorBoundary componentName={k("Feed")}>
-                                <FeedView />
+                                <FeedScreen />
                             </ErrorBoundary>
                         } />
                         <Route path="/projects" element={

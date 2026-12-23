@@ -22,6 +22,11 @@
  *          nothing here hides behind an unnamed control. Optional reading that
  *          is genuinely long gets a NAME and an `Explain` from `ui/Disclosure`.
  *
+ * A control that does not fit beside its name goes under it and FILLS that
+ * line, whatever it is: a menu, a button, a switch of segments. At its own
+ * width it ended wherever its words did, and two rows in one card ended in two
+ * places (`ActionLine` is the same rule for buttons outside a row).
+ *
  * A control too wide to sit beside its name (the theme previews, a palette)
  * takes `block`, which puts it on its own line under the name and inside the
  * same row — so it is still one setting, not a card of its own.
@@ -93,7 +98,7 @@ const ROW_GAP = 16;
 /** A name needs at least this much of the row, or this much of a line, to read
  *  as a name and not as a ribbon of one-word lines. Whichever is smaller: on a
  *  narrow card the fraction binds, on a wide one the absolute does. */
-const NAME_MIN_FRACTION = 0.45;
+const NAME_MIN_FRACTION = 0.5;
 const NAME_MIN_REM = 12;
 /** A row with a `detail` paragraph reads it in the name's column, and a
  *  paragraph needs more of a narrow card than a name does: at 45% of a phone's
@@ -143,8 +148,8 @@ function useStacksWhenTight(enabled: boolean, fill = false, prose = false) {
         if (!enabled || !rowEl || !controlEl || rowEl.clientWidth === 0) return;
         const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
         const floor = Math.min(rowEl.clientWidth * (prose ? PROSE_MIN_FRACTION : NAME_MIN_FRACTION), NAME_MIN_REM * rem);
-        // Read at `max-content`: a `fill` control stacked under the name is as
-        // wide as the row, and that width would keep it stacked for good. The
+        // Read at `max-content`: a control stacked under the name is as wide
+        // as the row, and that width would keep it stacked for good. The
         // width is put back before anything paints, so nothing moves.
         const was = controlEl.style.width;
         controlEl.style.width = 'max-content';
@@ -158,14 +163,16 @@ function useStacksWhenTight(enabled: boolean, fill = false, prose = false) {
     useLayoutEffect(() => {
         const rowEl = row.current;
         if (!enabled || !rowEl) return;
-        measure();
         const ro = new ResizeObserver(measure);
         ro.observe(rowEl);
         if (control.current) ro.observe(control.current);
         return () => ro.disconnect();
-        // `stacked` because the control's wrapper is a different element in
-        // each position, and an observer left on the detached one never fires.
-    }, [enabled, measure, stacked]);
+    }, [enabled, measure]);
+
+    // And after every render: under the name the control's box is the row's
+    // width whatever is in it, so a language with a shorter word changes no
+    // size the observer watches, and the row would stay stacked for good.
+    useLayoutEffect(() => { measure(); });
 
     // Not measured while there is no control (a row whose button gives way to
     // what it opened), so the last answer is stale: it would put the stacked
@@ -184,11 +191,10 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
     control?: React.ReactNode;
     more?: React.ReactNode;
     block?: boolean;
-    /** Beside the name while it fits, like any control; once under it, the
-     *  line is the control's to fill (a `SegmentedControl block="narrow"`,
-     *  whose segments read as one choice across a phone). `block` instead put
-     *  such a switch under its name at EVERY width, a short track with the
-     *  right half of a desktop card empty beside it. */
+    /** The control is a `SegmentedControl block="narrow"`, which pads its
+     *  segments tighter once it fills its line: the row then asks for that
+     *  much more room before it brings the control back beside the name
+     *  (`FILL_RETURN_REM`). Every control fills the line under the name. */
     fill?: boolean;
     /** The control level with the name's first line instead of centred on the
      *  text: for a detail that opens (a disclosure), which would otherwise
@@ -202,7 +208,6 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
     // does not keep.
     const Name = htmlFor ? 'label' : 'span';
     const { row, control: controlRef, stacked } = useStacksWhenTight(!block && !!control, fill, !!detail);
-    const under = block || stacked;
     const hintId = useId();
     const name = (
         <Name
@@ -238,8 +243,12 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
                 The measurement reads the control at `max-content`: a stacked
                 control that fills its line would otherwise measure as the row
                 itself, and a row that stacked once would never come back. */}
-            <div ref={row} className={`flex ${alignTop ? 'items-start' : 'items-center'} justify-between gap-4 ${under ? 'mb-3' : ''}`}>
-                <div className="min-w-0 flex-1">
+            <div
+                ref={row}
+                data-setting-line=""
+                className={stacked ? 'flex flex-col gap-3' : `flex ${alignTop ? 'items-start' : 'items-center'} justify-between gap-4 ${block ? 'mb-3' : ''}`}
+            >
+                <div className={stacked ? 'min-w-0' : 'min-w-0 flex-1'}>
                     {name}
                     {hint && (
                         <p id={hintId} className={`mt-0.5 ${NOTE_TEXT}`}>{hint}</p>
@@ -250,22 +259,33 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
                         invalid markup the parser closes early. */}
                     {detail && <div className={`mt-0.5 ${NOTE_TEXT}`}>{detail}</div>}
                 </div>
-                {/* A flex row, so a `block="narrow"` switch beside the name
+                {/* ONE element in both places, moved by its classes: a phone
+                    turned on its side mid-edit must not take the field, its
+                    focus and what was typed in it away and draw a new one.
+                    Beside the name, a flex row, so a `block="narrow"` switch
                     knows it SHARES its line and keeps its own width: in a plain
                     block it filled that box with equal segments, and the
-                    longest label ("No clock") broke onto two lines. */}
-                {!under && control && <div ref={controlRef} className="flex shrink-0">{control}</div>}
+                    longest label ("No clock") broke onto two lines.
+                    Stacked, the control fills its line, all but an on/off
+                    switch, which stays at the end where every other one is. A
+                    column, so what is in it is stretched; a plain segmented
+                    control's segments share the track, or the track would end
+                    in an empty stretch of grey. The measurement reads it at
+                    `max-content`, so filling the line never keeps it stacked. */}
+                {!block && control && (
+                    <div
+                        ref={controlRef}
+                        data-under-name={stacked ? '' : undefined}
+                        className={stacked ? 'flex max-w-full flex-col [&>[role=radiogroup]>*]:flex-1 [&>[role=switch]]:self-end' : 'flex shrink-0'}
+                    >
+                        {control}
+                    </div>
+                )}
             </div>
-            {/* Stacked, the control keeps its OWN width rather than stretching,
-                unless the row says `fill`; either way the measurement reads it
-                at `max-content`, so filling the line never keeps it stacked.
-                A `block` row is never measured, so its control is given the
+            {/* A `block` row is never measured, so its control is given the
                 full row: the theme cards and the size slider are laid out
                 across it, and a shrink-to-fit box left both a third wide. */}
-            {under && control && (block
-                ? <div>{control}</div>
-                : <div ref={controlRef} className={fill ? '' : 'w-max max-w-full'}>{control}</div>
-            )}
+            {block && control && <div>{control}</div>}
             {more && <div className="mt-3">{more}</div>}
         </div>
         </SettingHintContext.Provider>

@@ -268,11 +268,14 @@ const SCHEDULE_FIELDS = ['next_review', 'last_reviewed', 'stability', 'stability
  * takes the card out of its queue), 'unpark', 'set' (schedule fields written
  * with no rating), 'undo' (a rating taken back; `reviewUuid` names it).
  * `schedule` is the fields as written; only schedule fields are kept.
+ * `uncounted` names the reviews given in this app to a card whose `review_count` was
+ * set to none, as when it is started over: kept in the schedule beside that count.
  */
-export function logScheduleEvent(cardId, kind, { schedule = null, reviewUuid = null } = {}) {
+export function logScheduleEvent(cardId, kind, { schedule = null, reviewUuid = null, uncounted = [] } = {}) {
     const fields = schedule
         ? Object.fromEntries(SCHEDULE_FIELDS.filter(k => schedule[k] !== undefined).map(k => [k, schedule[k]]))
         : null;
+    if (fields && uncounted.length) fields.uncounted = uncounted;
     prep(`INSERT INTO schedule_events (card_id, kind, schedule, review_uuid, created_at) VALUES (?, ?, ?, ?, ${NOW_ISO})`)
         .run(cardId, kind, fields ? JSON.stringify(fields) : null, reviewUuid);
 }

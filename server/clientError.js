@@ -248,16 +248,16 @@ export function learnerError(key, params) {
 // log (and in the task dock's failure record, which is built for bug reports).
 /** @type {Record<number, string>} */
 const AI_ANSWERED = {
-    401: k("The AI model's endpoint answered {{status}}. Check the API key in Settings → AI & Models. (ref {{ref}})"),
-    403: k("The AI model's endpoint answered {{status}}. Check the API key in Settings → AI & Models. (ref {{ref}})"),
-    404: k("The AI model's endpoint answered {{status}}. Check the model name in Settings → AI & Models. (ref {{ref}})"),
-    429: k("The AI model's endpoint answered {{status}}. It is limiting requests; try again in a moment. (ref {{ref}})"),
+    401: k("The AI model did not answer (error {{status}}). Check the API key in Settings → AI & Models. (ref {{ref}})"),
+    403: k("The AI model did not answer (error {{status}}). Check the API key in Settings → AI & Models. (ref {{ref}})"),
+    404: k("The AI model did not answer (error {{status}}). Check the model name in Settings → AI & Models. (ref {{ref}})"),
+    429: k("The AI model did not answer (error {{status}}). Its provider is limiting requests; try again in a moment. (ref {{ref}})"),
 };
 // Whatever the status (a 403, 429 or 400 by provider): a limit the learner set
 // is spent, so neither "check the key" nor "try again in a moment" helps.
-const AI_LIMIT = k("The AI model's endpoint answered {{status}}: a spending limit set at the provider is used up. Raise the limit on the provider's site to go on. (ref {{ref}})");
-const AI_FAILED = k("The AI model's endpoint answered {{status}}. The endpoint itself failed; try again, or pick another model. (ref {{ref}})");
-const AI_OTHER = k("The AI model's endpoint answered {{status}}. (ref {{ref}})");
+const AI_LIMIT = k("The AI model did not answer (error {{status}}): a spending limit set at the provider is used up. Raise the limit on the provider's site to go on. (ref {{ref}})");
+const AI_FAILED = k("The AI model failed on its side (error {{status}}). Try again, or pick another model. (ref {{ref}})");
+const AI_OTHER = k("The AI model did not answer (error {{status}}). (ref {{ref}})");
 
 /**
  * A model endpoint's refusal (tagged by ai.js), said without its address or body.

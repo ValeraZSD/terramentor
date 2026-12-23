@@ -49,6 +49,7 @@ const bundle = (await esbuild.build({
         contents: `
             import { useStore } from './src/store';
             import AssistantDrawer from './src/components/AssistantDrawer';
+            import * as overlays from './src/components/overlays';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, props) => {
@@ -56,7 +57,13 @@ const bundle = (await esbuild.build({
                 act(() => root.render(createElement(MemoryRouter, null, createElement(AssistantDrawer, props))));
                 return root;
             };
-            window.__gate = { useStore, mount, act };`,
+            const mountOverlay = (el, name, props) => {
+                const root = createRoot(el);
+                const draw = (p) => act(() => root.render(createElement(MemoryRouter, null, createElement(overlays[name], p))));
+                draw(props);
+                return { draw, close: () => act(() => root.unmount()) };
+            };
+            window.__gate = { useStore, mount, mountOverlay, act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -88,7 +95,7 @@ function page({ tasks = [] } = {}) {
     const requests = [];
     w.fetch = (url, init = {}) => new Promise((ok, no) => { requests.push({ url: String(url), method: init.method || 'GET', body: init.body, ok, no, answered: false }); });
     w.eval(bundle);
-    const { useStore, mount, act } = w.__gate;
+    const { useStore, mount, mountOverlay, act } = w.__gate;
     useStore.setState({ aiTasks: tasks, themeChoice: 'light', theme: 'light', _navigate: () => { } });
     const el = w.document.getElementById('root');
     const resizes = [];
@@ -148,6 +155,7 @@ function page({ tasks = [] } = {}) {
                 await settle();
             });
         },
+        mountOverlay: (name, props) => mountOverlay(el, name, props),
         text: () => w.document.body.textContent,
         themeWrites: () => requests.filter(q => /\/settings\/theme$/.test(q.url) && q.method === 'PUT').length,
         close: () => { if (r) act(() => r.unmount()); w.close(); },
@@ -234,6 +242,98 @@ async function droppedTurn(p, question, taskId) {
     check('followed turn: its change is applied', p.useStore.getState().themeChoice === 'dark', `theme is ${p.useStore.getState().themeChoice}`);
     check('…once, though the history reload swapped the row for the stored one', p.themeWrites() === 1, `${p.themeWrites()} writes`);
     check('…and offers Undo', !!p.button(/^Undo/));
+    p.close();
+}
+{
+    // A followed turn whose socket drops is followed again after a pause, though nothing
+    // about the task changed meanwhile, and a server that stays away is asked four times
+    // in all (the first follow and MAX_REATTACH more).
+    const p = page({ tasks: [{ id: 't5', kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+    const follows = () => p.requests.filter(q => /\/tasks\/t5\/stream$/.test(q.url)).length;
+    const history = async () => { while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark')]))) { /* every reload */ } };
+    const followed = async (n) => { for (const t = Date.now(); follows() < n && Date.now() - t < 7000;) { await p.act(async () => { await new Promise(r => setTimeout(r, 100)); }); await history(); } return follows() >= n; };
+    const drop = async () => { const s = p.stream(); await p.answer(/\/tasks\/t5\/stream$/, s.response); await s.frame({ chunk: 'Switching' }); await s.close(); await history(); };
+    await history();
+    check('dropped follow: the running turn was followed', await followed(1), `${follows()} requests`);
+    await drop();
+    check('dropped follow: followed again with no change to the task', await followed(2), `${follows()} requests`);
+    if (follows() === 2) {
+        await drop(); await followed(3); await drop(); await followed(4); await drop();
+        await p.act(async () => { await new Promise(r => setTimeout(r, 6500)); });
+        await history();
+        check('…and no more than MAX_REATTACH times', follows() === 4, `${follows()} requests`);
+    }
+    p.close();
+}
+{
+    // The turn fails while the panel waits to follow it again: the failure is raised, not
+    // passed over because its id was still held.
+    const p = page({ tasks: [{ id: 't6', kind: 'today_chat', status: 'running', createdAt: '2026-11-20T10:00:00Z', meta: { conversationId: 7, message: 'make it dark' } }] });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+    const history = async (rows) => { while (await p.answer(/\/ai\/conversations\/7\/messages$/, json(rows))) { /* every reload */ } };
+    await history([msg(41, 'user', 'make it dark')]);
+    const s = p.stream();
+    await p.answer(/\/tasks\/t6\/stream$/, s.response);
+    await s.close();
+    await history([msg(41, 'user', 'make it dark')]);
+    await p.act(async () => { p.useStore.setState({ aiTasks: [{ id: 't6', kind: 'today_chat', status: 'error', error: 'It broke.', createdAt: '2026-11-20T10:00:00Z', meta: { conversationId: 7, message: 'make it dark' } }] }); await settle(); });
+    await history([]);
+    for (const t = Date.now(); !p.button(/^Try again/) && Date.now() - t < 5000;) { await p.act(async () => { await new Promise(r => setTimeout(r, 100)); }); await history([]); }
+    check('dropped follow, then the turn failed: the question is back with Try again', !!p.button(/^Try again/) && p.text().includes('make it dark'), p.text().slice(-200));
+    p.close();
+}
+/** A running turn `id` in conversation 7, with two other conversations to open. */
+function threeConversations(id) {
+    const list = [conv(7, 'Colours'), conv(9, 'Waves'), conv(11, 'Optics')];
+    const p = page({ tasks: [{ id, kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
+    const go = async (name) => { await p.fire(p.button(/^Conversations$/), 'click'); await p.answer(/\/ai\/conversations$/, json(list)); await p.fire(p.button(name), 'click'); };
+    const history = async () => {
+        for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark')]))
+            || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'user', 'hello'), msg(52, 'assistant', 'Hi.')]))
+            || await p.answer(/\/ai\/conversations\/11\/messages$/, json([msg(61, 'user', 'hey'), msg(62, 'assistant', 'A lens bends light.')]));
+    };
+    const follows = () => p.requests.filter(q => q.url.endsWith(`/tasks/${id}/stream`)).length;
+    return { p, list, go, history, follows };
+}
+{
+    // Another conversation opened while the running one was being read: the turn is
+    // followed when the reader comes back to it.
+    const { p, list, go, history, follows } = threeConversations('t7');
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json(list));
+    await go(/Waves/);
+    await history();
+    check('left before its history came: not followed over another conversation', follows() === 0, `${follows()} requests`);
+    await go(/Optics/);
+    await history();
+    check('…nor does a third conversation give way to it', follows() === 0 && p.text().includes('A lens bends light.'), `${follows()} requests; ${p.text().slice(-120)}`);
+    await go(/Colours/);
+    await history();
+    check('…and followed on coming back', follows() === 1, `${follows()} requests`);
+    p.close();
+}
+{
+    // The stream drops, and the reader opens another conversation in the pause before the
+    // turn is followed again. A turn of its own: one left earlier would stay left anyway.
+    const { p, list, go, history, follows } = threeConversations('t8');
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json(list));
+    await history();
+    const s = p.stream();
+    await p.answer(/\/tasks\/t8\/stream$/, s.response);
+    await s.close();
+    await history();
+    await go(/Optics/);
+    await history();
+    await p.act(async () => { await new Promise(r => setTimeout(r, 1900)); });
+    await history();
+    check('left in the pause after a drop: the conversation chosen stays', follows() === 1 && p.text().includes('A lens bends light.'), `${follows()} requests; ${p.text().slice(-120)}`);
+    await go(/Colours/);
+    await history();
+    check('…and the turn is followed on coming back', follows() === 2, `${follows()} requests`);
     p.close();
 }
 {
@@ -604,6 +704,103 @@ section('a message sent while the computer cannot be reached goes back to the bo
     const send = p.button(/^Send$/);
     check('…Send is greyed while the computer is away', !!send && send.disabled, send ? 'enabled' : 'no Send button');
     p.close();
+}
+
+section('reasoning still waiting to be drawn when the turn ends is kept');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Vectors')]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([]));
+    await p.type('what is a vector?');
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: 't50' });
+    await s.frame({ thinkingChunk: 'It has a size ' });
+    await s.frame({ thinkingChunk: 'and a direction.' });
+    await s.frame({ chunk: 'An arrow.' });
+    await s.frame({ done: true, assistantMessageId: 91, content: 'An arrow.' });
+    const header = p.button(/^Thinking/);
+    check('the finished answer has its reasoning', !!header, p.text().slice(-300));
+    if (header && !p.text().includes('It has a size and a direction.')) await p.fire(header, 'click');
+    check('…the whole of it', p.text().includes('It has a size and a direction.'), p.text().slice(-300));
+    p.close();
+}
+
+/** Holds what a panel waits for: its code is handed over once the faces are here. */
+function heldFonts(p) {
+    let release;
+    const held = new Promise(r => { release = r; });
+    Object.defineProperty(p.w.document, 'fonts', { value: { load: () => held }, configurable: true });
+    return async () => { await p.act(async () => { release([]); await settle(); }); };
+}
+if (!BASE) {
+    section('the assistant over a page, opened before its code is here');
+    const p = page();
+    const arrive = heldFonts(p);
+    const opener = p.w.document.createElement('button');
+    p.w.document.body.appendChild(opener);
+    opener.focus();
+    let closed = 0;
+    const props = { open: true, onClose: () => { closed++; }, docked: false, width: 420, onResize: () => { } };
+    const o = p.mountOverlay('AssistantDrawer', props);
+    await p.act(async () => { await settle(); });
+    const dialog = () => p.w.document.querySelector('[role="dialog"]');
+    check('its place is a dialog that waits', !!dialog()?.querySelector('[aria-busy="true"]') && !p.w.document.querySelector('textarea'));
+    check('…with focus in it', !!dialog()?.contains(p.w.document.activeElement));
+    // The panel's own header, less its buttons: the name does not move when they come.
+    const name = () => { const h = p.w.document.querySelector('aside header h2'); return h && [h.className, h.parentElement.className, h.parentElement.children.length, h.parentElement.previousElementSibling?.outerHTML.replace(/tm-cull-[a-z0-9_]+/g, '')].join('|'); };
+    const waiting = name();
+    await p.act(async () => { p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); });
+    check('…and Escape closes it', closed === 1, `${closed} times`);
+    await arrive();
+    check('its code arrives: the panel is there', !!p.w.document.querySelector('textarea') && !p.w.document.querySelector('aside[aria-busy="true"]'));
+    check('…with focus still in it', !!dialog()?.contains(p.w.document.activeElement));
+    check('…under the same mark and name, in the same place', !!waiting && waiting === name(), `${waiting}\n${name()}`);
+    o.draw({ ...props, open: false });
+    await p.act(async () => { await settle(); });
+    check('closed, focus is back on the button that opened it', p.w.document.activeElement === opener, p.w.document.activeElement?.outerHTML.slice(0, 80));
+    o.close(); p.close();
+}
+if (!BASE) {
+    section('a dialog pressed before its code is here says so and can be taken back');
+    const p = page();
+    const arrive = heldFonts(p);
+    let closed = 0;
+    const o = p.mountOverlay('AnkiImportModal', { open: true, onClose: () => { closed++; }, onImported: () => { } });
+    await p.act(async () => { await settle(); });
+    const dialog = p.w.document.querySelector('[role="dialog"]');
+    const beside = () => dialog?.querySelector('[aria-hidden="true"]').click();
+    beside();
+    check('a second press on what opened it does not take it back', closed === 0, `${closed} times`);
+    await p.act(async () => { await new Promise(r => setTimeout(r, 1100)); });
+    beside();
+    check('a press beside it later does', closed === 1, `${closed} times`);
+    closed = 0;
+    check('it says it is loading, with focus in it', /Loading/.test(dialog?.textContent ?? '') && !!dialog?.contains(p.w.document.activeElement));
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); });
+    check('…and Escape takes the press back', closed === 1, `${closed} times`);
+    o.close();
+    await arrive();
+    p.close();
+}
+if (!BASE) {
+    section('a selection made before Explain is here is not lost');
+    const p = page();
+    const arrive = heldFonts(p);
+    const o = p.mountOverlay('SelectionExplain', {});
+    const text = p.w.document.createElement('p');
+    text.textContent = 'A wave carries energy.';
+    p.w.document.body.appendChild(text);
+    const range = p.w.document.createRange();
+    range.selectNodeContents(text);
+    p.w.document.getSelection().addRange(range);
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('selectionchange')); await settle(); });
+    let heard = 0;
+    p.w.document.addEventListener('selectionchange', () => { heard++; });
+    await arrive();
+    check('its code arrives: it hears of the selection already made', heard === 1, `${heard} times`);
+    o.close(); p.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

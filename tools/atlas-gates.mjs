@@ -2066,8 +2066,8 @@ if (framing) {
     check('the page reserves the dock only on a phone', pagePad.trim() === 'narrow ?', pagePad);
     check('the reserve is the dock and the gap under it, nothing while it is hidden',
         viewSrc.includes("const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';"));
-    check('full screen reserves only the safe area',
-        /style=\{fullscreen \? \{ paddingBottom: 'var\(--safe-bottom\)' \}/.test(viewSrc));
+    check('full screen reserves only the safe area, and a docked assistant\'s strip',
+        /style=\{fullscreen \? \{ paddingBottom: 'var\(--safe-bottom\)', insetInlineEnd: 'var\(--assistant-w, 0px\)' \}/.test(viewSrc));
     check('the map strip stands on the dock wherever the map reaches the bottom',
         /clearDock=\{fullscreen \|\| !narrow\}/.test(viewSrc)
         && /clearDock \? \{ bottom: 'calc\(0\.75rem \+ var\(--task-dock-h, 0px\)\)' \}/.test(readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8')));
