@@ -124,10 +124,14 @@ function buildSchema18(path, { notes, decks, notetypes }) {
             mod integer, usn integer, type integer, queue integer, due integer, ivl integer,
             factor integer, reps integer, lapses integer, left integer, odue integer,
             odid integer, flags integer, data text);
-        CREATE TABLE notetypes (id integer primary key, name text, mtime_secs integer, usn integer, config blob);
-        CREATE TABLE fields (ntid integer, ord integer, name text, config blob);
-        CREATE TABLE decks (id integer primary key, name text, mtime_secs integer, usn integer, common blob, kind blob);
-        CREATE TABLE templates (ntid integer, ord integer, name text, mtime_secs integer, usn integer, config blob);
+        CREATE TABLE notetypes (id integer primary key, name text COLLATE nocase, mtime_secs integer, usn integer, config blob);
+        CREATE TABLE fields (ntid integer, ord integer, name text COLLATE nocase, config blob, PRIMARY KEY (ntid, ord)) without rowid;
+        CREATE TABLE decks (id integer primary key, name text COLLATE nocase, mtime_secs integer, usn integer, common blob, kind blob);
+        CREATE TABLE templates (ntid integer, ord integer, name text COLLATE nocase, mtime_secs integer, usn integer, config blob, PRIMARY KEY (ntid, ord)) without rowid;
+        CREATE UNIQUE INDEX idx_fields_name_ntid ON fields (name, ntid);
+        CREATE UNIQUE INDEX idx_templates_name_ntid ON templates (name, ntid);
+        CREATE UNIQUE INDEX idx_notetypes_name ON notetypes (name);
+        CREATE UNIQUE INDEX idx_decks_name ON decks (name);
     `);
     // `models` deliberately left empty, exactly as a real schema-18 export does.
     c.prepare("INSERT INTO col (id, ver, models, decks, conf, dconf, tags) VALUES (1, 18, '', '', '{}', '{}', '{}')").run();
@@ -159,6 +163,11 @@ function buildSchema18(path, { notes, decks, notetypes }) {
                 card.ivl ?? 0, card.factor ?? 0, card.reps ?? 0, card.lapses ?? 0);
         }
     }
+    // Names are declared in Anki's own ordering, `unicase`, which no other SQLite
+    // knows: written last, because nothing can be inserted once it is there.
+    c.unsafeMode(true);
+    c.pragma('writable_schema = ON');
+    c.exec("UPDATE sqlite_master SET sql = replace(sql, 'COLLATE nocase', 'COLLATE unicase')");
     c.close();
 }
 

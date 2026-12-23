@@ -69,8 +69,36 @@ export function assertPlainCollection(handle) {
     }
 }
 
+/**
+ * Anki declares its names `COLLATE unicase`, an ordering only Anki has, and
+ * SQLite refuses every query on a table whose key index needs one it does not
+ * know. better-sqlite3 cannot add an ordering, so the file (our own temporary
+ * copy) has it declared as SQLite's `nocase` instead. Nothing here reads by name
+ * order. Called after `assertPlainCollection`: only tables and indexes are left.
+ */
+function declareKnownCollation(path) {
+    const handle = new Database(path, { fileMustExist: true });
+    try {
+        handle.pragma('trusted_schema = OFF');
+        handle.unsafeMode(true);   // writable_schema is refused without it
+        handle.pragma('writable_schema = ON');
+        handle.exec("UPDATE sqlite_master SET sql = replace(sql, 'COLLATE unicase', 'COLLATE nocase') WHERE type IN ('table', 'index')");
+    } finally {
+        handle.close();
+    }
+}
+
 /** Open a collection file for reading, with nothing in it trusted. */
 export function openCollection(path) {
+    const handle = openPlain(path);
+    const foreign = handle.prepare("SELECT 1 FROM sqlite_master WHERE sql LIKE '%COLLATE unicase%' LIMIT 1").get();
+    if (!foreign) return handle;
+    handle.close();
+    declareKnownCollation(path);
+    return openPlain(path);
+}
+
+function openPlain(path) {
     const handle = new Database(path, { readonly: true, fileMustExist: true });
     try {
         // Defensive mode is better-sqlite3's default; said here so it stays so.
