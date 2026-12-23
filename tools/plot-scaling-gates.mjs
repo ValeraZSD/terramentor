@@ -348,6 +348,8 @@ section('plot — the points a graph is read for are computed, not read off the 
     // outside the panel's scroller, and the desktop page grew a scroll of its own.
     check('…nor in Settings\' sample graph, which is a thumbnail',
         /thumbnail: true/.test(read('../src/components/settings/VisualKindsPanel.tsx')));
+    // Its stage does not scroll, so the 260px floor cut the graph in a narrow card.
+    check('a thumbnail graph is drawn to fit a card under 260px', /Math\.max\(ctx\.thumbnail \? 200 : 260,/.test(plotSrc));
     const layerSrc = read('../src/components/visuals/plotKeyPointLayer.ts');
     // The dots are hidden by page CSS, which a saved PNG loses (svgFrames.cloneForFile).
     check('the key-point layer is marked screen-only, so an export leaves it out', /layer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
