@@ -112,22 +112,26 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     label={t("Screen teacher")}
                     hint={<span id={hintId}>{t("Share one window and a teacher on Gemini Live talks you through it, marking the copy of the window shown in Terramentor.")}</span>}
                     control={<Switch checked={on} disabled={!snapshot?.ok} onChange={(next) => { if (next) setAsking(true); else void write(false); }} label={t("Screen teacher")} describedBy={hintId} />}
-                    more={on ? (
-                        <ActionLine>
-                            <Button size="sm" variant="neutral" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/teacher')}>{t("Open the screen teacher")}</Button>
-                        </ActionLine>
+                    more={on || failed ? (
+                        <div className="space-y-3">
+                            {failed && <p role="alert" className="text-sm text-danger">{t("That was not saved. Try again.")}</p>}
+                            {on && (
+                                <ActionLine>
+                                    <Button size="sm" variant="neutral" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/teacher')}>{t("Open the screen teacher")}</Button>
+                                </ActionLine>
+                            )}
+                        </div>
                     ) : null}
                 />
-                {failed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
                 {on && (
                     <SettingRow
                         id={settingTargetId('labs-screen-teacher-record')}
                         label={t("Keep a record of each session")}
                         hint={<span id={recordHintId}>{t("Keeps what was said, the marks, and the window as the teacher saw it at each reply, on this computer only. Open or delete each record under Past sessions.")}</span>}
                         control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
+                        more={recordFailed ? <p role="alert" className="text-sm text-danger">{t("That was not saved. Try again.")}</p> : null}
                     />
                 )}
-                {recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
                 {past.sessions.length > 0 && (
                     <div className="px-4 py-3">
                         <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />
