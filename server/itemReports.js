@@ -1205,7 +1205,7 @@ export function parkedByReport(card) {
  * owner deletes after that stays deleted, whatever becomes of the report.
  */
 export function takenByReport(cardId) {
-    const photo = stmt('SELECT photo_uuid FROM flashcards WHERE id = ?').pluck().get(cardId);
+    const photo = stmt('SELECT photo_uuid FROM flashcards WHERE id = ? /* with deleted */').pluck().get(cardId);
     const took = (ref) => !!safeParse(activeFor(ref)?.undo, {})?.card;
     return took(`card:${cardId}`) || (!!photo && took(`photo:${photo}`));
 }

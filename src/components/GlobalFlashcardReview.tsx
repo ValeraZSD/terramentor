@@ -358,7 +358,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      */
     const cardOnScreen = !!currentCard && !loading && loadError === null && !sessionComplete && !waiting;
     /** Finished, not paused: the last rating can still be taken back. */
-    const undoFromComplete = sessionComplete && queue.isComplete && !endedEarly && queue.canGoBack;
+    const undoFromComplete = sessionComplete && queue.isComplete && queue.canGoBack;
     // Each card on its own course's target: a mixed session holds several.
     const retention = useProjectRetention(currentCard?.project_id ?? projectId);
     const cardMedia = parseCardMedia(currentCard?.media);
@@ -484,6 +484,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             // step on the stack and the screen still describing the truth.
             undoSteps.current.pop();
             queue.back();
+            // End session on a reported last card finishes the queue: undone, it goes on.
+            setEndedEarly(false);
         } catch (e: any) {
             const stays = whyRatingStays(e);
             if (stays) {
@@ -642,7 +644,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
     if (sessionComplete) {
         const totalReviewed = answers.length;
-        const reported = flagged.filter(i => holds(reports[flashcardRef(cards[i]) ?? '']));
+        const reportedAt = (i: number) => holds(reports[flashcardRef(cards[i]) ?? '']);
+        const reported = flagged.filter(reportedAt);
         const answered = answeredCards(answers, [...removed, ...passed, ...reported]);
         const tiles = RATING_ORDER.map(rating => ({ rating, count: cardsRated(answered, rating).length })).filter(tile => tile.count > 0);
         // Three states reached this screen and only two messages existed, so
@@ -652,8 +655,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // also offered no way back in, because the resume button was gated on
         // having reviewed something - so a mis-tapped End session read as an
         // empty deck and stranded you on Done.
-        // A reported card is not due; one moved past or deleted is in `reviewedCount` already.
-        const remaining = cards.length - queue.reviewedCount - reported.filter(i => !passed.includes(i) && !removed.includes(i)).length;
+        // A reported card is not due, wherever it was reported.
+        const remaining = cards.filter((_, i) => !queue.isReviewed(i) && !reportedAt(i)).length;
         const stoppedShort = cards.length > 0 && endedEarly && !queue.isComplete && remaining > 0;
         // Cards finished, not buttons pressed. With a (re)learning ladder one
         // card can take three or four answers, and "you reviewed 92 flashcards"

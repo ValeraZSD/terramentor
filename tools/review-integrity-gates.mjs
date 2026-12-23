@@ -632,6 +632,7 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
     check('…and due again', text(doc.body).includes('2 cards still due'), text(doc.body).slice(0, 160));
     // Reported anew from the finish screen, it is a card reported after its answer: it stays.
     await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    check('…and is not called due', text(doc.body).includes('1 card still due'), text(doc.body).slice(0, 160));
     check('a card whose report was undone, reported again from the list, keeps its place there', answersOn(doc).Again === 1, JSON.stringify(answersOn(doc)));
     await act(async () => { useItemReports.getState().setReport(ref, null); });
     m.unmount();
@@ -667,6 +668,13 @@ for (const way of ['Skip', 'End session']) {
     await click(button(doc.body, way));
     const counts = answersOn(doc);
     check(`a card rated, then reported and left with ${way}, is out of the counts`, round && JSON.stringify(counts) === '{"Easy":1}' && text(doc.body).includes('You reviewed 1 flashcard'), `${round} ${JSON.stringify(counts)} ${text(doc.body).slice(0, 120)}`);
+    if (way === 'End session') {
+        // It was the last card: the session is complete, and what came before it still undoes.
+        await key('z');
+        check('End session on a reported last card: Undo goes back to it', text(doc.body).includes('Question 1') && !text(doc.body).includes('Session complete'), text(doc.body).slice(0, 120));
+        await key('z');
+        check('…and then to the rating before it', text(doc.body).includes('Question 2'), text(doc.body).slice(0, 120));
+    }
     await act(async () => { useItemReports.getState().setReport(ref, null); });
     m.unmount();
     desktop = false;

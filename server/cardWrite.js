@@ -36,7 +36,11 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
         stability, stability_fast, fsrs_difficulty, state, lapses, learning_steps, review_count, rating, undo_review, undo_of } = body;
     // The row as it was: the review log needs the pre-update state.
     const before = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(id);
-    if (!before) return cardGone(id);
+    if (!before) {
+        // Only a rating or its undo is told about the report: an edit has nothing to undo.
+        const rates = rating !== undefined || !!undo_review || undo_of !== undefined || writesSchedule(body);
+        return rates ? cardGone(id) : { status: 404, json: keyed('Flashcard not found') };
+    }
     // The two traces are one memory state: a fast trace written beside a slow
     // one from another review would describe neither. The scheduler and the
     // undo snapshot always send both.

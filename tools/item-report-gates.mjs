@@ -567,6 +567,8 @@ ok('a model-written card is deleted, its rating out of the observation (2/3)', r
 // is told "reported" and kept, never "deleted" and let go.
 const undoTaken = await call('PUT', `/api/ai/flashcards/${C[4]}`, { undo_review: true });
 ok('an undo of its rating is refused as reported, not as deleted', undoTaken.status === 409 && undoTaken.json?.conflict === 'reported', JSON.stringify([undoTaken.status, undoTaken.json]));
+const editTaken = await call('PUT', `/api/ai/flashcards/${C[4]}`, { front: '3 + 5', back: '8' });
+ok('an edit of it is told the card is gone, not to undo or edit', editTaken.status === 404, JSON.stringify([editTaken.status, editTaken.json]));
 await undo(rc5.json.report.id);
 ok('Undo restores the card, its review log and the observation', !!db.prepare('SELECT 1 FROM live_flashcards WHERE id = ?').get(C[4])
     && db.prepare('SELECT COUNT(*) AS n FROM review_log WHERE card_id = ?').get(C[4]).n === 1 && same(cardRow(), cardRowBefore));
