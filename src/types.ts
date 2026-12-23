@@ -1222,6 +1222,13 @@ export interface FeedRecallCard extends FeedCardCommon {
     question: QuizQuestion;
 }
 
+/** A question missed in the feed, asked once more in other words (server/reask.js). */
+export interface FeedReaskCard extends FeedCardCommon {
+    kind: 'reask';
+    feedItemId: number;
+    question: QuizQuestion;
+}
+
 export interface FeedCheckpointCard extends FeedCardCommon {
     kind: 'checkpoint';
     feedCorrect: number;
@@ -1560,6 +1567,7 @@ export type FeedCard =
     | FeedQuestionCard
     | FeedFlashcardCard
     | FeedRecallCard
+    | FeedReaskCard
     | FeedCheckpointCard
     | FeedPracticeCard
     | FeedRevisitCard
