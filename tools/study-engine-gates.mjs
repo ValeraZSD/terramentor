@@ -133,7 +133,7 @@ const checkOf = (topic, right, n = topic.questions.length) => {
     return {
         attemptId, nodeId: topic.id, score: right, total: n, questions: qs.map(q => q.question),
         asked: qs.map((q, index) => ({ quizId: topic.quiz, index, uuid: q.uuid, stem: q.question, correct: index < right })),
-        review: qs.map((q, index) => ({ question: q, userAnswer: index < right ? q.correct_answer : q.options[1], correct: index < right })),
+        review: qs.map((q, index) => ({ question: q, answer: index < right ? q.correct_answer : q.options[1], correct: index < right })),
     };
 };
 
@@ -312,6 +312,8 @@ section('3. the file');
 
 // ============================================================================
 section('4. the same replies');
+/** The checks and quizzes of a course that came with the copy, each with its questions and answers. */
+const sittingsOf = (course) => db.prepare('SELECT evidence_id AS id, uuid FROM sitting_reviews WHERE evidence_id IN (SELECT id FROM mastery_evidence WHERE node_id IN (SELECT id FROM live_nodes WHERE project_id = ?))').all(course).filter(r => downloaded.includes(r.uuid)).map(r => r.id);
 /** Every read of the phone about these courses, and those about no course. */
 function reads(courses) {
     const out = ['/api/settings', '/api/projects', '/api/feed?limit=15', '/api/feed?limit=50', '/api/feed/header', '/api/flashcards/due', '/api/paper/capability', '/api/today/activity', '/api/schedule/overview'];
@@ -332,6 +334,7 @@ function reads(courses) {
             if (kind === 'practice') out.push(`/api/paper/${item}/solution`);
         }
         for (const { id: report } of db.prepare('SELECT id, uuid FROM item_reports WHERE project_id = ?').all(id).filter(r => downloaded.includes(r.uuid))) out.push(`/api/item-reports/${report}`);
+        out.push(...sittingsOf(id).map(sitting => `/api/today/sittings/${sitting}`));
     }
     return out;
 }
@@ -366,6 +369,8 @@ async function compare(phone, what, { courses = [sampleId, studied.id, other.id]
     check(`${what}: ${same + bad.size} replies, each the server's`, bad.size === 0 && same >= least, `${same} the same, ${notHere} not found on either; ${bad.size} not:\n        ${lines.slice(0, process.env.ALL ? 999 : 15).join('\n        ')}`);
 }
 const phone = await phoneWith([...copies.values()].map(c => c.text));
+const opened = (await phone.ask('GET', `/api/today/sittings/${sittingsOf(studied.id)[0]}`))?.body;
+check('a check of the day opens with its questions and what was answered', opened?.items?.length === 8 && opened.items.some(i => i.correct && i.answer) && opened.items.some(i => !i.correct && i.answer), JSON.stringify(opened)?.slice(0, 300));
 await compare(phone, 'after the download');
 console.log(`        ${Math.round(performance.now() / 1000)} s so far`);
 

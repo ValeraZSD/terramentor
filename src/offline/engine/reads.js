@@ -19,7 +19,7 @@ export const READS = [
     '/api/item-reports', '/api/item-reports/target', '/api/item-reports/:id',
     '/api/paper/capability', '/api/paper/:feedItemId/solution',
     '/api/nodes/:id/photos', '/api/projects/:id/photo-practice', '/api/projects/:id/photo-practice/round',
-    '/api/today/activity', '/api/schedule/overview', '/api/settings',
+    '/api/today/activity', '/api/today/sittings/:evidenceId', '/api/schedule/overview', '/api/settings',
 ];
 
 const patterns = new Map();
