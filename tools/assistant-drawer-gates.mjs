@@ -742,6 +742,9 @@ section('a question handed to a panel that is already open waits in its box, uns
     await hand('how do I export?');
     check('…and a second question takes the place of the first under it', box().value === 'my half-written message\n\nhow do I export?', JSON.stringify(box().value));
     check('nothing was sent', sends() === 0);
+    // Safari ends the composition before the Enter that confirmed it.
+    await key({ keyCode: 229 });
+    check('the Enter that confirms an IME conversion sends nothing', sends() === 0);
     await key({});
     check('a pressed Enter sends it', sends() === 1);
     // It comes back to the box when the computer cannot be reached. Sent once, it is the learner's.
@@ -1066,6 +1069,33 @@ section('a question the learner asked in search goes out by itself, once, when i
             check('a first read that fails after another was read holds nothing', s.sends() === 1, `${s.sends()}`);
             s.p.close();
         }
+    }
+    {
+        // Another device deletes the conversation while it is on its way.
+        const s = await start();
+        await s.p.mount(); await s.status();
+        await s.hand();
+        await s.p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+        await s.p.answer(/conversations\/7\/messages$/, json({ error: 'Conversation not found' }, 404));
+        check('with the conversation it would join deleted it stays in the box', s.sends() === 0 && s.box().value === Q, `${s.sends()} "${s.box().value}"`);
+        s.p.close();
+    }
+    {
+        // The running answer ends before the panel knows whether a model can answer.
+        const s = await start();
+        const chat = (status) => s.p.act(async () => { s.p.useStore.setState({ aiTasks: [{ id: 't9', kind: 'today_chat', status, meta: { conversationId: 7 } }] }); await settle(); });
+        await s.p.mount(); await s.p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')])); await s.p.answer(/conversations\/7\/messages$/, json([]));
+        await chat('running');
+        while (await s.p.answer(/conversations\/7\/messages$/, json([]))) { /* its question */ }
+        const turn = s.p.stream();
+        const followed = await s.p.answer(/\/tasks\/t9\/stream$/, turn.response);
+        await s.hand();
+        await chat('done');
+        await turn.frame({ done: true });
+        while (await s.p.answer(/conversations\/7\/messages$/, json([]))) { /* what the finished answer left */ }
+        while (await s.status()) { /* the model is known only now */ }
+        check('asked while an answer ran, it does not leave once that one ends', followed && s.sends() === 0 && s.box().value === Q, `${s.sends()} "${s.box().value}"`);
+        s.p.close();
     }
     for (const [what, fail] of [
         ['the list of conversations', async (s) => { await s.p.answer(/\/ai\/conversations$/, json({ error: 'database is locked' }, 500)); }],

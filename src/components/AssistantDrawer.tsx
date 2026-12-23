@@ -983,6 +983,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 if (!/not found/i.test(String(e?.message))) throw e;
                 if (conversationIdRef.current !== id) return null;
                 switchTo(null);
+                // A question waiting to join it was not asked of a new chat.
+                setAsking(null);
                 id = null;
             } finally {
                 loadsInFlightRef.current--;
@@ -2054,7 +2056,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (asking === null) return;
         const mine = open && input === asking && !holdsFiles;
-        if (mine && (loadingHistory || statusLoading)) return;
+        if (mine && !turnRunning && (loadingHistory || statusLoading)) return;
         setAsking(null);
         if (mine && !unreadRef.current && status && !cannotAnswer && !turnRunning) void send(asking);
     }, [asking, open, input, holdsFiles, loadingHistory, status, statusLoading, cannotAnswer, turnRunning, send]);
@@ -2958,10 +2960,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             setInput(e.target.value);
                         }}
                         onKeyDown={e => {
-                            // An IME's Enter confirms a conversion; it is not a send.
+                            // An IME's Enter confirms a conversion; it is not a send
+                            // (Safari has already ended it by then, and says 229).
                             // Nor is a key still held down: the Enter that opened this panel from search
                             // would send the question it only filled in.
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (e.repeat) return; if (!cannotAnswer) send(input); }
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); if (e.repeat) return; if (!cannotAnswer) send(input); }
                         }}
                         // A picture or file on the clipboard (a screenshot, a
                         // file copied in Explorer) is an attachment, not text:
