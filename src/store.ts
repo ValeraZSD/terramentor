@@ -6,7 +6,7 @@ import { api, newAttemptId } from './api';
 import { onPlanChanged } from './utils/dueChanged';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { phoneApp } from './phoneApp';
-import { takeSignedOut } from './phoneSession';
+import { beforeSignOut, takeSignedOut } from './phoneSession';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
@@ -30,7 +30,7 @@ import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
-import { feedCardUuid, forgetAnswer, keepAnswer, keptAnswers, keptFeedAnswer, MAX_TRIES, type KeptAnswer } from './utils/keptAnswers';
+import { feedCardUuid, forgetAnswer, isSignedOut, keepAnswer, keptAnswers, keptFeedAnswer, MAX_TRIES, type KeptAnswer } from './utils/keptAnswers';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
@@ -2872,7 +2872,9 @@ export const useStore = create<AppState>((set, get) => ({
             // id, once the computer answers. The line under the header says
             // why, once, rather than a toast for every card answered meanwhile.
             // A device that cannot store it falls through to the toast.
-            if (await lostWithServer(e)
+            // The same when the sign-in ran out: the feed load after the next
+            // one sends it.
+            if ((isSignedOut(e) || await lostWithServer(e))
                 && keepAnswer({ kind: 'feed', id: attemptId, key, payload: { key, ...payload, attemptId }, ...(shown !== undefined ? { shown } : {}) })) {
                 return true;
             }
@@ -3966,6 +3968,12 @@ export const useStore = create<AppState>((set, get) => ({
 // again, and at start (a page reloaded, or the app opened the next day).
 onServerReachChange(() => { if (!serverDown()) void useStore.getState().sendKeptAnswers(); });
 if (typeof window !== 'undefined' && keptAnswers().length) setTimeout(() => void useStore.getState().sendKeptAnswers(), 0);
+// The phone app empties the page's storage at a sign-out, so they go first.
+beforeSignOut(async () => {
+    if (!keptAnswers().length) return;
+    if (serverDown()) await confirmUnreachable();
+    await useStore.getState().sendKeptAnswers();
+});
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from

@@ -8,7 +8,8 @@
 // carried, and sent again by itself (the store's `sendKeptAnswers`) when the
 // computer answers again and on the next start. The server writes one attempt
 // id once (`recordOnce`), so a save that did land and only lost its reply is
-// not counted twice.
+// not counted twice. An answer refused because the sign-in ran out is kept the
+// same way: the screen that comes up then takes the card away.
 //
 // Only answers the server records as they are: a feed card's consume and a
 // drill round. Flashcard ratings are not kept: a rating carries the card's
@@ -147,6 +148,9 @@ export function keepAnswer(answer: KeptAnswer): boolean {
     // Not stored: nothing on screen may say it was kept.
     return write([...rest, answer].slice(-MAX_KEPT), true);
 }
+
+/** Refused only because nobody is signed in any more: nothing is wrong with the answer. */
+export const isSignedOut = (err: unknown): boolean => (err as { data?: { authRequired?: unknown } } | null)?.data?.authRequired === true;
 
 /** Forget an answer: it was saved, or the server refused it for good. */
 export function forgetAnswer(id: string): void {

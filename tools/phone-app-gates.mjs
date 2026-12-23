@@ -366,6 +366,40 @@ section('signed out');
     check('...also when it starts the app, and the address is a plain one again', [await starts('/?topics'), await starts('/')], [['/', true], ['/', false]]);
     check('signing out goes through the app, or says it is a browser',
         [await p.g.session.signOutOfApp(), p.named('signOut').length, await browser.g.session.signOutOfApp()], [true, 1, false]);
+
+    // Answers this phone still keeps. The app empties the page's storage at a sign-out, and only there.
+    const LESSON = ['lesson:12', { kind: 'lesson', feedItemId: 12, nodeId: 5 }];
+    const kept = (p) => JSON.parse(p.w.localStorage.getItem('terramentor.keptAnswers') ?? '[]').map((a) => a.key);
+    const reads = async (consume) => {
+        let here = null;
+        const p = await gate({ signOut: () => { here = kept(p); } }, (url) => (/feed\/consume/.test(url) ? consume() : /api\/projects/.test(url) ? { body: [] } : {}));
+        return { p, read: () => p.g.act(() => p.g.useStore.getState().consumeFeedCard(...LESSON)), atSignOut: () => here };
+    };
+    const over = await reads(() => SIGNED_OUT);
+    await over.read();
+    await over.p.settle();
+    check('an answer refused because the session is over stays on the phone, for after the next sign-in', [kept(over.p), /THE APP/.test(over.p.text())], [['lesson:12'], false]);
+    let up = false;
+    const late = await reads(() => { if (!up) throw new TypeError('Failed to fetch'); return {}; });
+    const fetching = late.p.w.fetch;
+    late.p.w.fetch = (url, init) => (up ? fetching(url, init) : Promise.reject(new TypeError('Failed to fetch')));
+    await late.read();
+    const waits = kept(late.p);
+    up = true;
+    await late.p.g.act(() => late.p.g.session.signOutOfApp());
+    check('an answer that waits for a connection is sent before the app signs out', [waits, late.atSignOut(), late.p.fetched.filter(([u]) => /feed\/consume/.test(u)).length], [['lesson:12'], [], 1]);
+    up = false;
+    await late.read();
+    up = true;
+    const clock = late.p.w.setTimeout.bind(late.p.w), later = [];
+    late.p.w.setTimeout = (run, ms = 0) => (ms >= 1000 ? later.push(run) : clock(run, ms));
+    late.p.w.fetch = (url, init) => (/feed\/consume/.test(String(url)) ? new Promise(() => { }) : fetching(url, init));
+    const leaving = late.p.g.session.signOutOfApp();
+    await late.p.settle();
+    const held = late.p.named('signOut').length;
+    later.forEach((run) => run());
+    await leaving;
+    check('  a site that never answers it holds the sign-out for a moment, not for good', [held, late.p.named('signOut').length], [1, 2]);
 }
 
 section('signed out in a browser');

@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react';
 import MathText from '../MathText';
 import { api, newAttemptId } from '../../api';
 import { ConnectionLine } from '../ConnectionLine';
-import { keepAnswer } from '../../utils/keptAnswers';
+import { isSignedOut, keepAnswer } from '../../utils/keptAnswers';
 import { isUnreached, serverDown } from '../../utils/serverReach';
 import { useStore } from '../../store';
 import DrillPlayer from './DrillPlayer';
@@ -54,13 +54,14 @@ export default function DrillModal({ spec, onClose, onRound }: Props) {
             // its numbers: the drill moved the estimate it shows. A round whose
             // save got no answer is kept on this device and sent again with its
             // id (`utils/keptAnswers.ts`): when the computer answers again, or
-            // at once when only this request was lost.
+            // at once when only this request was lost. One refused because the
+            // sign-in ran out waits for the next sign-in.
             api.recordDrillResult(nodeId, round.score, round.total, round.drillKey, round.items, round.id, { responses: round.responses, timings: round.timings })
                 .then(() => noteAnswerSaved(nodeId))
                 .catch((err: unknown) => {
                     const noReply = isUnreached(err) || (err as { timedOut?: unknown } | null)?.timedOut === true;
-                    if (!noReply || !keepAnswer(round)) return;
-                    if (!serverDown()) void useStore.getState().sendKeptAnswers();
+                    if (!(noReply || isSignedOut(err)) || !keepAnswer(round)) return;
+                    if (noReply && !serverDown()) void useStore.getState().sendKeptAnswers();
                 });
         }
         onRound?.(result);

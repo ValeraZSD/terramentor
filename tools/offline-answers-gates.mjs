@@ -552,6 +552,21 @@ async function playRound(p, host) {
     p.close();
 }
 
+{
+    // The sign-in ran out while the round was played. It waits for the unlock
+    // with its id, and is not sent again into the same refusal.
+    const p = page({ routes: { [DRILL]: () => json({ error: 'Sign in first', authRequired: true }, 401) } });
+    const m = p.mount(p.h(p.g.M.DrillModal, { spec: SPEC, onClose() { } }));
+    await p.wait();
+    await playRound(p, m.host);
+    await p.wait(300);
+    const posts = p.sent(DRILL);
+    check('a round refused because the sign-in ran out is kept with its id, and not sent again at once',
+        posts.length === 1 && keptList(p).length === 1 && keptList(p)[0].id === posts[0].body?.attemptId,
+        `${posts.length} sent; ${JSON.stringify(keptList(p))}`);
+    p.close();
+}
+
 // ---------------------------------------------------------------------------
 console.log('--- the mastery check: a save with no reply keeps its sitting ---');
 {

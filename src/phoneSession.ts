@@ -60,15 +60,22 @@ export function takeSignedOut(body: Record<string, unknown> = {}): boolean {
     return true;
 }
 
+/** Sends what the page still keeps for the site (the store's kept answers). */
+let sendFirst: (() => Promise<void>) | null = null;
+export const beforeSignOut = (send: () => Promise<void>): void => { sendFirst = send; };
+/** A site that is slow to take it does not keep anybody signed in. */
+const SEND_FIRST_MS = 10_000;
+
 /**
- * Sign this device out through the app: the session on the site, then the
- * app's own data, then a reload onto the start screen. False in a browser,
- * where the caller signs out its own way; rejects with a PhoneError when the
- * app could not (offline).
+ * Sign this device out through the app: what the page still keeps for the
+ * site, then the session on the site, then the app's own data, then a reload
+ * onto the start screen. False in a browser, where the caller signs out its
+ * own way; rejects with a PhoneError when the app could not (offline).
  */
 export async function signOutOfApp(): Promise<boolean> {
     const phone = phoneApp();
     if (!phone) return false;
+    if (sendFirst) await Promise.race([sendFirst().catch(() => { }), new Promise((resolve) => { setTimeout(resolve, SEND_FIRST_MS); })]);
     await phone.signOut();
     return true;
 }
