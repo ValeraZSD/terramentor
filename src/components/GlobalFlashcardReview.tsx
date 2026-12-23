@@ -392,16 +392,16 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // A deleted card is treated as reviewed rather than spliced out of `cards`:
     // the queue tracks its position by INDEX, so removing an element mid-session
     // would silently renumber every card it has already seen.
+    // Its own undo steps go with it: a step back to it would offer to restore a
+    // row that isn't there. The other cards' steps stay.
+    const dropCard = useCallback((index: number) => {
+        undoSteps.current = undoSteps.current.filter(s => s.index !== index);
+        queue.drop(index);
+    }, [queue]);
     const handleDeleted = useCallback(() => {
         setRemoved(n => n + 1);
-        queue.advance();
-        // Nothing before this point can be stepped back to any more: the card
-        // just removed is still in `cards` (indices must stay stable) but no
-        // longer on the server, so walking back over it would offer to restore
-        // a row that isn't there.
-        queue.clearHistory();
-        undoSteps.current = [];
-    }, [queue]);
+        dropCard(queue.index);
+    }, [queue, dropCard]);
 
     const handleRate = useCallback(async (rating: ReviewRating) => {
         if (!cardOnScreen || !currentCard || writing.current || reportHolds || serverDown()) return;
@@ -486,10 +486,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 queue.forgetLast();
                 addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
             } else if (isCardGone(e)) {
-                // Deleted elsewhere since it was rated: nothing to give back,
-                // and the step before it still undoes.
-                undoSteps.current.pop();
-                queue.forgetLast();
+                // Deleted elsewhere since it was rated: nothing to give back.
+                dropCard(step.index);
                 addToast('info', t("Flashcard deleted"));
             } else {
                 addToast('error', t("Couldn't undo that"), e.message);
@@ -498,7 +496,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             writing.current = false;
             setUndoing(false);
         }
-    }, [queue, cards, addToast]);
+    }, [queue, cards, addToast, dropCard]);
 
     // Not while a rating or an undo is on its way: the card under the menu or
     // the editor would change as it lands, or the screen would end with the

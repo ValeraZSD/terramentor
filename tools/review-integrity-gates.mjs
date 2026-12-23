@@ -229,7 +229,6 @@ console.log('\n--- FlashcardView: a card deleted in another window does not hold
     await key(' '); await key('4');
     await flush();
     check('the run goes on to the next card and says why', text(doc.body).includes('Question 3') && toasts.some(t => t[1] === 'Flashcard deleted') && !toasts.some(t => t[0] === 'error'), `${text(doc.body).match(/Question \d/)?.[0]} ${JSON.stringify(toasts)}`);
-    check('with no undo back over the deleted card', !undoButton(doc));
     await key(' '); await key('4');
     check('and ends counting the two that were rated', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
     m.unmount();
@@ -332,6 +331,34 @@ for (const kind of ['view', 'global']) {
     await key('z');
     check('and the next undo takes back the rating before it', undoCalls().at(-1)?.id === 1 && text(doc.body).includes('Question 1'),
         `id ${undoCalls().at(-1)?.id}`);
+    m.unmount();
+}
+
+for (const kind of ['view', 'global']) {
+    console.log(`\n--- ${kind}: only the deleted card leaves Undo and the ladder ---`);
+    reset();
+    let m = globalThis.__mount(kind, mkCards());
+    await flush();
+    const doc = window.document;
+    respond = (id, data) => id === 2 ? gone() : saved(id, data);
+    await key(' '); await key('4');
+    await key(' '); await key('4');
+    await key('z');
+    check('after a deleted card the rating before it can still be taken back', undoCalls().at(-1)?.id === 1 && text(doc.body).includes('Question 1'),
+        `id ${undoCalls().at(-1)?.id}, ${text(doc.body).match(/Question \d/)?.[0]}`);
+    m.unmount();
+
+    reset();
+    m = globalThis.__mount(kind, mkCards());
+    await flush();
+    respond = saved;
+    await key(' '); await key('4');
+    await key(' '); await key('1');
+    respond = gone;
+    await key('z');
+    respond = saved;
+    await key(' '); await key('4');
+    check('a card on the ladder does not come back once its undo found it deleted', text(doc.body).includes('Session complete'), text(doc.body).slice(0, 160));
     m.unmount();
 }
 

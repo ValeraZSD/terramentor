@@ -88,16 +88,21 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         { layer: 'session' },
     );
 
+    /**
+     * Out of the run and out of Undo: the card is still in `flashcards`
+     * (indices must stay stable) but gone from the server, so a step back to it
+     * would offer to restore a row that is not there. The other cards' steps stay.
+     */
+    const dropCard = (index: number) => {
+        undoSnapshots.current = undoSnapshots.current.filter(s => s.index !== index);
+        queue.drop(index);
+    };
+
     /** Go on past a card the server no longer has. The caller owns the list and its own bookkeeping. */
     const passDeleted = (id: number) => {
         onDelete(id);
         setDeleted(n => n + 1);
-        queue.advance();
-        // Nothing before this can be stepped back to: the card is still in
-        // `flashcards` (indices must stay stable) but gone from the server, so
-        // walking back over it would offer to restore a row that is not there.
-        queue.clearHistory();
-        undoSnapshots.current = [];
+        dropCard(queue.index);
     };
 
     const handleRate = async (rating: ReviewRating) => {
@@ -178,10 +183,8 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                 queue.forgetLast();
                 addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
             } else if (isCardGone(e)) {
-                // Deleted elsewhere since it was rated: nothing to give back,
-                // and the step before it still undoes.
-                undoSnapshots.current.pop();
-                queue.forgetLast();
+                // Deleted elsewhere since it was rated: nothing to give back.
+                dropCard(step.index);
                 addToast('info', t("Flashcard deleted"));
             } else {
                 addToast('error', t("Couldn't undo that"), e?.message);

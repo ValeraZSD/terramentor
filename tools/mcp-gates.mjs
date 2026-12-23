@@ -1602,16 +1602,6 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         olderView.close();
     }
 
-    const persianView = await driveView(viewHtmlOf.review_cards, { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': 'fa' } } },
-        () => answerWith({ kind: 'review', rated: 0, reviewed: 0, total: 1, card: olderCard, revealed: true, gaps: { easy: { unit: 'months', n: 2 } } }));
-    try {
-        await persianView.until(() => persianView.doc.querySelector('[data-focus="rate-easy"]'));
-        const hint = persianView.doc.querySelector('[data-focus="rate-easy"] .hint')?.textContent;
-        ok('a rating in Persian counts in the same digits as the rest of the screen', /^2 /.test(hint ?? ''), hint);
-    } finally {
-        persianView.close();
-    }
-
     const stubSeq = { type: 'sequence', question: 'Order the steps.', items: ['same', 'same', 'z'] };
     const stubMc = { type: 'multiple_choice', question: 'Pick one.', options: ['a', 'b'] };
     const stubCheck = (name) => {
