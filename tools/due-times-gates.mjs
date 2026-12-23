@@ -266,8 +266,7 @@ console.log('\nthe topics planned for each day');
     const none = await days();
     same('no course with dates: a zero for each day from the learner\'s today', [none?.from, new Set(none?.days).size, none?.days?.[0]], [today, 1, 0]);
     const LAST = (none?.days?.length ?? 1) - 1;
-    // The phone's own number for it: FRESH_SECONDS in DueCount.java.
-    check('…for the three dates that the 26 hours a phone shows a number can touch', LAST === 2, String(LAST + 1));
+    check('…for two weeks, so that no weekend is the last a phone knows of a library that sleeps', LAST === 13, String(LAST + 1));
     same('…which is another date in another zone', (await as('/api/due-times', 'Pacific/Honolulu')).topics?.from, dateIn('Pacific/Honolulu'));
 
     const even = planned('Even', 10, 0, 4);

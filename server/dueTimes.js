@@ -18,8 +18,12 @@ const AHEAD_DAYS = 60;
 /** At most this many moments; a longer list ends at the last one kept. */
 const MAX_MOMENTS = 4000;
 
-/** The days the plan is read for: a phone shows a number for 26 hours after the site last answered, so on three dates at most. */
-const PLAN_DAYS = 3;
+/**
+ * The days the plan is read for. A site answers for a library that sleeps with
+ * the last list it had, and past its last day a phone repeats that day's number:
+ * with too few days that can be a weekend's, nothing planned and no reminder.
+ */
+const PLAN_DAYS = 14;
 
 const minuteUp = (ms) => Math.ceil(ms / 60_000) * 60;
 
