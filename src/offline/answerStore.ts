@@ -230,13 +230,19 @@ export async function forgetAnswer(id: string, after: Promise<unknown> | null = 
     onlyHere.delete(id);
     fresh.delete(id);
     if (held.delete(id)) publish();
-    const text = after ? firstCopy(id) : undefined;
-    const done = (after ?? Promise.resolve()).then(() => {
+    if (!after) {
+        // At once, so that `diskDone` waits for it.
+        unspill(id);
+        leaveOldList(id);
+        await onDisk(() => browserDisk!.remove(id));
+        return ping();
+    }
+    const text = firstCopy(id);
+    const done = after.then(() => {
         if (text !== null) unspill(id, text);
         leaveOldList(id);
         return true;
     }, () => false);
-    if (!after) await done;
     const went = await onDisk(async () => {
         const may = await Promise.race([done, new Promise<null>(ok => setTimeout(() => ok(null), AFTER_MS))]);
         if (may) await browserDisk!.remove(id);

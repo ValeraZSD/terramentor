@@ -611,6 +611,26 @@ for (const [title, query] of [
     if (query !== 'locks=none') c.check('each reached the server once', all.every((a) => g.sendsOf(a.id).filter((r) => r.reached).length === 1), all.map((a) => g.sendsOf(a.id).filter((r) => r.reached).length));
 });
 
+scenario('another tab may send once what was sent is off the disk', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'disk=slow');
+    g.rule = GONE;
+    const all = [feed(), rating(newCard())];
+    c.expect(...all);
+    for (const a of all) await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk.length === 2);
+    await tab.run(() => {
+        window.order = [];
+        const own = IDBObjectStore.prototype.delete;
+        IDBObjectStore.prototype.delete = function (...a) { this.transaction.addEventListener('complete', () => window.order.push('off')); return own.apply(this, a); };
+        const ask = navigator.locks.request.bind(navigator.locks);
+        navigator.locks.request = (name, how, work) => ask(name, how, async (...a) => { const got = await work(...a); if (name === 'terramentor-answers' && window.order.length < 3) window.order.push('let go'); return got; });
+    });
+    await c.back(g, tab);
+    await until(() => tab.run(() => window.order.length >= 3));
+    c.check('both are off it before the lock is let go', same(await tab.run(() => window.order.slice(0, 3)), ['off', 'off', 'let go']), await tab.run(() => window.order));
+});
+
 scenario('two tabs giving answers in the same moment', async (c) => {
     const g = await c.device();
     const tabs = [await c.open(g), await c.open(g)];

@@ -20,6 +20,8 @@ const START_MS = 60_000;
 const REPLY_MS = 30_000;
 /** Its files are on this device. One the browser has cleared may still come from the computer, unless that is silent. */
 const FILE_MS = 10_000;
+/** Nobody waits through a second start after one that took this long to fail. */
+const LONG_MS = 5_000;
 /** How long it stays after the computer is back, which may be for a moment. */
 const LINGER_MS = 2 * 60_000;
 
@@ -33,9 +35,9 @@ interface Engine {
 }
 
 let engine: Engine | null = null;
-/** When it last could not be started. */
+/** When a start last failed that took long. */
 let failedAt = -Infinity;
-/** Started twice with this, it failed twice. */
+/** Started twice with this, it failed twice. Until the computer has been back: what was missing may have come from it. */
 let hopeless = '';
 let failures = 0;
 
@@ -106,7 +108,12 @@ async function upToDate(): Promise<Engine | null> {
     if (engine && (engine.key !== key || [...engine.given.keys()].some(id => !known.has(id)))) stop();
     if (!engine) {
         if (key === hopeless) return null;
-        engine = await start(key).catch((e) => { failedAt = performance.now(); throw e; });
+        const from = performance.now();
+        engine = await start(key).catch((e) => {
+            const now = performance.now();
+            if (now - from > LONG_MS) failedAt = now;
+            throw e;
+        });
     }
     for (const a of all) {
         if (!engine) return null;
@@ -128,7 +135,7 @@ function inTurn<T>(work: () => Promise<T | null>): Promise<T | null> {
     return mine;
 }
 
-/** Nobody waits for a second try: what was asked before the first one failed gets null with it. */
+/** What was asked before a long start failed gets null with it. */
 function ofEngine(ask: (engine: Engine) => Promise<DeviceReply | null> | DeviceReply | null | undefined): Promise<DeviceReply | null> {
     const asked = performance.now();
     return inTurn(async () => {
@@ -152,6 +159,8 @@ if (typeof window !== 'undefined') {
         if (leaves) clearTimeout(leaves);
         // Started now, it is there when the first screen asks.
         if (serverDown()) { if (coursesOpen()) void inTurn(upToDate); return; }
+        failures = 0;
+        hopeless = '';
         leaves = setTimeout(() => { void inTurn(async () => { if (!serverDown()) stop(); return null; }); }, LINGER_MS);
     });
 }

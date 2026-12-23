@@ -115,13 +115,13 @@ function phone() {
 }
 const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><meta name="study-engine" content="${Object.keys(FILES).join(' ')}"><script>(${phone})()</script><script>document.write('<script src="/' + (new URLSearchParams(location.search).has('store') ? 'store' : 'page') + '.js"><\\/script>')</script>`;
 
-/** A device on the suite's own page. `files` stands in for what the build put there. */
+/** A device on the suite's own page. `files` stands in for what the build put there: a type and a body, or a function that answers. */
 async function device() {
     const files = { ...FILES };
     const g = await gateway(appPort, (path, res) => {
         if (path.startsWith('/api/')) return false;
         const [type, body] = path === '/page.js' ? ['text/javascript', script] : path === '/store.js' ? ['text/javascript', withStore] : files[path] ?? ['text/html', path.startsWith('/assets/') ? '<p>not here' : HTML];
-        if (type === 'silent') return true;
+        if (typeof type === 'function') { type(res); return true; }
         res.writeHead(200, { 'content-type': type });
         res.end(body);
         return true;
@@ -347,25 +347,43 @@ scenario('the computer is back before the phone has answered', async (c) => {
     const open = () => tab.run((id) => { globalThis.first = t.useStore.getState().openProject(id); }, mine.id);
     const opened = () => tab.run(() => globalThis.first.then(() => true));
 
+    const slowEngine = () => tab.run(() => { const post = Worker.prototype.postMessage; Worker.prototype.postMessage = function (...a) { setTimeout(() => post.apply(this, a), 4_000); }; });
     // The engine starts slowly, and has not when the computer answers again.
-    for (const was of ['silent', 'gone']) {
+    for (const was of ['silent', 'gone', 'off behind a proxy that says so', 'silent, and never answers what it was asked then']) {
         await tab.go(`${g.url}/?store`);
-        await tab.run(() => { const post = Worker.prototype.postMessage; Worker.prototype.postMessage = function (...a) { setTimeout(() => post.apply(this, a), 4_000); }; });
+        await slowEngine();
         let wake;
         const silence = new Promise((ok) => { wake = ok; });
         c.atEnd(() => wake());
-        g.rule = (r) => (isCopy(r) || was === 'gone' ? 'cut' : { hold: silence });
+        g.rule = (r) => (isCopy(r) || was === 'gone' ? 'cut' : was.startsWith('off') ? { status: 502, type: 'text/html', body: '<p>Bad gateway' } : { hold: silence });
         await open();
         await until(() => tab.run(inPage.down));
         const from = Date.now();
         g.rule = NO_COPY;
-        wake();
+        if (was === 'silent') wake();
         await tab.run(() => { dispatchEvent(new Event('online')); });
         await opened();
         const ms = Date.now() - from;
         c.check(`it was ${was}, and the engine still starts: the screen has what the computer has, at once (${ms} ms)`, (await title()) === 'Renamed there' && ms < 3_000, [await title(), ms]);
         await sleep(4_500);
         c.check('…and keeps it once the engine is there', (await title()) === 'Renamed there', await title());
+    }
+
+    // It was only slow: what it was asked first is answered, and a second time would take as long.
+    {
+        await tab.go(`${g.url}/?store`);
+        await slowEngine();
+        let wake, asked = 0;
+        const slow = new Promise((ok) => { wake = ok; });
+        c.atEnd(() => wake());
+        g.rule = (r) => (isCopy(r) ? 'cut' : { hold: !r.path.endsWith('/nodes') ? slow : asked++ ? sleep(6_000) : slow.then(() => sleep(300)) });
+        await tab.run((id) => { globalThis.first = t.api.getNodes(id).then((n) => n[0].title); }, mine.id);
+        await until(() => tab.run(inPage.down));
+        const from = Date.now();
+        wake();
+        const got = await tab.run(() => globalThis.first);
+        const ms = Date.now() - from;
+        c.check(`it was only slow: its first answer is the one used (${ms} ms)`, got === 'Renamed there' && ms < 2_000 && asked === 1, [got, ms, asked]);
     }
 
     // The page is about to read what the phone said.
@@ -683,10 +701,38 @@ scenario('an engine whose file does not come', async (c) => {
     const mine = course();
     await tab.run(inPage.keep, mine.id);
     // The browser cleared it, and the computer it would come from is silent.
-    g.files[Object.keys(FILES)[1]] = ['silent'];
+    g.files[Object.keys(FILES)[1]] = [() => { }];
     await c.off(g, tab);
     const r = await tab.run(inPage.read, 'getNodes', mine.id);
     c.check(`a read is told so, and does not wait for ever (${(r.ms / 1000).toFixed(1)} s)`, r.unreached === true && r.ms < 15_000, r);
+});
+
+scenario('an engine that does not start, and one that did not', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    const file = Object.keys(FILES)[1];
+    let bad = 1;
+    // What comes in its place is not it, after a while.
+    g.files[file] = [(res) => setTimeout(() => { res.writeHead(200, { 'content-type': 'application/wasm' }); res.end(bad-- > 0 ? 'not it' : built.wasm); }, 700)];
+    g.rule = GONE;
+    const three = await tab.run((id) => Promise.all(['getNodes', 'getProject', 'getDueFlashcards'].map((name) => t.api[name](id).then(() => 'got', (e) => e.message))), mine.id);
+    c.check('it failed once, and the next start is there for all of a screen that waits', same(three, ['got', 'got', 'got']) && bad === -1, [three, bad]);
+    // Twice, so it is not tried again with these courses.
+    await c.back(g, tab);
+    await tab.go(`${g.url}/`);
+    await tab.run(() => t.answersRead);
+    bad = Infinity;
+    await c.off(g, tab);
+    for (let i = 0; i < 2; i++) await tab.run(inPage.read, 'getNodes', mine.id);
+    bad = 0;
+    const still = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: it failed twice, and is given up', still.unreached === true && bad === 0, [still, bad]);
+    await c.back(g, tab);
+    await c.off(g, tab);
+    const r = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('the computer was back in between: it is tried again, and is there', r.got?.length === 1, r);
 });
 
 scenario('a first download that was cut short', async (c) => {
