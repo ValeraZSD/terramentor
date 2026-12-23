@@ -8,7 +8,7 @@ import Switch from '../ui/Switch';
 import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { SettingRow } from '../ui/SettingRow';
-import { SectionHeader } from './SettingsParts';
+import { ListSection } from '../ui/List';
 import PastSessions, { usePastSessions } from '../live/PastSessions';
 import { switchSaver } from '../../utils/switchSaver';
 import { settingTargetId } from '../../utils/settingTarget';
@@ -104,9 +104,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
     };
 
     return (
-        <section className={active ? 'mb-section' : 'hidden'}>
-            <SectionHeader title={t("Labs")} />
-            <div className="divide-y divide-hairline rounded-xl bg-surface shadow-sm">
+        <section className={active ? '' : 'hidden'}>
+            <ListSection heading={t("Labs")}>
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
@@ -118,7 +117,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         </ActionLine>
                     ) : null}
                 />
-                {failed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
+                {failed && <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>}
                 {on && (
                     <SettingRow
                         id={settingTargetId('labs-screen-teacher-record')}
@@ -127,13 +126,13 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
                     />
                 )}
-                {recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
+                {recordFailed && <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>}
                 {past.sessions.length > 0 && (
-                    <div className="px-4 py-3">
+                    <div className="px-gutter py-row">
                         <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />
                     </div>
                 )}
-            </div>
+            </ListSection>
 
             <Modal
                 isOpen={asking}
@@ -147,13 +146,13 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     </>
                 )}
             >
-                <div className="space-y-3 text-slate-700 dark:text-slate-300">
+                <div className="space-y-3 text-normal">
                     <p>{recordStored
                         ? t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor keeps a record of the session on this computer; turn that off in Settings, under Labs.")
                         : t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
                     <p>{t("It does not know which fields are private: keep passwords and private things out of that window while it watches. Pause, End or the browser's Stop sharing stops it at once.")}</p>
                     <p>{t("Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).", { low: fmt(LIVE_HOUR_USD.low), high: fmt(LIVE_HOUR_USD.high), month: monthOf(LIVE_HOUR_USD.pricedAt) })}</p>
-                    <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/40">
+                    <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-inset p-3">
                         <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
                         <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use what it sees and hears to improve its products.")}</span>
                     </label>

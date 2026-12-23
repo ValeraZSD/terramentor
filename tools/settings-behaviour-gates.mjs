@@ -63,13 +63,18 @@ globalThis.ResizeObserver = window.ResizeObserver = RO;
 // what a case widens; `resize()` then fires the observers as a browser would.
 let CONTROL_W = 300;
 let rowW = 340;
+let panelW = 0; // the Visuals panel's width; 0 = not measured
 const resize = (w) => { rowW = w; for (const o of [...observers]) o.cb([]); };
 const isRow = (el) => el.hasAttribute('data-setting-line');
 const isControl = (el) => /\bshrink-0\b/.test(el.className) && el.parentElement && isRow(el.parentElement);
 // A control under the name fills its line: a box as wide as the row, unless it
 // is being read at `max-content`.
 const isFilledControl = (el) => el.hasAttribute('data-under-name') && isRow(el.parentElement);
-Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return isRow(this) ? rowW : 0; } });
+Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() {
+    if (isRow(this)) return rowW;
+    if (!panelW) return 0;
+    return this.querySelector('label[for="visual-kind-p5"]') ? panelW : 0;
+} });
 Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
     get() {
@@ -86,7 +91,7 @@ const scratch = mkdtempSync(join(root, 'node_modules', '.cache', 'settings-behav
 const out = join(scratch, 'bundle.cjs');
 const baseDir = join(scratch, 'base');
 const FILES = ['ui/SettingRow', 'ui/Switch', 'OtherDevices', 'settings/FeedSettingsPanel', 'settings/LearningSettings',
-    'settings/ModelJobsSection', 'SecuritySettings', 'settings/WebAnswersSection', 'welcome/ConnectModel'];
+    'settings/ModelJobsSection', 'SecuritySettings', 'settings/WebAnswersSection', 'welcome/ConnectModel', 'ui/ColorField'];
 if (BASE) {
     for (const f of FILES) {
         mkdirSync(dirname(join(baseDir, `${f}.tsx`)), { recursive: true });
@@ -142,7 +147,8 @@ await esbuild.build({
             export { default as ModelJobsSection } from '${from('settings/ModelJobsSection')}';
             export { default as SecuritySettings } from '${from('SecuritySettings')}';
             export { default as WebAnswersSection } from '${from('settings/WebAnswersSection')}';
-            export { default as ConnectModel } from '${from('welcome/ConnectModel')}';`,
+            export { default as ConnectModel } from '${from('welcome/ConnectModel')}';
+            export { default as ColorField } from '${from('ui/ColorField')}';`,
         resolveDir: root,
         loader: 'tsx',
     },
@@ -156,7 +162,7 @@ await esbuild.build({
 const React = require('react');
 const { createRoot } = require('react-dom/client');
 const { SettingRow, Switch, OtherDevices, FeedSettingsPanel, LearningSettings,
-    ModelJobsSection, SecuritySettings, WebAnswersSection, ConnectModel } = require(out);
+    ModelJobsSection, SecuritySettings, WebAnswersSection, ConnectModel, ColorField } = require(out);
 rmSync(scratch, { recursive: true, force: true });
 const h = React.createElement;
 const act = (fn) => React.act(fn);
@@ -250,7 +256,7 @@ await mounted('Switch without a description', () => h(Switch, { checked: false, 
     check('…and none when it is given none', !el.querySelector('[role="switch"]').hasAttribute('aria-describedby'));
 });
 {
-    // The panel is too heavy to mount (it draws every visual kind's sample).
+    // Read here as text; the panel itself is mounted further down.
     const panel = read('src/components/settings/VisualKindsPanel.tsx');
     check('"Offer simulations and widgets to any model" is described by its explanation',
         /<Switch\b(?:(?!\/>)[\s\S])*describedBy="visual-any-model-why"/.test(panel) && /id="visual-any-model-why"/.test(panel));
@@ -508,6 +514,8 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
     const deferred = () => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
     const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     const kindSwitch = (el, id) => el.querySelector(`#visual-kind-${id}`);
+    const isOn = (el, id) => kindSwitch(el, id)?.getAttribute('aria-checked') === 'true';
+    const isOff = (el, id) => kindSwitch(el, id)?.getAttribute('aria-checked') === 'false';
     const realRaf = globalThis.requestAnimationFrame;
     let rafCalls = 0;
     globalThis.requestAnimationFrame = (f) => { rafCalls++; return realRaf(f); };
@@ -536,13 +544,13 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         await mounted('VisualKindsPanel (saves refused)', () => h(VisualKindsPanel, { active: true }), async (el) => {
             await settle();
             check('control: the saved list is shown (Simulations and Widgets off, Diagrams on)',
-                kindSwitch(el, 'p5')?.checked === false && kindSwitch(el, 'widget')?.checked === false && kindSwitch(el, 'mermaid')?.checked === true);
+                isOff(el, 'p5') && isOff(el, 'widget') && isOn(el, 'mermaid'));
             check('control: once it is read the switches are live', !kindSwitch(el, 'mermaid')?.disabled);
             await act(async () => { kindSwitch(el, 'mermaid')?.click(); });
             await settle();
             check('control: the save was tried and refused', sets.length === 1 && __toasts.length === 1, `${sets.length} write(s), ${__toasts.length} toast(s)`);
-            check('a refused save puts the card back on (what is stored)', kindSwitch(el, 'mermaid')?.checked === true);
-            check('…and leaves the saved ones as they were', kindSwitch(el, 'p5')?.checked === false && kindSwitch(el, 'widget')?.checked === false);
+            check('a refused save puts the card back on (what is stored)', isOn(el, 'mermaid'));
+            check('…and leaves the saved ones as they were', isOff(el, 'p5') && isOff(el, 'widget'));
         });
 
         // Two quick presses: the writes go one after the other, the last press last.
@@ -598,9 +606,25 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             await settle();
             check('a reader who asked for less movement gets no running widget demo', rafCalls === 0, `${rafCalls} frame request(s)`);
         });
+
+        // The kinds are rows in a narrow pane and cards in a wide one. The switch must be
+        // the same element in both, or a keyboard user loses their place when it changes.
+        panelW = 358;
+        await mounted('VisualKindsPanel (rows to cards)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+            await settle();
+            const sw = kindSwitch(el, 'p5');
+            const shape = () => sw.closest('label').className;
+            const row = shape();
+            sw.focus();
+            panelW = 624;
+            await act(async () => { window.dispatchEvent(new window.Event('resize')); });
+            check('control: the kinds change shape with the width', shape() !== row);
+            check('a focused switch keeps the focus when rows become cards', document.activeElement === sw && kindSwitch(el, 'p5') === sw);
+        });
     } finally {
         globalThis.requestAnimationFrame = realRaf;
         globalThis.__reduced = false;
+        panelW = 0;
         globalThis.__api = undefined;
     }
 }
@@ -983,6 +1007,22 @@ section('welcome: an OpenRouter address saved with no key says the key is missin
     });
     globalThis.__api = undefined;
 }
+
+// ---------------------------------------------------------------------------
+section('the colour that adds nothing is named, and typing over it replaces it');
+await mounted('ColorField', () => h(ColorField, { value: '#ffffff', onChange() { }, colors: ['#cae5f2', '#ffffff'], names: ['Sky', 'Paper'], label: 'Background', none: '#ffffff' }), async (el, rerender) => {
+    const field = () => el.querySelector('input[type="text"], input:not([type])');
+    const shown = () => field()?.value || field()?.placeholder;
+    check('at rest it reads "No tint", not a code', shown() === 'No tint', shown());
+    await act(async () => { field().focus(); });
+    await flush(); await flush();
+    check('focused, it holds the code', field().value === '#ffffff', field().value);
+    check('…all of it selected, so a typed colour replaces it', field().selectionStart === 0 && field().selectionEnd === 7, `${field().selectionStart}-${field().selectionEnd}`);
+    await act(async () => { field().blur(); });
+    check('left again, it reads "No tint"', shown() === 'No tint', shown());
+    await rerender(() => h(ColorField, { value: '#cae5f2', onChange() { }, colors: ['#cae5f2', '#ffffff'], names: ['Sky', 'Paper'], label: 'Background', none: '#ffffff' }));
+    check('a colour that does tint shows its code', field().value === '#cae5f2', field().value);
+});
 
 // ---------------------------------------------------------------------------
 section('welcome: an address is OpenRouter by its host name, not by text inside it');
