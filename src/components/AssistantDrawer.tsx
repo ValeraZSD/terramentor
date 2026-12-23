@@ -982,9 +982,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             } catch (e: any) {
                 if (!/not found/i.test(String(e?.message))) throw e;
                 if (conversationIdRef.current !== id) return null;
-                switchTo(null);
-                // A question waiting to join it was not asked of a new chat.
                 setAsking(null);
+                switchTo(null);
                 id = null;
             } finally {
                 loadsInFlightRef.current--;
