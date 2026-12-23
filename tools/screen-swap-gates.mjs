@@ -376,7 +376,7 @@ console.log('\n--- opening the app ---');
         state() === 'painting' && !!doc.getElementById('start') && frames === 0, `${state()} after ${frames} frames`);
     for (let i = 0; i < 100 && state() === 'painting'; i++) await advance(1);
     check('...for a few frames, not longer', frames >= 2 && frames <= 4, `${frames} frames`);
-    check('...then the start screen is drawn and read, the start screen hands over to it instead of being cut',
+    check('...then the start screen hands over to it instead of being cut',
         state() === 'leaving' && !!doc.getElementById('start'), String(state()));
     check('...leaving from the strength it had reached, not from full',
         html.style.getPropertyValue('--start-from') === '0.6', html.style.getPropertyValue('--start-from'));
@@ -521,7 +521,13 @@ console.log('\n--- the app is wired to it ---');
     const css = src('src/index.css');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);
     check('...hidden by opacity alone, so a field can still take focus and a click still lands',
-        !!rule && /opacity:\s*0/.test(rule[1]) && !/visibility|pointer-events|display/.test(rule[1]), rule?.[1] ?? 'no rule');
+        !!rule && /opacity:\s*0;/.test(rule[1]) && !/visibility|pointer-events|display/.test(rule[1]), rule?.[1] ?? 'no rule');
+    check('...then painted too faint to see, and kept so until its fade begins',
+        /\[data-first-screen="painting"\] #root \{\s*opacity:\s*0\.01;/.test(css)
+        && /\[data-first-screen="leaving"\] #root \{\s*animation: [^;]* backwards;/.test(css)
+        && /@keyframes first-screen-in \{\s*from \{ opacity: 0\.01; \}/.test(css));
+    check('a first open keeps the tab\'s colour for a moment, so a slow first drawing does not skip into the ease',
+        /html\[data-opening\] \{[^}]*animation: page-in [\d.]+s \.\d+s [\w-]+ backwards;/.test(src('index.html')));
 }
 
 console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'}: ${pass} passed, ${fail} failed`);
